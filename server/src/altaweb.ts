@@ -441,7 +441,7 @@ function pasarAAtencion(a: AltaRow, motivo: string): void {
     label: 'Alta web',
     preheader: 'Un alta automática de web se ha detenido y necesita revisión.',
     heading: 'Un alta web necesita revisión',
-    paragraphs: ['El alta automática de la web se ha detenido y no continuará sola. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+    paragraphs: ['El alta automática de la web se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
     details: [
       { label: 'Negocio', value: a.negocio },
       { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
@@ -949,7 +949,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
-      '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
+      '**No lo comparta con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },
@@ -1071,7 +1071,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         preheader: 'Elija la dirección de su web entre los nombres disponibles.',
         heading: 'Elija el nombre de su web',
         paragraphs: [
-          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, que hemos comprobado que están libres.',
+          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
@@ -1116,7 +1116,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       preheader: 'Los registros que debe añadir para publicar su web y activar su correo.',
       heading: 'Configure su dominio',
       paragraphs: [
-        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a la persona que le gestiona el dominio.',
+        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (la empresa en la que lo contrató). Si lo prefiere, reenvíe este correo a la persona que gestiona su dominio.',
         'Comprobamos el dominio cada 15 minutos. Cuando esté correcto, publicaremos la web y le enviaremos los datos de su correo.',
       ],
       details: [
@@ -1144,10 +1144,10 @@ async function correoTerminada(a: AltaRow): Promise<void> {
   await enviar(
     a,
     {
-      subject: 'Su web y su correo ya funcionan',
+      subject: 'Su web y su correo ya están activos',
       label: 'Bienvenida',
       preheader: 'Su web está publicada y su correo profesional está activo.',
-      heading: 'Su web y su correo ya funcionan',
+      heading: 'Su web y su correo ya están activos',
       paragraphs: [
         'Su web ya está publicada y su correo profesional está activo.',
         enlaceCorreo
