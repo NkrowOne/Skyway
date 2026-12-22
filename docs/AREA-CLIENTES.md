@@ -98,7 +98,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
-| `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
+| `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
@@ -121,8 +121,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
-| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios }, hashes }` (`hashes`, como `legalHashes`) → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |

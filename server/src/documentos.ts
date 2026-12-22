@@ -137,6 +137,8 @@ export type Calidad = (typeof CALIDADES)[number];
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
 // eslint-disable-next-line no-control-regex
 const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+/** Un texto de varios párrafos: conserva los saltos de línea. */
+const limpioConParrafos = (t: string, max: number): string => t.split(/\r?\n/).map((l) => limpio(l, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 
 // ---------------------------------------------------------------------------
 // Ficheros cifrados
@@ -219,14 +221,14 @@ export function borrarFirmaTitular(): boolean {
   return habia;
 }
 
-/** El PDF con la firma, el lugar y la fecha. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
-async function conFirmaTitular(pdf: Buffer, actor: Actor, at: number): Promise<Buffer | null> {
+/** El PDF con la firma. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
+async function conFirmaTitular(pdf: Buffer, actor: Actor): Promise<Buffer | null> {
   const f = firmaTitular();
   if (!f || f.user_id !== actor.userId || !admiteFirma(pdf)) return null;
   const png = await archivo.leer(FIRMA_TITULAR, FIRMA_TITULAR, f.sha256);
   const imagen = png && (await leerFirmaPng(png));
   if (!imagen) throw new DocumentoError(500, 'file_damaged', 'La firma guardada no se puede leer. Elimínala y guárdala de nuevo.');
-  return estamparFirma(pdf, imagen, [`${f.lugar},`, fechaCorreo(at)]);
+  return estamparFirma(pdf, imagen);
 }
 
 function exigirPdf(b: Buffer): void {
@@ -242,14 +244,14 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // ---------------------------------------------------------------------------
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
-export const MAX_DETALLE = 1000;
+export const MAX_DETALLE = 2000;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpioConParrafos(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -725,6 +727,10 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
     }
+    // La cabecera lleva la fecha del borrador y es la de nuestra firma: tiene que ser la de hoy.
+    if (fechaCorreo(d.created_at) !== fechaCorreo(Date.now())) {
+      throw new DocumentoError(409, 'date_outdated', `Este borrador lleva la fecha del ${fechaCorreo(d.created_at)} y la firma tiene que ser del mismo día. Elimínalo y crea otro.`);
+    }
   }
   // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
   const distintos = eventosDe(docId).some((e) => e.tipo === 'subencargados_distintos');
@@ -739,7 +745,7 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   const borrador = await leerFichero(docId, 'original');
   const at = Date.now();
   // Lo que firma el cliente es el PDF ya firmado por Nubimio: su huella es la de los dos.
-  const firmado = await conFirmaTitular(borrador, actor, at);
+  const firmado = await conFirmaTitular(borrador, actor);
   const f = firmado ? await guardarFichero(docId, 'original', firmado) : fichero(docId, 'original');
   const apuntar = () => transaction(() => {
     pasarA(docId, ['borrador'], 'pendiente', at);
@@ -803,7 +809,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
     paragraphs: [
       saludoCorreo(ws?.contact_name),
       `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
-      ...(mensaje ? [mensaje] : []),
+      ...(mensaje?.split(/\n\s*\n/) ?? []),
       `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
       'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],

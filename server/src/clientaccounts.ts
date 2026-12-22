@@ -59,6 +59,9 @@ export class ClientAccountError extends Error {
   }
 }
 
+/** El nombre de la cuenta es también el titular de sus facturas, su dominio y su aviso legal: cabe la razón social entera. */
+export const MAX_NOMBRE_CUENTA = 160;
+
 const limpio = (v: string | undefined | null, max: number): string => (v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
 
 /**
@@ -128,7 +131,7 @@ export function ensureClientAccount(input: EnsureClientAccountInput): EnsureClie
   }
 
   // 3. Cuenta nueva.
-  const name = limpio(input.name, 80) || email || 'Cliente';
+  const name = limpio(input.name, MAX_NOMBRE_CUENTA) || email || 'Cliente';
   const plan = input.planId ? getPlan(input.planId) : undefined;
   if (input.planId && (!plan || plan.archived)) {
     warnings.push('El plan indicado no existe o está archivado; la cuenta se ha creado sin plan.');

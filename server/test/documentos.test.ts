@@ -230,6 +230,13 @@ describe('firma en línea', () => {
     expect(cuentaConContrato(ws.id)).toBe(false);
     expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe(plantillaDe('encargo')!.version);
 
+    // Las condiciones de dominios solo se piden a quien tiene un dominio gestionado por Nubimio.
+    const dominios = () => estadoLegalDe(ws.id).find((d) => d.documento === 'dominios');
+    expect(dominios()).toMatchObject({ aplica: false });
+    negocioRun("INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, created_at, updated_at) VALUES ('dom_doc', 'cliente-doc.es', ?, 'dondominio', 'hecho', 1, 1)", ws.id);
+    expect(dominios()).toMatchObject({ aplica: true });
+    negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_doc'");
+
     // Un firmado ni se anula ni se borra ni se vuelve a firmar.
     expect((await call('POST', `/api/documentos/${id}/anular`, conSesion(), { motivo: 'prueba' })).status).toBe(409);
     expect((await call('DELETE', `/api/documentos/${id}`, conSesion())).status).toBe(409);
@@ -537,6 +544,14 @@ describe('archivo', () => {
     expect((await call('GET', url, conSesion())).json.firma).toBeNull();
   });
 
+  it('un borrador de otro día no se firma: su cabecera lleva la fecha de la firma', async () => {
+    const d = (await generar()).json.documento;
+    negocioRun('UPDATE documentos SET created_at = ? WHERE id = ?', Date.now() - DIA, d.id);
+    const r = await call('POST', `/api/documentos/${d.id}/enviar`, conSesion(), { firmo: true });
+    expect([r.status, r.json.code]).toEqual([409, 'date_outdated']);
+    expect(getDocumento(d.id).estado).toBe('borrador');
+  });
+
   it('un token de API solo guarda documentación interna', async () => {
     const token = { authorization: `Bearer ${skyToken}` };
     const pdf = PDF.toString('base64');
@@ -586,16 +601,49 @@ describe('anexo de servicios a medida', () => {
   });
 });
 
+describe('anexo del asistente con inteligencia artificial', () => {
+  it('se genera con los datos del negocio, sin huecos', async () => {
+    const campos = { del_negocio: 'del despacho', asesoramiento: 'asesoramiento jurídico', excluido: 'información de un caso', plazo: 'doce (12) meses' };
+    const texto = rellenar(plantillaDe('anexo_asistente')!.cuerpo, campos);
+    expect(texto).toContain('datos de contacto del despacho');
+    expect(texto).toContain('no constituye asesoramiento jurídico');
+    expect(texto).not.toMatch(/\{\{|\}\}/);
+    const r = await generar({ tipo: 'anexo_asistente', campos });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+  });
+});
+
+describe('aceptación en línea con el contrato por firmar', () => {
+  it('no se puede aceptar el general, y las condiciones de dominios van aparte', async () => {
+    const d = await pendiente();
+    const [encargo, dominios] = estadoLegalDe(ws.id).map((x) => x.version);
+    const aceptar = (versions: Record<string, string>) => call('POST', `/api/portal/accounts/${ws.id}/legal/accept`, portal(), { name: 'Ana García', accept: true, versions });
+    expect((await aceptar({})).status).toBe(400);
+    const r = await aceptar({ encargo, dominios });
+    expect([r.status, r.json.code]).toEqual([409, 'contract_pending_signature']);
+    expect((await aceptar({ dominios: '0' })).json.code).toBe('legal_changed');
+    const solo = await aceptar({ dominios });
+    expect(solo.status, JSON.stringify(solo.json)).toBe(200);
+    expect(negocioAll("SELECT documento FROM aceptaciones_legales WHERE workspace_id = ?", ws.id)).toEqual([{ documento: 'dominios' }]);
+    // Sin contrato por firmar, vuelve a poder aceptarse.
+    negocioRun("UPDATE documentos SET estado = 'rechazado' WHERE workspace_id = ? AND estado IN ('pendiente', 'por_revisar')", ws.id);
+    expect((await aceptar({ encargo })).status).toBe(200);
+    expect(getDocumento(d.id).estado).toBe('rechazado');
+    negocioRun('DELETE FROM aceptaciones_legales WHERE workspace_id = ?', ws.id);
+  });
+});
+
 describe('mensaje para el cliente', () => {
   it('va en el correo de aviso, queda guardado y se repite con él', async () => {
     const id = (await generar()).json.documento.id;
-    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje: 'Hay un proveedor nuevo.' });
+    const mensaje = `Hay un proveedor nuevo.\n\n${'x'.repeat(1500)}`;
+    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje });
     expect((await enviar(false)).status).toBe(400);
     expect(getDocumento(id).estado).toBe('borrador');
     const r = await enviar(true);
     expect(r.json.avisado).toBe(true);
     expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
-    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe('Hay un proveedor nuevo.');
+    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe(mensaje);
     correo.enviados.length = 0;
     await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {});
     expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
