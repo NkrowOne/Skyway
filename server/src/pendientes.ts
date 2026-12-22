@@ -30,13 +30,14 @@ import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
-import { getSetting, negocioAll, negocioGet, setSetting } from './db';
+import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { mailwayConfigured } from './mailway';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
+import { pendienteDeFactura } from './saldofacturas';
 import { skywayPublicUrl } from './sso';
 import { DIAS_CONTACTO_SIN_CERTIFICADO, certificadosEnEspera, envioCertificados, peticionesFueraDePlazo } from './supresion';
 import { tlsBlocked } from './tls';
@@ -243,7 +244,11 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     const facturaViva = !!f.inv_status && f.inv_status !== 'void';
     let debe = 0;
     try {
-      debe = facturaViva ? f.inv_total ?? 0 : computeQuoteTotals(c.lines, c.discountPct, c.depositPct, f.number).dueOnAccept.totalCents;
+      // Emitida, lo que falte con sus rectificativas; anulada, nada: el cliente tampoco lo ve pendiente.
+      const emitida = f.inv_status === 'issued' && f.deposit_invoice_id ? getInvoice(f.deposit_invoice_id) : undefined;
+      if (emitida) debe = pendienteDeFactura(emitida);
+      else if (facturaViva) debe = f.inv_total ?? 0;
+      else if (f.inv_status !== 'void') debe = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, f.number).dueOnAccept.totalCents;
     } catch {
       // Unas líneas que ya no se dejan calcular no pueden tumbar toda la bandeja.
       debe = 0;

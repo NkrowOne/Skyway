@@ -38,6 +38,7 @@ import {
   negocioRun,
 } from './db';
 import { alCobrarFactura } from './pagos';
+import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
 import { serviciosDeProyectos } from './routes/portal';
@@ -534,7 +535,7 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
       estado: i.status as 'issued' | 'paid' | 'void',
       totalCents: i.total_cents,
       vence: venceDe(i),
-      pagable: i.status === 'issued' && i.total_cents > 0,
+      pagable: pendienteDeFactura(i) > 0,
     }));
   const altas = listAltas({ workspaceId: ws.id })
     .filter((a) => a.estado !== 'cancelada')
@@ -665,7 +666,7 @@ interface AccionRow {
 /** Factura emitida y pagable de la cuenta; si no, `no_encontrado` (sin decir por qué). */
 function facturaPagable(ws: WorkspaceRow, facturaId: string): InvoiceRow {
   const inv = getInvoice(facturaId);
-  if (!inv || inv.workspace_id !== ws.id || inv.status !== 'issued' || inv.total_cents <= 0) throw noEncontrado();
+  if (!inv || inv.workspace_id !== ws.id || pendienteDeFactura(inv) <= 0) throw noEncontrado();
   return inv;
 }
 
@@ -690,7 +691,7 @@ async function correoDeLaCuenta(ws: WorkspaceRow) {
 
 function textoFactura(inv: InvoiceRow): string {
   const vence = venceDe(inv);
-  return `la factura ${inv.number ?? ''}, de ${euros(inv.total_cents)}${vence ? `, con vencimiento el ${fechaLarga(vence)}` : ''}`;
+  return `la factura ${inv.number ?? ''}, de ${euros(pendienteDeFactura(inv))}${vence ? `, con vencimiento el ${fechaLarga(vence)}` : ''}`;
 }
 
 /**
@@ -833,7 +834,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
             `Datos para pagar por transferencia ${textoFactura(inv)}:`,
             `IBAN: ${perfil.iban}${perfil.bic ? ` (BIC ${perfil.bic})` : ''}`,
             titular ? `Titular: ${titular}` : '',
-            `Importe: ${euros(inv.total_cents)}`,
+            `Importe: ${euros(pendienteDeFactura(inv))}`,
             `Concepto: ${conceptoTransferencia(inv.number ?? '')}`,
           ]
             .filter(Boolean)
@@ -1058,14 +1059,14 @@ export async function consultaAdmin(que: Consulta, codigo: string | undefined, a
       };
     }
     case 'impagadas': {
-      const filas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents > 0 ORDER BY issued_at LIMIT 200");
+      const filas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents > 0 ORDER BY issued_at LIMIT 200").filter((i) => pendienteDeFactura(i) > 0);
       const vencidas = filas.filter((i) => (venceDe(i) ?? Infinity) < ahora);
       if (filas.length === 0) return { texto: 'No hay facturas pendientes de cobro.' };
-      const total = filas.reduce((s, i) => s + i.total_cents, 0);
+      const total = filas.reduce((s, i) => s + pendienteDeFactura(i), 0);
       return {
         texto: [
           `Facturas pendientes: ${filas.length} (${euros(total)}), ${vencidas.length} vencidas.`,
-          ...vencidas.slice(0, 10).map((i) => `· ${i.number ?? i.id} · ${getWorkspace(i.workspace_id)?.name ?? ''} · ${euros(i.total_cents)} · venció el ${fechaLarga(venceDe(i)!)}`),
+          ...vencidas.slice(0, 10).map((i) => `· ${i.number ?? i.id} · ${getWorkspace(i.workspace_id)?.name ?? ''} · ${euros(pendienteDeFactura(i))} · venció el ${fechaLarga(venceDe(i)!)}`),
         ].join('\n'),
       };
     }

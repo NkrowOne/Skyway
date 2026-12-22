@@ -1,4 +1,5 @@
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
+import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
 import { iniciarVisitas } from './visitas';
@@ -136,6 +137,8 @@ async function main(): Promise<void> {
   }
   // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
   iniciarRepasoCuadreStripe();
+  // Pagos con Stripe cuyo aviso no ha llegado: también cada 15 minutos.
+  iniciarRepasoPagosStripe();
   // Transferencias recibidas en Qonto: se leen cada 10 minutos (y al llegar su aviso).
   iniciarRepasoQonto();
   // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.

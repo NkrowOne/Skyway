@@ -727,12 +727,12 @@ export function adminNotifyEmail(): string {
 
 /**
  * Avisos para el administrador que se guardan como alertas de la cuenta
- * (presupuestos, solicitudes, transferencias, fallos de envío). No son para el
+ * (presupuestos, solicitudes, transferencias, cobros que no cuadran, fallos de envío). No son para el
  * cliente y pueden llevar datos internos: ni el Área de clientes ni el panel
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
 }
 
 /**
