@@ -750,7 +750,8 @@ export function esAvisoParaCliente(type: string): boolean {
 
 /**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
- * también por correo. Nunca lanza.
+ * también por correo. Nunca lanza. Devuelve `false` solo si el correo tenía que
+ * salir y no ha salido, para que quien lo necesite lo repita.
  */
 export async function notifyAdmin(n: {
   subject: string;
@@ -772,7 +773,7 @@ export async function notifyAdmin(n: {
   dedupeKey?: string;
   /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
   skipEmail?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
     // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
@@ -803,9 +804,9 @@ export async function notifyAdmin(n: {
   } catch {
     /* la alerta nunca debe romper la acción que la produce */
   }
-  if (n.skipEmail) return;
+  if (n.skipEmail) return true;
   const to = adminNotifyEmail();
-  if (!to || !canSendMail()) return;
+  if (!to || !canSendMail()) return true;
   const res = await sendBrandMail({
     to,
     subject: n.subject,
@@ -820,4 +821,5 @@ export async function notifyAdmin(n: {
     workspaceId: n.workspaceId ?? null,
   });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
+  return res.ok;
 }

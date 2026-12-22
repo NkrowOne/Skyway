@@ -27,7 +27,7 @@ import {
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
-import { adminNotifyEmail, getPortalSettings } from './brandmail';
+import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
@@ -39,7 +39,7 @@ import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { pendienteDeFactura } from './saldofacturas';
 import { skywayPublicUrl } from './sso';
-import { DIAS_CONTACTO_SIN_CERTIFICADO, certificadosEnEspera, envioCertificados, peticionesFueraDePlazo } from './supresion';
+import { DIAS_CONTACTO_SIN_CERTIFICADO, DIAS_PARA_SUPRIMIR, certificadosEnEspera, contratosPorCerrar, envioCertificados, peticionesFueraDePlazo } from './supresion';
 import { tlsBlocked } from './tls';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
@@ -825,6 +825,32 @@ function recogerCertificados(): Borrador[] {
   ];
 }
 
+/**
+ * Contratos terminados que esperan un paso de la administración. Al cliente ya
+ * se le han dado dos fechas, la de descargar sus datos y la de su supresión, y
+ * ninguna de las dos se cumple sin una persona.
+ */
+function recogerContratosTerminados(ahora: number): Borrador[] {
+  return contratosPorCerrar(ahora).map((c): Borrador => {
+    const limite = c.finDescarga === null ? null : c.finDescarga + DIAS_PARA_SUPRIMIR * DIA;
+    return {
+      id: `fin-contrato:${c.id}`,
+      tipo: c.finDescarga === null ? 'fin_contrato_sin_anotar' : 'datos_por_suprimir',
+      grupo: 'facturacion',
+      gravedad: limite !== null && limite - ahora <= 7 * DIA ? 'urgente' : 'atencion',
+      titulo: `${c.finDescarga === null ? 'Contrato terminado sin anotar' : 'Datos por suprimir'}: ${c.nombre}`,
+      detalle:
+        limite === null
+          ? 'El contrato ha terminado por impago y su fin no consta. Usa «Terminar el contrato» para que el cliente pueda descargar sus datos y empiece a contar el plazo de supresión.'
+          : `El plazo de descarga del cliente ha terminado. Sus datos tienen que quedar suprimidos antes del ${fechaCorreo(limite)}.`,
+      cuenta: { id: c.id, nombre: c.nombre },
+      enlace: `/workspaces/${c.id}?tab=datos`,
+      accion: 'Abrir la cuenta',
+      desde: c.desde,
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // IA
 // ---------------------------------------------------------------------------
@@ -1414,6 +1440,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
   const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
+  const contratos = seguro('contratos terminados', [] as Borrador[], () => recogerContratosTerminados(ahora));
   const ia = seguro('IA', vacio, () => recogerIa());
   const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
     fallo('plataforma', err);
@@ -1426,7 +1453,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

@@ -101,6 +101,7 @@ import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from '
 import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { getStripeSecretKey } from './company';
 import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripeficha';
+import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
 
@@ -226,6 +227,30 @@ function avisoDeFin(workspaceId: string): number | null {
   return negocioGet<{ aviso_at: number | null }>('SELECT aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId)?.aviso_at ?? null;
 }
 
+export interface ContratoPorCerrar {
+  id: string;
+  nombre: string;
+  /** Hasta cuándo pudo descargar el cliente; null si el fin del contrato no está anotado. */
+  finDescarga: number | null;
+  desde: number | null;
+}
+
+/**
+ * Contratos terminados en los que falta un paso de la administración: anotar el
+ * fin (tras el impago lo decide una persona) o, pasada la descarga, suprimir.
+ */
+export function contratosPorCerrar(ahora = Date.now()): ContratoPorCerrar[] {
+  return negocioAll<{ id: string; name: string; dunning_stage: number; last_dunning_action_at: number | null }>(
+    `SELECT id, name, COALESCE(dunning_stage, 0) AS dunning_stage, last_dunning_action_at FROM workspaces w
+      WHERE (dunning_stage >= 3 OR id IN (SELECT workspace_id FROM contratos_fin))
+        AND NOT EXISTS (SELECT 1 FROM supresiones s WHERE s.workspace_id = w.id)`,
+  ).flatMap((w): ContratoPorCerrar[] => {
+    const finDescarga = finDeDescarga(w.id);
+    if (finDescarga === null) return w.dunning_stage >= 3 ? [{ id: w.id, nombre: w.name, finDescarga, desde: w.last_dunning_action_at }] : [];
+    return ahora >= finDescarga ? [{ id: w.id, nombre: w.name, finDescarga, desde: finDescarga }] : [];
+  });
+}
+
 /** Archivados que se borrarán porque no prueban un contrato ni un pago; el panel lo dice antes de confirmar. */
 export const archivadosQueSeBorran = archivadosSinPrueba;
 
@@ -239,7 +264,8 @@ export function tieneDeuda(workspaceId: string): boolean {
   );
 }
 
-function contactoDe(ws: WorkspaceRow): string | null {
+/** Correo de la cuenta: el de facturación o, si no tiene, el del propietario. */
+export function contactoDe(ws: WorkspaceRow): string | null {
   const owner = listWorkspaceUsers(ws.id).find((u) => u.role === 'owner')?.email;
   return (ws.billing_email || owner || '').trim() || null;
 }
@@ -284,6 +310,7 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
         `Los servicios de tu cuenta han terminado el ${fechaEs(finAt)}.`,
         `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
         'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
+        ...dominiosDeCuenta(workspaceId).map((d) => `Tu dominio ${d.dominio} caduca el ${fechaEs(d.expira_at)} y no se renovará si no contratas su renovación.`),
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
       footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
@@ -600,6 +627,9 @@ function pasoDatos(s: SupresionRow): boolean {
   transaction(() => {
     // Antes de borrar la cuenta: hace falta para eliminar su ficha en Stripe.
     negocioRun('UPDATE supresiones SET stripe_cliente = COALESCE(?, stripe_cliente) WHERE id = ?', ws?.stripe_customer_id ?? null, s.id);
+    // El dominio sigue siendo suyo: queda a quién avisar antes de que caduque. Con la cuenta ya vaciada no hay nada que leer.
+    const contacto = ws && contactoDe(ws);
+    if (contacto) guardarTitular(s.workspace_id, ws.contact_name || ws.name, contacto);
     vaciarDatosPersonales(s, conDeuda);
     // La que se ha aplicado, no la que había al pedirla: de ella salen el certificado y el cierre del cobro.
     negocioRun('UPDATE supresiones SET deuda = ?, cobro_cerrado_at = NULL WHERE id = ?', conDeuda ? 1 : 0, s.id);
@@ -808,6 +838,11 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
     ...(s.deuda
       ? ['Mientras haya importes pendientes, los datos necesarios para reclamarlos (nombre, NIF, dirección, correo y presupuestos aceptados), bloqueados hasta el cobro o como máximo 5 años.']
       : []),
+    ...(conservaTitular(s.workspace_id)
+      ? [
+          `Los dominios que siguen a tu nombre, su fecha de caducidad y tu nombre y correo, para avisarte antes de que caduquen. Se borran ${DIAS_TITULAR} días después de la caducidad o del traslado. La empresa en la que está registrado el dominio (Dondominio o Cloudflare) conserva además los datos del titular mientras esté registrado y durante el tiempo que le exijan sus normas.`,
+        ]
+      : []),
     'El registro de seguridad de la plataforma, que se borra a los 12 meses.',
     ...(pasos.correo?.sinCorreo ? [] : ['Los datos de tráfico del correo (no su contenido), 12 meses, por obligación legal (Ley 25/2007).']),
   ];
@@ -865,6 +900,7 @@ export async function supresionesTick(ahora = Date.now()): Promise<void> {
     else vencerContacto(s, ahora);
   }
   avisarPlazos(ahora);
+  borrarDominiosDeSuprimidas(ahora);
 }
 
 /**
