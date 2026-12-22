@@ -715,12 +715,12 @@ estado_base() {
   estado_set '.configuradas = true
     | .destino = (if $pv == "drive" then {endpoint: null, bucket: null, prefijo: $p, region: null, proveedor: "drive"}
         else {endpoint: $e, bucket: $b, prefijo: $p, region: $r, proveedor: (if $pv == "" then null else $pv end)} end)
-    | .programacion = {activa: $activa, hora: $hora, proxima: (if $proxima == "" then null else $proxima end)}
+    | .programacion = {activa: $activa, horaria: ($activa and $horaria == "si"), hora: $hora, proxima: (if $proxima == "" then null else $proxima end)}
     | .retencion = {diarias: ($rd | tonumber), semanales: ($rs | tonumber), mensuales: ($rm | tonumber)}
     | .avisoExterno = $aviso
     | .contrasenaGuardada = $contrasena' \
     --arg e "$CFG_S3_ENDPOINT" --arg b "$CFG_S3_BUCKET" --arg p "$CFG_S3_PREFIJO" --arg r "$CFG_S3_REGION" --arg pv "$pv" \
-    --argjson activa "$activa" --arg hora "$CFG_HORA" --arg proxima "$proxima" \
+    --argjson activa "$activa" --arg horaria "$CFG_HORARIA" --arg hora "$CFG_HORA" --arg proxima "$proxima" \
     --arg rd "$CFG_RETENCION_DIARIAS" --arg rs "$CFG_RETENCION_SEMANALES" --arg rm "$CFG_RETENCION_MENSUALES" \
     --argjson aviso "$aviso" --argjson contrasena "$contrasena"
 }
@@ -1608,13 +1608,17 @@ elegir_ejecucion() {
     [[ "$id" =~ ^[0-9]{8}-[0-9]{6}$ ]] || die "Identificador de copia no válido: «$id» (formato AAAAMMDD-HHMMSS)."
     EJECUCION="$(jq -r --arg id "$id" '.[] | select(.id == $id) | .id' <<< "$ej")"
     [[ -n "$EJECUCION" ]] || die "No existe la copia $id. Consulta las disponibles con «sudo skyway copias lista»."
+    if [[ "$SIN_HORARIAS" == si ]] && jq -e --arg id "$id" 'any(.[]; .id == $id and .motivo == "horaria")' >/dev/null <<< "$ej"; then
+      die "La copia $id es de las de cada hora y no lleva todo lo que necesita un kit. Elige una copia diaria o manual."
+    fi
   elif [[ -n "$fecha" ]]; then
     [[ "$fecha" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "La fecha debe tener el formato AAAA-MM-DD."
     EJECUCION="$(jq -r --arg d "${fecha//-/}" '[ .[] | select(.id | startswith($d)) ] | first | .id // empty' <<< "$candidatas")"
     [[ -n "$EJECUCION" ]] || die "No hay ninguna copia válida del $fecha (UTC) para esto. Consulta las disponibles con «sudo skyway copias lista»."
   elif [[ "$interactivo" == si ]]; then
     local opciones
-    opciones="$(jq -r '.[:30][] | "\(.id)\t\(.fecha[0:16] | sub("T"; " ")) UTC · \(.alcance) · \(.motivo) · \(.resultado)"' <<< "$candidatas")"
+    # Las de cada hora no pueden dejar fuera del menú a las diarias.
+    opciones="$(jq -r '[(map(select(.motivo == "horaria"))[:6][]), (map(select(.motivo != "horaria"))[:30][])] | sort_by(.id) | reverse | .[] | "\(.id)\t\(.fecha[0:16] | sub("T"; " ")) UTC · \(.alcance) · \(.motivo) · \(.resultado)"' <<< "$candidatas")"
     [[ -n "$opciones" ]] || die "No hay ninguna copia válida para esto."
     EJECUCION="$(elegir "$opciones" "¿De qué copia?")"
   else

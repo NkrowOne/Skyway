@@ -391,11 +391,13 @@ webs y sus bases siguen en la diaria.
 - **Se restaura igual:** `sudo skyway copias restaurar skyway` usa la más
   reciente, sea diaria o de cada hora. Las copias locales de las bases
   (`backups/`), que esta copia no lleva, se conservan en el servidor.
-- **Un kit y un servidor nuevo** parten siempre de una copia completa. Tras
+- **Un kit y un servidor nuevo** parten siempre de una copia completa: un kit
+  de una copia de cada hora se rechaza. Tras
   `restaurar.sh`, `restaurar skyway` recupera además las horas posteriores.
 - **Conservación:** las 24 últimas; el mantenimiento diario retira las demás.
 - **No oculta un fallo de la diaria:** su resultado va aparte en el panel. Si
-  falla tres horas seguidas, avisa por los canales del panel.
+  falla tres horas seguidas, avisa por los canales del panel; si deja de
+  ejecutarse más de tres horas, avisa el panel.
 - Si hay otra operación de copias en curso, se omite. Una actualización o una
   copia pedida desde el panel esperan a que termine.
 - Copia inmediata: `sudo skyway copias horaria`. Para desactivarla o volver a

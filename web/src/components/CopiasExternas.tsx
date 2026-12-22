@@ -246,6 +246,7 @@ function resultadoDe(resultado: string | null): { texto: string; tono: Tone } {
   return RESULTADO[resultado] ?? { texto: resultado, tono: 'neutral' };
 }
 
+const esHoraria = (e: Ejecucion) => e.motivo === 'horaria';
 const motivoDe = (motivo: string | null) => (motivo ? (MOTIVO[motivo] ?? motivo) : null);
 const accionDe = (accion: string | null) => (accion ? (ACCION[accion] ?? accion) : 'Operación');
 
@@ -1003,7 +1004,8 @@ function FilaEjecucion({
 }) {
   const e = ejecucion;
   const completa = !e.alcance || e.alcance === 'todo';
-  const conSkyway = completa || e.alcance === 'skyway';
+  // La de cada hora no lleva el código ni las imágenes que necesita un kit.
+  const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
   const resumen = [
     motivoDe(e.motivo),
@@ -1161,6 +1163,7 @@ function ListaEjecuciones({
 }) {
   const [abierta, setAbierta] = useState<string | null>(null);
   const [todas, setTodas] = useState(false);
+  const [verHorarias, setVerHorarias] = useState(false);
 
   if (ejecuciones === null) {
     return (
@@ -1178,27 +1181,40 @@ function ListaEjecuciones({
       </p>
     );
   }
-  const visibles = todas ? ejecuciones : ejecuciones.slice(0, EJECUCIONES_VISIBLES);
+  // Las de cada hora van aparte: son tantas que esconderían las diarias.
+  const horarias = ejecuciones.filter(esHoraria);
+  const principales = ejecuciones.filter((e) => !esHoraria(e));
+  const filas = (lista: Ejecucion[]) => (
+    <div className="overflow-hidden rounded-lg border border-line">
+      {lista.map((e) => (
+        <FilaEjecucion
+          key={e.id}
+          ejecucion={e}
+          abierta={abierta === e.id}
+          onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
+          pedir={pedir}
+          cargando={cargando}
+          bloqueo={bloqueo}
+        />
+      ))}
+    </div>
+  );
   return (
     <div>
-      <div className="overflow-hidden rounded-lg border border-line">
-        {visibles.map((e) => (
-          <FilaEjecucion
-            key={e.id}
-            ejecucion={e}
-            abierta={abierta === e.id}
-            onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
-            pedir={pedir}
-            cargando={cargando}
-            bloqueo={bloqueo}
-          />
-        ))}
+      {principales.length > 0 && filas(todas ? principales : principales.slice(0, EJECUCIONES_VISIBLES))}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {principales.length > EJECUCIONES_VISIBLES && (
+          <Button variant="ghost" size="sm" onClick={() => setTodas((t) => !t)}>
+            {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${principales.length})`}
+          </Button>
+        )}
+        {horarias.length > 0 && (
+          <Button variant="ghost" size="sm" aria-expanded={verHorarias} onClick={() => setVerHorarias((v) => !v)}>
+            {verHorarias ? 'Ocultar las de cada hora' : `Mostrar las de cada hora (${horarias.length})`}
+          </Button>
+        )}
       </div>
-      {ejecuciones.length > EJECUCIONES_VISIBLES && (
-        <Button variant="ghost" size="sm" className="mt-1.5" onClick={() => setTodas((t) => !t)}>
-          {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${ejecuciones.length})`}
-        </Button>
-      )}
+      {verHorarias && horarias.length > 0 && <div className="mt-1.5">{filas(horarias)}</div>}
     </div>
   );
 }

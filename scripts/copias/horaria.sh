@@ -84,6 +84,7 @@ cmd_horaria() {
       CFG_HORARIA="$( [[ "$1" == on ]] && echo si || echo no )"
       escribir_config
       if hay_systemd; then instalar_unidad_horaria; fi
+      localizar_skyway; mkdir_estado; estado_base
       ok "Copia de Skyway cada hora: $( [[ "$1" == on ]] && echo activada || echo desactivada )."
       return 0;;
     *) die "Uso: skyway copias horaria [on|off]";;
