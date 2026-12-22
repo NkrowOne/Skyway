@@ -49,6 +49,7 @@ import {
   nombreFichero,
   nombreHecho,
   pedirCodigo,
+  plantillaAlDia,
   rechazarDocumento,
   registrarDescarga,
   registroIntegro,
@@ -195,7 +196,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/documentos/tipos', async () => ({
       tipos: TIPOS_DOCUMENTO.map((t) => {
         const p = PLANTILLAS.find((x) => x.tipo === t.id);
-        return { ...t, plantilla: p ? { version: p.version, campos: p.campos, aviso: p.aviso ?? '' } : null };
+        return { ...t, plantilla: p ? { version: p.version, alDia: plantillaAlDia(p), campos: p.campos, aviso: p.aviso ?? '' } : null };
       }),
       casos: CASOS.map((c) => ({ id: c.id, titulo: c.titulo })),
       calidades: CALIDADES,

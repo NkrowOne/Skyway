@@ -4136,7 +4136,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | GET | `/workspaces/:id/services` | manage | «qué tiene» la cuenta (§6.4): `account`, `quota`, `usage`, `subscriptions`, `mrrCents`, `currency`, `mail`, `ai` (precio de venta), `openQuotes` y `pendingJobs`; un propietario no ve presupuestos en borrador |
 | GET | `/workspaces/:id/legal` | admin | contrato de encargo y condiciones de dominios aceptados, con su prueba (versión, URL, fecha, IP, navegador, vía y presupuesto); ver `docs/AREA-CLIENTES.md`, «Contrato de encargo» |
 | GET | `/documentos` | admin | archivo de documentos y aceptaciones en línea: `q`, `tipo`, `estado`, `workspaceId`, `internos`, `desde`, `hasta`, `pagina`, `porPagina` ([docs/DOCUMENTOS.md](DOCUMENTOS.md)) |
-| GET | `/documentos/tipos` | admin | tipos, plantillas con sus campos, casos y calidades del firmante |
+| GET | `/documentos/tipos` | admin | tipos, plantillas con sus campos (`alDia`: sus cláusulas son las de la última lectura de la web), casos y calidades del firmante |
 | POST | `/documentos/generar` · `/documentos/subir` | admin + sesión | crear un borrador de una plantilla o subir un PDF |
 | GET · PATCH · DELETE | `/documentos/:id` | admin (+ sesión para cambiar) | ficha con firmas y hechos; notas y `conservar`; eliminar (solo un borrador) |
 | GET | `/documentos/:id/ficheros/:clase` | admin | descargar el PDF; queda registrado |

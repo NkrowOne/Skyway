@@ -528,6 +528,18 @@ function pieDocumento(referencia: string): string {
   return [m.brand, referencia, m.supportEmail].filter(Boolean).join('  ·  ');
 }
 
+/** El documento de la web que tiene las mismas cláusulas que la plantilla; ninguno si la web no se lee. */
+function documentoPublicado(plantilla: Plantilla) {
+  const { activo, enlazada } = estadoLegalWeb();
+  return activo && enlazada ? DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo) : undefined;
+}
+
+/** ¿Sus cláusulas son las de la última lectura de la web? No la consulta: lo mira cada día `npm run sincronia` de Nubimio. */
+export function plantillaAlDia(plantilla: Plantilla): boolean {
+  const doc = documentoPublicado(plantilla);
+  return !doc || coincideConPublicado(plantilla, textoVigente(doc.id, documentoLegal(doc.id).version));
+}
+
 /**
  * La versión con la que sale un documento de plantilla. Si la web publica ese
  * texto, manda la web: se le pregunta en el momento y las cláusulas de la
@@ -537,14 +549,13 @@ function pieDocumento(referencia: string): string {
  * Hasta la primera lectura buena de la web vale la versión de la plantilla.
  */
 async function versionVigente(plantilla: Plantilla): Promise<string> {
-  const doc = DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo);
-  const { activo, enlazada } = estadoLegalWeb();
-  if (!doc || !activo || !enlazada) return plantilla.version;
+  const doc = documentoPublicado(plantilla);
+  if (!doc) return plantilla.version;
   if (!(await sincronizarLegalWeb())) {
     throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
   }
   const { version } = documentoLegal(doc.id);
-  if (!coincideConPublicado(plantilla, textoVigente(doc.id, version))) {
+  if (!plantillaAlDia(plantilla)) {
     throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
   }
   return version;
