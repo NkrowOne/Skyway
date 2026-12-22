@@ -38,6 +38,7 @@ import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { skywayPublicUrl } from './sso';
+import { certificadosEnEspera, envioCertificados } from './supresion';
 import { tlsBlocked } from './tls';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
@@ -757,6 +758,27 @@ function recogerCorreo(ahora: number): Borrador[] {
   ];
 }
 
+/** Con el envío sin activar, los certificados de supresión esperan a que se revisen. */
+function recogerCertificados(): Borrador[] {
+  if (envioCertificados() !== null) return [];
+  const enEspera = certificadosEnEspera();
+  if (enEspera.length === 0) return [];
+  return [
+    {
+      id: 'supresion:certificados',
+      tipo: 'certificado_supresion',
+      grupo: 'correo',
+      gravedad: 'atencion',
+      titulo: plural(enEspera.length, 'certificado de supresión en espera', 'certificados de supresión en espera'),
+      detalle: 'El envío está desactivado. El correo del cliente se conserva hasta enviar su certificado.',
+      cuenta: null,
+      enlace: '/client-area#certificados',
+      accion: 'Revisar',
+      desde: enEspera[0].hechaEn,
+    },
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // IA
 // ---------------------------------------------------------------------------
@@ -1301,6 +1323,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
+  const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
   const ia = seguro('IA', vacio, () => recogerIa());
   const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
     fallo('plataforma', err);
@@ -1313,7 +1336,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...certificados, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

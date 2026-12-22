@@ -52,6 +52,7 @@ import {
   leerFichero,
   llevaFirmaDigital,
   marcarConservar,
+  marcarFinDeUso,
   nombreFichero,
   nombreHecho,
   pedirCodigo,
@@ -163,6 +164,7 @@ const fichaAdmin = (d: DocumentoRow) => ({
   origen: d.origen,
   visible: d.visible === 1,
   conservar: d.conservar === 1,
+  finUso: d.fin_uso_at,
   tercero: d.tercero,
   fechaDocumento: d.fecha_documento,
   vence: d.vence,
@@ -346,10 +348,11 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       });
 
       persona.patch('/api/documentos/:id', async (req) => {
-        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
         let d = getDocumento(idDe(req));
         if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
         if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
+        if (b.finUso) d = marcarFinDeUso(d.id, actorAdmin(req));
         if (b.interno) d = cambiarDatosInternos(d.id, b.interno, actorAdmin(req));
         apunta(req, 'documento_modificado', d, Object.keys(b).join(', '));
         return { documento: fichaAdmin(d) };

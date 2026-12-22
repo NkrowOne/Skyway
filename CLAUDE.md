@@ -77,6 +77,8 @@ Las pruebas viven en `server/test/*.test.ts`. Cada fichero arranca con una
 carpeta de datos temporal propia (`test/setup.ts`), llama a `initDb()` en
 `beforeAll` y prueba las rutas con `buildApp()` + `app.inject()` sin Docker.
 Si arreglas un fallo con una prueba que lo reproduce, mejor.
+`circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
+la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
 
 ## Convenciones
 
