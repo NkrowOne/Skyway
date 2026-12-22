@@ -629,6 +629,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   billing_qonto_set: 'Conexión con Qonto guardada',
   billing_qonto_removed: 'Conexión con Qonto quitada',
   billing_qonto_webhook: 'Aviso de Qonto activado',
+  billing_qonto_read: 'Ingresos de Qonto leídos',
   qonto_transferencia_cobrada: 'Transferencia recibida en Qonto y factura cobrada',
   qonto_ingreso_ya_cobrado: 'Transferencia recibida en Qonto para una factura ya cobrada',
   qonto_ingreso_error: 'No se ha podido procesar un ingreso de Qonto',
