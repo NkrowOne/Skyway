@@ -494,10 +494,6 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
   return { items, lleno };
 }
 
-// ---------------------------------------------------------------------------
-// Facturación
-// ---------------------------------------------------------------------------
-
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
 function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
   const filas = encargosPorAprobar(LIMITE + 1);
@@ -518,6 +514,10 @@ function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
     lleno: filas.length > LIMITE,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Facturación
+// ---------------------------------------------------------------------------
 
 function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { items: Borrador[]; lleno: boolean } {
   const items: Borrador[] = [];
