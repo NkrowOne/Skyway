@@ -746,7 +746,7 @@ export default function MonitorPage() {
   );
 
   return (
-    <div className="mx-auto max-w-[1180px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
       <PageHeader title="Monitor" className="mb-6" />
 
       {overview.isLoading && (
