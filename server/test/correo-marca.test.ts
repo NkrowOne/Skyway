@@ -137,9 +137,9 @@ describe('renderBrandMail', () => {
     expect(renderBrandMail(msg, 'Nubimio').html).toContain('#0bb5d8;">_');
   });
 
-  it('el IBAN del resumen no se parte', () => {
+  it('el IBAN del resumen se puede partir entre grupos: sin cortes, el correo sería más ancho que un móvil', () => {
     const { html } = renderBrandMail({ ...msg, details: [{ label: 'IBAN', value: 'ES00 0000 0000 0000 0000 0000' }] }, 'Marca');
-    expect(html).toContain('<span class="iban" style="white-space:nowrap;">ES00 0000 0000 0000 0000 0000</span>');
+    expect(html).toContain('word-break:break-word;">ES00 0000 0000 0000 0000 0000</td>');
   });
 
   it('aviso interno: su pie y su etiqueta', () => {

@@ -1399,7 +1399,7 @@ export function datosTransferencia(pago: PaymentInstructions): { label: string; 
     { label: 'IBAN', value: pago.iban },
     ...(pago.holder ? [{ label: 'Titular de la cuenta', value: pago.holder }] : []),
     ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
-    { label: 'Concepto de la transferencia', value: pago.concept },
+    { label: 'Concepto', value: pago.concept },
   ];
 }
 

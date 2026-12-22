@@ -328,11 +328,6 @@ function espaciosDuros(html: string): string {
 }
 
 /** Párrafos con sus saltos de línea y su negrita (`**…**`), escapados. */
-/** Un IBAN (ES00 0000 …) no se parte entre líneas, salvo en las pantallas más estrechas (`.iban`). */
-function ibanSinCortes(html: string): string {
-  return html.replace(/\b([A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}(?: ?[0-9A-Z]{1,4})?)\b/g, '<span class="iban" style="white-space:nowrap;">$1</span>');
-}
-
 function parrafoHtml(texto: string): string {
   const escapado = escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
   return espaciosDuros(escapado.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>'));
@@ -384,7 +379,6 @@ const ESTILOS = [
   'h1{font-size:22px!important}',
   '.res-td{padding-left:16px!important;padding-right:16px!important}',
   '}',
-  '@media (max-width:374px){.iban{white-space:normal!important}}',
   '@media (prefers-color-scheme:dark){',
   'body,.exterior{background:#0b0f19!important}',
   '.caja{background:#161b28!important;border-color:#262c3b!important}',
@@ -522,7 +516,7 @@ export function renderBrandMail(
           .map(
             (d, i) =>
               `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
-              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${ibanSinCortes(parrafoHtml(d.value))}</td></tr>`,
+              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${parrafoHtml(d.value)}</td></tr>`,
           )
           .join('') +
         '</table></td></tr></table>'

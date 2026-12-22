@@ -12,7 +12,8 @@
  * el correo real lo lleva incrustado por `cid:`) y `<id>.txt` con el asunto y
  * el texto plano. Con `--capturas` y Playwright instalado, además
  * `<id>-600-claro.png`, `-600-oscuro`, `-600-gmail` (su modo oscuro, que
- * invierte los colores pero no las imágenes) y lo mismo a 390.
+ * invierte los colores pero no las imágenes) y lo mismo a 390 y a 320. Termina
+ * con error si algún correo es más ancho que la pantalla.
  */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -65,12 +66,15 @@ async function main(): Promise<void> {
     return;
   }
   const navegador = await chromium.launch();
+  const anchos: string[] = [];
   try {
-    for (const ancho of [600, 390]) {
+    for (const ancho of [600, 390, 320]) {
       for (const modo of ['claro', 'oscuro', 'gmail'] as const) {
         const pagina = await navegador.newPage({ viewport: { width: ancho, height: 800 }, colorScheme: modo === 'oscuro' ? 'dark' : 'light', deviceScaleFactor: 1 });
         for (const f of ficheros) {
           await pagina.goto(`file://${f.html}`);
+          const real = Number(await pagina.evaluate('document.documentElement.scrollWidth'));
+          if (modo === 'claro' && real > ancho) anchos.push(`${f.id}: ${real} px en una pantalla de ${ancho}`);
           if (modo === 'gmail') await pagina.evaluate(GMAIL_OSCURO);
           await pagina.screenshot({ path: path.join(carpeta, `${f.id}-${ancho}-${modo}.png`), fullPage: true });
         }
@@ -81,6 +85,10 @@ async function main(): Promise<void> {
     await navegador.close();
   }
   console.log('Capturas hechas.');
+  if (anchos.length > 0) {
+    console.error(`Correos más anchos que la pantalla:\n${anchos.join('\n')}`);
+    process.exitCode = 1;
+  }
 }
 
 void main();
