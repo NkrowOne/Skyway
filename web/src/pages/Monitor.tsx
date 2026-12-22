@@ -351,7 +351,7 @@ const ServiceRow = memo(function ServiceRow({
         </div>
       ) : (
         /* Escritorio: la fila de la tabla, con sus columnas alineadas. */
-        <div className="grid grid-cols-[minmax(180px,2fr)_110px_minmax(90px,1fr)_minmax(110px,1fr)_minmax(100px,1fr)_84px] items-center gap-3 px-4 py-2.5">
+        <div className="grid grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] items-center gap-3 px-4 py-2.5">
           {identidad}
           {estado}
           {cpu}
@@ -902,11 +902,11 @@ export default function MonitorPage() {
                 </div>
 
                 <div className="sm:overflow-x-auto">
-                  <div className="sm:min-w-[760px]">
+                  <div className="sm:min-w-[680px]">
                     {/* La cabecera de columnas solo existe donde hay columnas
                         —y donde hay filas debajo que encabezar. */}
                     <div className={cx(
-                      'hidden grid-cols-[minmax(180px,2fr)_110px_minmax(90px,1fr)_minmax(110px,1fr)_minmax(100px,1fr)_84px] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
+                      'hidden grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
                       filtered.length > 0 && 'sm:grid',
                     )}>
                       <span>Servicio</span>

@@ -2300,7 +2300,7 @@ export default function WorkspacePage() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold">{ws.name}</h1>
+            <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
             <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} />
           </div>
           <p className="mt-1 text-sm text-sub">

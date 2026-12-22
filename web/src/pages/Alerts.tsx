@@ -164,7 +164,7 @@ const AlertCard = memo(function AlertCard({
               <p className="leading-relaxed">{alert.explanation}</p>
             </div>
           )}
-          <div className="mt-3 flex items-center gap-3">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {alert.project_id && (
               <Link
                 to={`/projects/${alert.project_id}${alert.service_id ? `?s=${alert.service_id}` : ''}`}

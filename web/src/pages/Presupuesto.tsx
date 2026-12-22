@@ -293,8 +293,9 @@ export default function PresupuestoPage() {
             {quote.workspaceId && (
               <>
                 {' · '}
-                <Link to={`/workspaces/${quote.workspaceId}`} className="inline-flex items-center gap-1 text-acc-soft hover:underline">
-                  <Building2 size={12} aria-hidden /> {quote.workspaceName ?? 'Ver cuenta'}
+                <Link to={`/workspaces/${quote.workspaceId}`} className="text-acc-soft hover:underline">
+                  <Building2 size={12} aria-hidden className="mb-0.5 mr-1 inline" />
+                  {quote.workspaceName ?? 'Ver cuenta'}
                 </Link>
               </>
             )}

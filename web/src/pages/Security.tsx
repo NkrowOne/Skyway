@@ -441,7 +441,7 @@ export default function SecurityPage() {
                             {AUDIT_ACTION_LABEL[entry.action] ?? entry.action}
                           </span>
                         </td>
-                        <td className="max-w-[240px] truncate px-3.5 py-2 text-sub">{entry.detail ?? entry.target_id ?? ''}</td>
+                        <td className="max-w-[160px] truncate px-3.5 py-2 text-sub lg:max-w-[240px]">{entry.detail ?? entry.target_id ?? ''}</td>
                         <td className="px-3.5 py-2 font-mono text-xs text-subtle">{entry.ip ?? ''}</td>
                       </tr>
                     );
