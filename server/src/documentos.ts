@@ -221,14 +221,14 @@ export function borrarFirmaTitular(): boolean {
   return habia;
 }
 
-/** El PDF con la firma, el lugar y la fecha. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
-async function conFirmaTitular(pdf: Buffer, actor: Actor, at: number): Promise<Buffer | null> {
+/** El PDF con la firma. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
+async function conFirmaTitular(pdf: Buffer, actor: Actor): Promise<Buffer | null> {
   const f = firmaTitular();
   if (!f || f.user_id !== actor.userId || !admiteFirma(pdf)) return null;
   const png = await archivo.leer(FIRMA_TITULAR, FIRMA_TITULAR, f.sha256);
   const imagen = png && (await leerFirmaPng(png));
   if (!imagen) throw new DocumentoError(500, 'file_damaged', 'La firma guardada no se puede leer. Elimínala y guárdala de nuevo.');
-  return estamparFirma(pdf, imagen, [`${f.lugar},`, fechaCorreo(at)]);
+  return estamparFirma(pdf, imagen);
 }
 
 function exigirPdf(b: Buffer): void {
@@ -727,6 +727,10 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
     }
+    // La cabecera lleva la fecha del borrador y es la de nuestra firma: tiene que ser la de hoy.
+    if (fechaCorreo(d.created_at) !== fechaCorreo(Date.now())) {
+      throw new DocumentoError(409, 'date_outdated', `Este borrador lleva la fecha del ${fechaCorreo(d.created_at)} y la firma tiene que ser del mismo día. Elimínalo y crea otro.`);
+    }
   }
   // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
   const distintos = eventosDe(docId).some((e) => e.tipo === 'subencargados_distintos');
@@ -741,7 +745,7 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   const borrador = await leerFichero(docId, 'original');
   const at = Date.now();
   // Lo que firma el cliente es el PDF ya firmado por Nubimio: su huella es la de los dos.
-  const firmado = await conFirmaTitular(borrador, actor, at);
+  const firmado = await conFirmaTitular(borrador, actor);
   const f = firmado ? await guardarFichero(docId, 'original', firmado) : fichero(docId, 'original');
   const apuntar = () => transaction(() => {
     pasarA(docId, ['borrador'], 'pendiente', at);

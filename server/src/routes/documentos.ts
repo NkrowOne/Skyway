@@ -230,7 +230,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
     admin.post('/api/documentos/firma-titular', { bodyLimit: MAX_FIRMA_BASE64 + 4096 }, async (req, reply) => {
       const b = valida(
         z.object({
-          lugar: z.string().trim().min(2, 'Indica el lugar.').max(80),
+          lugar: z.string().trim().max(80).default(''),
           png: z.string().max(MAX_FIRMA_BASE64, 'La imagen no puede pasar de 1 MB.').regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige una imagen PNG.').transform((v) => Buffer.from(v, 'base64')),
         }).strict(),
         req.body,

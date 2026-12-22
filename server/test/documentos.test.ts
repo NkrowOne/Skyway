@@ -544,6 +544,14 @@ describe('archivo', () => {
     expect((await call('GET', url, conSesion())).json.firma).toBeNull();
   });
 
+  it('un borrador de otro día no se firma: su cabecera lleva la fecha de la firma', async () => {
+    const d = (await generar()).json.documento;
+    negocioRun('UPDATE documentos SET created_at = ? WHERE id = ?', Date.now() - DIA, d.id);
+    const r = await call('POST', `/api/documentos/${d.id}/enviar`, conSesion(), { firmo: true });
+    expect([r.status, r.json.code]).toEqual([409, 'date_outdated']);
+    expect(getDocumento(d.id).estado).toBe('borrador');
+  });
+
   it('un token de API solo guarda documentación interna', async () => {
     const token = { authorization: `Bearer ${skyToken}` };
     const pdf = PDF.toString('base64');
