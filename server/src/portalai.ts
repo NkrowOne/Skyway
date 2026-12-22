@@ -77,6 +77,9 @@ export function cycleEndFrom(start: number, billingDay: number): number {
  */
 const gastoFacturable = (k: WorkspaceApiKeyRow, cycleStart: number): number => (!k.incluida && k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0);
 
+/** El presupuesto de una clave incluida lo pone y lo paga el operador: al cliente no se le enseña. */
+const presupuestoDelCliente = (k: WorkspaceApiKeyRow): number | null => (k.incluida ? null : k.budget_cents_month);
+
 /** null si la cuenta no tiene claves de IA (ni vivas ni con gasto) ni consumo en el ciclo. */
 export function portalAiSummary(workspaceId: string): PortalAi | null {
   const ws = getWorkspace(workspaceId);
@@ -88,7 +91,7 @@ export function portalAiSummary(workspaceId: string): PortalAi | null {
       name: k.name,
       prefix: k.prefix,
       status: k.status,
-      budgetCentsMonth: k.budget_cents_month,
+      budgetCentsMonth: presupuestoDelCliente(k),
       included: !!k.incluida,
       spendCentsCycle: gastoFacturable(k, cycleStart),
       lastUsedAt: k.last_used_at,
@@ -202,7 +205,7 @@ export function portalAiKeyView(k: WorkspaceApiKeyRow, cycleStart: number) {
     name: k.name,
     prefix: k.prefix,
     status: k.status,
-    budgetCentsMonth: k.budget_cents_month,
+    budgetCentsMonth: presupuestoDelCliente(k),
     included: !!k.incluida,
     spendCentsCycle: gastoFacturable(k, cycleStart),
     lastUsedAt: k.last_used_at,

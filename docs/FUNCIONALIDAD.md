@@ -4485,8 +4485,8 @@ de la cuenta, que es quien lo paga.
   despliegue. Cambiar el proyecto de cuenta o eliminarlo también la revoca.
 - **Incluida en el servicio** (`workspace_api_keys.incluida`): la administración marca
   que el consumo del proyecto va en la cuota de un servicio contratado, para no
-  cobrarlo dos veces. Cada petición se mide igual, con su coste, y gasta el
-  presupuesto de la clave y el de la cuenta, pero va a su propio cubo de
+  cobrarlo dos veces. Cada petición se mide igual, con su coste, y gasta solo el
+  presupuesto de la clave, no el de la cuenta (que es de lo que el cliente paga), pero va a su propio cubo de
   `ai_usage_hourly` (`billing = 'included'`): ni `aiCostPlusLines` ni los medidores
   del catálogo lo leen, así que no genera líneas de factura, y en los informes cuenta
   como coste sin venta. Se decide al empezar la petición; cambiar la marca no

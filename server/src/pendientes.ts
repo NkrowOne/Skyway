@@ -776,7 +776,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
     const filas = negocioAll<{ workspace_id: string; total: number }>(
       `SELECT u.workspace_id, SUM(u.sale_micros) AS total
          FROM ai_usage_hourly u JOIN workspaces w ON w.id = u.workspace_id
-        WHERE u.hour >= ? AND w.ai_enabled = 1 AND w.billing_day = ?
+        WHERE u.hour >= ? AND u.billing <> 'included' AND w.ai_enabled = 1 AND w.billing_day = ?
         GROUP BY u.workspace_id`,
       desdeHora,
       dia,

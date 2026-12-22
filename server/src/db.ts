@@ -5492,9 +5492,9 @@ export function aiUsageAggregate(workspaceId: string | null, fromHour: number, t
   ).all(...args) as AiUsageAggRow[];
 }
 
-/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, todas las vías y lo incluido en el servicio). Presupuesto de cuenta. */
+/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, las dos vías de cobro). Presupuesto de cuenta: lo incluido en un servicio tiene el suyo y no gasta este. */
 export function workspaceAiSaleMicrosSince(workspaceId: string, fromHour: number): number {
-  const row = stmt('SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ?')
+  const row = stmt("SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ? AND billing <> 'included'")
     .get(workspaceId, fromHour) as { total: number };
   return row.total;
 }

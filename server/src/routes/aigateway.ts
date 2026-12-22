@@ -84,7 +84,9 @@ import { randomToken, safeParse } from '../util';
 
 const GW_BODY_LIMIT = 8 * 1024 * 1024; // contexto largo/multimodal supera 1 MB
 
-function publicKey(k: WorkspaceApiKeyRow) {
+/** Ficha de una clave. Sin `admin`, una incluida en el servicio no enseña su presupuesto ni su gasto: no los paga el cliente. */
+function publicKey(k: WorkspaceApiKeyRow, admin: boolean) {
+  const reservado = !!k.incluida && !admin;
   return {
     id: k.id,
     name: k.name,
@@ -92,8 +94,8 @@ function publicKey(k: WorkspaceApiKeyRow) {
     provider: k.provider,
     status: k.status,
     allowed_models: safeParse<string[]>(k.allowed_models, []),
-    budget_cents_month: k.budget_cents_month,
-    spend_cents_cycle: k.spend_cents_cycle,
+    budget_cents_month: reservado ? null : k.budget_cents_month,
+    spend_cents_cycle: reservado ? 0 : k.spend_cents_cycle,
     rate_limit_rpm: k.rate_limit_rpm,
     last_used_at: k.last_used_at,
     expires_at: k.expires_at,
@@ -257,9 +259,11 @@ function preflight(
       gwError(req, reply, 402, 'Presupuesto mensual de la clave agotado.');
       return null;
     }
+    // Lo incluido en un servicio gasta solo el presupuesto de su clave, que es
+    // obligatorio: ni corta las claves que el cliente paga ni se corta por ellas.
     // Presupuesto de la CUENTA: suma de todas sus claves (también las revocadas),
     // para que repartir el consumo entre claves no esquive el tope.
-    const budget = accountBudgetCents(ctx.workspace);
+    const budget = incluida ? null : accountBudgetCents(ctx.workspace);
     if (budget != null && accountSpendCentsCycle(ctx.workspace) >= budget) {
       gwError(req, reply, 402, 'Presupuesto mensual de IA de la cuenta agotado.');
       return null;
@@ -979,7 +983,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return {
-        keys: listWorkspaceApiKeys(id).map(publicKey),
+        keys: listWorkspaceApiKeys(id).map((k) => publicKey(k, currentUser(req)?.role === 'admin')),
         ...proveedoresConfigurados(),
         aiEnabled: !!ws.ai_enabled,
         maxKeys: getAiAccountDefaults().maxKeys,
@@ -1051,7 +1055,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'ws_api_key_created', { type: 'workspace', id, detail: body.name });
       reply.code(201);
       // El secreto solo viaja aquí; se guarda hasheado.
-      return { key: secret, apiKey: publicKey(row) };
+      return { key: secret, apiKey: publicKey(row, currentUser(req)?.role === 'admin') };
     });
 
     mgmt.patch('/api/workspaces/:id/keys/:keyId', { preHandler: requireAdmin }, async (req, reply) => {
@@ -1076,7 +1080,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.expiresDays !== undefined) fields.expires_at = body.expiresDays ? Date.now() + body.expiresDays * 24 * 3600 * 1000 : null;
       updateWorkspaceApiKey(keyId, fields);
       audit(req, 'ws_api_key_updated', { type: 'workspace', id });
-      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!) };
+      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!, true) };
     });
 
     // Corte / reactivación manual (operador).
@@ -1090,7 +1094,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // que un bloqueo posterior no herede el 'dunning' de hace meses.
       updateWorkspaceApiKey(keyId, { status, suspended_by: status === 'active' ? null : 'manual' });
       audit(req, status === 'suspended' ? 'ws_api_key_block' : 'ws_api_key_unblock', { type: 'workspace', id });
-      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!) };
+      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!, true) };
     };
     mgmt.post('/api/workspaces/:id/keys/:keyId/block', { preHandler: requireAdmin }, setStatus('suspended'));
     mgmt.post('/api/workspaces/:id/keys/:keyId/unblock', { preHandler: requireAdmin }, setStatus('active'));

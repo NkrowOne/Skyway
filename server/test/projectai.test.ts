@@ -369,17 +369,33 @@ describe('IA incluida en el servicio', () => {
 
     expect(lineas()).toBe(facturadas);
     expect(portalAiSummary(ws.id)!.totalCents).toBe(antes);
-    expect(portalAiSummary(ws.id)!.keys.find((k) => k.id === json.ai.key.id)).toMatchObject({ included: true, spendCentsCycle: 0 });
-    expect(accountSpendCentsCycle(getWorkspace(ws.id)!)).toBe(cuenta + 875);
+    expect(portalAiSummary(ws.id)!.keys.find((k) => k.id === json.ai.key.id)).toMatchObject({ included: true, spendCentsCycle: 0, budgetCentsMonth: null });
+    expect(accountSpendCentsCycle(getWorkspace(ws.id)!)).toBe(cuenta);
     const vista = (await call('GET', `/api/projects/${p.id}/ai`, admin())).json;
     expect(vista).toMatchObject({ key: { included: true, spendCentsCycle: 875, budgetCentsMonth: 1000 }, usage: { requests: 1, saleCents: 0, costCents: 700 } });
     // El cliente ve que está incluida; ni el presupuesto ni las tarifas del operador.
     const suya = (await call('GET', `/api/projects/${p.id}/ai`, owner())).json;
     expect(suya).toMatchObject({ key: { included: true, spendCentsCycle: 0, budgetCentsMonth: null }, prices: [], usage: { requests: 1, saleCents: 0 } });
 
+    const clave = async (quien: Record<string, string>) =>
+      (await call('GET', `/api/workspaces/${ws.id}/keys`, quien)).json.keys.find((k: Json) => k.id === json.ai.key.id);
+    expect(await clave(owner())).toMatchObject({ included: true, budget_cents_month: null, spend_cents_cycle: 0 });
+    expect(await clave(admin())).toMatchObject({ included: true, budget_cents_month: 1000, spend_cents_cycle: 875 });
+
     // El presupuesto corta igual.
     expect((await pedir(json.key, 'msg_incluida_2')).statusCode).toBe(200);
     expect((await pedir(json.key, 'msg_incluida_3')).statusCode).toBe(402);
+  });
+
+  it('no gasta el presupuesto de la cuenta ni se corta cuando se agota', async () => {
+    const otra = createWorkspaceRow('Cuenta con tope');
+    const incluida = (await call('POST', `/api/projects/${proyecto(otra).id}/ai`, admin(), { included: true, budgetCentsMonth: 9000 })).json.key;
+    const pagada = (await call('POST', `/api/projects/${proyecto(otra).id}/ai`, admin(), {})).json.key;
+    updateWorkspaceAi(otra.id, { ai_budget_cents_month: 800 });
+    expect((await pedir(incluida, 'msg_tope_1')).statusCode).toBe(200);
+    expect((await pedir(pagada, 'msg_tope_2')).statusCode).toBe(200);
+    expect((await pedir(pagada, 'msg_tope_3')).statusCode).toBe(402);
+    expect((await pedir(incluida, 'msg_tope_4')).statusCode).toBe(200);
   });
 
   it('cambiar la marca vale desde la petición siguiente y no toca lo ya medido', async () => {
