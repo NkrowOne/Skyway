@@ -339,7 +339,7 @@ y qué instantánea es cada elemento.
 | --- | --- | --- |
 | Configuración | `/elementos/config` | `.env` y `docker-compose.override.yml` de Skyway, `deploy/.env` de Mailway, estado de git y parche con los cambios locales de cada repositorio, configuración de las copias (sin secretos) y datos del servidor |
 | Código | `/elementos/codigo` | `git bundle` de Skyway y de Mailway en su commit, y `scripts/copias/` suelto (es lo que restaura esa copia, §7) |
-| Volúmenes | `/volumenes/<nombre>` | **Todos** los volúmenes de Docker: los datos del panel (`skyway.db`, sin `builds/` ni `copias/`), los certificados de Traefik (`acme.json`), los de cada servicio (bases, subidas, rutas persistentes, pilas como WordPress o n8n), los de Mailway y cualquier otro |
+| Volúmenes | `/volumenes/<nombre>` | **Todos** los volúmenes de Docker: los datos del panel (`skyway.db`, sin `builds/`, `copias/` ni `exportaciones/`, que caducan a los 7 días y no deben sobrevivir a una supresión), los certificados de Traefik (`acme.json`), los de cada servicio (bases, subidas, rutas persistentes, pilas como WordPress o n8n), los de Mailway y cualquier otro |
 | Volcados | `/volcados/<svc_id>/volcado.sql.gz` | Volcado SQL de cada base PostgreSQL, MySQL o MongoDB en marcha (las mismas órdenes que la copia de su pestaña Backups) |
 | Imágenes | `/imagenes/<svc_id>/imagen.tar` | La imagen que corre en cada servicio de repositorio: al restaurar se vuelve a ella **sin GitHub** y sin compilar |
 | Manifiesto | `/elementos/manifiesto/manifiesto.json` | Versiones, inventario de Skyway y de Mailway, y cada elemento con su instantánea |
@@ -650,11 +650,42 @@ anterior (`facturas-AAAA.zip`: libro registro en CSV y el PDF de cada factura
 expedida, con su descriptor `facturas-AAAA.json` y su SHA-256; ver
 `paquetefacturas.ts`). Tras cada copia programada, `copias.sh` lo comprueba
 contra el descriptor y lo sube fuera del repositorio de restic, a
-`facturas-anuales/<carpeta>/facturas-AAAA.zip`, con bloqueo **COMPLIANCE**
+`facturas-anuales/<carpeta>/facturas-AAAA.zip.enc`, con bloqueo **COMPLIANCE**
 hasta el 31 de enero del séptimo año (seis años desde el cierre, art. 30 del
 Código de Comercio, y un mes de margen). Con COMPLIANCE nadie puede borrarlo
 ni acortar el plazo, tampoco con la clave maestra. A mano:
 `sudo skyway copias facturas-anuales`.
+
+Va **cifrado con la contraseña de las copias** (lleva nombres y NIF), aparte
+del cifrado del proveedor, y **autenticado**: AES-256-CBC y HMAC-SHA256 de todo
+el fichero, con dos claves independientes. Si alguien cambia un solo byte en el
+bucket, la recuperación falla y no escribe nada. En el servidor:
+
+```bash
+sudo skyway copias facturas-anuales recuperar 2027 /root/facturas-2027.zip
+```
+
+Sin el servidor, baja el objeto de la web de Backblaze y usa
+`scripts/copias/facturas-cifrado.sh`, que solo necesita bash y OpenSSL (en
+Windows, Git Bash) y pide la contraseña. El formato está en su cabecera:
+
+```bash
+bash facturas-cifrado.sh descifrar facturas-2027.zip.enc facturas-2027.zip
+```
+
+Cumplido el plazo, Legal pide borrar el paquete, pero **no se borra solo**: hasta
+que el presidente lo autorice, se queda y el panel avisa cada 30 días. Con el
+borrado autorizado, la siguiente copia programada quita todas sus versiones del
+bucket y lo apunta con la fecha en el registro (`borrado`). La autorización
+(`FACTURAS_BORRADO` en la configuración) no viaja a un servidor restaurado.
+
+```bash
+sudo skyway copias facturas-anuales autorizar-borrado   # pide escribir BORRAR
+sudo skyway copias facturas-anuales retirar-borrado
+```
+
+Solo entran las facturas expedidas y el libro registro; las recibidas (gastos)
+y los cierres entrarán cuando estén en Skyway.
 
 Necesita un bucket con bloqueo de objetos (Backblaze B2 u otro S3). Con Google
 Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a
@@ -697,6 +728,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `IMAGENES` | `si` | `no` para no copiar las imágenes de las webs |
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
+| `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
 Estado y temporales en `/var/lib/skyway-copias/` (manifiestos de las copias

@@ -3,6 +3,7 @@ import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { comprobarCopiasExternas } from './copiasexternas';
+import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
@@ -11,6 +12,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 import { paqueteFacturasTick } from './paquetefacturas';
 import { documentosTick } from './documentos';
 import { plazosTick } from './plazos';
+import { exportacionesTick } from './exportaciones';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
@@ -107,6 +109,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
   void paqueteFacturasTick(nowDate);
+  // Caché de compilación de Docker: repaso diario. Sin esperarlo y nunca lanza.
+  void cacheCompilacionTick(nowDate.getTime(), (msg) => log.warn(msg));
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
@@ -126,6 +130,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());
+  // ZIP de exportaciones caducados (7 días) y preparaciones interrumpidas.
+  void exportacionesTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
   // escribe si cambia la dirección o el nombre de este panel; nunca lanza.
   await cuentaTick();

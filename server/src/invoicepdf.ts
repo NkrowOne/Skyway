@@ -54,7 +54,8 @@ export interface InvoicePdfData {
   legalMentions: string | null;
   notes: string | null;
   paymentMethod: string | null;
-  bank: { iban: string; bic: string; bankName: string };
+  /** `holder` y `concept`: titular de la cuenta y concepto de la transferencia, los mismos que van en el correo. */
+  bank: { iban: string; bic: string; bankName: string; holder?: string; concept?: string };
   footer: string;
   // --- Presupuestos: el mismo documento con otros rótulos (todo opcional) ---
   /** Título del documento en lugar de «FACTURA…» (p. ej. «PRESUPUESTO»). */
@@ -532,9 +533,11 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   const anadeBanco = (texto: string): void => {
     for (const l of envolver(texto, ANCHO_UTIL, 8.5, false)) banco.push(l);
   };
+  if (data.bank.holder) anadeBanco(`Titular de la cuenta: ${data.bank.holder}`);
   if (data.bank.bankName) anadeBanco(`Banco: ${data.bank.bankName}`);
   if (data.bank.iban) anadeBanco(`IBAN: ${data.bank.iban}`);
   if (data.bank.bic) anadeBanco(`BIC/SWIFT: ${data.bank.bic}`);
+  if (data.bank.concept) anadeBanco(`Concepto de la transferencia: ${data.bank.concept}`);
   const bloques: { rotulo: string; lineas: string[] }[] = [
     ...(data.extraBlocks ?? []).map((b) => ({ rotulo: b.rotulo, lineas: envolver(b.texto, ANCHO_UTIL, 8.5, false) })),
     { rotulo: 'MENCIONES LEGALES', lineas: data.legalMentions ? envolver(data.legalMentions, ANCHO_UTIL, 8.5, false) : [] },
@@ -544,10 +547,10 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   ].filter((b) => b.lineas.length > 0);
 
   // Tiene que coincidir EXACTAMENTE con lo que el bloque baja el cursor
-  // (10 + 14 por fila + 38 del recuadro TOTAL): si se queda corto, la reserva no
+  // (10 + 14 por fila + 6 de aire + 38 del recuadro TOTAL): si se queda corto, la reserva no
   // alcanza y las menciones legales se van solas a una página siguiente dejando
   // los totales huérfanos en la anterior.
-  const altoTotales = 10 + filasTotales.length * 14 + 38;
+  const altoTotales = 10 + filasTotales.length * 14 + 6 + 38;
   const altoBloques = bloques.reduce((suma, b) => suma + 21 + b.lineas.length * 11, 0);
   // Los totales tienen que quedar en la última página, así que el cierre entero
   // (totales + menciones) salta de página junto si no cabe donde acabó el detalle.
@@ -566,6 +569,9 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     dibujaTextoDer(X_IMPORTE_TOTALES, y, importe, 9);
     y -= 14;
   }
+  // El recuadro sobresale 16 puntos por encima de la línea base del total: sin
+  // este aire tapaba la última fila (la cuota del IVA).
+  y -= 6;
   dibujaCaja(X_TOTALES - 8, y - 8, X_DERECHA - X_TOTALES + 8, 24, GRIS_SOMBRA);
   dibujaTexto(X_TOTALES, y, truncar(data.totalLabel ?? 'TOTAL', 110, 12, true), 12, true);
   dibujaTextoDer(X_IMPORTE_TOTALES, y, truncar(fmtImporte(data.totalCents, moneda), 190, 12, true), 12, true);

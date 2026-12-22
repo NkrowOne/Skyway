@@ -208,6 +208,21 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   portal_document_signed: { cat: 'account', admin: 'Documento firmado por el cliente', cliente: fijo('Documento firmado') },
   portal_document_uploaded: { cat: 'account', admin: 'Documento firmado subido por el cliente', cliente: fijo('Documento firmado enviado') },
   portal_document_rejected: { cat: 'account', admin: 'Documento rechazado por el cliente', cliente: fijo('Documento rechazado') },
+  // Exportación de los datos de la cuenta (RGPD 1, `exportaciones.ts`).
+  exportacion_pedida: { cat: 'account', admin: 'Exportación de datos pedida', cliente: fijo('Se ha pedido una copia de tus datos') },
+  portal_exportacion_pedida: {
+    cat: 'account',
+    admin: 'Exportación de datos pedida desde el Área de clientes',
+    cliente: fijo('Has pedido una copia de tus datos'),
+  },
+  exportacion_lista: { cat: 'account', admin: 'Exportación de datos lista', cliente: fijo('Tu copia de datos está lista para descargar') },
+  exportacion_fallida: { cat: 'account', admin: 'Exportación de datos fallida' },
+  exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
+  portal_exportacion_descargada: {
+    cat: 'account',
+    admin: 'Exportación de datos descargada por el cliente',
+    cliente: fijo('Has descargado la copia de tus datos'),
+  },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
   workspace_suspended: {
@@ -359,6 +374,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
   domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
   domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
+  domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
@@ -715,6 +731,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   system_backup_deleted: 'Copia del sistema eliminada',
   system_backup_downloaded: 'Copia del sistema descargada',
   system_prune: 'Limpieza del sistema',
+  cache_compilacion_podada: 'Caché de compilación podada',
   token_created: 'Token de API creado',
   token_deleted: 'Token de API eliminado',
   usage_ingested: 'Consumo registrado',
@@ -977,6 +994,7 @@ export const TIPO_CORREO: Record<string, string> = {
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
+  access_export: 'copia de tus datos lista',
   renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',

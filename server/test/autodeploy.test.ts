@@ -153,6 +153,22 @@ describe('auto-deploy frente a un despliegue manual fallido', () => {
   });
 });
 
+describe('último commit intentado', () => {
+  it('con dos despliegues del mismo milisegundo cuenta el último creado', async () => {
+    const { db } = await arrancar();
+    const s = crearServicio(db, 'https://example.com/acme/empate.git');
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    try {
+      desplegadoCon(db, s.id, 'a'.repeat(40));
+      desplegadoCon(db, s.id, 'e'.repeat(40));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(db.lastAttemptedCommitSha(s.id)).toBe('e'.repeat(40));
+    expect(db.lastBuiltCommitSha(s.id)).toBe('e'.repeat(40));
+  });
+});
+
 describe('auto-deploy que no puede leer la rama', () => {
   it('guarda el error y avisa con una alerta pasados 15 minutos; al recuperarse la cierra', async () => {
     const url = 'https://example.com/acme/cuatro.git';

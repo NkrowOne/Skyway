@@ -29,7 +29,7 @@ import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { skywayPublicUrl } from './sso';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
-import { RegistradorError, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
+import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
 import { id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
@@ -326,6 +326,8 @@ interface FilaDominio {
   registrador: string;
   expira_at: number | null;
   renovacion_auto: string | null;
+  ns_comprobado_at?: number | null;
+  ns_correcciones?: number;
   created_at: number;
 }
 
@@ -426,6 +428,60 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
   });
 }
 
+/** Correcciones de los servidores de nombres tras las que se deja de insistir y se avisa a una persona. */
+const NS_MAX_CORRECCIONES = 3;
+/**
+ * Días tras la compra en los que se comprueban. Después no se tocan nunca: el
+ * dominio es del cliente y puede haber cambiado sus servidores a propósito.
+ */
+const NS_VENTANA_DIAS = 3;
+
+/**
+ * Un dominio recién comprado por Skyway en Dondominio debe apuntar a su zona de
+ * Cloudflare. Se comprueba hasta verlo bien una vez, y solo los primeros días; si no coincide se corrige y se vuelve a mirar en el ciclo
+ * siguiente. Tras varias correcciones sin éxito se avisa a la administración y
+ * se para. Un fallo de red o de Dondominio se reintenta sin contar.
+ */
+async function comprobarNameservers(d: FilaDominio, nowMs: number): Promise<void> {
+  if (d.registrador !== 'dondominio' || d.ns_comprobado_at) return;
+  if (nowMs - d.created_at > NS_VENTANA_DIAS * DAY) return;
+  const correcciones = d.ns_correcciones ?? 0;
+  if (correcciones >= NS_MAX_CORRECCIONES) return;
+  let r: Awaited<ReturnType<typeof asegurarNameservers>>;
+  try {
+    r = await asegurarNameservers(d.dominio);
+  } catch (err) {
+    if (err instanceof RegistradorError) return;
+    throw err;
+  }
+  if (r.estado === 'corregidos') {
+    const n = correcciones + 1;
+    negocioRun('UPDATE registros_dominio SET ns_correcciones = ? WHERE id = ?', n, d.id);
+    auditSystem('domain_nameservers_fixed', `${d.dominio}: ${r.antes.join(', ') || 'ninguno'} → ${r.despues.join(', ')}`.slice(0, 500), d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+    if (n >= NS_MAX_CORRECCIONES) {
+      await notifyAdmin({
+        subject: `Servidores de nombres sin aplicar: ${d.dominio}`,
+        label: 'Dominio',
+        preheader: `Dondominio no aplica los servidores de nombres de Cloudflare a ${d.dominio}.`,
+        heading: 'Servidores de nombres sin aplicar',
+        alertTitle: `Servidores de nombres sin aplicar: ${d.dominio}`,
+        paragraphs: [
+          `Se han puesto ${n} veces los servidores de nombres de Cloudflare en Dondominio y siguen sin coincidir. La web y el correo del cliente no funcionarán hasta que el dominio apunte a Cloudflare.`,
+          'Revisa el dominio en el panel de Dondominio.',
+        ],
+        details: [
+          { label: 'Dominio', value: d.dominio },
+          { label: 'Cuenta', value: nombreCuenta(d.workspace_id) },
+        ],
+        workspaceId: d.workspace_id,
+        dedupeKey: `ns-dominio:${d.dominio}`,
+      });
+    }
+    return;
+  }
+  negocioRun('UPDATE registros_dominio SET ns_comprobado_at = ? WHERE id = ?', nowMs, d.id);
+}
+
 /** Lo que toca a un dominio en este ciclo. Lanza solo errores inesperados (los aísla quien llama). */
 async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   // 1. Caducidad: la que dio el registrador o, si no la dio, el alta más un año.
@@ -448,6 +504,9 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       if (!(err instanceof RegistradorError)) throw err;
     }
   }
+
+  // 2 bis. Servidores de nombres de Cloudflare en Dondominio.
+  await comprobarNameservers(d, nowMs);
 
   const p = periodo(d.dominio, expira);
   if (p && (p.estado === 'hecha' || p.estado === 'automatica' || p.estado === 'caducado' || p.estado === 'fallida')) return;
@@ -577,7 +636,7 @@ export async function renovacionesDominioTick(nowMs: number): Promise<void> {
   let dominios: FilaDominio[] = [];
   try {
     dominios = negocioAll<FilaDominio>(
-      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, created_at FROM registros_dominio WHERE estado = 'hecho' ORDER BY dominio",
+      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at FROM registros_dominio WHERE estado = 'hecho' ORDER BY dominio",
     );
   } catch {
     return;
