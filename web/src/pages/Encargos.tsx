@@ -6,6 +6,7 @@ import { api } from '../api';
 import { AjustesEncargos } from '../components/encargos/AjustesEncargos';
 import { DetalleEncargo } from '../components/encargos/DetalleEncargo';
 import { NuevoEncargo } from '../components/encargos/NuevoEncargo';
+import { FilaFiltros } from '../components/listas';
 import { Button, Chip, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge } from '../components/ui';
 import { ETAPA, Encargo, EtapaEncargo, ResumenEncargos, TIPO } from '../encargosweb';
 import { useMediaQuery } from '../hooks';
@@ -30,7 +31,6 @@ export default function EncargosPage() {
       <PageHeader
         eyebrow="Negocio"
         title="Webs a medida"
-        description="Producción de cada encargo, desde el presupuesto aceptado hasta la entrega. La publicación necesita la conformidad del cliente y la aprobación de Nubimio."
         actions={
           <Button onClick={() => setCreando(true)}>
             <Plus size={14} /> Crear encargo
@@ -80,7 +80,8 @@ function Lista() {
     <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
       {(ancho || !seleccion) && (
         <section className="card min-w-0 self-start overflow-hidden">
-          <div className="flex min-w-0 gap-1 overflow-x-auto border-b border-line px-5 py-3 [scrollbar-width:none]" role="group" aria-label="Filtrar por etapa">
+          <div className="border-b border-line px-5 py-3">
+            <FilaFiltros etiqueta="Filtrar por etapa">
             <Chip active={etapa === ''} onClick={() => setEtapa('')}>
               Abiertos
             </Chip>
@@ -90,6 +91,7 @@ function Lista() {
                 {(resumen.data?.porEtapa[x] ?? 0) > 0 && <span className="tnum text-acc-soft">{resumen.data?.porEtapa[x]}</span>}
               </Chip>
             ))}
+          </FilaFiltros>
           </div>
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4" aria-busy>

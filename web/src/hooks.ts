@@ -55,6 +55,51 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+/**
+ * Para una fila que se desliza en horizontal: desvanece el borde por el que
+ * queda contenido y mantiene a la vista el elemento elegido (`elegido`, un
+ * selector). Devuelve el estilo que lleva la fila.
+ */
+export function useDesborde(ref: React.RefObject<HTMLElement | null>, elegido?: string): React.CSSProperties | undefined {
+  const [borde, setBorde] = useState('');
+  const medir = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const izquierda = el.scrollLeft > 2;
+    const derecha = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setBorde(`${izquierda ? 'i' : ''}${derecha ? 'd' : ''}`);
+  }, [ref]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.addEventListener('scroll', medir, { passive: true });
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => {
+      el.removeEventListener('scroll', medir);
+      observador.disconnect();
+    };
+  }, [ref, medir]);
+
+  // Sin lista de dependencias: el contenido cambia de ancho cuando llegan los
+  // contadores, y ningún observador avisa de eso. Medir no pinta si no cambia.
+  useEffect(medir);
+
+  // Al entrar con un filtro en la dirección, el elegido puede quedar fuera de la vista.
+  useEffect(() => {
+    const el = ref.current;
+    const dentro = elegido ? el?.querySelector<HTMLElement>(elegido) : null;
+    if (!el || !dentro) return;
+    const fin = dentro.offsetLeft + dentro.offsetWidth;
+    if (dentro.offsetLeft < el.scrollLeft || fin > el.scrollLeft + el.clientWidth) el.scrollLeft = fin - el.clientWidth + 28;
+  }, [ref, elegido]);
+
+  if (!borde) return undefined;
+  const mascara = `linear-gradient(to right, ${borde.includes('i') ? 'transparent, #000 28px' : '#000'}, ${borde.includes('d') ? '#000 calc(100% - 28px), transparent' : '#000'})`;
+  return { maskImage: mascara, WebkitMaskImage: mascara };
+}
+
 /** Estado persistido en localStorage (JSON). */
 export function useLocalStorage<T>(key: string, initial: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(() => {
