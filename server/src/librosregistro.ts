@@ -362,7 +362,7 @@ function comprobarGasto(g: GastoVista): Comprobacion[] {
   const r: Comprobacion[] = [];
   const nombre = nombreGasto(g);
   const iva = ivaDelGasto(g);
-  if (!g.nif && iva.cuotaCents !== 0 && g.deducible_pct > 0) r.push(deGasto('nif_proveedor', g, `Falta el NIF del proveedor (${nombre}) y su IVA se deduce.`));
+  if (!g.nif && iva.cuotaCents !== 0 && g.deducible_pct > 0) r.push(deGasto('nif_proveedor', g, `Falta el NIF del proveedor (${nombre}) y el gasto tiene IVA deducible.`));
   if (Math.abs(iva.cuotaCents - cuotaDe(g.base_cents, iva.tipo)) > 1) {
     r.push(deGasto('cuota', g, `En ${nombre}, el ${iva.tipo} % de ${eur(g.base_cents)} no da ${eur(iva.cuotaCents)}.`));
   }
@@ -414,7 +414,7 @@ export function librosRegistro(anio: number, trimestre: Trimestre): LibrosRegist
   const recibidas = gastos.map((g) => filaDeGasto(g, numeros.get(g.id)!, actividad));
 
   const comprobaciones: Comprobacion[] = [];
-  if (!actividad.codigo) comprobaciones.push({ clave: 'actividad', detalle: 'Falta la actividad (código, tipo y epígrafe). Se indica en Skyway, en Contabilidad → Ajustes.', factura: null, gasto: null });
+  if (!actividad.codigo) comprobaciones.push({ clave: 'actividad', detalle: 'Falta la actividad (código, tipo y epígrafe). Indícala en Skyway, en Contabilidad → Ajustes.', factura: null, gasto: null });
   comprobaciones.push(
     ...comprobarNumeracion(expedidas, anio, fin),
     ...delPeriodo.filter((f) => !enEuros(f)).map((f) => deFactura('moneda', f, `La factura ${f.number ?? f.id} está en ${f.currency.toUpperCase()} y no entra en el libro.`)),
