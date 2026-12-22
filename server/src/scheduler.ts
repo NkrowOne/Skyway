@@ -19,6 +19,7 @@ import { altasTick } from './altaweb';
 import { whatsappTick } from './whatsapp';
 import { cortesImpagoTick } from './corteimpago';
 import { renovacionesTick } from './renovaciones';
+import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
@@ -139,6 +140,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void vigilarDominiosTick(nowDate.getTime());
   // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
   await pendientesTick(nowDate);
+  // Precios rebajados desde el panel de Nubimio que un reinicio dejó sin avisar.
+  await avisoPreciosTick();
   if (!(await dockerAvailable())) return;
   try {
     // Contraseñas de aplicación que Mailway ha invalidado al cambiar de motor:

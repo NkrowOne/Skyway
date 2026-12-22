@@ -697,6 +697,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   service_stop_command: 'Orden de parada del servicio modificada',
   service_updated: 'Servicio modificado',
   sessions_rotated: 'Sesiones cerradas',
+  price_lowered: 'Precio reducido desde el panel de Nubimio',
   settings_updated: 'Ajustes modificados',
   setup: 'Instalación inicial',
   site_access_created: 'Acceso a la web creado',

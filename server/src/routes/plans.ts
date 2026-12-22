@@ -15,6 +15,7 @@ import {
 } from '../db';
 import { METER_EXCESO_CPU, METER_EXCESO_RAM, consumoDeCuenta, medidoresDeExceso, productosDeExceso, workspacePlan } from '../quota';
 import { excesoPrevisto, faltaProductoDeExceso, sumaSobreTope, suscribirExcesoDelPlan } from '../tope';
+import { anotarRebaja, rebajaDePlan } from '../avisoprecios';
 import { sanitizeModules } from '../modules';
 import { PlanRow } from '../types';
 import { safeParse } from '../util';
@@ -186,6 +187,7 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
       if (tocaConsumo && futuro.consumption_mode === 'ampliable') for (const w of cuentas) suscribirExcesoDelPlan(w, getPlan(id));
     });
     audit(req, 'plan_updated', { type: 'plan', id, detail: getPlan(id)!.name });
+    anotarRebaja(req, `Plan «${plan.name}»`, rebajaDePlan(plan, getPlan(id)!), { type: 'plan', id });
     return { plan: publicPlan(getPlan(id)!) };
   });
 
@@ -204,6 +206,7 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
     }
     deletePlan(id);
     audit(req, 'plan_deleted', { type: 'plan', id, detail: plan.name });
+    anotarRebaja(req, `Plan «${plan.name}»`, ['eliminado'], { type: 'plan', id });
     return { ok: true };
   });
 }

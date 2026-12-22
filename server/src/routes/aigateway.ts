@@ -3,6 +3,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, rebajaDeTarifaIa } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import {
   countLiveWorkspaceApiKeys,
@@ -1259,8 +1260,20 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (req.authMethod === 'gestion' && body.url !== undefined && body.url !== (getPricesConfig().url ?? '')) {
         return exigirSesionDeSkyway(reply, 'La fuente de las tarifas se cambia en Skyway, con la sesión iniciada.');
       }
+      const antes = getPricesConfig();
       setPricesConfig(body);
       audit(req, 'ai_prices_config_updated', { type: 'system', id: 'ai-gateway' });
+      const ahora = getPricesConfig();
+      anotarRebaja(
+        req,
+        'Tarifas de IA',
+        [
+          ahora.defaultMarginPct < antes.defaultMarginPct ? `margen predeterminado ${antes.defaultMarginPct} % → ${ahora.defaultMarginPct} %` : '',
+          antes.currency !== ahora.currency ? `moneda ${antes.currency} → ${ahora.currency}` : '',
+          antes.fxRate !== null && ahora.fxRate !== null && ahora.fxRate < antes.fxRate ? `cambio del dólar ${antes.fxRate} → ${ahora.fxRate}` : '',
+        ].filter(Boolean),
+        { type: 'system', id: 'ai-gateway' },
+      );
       return { sync: getPricesConfig() };
     });
 
@@ -1337,6 +1350,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // (los del panel vienen redondeados y perderían precisión).
       if (!untouched) setModelPriceExtras(m, extras);
       audit(req, 'ai_model_price_set', { type: 'system', id: 'ai-gateway', detail: m });
+      anotarRebaja(req, `Tarifa de IA de «${m}»`, rebajaDeTarifaIa(prev, getModelPrice(m)), { type: 'system', id: 'ai-gateway' });
       return { ok: true };
     });
 
@@ -1461,8 +1475,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
 
     mgmt.delete('/api/ai/gateway/prices/:model', { preHandler: requireAdmin }, async (req, reply) => {
       const { model } = req.params as { model: string };
+      const prev = getModelPrice(String(model || '').trim());
       deleteModelPrice(String(model || '').trim());
       audit(req, 'ai_model_price_deleted', { type: 'system', id: 'ai-gateway', detail: String(model) });
+      anotarRebaja(req, `Tarifa de IA de «${model}»`, rebajaDeTarifaIa(prev, undefined), { type: 'system', id: 'ai-gateway' });
       // Un modelo permitido sin precio no se sirve con el cobro por coste + margen:
       // desde el panel, la tarifa automática se repone ahora. Con un token o una
       // clave de gestión no se sale a internet (como en «Actualizar ahora»): la
