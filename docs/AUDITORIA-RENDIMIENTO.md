@@ -360,6 +360,10 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
 
 ### 5.4 Web
 
+- **Hecho**: el panel sale comprimido. La compilación deja una copia en brotli y
+  gzip de cada fichero de texto (`web/scripts/comprimir.mjs`) y `app.ts` la sirve
+  con `preCompressed`: de 1.791 kB a 484 kB, sin gasto de procesador por visita.
+  Las respuestas de `/api` siguen sin comprimir.
 - `Workspace.tsx` (75 kB) carga cinco pestañas y seis modales aunque se vea
   una; `lazy()` por pestaña. Esfuerzo: bajo.
 - La página de alertas pide `/alerts` dos veces cada 15 s (lista y campana con
