@@ -240,6 +240,10 @@ export interface BrandMail {
   noReply?: boolean;
   /** Sin la despedida «Un saludo, El equipo de…»: los códigos de un solo uso, que son una línea. */
   sinFirma?: boolean;
+  /** Pie sin la actividad ni la dirección de la empresa. */
+  pieBreve?: boolean;
+  /** Solo por Mailway, con su remitente: sin el SMTP de respaldo. */
+  sinRespaldo?: boolean;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
   /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
   kind?: string;
@@ -592,32 +596,61 @@ function conLineaWhatsapp(msg: BrandMail): BrandMail {
 /** Adjuntos que admite Mailway por mensaje (`MAX_ADJUNTOS`), contando las imágenes en línea. */
 const MAX_ADJUNTOS_MAILWAY = 5;
 
+export interface MensajeDeMarca {
+  asunto: string;
+  html: string;
+  htmlSinImagenes: string;
+  text: string;
+  imagenes: ImagenCorreo[];
+}
+
+/** Lo que recibirá el destinatario: lo mismo para enviarlo que para la vista previa. */
+export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
+  const conLinea = conLineaWhatsapp(msg);
+  const base = contextoMarca();
+  const ctx: ContextoMarca = {
+    ...base,
+    // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
+    ...(conLinea === msg ? {} : { whatsapp: '' }),
+    ...(msg.pieBreve ? { activity: '', address: '' } : {}),
+  };
+  // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
+  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: (msg.attachments ?? []).length + 4 <= MAX_ADJUNTOS_MAILWAY });
+  return {
+    asunto: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
+    html: ctx.logo ? html : htmlSinLogo,
+    htmlSinImagenes: htmlSinLogo,
+    text,
+    imagenes,
+  };
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
-export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
+export async function sendBrandMail(
+  msg: BrandMail,
+): Promise<{ ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string }> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
-    const conLinea = conLineaWhatsapp(msg);
-    // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
-    const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
-    // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
-    const propios = msg.attachments ?? [];
-    const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: propios.length + 4 <= MAX_ADJUNTOS_MAILWAY });
+    const m = montarBrandMail(msg);
     const r = await deliverMail(
       {
         to,
-        subject: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
-        text,
-        html: ctx.logo ? html : htmlSinLogo,
-        htmlSinImagenes: htmlSinLogo,
+        subject: m.asunto,
+        text: m.text,
+        html: m.html,
+        htmlSinImagenes: m.htmlSinImagenes,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
-        attachments: [...imagenes.map((i) => ({ filename: i.filename, content: i.content, contentType: 'image/png', contentId: i.cid })), ...propios],
+        attachments: [
+          ...m.imagenes.map((i) => ({ filename: i.filename, content: i.content, contentType: 'image/png', contentId: i.cid })),
+          ...(msg.attachments ?? []),
+        ],
       },
-      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },
+      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo },
     );
-    return r.ok ? { ok: true, transport: r.transport } : { ok: false, error: r.error };
+    return r;
   } catch (err) {
     return { ok: false, error: (err instanceof Error ? err.message : 'error desconocido').slice(0, 300) };
   }

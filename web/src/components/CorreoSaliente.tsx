@@ -12,6 +12,7 @@ import type {
   TransporteCorreo,
 } from '../plataforma';
 import { cx, fmtDateTime } from '../utils';
+import CorreosPreparados from './CorreosPreparados';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useToast } from './ui';
 
 /** Tipos de correo que envía Skyway, en español legible. */
@@ -31,6 +32,7 @@ const TIPO_CORREO: Record<string, string> = {
   brand: 'Aviso',
   admin_notice: 'Aviso interno',
   test: 'Prueba',
+  preparado: 'Correo preparado',
 };
 
 export function tipoCorreo(kind: string): string {
@@ -238,6 +240,8 @@ export default function CorreoSaliente() {
           </form>
         </>
       )}
+
+      <CorreosPreparados />
 
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
