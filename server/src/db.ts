@@ -536,7 +536,7 @@ export function initDb(): void {
     -- encadenado por huella SHA-256. Esquema RESERVADO ("puertas abiertas"): se
     -- crea vacío para que activar Verifactu no exija reconstruir tablas pobladas.
     -- La lógica de huella/QR/remisión a la AEAT se implementa en una fase posterior
-    -- (no obligatorio hasta 2027, RDL 15/2025).
+    -- (obligatorio desde el 6-10-2028, RDL 43/2026).
     CREATE TABLE IF NOT EXISTS invoice_ledger (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL,
