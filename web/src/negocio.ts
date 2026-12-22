@@ -44,7 +44,7 @@ export interface QuoteTotals {
   once: QuoteBucket;
   monthly: QuoteBucket;
   yearly: QuoteBucket;
-  dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number };
+  dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
 }
 
 export interface QuoteInput {
@@ -177,6 +177,7 @@ export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
   defaultTerms: string;
+  mailOnlyTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /** Inicio de cuotas y servicios de los presupuestos nuevos. */

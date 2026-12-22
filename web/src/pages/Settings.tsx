@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
+import RegistrosContenedores from '../components/RegistrosContenedores';
 import CloudflareSettings from '../components/CloudflareSettings';
 import DominiosSettings from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
@@ -971,6 +972,21 @@ export default function SettingsPage() {
         }
       >
         <AislamientoRed />
+      </SettingsSection>
+
+      <SettingsSection
+        id="registros-contenedores"
+        icon={<ScrollText size={15} />}
+        iconClass="text-acc-soft"
+        title="Registros de los contenedores"
+        description={
+          <>
+            Los registros de las webs y del panel llevan la IP de las visitas, y la política de privacidad fija su plazo.
+            Los de Mailway no se tocan: contienen el tráfico del correo, que la ley obliga a guardar 12 meses.
+          </>
+        }
+      >
+        <RegistrosContenedores />
       </SettingsSection>
 
       <SettingsSection

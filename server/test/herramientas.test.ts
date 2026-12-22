@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leerSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import {
   closeDb,
@@ -391,7 +392,7 @@ describe('herramienta mailway: conectar con el token de la entrada estándar', (
     expect(mw.calls.map((c) => c.host)).toEqual(['skyway-correo-panel:8080', 'mail-panel.example.com']);
     expect(mw.calls[1].auth).toBe(`Bearer ${MW_TOKEN}`);
 
-    expect(getSetting('mailway.token')).toBe(MW_TOKEN);
+    expect(leerSecreto('mailway.token')).toBe(MW_TOKEN);
     expect(getSetting('mailway.baseUrl')).toBe(MW_BASE);
     expect(getSetting('mailway.serviceId')).toBe(panel.id);
     // Otra conexión: el token de Traefik anterior ya no vale.
@@ -410,7 +411,7 @@ describe('herramienta mailway: conectar con el token de la entrada estándar', (
     mw.calls = [];
     const tr = await app.inject({ method: 'GET', url: '/api/traefik/mailway' });
     expect(tr.statusCode).toBe(200);
-    expect(getSetting('mailway.traefikToken')).toBe(TRAEFIK_TOKEN);
+    expect(leerSecreto('mailway.traefikToken')).toBe(TRAEFIK_TOKEN);
     expect(mw.calls.some((c) => c.traefik === TRAEFIK_TOKEN)).toBe(true);
   });
 

@@ -89,6 +89,12 @@ export function productPeriod(p: ProductRow): 'once' | 'monthly' | 'yearly' {
   return p.interval === 'yearly' ? 'yearly' : 'monthly';
 }
 
+/** La misma periodicidad, con el nombre que usa la API del portal para un pago único. */
+export function productInterval(p: ProductRow): 'one_off' | 'monthly' | 'yearly' {
+  const period = productPeriod(p);
+  return period === 'once' ? 'one_off' : period;
+}
+
 /**
  * Líneas del presupuesto con el texto, el precio, el IVA (lo resuelve
  * `normalizeLines` desde el producto) y la periodicidad del catálogo, salvo lo

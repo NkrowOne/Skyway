@@ -16,6 +16,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leerSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { aplicarDnsDominios } from '../src/cloudflaredns';
@@ -259,7 +260,7 @@ describe('Ajustes → Cloudflare: el token del administrador', () => {
     expect(r.json.config).toMatchObject({ configured: true, hint: TOKEN_OP.slice(-4), lastError: null });
     expect(r.json.config.zones).toMatchObject({ names: ['operador.com', 'plataforma.net'], total: 2 });
     expect(r.raw).not.toContain(TOKEN_OP);
-    expect(getSetting('cloudflare.token')).toBe(TOKEN_OP);
+    expect(leerSecreto('cloudflare.token')).toBe(TOKEN_OP);
     // Se ha verificado con el token como Bearer, y solo con lecturas.
     expect(cf.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['GET /user/tokens/verify', 'GET /zones']);
     expect(cf.calls.every((c) => c.auth === `Bearer ${TOKEN_OP}`)).toBe(true);
@@ -278,7 +279,7 @@ describe('Ajustes → Cloudflare: el token del administrador', () => {
     expect(r.json.zones.total).toBe(2);
     // Token de cuenta (cfat_): la cuenta sale de sus zonas y se verifica en la ruta de la cuenta.
     expect(cf.calls.map((c) => c.path)).toEqual(['/zones', '/accounts/cuenta1/tokens/verify', '/zones']);
-    expect(getSetting('cloudflare.token')).toBe(TOKEN_OP);
+    expect(leerSecreto('cloudflare.token')).toBe(TOKEN_OP);
 
     cf.tokens.get(TOKEN_OP)!.status = 'disabled';
     try {
@@ -391,7 +392,7 @@ describe('herramienta cloudflare.js conectar', () => {
     expect(r.err).toEqual([]);
     expect(r.out).toEqual(['{"ok":true,"zones":2}']);
     expect(r.leerEntrada).toHaveBeenCalledTimes(1);
-    expect(getSetting('cloudflare.token')).toBe(TOKEN_OP);
+    expect(leerSecreto('cloudflare.token')).toBe(TOKEN_OP);
     const auditados = listAudit({ action: 'cloudflare_token_saved' });
     expect(auditados).toHaveLength(antes + 1);
     expect(auditados.find((a) => a.actor === 'sistema')).toMatchObject({ target_type: 'system', target_id: 'cloudflare', ip: null });
@@ -734,7 +735,7 @@ describe('importación de Railway: solo los dominios que el administrador marca'
 
 describe('propietarios y miembros: nunca se usa el token del operador', () => {
   it('ni al crear servicios o pilas ni al editar dominios sale una sola petición, aunque el dominio viva en las zonas del operador', async () => {
-    expect(getSetting('cloudflare.token')).toBe(TOKEN_OP);
+    expect(leerSecreto('cloudflare.token')).toBe(TOKEN_OP);
     // Cualquier llamada de red queda anotada (y falla): no debe haber ninguna.
     const llamadas: string[] = [];
     vi.stubGlobal(

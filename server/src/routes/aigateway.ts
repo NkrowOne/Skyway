@@ -1,10 +1,11 @@
 import { once } from 'node:events';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
+import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeTarifaIa } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
+import { claveValida, estadoIaInterna, guardarIaInterna } from '../iainterna';
 import {
   countLiveWorkspaceApiKeys,
   createWorkspaceApiKey,
@@ -73,6 +74,7 @@ import {
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { disableProjectAi } from '../projectai';
+import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -1165,6 +1167,22 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return configActual();
     });
 
+    // IA de uso interno: su clave es otra y solo se cambia con la sesión del
+    // navegador. Se comprueba al guardarla y nunca se devuelve.
+    mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
+    mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const body = z
+        .object({ clave: z.string().trim().max(500).optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
+        .strict()
+        .parse(req.body ?? {});
+      if (body.clave && (await claveValida(body.clave)) === false) {
+        return reply.code(400).send({ error: 'Anthropic no reconoce esa clave. Comprueba que esté completa y activa.', code: 'clave_no_valida' });
+      }
+      const estado = guardarIaInterna(body);
+      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: [body.clave !== undefined ? (body.clave ? 'clave nueva' : 'clave eliminada') : '', body.topeCents !== undefined ? 'tope' : ''].filter(Boolean).join(', ') });
+      return estado;
+    });
+
     // Coste del operador por modelo y margen frente al PVP del catálogo (informativo).
     // El coste se maneja en la UI como céntimos por millón de tokens (p. ej. 30 = 0,30 €/M);
     // se persiste en micro-céntimos por Mtok (×1e6) para no perder decimales.
@@ -1232,9 +1250,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return result;
     });
 
-    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet, así
-    // que exige sesión de navegador además de admin (no se dispara con un token).
-    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdmin, requireSession] }, async (req) => {
+    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet: con límite.
+    const limiteTarifas = rateLimit({ max: 6, windowMs: 10 * 60_000, code: 'rate_limited' });
+    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdminSinGestion, limiteTarifas] }, async (req) => {
       const result = await syncAiModelPrices('manual');
       audit(req, 'ai_prices_sync', { type: 'system', id: 'ai-gateway', detail: result.ok ? `fuente ${result.source}` : result.error ?? 'error' });
       return result;

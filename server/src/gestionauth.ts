@@ -116,6 +116,24 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
   'GET /api/legal/documentos',
+  // Documentos y contratos: el archivo, enviarlos a la firma y revisar lo
+  // firmado. Ninguna firma por el cliente; el código solo va a su correo.
+  'GET /api/documentos',
+  'GET /api/documentos/tipos',
+  'POST /api/documentos/generar',
+  'POST /api/documentos/subir',
+  'GET /api/documentos/:id',
+  'PATCH /api/documentos/:id',
+  'DELETE /api/documentos/:id',
+  'GET /api/documentos/:id/ficheros/:clase',
+  'POST /api/documentos/:id/enviar',
+  'POST /api/documentos/:id/avisar',
+  'POST /api/documentos/:id/anular',
+  'POST /api/documentos/:id/archivar',
+  'POST /api/documentos/:id/firmado',
+  'POST /api/documentos/:id/revisar',
+  'GET /api/workspaces/:id/documentos',
+  'PUT /api/workspaces/:id/casos',
   'GET /api/modules',
 
   // Facturas: emitir, corregir, cobrar y enviar. Sin el enlace de pago de
@@ -172,6 +190,17 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Remitente de las propuestas: datos públicos del aviso legal.
   'GET /api/remitente',
   'PUT /api/remitente',
+
+  // Captación: el embudo (solo lectura) y el borrador de presupuesto de una
+  // oportunidad. Lo que contestan negocios y clientes: leerlo y contestarlo es de
+  // una persona, mensaje a mensaje. Sin las claves, los buzones ni la IA interna.
+  'GET /api/captacion-admin/embudo',
+  'POST /api/captacion-admin/oportunidades/:slug/presupuesto',
+  'GET /api/captacion-admin/respuestas',
+  'GET /api/captacion-admin/respuestas/:id',
+  'POST /api/captacion-admin/respuestas/:id/enviar',
+  'POST /api/captacion-admin/respuestas/:id/atendida',
+  'POST /api/captacion-admin/respuestas/:id/baja',
 
   // Solicitudes que llegan por la web.
   'GET /api/requests',

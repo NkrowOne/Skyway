@@ -118,6 +118,9 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
+  se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
+  tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos
@@ -195,6 +198,13 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
   los acepte. La aceptación del administrador nunca cuenta como la del
   cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
+- **Documentos y contratos** (`documentos.ts`, `routes/documentos.ts`,
+  [docs/DOCUMENTOS.md](docs/DOCUMENTOS.md)): lo firmado no cambia; firmas y
+  hechos solo se añaden (lo impide un disparador). La administración nunca firma
+  por el cliente y un token de API no firma ni envía nada. Los PDF van cifrados
+  con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
+  huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
+  textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

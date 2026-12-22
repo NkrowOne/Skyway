@@ -5,11 +5,21 @@
 #        ssh -L 4000:127.0.0.1:4000 TU_USUARIO@IP-DEL-SERVIDOR   -> luego abre http://localhost:4000
 #      y crea tu cuenta.
 
+# Tope de tamaño de los registros de cada contenedor (los días, 90 como máximo,
+# los recorta Skyway: server/src/registroscontenedores.ts). Todo servicio nuevo
+# lo lleva: lo comprueba server/test/registroscontenedores.test.ts.
+x-registros: &registros
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   skyway:
     build: .
     container_name: skyway
     restart: unless-stopped
+    logging: *registros
     environment:
       DATA_DIR: /data
       # Dominio del panel (UN nombre: va tal cual en la regla Host() de abajo).
@@ -60,6 +70,7 @@ services:
     image: traefik:v3.7.22
     container_name: skyway-traefik
     restart: unless-stopped
+    logging: *registros
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false

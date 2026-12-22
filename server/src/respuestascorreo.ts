@@ -149,7 +149,13 @@ async function sesion(c: { sessionUrl: string; usuario: string; clave: string })
   return { apiUrl: api.toString(), accountId };
 }
 
-async function llamar(c: { sessionUrl: string; usuario: string; clave: string }, metodos: unknown[]): Promise<any[]> {
+export interface CredencialesJmap {
+  sessionUrl: string;
+  usuario: string;
+  clave: string;
+}
+
+export async function llamarJmap(c: CredencialesJmap, metodos: unknown[]): Promise<any[]> {
   const s = await sesion(c);
   const conCuenta = (metodos as [string, Record<string, unknown>, string][]).map(([n, args, tag]) => [n, { accountId: s.accountId, ...args }, tag]);
   const r = await pedir(s.apiUrl, c, { using: USING, methodCalls: conCuenta });
@@ -204,14 +210,30 @@ export function quitarCita(texto: string): string {
   return out.join('\n').trim();
 }
 
+/** Un `Email` de JMAP como respuesta: texto sin la cita y si el servidor validó al remitente. */
+export function respuestaDeJmap(e: any): Respuesta {
+  const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
+  const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
+  const plano = partes(e.textBody).join('\n');
+  const html = plano.trim() ? '' : partes(e.htmlBody).join('\n');
+  const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
+  const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
+  const t = Date.parse(e.receivedAt);
+  // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
+  // recibió comprobó DMARC (o DKIM y SPF) del remitente.
+  const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
+  const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
+  return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
+}
+
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */
 export async function leerRespuestas(): Promise<Respuesta[]> {
   const c = credenciales();
   if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
-  const r = await llamar(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']]);
+  const r = await llamarJmap(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']]);
   const inbox = r.find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
   if (typeof inbox !== 'string') throw new RespuestasError('No se encuentra el buzón de entrada.');
-  const r2 = await llamar(c, [
+  const r2 = await llamarJmap(c, [
     ['Email/query', { filter: { inMailbox: inbox, notKeyword: '$seen' }, sort: [{ property: 'receivedAt', isAscending: true }], limit: POR_PASADA }, 'q'],
     [
       'Email/get',
@@ -227,27 +249,14 @@ export async function leerRespuestas(): Promise<Respuesta[]> {
   ]);
   const lista = r2.find((m) => m[0] === 'Email/get')?.[1]?.list;
   if (!Array.isArray(lista)) return [];
-  return lista.map((e: any): Respuesta => {
-    const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
-    const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
-    const plano = partes(e.textBody).join('\n');
-    const html = plano.trim() ? '' : partes(e.htmlBody).join('\n');
-    const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
-    const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
-    const t = Date.parse(e.receivedAt);
-    // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
-    // recibió comprobó DMARC (o DKIM y SPF) del remitente.
-    const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
-    const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
-    return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
-  });
+  return lista.map(respuestaDeJmap);
 }
 
 /** Marca el correo como leído (`$seen`): no se vuelve a procesar. */
 export async function marcarProcesada(id: string): Promise<void> {
   const c = credenciales();
   if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
-  const r = await llamar(c, [['Email/set', { update: { [id]: { 'keywords/$seen': true } } }, 's']]);
+  const r = await llamarJmap(c, [['Email/set', { update: { [id]: { 'keywords/$seen': true } } }, 's']]);
   const res = r.find((m) => m[0] === 'Email/set')?.[1];
   if (res?.notUpdated?.[id]) throw new RespuestasError('El servidor de correo no ha marcado la respuesta como leída.');
 }

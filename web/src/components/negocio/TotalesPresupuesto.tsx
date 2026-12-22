@@ -44,6 +44,7 @@ export function TotalesPresupuesto({ totals, currency, depositPct }: { totals: Q
   const hayUnico = !vacio(totals.once);
   const hayMes = !vacio(totals.monthly);
   const hayAno = !vacio(totals.yearly);
+  const anualidad = totals.dueOnAccept.firstYearCents ?? 0;
   if (!hayUnico && !hayMes && !hayAno) {
     return <p className="text-xs text-subtle">Añade líneas con precio para ver los totales.</p>;
   }
@@ -52,14 +53,15 @@ export function TotalesPresupuesto({ totals, currency, depositPct }: { totals: Q
       {hayUnico && <Bloque titulo="Pago único" b={totals.once} currency={currency} sufijo="" />}
       {hayMes && <Bloque titulo="Cada mes" b={totals.monthly} currency={currency} sufijo=" /mes" />}
       {hayAno && <Bloque titulo="Cada año" b={totals.yearly} currency={currency} sufijo=" /año" />}
-      {hayUnico && (
+      {(hayUnico || anualidad > 0) && (
         <div className="rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5">
           <Fila
-            label={depositPct < 100 ? `Al aceptar (anticipo del ${numero(depositPct)} %)` : 'Al aceptar'}
+            label={hayUnico && depositPct < 100 ? `Al aceptar (anticipo del ${numero(depositPct)} %)` : 'Al aceptar'}
             value={dinero(totals.dueOnAccept.totalCents, currency)}
             strong
           />
-          {depositPct < 100 && (
+          {anualidad > 0 && <p className="mt-1 text-micro leading-4 text-subtle">Incluye la primera anualidad ({dinero(anualidad, currency)}).</p>}
+          {hayUnico && depositPct < 100 && (
             <p className="mt-1 text-micro leading-4 text-subtle">
               El resto del pago único se factura después con «Crear factura del resto».
             </p>

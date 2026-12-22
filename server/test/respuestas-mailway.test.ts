@@ -6,6 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
+import { savePortalSettings } from '../src/brandmail';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, getSetting, getUserByEmail, initDb, insertApiToken, listAudit } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
@@ -35,6 +36,7 @@ beforeAll(async () => {
   expect((await call('PUT', '/api/mailway/config', admin(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
   skyToken = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: getUserByEmail('admin@example.com')!.id, name: 'pruebas', token_hash: hashApiToken(skyToken), prefix: skyToken.slice(0, 12), expires_at: null });
+  savePortalSettings({ supportEmail: 'hola@nubimio.test' });
   mw.clients.push({ id: 'cli_nubimio', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
   mw.domains.push({ id: 'dom_nubimio', clientId: 'cli_nubimio', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
   mw.mailboxes.push({ id: 'mbx_resp', domainId: 'dom_nubimio', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
@@ -51,6 +53,35 @@ describe('conectar el buzón de respuestas con Mailway', () => {
     expect(r.status).toBe(403);
     expect(RUTAS_GESTION.has('POST /api/registrador/respuestas/conectar')).toBe(false);
     expect(mw.appPasswords.filter((a) => a.mailboxId === 'mbx_resp')).toHaveLength(0);
+  });
+
+  it('el buzón de un cliente no se puede conectar por ninguna de las dos vías', async () => {
+    mw.clients.push({ id: 'cli_ajeno', name: 'Panadería', slug: 'panaderia', externalRef: null, suspended: false, planId: 'pln_1' });
+    const casos = [
+      ['panaderia.test', '/api/registrador/respuestas/conectar'],
+      ['otronubimio.test', '/api/captacion-admin/buzones/captacion/conectar'],
+      ['nubimio.test.panaderia.test', '/api/captacion-admin/buzones/soporte/conectar'],
+    ];
+    for (const [n, [dominio, ruta]] of casos.entries()) {
+      mw.domains.push({ id: `dom_a${n}`, clientId: 'cli_ajeno', domain: dominio, status: 'active', ownershipVerifiedAt: 1 });
+      mw.mailboxes.push({ id: `mbx_a${n}`, domainId: `dom_a${n}`, domain: dominio, localPart: 'info', email: `info@${dominio}`, displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+      const r = await call('POST', ruta, admin(), { buzon: `info@${dominio}` });
+      expect(r.status, ruta).toBe(403);
+      expect(r.json.code).toBe('mailbox_not_ours');
+    }
+    expect(mw.appPasswords.filter((a) => a.mailboxId.startsWith('mbx_a'))).toHaveLength(0);
+  });
+
+  it('sin saber cuál es el dominio de la empresa no se conecta ninguno', async () => {
+    savePortalSettings({ supportEmail: '' });
+    expect((await call('POST', '/api/registrador/respuestas/conectar', admin(), { buzon: 'respuestas@nubimio.test' })).status).toBe(403);
+    savePortalSettings({ supportEmail: 'hola@nubimio.test' });
+  });
+
+  it('un subdominio de la empresa sí vale', async () => {
+    mw.domains.push({ id: 'dom_web', clientId: 'cli_nubimio', domain: 'web.nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
+    mw.mailboxes.push({ id: 'mbx_web', domainId: 'dom_web', domain: 'web.nubimio.test', localPart: 'respuestas', email: 'respuestas@web.nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+    expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', admin(), { buzon: 'respuestas@web.nubimio.test' })).status).toBe(200);
   });
 
   it('un buzón que no existe es 404', async () => {

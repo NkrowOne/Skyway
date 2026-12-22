@@ -242,6 +242,11 @@ export const mw = {
   infoOverride: {} as Record<string, unknown>,
   /** Si es true, los dominios nuevos nacen con la propiedad pendiente (como Mailway). */
   requireOwnership: false,
+  /**
+   * Dominios cuyo DNS se comprueba como en Mailway: `verify` da la propiedad con
+   * `txt` y solo los activa con `mx`. Sin entrada, la primera comprobación los activa.
+   */
+  dnsDelDominio: new Map<string, { txt?: boolean; mx?: boolean }>(),
   /** Con `autoDns`, Mailway crea también los CNAME de autoconfiguración (como el real con los recomendados). */
   autoDnsConAutoconfig: false,
   /** Si se indica, toda petición con Bearer recibe este 401 (token revocado, caducado…). */
@@ -810,8 +815,9 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       });
     }
     if (m[2] === 'verify') {
-      d.status = 'active';
-      d.ownershipVerifiedAt ??= Date.now();
+      const dns = mw.dnsDelDominio.get(d.domain);
+      if (!dns || dns.mx) d.status = 'active';
+      if (!dns || dns.txt || dns.mx) d.ownershipVerifiedAt ??= Date.now();
       return json(200, { domain: domainRecord(d) });
     }
     if (m[2] === 'dns') return json(200, { records: [{ type: 'MX', name: d.domain, content: '10 mail.example.com' }] });
@@ -978,6 +984,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     }
     if (m[2] === '/password') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
     if (m[2] === '/setup-links') {
+      // Como Mailway: la contraseña solo va en el enlace si se indica la que se acaba de generar.
+      if (b.includePassword && !b.password) {
+        return json(400, { error: 'Para incluir la contraseña en el enlace, indica la contraseña que se acaba de generar.', code: 'password_required' });
+      }
       return json(200, { link: { id: 'lnk_1', url: `${MW_BASE}/conectar/tok-secreto`, expiresAt: 99, hasPassword: !!b.password } });
     }
     if (m[2] === '/app-passwords' && method === 'GET') {

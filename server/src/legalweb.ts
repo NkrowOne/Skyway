@@ -10,6 +10,11 @@
  *   si la página del texto enseña esa misma versión.
  * - De cada versión se guarda el texto y su SHA-256 en `textos_legales`: es lo
  *   que el cliente aceptó, aunque la web cambie después.
+ * - Una versión publicada no cambia de cláusulas. La web da la huella de cada
+ *   texto y aquí se calcula otra vez desde la página: si las cláusulas o los
+ *   subencargados cambian sin subir la versión, no se acepta nada hasta que se
+ *   corrija. Si solo cambian los datos de Nubimio, se guarda otra copia.
+ * - La aceptación trae la huella de lo que vio el cliente (`comprobarHuellasVistas`).
  * - Antes de cada aceptación se vuelve a preguntar. Si la web no contesta, no se
  *   acepta: nadie firma una versión que no se ha podido confirmar. Hasta la
  *   primera lectura buena (una web que aún no publica `/publicado.json`) manda
@@ -23,6 +28,7 @@ import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { DocumentoLegal, DocumentoLegalId, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
+import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
 
 const AJUSTE = 'legal_web';
@@ -30,6 +36,8 @@ const PLAZO_MS = 5_000;
 const REPASO_MS = 15 * 60_000;
 /** Una aceptación la puede provocar cualquiera con un enlace: no se pregunta a la web más de una vez por minuto. */
 const VIGENCIA_MS = 60_000;
+/** Con la web sin leer este tiempo, los clientes no pueden aceptar: se avisa una vez al día. */
+const AVISO_SIN_LEER_MS = 60 * 60_000;
 const MAX_JSON = 100_000;
 const MAX_PAGINA = 1_000_000;
 
@@ -41,6 +49,8 @@ interface Guardado {
   /** Última lectura buena. */
   leidaAt?: number;
   error?: string;
+  /** Las huellas de la última lectura buena. Vacío si la web todavía no las publica. */
+  huellas?: Partial<Record<DocumentoLegalId, HuellasLegales>>;
 }
 
 export interface EstadoLegalWeb {
@@ -72,8 +82,19 @@ export function activarLegalWeb(activo: boolean): EstadoLegalWeb {
 
 // ---------- leer la web ----------
 
+const huellaSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const publicadoSchema = z.object({
-  documentos: z.array(z.object({ id: z.string().max(40), version: z.string().max(40), ruta: z.string().max(200) })).max(20),
+  documentos: z
+    .array(
+      z.object({
+        id: z.string().max(40),
+        version: z.string().max(40),
+        ruta: z.string().max(200),
+        huella: huellaSchema.optional(),
+        huellaPartes: huellaSchema.optional(),
+      }),
+    )
+    .max(20),
 });
 
 /** Un fallo que no es de red: algo no cuadra y lo tiene que mirar una persona. */
@@ -120,26 +141,6 @@ async function descargar(url: URL, tope: number): Promise<string> {
   return Buffer.concat(trozos).toString('utf8');
 }
 
-const ENTIDADES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-
-/** El texto del contenido principal de la página, sin etiquetas y con los espacios normalizados. */
-export function textoDePagina(html: string): string {
-  const desde = html.search(/<main[\s>]/i);
-  const hasta = html.lastIndexOf('</main>');
-  if (desde < 0 || hasta < desde) return '';
-  return html
-    .slice(desde, hasta)
-    .replace(/<(script|style|nav)\b[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]+));/gi, (todo, dec, hex, nombre) => {
-      if (nombre) return ENTIDADES[String(nombre).toLowerCase()] ?? todo;
-      const punto = dec ? Number(dec) : parseInt(hex, 16);
-      return punto <= 0x10ffff ? String.fromCodePoint(punto) : ' ';
-    })
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 const partes = (version: string): [number, number] | null => {
   const m = /^(\d{1,3})(?:\.(\d{1,3}))?$/.exec(version);
   return m ? [Number(m[1]), Number(m[2] ?? 0)] : null;
@@ -157,7 +158,11 @@ interface Leido {
   version: string;
   texto: string;
   huella: string;
+  /** null si la web todavía no marca el texto. */
+  huellas: HuellasLegales | null;
   nueva: boolean;
+  /** Se ha comprobado que las cláusulas son las de la primera lectura de esa versión. */
+  mismasClausulas: boolean;
 }
 
 async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.infer<typeof publicadoSchema>['documentos']): Promise<Leido> {
@@ -172,15 +177,37 @@ async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.inf
   if (partes(version)![0] - partes(doc.version)![0] > 1) {
     throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}» y la vigente es la ${doc.version}: es un salto demasiado grande.`);
   }
-  const texto = textoDePagina(await descargar(pagina, MAX_PAGINA));
+  const html = await descargar(pagina, MAX_PAGINA);
+  const texto = textoDePagina(html);
   // La página y /publicado.json pueden ser de dos despliegues distintos durante unos segundos.
   if (!new RegExp(`versión:? ${version.replace('.', '\\.')}(?![0-9.]*[0-9])`, 'i').test(texto)) {
     throw new Error(`${pagina.pathname} no enseña la versión ${version}`);
   }
-  return { doc, version, texto, huella: crypto.createHash('sha256').update(texto).digest('hex'), nueva: orden > 0 };
+  const huellas = huellasDePagina(html);
+  if (huellas?.texto !== publicado.huella || huellas?.partes !== publicado.huellaPartes) {
+    throw new Error(`${pagina.pathname} no enseña el texto que dice /publicado.json`);
+  }
+  const clausulas = huellaClausulas(doc.id, version);
+  if (huellas && clausulas && clausulas !== huellas.texto) {
+    throw new Incoherencia(
+      `Las cláusulas o los subencargados de «${doc.titulo}» han cambiado sin subir la versión ${version}. Hay que publicar una versión nueva o recuperar el texto anterior.`,
+    );
+  }
+  return { doc, version, texto, huella: sha256(texto), huellas, nueva: orden > 0, mismasClausulas: huellas !== null && clausulas !== '' };
 }
 
 // ---------- guardar lo leído ----------
+
+/** La huella de las cláusulas con las que se publicó esa versión; vacía si se leyó antes de que la web las marcara. */
+function huellaClausulas(documento: DocumentoLegalId, version: string): string {
+  return (
+    negocioGet<{ huella_texto: string }>(
+      "SELECT huella_texto FROM textos_legales WHERE documento = ? AND version = ? AND huella_texto <> '' ORDER BY at LIMIT 1",
+      documento,
+      version,
+    )?.huella_texto ?? ''
+  );
+}
 
 /** La huella del último texto leído de esa versión; vacía si no se ha leído ninguno. */
 export function huellaVigente(documento: DocumentoLegalId, version: string): string {
@@ -191,6 +218,11 @@ export function huellaVigente(documento: DocumentoLegalId, version: string): str
       version,
     )?.huella ?? ''
   );
+}
+
+/** El último texto leído de una versión; vacío si no se ha leído ninguno. */
+export function textoVigente(documento: DocumentoLegalId, version: string): string {
+  return textoLegal(huellaVigente(documento, version))?.texto ?? '';
 }
 
 export function textoLegal(huella: string): { documento: DocumentoLegalId; version: string; texto: string; at: number } | undefined {
@@ -227,6 +259,16 @@ function guardarLeido(leidos: Leido[]): { nuevas: Leido[]; cambiadas: Leido[] } 
         );
         if (antes && !l.nueva) cambiadas.push(l);
       }
+      // También en una copia guardada antes de que la web marcara sus cláusulas.
+      if (l.huellas) {
+        negocioRun(
+          "UPDATE textos_legales SET huella_texto = ? WHERE documento = ? AND version = ? AND huella = ? AND huella_texto = ''",
+          l.huellas.texto,
+          l.doc.id,
+          l.version,
+          l.huella,
+        );
+      }
       if (l.nueva) {
         guardarDocumentoLegal(l.doc.id, { version: l.version, url: l.doc.url });
         nuevas.push(l);
@@ -261,7 +303,12 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
       dedupeKey: `legal:${l.doc.id}:${l.version}:${l.huella}`,
       subject: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
       heading: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
-      paragraphs: [`La página ya no dice lo mismo que cuando se publicó la versión ${l.version}. Se ha guardado la copia nueva. Si han cambiado las cláusulas o los subencargados, hay que publicar una versión nueva.`],
+      paragraphs: [
+        `La página ya no dice lo mismo que cuando se publicó la versión ${l.version}. Se ha guardado la copia nueva.`,
+        l.mismasClausulas
+          ? 'Las cláusulas y los subencargados son los mismos: solo han cambiado los datos de Nubimio o la presentación, y la versión sigue siendo válida.'
+          : 'Si han cambiado las cláusulas o los subencargados, hay que publicar una versión nueva.',
+      ],
     });
   }
 }
@@ -270,6 +317,19 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
 
 let ultima: { at: number; ok: boolean } | null = null;
 let enCurso: Promise<boolean> | null = null;
+
+/** Un corte de la web se arregla en la siguiente lectura. Si dura, los clientes no pueden aceptar y nadie lo sabría. */
+function avisarSiLlevaRato(error: string): void {
+  const { enlazada, leidaAt } = estadoLegalWeb();
+  if (!enlazada || !leidaAt || Date.now() - leidaAt < AVISO_SIN_LEER_MS) return;
+  void notifyAdmin({
+    type: 'legal_version',
+    dedupeKey: `legal:sin-leer:${new Date().toISOString().slice(0, 10)}`,
+    subject: 'No se pueden leer los documentos legales de la web',
+    heading: 'No se pueden leer los documentos legales de la web',
+    paragraphs: [`${error.replace(/\.$/, '')}.`, 'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.'],
+  });
+}
 
 async function leerYGuardar(): Promise<boolean> {
   try {
@@ -282,7 +342,9 @@ async function leerYGuardar(): Promise<boolean> {
     // Los dos o ninguno: el cliente los acepta juntos.
     const leidos = await Promise.all(docs.map((d) => leerDocumento(d, origen, documentos)));
     avisar(guardarLeido(leidos));
-    guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '' });
+    const huellas: Guardado['huellas'] = {};
+    for (const l of leidos) if (l.huellas) huellas[l.doc.id] = l.huellas;
+    guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '', huellas });
     return true;
   } catch (err) {
     const error = err instanceof z.ZodError || err instanceof SyntaxError ? '/publicado.json no tiene el formato esperado' : err instanceof Error ? err.message : String(err);
@@ -293,8 +355,10 @@ async function leerYGuardar(): Promise<boolean> {
         dedupeKey: `legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`,
         subject: 'Los documentos legales de la web no cuadran con Skyway',
         heading: 'Los documentos legales de la web no cuadran con Skyway',
-        paragraphs: [error, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
+        paragraphs: [`${error.replace(/\.$/, '')}.`, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
       });
+    } else {
+      avisarSiLlevaRato(error);
     }
     return false;
   }
@@ -326,6 +390,23 @@ export async function confirmarLegalConLaWeb(): Promise<void> {
   if (!activo || !enlazada) return;
   if (await sincronizarLegalWeb(VIGENCIA_MS)) return;
   throw new LegalError(503, 'legal_unavailable', 'No se han podido comprobar las condiciones vigentes. Inténtelo de nuevo en unos minutos.');
+}
+
+/**
+ * Después de `confirmarLegalConLaWeb`: el texto que ha visto el cliente es el
+ * que enseña la web, no solo su versión. Solo cuando la web publica las huellas.
+ */
+export function comprobarHuellasVistas(vistas: Partial<Record<DocumentoLegalId, HuellasLegales>> | undefined): void {
+  const { activo, enlazada, huellas } = { ...estadoLegalWeb(), huellas: leerAjuste().huellas ?? {} };
+  if (!activo || !enlazada) return;
+  for (const d of getDocumentosLegales()) {
+    const vigente = huellas[d.id];
+    if (!vigente) continue;
+    const vista = vistas?.[d.id];
+    if (vista?.texto !== vigente.texto || vista.partes !== vigente.partes) {
+      throw new LegalError(409, 'legal_changed', `Ha cambiado el texto de «${d.titulo}». Vuelva a cargar la página y revíselo antes de aceptar.`);
+    }
+  }
 }
 
 export function iniciarLegalWeb(): void {

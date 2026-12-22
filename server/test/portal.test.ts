@@ -33,6 +33,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
   closeDb,
   createInvoice,
+  createProduct,
   createProject,
   createUser,
   createWorkspaceRow,
@@ -190,6 +191,30 @@ describe('autenticación del portal', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     // Un error también va sin caché.
     expect((await call('GET', '/api/portal/ping', {})).headers['cache-control']).toBe('no-store');
+  });
+
+  it('la tarifa trae solo los productos activos a precio fijo, y nada interno', async () => {
+    const alta = createProduct({ name: 'Alta de prueba', price_cents: 12000, description: 'Nota interna' });
+    const cuota = createProduct({ name: 'Renovación de prueba', billing_model: 'subscription', interval: 'yearly', price_cents: 3900 });
+    createProduct({ name: 'Inactivo', active: 0 });
+    createProduct({ name: 'Archivado', archived: 1 });
+    createProduct({ name: 'Por consumo', billing_model: 'metered' });
+
+    const r = await call('GET', '/api/portal/tarifa', portal());
+    expect(r.status).toBe(200);
+    expect(r.json.items).toEqual([
+      { slug: alta.slug, name: 'Alta de prueba', priceCents: 12000, currency: 'EUR', interval: 'one_off' },
+      { slug: cuota.slug, name: 'Renovación de prueba', priceCents: 3900, currency: 'EUR', interval: 'yearly' },
+    ]);
+
+    // Un cambio hecho a mano en el catálogo sale en la siguiente lectura, con el mismo identificador.
+    const cambio = await call('PATCH', `/api/products/${cuota.id}`, adminSession(), { name: 'Renovación anual', priceCents: 4500 });
+    expect(cambio.status, JSON.stringify(cambio.json)).toBe(200);
+    const despues = await call('GET', '/api/portal/tarifa', portal());
+    expect(despues.json.items).toContainEqual({ slug: cuota.slug, name: 'Renovación anual', priceCents: 4500, currency: 'EUR', interval: 'yearly' });
+
+    expect((await call('GET', '/api/portal/tarifa', {})).status).toBe(401);
+    expect((await call('GET', '/api/portal/tarifa', adminToken)).status).toBe(401);
   });
 
   it('la guarda de origen no bloquea al servidor (Bearer sin cookie) y sigue bloqueando al navegador', async () => {

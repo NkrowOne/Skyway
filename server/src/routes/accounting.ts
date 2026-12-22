@@ -1,3 +1,4 @@
+import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -11,8 +12,10 @@ import { facturasDelLibro, libroRegistroCsv } from '../libroregistro';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
   getBillingProfile,
+  getSmtpGuardado,
   getSmtpSettings,
   getStripePublishableKey,
+  getStripeKeyMode,
   getStripeSecretKey,
   getStripeWebhookSecret,
   setBillingProfile,
@@ -88,7 +91,7 @@ function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: Billin
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
   if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
   if (distinto(body.smtpFrom, getSetting('smtpFrom')) || distinto(body.smtpFromName, getSetting('smtpFromName'))) return true;
-  if (secretoDistinto(body.smtpPass, getSetting('smtpPass'))) return true;
+  if (secretoDistinto(body.smtpPass, leerSecreto('smtpPass'))) return true;
   if (body.smtpPort !== undefined) {
     const guardado = parseInt(getSetting('smtpPort') ?? '', 10);
     if (body.smtpPort !== (Number.isFinite(guardado) && guardado > 0 ? guardado : 587)) return true;
@@ -151,6 +154,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     profile: getBillingProfile(),
     stripe: {
       hasSecretKey: !!getStripeSecretKey(),
+      secretKeyMode: getStripeKeyMode(),
       hasWebhookSecret: !!getStripeWebhookSecret(),
       publishableKey: getStripePublishableKey() ?? '',
       // La transferencia por Stripe está retirada (ver `stripe.ts`): siempre false.
@@ -158,9 +162,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     },
     invoiceSeq: parseInt(getSetting('billing.invoiceSeq') || '0', 10) || 0,
     smtp: (() => {
-      const cfg = getSmtpSettings();
+      const cfg = getSmtpGuardado();
       return {
-        configured: !!cfg,
+        configured: !!getSmtpSettings(),
         host: cfg?.host ?? '',
         port: cfg?.port ?? 587,
         secure: cfg?.secure ?? false,
@@ -207,8 +211,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     setBillingProfile(next);
     avisarCambioDeEmisor(current, next);
     // Claves de Stripe: se actualizan solo si se envían; '' las borra.
-    if (body.stripeSecretKey !== undefined) setSetting('stripeSecretKey', body.stripeSecretKey || null);
-    if (body.stripeWebhookSecret !== undefined) setSetting('stripeWebhookSecret', body.stripeWebhookSecret || null);
+    if (body.stripeSecretKey !== undefined) guardarSecreto('stripeSecretKey', body.stripeSecretKey || null);
+    if (body.stripeWebhookSecret !== undefined) guardarSecreto('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
     setSmtpSettings({
       host: body.smtpHost,
@@ -289,7 +293,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         fromName: z.string().trim().max(120).optional(),
       })
       .parse(req.body ?? {});
-    const guardada = getSmtpSettings();
+    const guardada = getSmtpGuardado();
     const cfg = {
       host: body.host ?? guardada?.host ?? '',
       port: body.port ?? guardada?.port ?? 587,
