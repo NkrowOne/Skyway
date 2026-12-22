@@ -32,7 +32,7 @@ interface ProviderDef {
    */
   cacheWrite: readonly [corta: number, larga: number];
   /** Una petición que solo lista modelos: dice si la clave vale, sin gastar. */
-  modelos: { ruta: string; cabeceras: (key: string) => Record<string, string>; rechazo: readonly number[] };
+  modelos: { ruta: string; cabeceras: (key: string) => Record<string, string>; rechazo: readonly number[]; limitada?: RegExp };
 }
 
 const DEFS: Record<AiProvider, ProviderDef> = {
@@ -65,7 +65,8 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     // `gpt-…`, las series `o3`, `o4-mini`…, `chatgpt-…`, `codex-…` y el alias `chat-latest`.
     owns: (model) => /^(?:gpt-|chatgpt-|codex-|o[0-9])/.test(model) || model === 'chat-latest',
     cacheWrite: [1.25, 2.5],
-    modelos: { ruta: '/v1/models', cabeceras: (key) => ({ authorization: `Bearer ${key}` }), rechazo: [401, 403] },
+    // A una clave sin permiso para listar modelos le contesta 401 o 403 con los permisos que le faltan, y aun así vale.
+    modelos: { ruta: '/v1/models', cabeceras: (key) => ({ authorization: `Bearer ${key}` }), rechazo: [401, 403], limitada: /missing scopes/i },
   },
 };
 
@@ -110,8 +111,8 @@ export const ajustesDeProveedor = (p: AiProvider): readonly string[] => [DEFS[p]
 /** Pregunta al proveedor si la clave del operador vale. No gasta. */
 export async function probarProveedor(p: AiProvider): Promise<void> {
   const key = getProviderApiKey(p);
-  const { ruta, cabeceras, rechazo } = DEFS[p].modelos;
-  if (key) await probarClave(DEFS[p].label, `${getProviderBaseUrl(p)}${ruta}`, { headers: cabeceras(key), rechazo });
+  const { ruta, cabeceras, ...respuesta } = DEFS[p].modelos;
+  if (key) await probarClave(DEFS[p].label, `${getProviderBaseUrl(p)}${ruta}`, { headers: cabeceras(key), ...respuesta });
 }
 
 /** Proveedores con clave del operador. */

@@ -6,6 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
+import { setProviderApiKey } from '../src/aiproviders';
 import { guardarSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
@@ -25,7 +26,7 @@ let app: FastifyInstance;
 let cookie = '';
 let propietario = '';
 /** Lo que contesta cada servicio: por defecto, que la clave vale. */
-const responde = new Map<string, number | 'corte'>();
+const responde = new Map<string, number | 'corte' | 'limitada'>();
 const peticiones: { url: string; metodo: string }[] = [];
 
 const pedir = (method: 'GET' | 'POST', url: string, quien = cookie) => app.inject({ method, url, headers: { cookie: quien, ...SO } });
@@ -44,6 +45,7 @@ beforeAll(async () => {
       if (url.startsWith(MW_BASE)) return fakeFetch(url, init as never);
       const estado = [...responde].find(([host]) => url.includes(host))?.[1] ?? 200;
       if (estado === 'corte') throw new TypeError('fetch failed');
+      if (estado === 'limitada') return Response.json({ error: { message: 'Missing scopes: api.model.read.' } }, { status: 401 });
       return Response.json({ id: 'claude-sonnet-5-6', data: [] }, { status: estado });
     }),
   );
@@ -54,7 +56,7 @@ beforeEach(() => {
   responde.clear();
   peticiones.length = 0;
   negocioRun('DELETE FROM alerts');
-  for (const ajuste of ['conexiones.comprobadas', 'ai.anthropicApiKey', 'ai.geminiApiKey', 'alertTelegramToken', 'alertTelegramChat']) setSetting(ajuste, null);
+  for (const ajuste of ['conexiones.comprobadas', 'ai.anthropicApiKey', 'ai.geminiApiKey', 'ai.openaiApiKey', 'alertTelegramToken', 'alertTelegramChat']) setSetting(ajuste, null);
   guardarIaInterna({ clave: '', compartida: false });
 });
 afterAll(async () => {
@@ -125,6 +127,16 @@ describe('comprobar', () => {
     await conexionesTick();
     expect(conexion('ia_anthropic').estado).toBe('conectada');
     expect(alertas()).toHaveLength(0);
+  });
+
+  it('una clave con permisos limitados vale, aunque no pueda listar los modelos', async () => {
+    setProviderApiKey('openai', 'sk-clave-limitada');
+    responde.set('api.openai.com', 'limitada');
+    await comprobarConexiones();
+    expect(conexion('ia_openai').estado).toBe('conectada');
+    responde.set('api.openai.com', 401);
+    await comprobarConexiones();
+    expect(conexion('ia_openai').estado).toBe('error');
   });
 
   it('un corte del servicio se enseña, pero no avisa, y se repite a la hora', async () => {

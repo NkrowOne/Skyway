@@ -14,6 +14,8 @@ interface Opciones {
   rechazo?: readonly number[];
   /** Códigos de error que aun así demuestran que la clave vale. */
   admite?: readonly number[];
+  /** Lo que contesta a una clave con permisos limitados, que también vale. */
+  limitada?: RegExp;
 }
 
 /**
@@ -21,15 +23,16 @@ interface Opciones {
  * error si no contesta bien. El mensaje nunca lleva la dirección ni la
  * respuesta: la de Telegram lleva el token.
  */
-export async function probarClave(servicio: string, url: string, { headers = {}, rechazo = [401, 403], admite = [] }: Opciones = {}): Promise<void> {
+export async function probarClave(servicio: string, url: string, { headers = {}, rechazo = [401, 403], admite = [], limitada }: Opciones = {}): Promise<void> {
   let res: Response;
   try {
     res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch {
     throw new Error(`${servicio} no ha contestado.`);
   }
-  await res.body?.cancel().catch(() => undefined);
-  if (res.ok || admite.includes(res.status)) return;
+  const valida = res.ok || admite.includes(res.status) || !!limitada?.test(await res.text().catch(() => ''));
+  if (!res.bodyUsed) await res.body?.cancel().catch(() => undefined);
+  if (valida) return;
   if (rechazo.includes(res.status)) throw new ClaveRechazada(`${servicio} ha rechazado la clave.`);
   throw new Error(`${servicio} ha contestado con un error (${res.status}).`);
 }
