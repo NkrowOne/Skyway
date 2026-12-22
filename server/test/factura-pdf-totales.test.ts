@@ -68,4 +68,33 @@ describe('cierre de la factura en PDF', () => {
     expect(sin).not.toContain(`${LOGO_CURSOR} re f`);
     expect(sin).toContain('(Ana Ejemplo)');
   });
+
+  it('la fecha junto al cliente no repite la de expedición', async () => {
+    const igual = textoPdf(await renderInvoicePdf(base));
+    expect(igual).not.toContain('(Fecha)');
+    expect(igual).toContain('(Fecha de expedici\\363n: 01/12/2026)');
+    const dia = Date.UTC(2026, 10, 28);
+    const otra = textoPdf(await renderInvoicePdf({ ...base, periodStart: dia, periodEnd: dia }));
+    expect(otra).toContain('(Fecha)');
+    expect(otra).toContain('(28/11/2026)');
+  });
+
+  it('una rectificativa lleva su título, los importes en negativo y la factura original', async () => {
+    const t = textoPdf(await renderInvoicePdf({
+      ...base,
+      number: 'R-2026-0001',
+      invoiceType: 'rectificativa',
+      lines: [{ ...base.lines[0], unitCents: -1000, amountCents: -1000 }],
+      subtotalCents: -1000,
+      taxBreakdown: [{ rate: 21, base_cents: -1000, quota_cents: -210 }],
+      taxCents: -210,
+      totalCents: -1210,
+      legalMentions: 'Rectifica la factura FRA-2026-0001. Motivo: servicio no prestado',
+      bank: { iban: '', bic: '', bankName: '' },
+    }));
+    expect(t).toContain('(Factura rectificativa)');
+    expect(t).toContain('-12,10');
+    expect(t).toContain('Rectifica la factura FRA-2026-0001');
+    expect(t).not.toContain('Datos bancarios');
+  });
 });
