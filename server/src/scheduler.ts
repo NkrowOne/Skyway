@@ -3,6 +3,7 @@ import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { comprobarCopiasExternas } from './copiasexternas';
+import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
@@ -73,6 +74,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     systemBackupTick(nowDate);
   } catch {
     /* nunca debe tumbar el tick de los backups de servicios */
+  }
+  try {
+    // Caché de compilación de Docker: se poda al pasar el 80 % del disco.
+    const liberado = await cacheCompilacionTick();
+    if (liberado) auditSystem('cache_compilacion_podada', `liberado: ${liberado}`);
+  } catch {
+    /* nunca debe tumbar el resto del tick */
   }
   try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
