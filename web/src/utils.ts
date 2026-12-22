@@ -313,6 +313,7 @@ const TIPO_ALERTA: Record<string, string> = {
   red_borde_sin_aislar: 'Servicio en la red compartida',
   proxy_no_reconocido: 'Proxy no reconocido',
   registros_contenedores: 'Registros sin recortar',
+  medidor: 'Analítica de las webs',
   sistema: 'Aviso del sistema',
   alta_web: 'Alta web detenida',
   alta_contenidos: 'Contenidos recibidos para una web',
