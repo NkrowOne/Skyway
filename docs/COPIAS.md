@@ -680,9 +680,9 @@ proyecto depende solo de las copias locales, en el mismo disco.
 
 ### 9.1 Paquete anual de facturas (COMPLIANCE)
 
-Cada año cerrado, el panel deja en `copias/facturas/` el paquete del año
-anterior (`facturas-AAAA.zip`: libro registro en CSV y el PDF de cada factura
-expedida, con su descriptor `facturas-AAAA.json` y su SHA-256; ver
+Cada año, desde el 1 de febrero, el panel deja en `copias/facturas/` el paquete
+del año anterior (`facturas-AAAA.zip`: libro registro en CSV y el PDF de cada
+factura expedida, y libro de gastos en CSV con sus justificantes, con su descriptor `facturas-AAAA.json` y su SHA-256; ver
 `paquetefacturas.ts`). Tras cada copia programada, `copias.sh` lo comprueba
 contra el descriptor y lo sube fuera del repositorio de restic, a
 `facturas-anuales/<carpeta>/facturas-AAAA.zip.enc`, con bloqueo **COMPLIANCE**
@@ -719,8 +719,10 @@ sudo skyway copias facturas-anuales autorizar-borrado   # pide escribir BORRAR
 sudo skyway copias facturas-anuales retirar-borrado
 ```
 
-Solo entran las facturas expedidas y el libro registro; las recibidas (gastos)
-y los cierres entrarán cuando estén en Skyway.
+No sale antes de febrero porque las facturas de los proveedores de diciembre
+llegan en enero y el paquete no se puede cambiar una vez subido; mientras, todo va
+en las copias diarias. Desde esa fecha el año no admite más gastos. Los cierres
+mensuales entrarán cuando estén en Skyway.
 
 Necesita un bucket con bloqueo de objetos (Backblaze B2 u otro S3). Con Google
 Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a

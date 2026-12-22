@@ -141,14 +141,15 @@ export interface AiUsageSummary {
     tokensOut: number;
     costCents: number;
     saleCents: number;
-    billing: AiBillingMode;
+    billing: AiBillingMode | 'included';
   }[];
   byWorkspace?: { workspaceId: string; name: string; requests: number; costCents: number; saleCents: number }[];
 }
 
-export const BILLING_MODE_LABEL: Record<AiBillingMode, string> = {
+export const BILLING_MODE_LABEL: Record<AiBillingMode | 'included', string> = {
   catalog: 'Catálogo (medidores)',
   cost_plus: 'Coste + margen por modelo',
+  included: 'Incluida en el servicio',
 };
 
 export const PROVIDER_LABEL: Record<AiProvider, string> = { gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI' };
@@ -201,6 +202,8 @@ export interface ProjectAiView {
     id: string;
     prefix: string;
     status: 'active' | 'suspended';
+    /** Su consumo va en el servicio contratado: se mide, pero no se factura. */
+    included: boolean;
     budgetCentsMonth: number | null;
     spendCentsCycle: number;
     rateLimitRpm: number | null;

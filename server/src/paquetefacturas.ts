@@ -5,6 +5,7 @@ import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { carpetaCopias } from './copiasexternas';
 import { resolveAlertsByDedupe } from './db';
+import { cierreDelAnio, ficheroGasto, gastosCsv, gastosDelLibro, leerPdfGasto } from './gastos';
 import { facturasDelLibro, libroRegistroCsv } from './libroregistro';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { escribirZip } from './zip';
@@ -12,9 +13,12 @@ import { escribirZip } from './zip';
 /**
  * Paquete anual de facturas para la conservación obligatoria (6 años).
  *
- * Cada año, el servidor deja en `<DATA_DIR>/copias/facturas/` el paquete del
- * año anterior: `facturas-AAAA.zip` (libro registro en CSV, el PDF de cada
- * factura expedida y un LEEME) y su descriptor `facturas-AAAA.json`. El host
+ * Cada año, desde el 1 de febrero, el servidor deja en `<DATA_DIR>/copias/facturas/`
+ * el paquete del año anterior: `facturas-AAAA.zip` (libro registro en CSV y el
+ * PDF de cada factura expedida, libro de gastos en CSV con sus justificantes, y
+ * un LEEME) y su descriptor `facturas-AAAA.json`. No antes de febrero: las
+ * facturas de los proveedores de diciembre llegan en enero, y el paquete no se
+ * puede cambiar una vez subido. Mientras, todo va en las copias diarias. El host
  * (`scripts/copias/`) lo sube a un bucket con bloqueo COMPLIANCE: por eso el
  * paquete es inmutable una vez creado y nunca se reescribe.
  *
@@ -39,6 +43,8 @@ export interface DescriptorPaqueteFacturas {
   sha256: string;
   tamano: number;
   facturas: number;
+  /** Filas del libro de gastos (en los paquetes anteriores a «Gastos» no está). */
+  gastos: number;
   creado: string;
 }
 
@@ -55,9 +61,9 @@ function rangoDelAnio(anio: number): { desdeMs: number; hastaMs: number } {
   return { desdeMs: new Date(anio, 0, 1).getTime(), hastaMs: new Date(anio + 1, 0, 1).getTime() };
 }
 
-function leeme(anio: number, n: number): string {
+function leeme(anio: number, n: number, gastos: number, sinJustificante: number): string {
   return [
-    `Facturas expedidas en ${anio}`,
+    `Facturas y gastos de ${anio}`,
     '',
     'Paquete generado por Skyway para la conservación de las facturas (6 años).',
     '',
@@ -65,8 +71,12 @@ function leeme(anio: number, n: number): string {
     '  formato que la exportación de Contabilidad. Incluye las anuladas, que conservan',
     '  su número.',
     '- facturas/: el PDF de cada factura del libro.',
+    `- libro-gastos-${anio}.csv: facturas recibidas y cuotas del año. Una corrección es`,
+    '  otra fila en negativo; «anula_a» dice cuál corrige.',
+    '- gastos/: el justificante de cada gasto, con el nombre que da el libro.',
     '',
     `Facturas: ${n}. El año de cada factura es el de su fecha de expedición.`,
+    `Gastos: ${gastos}${sinJustificante ? ` (${sinJustificante} sin justificante en PDF)` : ''}. El año de cada gasto es el de la fecha de su factura.`,
     'Este paquete no se modifica una vez creado.',
     '',
   ].join('\n');
@@ -88,7 +98,7 @@ async function sha256De(ruta: string): Promise<string> {
 }
 
 /**
- * Genera el paquete del año si no existe y hay alguna factura expedida en él.
+ * Genera el paquete del año si no existe y hay alguna factura o algún gasto en él.
  * Devuelve el descriptor creado, o null si no había nada que hacer.
  */
 export async function generarPaqueteFacturas(anio: number): Promise<DescriptorPaqueteFacturas | null> {
@@ -99,7 +109,10 @@ export async function generarPaqueteFacturas(anio: number): Promise<DescriptorPa
   if (fs.existsSync(rutaJson)) return null;
   const rango = rangoDelAnio(anio);
   const facturas = facturasDelLibro(rango);
-  if (facturas.length === 0) return null;
+  const gastos = gastosDelLibro({ desde: `${anio}-01-01`, hasta: `${anio}-12-31` });
+  if (facturas.length === 0 && gastos.length === 0) return null;
+  const conPdf = gastos.filter((g) => g.pdf_sha256);
+  const sinJustificante = gastos.filter((g) => !g.pdf_sha256 && !g.anula_id && !g.anulado_por).length;
 
   fs.mkdirSync(carpeta, { recursive: true, mode: 0o700 });
   const rutaZip = path.join(carpeta, zip);
@@ -117,14 +130,24 @@ export async function generarPaqueteFacturas(anio: number): Promise<DescriptorPa
       await escribirZip(salida, async () => {
         if (paso === 0) {
           paso++;
-          return { nombre: 'LEEME.txt', contenido: Buffer.from(leeme(anio, facturas.length), 'utf8') };
+          return { nombre: 'LEEME.txt', contenido: Buffer.from(leeme(anio, facturas.length, gastos.length, sinJustificante), 'utf8') };
         }
         if (paso === 1) {
           paso++;
           return { nombre: `libro-registro-${anio}.csv`, contenido: Buffer.from(libroRegistroCsv(facturas), 'utf8') };
         }
-        const inv = facturas[paso - 2];
-        if (!inv) return null;
+        if (paso === 2) {
+          paso++;
+          return { nombre: `libro-gastos-${anio}.csv`, contenido: Buffer.from(gastosCsv(gastos), 'utf8') };
+        }
+        const inv = facturas[paso - 3];
+        if (!inv) {
+          // Un justificante ilegible detiene el paquete y avisa: es inmutable y no puede salir incompleto.
+          const g = conPdf[paso - 3 - facturas.length];
+          if (!g) return null;
+          paso++;
+          return { nombre: `gastos/${ficheroGasto(g)}`, contenido: await leerPdfGasto(g), mtimeMs: g.apuntado_at };
+        }
         paso++;
         // Se cede el bucle entre factura y factura: pintar cientos de PDF seguidos
         // no debe dejar el panel sin responder.
@@ -149,13 +172,14 @@ export async function generarPaqueteFacturas(anio: number): Promise<DescriptorPa
       sha256: await sha256De(rutaZip),
       tamano: fs.statSync(rutaZip).size,
       facturas: facturas.length,
+      gastos: gastos.length,
       creado: new Date().toISOString(),
     };
     fs.writeFileSync(temporalJson, `${JSON.stringify(descriptor, null, 2)}\n`, { mode: 0o600 });
     await sincronizar(temporalJson);
     // El descriptor, lo último: con él el paquete existe para el host.
     fs.renameSync(temporalJson, rutaJson);
-    auditSystem('invoice_archive_created', `${zip}: ${facturas.length} facturas, sha256 ${descriptor.sha256}`, {
+    auditSystem('invoice_archive_created', `${zip}: ${facturas.length} facturas y ${gastos.length} gastos, sha256 ${descriptor.sha256}`, {
       type: 'system',
       id: 'facturas',
     });
@@ -171,12 +195,13 @@ let ultimoDia: string | null = null;
 let enCurso = false;
 
 /**
- * Comprobación diaria del scheduler: el paquete del año anterior. Un fallo se
+ * Comprobación diaria del scheduler: el paquete del año anterior, desde que se
+ * cierra (`cierreDelAnio`, el mismo día en que deja de admitir gastos). Un fallo se
  * avisa y se reintenta al día siguiente. Nunca lanza.
  */
 export async function paqueteFacturasTick(ahora: Date): Promise<void> {
   const dia = `${ahora.getFullYear()}-${ahora.getMonth()}-${ahora.getDate()}`;
-  if (enCurso || ultimoDia === dia) return;
+  if (enCurso || ultimoDia === dia || ahora.getTime() < cierreDelAnio(ahora.getFullYear() - 1)) return;
   ultimoDia = dia;
   enCurso = true;
   const anio = ahora.getFullYear() - 1;
@@ -190,7 +215,7 @@ export async function paqueteFacturasTick(ahora: Date): Promise<void> {
       title: `Paquete de facturas de ${anio} fallido`,
       message: `No se ha podido generar el paquete anual de facturas de ${anio}: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'El paquete reúne el libro registro y el PDF de cada factura del año para conservarlos 6 años en las copias externas. Se reintenta cada día. Causa habitual: disco lleno.',
+        'El paquete reúne los libros y los PDF de las facturas y los gastos del año para conservarlos 6 años en las copias externas. Se reintenta cada día. Causas habituales: disco lleno o un justificante de gasto dañado.',
       dedupeKey: DEDUPE_FALLO,
     });
   } finally {

@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.55.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.56.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -127,16 +127,22 @@ server/src/
                         host en `DATA_DIR/copias`, deja peticiones (copia, comprobación, kit), descarga del kit y
                         alertas de atraso o fallo (`comprobarCopiasExternas`, desde el scheduler)
   paquetefacturas.ts    paquete anual de facturas para su conservación (6 años): una vez al día, desde el
-                        scheduler, deja en `DATA_DIR/copias/facturas/` el del año anterior si no existe y hubo
-                        facturas expedidas: `facturas-AAAA.zip` (LEEME, libro registro en CSV y el PDF de cada
-                        factura expedida, también las anuladas) y, el último, su descriptor `facturas-AAAA.json`
-                        (`formato`, `anio`, `fichero`, `sha256`, `tamano`, `facturas`, `creado`). El año es el de
+                        scheduler y desde el 1 de febrero, deja en `DATA_DIR/copias/facturas/` el del año
+                        anterior si no existe y hubo facturas o gastos: `facturas-AAAA.zip` (LEEME, libro
+                        registro en CSV y el PDF de cada factura expedida, también las anuladas, y libro de
+                        gastos en CSV con sus justificantes) y, el último, su descriptor `facturas-AAAA.json`
+                        (`formato`, `anio`, `fichero`, `sha256`, `tamano`, `facturas`, `gastos`, `creado`). El año es el de
                         `issued_at` en la hora local del proceso, el mismo que numera la serie. Inmutable: con
                         el descriptor ya escrito no se vuelve a generar. Audita `invoice_archive_created`; un
                         fallo abre la alerta `invoice_archive_failed` y se reintenta al día siguiente. El host lo
                         sube a las copias externas con bloqueo (docs/COPIAS.md)
   libroregistro.ts      libro registro de facturas emitidas en CSV (`facturasDelLibro`, `libroRegistroCsv`),
                         común a `GET /accounting/export.csv` y al paquete anual de facturas
+  gastos.ts             gastos y facturas recibidas con su justificante en PDF: apuntar, adjuntar, anular con
+                        otra fila en negativo, buscar, CSV e importación de la hoja de Finanzas (§7.2.1; esquema
+                        en `gastosesquema.ts`)
+  archivocifrado.ts     PDF cifrados en `DATA_DIR` (AES-256-GCM, una clave `*.key` por archivo) y comprobación
+                        de un PDF por su contenido; lo usan `documentos.ts` y `gastos.ts`
   disk.ts               uso de disco por servicio y del host
   purge.ts              borrado completo de proyectos y servicios (siempre con sus datos) y «Datos sin
                         proyecto»: regla de volúmenes huérfanos, listado y limpieza (§3.1)
@@ -1282,6 +1288,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
+| `gastos` | `gastos` y sus justificantes | Igual que las facturas, desde la fecha del gasto |
 
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
@@ -4333,6 +4340,13 @@ booleanos, igual que el token de GitHub).
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `overdue` (emitida, sin cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
 | GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed` |
+| GET | `/accounting/gastos` | admin (y clave de gestión) | gastos y facturas recibidas: `desde`, `hasta` (AAAA-MM-DD, incluidos), `categoria`, `workspaceId`, `sinPdf=1`, `q`, `pagina`, `porPagina`. Devuelve `gastos`, `totales` del filtro entero (`baseCents`, `cuotaIvaCents`, `retencionCents`, `totalCents`, `sinPdf`), `porCategoria`, `porRetencion` (lo retenido por clase: con las fechas de un trimestre, lo que se ingresa en los modelos 111 y 115) y las listas `categorias`, `clases` y `retenciones`. `totalCents` es lo que se paga: base más IVA menos retención |
+| POST | `/accounting/gastos` | admin (y clave de gestión) | apunta un gasto, siempre en euros: `fecha`, `proveedor`, `nif`, `pais`, `numeroFactura`, `concepto`, `categoria`, `baseCents`, `tipoIva`, `cuotaIvaCents`, `clase` (`interior`, `inversion_sujeto_pasivo`, `exenta`, `no_deducible`), `deduciblePct`, `retencionPct`, `retencionCents` y `retencionClase` (`profesional` o `alquiler`; las tres o ninguna, sobre la base y sin reducir el gasto), `workspaceId`, `periodicidad` y `pdf` (`{ nombre, contenido }` en base64, 10 MB, opcional). Comprueba el NIF español, que la cuota y la retención cuadren con la base y su tipo (margen de 0,50 €) y que la factura no esté ya apuntada (409 `duplicate`). Una fecha de un año cerrado da 409 `year_closed`: el año se cierra el 1 de febrero siguiente |
+| GET | `/accounting/gastos/:id` · `/accounting/gastos/:id/pdf` | admin (y clave de gestión) | ficha y descarga del justificante, siempre como adjunto; la descarga queda registrada |
+| POST | `/accounting/gastos/:id/pdf` | admin (y clave de gestión) | `{ nombre, contenido }`: añade el justificante que faltaba. Uno ya guardado no se cambia (409 `pdf_exists`) |
+| POST | `/accounting/gastos/:id/anular` | admin (y clave de gestión) | `{ motivo }`: otra fila con los importes en negativo. Lleva la fecha del gasto si es del mes en curso y, si no, la de hoy. Un gasto no se edita ni se borra (lo impiden dos disparadores) |
+| GET | `/accounting/gastos.csv` | admin (y clave de gestión) | libro de gastos en CSV, con los filtros de la lista |
+| POST | `/accounting/gastos/importar` | admin (y clave de gestión) | `{ csv }`: la hoja de Finanzas (`gastos-AAAA.csv`), en euros con punto decimal; las columnas `retencion_pct`, `retencion` y `retencion_clase` son opcionales. Entran todas las filas o ninguna, y el error dice cuál falla |
 | GET | `/billing/qonto` | admin | estado de la conexión con Qonto (§6.13): identificador, `hasSecretKey`, organización, IBAN de la cuenta y si difiere del de las facturas, aviso activo y su URL, última lectura, último error y los 20 últimos ingresos con su resultado. Nunca devuelve la clave ni el secreto del aviso |
 | PUT | `/billing/qonto` | admin + sesión del navegador | `{ login, secretKey? }`: prueba la conexión, elige la cuenta del IBAN de las facturas y la guarda (sin `secretKey` conserva la anterior). 502 `code: qonto` si Qonto no la acepta |
 | DELETE | `/billing/qonto` | admin + sesión del navegador | quita la conexión y, si puede, el aviso en Qonto |
@@ -4733,6 +4747,16 @@ de la cuenta, que es quien lo paga.
   presupuesto, ritmo y gasto del ciclo (renovar no reinicia el presupuesto).
   **Desactivar** la revoca; las variables desaparecen de cada servicio en su siguiente
   despliegue. Cambiar el proyecto de cuenta o eliminarlo también la revoca.
+- **Incluida en el servicio** (`workspace_api_keys.incluida`): la administración marca
+  que el consumo del proyecto va en la cuota de un servicio contratado, para no
+  cobrarlo dos veces. Cada petición se mide igual, con su coste, y gasta solo el
+  presupuesto de la clave, no el de la cuenta (que es de lo que el cliente paga), pero va a su propio cubo de
+  `ai_usage_hourly` (`billing = 'included'`): ni `aiCostPlusLines` ni los medidores
+  del catálogo lo leen, así que no genera líneas de factura, y en los informes cuenta
+  como coste sin venta. Se decide al empezar la petición; cambiar la marca no
+  altera lo ya medido. Exige un presupuesto mensual, porque ese consumo lo paga el operador.
+  Se conserva al renovar la clave y al desactivar y volver a activar la IA. El
+  cliente ve que está incluida, sin presupuesto ni tarifas.
 - **Despliegue**: activar, renovar o desactivar deja los servicios con cambios sin
   desplegar. Con `redeploy: true` se vuelven a desplegar los que ya estaban en marcha
   (origen `ia`), reutilizando la imagen en uso si no tenían otros cambios pendientes.
@@ -4742,6 +4766,7 @@ de la cuenta, que es quien lo paga.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/ai/availability?workspaceId=` | auth | si se puede ofrecer la IA al crear un proyecto → `{available, canActivate, reason, reasonText}` |
+| PATCH | `/projects/:id/ai` | admin (session) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
 | GET | `/projects/:id/ai` | +access | estado de la IA del proyecto: `enabled`, `canManage`, `canActivate`, `reason`, `account`, `key` (prefijo, estado, presupuesto, gasto; nunca el secreto), `variables` (la clave sale con `value: null`), `endpoints`, `providers`, `prices` (venta por modelo), `services` (`deployed`, `pending`) y `usage` del ciclo (`byModel`, `byDay`; `costCents` solo para la administración) |
 | POST | `/projects/:id/ai` | manage (session) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
 | POST | `/projects/:id/ai/rotate` | manage (session) | renueva la clave: `{redeploy?}` → `{key, redeployed, ai}` |

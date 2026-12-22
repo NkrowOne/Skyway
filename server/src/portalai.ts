@@ -37,6 +37,8 @@ export interface PortalAi {
     prefix: string;
     status: 'active' | 'suspended' | 'revoked';
     budgetCentsMonth: number | null;
+    /** Su consumo va incluido en el servicio: no se factura y no suma en `totalCents`. */
+    included: boolean;
     spendCentsCycle: number;
     lastUsedAt: number | null;
     createdAt: number;
@@ -68,6 +70,16 @@ export function cycleEndFrom(start: number, billingDay: number): number {
   return new Date(d.getFullYear(), d.getMonth() + 1, billingDay).getTime();
 }
 
+/**
+ * Lo que la clave lleva gastado en el ciclo, como lo pagará el cliente: nada si va
+ * incluida en el servicio. El contador es del ciclo en el que se reancló por última
+ * vez: si es de uno anterior, en este todavía no ha gastado nada.
+ */
+const gastoFacturable = (k: WorkspaceApiKeyRow, cycleStart: number): number => (!k.incluida && k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0);
+
+/** El presupuesto de una clave incluida lo pone y lo paga el operador: al cliente no se le enseña. */
+const presupuestoDelCliente = (k: WorkspaceApiKeyRow): number | null => (k.incluida ? null : k.budget_cents_month);
+
 /** null si la cuenta no tiene claves de IA (ni vivas ni con gasto) ni consumo en el ciclo. */
 export function portalAiSummary(workspaceId: string): PortalAi | null {
   const ws = getWorkspace(workspaceId);
@@ -79,10 +91,9 @@ export function portalAiSummary(workspaceId: string): PortalAi | null {
       name: k.name,
       prefix: k.prefix,
       status: k.status,
-      budgetCentsMonth: k.budget_cents_month,
-      // El contador es del ciclo en el que se reancló por última vez: si es de
-      // uno anterior, en este todavía no ha gastado nada.
-      spendCentsCycle: k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0,
+      budgetCentsMonth: presupuestoDelCliente(k),
+      included: !!k.incluida,
+      spendCentsCycle: gastoFacturable(k, cycleStart),
       lastUsedAt: k.last_used_at,
       createdAt: k.created_at,
       expiresAt: k.expires_at,
@@ -194,8 +205,9 @@ export function portalAiKeyView(k: WorkspaceApiKeyRow, cycleStart: number) {
     name: k.name,
     prefix: k.prefix,
     status: k.status,
-    budgetCentsMonth: k.budget_cents_month,
-    spendCentsCycle: k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0,
+    budgetCentsMonth: presupuestoDelCliente(k),
+    included: !!k.incluida,
+    spendCentsCycle: gastoFacturable(k, cycleStart),
     lastUsedAt: k.last_used_at,
     createdAt: k.created_at,
     expiresAt: k.expires_at,

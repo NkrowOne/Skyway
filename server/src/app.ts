@@ -78,6 +78,7 @@ import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
+import { gastosRoutes } from './routes/gastos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
@@ -346,6 +347,8 @@ export function buildApp(): FastifyInstance {
   app.register(planRoutes);
   app.register(billingRoutes);
   app.register(accountingRoutes);
+  // Gastos y facturas recibidas, con su justificante en PDF.
+  app.register(gastosRoutes);
   app.register(qontoRoutes);
   app.register(productRoutes);
   app.register(subscriptionRoutes);
