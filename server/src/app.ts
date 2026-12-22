@@ -30,6 +30,7 @@ import { stackRoutes } from './routes/stacks';
 import { deploymentRoutes } from './routes/deployments';
 import { streamRoutes } from './routes/streams';
 import { systemRoutes } from './routes/system';
+import { registrosRoutes } from './routes/registros';
 import { webhookRoutes } from './routes/webhooks';
 import { securityRoutes } from './routes/security';
 import { alertRoutes } from './routes/alerts';
@@ -69,6 +70,7 @@ import { timelineRoutes } from './routes/timeline';
 import { serverRoutes } from './routes/servers';
 import { portalActividadRoutes } from './routes/portalactividad';
 import { exportacionesRoutes } from './routes/exportaciones';
+import { supresionRoutes } from './routes/supresion';
 import { launchRoutes } from './routes/launch';
 import { portalServiciosRoutes } from './routes/portalservicios';
 import { pendientesRoutes } from './routes/pendientes';
@@ -78,6 +80,7 @@ import { captacionRoutes } from './routes/captacion';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
+import { gastosRoutes } from './routes/gastos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
@@ -355,6 +358,8 @@ export function buildApp(): FastifyInstance {
   app.register(planRoutes);
   app.register(billingRoutes);
   app.register(accountingRoutes);
+  // Gastos y facturas recibidas, con su justificante en PDF.
+  app.register(gastosRoutes);
   app.register(qontoRoutes);
   app.register(productRoutes);
   app.register(subscriptionRoutes);
@@ -367,6 +372,7 @@ export function buildApp(): FastifyInstance {
   app.register(deploymentRoutes);
   app.register(streamRoutes);
   app.register(systemRoutes);
+  app.register(registrosRoutes);
   app.register(webhookRoutes);
   app.register(securityRoutes);
   app.register(alertRoutes);
@@ -410,6 +416,7 @@ export function buildApp(): FastifyInstance {
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
   app.register(exportacionesRoutes);
+  app.register(supresionRoutes);
   // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes
   app.register(launchRoutes);
   app.register(portalServiciosRoutes);
@@ -447,6 +454,9 @@ export function buildApp(): FastifyInstance {
     app.register(fastifyStatic, {
       root: config.webDist,
       index: ['index.html'],
+      // Copias en brotli y gzip que deja la compilación (`web/scripts/comprimir.mjs`).
+      // Sin ellas, o si el navegador no las admite, sale el fichero normal.
+      preCompressed: true,
       // Desde @fastify/static 10 recibe el `reply` de Fastify (antes, el flujo
       // de `send`) y se llama después de copiar las cabeceras de `send`: la
       // Cache-Control de aquí sustituye a la suya, como antes.

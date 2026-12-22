@@ -23,6 +23,7 @@ import { auditSystem } from './audit';
 import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
+import { exigirCuentaViva } from './cuentasuprimida';
 import { mailReady } from './correo';
 import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
 import {
@@ -44,7 +45,7 @@ import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timelin
 import { GitConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ArchivoParaZip, escribirZip } from './zip';
-import { id as newId } from './util';
+import { id as newId, safeParse } from './util';
 
 const DAY_MS = 86_400_000;
 /** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
@@ -164,6 +165,7 @@ export async function pedirExportacion(
   const estimado = await estimarBytes(ws);
   await comprobarEspacio(estimado);
 
+  exigirCuentaViva(workspaceId); // aquí, sin esperas hasta marcarla en curso: la supresión pudo empezar entre medias
   const id = newId('exp');
   negocioRun(
     "INSERT INTO exportaciones (id, workspace_id, estado, pedida_por, via, created_at) VALUES (?, ?, 'preparando', ?, ?, ?)",
@@ -185,6 +187,27 @@ export async function pedirExportacion(
 let promesaActual: Promise<void> = Promise.resolve();
 export function esperarExportaciones(): Promise<void> {
   return promesaActual;
+}
+
+export function exportacionEnCurso(workspaceId: string): boolean {
+  return enCurso.has(workspaceId);
+}
+
+/**
+ * Al suprimir los datos de la cuenta (`supresion.ts`): sus ZIP se borran ya,
+ * también el que se quedó a medias, sin esperar a que caduquen. La fila queda,
+ * sin quién lo pidió, como prueba de la entrega. False si se está preparando uno.
+ */
+export async function suprimirExportaciones(workspaceId: string): Promise<boolean> {
+  if (enCurso.has(workspaceId)) return false;
+  for (const { id } of negocioAll<{ id: string }>('SELECT id FROM exportaciones WHERE workspace_id = ?', workspaceId)) {
+    const ruta = rutaExportacion(id);
+    if (!ruta) continue;
+    await fs.promises.rm(ruta, { force: true });
+    await fs.promises.rm(`${ruta}.parcial`, { force: true });
+  }
+  negocioRun("UPDATE exportaciones SET estado = CASE estado WHEN 'error' THEN 'error' ELSE 'caducada' END, pedida_por = '' WHERE workspace_id = ?", workspaceId);
+  return true;
 }
 
 /** Suma de lo que más pesa: webs subidas y copias de bases (la última, como estimación). */
@@ -253,8 +276,7 @@ export function esFicheroSensible(ruta: string): boolean {
   const nombre = tramos[tramos.length - 1];
   return (
     tramos.includes('.git') ||
-    nombre === '.env' ||
-    nombre.startsWith('.env.') ||
+    nombre.startsWith('.env') || // también .envrc y .env-prod
     /\.(pem|key|p12|pfx)$/.test(nombre) ||
     /^id_(rsa|dsa|ecdsa|ed25519)$/.test(nombre)
   );
@@ -336,6 +358,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
 
   // Webs a medida: todas, también las canceladas, y cuándo dio su conformidad.
   yield json('encargos.json', encargosParaExportar(ws.id));
+
+  // Altas de web y correo: lo que indicó y confirmó el cliente. Ni el enlace, ni
+  // los de configuración de los buzones, ni los motivos internos de una parada.
+  yield json('altas.json', altasDeLaCuenta(ws.id));
 
   // Contratos y documentos que ve el cliente, con sus PDF.
   const documentos = documentosDeCliente(ws.id);
@@ -451,6 +477,35 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   yield texto('LEEME.txt', leeme(ws, ex, notas));
 }
 
+function altasDeLaCuenta(workspaceId: string) {
+  return negocioAll<{
+    tipo: string;
+    estado: string;
+    negocio: string;
+    municipio: string | null;
+    dominio: string | null;
+    buzones: string | null;
+    creados: string;
+    aviso_legal: string | null;
+    created_at: number;
+    hecha_at: number | null;
+  }>(
+    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
+    workspaceId,
+  ).map((a) => ({
+    tipo: a.tipo,
+    estado: a.estado,
+    negocio: a.negocio,
+    municipio: a.municipio,
+    dominio: a.dominio,
+    direccionesIndicadas: safeParse(a.buzones, null),
+    buzonesCreados: safeParse<{ email: string }[]>(a.creados, []).map((b) => b.email),
+    avisoLegal: safeParse(a.aviso_legal, null),
+    fecha: a.created_at,
+    terminada: a.hecha_at,
+  }));
+}
+
 function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] {
   const marca = brandName();
   const privacidad = portalPublicUrl() ? `${new URL(portalPublicUrl()).origin}/privacidad` : '';
@@ -464,7 +519,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
     '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
-
+    '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',

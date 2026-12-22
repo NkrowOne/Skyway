@@ -12,7 +12,7 @@ import { RUTAS_CAPTACION, hashCaptacion, reiniciarLimiteCaptacion } from '../src
 import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys, negocioGet, negocioRun } from '../src/db';
 import { purgarPlazos } from '../src/plazos';
 import { createHash } from 'crypto';
-import { huellaBaja, normalizarDominio, olvidarSecretoBajas } from '../src/routes/captacion';
+import { huellaBaja, normalizarDominio, olvidarSecretoBajas } from '../src/captacionbajas';
 import type { UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 

@@ -8,6 +8,7 @@
 import { aiUsageAggregate, aiUsageByHourAndKey, getPlan, getWorkspace, listWorkspaceApiKeys, listWorkspaces } from './db';
 import { asAiProvider } from './aiproviders';
 import type { AiProvider } from './aiproviders';
+import type { CobroIa } from './db';
 import { getBillingProfile } from './company';
 
 export interface AiUsageByModel {
@@ -20,7 +21,8 @@ export interface AiUsageByModel {
   tokensOut: number;
   costCents: number;
   saleCents: number;
-  billing: 'catalog' | 'cost_plus';
+  /** `included`: medido y con coste, pero sin venta (va en el servicio contratado). */
+  billing: CobroIa;
 }
 
 export interface AiUsageSummary {
@@ -32,6 +34,8 @@ export interface AiUsageSummary {
   byWorkspace?: { workspaceId: string; name: string; requests: number; costCents: number; saleCents: number }[];
 }
 
+/** «Cuenta» con la que se mide la IA que usa la propia empresa (`iainterna.ts`): no es un workspace y nunca se factura. */
+export const CUENTA_USO_INTERNO = 'interno';
 const HOUR_MS = 3_600_000;
 const cents = (micros: number) => Math.round(micros / 1e6);
 
@@ -64,7 +68,7 @@ export function aiUsageSummary(workspaceId: string | null, fromMs: number, toMs:
         tokensOut: 0,
         costCents: 0,
         saleCents: 0,
-        billing: r.billing === 'cost_plus' ? 'cost_plus' : 'catalog',
+        billing: r.billing,
         costMicros: 0,
         saleMicros: 0,
       };
@@ -98,6 +102,7 @@ export function aiUsageSummary(workspaceId: string | null, fromMs: number, toMs:
   };
   if (!workspaceId) {
     const names = new Map(listWorkspaces().map((w) => [w.id, w.name]));
+    names.set(CUENTA_USO_INTERNO, 'Uso interno');
     summary.byWorkspace = [...accounts.entries()]
       .map(([id, a]) => ({ workspaceId: id, name: names.get(id) ?? id, requests: a.requests, costCents: cents(a.costMicros), saleCents: cents(a.saleMicros) }))
       .sort((a, b) => b.saleCents - a.saleCents || a.name.localeCompare(b.name));

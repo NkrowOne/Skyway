@@ -27,6 +27,7 @@
  * instancia, en cualquier estado (`mailwayWhitelabelHosts`), con la que
  * `domainguard.ts` reserva también los que aún esperan DNS.
  */
+import { leerSecreto } from './ajustessecretos';
 import { getSetting, listAssignedDomains, listServices, setSetting } from './db';
 import { panelDomains } from './paneldomain';
 import { dockerAvailable, dockerQuery } from './docker/client';
@@ -506,7 +507,7 @@ function lastGood(opts: SanitizeOptions): TraefikDynamicConfig {
 }
 
 async function fetchRaw(): Promise<unknown> {
-  let token = getSetting(MAILWAY_SETTING.traefikToken);
+  let token = leerSecreto('mailway.traefikToken');
   if (!token) token = (await getInfo({ fresh: true })).traefik?.token ?? null;
   if (!token) {
     throw new MailwayError(

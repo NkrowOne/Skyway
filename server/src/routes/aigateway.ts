@@ -1,9 +1,11 @@
 import { once } from 'node:events';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
+import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, rebajaDeTarifaIa } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
+import { claveValida, estadoIaInterna, guardarIaInterna } from '../iainterna';
 import {
   countLiveWorkspaceApiKeys,
   createWorkspaceApiKey,
@@ -71,7 +73,8 @@ import {
   workspaceBillingMode,
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
-import { disableProjectAi } from '../projectai';
+import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
+import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -84,7 +87,9 @@ import { randomToken, safeParse } from '../util';
 
 const GW_BODY_LIMIT = 8 * 1024 * 1024; // contexto largo/multimodal supera 1 MB
 
-function publicKey(k: WorkspaceApiKeyRow) {
+/** Ficha de una clave. Sin `admin`, una incluida en el servicio no enseña su presupuesto ni su gasto: no los paga el cliente. */
+function publicKey(k: WorkspaceApiKeyRow, admin: boolean) {
+  const reservado = !!k.incluida && !admin;
   return {
     id: k.id,
     name: k.name,
@@ -92,14 +97,16 @@ function publicKey(k: WorkspaceApiKeyRow) {
     provider: k.provider,
     status: k.status,
     allowed_models: safeParse<string[]>(k.allowed_models, []),
-    budget_cents_month: k.budget_cents_month,
-    spend_cents_cycle: k.spend_cents_cycle,
+    budget_cents_month: reservado ? null : k.budget_cents_month,
+    spend_cents_cycle: reservado ? 0 : k.spend_cents_cycle,
     rate_limit_rpm: k.rate_limit_rpm,
     last_used_at: k.last_used_at,
     expires_at: k.expires_at,
     created_at: k.created_at,
     // Clave de «IA del proyecto»: la emite Skyway y la reciben sus servicios al desplegar.
     project_id: k.project_id ?? null,
+    // Su consumo va incluido en el servicio: se mide y gasta presupuesto, pero no se factura.
+    included: !!k.incluida,
   };
 }
 
@@ -194,6 +201,12 @@ function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: Works
 
 type ProxyCtx = { key: WorkspaceApiKeyRow; workspace: WorkspaceRow };
 
+/** Cómo se cobra una petición: se decide antes de reenviarla y no cambia hasta que se mide. */
+interface Cobro {
+  via: AiBillingMode;
+  incluida: boolean;
+}
+
 /** Límite propio de `count_tokens` por clave: no se cobra, pero gasta el cupo del operador con el proveedor. */
 const COUNT_TOKENS_RPM = 60;
 
@@ -211,7 +224,7 @@ function preflight(
   provider: AiProvider,
   reply: FastifyReply,
   opts: { billable: boolean } = { billable: true },
-): { apiKey: string; via: AiBillingMode } | null {
+): ({ apiKey: string } & Cobro) | null {
   // Una allowlist ilegible se trata como vacía (= hereda la del operador), nunca como 500.
   const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
   if (!isModelAllowed(model, keyAllowed)) {
@@ -226,7 +239,9 @@ function preflight(
     gwError(req, reply, 403, 'La IA no está activada para esta cuenta. Solicita su activación a la administración.');
     return null;
   }
-  const via = billingViaFor(ctx.workspace, provider);
+  // Una clave incluida nunca va por el catálogo: sus medidores generan líneas en la factura.
+  const incluida = !!ctx.key.incluida;
+  const via = incluida ? 'cost_plus' : billingViaFor(ctx.workspace, provider);
   if (via === 'cost_plus' && !costPlusPrice(model)) {
     gwError(req, reply, 402, `El modelo ${model} no tiene precio configurado: la petición no se puede cobrar y no se ha enviado.`);
     return null;
@@ -247,9 +262,11 @@ function preflight(
       gwError(req, reply, 402, 'Presupuesto mensual de la clave agotado.');
       return null;
     }
+    // Lo incluido en un servicio gasta solo el presupuesto de su clave, que es
+    // obligatorio: ni corta las claves que el cliente paga ni se corta por ellas.
     // Presupuesto de la CUENTA: suma de todas sus claves (también las revocadas),
     // para que repartir el consumo entre claves no esquive el tope.
-    const budget = accountBudgetCents(ctx.workspace);
+    const budget = incluida ? null : accountBudgetCents(ctx.workspace);
     if (budget != null && accountSpendCentsCycle(ctx.workspace) >= budget) {
       gwError(req, reply, 402, 'Presupuesto mensual de IA de la cuenta agotado.');
       return null;
@@ -260,7 +277,7 @@ function preflight(
     gwError(req, reply, 502, `El gateway de IA no está configurado (falta la clave de ${providerLabel(provider)} del operador).`);
     return null;
   }
-  return { apiKey, via };
+  return { apiKey, via, incluida };
 }
 
 /**
@@ -269,7 +286,7 @@ function preflight(
  * catálogo alimenta además los medidores de tokens; el registro por modelo
  * (`recordAiRequest`) acumula el gasto en la clave.
  */
-function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, via: AiBillingMode, estimated = false): void {
+function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, { via, incluida }: Cobro, estimated = false): void {
   if (!usageMetadata) return;
   const requestId = responseId || randomToken(12);
   const t = tokensFromUsageMetadata(usageMetadata);
@@ -285,6 +302,7 @@ function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId:
     requestId,
     estimated,
     via,
+    incluida,
   });
 }
 
@@ -572,7 +590,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
               if (obj.usageMetadata) lastUsage = obj.usageMetadata;
               if (obj.responseId) id = obj.responseId;
             },
-            () => billUsage(ctx, model, lastUsage, id, pre.via),
+            () => billUsage(ctx, model, lastUsage, id, pre),
           );
           return reply;
         } finally {
@@ -595,7 +613,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       } catch (err: any) {
         return reply.code(502).send({ error: { code: 502, message: `No se pudo contactar con Gemini: ${err?.message || 'error de red'}` } });
       }
-      billUsage(ctx, model, data?.usageMetadata, (data?.responseId as string) || null, pre.via);
+      billUsage(ctx, model, data?.usageMetadata, (data?.responseId as string) || null, pre);
       // No se reenvía ninguna cabecera de Google (evita filtrar credenciales/estado).
       return reply.code(res.status).send(data);
     });
@@ -641,7 +659,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         if (!stream) {
           // Cuerpo del proveedor sin tipar: `Response.json()` de Node devuelve `unknown`.
           const data: any = await upstream.json().catch(() => ({}));
-          billUsage(ctx, model, usageMetadataFromOpenAI(data?.usage), (data?.id as string) || null, pre.via);
+          billUsage(ctx, model, usageMetadataFromOpenAI(data?.usage), (data?.id as string) || null, pre);
           return reply.code(upstream.status).send(data);
         }
         if (!upstream.ok || !upstream.body) {
@@ -665,10 +683,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             if (Array.isArray(obj.choices)) for (const c of obj.choices) outChars += textChars(c?.delta);
           },
           () => {
-            if (lastUsage) return billUsage(ctx, model, usageMetadataFromOpenAI(lastUsage), id, pre.via);
+            if (lastUsage) return billUsage(ctx, model, usageMetadataFromOpenAI(lastUsage), id, pre);
             const promptChars = textChars(body.messages ?? '');
             const estimate = { promptTokenCount: estimateTokensFromChars(promptChars), candidatesTokenCount: estimateTokensFromChars(outChars) };
-            billUsage(ctx, model, estimate, id ? `${id}:est` : null, pre.via, true);
+            billUsage(ctx, model, estimate, id ? `${id}:est` : null, pre, true);
           },
         );
         return reply;
@@ -712,7 +730,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const headers = anthropicHeaders(req, pre.apiKey);
       const bill = (segments: AiUsage[], id: string | null, estimated: boolean) => {
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
       };
 
       if (body.stream === true) {
@@ -844,7 +862,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const bill = (usage: any, id: string | null, estimated: boolean) => {
         const segments = openaiSegments(usage, api);
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
       };
 
       if (!stream) {
@@ -968,7 +986,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return {
-        keys: listWorkspaceApiKeys(id).map(publicKey),
+        keys: listWorkspaceApiKeys(id).map((k) => publicKey(k, currentUser(req)?.role === 'admin')),
         ...proveedoresConfigurados(),
         aiEnabled: !!ws.ai_enabled,
         maxKeys: getAiAccountDefaults().maxKeys,
@@ -1040,7 +1058,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'ws_api_key_created', { type: 'workspace', id, detail: body.name });
       reply.code(201);
       // El secreto solo viaja aquí; se guarda hasheado.
-      return { key: secret, apiKey: publicKey(row) };
+      return { key: secret, apiKey: publicKey(row, currentUser(req)?.role === 'admin') };
     });
 
     mgmt.patch('/api/workspaces/:id/keys/:keyId', { preHandler: requireAdmin }, async (req, reply) => {
@@ -1056,6 +1074,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           expiresDays: z.coerce.number().int().min(1).max(3650).nullable().optional(),
         })
         .parse(req.body);
+      if (key.incluida && body.budgetCentsMonth === null) return reply.code(409).send({ error: SIN_PRESUPUESTO, code: 'included_needs_budget' });
       const fields: Record<string, unknown> = {};
       if (body.name !== undefined) fields.name = body.name;
       if (body.allowedModels !== undefined) fields.allowed_models = JSON.stringify(body.allowedModels);
@@ -1064,7 +1083,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.expiresDays !== undefined) fields.expires_at = body.expiresDays ? Date.now() + body.expiresDays * 24 * 3600 * 1000 : null;
       updateWorkspaceApiKey(keyId, fields);
       audit(req, 'ws_api_key_updated', { type: 'workspace', id });
-      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!) };
+      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!, true) };
     });
 
     // Corte / reactivación manual (operador).
@@ -1078,7 +1097,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // que un bloqueo posterior no herede el 'dunning' de hace meses.
       updateWorkspaceApiKey(keyId, { status, suspended_by: status === 'active' ? null : 'manual' });
       audit(req, status === 'suspended' ? 'ws_api_key_block' : 'ws_api_key_unblock', { type: 'workspace', id });
-      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!) };
+      return { apiKey: publicKey(getWorkspaceApiKey(keyId)!, true) };
     };
     mgmt.post('/api/workspaces/:id/keys/:keyId/block', { preHandler: requireAdmin }, setStatus('suspended'));
     mgmt.post('/api/workspaces/:id/keys/:keyId/unblock', { preHandler: requireAdmin }, setStatus('active'));
@@ -1164,6 +1183,22 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return configActual();
     });
 
+    // IA de uso interno: su clave es otra y solo se cambia con la sesión del
+    // navegador. Se comprueba al guardarla y nunca se devuelve.
+    mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
+    mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const body = z
+        .object({ clave: z.string().trim().max(500).optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
+        .strict()
+        .parse(req.body ?? {});
+      if (body.clave && (await claveValida(body.clave)) === false) {
+        return reply.code(400).send({ error: 'Anthropic no reconoce esa clave. Comprueba que esté completa y activa.', code: 'clave_no_valida' });
+      }
+      const estado = guardarIaInterna(body);
+      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: [body.clave !== undefined ? (body.clave ? 'clave nueva' : 'clave eliminada') : '', body.topeCents !== undefined ? 'tope' : ''].filter(Boolean).join(', ') });
+      return estado;
+    });
+
     // Coste del operador por modelo y margen frente al PVP del catálogo (informativo).
     // El coste se maneja en la UI como céntimos por millón de tokens (p. ej. 30 = 0,30 €/M);
     // se persiste en micro-céntimos por Mtok (×1e6) para no perder decimales.
@@ -1231,9 +1266,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return result;
     });
 
-    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet, así
-    // que exige sesión de navegador además de admin (no se dispara con un token).
-    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdmin, requireSession] }, async (req) => {
+    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet: con límite.
+    const limiteTarifas = rateLimit({ max: 6, windowMs: 10 * 60_000, code: 'rate_limited' });
+    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdminSinGestion, limiteTarifas] }, async (req) => {
       const result = await syncAiModelPrices('manual');
       audit(req, 'ai_prices_sync', { type: 'system', id: 'ai-gateway', detail: result.ok ? `fuente ${result.source}` : result.error ?? 'error' });
       return result;
@@ -1259,8 +1294,20 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (req.authMethod === 'gestion' && body.url !== undefined && body.url !== (getPricesConfig().url ?? '')) {
         return exigirSesionDeSkyway(reply, 'La fuente de las tarifas se cambia en Skyway, con la sesión iniciada.');
       }
+      const antes = getPricesConfig();
       setPricesConfig(body);
       audit(req, 'ai_prices_config_updated', { type: 'system', id: 'ai-gateway' });
+      const ahora = getPricesConfig();
+      anotarRebaja(
+        req,
+        'Tarifas de IA',
+        [
+          ahora.defaultMarginPct < antes.defaultMarginPct ? `margen predeterminado ${antes.defaultMarginPct} % → ${ahora.defaultMarginPct} %` : '',
+          antes.currency !== ahora.currency ? `moneda ${antes.currency} → ${ahora.currency}` : '',
+          antes.fxRate !== null && ahora.fxRate !== null && ahora.fxRate < antes.fxRate ? `cambio del dólar ${antes.fxRate} → ${ahora.fxRate}` : '',
+        ].filter(Boolean),
+        { type: 'system', id: 'ai-gateway' },
+      );
       return { sync: getPricesConfig() };
     });
 
@@ -1337,6 +1384,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // (los del panel vienen redondeados y perderían precisión).
       if (!untouched) setModelPriceExtras(m, extras);
       audit(req, 'ai_model_price_set', { type: 'system', id: 'ai-gateway', detail: m });
+      anotarRebaja(req, `Tarifa de IA de «${m}»`, rebajaDeTarifaIa(prev, getModelPrice(m)), { type: 'system', id: 'ai-gateway' });
       return { ok: true };
     });
 
@@ -1461,8 +1509,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
 
     mgmt.delete('/api/ai/gateway/prices/:model', { preHandler: requireAdmin }, async (req, reply) => {
       const { model } = req.params as { model: string };
+      const prev = getModelPrice(String(model || '').trim());
       deleteModelPrice(String(model || '').trim());
       audit(req, 'ai_model_price_deleted', { type: 'system', id: 'ai-gateway', detail: String(model) });
+      anotarRebaja(req, `Tarifa de IA de «${model}»`, rebajaDeTarifaIa(prev, undefined), { type: 'system', id: 'ai-gateway' });
       // Un modelo permitido sin precio no se sirve con el cobro por coste + margen:
       // desde el panel, la tarifa automática se repone ahora. Con un token o una
       // clave de gestión no se sale a internet (como en «Actualizar ahora»): la

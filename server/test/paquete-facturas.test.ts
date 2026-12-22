@@ -123,8 +123,8 @@ describe('paquete anual de facturas', () => {
     expect(d).not.toBeNull();
     const leido = descriptor(ANIO);
     expect(leido).toEqual(d);
-    expect(Object.keys(leido).sort()).toEqual(['anio', 'creado', 'facturas', 'fichero', 'formato', 'sha256', 'tamano']);
-    expect(leido).toMatchObject({ formato: 1, anio: ANIO, fichero: `facturas-${ANIO}.zip`, facturas: 2 });
+    expect(Object.keys(leido).sort()).toEqual(['anio', 'creado', 'facturas', 'fichero', 'formato', 'gastos', 'sha256', 'tamano']);
+    expect(leido).toMatchObject({ formato: 1, anio: ANIO, fichero: `facturas-${ANIO}.zip`, facturas: 2, gastos: 0 });
     expect(new Date(leido.creado).toISOString()).toBe(leido.creado);
 
     const rutaZip = path.join(carpetaPaquetesFacturas(), leido.fichero);
@@ -162,7 +162,7 @@ describe('paquete anual de facturas', () => {
     const bytes = fs.readFileSync(path.join(carpetaPaquetesFacturas(), antes.fichero));
     expect(await generarPaqueteFacturas(ANIO)).toBeNull();
     reiniciarPaqueteFacturasTick();
-    await paqueteFacturasTick(new Date(ANIO + 1, 0, 2, 5));
+    await paqueteFacturasTick(new Date(ANIO + 1, 1, 2, 5));
     expect(descriptor(ANIO)).toEqual(antes);
     expect(fs.readFileSync(path.join(carpetaPaquetesFacturas(), antes.fichero)).equals(bytes)).toBe(true);
   });
@@ -176,16 +176,16 @@ describe('paquete anual de facturas', () => {
     fs.writeFileSync(carpeta, 'no es una carpeta');
     try {
       reiniciarPaqueteFacturasTick();
-      await paqueteFacturasTick(new Date(ANIO + 2, 0, 2, 5));
+      await paqueteFacturasTick(new Date(ANIO + 2, 1, 2, 5));
       expect(listAlerts().some((a: Json) => a.type === 'invoice_archive_failed' && !a.resolved_at)).toBe(true);
     } finally {
       fs.rmSync(carpeta);
       fs.renameSync(apartada, carpeta);
     }
     // El mismo día no se vuelve a intentar; al día siguiente sí, y el aviso se cierra.
-    await paqueteFacturasTick(new Date(ANIO + 2, 0, 2, 6));
+    await paqueteFacturasTick(new Date(ANIO + 2, 1, 2, 6));
     expect(fs.existsSync(path.join(carpeta, `facturas-${ANIO + 1}.json`))).toBe(false);
-    await paqueteFacturasTick(new Date(ANIO + 2, 0, 3, 5));
+    await paqueteFacturasTick(new Date(ANIO + 2, 1, 3, 5));
     expect(descriptor(ANIO + 1)).toMatchObject({ anio: ANIO + 1, facturas: 1 });
     expect(listAlerts().some((a: Json) => a.type === 'invoice_archive_failed' && !a.resolved_at)).toBe(false);
   });

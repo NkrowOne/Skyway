@@ -43,17 +43,6 @@ vi.mock('../src/registrador', async (importOriginal) => {
         registrador: d.endsWith('.com') ? 'cloudflare' : 'dondominio',
         premium: false,
       })),
-    titularDeCuenta: (_ws: unknown, email: string) => ({
-      nombre: 'Ana García',
-      nif: 'B12345678',
-      email,
-      telefono: '+34.600000000',
-      direccion: 'Calle Mayor 1',
-      codigoPostal: '28001',
-      ciudad: 'Madrid',
-      provincia: 'Madrid',
-      pais: 'ES',
-    }),
     registrarDominio: async (i: { dominio: string; maxCents: number }) => {
       // Un poco de espera: dos llamadas cruzadas tienen ocasión de pisarse.
       await new Promise((r) => setTimeout(r, 20));
@@ -114,6 +103,7 @@ import {
   createUser,
   getProject,
   getService,
+  getWorkspace,
   initDb,
   insertApiToken,
   insertGestionKey,
@@ -121,7 +111,9 @@ import {
   listWorkspaceAlerts,
   negocioAll,
   negocioRun,
+  listSubscriptions,
   setSetting,
+  updateProduct,
 } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
@@ -130,7 +122,7 @@ import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword, randomToken, sumarMeses } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -166,14 +158,17 @@ const nuevoCorreo = () => `cliente${++n}@negocio.test`;
 const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
-async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
+async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json; cliente?: Json }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
   const email = nuevoCorreo();
   const lineas = [{ label: 'Pack Arranque', qty: 1, unitCents: 12000, period: 'once', productId: prod.web }];
   if (opts.conDominio) lineas.push({ label: 'Dominio nuevo', qty: 1, unitCents: 2000, period: 'once', productId: prod.dominio });
+  if (opts.extra) lineas.push(opts.extra);
   let r = await call('POST', '/api/quotes', admin, {
     customerName: opts.negocio ?? 'Panadería Ruiz',
     title: 'Pack Arranque',
     email,
+    phone: '600 123 456',
+    ...opts.cliente,
     lines: lineas,
     ...(opts.maqueta === null ? {} : { propuestaSlug: opts.maqueta ?? 'panaderia-ruiz' }),
   });
@@ -207,6 +202,9 @@ function tokenDe(email: string): string {
   return m!;
 }
 
+const AVISO = { domicilio: 'Calle del Obrador 3, 28001 Madrid', regulada: false };
+const confirmarAviso = (token: string, body: unknown = AVISO) => call('POST', `/api/portal/altas/${token}/aviso`, portal, body);
+
 beforeAll(async () => {
   initDb();
   configurarLegal();
@@ -233,7 +231,11 @@ beforeAll(async () => {
     return r.json.product.id as string;
   };
   prod.web = await alta({ name: 'Pack Arranque', priceCents: 12000, provision: { kind: 'web' } });
+  prod.correoAlta = await alta({ name: 'Solo correo: alta', priceCents: 4900, provision: { kind: 'mail', mailPlanId: 'pln_1' } });
+  prod.buzon = await alta({ name: 'Solo correo: buzón al año', billingModel: 'subscription', interval: 'yearly', priceCents: 1500, provision: { kind: 'mailboxes' } });
   prod.dominio = await alta({ name: 'Dominio nuevo', priceCents: 2000, provision: { kind: 'domain' } });
+
+  prod.espacio = await alta({ name: 'Espacio adicional', priceCents: 500, provision: { kind: 'resources', diskMb: 1024 } });
 
   // La maqueta publicada en el proyecto de maquetas, como la deja el generador.
   const proyecto = createProject('Maquetas', 'maquetas');
@@ -294,6 +296,21 @@ describe('inicio tras el cobro', () => {
     expect(a.estado).toBe('esperando_dominio');
     expect(correosA(email).some((c) => c.subject.includes('¿Tiene ya un dominio'))).toBe(true);
   });
+
+  it('con el alta en marcha no se dice que los servicios ya están activos', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true });
+    expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
+    expect(correosA(email).some((c) => c.subject.includes('Sus servicios están activos'))).toBe(false);
+  });
+
+  it('con otro servicio ya activo, el correo solo anuncia ese y dice que el resto sigue en curso', async () => {
+    const { email } = await contratarYCobrar({ conDominio: false, extra: { label: 'Espacio adicional', qty: 1, unitCents: 500, period: 'once', productId: prod.espacio } });
+    const avisos = correosA(email).filter((c) => c.subject.includes('Sus servicios están activos'));
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].html).toContain('Espacio adicional');
+    expect(avisos[0].html).toContain('sigue en curso');
+    expect(avisos[0].html).not.toContain('Pack Arranque');
+  });
 });
 
 describe('página del dominio (portal)', () => {
@@ -317,8 +334,10 @@ describe('página del dominio (portal)', () => {
     r = await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'www.Horno Sevilla Ñ.ES' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json).toMatchObject({ libre: true, precioCents: 900, sobrecosteCents: 0 });
-    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'sin-extension' })).json.code).toBe('dominio_invalido');
+    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'Horno Nuevo' })).json.dominio).toBe('hornonuevo.es');
+    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'horno.cat' })).json.code).toBe('dominio_invalido');
 
+    expect((await confirmarAviso(token)).json.alta.aviso.confirmado).toBe(true);
     dns.ok.add('hornosevilla.es');
     const compras = reg.compras.length;
     // Dos elecciones cruzadas: una sola compra.
@@ -340,12 +359,15 @@ describe('página del dominio (portal)', () => {
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
     expect(despliegues.servicios).toContain(servicio.id);
     const archivos = (await listarSitio(servicio.id)).files.map((f) => f.path).sort();
-    expect(archivos).toEqual(['css/estilo.css', 'index.html', 'robots.txt']);
+    expect(archivos).toEqual(['aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt']);
     const index = (await leerArchivo(servicio.id, 'index.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(index).not.toContain('nubimio:propuesta');
     expect(index).not.toContain('noindex');
     expect(index).not.toContain('banda');
     expect(index).toContain('<h1>Panadería Ruiz</h1>');
+    expect(index).toContain('<a href="/aviso-legal.html">Aviso legal y privacidad</a>');
+    const aviso = (await leerArchivo(servicio.id, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
+    for (const dato of ['Horno Sevilla', 'B12345674', AVISO.domicilio, 'info@hornosevilla.es']) expect(aviso).toContain(dato);
     expect((await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8')).toContain('Allow: /');
     // La maqueta original no se toca.
     expect((await listarSitio(maquetaId)).files).toHaveLength(4);
@@ -380,6 +402,7 @@ describe('página del dominio (portal)', () => {
     expect(reg.compras.length).toBe(compras);
     let a = altaDe(quoteId);
     const extra = getQuote(a.extra_quote_id!)!;
+    expect(extra.terms).toContain('Si el que elige cuesta más, la diferencia se suma cada año');
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 1500, provision: { kind: 'domain' } });
     // La página enseña el presupuesto pendiente.
     expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.presupuestoUrl).toMatch(/\/presupuesto\//);
@@ -392,24 +415,59 @@ describe('página del dominio (portal)', () => {
     expect(['publicando', 'hecho']).toContain(a.estado);
   });
 
-  it('dominio propio: registros A, CNAME y los del correo; publica cuando el DNS apunta aquí', async () => {
+  it('dominio propio: el MX no se da hasta que los buzones existen, y solo entonces se activa el correo', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Mi Tienda' });
     const token = tokenDe(email);
+    const d = 'mitienda.net';
+    mw.requireOwnership = true;
+    mw.dnsDelDominio.set(d, {});
     let r = await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'https://www.MiTienda.net/' });
+    mw.requireOwnership = false;
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.alta).toMatchObject({ estado: 'esperando_dns', modo: 'propio', dominio: 'mitienda.net' });
-    const tipos = r.json.alta.registros.map((x: Json) => `${x.tipo}:${x.para}`);
-    expect(tipos).toEqual(expect.arrayContaining(['A:web', 'CNAME:web', 'MX:correo']));
-    expect(r.json.alta.registros.find((x: Json) => x.tipo === 'A').valor).toBe('203.0.113.10');
-    expect(r.json.alta.registros.find((x: Json) => x.tipo === 'MX')).toMatchObject({ prioridad: 10, valor: 'mail.example.com' });
-    expect(correosA(email).some((c) => c.subject.includes('Configure el dominio mitienda.net'))).toBe(true);
+    expect(r.json.alta).toMatchObject({ tipo: 'web', estado: 'esperando_dns', modo: 'propio', fase: 'preparar', dominio: d, puedeIndicarBuzones: true, puedePedirNuevo: true, buzonesMax: 1, buzones: [] });
+    const tipos = () => r.json.alta.registros.map((x: Json) => `${x.tipo}:${x.para}`);
+    // Sin su aviso legal, la web no se puede publicar: no se le dice que quite la que tiene.
+    expect(tipos()).toEqual(['TXT:correo']);
+    const primero = correosA(email).find((c) => c.subject.includes(`Prepare el dominio ${d}`))!;
+    expect(primero.text).toContain(`No cambie todavía el registro MX de ${d}`);
+    expect(primero.text).not.toContain('mail.example.com');
     expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'otro.net' })).json.code).toBe('ya_elegido');
 
-    dns.ok.add('mitienda.net');
+    // Aunque apunte aquí y sea suyo: sin las direcciones del cliente no hay buzones ni MX, ni correo que poner en el aviso.
+    expect((await confirmarAviso(token)).status).toBe(200);
+    dns.ok.add(d);
+    mw.dnsDelDominio.set(d, { txt: true });
     await altasTick(Date.now() + 20 * 60_000);
-    const a = altaDe(quoteId);
+    let a = altaDe(quoteId);
+    expect(a.servicio_id).toBeNull();
+    expect(a).toMatchObject({ estado: 'esperando_dns', fase: 'preparar', buzon_id: null });
+
+    for (const [buzones, code] of [[['hola@otro.net'], 'buzones_invalidos'], [['con espacios'], 'buzones_invalidos'], [['configuration'], 'buzones_invalidos'], [['a', 'b'], 'demasiados_buzones'], [[], 'buzones_invalidos']] as const) {
+      expect((await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones })).json.code, String(buzones)).toBe(code);
+    }
+    r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: [`Pedidos@${d}`] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ estado: 'esperando_dns', fase: 'cambiar', puedeIndicarBuzones: false, puedePedirNuevo: false, buzones: [`pedidos@${d}`] });
+    expect(tipos()).toEqual(['A:web', 'CNAME:web', 'MX:correo']);
+    // La web no espera al correo: con todo lo necesario, se publica antes de cambiar el MX.
+    expect(altaDe(quoteId).servicio_id).toBeTruthy();
+    expect(r.json.alta.registros[0].valor).toBe('203.0.113.10');
+    expect(r.json.alta.registros[2]).toMatchObject({ prioridad: 10, valor: 'mail.example.com', listo: false });
+    // Ningún enlace con la contraseña sale por la API: solo en el correo al cliente.
+    expect(r.raw).not.toContain('/conectar/');
+    const segundo = correosA(email).find((c) => c.subject.includes(`Active el correo de ${d}`))!;
+    expect(segundo.text).toContain(`todo el correo de ${d} se recibirá en Nubimio`);
+    expect(segundo.text).toContain('10 mail.example.com');
+    expect(segundo.html).toContain('/conectar/');
+    expect(altaDe(quoteId).buzones_creados).not.toContain('/conectar/');
+
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    await altasTick(Date.now() + 40 * 60_000);
+    a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
-    expect(a.registrador).toBeNull();
+    expect(a).toMatchObject({ registrador: null, buzon: `pedidos@${d}` });
+    expect(a.buzones_creados).not.toContain('enlace_enc');
+    expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
   });
 
   it('dominio propio: nunca un subdominio, y sin la propiedad comprobada no publica', async () => {
@@ -428,13 +486,322 @@ describe('página del dominio (portal)', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.alta).toMatchObject({ estado: 'esperando_pago_extra', modo: 'nuevo' });
     expect(r.json.presupuestoUrl).toMatch(/\/presupuesto\//);
+    // Sin persona de contacto, el saludo lleva el nombre del negocio.
+    expect(correosA(email).at(-1)!.text).toMatch(/Buenos días, (Ana García|Floristería Luz):/);
     const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
+    expect(extra.terms).toContain('Condiciones aplicables. Se aplican las condiciones de dominios');
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 2000, provision: { kind: 'domain' } });
     await pagar(extra.id);
     const a = altaDe(quoteId);
     expect(a.estado).toBe('esperando_dominio');
     expect(JSON.parse(a.opciones).length).toBeGreaterThan(0);
     expect(correosA(email).some((c) => c.subject.includes('Elija el nombre de su web'))).toBe(true);
+  });
+});
+
+describe('datos del titular del dominio', () => {
+  it('sin teléfono se le pide antes de elegir: no se compra ni se detiene nada', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Horno San Blas', cliente: { phone: '' } });
+    const token = tokenDe(email);
+    const compras = reg.compras.length;
+    // Los nombres llevan el municipio, no la calle.
+    const opciones = JSON.parse(altaDe(quoteId).opciones).map((o: Json) => o.dominio) as string[];
+    expect(opciones.join(' ')).not.toMatch(/calle|28001/);
+    const correo = correosA(email).find((c) => c.subject.includes('Elija el nombre'))!;
+    expect(correo.text).toContain('la página le solicitará un teléfono');
+    expect(correo.text).not.toContain('responda a este correo');
+
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta).toMatchObject({ puedeElegir: true, faltaTitular: ['telefono'] });
+    let r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: opciones[0] });
+    expect([r.status, r.json.code]).toEqual([409, 'faltan_datos_titular']);
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', dominio: null });
+
+    for (const telefono of ['', '12345', 'no tengo']) {
+      r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono });
+      expect([r.status, r.json.code], telefono).toEqual([400, 'telefono_invalido']);
+    }
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600 11 22 33', direccion: 'Otra calle 9', codigoPostal: '08001', ciudad: 'Barcelona' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta.faltaTitular).toEqual([]);
+    // El domicilio ya servía: no se cambia con el enlace del alta.
+    expect(getWorkspace(workspaceId)).toMatchObject({ contact_phone: '600 11 22 33', billing_address: 'Calle Mayor 1, 28001 Madrid' });
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '611 11 11 11' });
+    expect([r.status, r.json.code]).toEqual([409, 'titular_completo']);
+
+    r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: opciones[0] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(reg.compras.length).toBe(compras + 1);
+    expect(JSON.stringify(negocioAll('SELECT mensaje FROM altas_web_eventos'))).not.toContain('600 11 22 33');
+  });
+
+  it('un alta que ya se había detenido por eso continúa al completar los datos', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Taller Norte' });
+    const token = tokenDe(email);
+    const a = altaDe(quoteId);
+    const elegido = JSON.parse(a.opciones)[0].dominio as string;
+    negocioRun("UPDATE workspaces SET contact_phone = NULL, billing_address = 'Calle Mayor 1, Madrid' WHERE id = ?", workspaceId);
+    negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", elegido, a.id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta).toMatchObject({ estado: 'atencion', faltaTitular: ['telefono', 'domicilio'] });
+
+    let r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600112233', direccion: 'Calle Mayor 1', codigoPostal: '2800', ciudad: 'Madrid' });
+    expect([r.status, r.json.code]).toEqual([400, 'domicilio_invalido']);
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600112233', direccion: 'Calle Mayor 1', codigoPostal: '28001', ciudad: 'Madrid' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getWorkspace(workspaceId)!.billing_address).toBe('Calle Mayor 1, 28001 Madrid');
+    expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
+  });
+});
+
+describe('aviso legal de la web', () => {
+  it('sin revisarlo hay correo pero no web: se pide, se recuerda y, al confirmarlo, se publica', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Óptica Vega' });
+    const token = tokenDe(email);
+    dns.ok.add('opticavega.es');
+    const r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'opticavega.es' });
+    expect(r.json.alta).toMatchObject({ estado: 'publicando', aviso: { confirmado: false, titular: 'Óptica Vega', nif: 'B12345674', domicilio: 'Calle Mayor 1, 28001 Madrid', sociedad: true } });
+    let a = altaDe(quoteId);
+    expect(a).toMatchObject({ servicio_id: null, buzon: 'info@opticavega.es' });
+    const pedidos = () => correosA(email).filter((c) => c.subject.includes('Revise el aviso legal de su web'));
+    expect(pedidos()).toHaveLength(1);
+    expect(pedidos()[0].html).toContain(`/dominio/${token}#aviso`);
+    await altasTick(Date.now() + 20 * 60_000);
+    expect(pedidos()).toHaveLength(1);
+    await altasTick(Date.now() + 4 * DIA);
+    expect(pedidos()).toHaveLength(2);
+    await altasTick(Date.now() + 8 * DIA);
+    await altasTick(Date.now() + 15 * DIA);
+    a = altaDe(quoteId);
+    expect(a).toMatchObject({ estado: 'atencion', servicio_id: null });
+    expect(a.ultimo_error).toContain('aviso legal');
+
+    for (const mal of [{ domicilio: 'Calle Uno 1' }, { ...AVISO, domicilio: ' ' }, { ...AVISO, regulada: true }, { ...AVISO, regulada: true, profesion: { titulo: 'Óptica', colegio: 'Colegio', numero: '1', normas: 'javascript:alert(1)' } }]) {
+      expect((await confirmarAviso(token, mal)).json.code, JSON.stringify(mal)).toBe('aviso_invalido');
+    }
+    // Detenida por otra causa: confirmar guarda los datos, pero la reanuda una persona.
+    const motivo = a.ultimo_error;
+    negocioRun("UPDATE altas_web SET ultimo_error = 'El servidor de correo no responde.' WHERE id = ?", a.id);
+    expect((await confirmarAviso(token)).json.alta.estado).toBe('atencion');
+    negocioRun('UPDATE altas_web SET ultimo_error = ?, aviso_legal = NULL WHERE id = ?', motivo, a.id);
+
+    const profesion = { titulo: 'Grado en Óptica <b>España</b>', colegio: 'Colegio de Ópticos', numero: '123', normas: 'https://colegio.test/normas' };
+    expect((await confirmarAviso(token, { ...AVISO, regulada: true, profesion, registrales: 'Registro Mercantil de Madrid, tomo 1' })).status).toBe(200);
+    a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    const eventos = negocioAll<{ mensaje: string }>('SELECT mensaje FROM altas_web_eventos WHERE alta_id = ?', a.id).map((e) => e.mensaje);
+    expect(eventos).toContain('El alta continúa: el cliente ha revisado el aviso legal.');
+    expect(eventos).not.toContain('Reintento pedido desde el panel.');
+    const pagina = (await leerArchivo(a.servicio_id!, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
+    expect(pagina).toContain('Grado en Óptica &lt;b&gt;España&lt;/b&gt;');
+    expect(pagina).toContain('Registro Mercantil de Madrid');
+    // Mientras las webs del alta no cuenten visitas, no lo dice.
+    expect(pagina).not.toContain('Estadísticas de visitas');
+    expect((await confirmarAviso(token)).status).toBe(409);
+  });
+
+  it('dominio propio con el correo ya cambiado: al revisarlo recibe los registros de la web', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Bar Norte' });
+    const token = tokenDe(email);
+    const d = 'barnorte.net';
+    mw.dnsDelDominio.set(d, { txt: true });
+    await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+    await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info'] });
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    await altasTick(Date.now() + 20 * 60_000);
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'publicando', servicio_id: null });
+    const r = await confirmarAviso(token);
+    expect(r.json.alta.estado).toBe('esperando_dns');
+    const correo = correosA(email).find((c) => c.subject.includes(`Publique su web en ${d}`))!;
+    expect(correo.text).toContain('203.0.113.10');
+    dns.ok.add(d);
+    await altasTick(Date.now() + 40 * 60_000);
+    expect(altaDe(quoteId).estado).toBe('hecho');
+  });
+
+  it('una web con formulario o sin datos fiscales no se publica: pasa a una persona', async () => {
+    const { fueraDelModelo } = await import('../src/avisoweb');
+    expect(fueraDelModelo('<form action="/x">')).toBe('un formulario');
+    expect(fueraDelModelo('<iframe src="https://mapa.test">')).toContain('incrustado');
+    expect(fueraDelModelo('<script src="https://otra.test/a.js"></script>')).toContain('otra web');
+    expect(fueraDelModelo('document.cookie = "a=1"')).toContain('cookies');
+    expect(fueraDelModelo('<script src="sitio.js" defer></script><a href="https://otra.test">x</a>')).toBeNull();
+    // Lo que se descarga de otra web le da la IP del visitante, venga de donde venga.
+    for (const externo of [
+      '<img alt="a > b" src="https://fotos.test/a.jpg">',
+      "<img src='a.jpg' srcset='a.jpg 1x, //fotos.test/b.jpg 2x'>",
+      '<img src=https://fotos.test/a.jpg>',
+      '<link rel="stylesheet" href="https://fonts.test/css2?family=X">',
+      '<link href="https://fonts.test" rel="preconnect">',
+      '<video poster="https://fotos.test/a.jpg"></video>',
+      '<div style="background:url(https://fotos.test/a.jpg)">',
+      '@font-face{src:url("//letras.test/a.woff2")}',
+      '@import "https://letras.test/a.css";',
+      'fetch("https://api.test/x")',
+      'foto.src = "https://fotos.test/a.jpg"',
+    ]) {
+      expect(fueraDelModelo(externo), externo).toContain('otra web');
+    }
+    for (const propio of [
+      '<img src="fotos/a.jpg" srcset="fotos/a.jpg 1x, fotos/b.jpg 2x" alt="https://no.es">',
+      '<link rel="canonical" href="https://horno.test/"><meta property="og:image" content="https://horno.test/a.jpg">',
+      '<link rel="stylesheet" href="css/estilo.css">',
+      "a{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\")}",
+      '<svg xmlns="http://www.w3.org/2000/svg"><use href="#icono"/></svg>',
+      'window.open("https://mapa.test")',
+    ]) {
+      expect(fueraDelModelo(propio), propio).toBeNull();
+    }
+
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Datos' });
+    const token = tokenDe(email);
+    await confirmarAviso(token);
+    negocioRun('UPDATE workspaces SET billing_tax_id = NULL WHERE id = ?', workspaceId);
+    // Con el dominio ya registrado: sin NIF, tampoco se llega a registrar.
+    negocioRun("UPDATE altas_web SET dominio = 'sindatos.es', registrador = 'dondominio', estado = 'publicando', siguiente_at = 1 WHERE quote_id = ?", quoteId);
+    mw.dnsDelDominio.set('sindatos.es', { txt: true, mx: true });
+    await altasTick(Date.now());
+    const a = altaDe(quoteId);
+    expect(a).toMatchObject({ estado: 'atencion', servicio_id: null, proyecto_id: null });
+    expect(a.ultimo_error).toContain('Falta el NIF');
+  });
+});
+
+describe('terminación del dominio pagada', () => {
+  it('con un precio por terminación se elige antes de pagar y después solo valen nombres con ella', async () => {
+    const crea = async (extension: 'es' | 'com', priceCents: number) =>
+      (await call('POST', '/api/products', admin, { name: `Dominio nuevo .${extension}`, billingModel: 'subscription', interval: 'yearly', priceCents, provision: { kind: 'domain', extension } })).json.product.id as string;
+    const ids = [await crea('es', 1200), await crea('com', 2000)];
+    try {
+      const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Lola' });
+      const url = `/api/portal/altas/${tokenDe(email)}`;
+      expect((await call('GET', url, portal)).json.alta).toMatchObject({
+        extension: null,
+        preciosDominio: [
+          { extension: 'es', priceCents: 1200, anual: true },
+          { extension: 'com', priceCents: 2000, anual: true },
+        ],
+      });
+      const r = await call('POST', `${url}/nuevo`, portal, { extension: 'es' });
+      expect(r.json.alta).toMatchObject({ extension: 'es', estado: 'esperando_pago_extra' });
+      const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
+      expect(JSON.parse(extra.lines)[0]).toMatchObject({ label: 'Dominio nuevo .es', unitCents: 1200, period: 'yearly', firstYearOnAccept: true, provision: { kind: 'domain', extension: 'es' } });
+      await pagar(extra.id);
+      const cuotas = listSubscriptions(workspaceId).filter((s) => s.product_id === ids[0]);
+      // Se renueva al año de pagarlo, con su propia factura.
+      expect(cuotas.map((s) => [s.unit_cents, s.interval, s.started_at])).toEqual([[1200, 'yearly', sumarMeses(getQuote(extra.id)!.recurring_activated_at!, 12)]]);
+      const opciones = JSON.parse(altaDe(quoteId).opciones) as Json[];
+      expect(opciones.length).toBeGreaterThan(0);
+      expect(opciones.every((o) => o.dominio.endsWith('.es'))).toBe(true);
+      for (const [accion, campo] of [['comprobar', 'nombre'], ['elegir', 'dominio']]) {
+        const mal = await call('POST', `${url}/${accion}`, portal, { [campo]: 'zapaterialola.com' });
+        expect([mal.status, mal.json.code], JSON.stringify(mal.json)).toEqual([400, 'otra_extension']);
+      }
+      expect((await call('POST', `${url}/comprobar`, portal, { nombre: 'zapaterialola' })).json.dominio).toBe('zapaterialola.es');
+    } finally {
+      for (const id of ids) updateProduct(id, { active: 0 });
+    }
+  });
+});
+
+describe('«Solo correo»', () => {
+  async function contratarCorreo(buzones: number, workspaceId?: string): Promise<{ quoteId: string; email: string; workspaceId: string }> {
+    const email = nuevoCorreo();
+    let r = await call('POST', '/api/quotes', admin, {
+      ...(workspaceId ? { workspaceId } : {}),
+      customerName: 'Gestoría Sol',
+      title: 'Correo profesional',
+      email,
+      phone: '600 123 456',
+      lines: [
+        { label: 'Solo correo: alta', qty: 1, unitCents: 4900, period: 'once', productId: prod.correoAlta },
+        { label: 'Solo correo: buzón al año', qty: buzones, unitCents: 1500, period: 'yearly', productId: prod.buzon },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.quote.id;
+    r = await call('POST', `/api/quotes/${id}/send`, admin, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    await pagar(id);
+    return { quoteId: id, email, workspaceId: getQuote(id)!.workspace_id! };
+  }
+
+  /** Dominio indicado y con la propiedad comprobada; el MX sigue en su proveedor. */
+  async function conDominio(token: string, d: string): Promise<Json> {
+    mw.dnsDelDominio.set(d, { txt: true });
+    return (await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).json.alta;
+  }
+
+  it('tras el cobro pide el dominio, crea los buzones, da los registros y termina, sin web y sin tocar su DNS', async () => {
+    const { quoteId, email } = await contratarCorreo(2);
+    expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
+    let a = altaDe(quoteId);
+    expect(a).toMatchObject({ tipo: 'correo', estado: 'esperando_dominio', modo: 'pendiente', buzones_max: 2 });
+    expect(correosA(email).some((c) => c.subject.includes('Indique el dominio de su correo'))).toBe(true);
+    const token = tokenDe(email);
+
+
+    const d = 'gestoriasol.es';
+    const vista = await conDominio(token, d);
+    expect(vista).toMatchObject({ tipo: 'correo', puedePedirNuevo: true, puedeIndicarBuzones: true, buzonesMax: 2 });
+    expect(vista.registros.map((x: Json) => x.tipo)).toEqual(['TXT']);
+    const r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana', 'INFO'] });
+    expect(r.json.alta).toMatchObject({ fase: 'cambiar', buzones: [`info@${d}`, `ana@${d}`] });
+    expect(altaDe(quoteId).estado).toBe('esperando_dns');
+
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    await altasTick(Date.now() + 20 * 60_000);
+    a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect(a).toMatchObject({ servicio_id: null, proyecto_id: null });
+    expect(correosA(email).some((c) => c.subject.startsWith('Su correo ya está activo'))).toBe(true);
+    // Nunca se pide a Mailway que escriba en el DNS del cliente.
+    expect(mw.calls.filter((c) => c.path === '/api/domains' && (c.body as Json)?.domain === d).every((c) => (c.body as Json).autoDns === false)).toBe(true);
+    expect(mw.calls.some((c) => c.path.includes('/cloudflare/apply'))).toBe(false);
+  });
+
+  it('sin dominio propio pide uno nuevo: se compra tras el cobro y el correo queda activo, sin web', async () => {
+    const { quoteId, email } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    const r = await call('POST', `/api/portal/altas/${token}/nuevo`, portal);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    await pagar(altaDe(quoteId).extra_quote_id!);
+    expect(correosA(email).some((c) => c.subject.includes('Elija el nombre de su dominio'))).toBe(true);
+    const d = JSON.parse(altaDe(quoteId).opciones)[0].dominio as string;
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: d })).status).toBe(200);
+    await altasTick(Date.now() + 20 * 60_000);
+    const a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect(a).toMatchObject({ dominio: d, servicio_id: null, buzon: `info@${d}` });
+  });
+
+  it('utiliza más direcciones de las contratadas: se para, avisa y sigue sola al cobrar las que faltan', async () => {
+    const { quoteId, email, workspaceId } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    await conDominio(token, 'muchas.es');
+    let r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info'], faltan: true });
+    expect(r.json.alta.estado).toBe('atencion');
+    expect(listWorkspaceAlerts(workspaceId).some((x) => x.type === 'alta_web')).toBe(true);
+    expect(mw.mailboxes.some((m) => m.domain === 'muchas.es')).toBe(false);
+
+    const extra = await contratarCorreo(2, workspaceId);
+    let a = altaDe(quoteId);
+    expect(a).toMatchObject({ estado: 'esperando_dns', fase: 'preparar', buzones_max: 3, buzones: null });
+    expect(listAltas({ workspaceId })).toHaveLength(1);
+    // Repetir el trabajo no suma dos veces.
+    const { alCobrarBuzones } = await import('../src/altaweb');
+    await alCobrarBuzones(extra.quoteId, workspaceId, 2);
+    a = altaDe(quoteId);
+    expect(a.buzones_max).toBe(3);
+    r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana', 'luis'] });
+    expect(r.json.alta).toMatchObject({ fase: 'cambiar', buzonesMax: 3 });
+
+    // Con el correo ya en marcha, los buzones nuevos no se adivinan: la activación queda fallida con el motivo.
+    const otra = await contratarCorreo(1, workspaceId);
+    const trabajo = listProvisionJobs({ quoteId: otra.quoteId }).find((j) => j.kind === 'mailboxes')!;
+    expect(trabajo.status).toBe('failed');
+    expect(trabajo.last_error ?? '').toContain('ya tiene correo');
   });
 });
 

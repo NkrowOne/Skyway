@@ -16,6 +16,7 @@
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
 #   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
 #   skyway reiniciar panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+#   skyway parches  on | off          Parches de seguridad del sistema, sin tocar auto-update
 #   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
 # «servicio» puede ser un id (svc_…), un slug, o parte del nombre. Sin él, se
@@ -339,6 +340,8 @@ APT_CONF_DIR="${SKYWAY_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
 OS_RELEASE="${SKYWAY_OS_RELEASE:-/etc/os-release}"
 UNIDAD='skyway-auto-update'
 APT_SKYWAY='52skyway-actualizaciones'
+# Reinicio por parches: lo decide scripts/parches/reiniciar.sh, no unattended-upgrades.
+UNIDAD_REINICIO='skyway-reinicio-parches'
 
 # Comprobaciones tras actualizar: 36 intentos cada 5 s, unos 3 minutos. Las
 # pruebas los reducen para no esperar.
@@ -930,7 +933,7 @@ cmd_update() {
 # ---------- actualización automática (temporizador de systemd) ----------
 
 requiere_root() {
-  [[ "$(id -u)" == 0 ]] || die "«skyway auto-update $1» necesita permisos de administrador del sistema: ejecútalo con sudo («sudo skyway auto-update $1»)."
+  [[ "$(id -u)" == 0 ]] || die "«skyway $cmd $1» necesita permisos de administrador del sistema: ejecútalo con sudo («sudo skyway $cmd $1»)."
 }
 
 # Ruta para una línea Exec= de systemd: entre comillas, con «\» y «"»
@@ -1023,10 +1026,11 @@ EOF
   ok "Actualización automática activada: cada día a las $hora, con hasta 10 minutos de margen aleatorio."
   info "Consulta el resultado con «sudo skyway auto-update status». Con canales en Ajustes → Alertas, cada actualización y cada fallo se notifican por ellos."
   if [[ "$SISTEMA" == 1 ]]; then
-    sistema_on "$hora"
+    sistema_on "$(hora_reinicio "$hora")"
   elif [[ -f "$APT_CONF_DIR/$APT_SKYWAY" ]]; then
     # Ya estaban activados: el reinicio se mueve con la hora de la actualización.
-    escribir_apt_skyway "$hora"
+    escribir_apt_skyway
+    escribir_reinicio "$(hora_reinicio "$hora")"
     info "El reinicio por parches del sistema, si hace falta, será a las $(hora_reinicio "$hora")."
   fi
 }
@@ -1038,16 +1042,18 @@ hora_reinicio() {
   printf '%02d:%s' $(( (10#$h + 1) % 24 )) "$m"
 }
 
-# Parches de seguridad del sistema operativo con unattended-upgrades.
+# Parches de seguridad del sistema operativo con unattended-upgrades y, si uno lo
+# exige, reinicio a la hora $1 (HH:MM).
 sistema_on() {
   local estado; estado="$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null || true)"
   if [[ "$estado" != *"install ok installed"* ]]; then
     info "Instalando unattended-upgrades…"
     if ! { DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades; }; then
-      die "No se ha podido instalar unattended-upgrades. La actualización automática de Skyway sí ha quedado activada."
+      die "No se ha podido instalar unattended-upgrades: los parches de seguridad del sistema no han quedado activados."
     fi
   fi
-  escribir_apt_skyway "$1"
+  escribir_apt_skyway
+  escribir_reinicio "$1"
   # El fichero que crearía «dpkg-reconfigure unattended-upgrades». Si ya
   # existe es del sistema o del operador: no se toca (el de Skyway, que se lee
   # después, manda igualmente).
@@ -1058,13 +1064,69 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF
   fi
-  ok "Parches de seguridad del sistema activados (unattended-upgrades): solo actualizaciones de seguridad y, si un parche lo exige, reinicio a las $(hora_reinicio "$1")."
+  ok "Parches de seguridad del sistema activados (unattended-upgrades): solo actualizaciones de seguridad y, si un parche lo exige, reinicio a las $1, cuando no haya copias ni actualizaciones en curso."
 }
 
-# Configuración de unattended-upgrades de Skyway para una actualización a la
-# hora $1 (HH:MM).
+# Hora del reinicio ya programada, o nada.
+hora_reinicio_actual() {
+  sed -n 's/^OnCalendar=\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/p' "$SYSTEMD_DIR/$UNIDAD_REINICIO.timer" 2>/dev/null || true
+}
+
+# «skyway parches on»: solo los parches del sistema, sin activar ni cambiar la
+# actualización automática de Skyway. Sin parámetros: es lo que ejecuta la orden
+# «activar parches» del panel. Repetirla conserva la hora ya puesta.
+cmd_parches() {
+  case "${1:-}" in
+    on) ;;
+    off) requiere_root off; sistema_off; return;;
+    *) die "Uso: skyway parches on | off";;
+  esac
+  requiere_root on
+  command -v systemctl >/dev/null 2>&1 || die "Este servidor no usa systemd: configura los parches de seguridad con la herramienta del sistema."
+  es_debian || die "Los parches automáticos solo están disponibles en Debian y Ubuntu (unattended-upgrades)."
+  local hora actualizacion; hora="$(hora_reinicio_actual)"
+  if [[ -z "$hora" ]]; then
+    actualizacion="$(sed -n 's/^OnCalendar=\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/p' "$SYSTEMD_DIR/$UNIDAD.timer" 2>/dev/null || true)"
+    hora="$(hora_reinicio "${actualizacion:-04:30}")"
+  fi
+  sistema_on "$hora"
+}
+
+# Temporizador del reinicio, a la hora $1. Sin Persistent: con el servidor
+# apagado a esa hora, encenderlo ya ha aplicado el parche.
+escribir_reinicio() {
+  local script; script="$(cd "$(dirname "$SELF")" && pwd)/parches/reiniciar.sh"
+  mkdir -p "$SYSTEMD_DIR" || die "No se ha podido crear $SYSTEMD_DIR."
+  escribir_fichero "$SYSTEMD_DIR/$UNIDAD_REINICIO.service" <<EOF
+# Generado por «skyway parches on». Para quitarlo: sudo skyway parches off
+[Unit]
+Description=Reinicio del servidor si un parche de seguridad lo exige
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=HOME=/root
+ExecStart=/bin/bash $(systemd_ruta "$script")
+TimeoutStartSec=2h
+EOF
+  escribir_fichero "$SYSTEMD_DIR/$UNIDAD_REINICIO.timer" <<EOF
+# Generado por «skyway parches on».
+[Unit]
+Description=Reinicio por parches de seguridad (a las $1, solo si hace falta)
+
+[Timer]
+OnCalendar=*-*-* $1:00
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload || die "No se ha podido recargar la configuración de systemd (systemctl daemon-reload)."
+  systemctl enable --now "$UNIDAD_REINICIO.timer" || die "No se ha podido activar $UNIDAD_REINICIO.timer."
+}
+
+# Configuración de unattended-upgrades de Skyway.
 escribir_apt_skyway() {
-  local reinicio; reinicio="$(hora_reinicio "$1")"
   mkdir -p "$APT_CONF_DIR" || die "No se ha podido crear $APT_CONF_DIR."
   escribir_fichero "$APT_CONF_DIR/$APT_SKYWAY" <<EOF
 // Generado por «skyway auto-update on --sistema». Para quitarlo:
@@ -1085,13 +1147,10 @@ Unattended-Upgrade::Origins-Pattern {
         "origin=UbuntuESM,archive=\${distro_codename}-infra-security";
 };
 // Algunos parches (el núcleo, libc) solo surten efecto al reiniciar: en ese
-// caso, y solo en ese, se reinicia a las $reinicio. Es una hora después de la
-// actualización de Skyway ($1, con hasta 10 minutos de margen y unos minutos de
-// compilación y comprobaciones), así que un reinicio nunca corta una
-// actualización ni su vuelta atrás. Docker vuelve a arrancar los contenedores
-// al encender.
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "$reinicio";
+// caso, y solo en ese, reinicia $UNIDAD_REINICIO.timer, que espera a que
+// terminen las copias y las actualizaciones. Aquí queda apagado porque
+// unattended-upgrades reinicia a hora fija y las cortaría.
+Unattended-Upgrade::Automatic-Reboot "false";
 // Listas de paquetes y parches cada día, aunque 20auto-upgrades diga otra cosa.
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -1100,6 +1159,11 @@ EOF
 
 sistema_off() {
   rm -f "$APT_CONF_DIR/$APT_SKYWAY"
+  if [[ -f "$SYSTEMD_DIR/$UNIDAD_REINICIO.timer" ]]; then
+    systemctl disable --now "$UNIDAD_REINICIO.timer" >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_DIR/$UNIDAD_REINICIO.timer" "$SYSTEMD_DIR/$UNIDAD_REINICIO.service"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
   if grep -qs 'skyway auto-update on --sistema' "$APT_CONF_DIR/20auto-upgrades"; then
     rm -f "$APT_CONF_DIR/20auto-upgrades"
   fi
@@ -1153,10 +1217,10 @@ auto_update_status() {
     fi
   fi
   if [[ -f "$APT_CONF_DIR/$APT_SKYWAY" ]]; then
-    local reinicio; reinicio="$(sed -n 's/^Unattended-Upgrade::Automatic-Reboot-Time "\([0-9:]*\)";$/\1/p' "$APT_CONF_DIR/$APT_SKYWAY")"
+    local reinicio; reinicio="$(hora_reinicio_actual)"
     printf '%s\n' "Parches de seguridad del sistema: activados (unattended-upgrades; reinicio a las ${reinicio:-?} solo si un parche lo exige)."
   else
-    printf '%s\n' "Parches de seguridad del sistema: no los gestiona Skyway (en Debian y Ubuntu, «sudo skyway auto-update on --sistema»)."
+    printf '%s\n' "Parches de seguridad del sistema: no los gestiona Skyway (en Debian y Ubuntu, «sudo skyway parches on»)."
   fi
   if command -v journalctl >/dev/null 2>&1; then
     printf '\n%s\n' "Últimas líneas del registro (journalctl -u $UNIDAD):"
@@ -1187,6 +1251,7 @@ ${C_BOLD}skyway${C_RESET} — control de Skyway desde la terminal
 
 En el servidor donde corre Skyway:
   ${C_ACC}skyway reiniciar${C_RESET} panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+  ${C_ACC}skyway parches${C_RESET} on | off          Parches de seguridad del sistema (Debian y Ubuntu)
   ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
                                    Mailway (con sudo)
   ${C_ACC}skyway update${C_RESET}  [-y] [--forzar]   Actualiza el propio Skyway y, si algo falla, vuelve a la versión anterior.
@@ -1261,6 +1326,11 @@ main() {
   fi
   if [[ "$cmd" == "auto-update" ]]; then
     cmd_auto_update "$positional"
+    return
+  fi
+
+  if [[ "$cmd" == "parches" ]]; then
+    cmd_parches "$positional"
     return
   fi
 

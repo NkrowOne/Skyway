@@ -215,7 +215,7 @@ export function AjustesQonto() {
               onClose={() => setDesconectando(false)}
               onConfirm={() => quitar.mutate()}
               title="Desconectar Qonto"
-              message="Se borrarán las claves y el aviso de movimientos. Las transferencias dejarán de registrarse solas y habrá que marcarlas a mano."
+              message="Se eliminarán las claves y el aviso de movimientos. El registro automático de transferencias dejará de funcionar y será necesario marcarlas manualmente."
               confirmLabel="Desconectar"
               loading={quitar.isPending}
             />

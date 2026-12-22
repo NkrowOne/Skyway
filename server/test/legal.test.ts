@@ -158,6 +158,15 @@ describe('sin contrato no se activa nada con datos del cliente', () => {
     expect(job).toMatchObject({ status: 'pending', attempts: 0, last_error: MOTIVO_SIN_CONTRATO });
   });
 
+  it.each(['mail', 'mailboxes', 'web', 'domain'] as const)('«%s» espera al contrato', async (kind) => {
+    const ws = createWorkspaceRow(`Sin contrato ${kind}`);
+    const q = createQuote({ customerName: 'Cuenta', email: `${kind}@alta.test`, title: 'Alta', lines: [{ label: 'Alta', qty: 1, unitCents: 100, taxRate: 21, period: 'once' }] }, 'admin');
+    transaction(() => enqueueProvisionJobsTx(q.id, ws.id, [{ id: `l-${kind}`, qty: 1, label: 'Alta', provision: { kind } }]));
+    await runProvisionJobs({ workspaceId: ws.id, force: true });
+    const job = negocioGet<{ status: string; attempts: number; last_error: string }>('SELECT status, attempts, last_error FROM provision_jobs WHERE quote_id = ?', q.id)!;
+    expect(job).toMatchObject({ status: 'pending', attempts: 0, last_error: MOTIVO_SIN_CONTRATO });
+  });
+
   it('el cliente lo acepta en el Área de clientes y el trabajo se pone en marcha', async () => {
     const ws = createWorkspaceRow('Cuenta del administrador');
     const owner = createUser('duena@alta.test', hashPassword('secreto123'), 'owner', ws.id);

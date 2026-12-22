@@ -2,7 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { leerSecreto } from '../ajustessecretos';
-import { assertProjectAccess, currentUser, jwtSecret, requireAdmin, requireAuth, requireSession } from '../auth';
+import { assertProjectAccess, currentUser, jwtSecret, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import {
   deleteGithubInstallation,
@@ -30,7 +30,7 @@ import {
   refreshAppInfo,
   setAppWebhookUrl,
 } from '../github/app';
-import { isLocalOrIpHost, panelBaseUrl } from '../paneldomain';
+import { isLocalOrIpHost, panelBaseUrl, primaryPanelDomain } from '../paneldomain';
 import { normalizeRootDir, ROOT_DIR_FUERA } from '../paths';
 import { GithubError, getGithubRepo, listGithubBranches, parseGithubSlug } from '../github/client';
 import { installationTokenFor } from '../github/resolve';
@@ -283,14 +283,17 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Corrige la URL del webhook de la App en GitHub para que apunte al dominio
    * actual del panel (tras crearla por el túnel o cambiar SKYWAY_DOMAIN). Sin
-   * cuerpo: la URL la decide el servidor, nunca quien llama.
+   * cuerpo: la URL la decide el servidor, nunca quien llama. Sin SKYWAY_DOMAIN
+   * sale del `Host` de la petición, que con un token elige quien llama: por eso
+   * un token lo exige.
    */
-  app.post('/api/github/app/webhook-url', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+  app.post('/api/github/app/webhook-url', { preHandler: requireAdminSinGestion }, async (req, reply) => {
     if (!githubAppConfig()) {
       return reply.code(409).send({ error: 'La GitHub App no está configurada en este servidor.', code: 'app_not_configured' });
     }
     const url = expectedWebhookUrl(req);
-    if (isLocalOrIpHost(new URL(url).hostname)) {
+    const sinDominio = req.authMethod !== 'cookie' && !primaryPanelDomain();
+    if (sinDominio || isLocalOrIpHost(new URL(url).hostname)) {
       return reply.code(400).send({
         error:
           'El panel no tiene un dominio público (SKYWAY_DOMAIN) y GitHub no puede entregar los push a esta dirección. ' +

@@ -351,7 +351,7 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
         Los correos de elección de dominio piden responder a este buzón. Se lee por JMAP con una contraseña de aplicación de Mailway.
       </p>
       <ConectarRespuestas actual={r.buzon} />
-      <p className="text-xs leading-5 text-sub">O a mano, con otro servidor JMAP:</p>
+      <p className="text-xs leading-5 text-sub">Configuración manual, con otro servidor JMAP:</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
           <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />

@@ -9,6 +9,7 @@
  * - La web sencilla no pasa por aquí: su alta automática (`altaweb.ts`) ya
  *   registra cada paso.
  * - Un encargo no copia ningún dato del cliente: guarda el presupuesto y lo lee.
+ *   La excepción es quién dio la conformidad; al suprimir la cuenta se vacía.
  * - Trabajan varios agentes a la vez y sus sesiones se cortan. Por eso cada
  *   encargo se RESERVA: quien lo toma recibe un secreto que caduca, y sin él no
  *   se avanza. Una reserva caducada la puede tomar cualquiera.
@@ -628,4 +629,22 @@ export function conformidadDelCliente(id: string, workspaceId: string, commit: s
   if (getQuote(e.quote_id)?.workspace_id !== workspaceId) throw new EncargoError(404, 'not_found', 'El encargo no existe.');
   exigirSinBloqueo(e);
   return aceptarVersion(id, 'conformidad', commit, { nombre: 'cliente', persona: email, admin: false });
+}
+
+/**
+ * Supresión de la cuenta: vacía el encargo de un presupuesto que también se
+ * vacía. Quedan el tipo, las fechas y los controles, que no dicen de quién era.
+ */
+export function vaciarEncargo(quoteId: string): void {
+  const e = negocioGet<EncargoRow>('SELECT * FROM encargos_web WHERE quote_id = ?', quoteId);
+  if (!e) return;
+  negocioRun(
+    `UPDATE encargos_web SET titulo = 'Suprimido', repositorio = NULL, url_prueba = NULL, bloqueo = NULL, conformidad_por = NULL,
+            equipo = NULL, reserva_hash = NULL, reserva_hasta = NULL, etapa = CASE WHEN etapa = 'entregado' THEN etapa ELSE 'cancelado' END
+      WHERE id = ?`,
+    e.id,
+  );
+  // Notas y motivos son texto libre.
+  negocioRun('UPDATE encargos_web_controles SET nota = NULL WHERE encargo_id = ?', e.id);
+  negocioRun('DELETE FROM encargos_web_eventos WHERE encargo_id = ?', e.id);
 }

@@ -1,6 +1,6 @@
 {
   "name": "@skyway/server",
-  "version": "0.54.0",
+  "version": "0.58.0",
   "private": true,
   "main": "dist/index.js",
   "scripts": {
@@ -14,6 +14,7 @@
     "capturas-correos": "tsx scripts/capturas-correos.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.24.0",
     "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^10.1.12",
     "@simplewebauthn/server": "^14.2.1",
