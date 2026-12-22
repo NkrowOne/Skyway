@@ -91,6 +91,8 @@ const contenidosSchema = z
   })
   .strict();
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
+/** Sin `buzones` (una web anterior), el dominio se queda con el buzón por defecto. */
+const elegirSchema = dominioSchema.extend({ buzones: buzonesSchema.shape.buzones.optional() });
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
   if (err instanceof AltaError || err instanceof ContenidoError) return portalError(reply, err.status, err.code, err.message);
@@ -169,10 +171,14 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${base}/elegir`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
-    const body = dominioSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
+    const body = elegirSchema.safeParse(req.body ?? {});
+    if (!body.success) {
+      return body.error.issues.every((i) => i.path[0] === 'buzones')
+        ? portalError(reply, 400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».')
+        : portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
+    }
     try {
-      const r = await elegirDominio(a, body.data.dominio, 'web');
+      const r = await elegirDominio(a, body.data.dominio, 'web', body.data.buzones);
       return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
     } catch (err) {
       return enviarError(reply, err);
