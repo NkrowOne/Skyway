@@ -1077,8 +1077,8 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   };
 }
 
-/** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Devuelve su enlace. */
-async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number; period: 'once' | 'yearly' }): Promise<{ id: string; url: string | null }> {
+/** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Los dos se pagan cada año si el producto es anual: renovar un dominio caro también cuesta más. Devuelve su enlace. */
+async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Le escribiremos en breve.');
   const ws = getWorkspace(a.workspace_id)!;
@@ -1088,7 +1088,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
       customerName: a.negocio,
       email: correoCliente(a) ?? undefined,
       title: linea.label,
-      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: linea.period }],
+      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
       recurringStart: 'on_payment',
     },
     'sistema',
@@ -1119,7 +1119,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
       a.id,
     );
     if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
-    const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents, period: 'once' });
+    const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents });
     const alta = actualizar(a.id, { extra_quote_id: extra.id });
     evento(a.id, 'pago_extra', `Enviado el presupuesto del sobrecoste de ${dominio}.`);
     return { alta, presupuestoUrl: extra.url };
@@ -1252,7 +1252,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Le escribiremos en breve.');
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   a = actualizar(a.id, { extension: pagada });
-  const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents, period: periodoDominio(producto) });
+  const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents });
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
   const alta = actualizar(a.id, { modo: 'nuevo', dominio: null, mail_domain_id: null, estado_dns: null, estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null, recordatorio_at: null, recordatorios: 0 });
   evento(a.id, 'pago_extra', 'El cliente pide un dominio nuevo: enviado su presupuesto.');
