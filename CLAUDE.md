@@ -205,6 +205,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
   huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
   textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
+- **Recomendaciones** (`recomendaciones.ts`, `premiosrecomendacion.ts`,
+  [docs/RECOMENDACIONES.md](docs/RECOMENDACIONES.md)): apagadas por defecto, y se
+  activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
+  factura (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
+  nombre ni el importe del recomendado. No envían correos.
 - **Gastos** (`gastos.ts`, `routes/gastos.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.1): un gasto apuntado no se
   edita ni se borra (lo impiden dos disparadores): se anula con otra fila en

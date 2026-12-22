@@ -769,6 +769,8 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */

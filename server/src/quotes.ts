@@ -50,6 +50,7 @@ import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
+import { copiarRecomendacion, desvincularRecomendacion, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
@@ -1252,6 +1253,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
     if (input.propuestaSlug) negocioRun('UPDATE quotes SET propuesta_slug = ? WHERE id = ?', input.propuestaSlug, id);
     addEvent(id, 'created', actor);
     if (input.requestId) {
+      vincularDesdeSolicitud(id, input.requestId);
       negocioRun("UPDATE requests SET quote_id = COALESCE(quote_id, ?), status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, updated_at = ? WHERE id = ?", id, t, input.requestId);
     }
   });
@@ -1534,6 +1536,7 @@ export function duplicateQuote(q: QuoteRow, actor: string, createdBy: string | n
     actor,
     createdBy,
   );
+  copiarRecomendacion(q.id, copia.id);
   addEvent(copia.id, 'duplicated', actor, `Copia de ${q.number}`);
   return copia;
 }
@@ -1557,6 +1560,7 @@ export function deleteQuote(q: QuoteRow): void {
     throw new QuoteError(409, 'quote_not_deletable', 'Solo se pueden eliminar los borradores que nunca se han enviado. Cancela el presupuesto en su lugar.');
   }
   transaction(() => {
+    desvincularRecomendacion(q.id);
     negocioRun("DELETE FROM quotes WHERE id = ? AND status = 'draft' AND version = 0", q.id);
     negocioRun('UPDATE requests SET quote_id = NULL WHERE quote_id = ?', q.id);
   });

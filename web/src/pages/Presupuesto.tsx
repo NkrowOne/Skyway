@@ -25,6 +25,7 @@ import { countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import { ActivacionPresupuesto, jobsQueryKey } from '../components/negocio/ActivacionPresupuesto';
+import { RecomendacionPresupuesto } from '../components/negocio/Recomendaciones';
 import type { LanzamientoNavState } from './Lanzar';
 import {
   ACCEPT_VIA_LABEL,
@@ -507,6 +508,8 @@ export default function PresupuestoPage() {
               </p>
             )}
           </section>
+
+          <RecomendacionPresupuesto quoteId={quote.id} aceptado={s === 'accepted'} />
 
           <section className="card p-4">
             <h2 className="mb-3 text-base font-semibold">Más acciones</h2>

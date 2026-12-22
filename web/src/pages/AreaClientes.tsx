@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Mail, Plus, Se
 import { api } from '../api';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
+import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -47,6 +48,7 @@ export default function AreaClientesPage() {
         <BuzonesCaptacion />
         <DocumentosLegales />
         <AjustesPresupuestos />
+        <AjustesRecomendaciones />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
       </div>
     </div>

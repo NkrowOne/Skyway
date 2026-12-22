@@ -70,6 +70,7 @@ import {
   quotePublicUrl,
   rejectQuote,
 } from '../quotes';
+import { vistaCliente, vistaPublica } from '../recomendaciones';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
   ResultadoEnlaceStripe,
@@ -613,6 +614,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
         selfService: settings.selfService,
+        // Programa de recomendaciones: null mientras esté apagado, y la web no enseña nada.
+        recomendaciones: vistaPublica(),
         // Cómo se puede pagar (la web lo dice junto al botón). `bankTransfer`
         // era la transferencia por Stripe (IBAN extranjero): ya no se ofrece y
         // queda siempre en false por compatibilidad. `transfer`: la
@@ -800,6 +803,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
 
     // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
     // dio de alta el administrador, o una versión nueva, se acepta aquí.
+    // Recomendaciones: su código y si tiene un descuento. Nunca a quién ha recomendado.
+    cuenta.get('/api/portal/accounts/:ws/recomendaciones', async (req) => vistaCliente(req.portalWorkspace!.id));
+
     cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
 
     cuenta.post('/api/portal/accounts/:ws/legal/accept', async (req, reply) => {

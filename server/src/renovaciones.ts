@@ -29,6 +29,7 @@ import { getBillingProfile } from './company';
 import { aniversario, primeraRenovacion } from './cuotaanual';
 import { cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
+import { esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, updateSubscription } from './db';
 import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
@@ -84,6 +85,7 @@ function errorTexto(err: unknown): string {
 interface CuotaAnual {
   id: string;
   workspace_id: string;
+  product_id: string;
   qty: number;
   unit_cents: number | null;
   currency: string;
@@ -108,13 +110,15 @@ export interface Renovacion {
   facturaDominio?: 'pendiente' | 'emitida';
   /** Dominio que se renueva, si se sabe cuál es. */
   dominio?: { dominio: string; expiraMs: number | null } | null;
+  /** Lleva un descuento por recomendación (ya restado de los importes). */
+  conPremio?: boolean;
   /** Lleva algo más que dominios. */
   otrosServicios?: boolean;
 }
 
 function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
   return negocioAll<CuotaAnual>(
-    `SELECT s.id, s.workspace_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
+    `SELECT s.id, s.workspace_id, s.product_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
             p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt,
             json_extract(p.provision, '$.kind') = 'domain' AS es_dominio
      FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
@@ -134,6 +138,7 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
   const descuentos = new Map<string, number>();
+  const premios = new Map<string, boolean>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
     for (let k: number = primeraRenovacion(c); k < 200; k++) {
@@ -147,7 +152,11 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     }
     // Un precio pactado ya lleva su descuento; el de tarifa recibe el de la cuenta (como en la factura).
     const unidad = c.unit_cents ?? Math.round(c.price_cents * (1 - (descuentos.get(c.workspace_id) ?? 0) / 100));
-    const base = Math.round(unidad * c.qty);
+    // El descuento por recomendación se gasta en la primera renovación, como en la factura.
+    if (!premios.has(c.workspace_id)) premios.set(c.workspace_id, !!premioPendiente(c.workspace_id));
+    const conPremio = premios.get(c.workspace_id)! && esRenovacionConPremio(c, vence);
+    if (conPremio) premios.set(c.workspace_id, false);
+    const base = conPremio ? Math.round((c.unit_cents ?? c.price_cents) * Math.max(0, c.qty - 1)) : Math.round(unidad * c.qty);
     const iva = c.tax_exempt ? 0 : Math.round((base * c.tax_rate) / 100);
     const clave = `${c.workspace_id}:${vence}`;
     const factura = c.es_dominio ? facturaDeAnualidad(c.workspace_id, c.id, vence) : null;
@@ -162,6 +171,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     } else {
       g.otrosServicios = true;
     }
+    if (conPremio) g.conPremio = true;
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -201,6 +211,9 @@ export function textoRecordatorioRenovacion(
         ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirá en esta dirección. Puede pagarlas desde el Área de clientes.'
         : 'La factura ya está emitida. Puede pagarla desde el Área de clientes.',
   ];
+  if (r.conPremio) {
+    paragraphs.push(`Esta renovación incluye un descuento del 100 % en el alojamiento y el correo por recomendar ${marca}. El dominio no está incluido.`);
+  }
   if (r.facturaDominio) {
     paragraphs.push('**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.');
   } else if (dominio) {
@@ -381,8 +394,10 @@ function buscarFacturaDeRenovacion(workspaceId: string, dominio: string, expiraM
      WHERE s.workspace_id = ? AND s.interval = 'yearly'`,
     workspaceId,
   );
+  // La que descuenta entera una recomendación va a cero y también cubre el año.
   const facturas = negocioAll<{ id: string; lines: string; period_start: number; period_end: number; issued_at: number | null; created_at: number }>(
-    'SELECT id, lines, period_start, period_end, issued_at, created_at FROM workspace_invoices WHERE workspace_id = ? AND status = ? AND total_cents > 0 ORDER BY created_at DESC',
+    `SELECT id, lines, period_start, period_end, issued_at, created_at FROM workspace_invoices
+      WHERE workspace_id = ? AND status = ? AND (total_cents > 0 OR lines LIKE '%"recomendacionId"%') ORDER BY created_at DESC`,
     workspaceId,
     estado,
   );

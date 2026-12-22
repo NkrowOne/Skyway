@@ -1255,7 +1255,8 @@ export function escucharPagosWhatsapp(): void {
   escuchaPagos = true;
   alCobrarFactura((invoiceId) => {
     const inv = getInvoice(invoiceId);
-    if (!inv) return;
+    // Una factura a cero (renovación descontada entera) se salda sin que llegue dinero.
+    if (!inv || inv.total_cents <= 0) return;
     const ws = getWorkspace(inv.workspace_id);
     avisarAdminWhatsapp({
       clave: `pago:${inv.id}`,

@@ -53,6 +53,7 @@ import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
+import { esRenovacionConPremio, etiquetaPremio, llevaPremio, premioPendiente } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -101,6 +102,8 @@ const lineSchema = z.object({
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
   annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
+  // Premio de una recomendación que descuenta la línea: es la constancia de que ya está utilizado.
+  recomendacionId: z.string().trim().max(60).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -257,6 +260,7 @@ export function computeTotals(
     irpfRate: l.irpfRate ?? opts.irpfRate,
     ...(l.chargeId ? { chargeId: l.chargeId } : {}),
     ...(l.annualFee ? { annualFee: l.annualFee } : {}),
+    ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
   const tipoEfectivo = (l: InvoiceLine): number => (zeroVat ? 0 : l.taxRate ?? 0);
@@ -888,6 +892,9 @@ function prorationLabel(factor: number, nominalMs: number): string {
  * tres caminos de emisión (edición de estado, enlace de Stripe y webhook de pago).
  */
 function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Record<string, unknown> = {}, opts: { requireFiscalData?: boolean } = {}): InvoiceRow {
+  // Una renovación descontada entera por una recomendación no tiene nada que
+  // cobrar: queda saldada al emitirla, sin enlace de pago ni avisos de impago.
+  if (target === 'issued' && inv.status === 'draft' && inv.total_cents === 0 && llevaPremio(inv.lines)) target = 'paid';
   const profile = getBillingProfile();
   const ws = getWorkspace(inv.workspace_id);
   if (opts.requireFiscalData && !inv.issued_at) {
@@ -1257,6 +1264,10 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
+  // Descuento por recomendación sin utilizar: se gasta en la primera renovación
+  // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
+  // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
+  let premio = premioPendiente(ws.id);
   // Incluye las bajas y pausas ocurridas DENTRO del ciclo: el servicio se prestó
   // hasta ese momento y se cobra prorrateado.
   for (const sub of listBillableSubscriptions(ws.id, cycle.start)) {
@@ -1300,6 +1311,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
       const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
+      const conPremio = premio && vence !== null && esRenovacionConPremio(sub, vence) ? premio : null;
       rawLines.push({
         label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
         kind: 'subscription',
@@ -1308,8 +1320,14 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         taxRate: rate,
         irpfRate: irpf,
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
-        discountable: !negotiated,
+        // El premio ya descuenta la renovación entera: el descuento de la cuenta no se suma.
+        discountable: !negotiated && !conPremio,
       });
+      const descuento = conPremio ? Math.round(unitPrice * Math.min(1, sub.qty)) : 0;
+      if (conPremio && descuento > 0) {
+        rawLines.push({ label: etiquetaPremio(ws.id), kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: conPremio.id });
+        premio = null;
+      }
     }
   }
   // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la

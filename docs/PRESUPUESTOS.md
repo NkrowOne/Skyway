@@ -313,6 +313,10 @@ crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. Un cliente puede dejar
 10 comentarios por presupuesto y hora (`429 rate_limited`).
 
+`meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha
+indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
+sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
+
 ## Lanzar cliente
 
 «Lanzar cliente» (`/launch` en el panel) elige productos del catálogo para un cliente

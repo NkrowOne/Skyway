@@ -591,6 +591,19 @@ contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
 desde su última aceptación.
 
+### Recomendaciones
+
+Desde la 0.58. `features.recomendaciones` de `GET /api/portal/ping` es `null` con
+el programa apagado (o en una versión anterior, donde no viene); activo,
+`{ condiciones, desde, renovacionCents }`, que es lo que publica la web.
+
+`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo,
+condiciones, desde, renovacionCents, pendiente: { obtenidoEn } | null,
+utilizados: [{ obtenidoEn }] }`. `disponible` es `false` si la cuenta no puede
+recomendar; `pendiente` puede venir igualmente, porque un descuento concedido se
+conserva. Nunca lleva el nombre, el correo ni el presupuesto del recomendado.
+Reglas en [RECOMENDACIONES.md](RECOMENDACIONES.md).
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
