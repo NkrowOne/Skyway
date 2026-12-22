@@ -317,6 +317,7 @@ web/src/
   components/DeployBadge.tsx     señales de «hay una versión saliendo» (cinta y franja)
   components/DataMigrationModal.tsx  copia de datos desde una base externa
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
+  components/correo/             cada pestaña de `MailModal.tsx`, el webmail y los registros en Cloudflare
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
   conexiones.ts, pages/Conexiones.tsx  «Conexiones» (`/connections`, §6.10.1)
@@ -5533,7 +5534,8 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/services/:id/metrics/history` | +access | histórico de consumo del servicio (`?hours=`): CPU/RAM (media y pico), red y disco |
 
 **Consola de logs** (`web/src/components/LogViewer.tsx`, la misma en Logs,
-Despliegues y la copia de datos). La lista de Despliegues enseña solo
+Despliegues y la copia de datos; la lectura de cada línea, la búsqueda y qué se
+pinta, en `components/registros/`). La lista de Despliegues enseña solo
 compilación y despliegue; la salida de la aplicación está en Logs («Aplicación»)
 y se llega desde cada versión con «Ver la salida de la aplicación de esta
 versión».
