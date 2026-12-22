@@ -592,7 +592,9 @@ guardó un administrador, sin seguir redirecciones (salvo la diferencia con y si
 «www», el dominio tiene que ser el de `publicUrl`). Solo adopta una versión mayor
 con formato N o N.N, sin saltar más de una versión mayor, y si la página enseña
 esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
-aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
+aceptación apunta a esa huella. De `/publicado.json` guarda también los `subencargados`
+del contrato de encargo, uno por elemento: van en el contrato que genera la firma
+automática (`docs/DOCUMENTOS.md`). Si algo no cuadra, avisa a la administración y no
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
 versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
