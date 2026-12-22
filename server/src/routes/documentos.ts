@@ -35,6 +35,7 @@ import {
   documentosDeCliente,
   documentosNecesarios,
   enviarAFirmar,
+  MAX_DETALLE,
   eventosDe,
   ficherosDe,
   firmarEnLinea,
@@ -247,7 +248,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
           actorAdmin(req),
         );
-        apunta(req, 'documento_creado', d);
+        const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
+        apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
         return reply.code(201).send({ documento: fichaAdmin(d) });
       });
 
@@ -284,8 +286,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false) }), req.body);
-        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar }, actorAdmin(req));
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
+        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };
       });
