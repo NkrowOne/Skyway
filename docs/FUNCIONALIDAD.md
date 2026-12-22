@@ -3777,8 +3777,12 @@ dónde va el dinero.
 **Puesta en marcha**: en «Área de clientes» → «Panel de Nubimio» se crea la
 clave (con la sesión iniciada) y se copia a la web como `SKYWAY_GESTION_KEY`,
 junto a `SKYWAY_URL`. El menú solo ofrece «Panel de Nubimio» cuando hay
-dirección de la web y al menos una clave activa. Para relevar la clave: crea
-otra, cámbiala en la web y revoca la anterior.
+dirección de la web y al menos una clave activa. En ese caso, las secciones que
+también están allí (lanzar cliente, solicitudes, presupuestos, WhatsApp,
+catálogo, planes, contabilidad y consumo de IA) pasan a un grupo plegado,
+«También en el panel de Nubimio»; sin panel conectado, el menú las muestra en
+«Negocio», como siempre. Para relevar la clave: crea otra, cámbiala en la web y
+revoca la anterior.
 
 ### 6.9.2 Captación: oportunidades, bajas y clave `skc_` (`captacionauth.ts`, `routes/captacion.ts`)
 
