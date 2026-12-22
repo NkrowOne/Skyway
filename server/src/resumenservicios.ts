@@ -11,6 +11,7 @@ import { fechaCorreo } from './brandmail';
 import { vistaCorreoCuenta } from './cuentacorreo';
 import { getSetting, listServicesForProjects, listWorkspaceProjects } from './db';
 import { dominioPrincipal } from './dominioprincipal';
+import { cuentaConContrato } from './legal';
 import type { ProjectRow } from './types';
 import { diaDe, resumenDeWeb, websQueMiden } from './visitas';
 
@@ -44,16 +45,17 @@ function lineaDeWebs(webs: readonly string[]): LineaResumen[] {
 }
 
 async function lineaDeBuzones(workspaceId: string): Promise<LineaResumen[]> {
-  try {
-    const correo = await vistaCorreoCuenta(workspaceId, { canManage: false });
-    const activos = correo.enabled ? correo.mailboxes.filter((m) => m.status === 'active').length : 0;
-    return activos > 0 ? [{ label: 'Buzones de correo activos', value: String(activos) }] : [];
-  } catch {
-    return [];
-  }
+  const correo = await vistaCorreoCuenta(workspaceId, { canManage: false });
+  const activos = correo.enabled ? correo.mailboxes.filter((m) => m.status === 'active').length : 0;
+  return activos > 0 ? [{ label: 'Buzones de correo activos', value: String(activos) }] : [];
 }
 
-function lineaDeVisitas(proyectos: readonly ProjectRow[], ahora: number): LineaResumen[] {
+/**
+ * El recuento básico, el mismo que el cliente ve en su Área. Solo con el contrato
+ * de encargo aceptado, aunque alguien haya activado la medida a mano (Legal).
+ */
+function lineaDeVisitas(workspaceId: string, proyectos: readonly ProjectRow[], ahora: number): LineaResumen[] {
+  if (!cuentaConContrato(workspaceId)) return [];
   const webs = websQueMiden(proyectos).map((s) => resumenDeWeb(s, DIAS_ANO, ahora));
   const visitas = webs.reduce((n, w) => n + w.total.visits, 0);
   if (visitas === 0) return [];
@@ -67,7 +69,20 @@ function lineaDeVisitas(proyectos: readonly ProjectRow[], ahora: number): LineaR
   ];
 }
 
+/** Nunca lanza: el recordatorio sale igual, sin la línea que haya fallado. */
 export async function resumenDeServicios(workspaceId: string, ahora = Date.now()): Promise<LineaResumen[]> {
-  const proyectos = listWorkspaceProjects(workspaceId);
-  return [...lineaDeWebs(websActivas(proyectos)), ...(await lineaDeBuzones(workspaceId)), ...lineaDeVisitas(proyectos, ahora)];
+  const partes = [
+    () => lineaDeWebs(websActivas(listWorkspaceProjects(workspaceId))),
+    () => lineaDeBuzones(workspaceId),
+    () => lineaDeVisitas(workspaceId, listWorkspaceProjects(workspaceId), ahora),
+  ];
+  const lineas: LineaResumen[] = [];
+  for (const parte of partes) {
+    try {
+      lineas.push(...(await parte()));
+    } catch {
+      /* sin esa línea */
+    }
+  }
+  return lineas;
 }
