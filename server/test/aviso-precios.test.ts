@@ -14,14 +14,15 @@ vi.mock('../src/mailer', async (importOriginal) => {
     ...real,
     sendMail: async (_cfg: unknown, msg: { to: string; subject: string; text: string }) => {
       if (correo.falla) throw new real.MailError('servidor caído');
-      correos.push(msg);
+      // Los demás correos (presupuesto aceptado, factura) salen en segundo plano y pueden llegar en otra prueba.
+      if (msg.subject === ASUNTO) correos.push(msg);
     },
   };
 });
 
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { ACCION_REBAJA, avisoPreciosTick } from '../src/avisoprecios';
+import { ACCION_REBAJA, ASUNTO, avisoPreciosTick } from '../src/avisoprecios';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, getActiveGestionKeyByHash, initDb, insertApiToken, insertGestionKey, listAudit, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion, reiniciarLimiteGestion, RUTAS_GESTION } from '../src/gestionauth';
