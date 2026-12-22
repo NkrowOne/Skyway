@@ -34,6 +34,7 @@ import {
   negocioGet,
   negocioRun,
 } from './db';
+import { encargosDeCuenta } from './encargosweb';
 import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
@@ -332,6 +333,9 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     ),
   );
 
+  // Webs a medida: lo que ve en su área y cuándo dio su conformidad.
+  yield json('encargos.json', encargosDeCuenta(ws.id));
+
   // Solicitudes: lo que escribió el cliente, sin las notas internas.
   yield json(
     'solicitudes.json',
@@ -440,6 +444,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
     '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',

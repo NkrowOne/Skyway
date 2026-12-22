@@ -58,6 +58,8 @@ describe('tabla de plazos', () => {
       actividad: 12,
       correo_enviado: 12,
       captacion: 12,
+      encargos: 12,
+      minutos: 24,
       aceptaciones: 60,
       facturas: 72,
     });
