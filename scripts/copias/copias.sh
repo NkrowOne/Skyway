@@ -2806,7 +2806,39 @@ mantenimiento_programado() {
 # ni con la clave maestra. Los ficheros del panel no se tocan: si se borraran,
 # el panel generaría otro paquete del mismo año.
 REGISTRO_FACTURAS=''
-clave_facturas() { local p="${CFG_S3_PREFIJO%/}"; printf 'facturas-anuales/%sfacturas-%s.zip' "${p:+$p/}" "$1"; }
+clave_facturas() { local p="${CFG_S3_PREFIJO%/}"; printf 'facturas-anuales/%sfacturas-%s.zip.enc' "${p:+$p/}" "$1"; }
+# El paquete lleva nombres y NIF: sube cifrado con la contraseña de las copias
+# (la que guarda el presidente), y no solo con el cifrado del proveedor. Se
+# descifra con OpenSSL en cualquier equipo (docs/COPIAS.md §9.1):
+#   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in facturas-AAAA.zip.enc -out facturas-AAAA.zip
+# CBC no autentica: la integridad la da el SHA-256 del paquete en claro, que
+# va en los metadatos del objeto y en el descriptor del panel.
+OPCIONES_CIFRADO_FACTURAS=(-aes-256-cbc -pbkdf2 -iter 600000 -md sha256)
+
+# Cumplidos los seis años, el paquete se borra del bucket (todas sus
+# versiones) y queda apuntado en el registro con la fecha (criterio de Legal).
+# Con COMPLIANCE no se puede antes; después, la clave del servidor sí puede.
+borrar_facturas_caducadas() {
+  local registro="$1" anio clave hasta versiones v fallo
+  local ahora; ahora="$(ahora_iso)"
+  while IFS=$'\t' read -r anio clave hasta; do
+    [[ -n "$anio" ]] || continue
+    fallo=0
+    versiones="$(aws_ s3api list-object-versions --bucket "$CFG_S3_BUCKET" --prefix "$clave" 2>/dev/null)" || { warn "No se han podido listar las versiones del paquete de facturas de $anio."; continue; }
+    while IFS= read -r v; do
+      [[ -n "$v" ]] || continue
+      aws_ s3api delete-object --bucket "$CFG_S3_BUCKET" --key "$clave" --version-id "$v" >/dev/null 2>&1 || fallo=1
+    done < <(jq -r --arg k "$clave" '[(.Versions // [])[], (.DeleteMarkers // [])[]] | .[] | select(.Key == $k) | .VersionId' <<< "$versiones")
+    if (( fallo )); then
+      warn "No se ha podido borrar el paquete de facturas de $anio, caducado desde $hasta."
+      notificar error "No se ha podido borrar el paquete anual de facturas de $anio, que ya ha cumplido los seis años." || true
+      continue
+    fi
+    registro="$(jq --arg a "$anio" --arg f "$ahora" '.[$a].borrado = $f' <<< "$registro")"
+    ok "Paquete de facturas de $anio borrado: ha cumplido los seis años ($hasta)."
+  done < <(jq -r --arg ahora "$ahora" 'to_entries[] | select(.value.borrado == null and .value.bloqueadoHasta != null and .value.bloqueadoHasta <= $ahora) | "\(.key)\t\(.value.clave)\t\(.value.bloqueadoHasta)"' <<< "$registro")
+  printf '%s\n' "$registro"
+}
 
 subir_facturas_anuales() {
   [[ -n "$DIR_PANEL" ]] && dir_panel_seguro facturas || return 0
@@ -2815,6 +2847,11 @@ subir_facturas_anuales() {
   local -a subidos=() pendientes=() fallidos=()
   registro="$(cat "$REGISTRO_FACTURAS" 2>/dev/null || true)"
   jq -e 'type == "object"' >/dev/null 2>&1 <<< "$registro" || registro='{}'
+  if ! es_drive && jq -e 'any(.[]; .borrado == null)' >/dev/null 2>&1 <<< "$registro"; then
+    local antes="$registro"
+    registro="$(borrar_facturas_caducadas "$registro")"
+    [[ "$registro" == "$antes" ]] || printf '%s\n' "$registro" | escribir_atomico "$REGISTRO_FACTURAS" 600
+  fi
   for desc in "$DIR_PANEL"/facturas/facturas-*.json; do
     [[ -f "$desc" && ! -L "$desc" && $(stat -c %s "$desc") -lt 4096 ]] || continue
     anio="$(jq -r 'select(.formato == 1 and (.anio | type == "number") and .anio >= 2000 and .anio <= 2999
@@ -2835,16 +2872,21 @@ subir_facturas_anuales() {
     if [[ ! -f "$zip" || -L "$zip" ]] || ! cp -- "$zip" "$copia/paquete.zip" || [[ "$(sha256sum "$copia/paquete.zip" | cut -c1-64)" != "$sha" ]]; then
       rm -rf "$copia"; fallidos+=("$anio"); warn "El paquete de facturas de $anio no coincide con su descriptor: no se sube."; continue
     fi
+    if ! openssl enc "${OPCIONES_CIFRADO_FACTURAS[@]}" -salt -pass "file:$CONFIG_DIR/contrasena" \
+        -in "$copia/paquete.zip" -out "$copia/paquete.zip.enc" 2>/dev/null; then
+      rm -rf "$copia"; fallidos+=("$anio"); warn "No se ha podido cifrar el paquete de facturas de $anio: no se sube."; continue
+    fi
+    rm -f "$copia/paquete.zip"
     clave="$(clave_facturas "$anio")"
     hasta="$((anio + 7))-01-31T00:00:00Z"
-    md5="$(openssl md5 -binary "$copia/paquete.zip" | base64)"
+    md5="$(openssl md5 -binary "$copia/paquete.zip.enc" | base64)"
     err="$(mktemp)"; codigo=0
     if aws_ s3api head-object --bucket "$CFG_S3_BUCKET" --key "$clave" >/dev/null 2>&1; then
       info "El paquete de facturas de $anio ya está en el bucket."
     else
-      AWS_MONTAJE="$copia" aws_ s3api put-object --bucket "$CFG_S3_BUCKET" --key "$clave" --body /datos/paquete.zip \
+      AWS_MONTAJE="$copia" aws_ s3api put-object --bucket "$CFG_S3_BUCKET" --key "$clave" --body /datos/paquete.zip.enc \
         --content-md5 "$md5" --object-lock-mode COMPLIANCE --object-lock-retain-until-date "$hasta" \
-        --metadata "sha256=$sha" >/dev/null 2>"$err" || codigo=$?
+        --metadata "sha256=$sha,cifrado=aes-256-cbc-pbkdf2-600000" >/dev/null 2>"$err" || codigo=$?
     fi
     rm -rf "$copia"
     if (( codigo != 0 )); then

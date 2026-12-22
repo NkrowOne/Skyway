@@ -650,11 +650,26 @@ anterior (`facturas-AAAA.zip`: libro registro en CSV y el PDF de cada factura
 expedida, con su descriptor `facturas-AAAA.json` y su SHA-256; ver
 `paquetefacturas.ts`). Tras cada copia programada, `copias.sh` lo comprueba
 contra el descriptor y lo sube fuera del repositorio de restic, a
-`facturas-anuales/<carpeta>/facturas-AAAA.zip`, con bloqueo **COMPLIANCE**
+`facturas-anuales/<carpeta>/facturas-AAAA.zip.enc`, con bloqueo **COMPLIANCE**
 hasta el 31 de enero del séptimo año (seis años desde el cierre, art. 30 del
 Código de Comercio, y un mes de margen). Con COMPLIANCE nadie puede borrarlo
 ni acortar el plazo, tampoco con la clave maestra. A mano:
 `sudo skyway copias facturas-anuales`.
+
+Va **cifrado con la contraseña de las copias** (lleva nombres y NIF), aparte
+del cifrado del proveedor. Para abrirlo en cualquier equipo con OpenSSL (pide
+la contraseña):
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in facturas-2027.zip.enc -out facturas-2027.zip
+sha256sum facturas-2027.zip   # el mismo que el metadato sha256 del objeto
+```
+
+Cumplido el plazo, la siguiente subida **borra el paquete del bucket** (todas
+sus versiones) y lo apunta con la fecha en el registro (`borrado`), como pide
+Legal: las facturas no se guardan más de lo que obliga la ley. Solo entran las
+facturas expedidas y el libro registro; las recibidas (gastos) y los cierres
+entrarán cuando estén en Skyway.
 
 Necesita un bucket con bloqueo de objetos (Backblaze B2 u otro S3). Con Google
 Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a
