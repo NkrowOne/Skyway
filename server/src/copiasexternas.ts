@@ -132,6 +132,15 @@ const estadoSchema = z.object({
       fin: campo(fecha),
     }),
   ),
+  // La copia de Skyway de cada hora va aparte: no puede ocultar un fallo de la diaria.
+  ultimaHoraria: campo(
+    z.object({
+      id: campo(z.string().regex(RE_EJECUCION)),
+      fin: campo(fecha),
+      resultado: campo(texto(40)),
+      detalle: campo(texto(2000)),
+    }),
+  ),
   // Sin `pid`: es un detalle del host que el panel no necesita.
   enCurso: campo(
     z.object({
@@ -429,7 +438,8 @@ export function situacionCopias(ahora = Date.now()): SituacionCopias {
     peticiones: peticionesPendientes(),
     enCurso,
     enCursoInterrumpido: !!estado?.enCurso && !enCurso,
-    ocupada: pendientes > 0 || enCurso || kitPreparando,
+    // La de cada hora dura segundos y el host la espera: no impide pedir nada.
+    ocupada: pendientes > 0 || (enCurso && estado?.enCurso?.accion !== 'horaria') || kitPreparando,
     receptor: clave !== null,
     huellaClave: clave ? huellaClavePublica(clave) : null,
   };
@@ -599,6 +609,7 @@ const MOTIVO_TEXTO: Record<string, string> = {
   manual: 'manual',
   panel: 'desde el panel',
   'antes-de-actualizar': 'antes de actualizar',
+  horaria: 'de cada hora',
 };
 
 function fechaUtc(ms: number): string {

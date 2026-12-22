@@ -378,6 +378,29 @@ para que su vigilante no lo tome por una caída.
   en Docker (etiquetas `skyway.project`/`skyway.service`), sin nombres ni
   volcados, y lo avisa.
 
+### 2.3 Copia de Skyway cada hora
+
+La copia diaria deja hasta un día sin cubrir. Con ella activada, el servidor
+hace además una copia de Skyway a los 20 minutos de cada hora
+(`skyway-copias-horaria.timer`, código en `horaria.sh`): clientes, facturas,
+documentos, claves de cifrado, certificados y configuración. El correo, las
+webs y sus bases siguen en la diaria.
+
+- **Sin pausas.** SQLite hace una copia coherente de la base con el panel en
+  marcha (`copias.js base`); el resto se lee en caliente.
+- **Se restaura igual:** `sudo skyway copias restaurar skyway` usa la más
+  reciente, sea diaria o de cada hora. Las copias locales de las bases
+  (`backups/`), que esta copia no lleva, se conservan en el servidor.
+- **Un kit y un servidor nuevo** parten siempre de una copia completa. Tras
+  `restaurar.sh`, `restaurar skyway` recupera además las horas posteriores.
+- **Conservación:** las 24 últimas; el mantenimiento diario retira las demás.
+- **No oculta un fallo de la diaria:** su resultado va aparte en el panel. Si
+  falla tres horas seguidas, avisa por los canales del panel.
+- Si hay otra operación de copias en curso, se omite. Una actualización o una
+  copia pedida desde el panel esperan a que termine.
+- Copia inmediata: `sudo skyway copias horaria`. Para desactivarla o volver a
+  activarla: `sudo skyway copias horaria off` y `… on`.
+
 ## 3. Restaurar
 
 Todo con `sudo skyway copias restaurar …` (o el menú `sudo skyway copias`).
@@ -557,7 +580,7 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   última completa, la última de cada uno de los últimos `RETENCION_DIARIAS`
   días (7), de las últimas `RETENCION_SEMANALES` semanas (4) y de los últimos
   `RETENCION_MENSUALES` meses (6). Las parciales (antes de actualizar, de un
-  proyecto) se guardan 14 días.
+  proyecto) se guardan 14 días. De las de cada hora (§2.3), las 24 últimas.
 - **Plazo máximo de conservación: 7 meses** (Legal, RGPD art. 5.1.e). Por eso
   la retención tiene tope en el panel, en la ruta y en `copias.sh`: 180
   diarias, 26 semanales y 6 mensuales. Con la rotación de 30 días del archivo
@@ -814,6 +837,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
 | `EXCLUIR_PROYECTOS` | — | Proyectos que no salen del servidor, con sus servicios y volúmenes. Lo escribe `proyectos-excluidos` (§8.1): no lo edites a mano |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
+| `HORARIA` | `si` | Copia de Skyway cada hora (§2.3). Se cambia con `skyway copias horaria on\|off` |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
@@ -822,7 +846,8 @@ hechas desde aquí, caché de los binarios de restic del kit, cerrojo). La cach�
 de restic, en el volumen `skyway-copias-cache`.
 
 Horarios por defecto: actualización de Mailway 03:00, **copias 03:30**,
-copias internas del panel 04:00, actualización de Skyway 04:30.
+copias internas del panel 04:00, actualización de Skyway 04:30. La de Skyway,
+a los 20 minutos de cada hora.
 
 ## 11. Problemas frecuentes
 

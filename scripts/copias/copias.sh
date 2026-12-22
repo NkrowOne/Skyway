@@ -46,6 +46,8 @@ source "$DIR_COPIAS/proyectos-excluidos.sh"
 source "$DIR_COPIAS/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR_COPIAS/ensayo.sh"
+# shellcheck source=scripts/copias/horaria.sh
+source "$DIR_COPIAS/horaria.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -192,8 +194,10 @@ CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
 # «si» solo tras «facturas-anuales autorizar-borrado». No viaja a un servidor
 # restaurado (fusionar_config_copias): allí hay que autorizarlo otra vez.
 CFG_FACTURAS_BORRADO='no'
+# La copia de Skyway de cada hora (horaria.sh): si o no.
+CFG_HORARIA='si'
 
-CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR EXCLUIR_PROYECTOS SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO)
+CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR EXCLUIR_PROYECTOS SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO HORARIA)
 
 leer_config() {
   local f="$CONFIG_DIR/config" linea clave valor k
@@ -274,6 +278,7 @@ validar_ajustes() {
     || die "La retención máxima es de 180 diarias, 26 semanales y 6 mensuales (plazo de conservación de 7 meses, docs/COPIAS.md §8)."
   local uno='prj_[0-9a-f]{16}:[A-Za-z0-9_,-]*:[A-Za-z0-9_.,-]*'
   [[ "$CFG_EXCLUIR_PROYECTOS" =~ ^($uno( $uno)*)?$ ]] || die "EXCLUIR_PROYECTOS no es válido: se cambia con «skyway copias proyectos-excluidos»."
+  [[ "$CFG_HORARIA" =~ ^(si|no)$ ]] || die "HORARIA debe ser si o no."
   [[ -z "$CFG_AVISO_URL" || "$CFG_AVISO_URL" =~ ^https://[^[:space:]]+$ ]] || die "AVISO_URL debe empezar por https://."
 }
 
@@ -797,7 +802,10 @@ tomar_cerrojo() {
   exec 8>>"$ESTADO_DIR/cerrojo"
   if [[ "$esperar" == si ]]; then
     flock -w 21600 8 || die "Otra operación de copias lleva más de 6 horas en curso."
-  elif ! flock -n 8; then
+  elif flock -n 8; then return 0
+  # La de cada hora dura segundos: se espera, para no cortar por ella una
+  # actualización o una copia que alguien acaba de pedir.
+  elif ! { jq -e '.enCurso.accion == "horaria"' "$ESTADO_DIR/estado.json" >/dev/null 2>&1 && flock -w 600 8; }; then
     die "Ya hay otra operación de copias en curso (puede ser la copia programada). Espera a que termine; «sudo skyway copias estado» muestra cuál."
   fi
 }
@@ -1586,12 +1594,14 @@ EJECUCION=''
 
 # elegir_ejecucion <requisito> <id o vacío> <fecha o vacía> [interactivo]
 # requisito: todo | skyway | correo | proyecto:<id> | cualquiera
+# Un kit nunca sale de una copia de cada hora: le faltan el código y las copias locales.
+SIN_HORARIAS=no
 elegir_ejecucion() {
   local req="$1" id="${2:-}" fecha="${3:-}" interactivo="${4:-no}"
   [[ -n "$INSTANTANEAS" ]] || leer_instantaneas
   local ej candidatas
   ej="$(jq -c "$JQ_EJECUCIONES" <<< "$INSTANTANEAS")"
-  candidatas="$(jq -c --arg req "$req" '[ .[] | select(.resultado != "incompleta" or ($req == "cualquiera"))
+  candidatas="$(jq -c --arg req "$req" --arg sinh "$SIN_HORARIAS" '[ .[] | select($sinh == "no" or .motivo != "horaria") | select(.resultado != "incompleta" or ($req == "cualquiera"))
       | select($req == "cualquiera" or .alcance == "todo" or .alcance == $req
                or ($req | startswith("proyecto:")) and .alcance == $req) ]' <<< "$ej")"
   if [[ -n "$id" ]]; then
@@ -1688,7 +1698,9 @@ restaurar_volumen_de_manifiesto() {
   fila="$(jq -c --arg v "$vol" '[.elementos[] | select(.tipo == "volumen" and .nombre == $v and .snapshot != null)] | first // empty' "$MANIFIESTO")"
   [[ -n "$fila" ]] || die "La copia $EJECUCION no tiene el volumen $vol."
   snap="$(jq -r '.snapshot' <<< "$fila")"; et="$(jq -c '.etiquetas // null' <<< "$fila")"
-  restaurar_volumen "$vol" "$snap" "$et"
+  local -a conservar=()
+  mapfile -t conservar < <(jq -r '.conservar[]? // empty' <<< "$fila")
+  restaurar_volumen "$vol" "$snap" "$et" ${conservar[@]+"${conservar[@]}"}
 }
 
 # Carga un volcado en su base: vacía el volumen, deja que la imagen inicie
@@ -2437,7 +2449,7 @@ fusionar_config_copias() {
   while IFS= read -r linea || [[ -n "$linea" ]]; do
     clave="${linea%%=*}"; valor="${linea#*=}"
     case "$clave" in
-      RETENCION_DIARIAS|RETENCION_SEMANALES|RETENCION_MENSUALES|HORA|AVISO_URL|IMAGENES|EXCLUIR|EXCLUIR_PROYECTOS|PAUSA_MAXIMA|SKYWAY_DIR|MAILWAY_DIR)
+      RETENCION_DIARIAS|RETENCION_SEMANALES|RETENCION_MENSUALES|HORA|AVISO_URL|IMAGENES|EXCLUIR|EXCLUIR_PROYECTOS|PAUSA_MAXIMA|HORARIA|SKYWAY_DIR|MAILWAY_DIR)
         printf -v "CFG_$clave" '%s' "$valor";;
     esac
   done < "$f"
@@ -2617,6 +2629,7 @@ cmd_kit() {
   limpiar_kits_caducados
   [[ -n "$destino" ]] && { mkdir -p "$destino"; DIR_KITS="$(cd "$destino" && pwd)"; }
   local req="$alcance" pid=''
+  SIN_HORARIAS=si
   local interactivo=no; [[ -t 0 && -z "$id" && -z "$fecha" && "$para_panel" != 1 ]] && interactivo=si
   if [[ "$alcance" == proyecto ]]; then
     leer_instantaneas
@@ -2738,7 +2751,8 @@ JQ_RETENCION='
      + ([$completas[] | {id, k: .id[0:8]}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $d then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
      + ([$completas[] | {id, k: (.id | epoca | strftime("%G-%V"))}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $w then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
      + ([$completas[] | {id, k: .id[0:6]}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $mo then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
-     + ([$ej[] | select(.m != null and (((.m | tag("alcance:")) != "todo") or ((.m | tag("resultado:")) == "incompleta")))
+     + ([$ej[] | select(.m != null and (.m | tag("motivo:")) == "horaria") | .id] | sort | reverse | .[:$h])
+     + ([$ej[] | select(.m != null and (.m | tag("motivo:")) != "horaria" and (((.m | tag("alcance:")) != "todo") or ((.m | tag("resultado:")) == "incompleta")))
          | select(($ahora - (.id | epoca)) < 14 * 86400)] | sort_by(.id) | reverse | .[:20] | map(.id))
      + ([$ej[] | select(.m == null and ($ahora - (.id | epoca)) < 2 * 86400)] | map(.id))
     ) as $conservar
@@ -2757,7 +2771,7 @@ cmd_mantenimiento() {
 mantenimiento_retencion() {
   leer_instantaneas
   local olvidar n
-  olvidar="$(jq -r --argjson d "$CFG_RETENCION_DIARIAS" --argjson w "$CFG_RETENCION_SEMANALES" --argjson mo "$CFG_RETENCION_MENSUALES" \
+  olvidar="$(jq -r --argjson d "$CFG_RETENCION_DIARIAS" --argjson w "$CFG_RETENCION_SEMANALES" --argjson mo "$CFG_RETENCION_MENSUALES" --argjson h "$HORARIAS_CONSERVADAS" \
     --argjson ahora "$(date -u +%s)" "$JQ_RETENCION | .[]" <<< "$INSTANTANEAS")"
   n="$(printf '%s' "$olvidar" | grep -c . || true)"
   if (( n > 0 )); then
@@ -3385,6 +3399,7 @@ EOF
   instalar_unidades_peticiones "$exec"
   systemctl daemon-reload || die "No se ha podido recargar systemd."
   systemctl enable --now "$UNIDAD.timer" >/dev/null || die "No se ha podido activar $UNIDAD.timer."
+  instalar_unidad_horaria
   if [[ -n "$DIR_PANEL" ]]; then systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null || warn "No se ha podido activar la recepción de peticiones del panel."; fi
   publicar_clave_panel
   mkdir_estado
@@ -3395,6 +3410,7 @@ EOF
 
 cmd_desactivar() {
   exigir_root
+  quitar_unidad_horaria
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now "$UNIDAD.timer" "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || true
   fi
@@ -3613,7 +3629,10 @@ cmd_preparar() {
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
   fi
-  if configuradas; then leer_config; mkdir_estado; estado_base; fi
+  if configuradas; then
+    leer_config; mkdir_estado; estado_base
+    if hay_systemd; then instalar_unidad_horaria; fi
+  fi
   [[ "$AUTO" == 1 ]] || { ok "El panel ya puede enviar la configuración de las copias (Ajustes → Copias externas)."; cmd_huella; }
 }
 
@@ -3952,6 +3971,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}activar${C_RESET} [--hora HH:MM]        Copia diaria (por defecto 03:30) y peticiones del panel
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
   ${C_ACC}copia${C_RESET} [--alcance A]           Copia ahora (todo, skyway, correo o proyecto:<id>)
+  ${C_ACC}horaria${C_RESET} [on|off]              Copia de Skyway ahora, sin pausas; «on» y «off» activan o desactivan la de cada hora
   ${C_ACC}lista${C_RESET} | ${C_ACC}ver${C_RESET} <copia>            Copias disponibles y su contenido
   ${C_ACC}restaurar${C_RESET} <qué> [opciones]   todo | skyway | correo | proyecto <x> | servicio <x> | volumen <x>
       --ejecucion ID | --fecha AAAA-MM-DD   de qué copia (por defecto, la última válida)
@@ -4005,6 +4025,7 @@ main() {
     extraer) cmd_extraer "$@";;
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
+    horaria) cmd_horaria "$@";;
     ensayo) cmd_ensayo "$@";;
     mantenimiento) cmd_mantenimiento;;
     proyectos-excluidos) cmd_proyectos_excluidos "$@";;

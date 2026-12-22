@@ -40,6 +40,8 @@ interface EstadoCopias {
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
+  /** Ausente con un servidor sin la copia de cada hora. */
+  ultimaHoraria?: { id: string | null; fin: string | null; resultado: string | null; detalle: string | null } | null;
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
@@ -146,10 +148,12 @@ const MOTIVO: Record<string, string> = {
   manual: 'Manual',
   panel: 'Desde el panel',
   'antes-de-actualizar': 'Antes de actualizar',
+  horaria: 'Cada hora',
 };
 
 const ACCION: Record<string, string> = {
   copia: 'Copia',
+  horaria: 'Copia de Skyway de cada hora',
   comprobar: 'Comprobación',
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
@@ -1301,6 +1305,7 @@ export default function CopiasExternas() {
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
   const ensayo = estado.ultimoEnsayo;
+  const horaria = estado.ultimaHoraria;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1373,6 +1378,17 @@ export default function CopiasExternas() {
           detalle={comprobacion?.resultado ? <ChipResultado resultado={comprobacion.resultado} /> : 'Todavía no se han comprobado.'}
         />
       </div>
+
+      {horaria?.fin && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+          <span>
+            Copia de Skyway de cada hora: {fmtFecha(horaria.fin)}
+            {horaria.detalle && horaria.resultado === 'correcta' ? `, ${horaria.detalle}` : ''}
+          </span>
+          {horaria.resultado && <ChipResultado resultado={horaria.resultado} />}
+          {horaria.detalle && horaria.resultado !== 'correcta' && <span className="basis-full break-words text-sub">{horaria.detalle}</span>}
+        </div>
+      )}
 
       {prueba?.fecha && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
