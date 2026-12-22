@@ -9,6 +9,8 @@ import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
+import { claveAgentes } from './agentesauth';
+import { anotarTokenAdministrador } from './agentesrelevo';
 import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
@@ -81,6 +83,7 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { agentesRoutes } from './routes/agentes';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
@@ -277,6 +280,19 @@ export function buildApp(): FastifyInstance {
     req.encargos = key;
   });
 
+  // Clave de los agentes (`ska_`, ver `agentesauth.ts`): la de las sesiones de IA
+  // que operan la plataforma, con su lista cerrada aplicada aquí. El actor va
+  // puesto para que la auditoría la nombre en cualquier función compartida.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveAgentes.de(req) === null) return;
+    const key = claveAgentes.admitir(req, reply);
+    if (!key) return reply;
+    req.agente = key;
+    req.authActor = claveAgentes.actor(key);
+  });
+  // Qué rutas usa todavía un token de administrador: lo que falta por pasar a la clave.
+  app.addHook('onResponse', async (req) => anotarTokenAdministrador(req));
+
   // Clave del WhatsApp (`skw_`, ver `whatsappauth.ts`): la del bot, con su
   // lista cerrada aplicada aquí, antes que cualquier ruta.
   app.addHook('onRequest', async (req, reply) => {
@@ -437,6 +453,7 @@ export function buildApp(): FastifyInstance {
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
   app.register(encargosWebRoutes);
+  app.register(agentesRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);

@@ -1,0 +1,289 @@
+/**
+ * La clave de los agentes (`ska_`): quién la crea, qué abre y dónde se para. Lo
+ * que puede leer de un cliente se prueba con datos marcados en
+ * `aislamiento-rutas.test.ts`.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: () => async () => undefined }));
+
+import { AGENTES_DIAS, RUTAS_AGENTES } from '../src/agentesauth';
+import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas';
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getService, initDb, insertApiToken, negocioAll, negocioRun } from '../src/db';
+import type { AlertRow, DeploymentRow, InvoiceRow, ProjectRow } from '../src/types';
+import { hashPassword, randomToken } from '../src/util';
+import { configDeWebSubida } from '../src/webestatica';
+
+type Json = any;
+type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type Cabeceras = Record<string, string>;
+
+const MISMO_SITIO = { 'sec-fetch-site': 'same-origin' };
+const DOMINIO = 'muestras.test';
+let app: FastifyInstance;
+const registradas = new Set<string>();
+let sesion: Cabeceras;
+let sesionCliente: Cabeceras;
+let tokenAdmin: Cabeceras;
+let agente: Cabeceras;
+let claveId = '';
+let propio: ProjectRow;
+let ajeno: ProjectRow;
+let servicioAjeno = '';
+
+async function pedir(method: Metodo, url: string, headers: Cabeceras, body?: unknown) {
+  const binario = Buffer.isBuffer(body);
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
+    payload: body === undefined ? undefined : binario ? body : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin JSON */
+  }
+  return { status: r.statusCode, json, texto: r.body, headers: r.headers };
+}
+
+const crear = (datos: object = {}, cabeceras = sesion) =>
+  pedir('POST', '/api/agentes-admin/keys', cabeceras, { name: 'PRUEBA', projectId: propio.id, dominio: DOMINIO, ...datos });
+const revocar = (id: string) => pedir('DELETE', `/api/agentes-admin/keys/${id}`, sesion);
+
+beforeAll(async () => {
+  initDb();
+  const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const ws = createWorkspaceRow('Cliente SL', {});
+  createUser('dueno@cliente.test', hashPassword('secreto123'), 'owner', ws.id);
+  propio = createProject('Webs de muestra', 'webs-de-muestra');
+  ajeno = createProject('Cliente', 'cliente', null, ws.id);
+  servicioAjeno = createService(ajeno.id, 'web', 'web', 'git', { repoUrl: 'https://github.com/Nubimio/Cliente', branch: 'main', port: 3000, domains: ['cliente.test'] } as never).id;
+  app = buildApp();
+  app.addHook('onRoute', (r) => {
+    for (const m of [r.method].flat()) if (m !== 'HEAD') registradas.add(`${m} ${r.url}`);
+  });
+  await app.ready();
+  const entrar = async (email: string): Promise<Cabeceras> => {
+    const r = await pedir('POST', '/api/auth/login', MISMO_SITIO, { email, password: 'secreto123' });
+    return { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...MISMO_SITIO };
+  };
+  sesion = await entrar(admin.email);
+  sesionCliente = await entrar('dueno@cliente.test');
+  const sky = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'hilos', token_hash: hashApiToken(sky), prefix: sky.slice(0, 12), expires_at: null });
+  tokenAdmin = { authorization: `Bearer ${sky}` };
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+describe('crear y revocar', () => {
+  it('solo la crea un administrador con la sesión del navegador, y el secreto sale una vez', async () => {
+    expect((await crear({}, tokenAdmin)).status).toBe(403);
+    expect((await crear({}, sesionCliente)).status).toBe(403);
+    const r = await crear();
+    expect(r.status).toBe(201);
+    expect(r.json.secret).toMatch(/^ska_[0-9a-f]{48}$/);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(Math.round((r.json.key.expiresAt - r.json.key.createdAt) / 86_400_000)).toBe(AGENTES_DIAS);
+    agente = { authorization: `Bearer ${r.json.secret}` };
+    claveId = r.json.key.id;
+    const lista = await pedir('GET', '/api/agentes-admin/keys', sesion);
+    expect(lista.json.keys).toHaveLength(1);
+    expect(lista.texto).not.toContain(r.json.secret);
+    expect(JSON.stringify(negocioAll('SELECT * FROM agentes_keys'))).not.toContain(r.json.secret);
+  });
+
+  it('solo admite un proyecto propio con webs subidas, y su dominio', async () => {
+    expect((await crear({ projectId: ajeno.id })).json.code).toBe('proyecto_no_admitido');
+    expect((await crear({ projectId: 'prj_no_existe' })).json.code).toBe('proyecto_no_admitido');
+    expect((await crear({ dominio: 'test' })).json.code).toBe('dominio_no_valido');
+    expect((await crear({ dominio: null })).json.code).toBe('dominio_no_valido');
+  });
+
+  it('no deja más de tres activas', async () => {
+    const ids = [(await crear()).json.key.id, (await crear()).json.key.id];
+    expect((await crear()).json.code).toBe('too_many_keys');
+    for (const id of ids) expect((await revocar(id)).status).toBe(200);
+  });
+
+  it('revocada o caducada deja de valer, y no se usa la sesión que viaje con ella', async () => {
+    const r = await crear();
+    const clave = { ...sesion, authorization: `Bearer ${r.json.secret}` };
+    expect((await pedir('GET', '/api/agentes', clave)).status).toBe(200);
+    negocioRun('UPDATE agentes_keys SET expires_at = ? WHERE id = ?', Date.now() - 1, r.json.key.id);
+    expect((await pedir('GET', '/api/agentes', clave)).json.code).toBe('agentes_key_invalid');
+    negocioRun('UPDATE agentes_keys SET expires_at = ? WHERE id = ?', Date.now() + 1e6, r.json.key.id);
+    await revocar(r.json.key.id);
+    expect((await pedir('GET', '/api/agentes', clave)).json.code).toBe('agentes_key_invalid');
+    expect((await pedir('GET', '/api/projects', clave)).json.code).toBe('agentes_key_invalid');
+  });
+});
+
+describe('la lista', () => {
+  it('cada ruta de la lista existe, y cada ruta de los agentes está en la lista', () => {
+    for (const r of Object.keys(RUTAS_AGENTES)) expect(registradas, r).toContain(r);
+    const delFichero = [...registradas].filter((r) => /\/api\/agentes(\/|$)/.test(r));
+    expect(delFichero.filter((r) => !(r in RUTAS_AGENTES))).toEqual([]);
+  });
+
+  it('nada fuera de ella: ni crear otra clave, ni variables, consola, ficheros o registros de la aplicación', async () => {
+    for (const [m, url] of [
+      ['POST', '/api/agentes-admin/keys'],
+      ['GET', `/api/services/${servicioAjeno}/env`],
+      ['PATCH', `/api/services/${servicioAjeno}`],
+      ['GET', `/api/services/${servicioAjeno}/logs`],
+      ['GET', '/api/projects'],
+      ['GET', '/api/users'],
+      ['GET', '/api/portal/accounts'],
+    ] as const) {
+      const r = await pedir(m, url, { ...sesion, ...agente }, m === 'GET' ? undefined : {});
+      expect(r.status, url).toBe(403);
+      expect(r.json.code, url).toBe('agentes_route_forbidden');
+    }
+  });
+
+  it('sus rutas no admiten a nadie más', async () => {
+    for (const quien of [sesion, sesionCliente, tokenAdmin, MISMO_SITIO]) {
+      expect((await pedir('GET', '/api/agentes/cuentas', quien)).json.code).toBe('agentes_key_required');
+    }
+  });
+
+  it('un fallo no enseña el mensaje original', async () => {
+    const r = await pedir('POST', '/api/agentes/catalogo', { ...agente, 'content-type': 'application/json' }, Buffer.from('{"nombre": "secreto-del-cuerpo"'));
+    expect(r.status).toBe(400);
+    expect(r.texto).not.toContain('secreto-del-cuerpo');
+    expect(r.json.code).toBe('agentes_error');
+  });
+});
+
+describe('las webs propias', () => {
+  let web = '';
+
+  it('crea una web en un subdominio del dominio de la clave, y en ninguno más', async () => {
+    const r = await pedir('POST', '/api/agentes/webs', agente, { nombre: 'maqueta-prueba', subdominio: 'prueba' });
+    expect(r.status, r.texto).toBe(201);
+    expect(r.json.web.dominios).toContain(`prueba.${DOMINIO}`);
+    web = r.json.web.id;
+    for (const malo of [{ subdominio: 'a.b' }, { subdominio: 'cliente.test' }, { subdominio: '' }, { subdominio: 'otra', domains: ['cliente.test'] }, { subdominio: 'otra', redirecciones: [] }]) {
+      expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'otra', ...malo })).status, JSON.stringify(malo)).toBe(400);
+    }
+    expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'maqueta-prueba', subdominio: 'otra' })).json.code).toBe('nombre_ocupado');
+    expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'otra', subdominio: 'prueba' })).json.code).toBe('dominio_ocupado');
+  });
+
+  it('sube, lista y retira archivos, también un JSON', async () => {
+    const subir = (ruta: string, texto: string) => pedir('PUT', `/api/agentes/webs/${web}/archivos?ruta=${encodeURIComponent(ruta)}`, agente, Buffer.from(texto));
+    expect((await subir('index.html', '<h1>PRUEBA</h1>')).status).toBe(201);
+    expect((await subir('datos/lista.json', '{"a":1}')).status).toBe(201);
+    expect((await subir('../fuera.html', 'x')).status).toBe(400);
+    expect((await pedir('POST', `/api/agentes/webs/${web}/archivos/eliminar`, agente, { rutas: ['datos/lista.json'] })).json.eliminados).toBe(1);
+    const r = await pedir('GET', `/api/agentes/webs/${web}`, agente);
+    expect(r.json.archivos.map((f: Json) => f.path)).toEqual(['index.html']);
+    expect(r.json.sinPublicar).toBe(true);
+    expect((await pedir('POST', `/api/agentes/webs/${web}/publicar`, agente)).status).toBe(202);
+  });
+
+  it('no alcanza el servicio de un cliente', async () => {
+    for (const [m, resto] of [['GET', ''], ['PUT', '/archivos?ruta=index.html'], ['POST', '/publicar'], ['POST', '/detener'], ['DELETE', '?confirmar=web']] as const) {
+      expect((await pedir(m, `/api/agentes/webs/${servicioAjeno}${resto}`, agente, m === 'PUT' ? Buffer.from('x') : undefined)).json.code, resto).toBe('web_no_encontrada');
+    }
+    expect(getService(servicioAjeno)).toBeTruthy();
+  });
+
+  it('pide el nombre para eliminar', async () => {
+    expect((await pedir('DELETE', `/api/agentes/webs/${web}?confirmar=otra`, agente)).json.code).toBe('confirmacion');
+    // Con el nombre bueno llega hasta Docker, que en las pruebas no está: no se elimina nada.
+    expect((await pedir('DELETE', `/api/agentes/webs/${web}?confirmar=maqueta-prueba`, agente)).status).toBe(503);
+  });
+
+  it('deja de abrirlas si el proyecto pasa a un cliente o recibe otro tipo de servicio', async () => {
+    const abre = async () => (await pedir('GET', `/api/agentes/webs/${web}`, agente)).status === 200;
+    expect(await abre()).toBe(true);
+    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', ajeno.workspace_id, propio.id);
+    expect(await abre()).toBe(false);
+    expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'nueva', subdominio: 'nueva' })).json.code).toBe('agentes_sin_proyecto');
+    negocioRun('UPDATE projects SET workspace_id = NULL WHERE id = ?', propio.id);
+    expect(await abre()).toBe(true);
+    const base = createService(propio.id, 'datos', 'datos', 'database', { template: 'postgres', version: '16' } as never);
+    expect(await abre()).toBe(false);
+    expect((await pedir('GET', '/api/agentes/webs', agente)).json.webs).toEqual([]);
+    negocioRun('DELETE FROM services WHERE id = ?', base.id);
+  });
+});
+
+describe('los servicios de un cliente', () => {
+  it('se buscan por su repositorio, sin que la respuesta lo diga', async () => {
+    const r = await pedir('GET', '/api/agentes/servicios?repo=nubimio/cliente', agente);
+    expect(r.json.servicios.map((s: Json) => s.id)).toEqual([servicioAjeno]);
+    expect(r.json.servicios[0].cuenta).toBe(ajeno.workspace_id);
+    expect(r.texto).not.toMatch(/github|cliente\.test|Cliente/);
+    expect((await pedir('GET', '/api/agentes/servicios?repo=nubimio/otro', agente)).json.servicios).toEqual([]);
+  });
+
+  it('despliega la rama configurada: ni un commit elegido ni un servicio que no sea de repositorio', async () => {
+    const desplegar = (id: string, cuerpo: object) => pedir('POST', `/api/agentes/servicios/${id}/desplegar`, agente, cuerpo);
+    expect((await desplegar(servicioAjeno, { commit: 'a'.repeat(40) })).status).toBe(400);
+    const subida = createService(ajeno.id, 'subida', 'subida', 'image', configDeWebSubida({}, []));
+    expect((await desplegar(subida.id, {})).json.code).toBe('not_git');
+    const r = await desplegar(servicioAjeno, {});
+    expect(r.status).toBe(202);
+    expect(r.json.despliegue).toMatchObject({ servicio: servicioAjeno, disparador: 'manual' });
+    const actores = negocioAll<{ actor: string }>("SELECT actor FROM audit_log WHERE action = 'service_deploy'").map((a) => a.actor);
+    expect(actores).toEqual(['agentes:PRUEBA']);
+  });
+});
+
+describe('las vistas', () => {
+  it('un texto que no tiene la forma de su campo no sale', () => {
+    const despliegue = { id: 'dpl_1', service_id: 's', status: 'success', trigger: 'Ana García', commit_sha: 'ana@cliente.test', commit_msg: 'Ana', created_at: 1 } as DeploymentRow;
+    expect(JSON.stringify(vistaDespliegue(despliegue))).not.toMatch(/Ana|ana@/);
+    const alerta = { id: 'alr_1', type: 'Web de Ana', severity: 'warning', title: 'Ana', message: 'Ana', ts: 1 } as AlertRow;
+    expect(JSON.stringify(vistaAlerta(alerta, null))).not.toContain('Ana');
+    const factura = { id: 'inv_1', number: 'Ana García', invoice_type: 'normal', status: 'issued', currency: 'euros de Ana', client_name: 'Ana', total_cents: 1 } as InvoiceRow;
+    expect(JSON.stringify(vistaFactura(factura, 1, null, false))).not.toContain('Ana');
+    for (const numero of ['PRE-2026-0001', 'FAC20260012', 'FRA-0001', 'R-2026-0001']) {
+      expect(vistaFactura({ ...factura, number: numero }, 1, null, false).numero).toBe(numero);
+    }
+  });
+});
+
+describe('el relevo del token anterior', () => {
+  const datos = async () => (await pedir('GET', '/api/agentes-admin/keys', sesion)).json;
+
+  it('dice qué rutas usan todavía un token de administrador, sin identificadores, y no cuenta la sesión', async () => {
+    for (let i = 0; i < 3; i++) await pedir('GET', `/api/services/${servicioAjeno}?clave=valor`, tokenAdmin);
+    await pedir('GET', '/api/users', sesion);
+    const uso = (await datos()).usoDeTokens;
+    expect(uso.filter((u: Json) => u.ruta === 'GET /api/services/:id')).toEqual([{ token: 'hilos', ruta: 'GET /api/services/:id', ultima: expect.any(Number) }]);
+    expect(uso.map((u: Json) => u.ruta)).not.toContain('GET /api/users');
+    expect(JSON.stringify(uso)).not.toMatch(/admin@|clave=/);
+  });
+
+  it('el token sustituido caduca en una semana, y nunca más tarde de lo que ya tenía', async () => {
+    const token = (await datos()).tokens[0];
+    expect((await crear({ sustituye: 'tok_no_existe' })).json.code).toBe('token_no_encontrado');
+    const r = await crear({ sustituye: token.id });
+    const dias = (ts: number) => (ts - Date.now()) / 86_400_000;
+    expect(dias(r.json.caducaAnterior)).toBeCloseTo(7, 1);
+    expect((await pedir('GET', '/api/projects', tokenAdmin)).status).toBe(200);
+    negocioRun('UPDATE api_tokens SET expires_at = ? WHERE id = ?', Date.now() + 86_400_000, token.id);
+    await revocar(r.json.key.id);
+    const otra = await crear({ sustituye: token.id });
+    expect(dias(otra.json.caducaAnterior)).toBeCloseTo(1, 1);
+    await revocar(otra.json.key.id);
+    negocioRun('UPDATE api_tokens SET expires_at = ? WHERE id = ?', Date.now() - 1, token.id);
+    expect((await pedir('GET', '/api/projects', tokenAdmin)).status).toBe(401);
+  });
+
+  it('la clave queda con su último uso', async () => {
+    expect((await datos()).keys.find((k: Json) => k.id === claveId).lastUsedAt).toBeGreaterThan(0);
+  });
+});

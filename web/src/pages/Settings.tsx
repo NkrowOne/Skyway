@@ -5,6 +5,7 @@ import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload,
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import RegistrosContenedores from '../components/RegistrosContenedores';
+import ClavesAgentes from '../components/ClavesAgentes';
 import CloudflareSettings from '../components/CloudflareSettings';
 import DominiosSettings from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
@@ -987,6 +988,16 @@ export default function SettingsPage() {
         }
       >
         <RegistrosContenedores />
+      </SettingsSection>
+
+      <SettingsSection
+        id="agentes"
+        icon={<KeyRound size={15} />}
+        iconClass="text-acc-soft"
+        title="Clave de los agentes"
+        description="Acceso de los agentes de IA que operan la plataforma. No abre bases de datos, archivos, variables, documentos ni mensajes, y de un cliente solo muestra códigos, estados, fechas e importes."
+      >
+        <ClavesAgentes />
       </SettingsSection>
 
       <SettingsSection

@@ -4040,6 +4040,20 @@ Pruebas: `server/test/encargosweb.test.ts`.
 tabla para construcción, cambios y soporte, con la cuenta y el encargo o la
 solicitud. Hoy solo escriben en ella los encargos.
 
+#### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
+
+La clave `ska_` de las sesiones de IA que operan la plataforma, en Ajustes → Clave de
+los agentes. Lista cerrada bajo `/api/agentes/*`, 90 días y sin rol. Las rutas, sus
+tres clases, los datos que pueden dar y el cambio del token anterior están en
+**[AGENTES.md](AGENTES.md)**.
+
+| Ruta | Acceso |
+|---|---|
+| `/api/agentes/*` | Solo la clave `ska_` (`401 agentes_key_required` a cualquier otro) |
+| `GET /api/agentes-admin/keys` | Administrador: claves, proyectos admitidos, rutas y uso del token anterior |
+| `POST /api/agentes-admin/keys` | Sesión del navegador de un administrador: `{ name, projectId?, dominio?, sustituye? }`; la clave sale una vez. `sustituye` es un token `sky_` suyo, que caduca a los 7 días |
+| `DELETE /api/agentes-admin/keys/:id` | Sesión del navegador de un administrador |
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
