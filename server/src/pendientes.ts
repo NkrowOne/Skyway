@@ -878,6 +878,8 @@ export function fijarLectorDiscoParaPruebas(lector: LectorDisco | null): void {
 function alertaYaCubierta(type: string): boolean {
   return (
     type === 'server_down' ||
+    // El disco del servidor ya sale por sus datos (`disco:srv_local`).
+    type === 'host_disk' ||
     type === 'negocio' ||
     type === 'invoice_email_failed' ||
     type === 'invoice_auto_issued' ||
