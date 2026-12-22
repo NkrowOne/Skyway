@@ -8,7 +8,7 @@ tiene coste externo: se cuentan en el propio servidor.
 
 - **Página vista**: una navegación (`GET` con respuesta 200 o 304) de una persona
   con su navegador. La marca es la cabecera `Sec-Fetch-Dest: document`. No
-  cuentan los robots ni lo que el navegador carga por adelantado.
+  cuentan los robots, la vigilancia de Skyway ni lo que el navegador carga por adelantado.
 - **Visita**: una página vista a la que no se llega desde la misma web.
 - **Procedencia**: el dominio desde el que se llega (`directo` si no se sabe).
 - **Móvil**: visitas desde un teléfono o una tableta.

@@ -12,7 +12,7 @@ const DIA_MADRID = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' 
 export const diaDe = (ms: number): string => DIA_MADRID.format(ms);
 
 // «Cubot» es una marca de teléfonos, no un robot.
-export const ROBOT_RE = /(?<!cu)bot\b|bot[/;_-]|crawl|spider|slurp|headless|lighthouse|pagespeed|prerender|scrap/i;
+export const ROBOT_RE = /(?<!cu)bot\b|bot[/;_-]|crawl|spider|slurp|headless|lighthouse|pagespeed|prerender|scrap|^Nubimio-/i;
 export const MOVIL_RE = /Mobi|Android|iPhone|iPad/i;
 export const HOST_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 

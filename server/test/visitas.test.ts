@@ -129,6 +129,12 @@ describe('qué es una página vista', () => {
     for (const l of ['', 'texto', '{"RequestHost"', '{"level":"error"}', '{"RequestHost":7,"RequestMethod":"GET"}']) expect(paginaVista(l), l).toBeNull();
   });
 
+  it('la vigilancia de las webs no cuenta, ni aunque pida la página como un navegador', () => {
+    const vigilancia = { 'request_User-Agent': 'Nubimio-Vigilancia/1.0' };
+    expect(paginaVista(linea({ ...vigilancia, 'request_Sec-Fetch-Dest': undefined }))).toBeNull();
+    expect(paginaVista(linea(vigilancia))).toBeNull();
+  });
+
   it('un móvil «Cubot» no es un robot', () => {
     expect(paginaVista(linea({ 'request_User-Agent': 'Mozilla/5.0 (Linux; Android 14; CUBOT KINGKONG) Mobile Safari/537.36' }))).not.toBeNull();
   });
