@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.58.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.59.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -1294,6 +1294,8 @@ en la actividad `plazos_purgados` si borró algo.
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
 | (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
+| `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
+| `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
@@ -3848,6 +3850,103 @@ se revende. En Contabilidad → IA → «IA de uso interno».
   con la cuenta `interno`, que nunca se factura.
 - Los errores de la API no se registran con su mensaje: podría repetir el texto.
 
+#### 6.9.4 Encargos web: webs a medida y aplicaciones (`encargosweb.ts`, `routes/encargosweb.ts`)
+
+El registro de la producción de una web a medida, desde que se cobra su
+presupuesto hasta que se entrega. La web sencilla no pasa por aquí: su alta
+automática (§6.11) ya registra cada paso. No tiene relación con el «contrato de
+encargo» de protección de datos (`legal.ts`).
+
+Un encargo pertenece a un presupuesto (uno por presupuesto) y se borra con él. No
+copia ningún dato del cliente, salvo el correo de quien da la conformidad:
+nombre, precio y cobro se leen de `quotes`. El
+título lo escribe la administración, lo ven los agentes y el cliente, y no debe
+llevar datos personales. Este módulo no publica, no cobra y no escribe al
+cliente: registra.
+
+| Etapa | Para entrar en ella |
+|---|---|
+| `ficha` | Presupuesto aceptado |
+| `construccion` | Cobro anotado y sitio dentro del límite (2 a la vez por defecto; no cuentan los bloqueados). Al volver de otra etapa, nada |
+| `revision` | Repositorio, commit y dirección de prueba |
+| `cliente` | Controles exigidos, superados en ese commit |
+| `publicacion` | Conformidad del cliente **y** aprobación de la administración, las dos de ese commit |
+| `entregado` | Control `publicada` superado: la web responde en su dominio |
+| `cancelado` | Desde cualquiera, solo la administración |
+
+- **Controles**: `pruebas`, `diseno` y `calidad` siempre; `ciberseguridad` y
+  `legal` si el encargo tiene algún rasgo (`datos_personales`, `cuentas`,
+  `reservas`, `ia`, `salud`, `pagos`). Un agente añade rasgos y solo la
+  administración los quita. Cada resultado vale para un commit y se conserva; el
+  commit y la dirección de prueba solo cambian en `construccion`, así que lo revisado, lo que prueba el
+  cliente y lo que se publica es lo mismo.
+- **Dos «sí»**: el del cliente a su web, que da su propietario en el Área de
+  clientes, y el de publicarla, que da un administrador con la sesión del
+  navegador. Ninguno vale por el otro. Quedan con commit, fecha y persona.
+- **Fallos**: un control no superado devuelve el encargo a `construccion`. Con
+  tres sin llegar al cliente, el encargo se bloquea y se abre el aviso
+  `encargo_web_bloqueado`. El bloqueo es aparte de la etapa: al quitarlo, sigue
+  donde estaba.
+- **Reserva**: varios agentes trabajan a la vez. Quien toma un encargo recibe un
+  secreto (cabecera `X-Reserva`) que dura 4 horas y se renueva; sin él no se
+  cambia. Si la sesión se corta, la reserva caduca y otro puede seguir.
+- Repetir un paso ya dado devuelve el encargo como está.
+
+**Clave `ske_`** (`encargoswebauth.ts`): la de los agentes, para que no lleven un
+token de administrador. Solo abre `RUTAS_ENCARGOS` (`403
+encargos_route_forbidden` en lo demás). Lleva permisos: `construir` y los
+controles que puede anotar. No ve al cliente ni su presupuesto, no crea ni
+cancela, no aprueba y no quita un bloqueo. 90 días por defecto y 365 como mucho;
+600 peticiones por minuto; diez vivas como mucho. La lógica común de este tipo
+de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
+
+| Ruta | Para qué |
+|---|---|
+| `GET /api/encargos-web?etapa=&limite=` | Los abiertos, o los de una etapa. 100 por defecto, 200 como mucho |
+| `GET /api/encargos-web/:id` | La ficha: controles pendientes, minutos, si es `publicable` e historial. La administración ve además el presupuesto y quién dio cada «sí» |
+| `POST /api/encargos-web/:id/reserva` | `{ equipo }` → `{ encargo, reserva }`. Con `X-Reserva`, la renueva |
+| `DELETE /api/encargos-web/:id/reserva` | La suelta |
+| `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
+| `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
+| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente |
+| `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |
+| `POST /api/encargos-web/:id/bloqueo` | `{ motivo }` |
+| `POST /api/encargos-web` | Administración: `{ quoteId, titulo, tipo, rasgos }`. `tipo`: `web`, `reservas`, `asistente`, `listado` o `aplicacion` |
+| `POST /api/encargos-web/:id/cancelar`, `DELETE …/:id/bloqueo` | Administración |
+| `POST /api/encargos-web/:id/aprobacion` | `{ commit }`. Administración, solo con la sesión del navegador |
+| `GET /api/encargos-web-admin/resumen` | Cuántos hay en cada etapa y, por tipo, días desde el cobro, minutos y cuántos salieron sin ninguna devolución |
+| `PUT /api/encargos-web-admin/ajustes` | `{ maxConstruccion }` |
+| `GET`, `POST`, `DELETE /api/encargos-web-admin/keys` | Claves `ske_`; crear y revocar, solo con la sesión del navegador |
+
+**En el panel** (`/custom-webs`, «Webs a medida», `web/src/pages/Encargos.tsx`):
+los encargos por etapa y la ficha de cada uno, con los controles, los dos «sí»,
+la web de prueba y el historial. Desde ahí se crea, se cancela, se devuelve a
+construcción, se retira un bloqueo y se aprueba la publicación de la versión que
+se ve. «Ajustes» lleva el límite y las claves `ske_`. Con la conformidad del
+cliente y sin la aprobación, el encargo sale en «Pendiente»
+(`encargo_por_aprobar`). Reservar, anotar versiones y anotar controles son de
+los equipos, por la API.
+
+Al suprimir una cuenta (`supresion.ts`), el encargo se vacía cuando se vacía su
+presupuesto: con deuda, los dos esperan al cobro. Los minutos se separan de la
+cuenta y del encargo.
+
+**Prueba de la conformidad** (`conformidadweb.ts`): cada conformidad del cliente
+es también una fila de `aceptaciones_legales`, con quién, cuándo, la versión, la
+huella del texto aceptado y el presupuesto tal como se aceptó. Se conserva como
+un contrato firmado: queda tras suprimir la cuenta, 5 años desde el fin del
+contrato, y se consulta en `GET /api/workspaces/:id/legal`.
+
+Las del Área de clientes, en [AREA-CLIENTES.md](AREA-CLIENTES.md). Nada entra en
+`RUTAS_GESTION`. Las notas y los motivos los leen los agentes: sin datos
+personales. Tablas: `encargos_web`, `encargos_web_eventos`,
+`encargos_web_controles` y `encargos_web_keys` (`encargoswebesquema.ts`).
+Pruebas: `server/test/encargosweb.test.ts`.
+
+**Minutos de trabajo** (`minutostrabajo.ts`, tabla `minutos_trabajo`): una sola
+tabla para construcción, cambios y soporte, con la cuenta y el encargo o la
+solicitud. Hoy solo escriben en ella los encargos.
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
@@ -4342,7 +4441,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | DELETE | `/workspaces/:id/members/:userId` | manage | elimina un sub-usuario del workspace |
 | POST | `/workspaces/:id/members/:userId/password-link` | manage | envía por correo al miembro un enlace de restablecimiento → `{ok, sent}` (`sent: false` sin correo configurado); 5 por persona y hora (`429 rate_limited`); `404 member_not_found` (otra cuenta o administrador), `403 forbidden` (un propietario no gestiona a otro), `409 panel_url_missing` |
 | GET | `/workspaces/:id/services` | manage | «qué tiene» la cuenta (§6.4): `account`, `quota`, `usage`, `subscriptions`, `mrrCents`, `currency`, `mail`, `ai` (precio de venta), `openQuotes` y `pendingJobs`; un propietario no ve presupuestos en borrador |
-| GET | `/workspaces/:id/legal` | admin | contrato de encargo y condiciones de dominios aceptados, con su prueba (versión, URL, fecha, IP, navegador, vía y presupuesto); ver `docs/AREA-CLIENTES.md`, «Contrato de encargo» |
+| GET | `/workspaces/:id/legal` | admin | contrato de encargo y condiciones de dominios aceptados, con su prueba (versión, URL, fecha, IP, navegador, vía y presupuesto); de una cuenta suprimida, solo con la sesión del navegador; ver `docs/AREA-CLIENTES.md`, «Contrato de encargo» |
 | GET | `/documentos` | admin | archivo de documentos y aceptaciones en línea: `q`, `tipo`, `estado`, `workspaceId`, `internos`, `desde`, `hasta`, `pagina`, `porPagina` ([docs/DOCUMENTOS.md](DOCUMENTOS.md)) |
 | GET | `/documentos/tipos` | admin | tipos, plantillas con sus campos (`alDia`: sus cláusulas son las de la última lectura de la web), casos y calidades del firmante |
 | POST | `/documentos/generar` · `/documentos/subir` | admin + sesión | crear un borrador de una plantilla o subir un PDF |

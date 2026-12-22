@@ -85,12 +85,14 @@ import {
   acceptedClientRefs,
 } from './mailway';
 import { countPendingProvisionJobs } from './provision';
+import { vaciarEncargo } from './encargosweb';
+import { separarMinutosDeCuenta } from './minutostrabajo';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
 import { hayDeclaraciones, suprimirContenidos } from './contenidos';
 import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from './documentos';
-import { finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
+import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { getStripeSecretKey } from './company';
 import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripeficha';
 import { WorkspaceRow } from './types';
@@ -526,7 +528,9 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     );
     negocioRun('DELETE FROM quote_versions WHERE quote_id = ?', q.id);
     negocioRun('DELETE FROM quote_events WHERE quote_id = ?', q.id);
+    vaciarEncargo(q.id);
   }
+  separarMinutosDeCuenta(ws);
   negocioRun("UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id = ?", ws);
   // La oportunidad de captación de la que nació (Arquitecto, punto 4). Las bajas no se tocan.
   negocioRun(
@@ -676,6 +680,9 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
       : 'Las facturas, bloqueadas durante 6 años (Código de Comercio, art. 30).',
     'La aceptación del contrato de encargo y de las condiciones de dominios, bloqueada durante 5 años (Código Civil, art. 1964.2).',
     ...(hayDeclaraciones(s.workspace_id) ? ['Tu declaración sobre los derechos de las fotografías y los textos de tu web, bloqueada durante 5 años por el mismo motivo.'] : []),
+    ...(negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? LIMIT 1', s.workspace_id, DOCUMENTO_CONFORMIDAD)
+      ? ['La conformidad con la web entregada y el presupuesto aceptado al que se refiere, bloqueados durante 5 años desde el fin del contrato para atender posibles reclamaciones.']
+      : []),
     // Textos de Legal (22-12-2026).
     ...(documentos.contratos ? ['Los contratos y documentos firmados, y los archivados que los justifican, bloqueados durante 5 años por el mismo motivo.'] : []),
     ...(documentos.reclamaciones ? ['Los documentos relacionados con una reclamación abierta, bloqueados hasta que se resuelva y durante 5 años como mínimo.'] : []),

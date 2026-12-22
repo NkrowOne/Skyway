@@ -32,6 +32,9 @@ export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
 
+/** La conformidad del cliente con su web a medida (`conformidadweb.ts`): no es de la contratación, y comparte tabla y plazo. */
+export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
+
 export const ID_DOCUMENTOS = DOCUMENTOS_LEGALES.map((d) => d.id) as [DocumentoLegalId, ...DocumentoLegalId[]];
 
 export type ViaAceptacion = 'client_link' | 'client_portal';
@@ -51,7 +54,8 @@ export interface DocumentoLegal {
 export interface AceptacionLegalRow {
   id: string;
   workspace_id: string;
-  documento: DocumentoLegalId;
+  /** Un documento de la contratación o la conformidad con una web a medida. */
+  documento: DocumentoLegalId | typeof DOCUMENTO_CONFORMIDAD;
   version: string;
   url: string;
   at: number;
@@ -63,6 +67,8 @@ export interface AceptacionLegalRow {
   quote_id: string | null;
   /** SHA-256 del texto aceptado (`textos_legales`). Vacía en las anteriores a guardarlo. */
   huella: string;
+  /** JSON del presupuesto aceptado, solo en la conformidad con una web (`conformidadweb.ts`). */
+  presupuesto: string | null;
 }
 
 export class LegalError extends Error {

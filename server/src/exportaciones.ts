@@ -37,6 +37,7 @@ import {
   negocioGet,
   negocioRun,
 } from './db';
+import { encargosParaExportar } from './encargosweb';
 import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
@@ -347,14 +348,17 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   );
   for (const inv of facturas) yield { nombre: `facturas/${invoiceFilename(inv)}`, contenido: await invoicePdf(inv) };
 
-  // Contrato de encargo y condiciones de dominios aceptados.
+  // Contrato de encargo y condiciones de dominios aceptados, y conformidad con cada web a medida.
   yield json(
     'aceptaciones.json',
     negocioAll(
-      'SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at',
+      `SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre, json_extract(presupuesto, '$.numero') AS presupuesto FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at`,
       ws.id,
     ),
   );
+
+  // Webs a medida: todas, también las canceladas, y cuándo dio su conformidad.
+  yield json('encargos.json', encargosParaExportar(ws.id));
 
   // Altas de web y correo: lo que indicó y confirmó el cliente. Ni el enlace, ni
   // los de configuración de los buzones, ni los motivos internos de una parada.
@@ -525,6 +529,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
     '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
