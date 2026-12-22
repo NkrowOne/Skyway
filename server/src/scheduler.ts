@@ -13,6 +13,7 @@ import { paqueteFacturasTick } from './paquetefacturas';
 import { plazosTick } from './plazos';
 import { exportacionesTick } from './exportaciones';
 import { cuentaTick } from './cuentanubimio';
+import { pedidosImpagadosTick } from './pedidosimpagados';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
@@ -103,6 +104,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     // Presupuestos y solicitudes: caduca los vencidos y manda un único
     // recordatorio unos días antes (no dependen de Docker).
     await quotesTick(nowDate.getTime());
+    // Después de los cobros: un pedido que acaba de constar cobrado no se cancela.
+    pedidosImpagadosTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }

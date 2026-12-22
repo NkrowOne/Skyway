@@ -434,19 +434,21 @@ export interface HitoImpago {
 export function hitosImpago(plazo: number, suspender: number, cancelar: number, avisar = false): HitoImpago[] {
   // Con el aviso activado, el cliente recibe un correo en cada paso.
   const correo = avisar ? ' Se notifica al cliente por correo.' : '';
+  // El servidor no corta sin el aviso anterior enviado y al menos 7 días de margen.
+  const condicion = avisar ? 'Al menos 7 días después de enviar el aviso anterior. ' : 'No se aplica mientras el aviso al cliente esté desactivado. ';
   return [
     { dia: 0, titulo: 'Se emite la factura', detalle: 'Empieza a contar el plazo de pago.', tone: 'neutral' },
     { dia: plazo, titulo: 'Vence', detalle: `Pasa a «Vencida» y se crea un aviso en la cuenta.${correo}`, tone: 'warn' },
     {
       dia: plazo + suspender,
       titulo: 'Se suspende el servicio',
-      detalle: `Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
+      detalle: `${condicion}Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
       tone: 'warn',
     },
     {
       dia: plazo + cancelar,
       titulo: 'Se cancela la cuenta',
-      detalle: `Se revocan las claves y se cancelan las suscripciones; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
+      detalle: `${condicion}Se revocan las claves y se cancelan las suscripciones; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
       tone: 'err',
     },
   ];

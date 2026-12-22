@@ -284,6 +284,8 @@ export interface QuoteSettings {
    * recordar). Se manda otro a los 7 días del primero y ninguno más.
    */
   paymentReminderDays: number;
+  /** Días tras la aceptación sin cobro en que se cancela un pedido que espera al pago (0 = nunca). */
+  cancelUnpaidDays: number;
   notifyEmail: string;
   /**
    * Las ampliaciones que pide el cliente desde el Área de clientes crean y
@@ -429,6 +431,7 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   reminderDays: 3,
   defaultStart: 'on_payment',
   paymentReminderDays: 3,
+  cancelUnpaidDays: 30,
   notifyEmail: '',
   autoQuoteUpgrades: false,
 };
@@ -447,6 +450,7 @@ export function getQuoteSettings(): QuoteSettings {
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
     paymentReminderDays: int(raw.paymentReminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.paymentReminderDays),
+    cancelUnpaidDays: int(raw.cancelUnpaidDays, 0, 365, DEFAULT_QUOTE_SETTINGS.cancelUnpaidDays),
     notifyEmail: typeof raw.notifyEmail === 'string' ? raw.notifyEmail.trim().slice(0, 200) : '',
     autoQuoteUpgrades: raw.autoQuoteUpgrades === true,
   };
@@ -1001,7 +1005,7 @@ function issuerOf() {
 }
 
 /** Contenido aceptado (la versión que firmó el cliente); si no, la última enviada. */
-function acceptedContent(q: QuoteRow): QuoteContent {
+export function acceptedContent(q: QuoteRow): QuoteContent {
   const acc = acceptanceOf(q);
   if (acc) {
     const v = getVersion(q.id, acc.version);

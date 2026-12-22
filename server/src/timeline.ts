@@ -738,6 +738,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   quote_recurring_activated: 'Servicios y cuotas del presupuesto iniciados',
   quote_paid: 'Presupuesto pagado',
   quote_cancelled: 'Presupuesto cancelado',
+  quote_unpaid_cancelled: 'Pedido cancelado por falta de pago',
+  quote_unpaid_cancel_error: 'Cancelación de un pedido sin pago fallida',
   quote_duplicated: 'Presupuesto duplicado',
   quote_balance_invoice: 'Factura del resto del presupuesto creada',
   portal_quote_accepted: 'Presupuesto aceptado desde el Área de clientes',

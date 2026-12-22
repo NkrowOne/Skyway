@@ -11,7 +11,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { EtapaImpago, enviarAvisoDeImpago } from './avisosimpago';
+import { EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { programarCorte } from './corteimpago';
@@ -23,6 +23,7 @@ import {
   issuedInvoiceExistsForCycle,
   listUnpaidIssuedInvoices,
   listWorkspaces,
+  negocioAll,
   openDraftForCycle,
   resolveAlertsByDedupe,
   reviveDunningKeys,
@@ -118,7 +119,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   if (stage === 0 && !ws.ai_suspended) return; // no estaba en mora
   const termsDays = paymentTermsDays();
   const nowMs = Date.now();
-  const { saldo } = overdueBalance(listUnpaidIssuedInvoices(), workspaceId, termsDays, nowMs);
+  const { saldo } = overdueBalance(facturasDeMora(), workspaceId, termsDays, nowMs);
   if (saldo > 0) return; // sigue debiendo: no se levanta el corte
   // La cancelación (etapa 3) es TERMINAL: las claves revocadas y las suscripciones
   // canceladas no reviven solas; pagar no restaura el servicio, requiere alta manual.
@@ -128,10 +129,13 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   reviveDunningKeys(workspaceId, 'suspended');
   reviveDunningSubscriptions(workspaceId, 'paused');
   updateWorkspace(workspaceId, { dunning_stage: 0, dunning_since: null, ai_suspended: 0, last_dunning_action_at: nowMs });
+  olvidarAvisos(workspaceId);
   // La web y el correo sí vuelven también tras una cancelación: no se borró
   // nada, solo se pararon. Solo se arranca lo que paró el impago.
   programarCorte(workspaceId, 'activo');
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
+  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_notice_failed`);
   resolveAlertsByDedupe(`ws:${workspaceId}:suspended`);
   resolveAlertsByDedupe(`ws:${workspaceId}:cancelled`);
   if (wasCancelled) {
@@ -157,23 +161,67 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   }
 }
 
-/** Aplica la etapa de dunning que corresponda a un workspace con facturas vencidas. */
+/**
+ * Facturas del pago al aceptar de un pedido que espera al cobro para empezar y
+ * no ha empezado (o que se canceló por eso). No hay servicio que suspender: su
+ * recorrido es el del pedido (recordatorios y cancelación,
+ * `pedidosimpagados.ts`), no el de la morosidad.
+ */
+function facturasSinServicio(): Set<string> {
+  return new Set(
+    negocioAll<{ id: string }>(
+      `SELECT q.deposit_invoice_id AS id FROM quotes q
+         JOIN quote_versions v ON v.quote_id = q.id AND v.version = COALESCE(json_extract(q.acceptance, '$.version'), q.version)
+        WHERE q.deposit_invoice_id IS NOT NULL AND q.recurring_activated_at IS NULL AND q.status IN ('accepted','cancelled')
+          AND json_extract(v.content, '$.recurringStart') = 'on_payment'`,
+    ).map((f) => f.id),
+  );
+}
+
+/** Facturas emitidas y sin cobrar que cuentan para la morosidad. */
+function facturasDeMora(): InvoiceRow[] {
+  const sinServicio = facturasSinServicio();
+  return listUnpaidIssuedInvoices().filter((i) => !sinServicio.has(i.id));
+}
+
+/**
+ * Lleva la cuenta a la etapa de impago que le toca. Avanza de una en una y solo
+ * con el aviso de la etapa anterior enviado y con su fecha cumplida: ni un
+ * servidor parado semanas ni un correo caído pueden cortar a un cliente que no
+ * lo sabía.
+ */
 function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCents: number, graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
   const ws = getWorkspace(workspaceId) as any;
   if (!ws || ws.dunning_exempt) return;
-  const oldestDue = Math.min(...overdue.map((i) => invoiceDueMs(i, termsDays)));
+  const masAntigua = overdue[0]; // `overdueBalance` las devuelve por vencimiento
+  const oldestDue = invoiceDueMs(masAntigua, termsDays);
   const daysOverdue = Math.floor((nowMs - oldestDue) / DAY);
-  let target: EtapaImpago = 1; // vencida (aviso)
-  if (daysOverdue >= cancelDays) target = 3; // cancelación
-  else if (daysOverdue >= graceDays) target = 2; // suspensión
-  const stage = ws.dunning_stage ?? 0;
-  if (target <= stage) return; // ya está en esa etapa o más avanzada
+  let porPlazo: EtapaImpago = 1; // vencida (aviso)
+  if (daysOverdue >= cancelDays) porPlazo = 3; // cancelación
+  else if (daysOverdue >= graceDays) porPlazo = 2; // suspensión
+  const stage: 0 | EtapaImpago = ws.dunning_stage ?? 0;
+  if (stage >= 3) return; // terminal
+  const avisarCliente = getBillingAutomation().emailOnOverdue;
+  const avisar = (etapa: EtapaImpago): void => {
+    if (!avisarCliente) return;
+    const paso = etapa === 1 ? oldestDue + graceDays * DAY : etapa === 2 ? oldestDue + cancelDays * DAY : null;
+    pedirAviso({ workspaceId, etapa, vencidas: overdue, saldoCents, vencioMs: oldestDue }, paso, nowMs);
+  };
+
+  if (stage !== 0) {
+    const aviso = estadoAviso(workspaceId, stage, masAntigua.id, nowMs);
+    if (porPlazo <= stage || aviso !== 'cumplido') {
+      avisar(stage); // reintenta el que no salió, o avisa de una factura nueva
+      if (porPlazo > stage && aviso === 'sin_enviar') alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente);
+      return;
+    }
+  }
+  const target = (stage + 1) as EtapaImpago;
 
   const fields: Record<string, unknown> = { dunning_stage: target, last_dunning_action_at: nowMs };
   if (!ws.dunning_since) fields.dunning_since = nowMs;
   const totalCents = overdue.reduce((s, i) => s + i.total_cents, 0);
   const money = importeLegible(totalCents, overdue[0].currency);
-  const avisarCliente = getBillingAutomation().emailOnOverdue;
 
   if (target === 1) {
     fireWorkspaceAlert({
@@ -182,7 +230,9 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       type: 'ws_invoice_overdue',
       title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
-      explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}A los ${graceDays} días de impago se suspenderán la web, el correo, las claves de IA y las suscripciones.`,
+      explanation: avisarCliente
+        ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las suscripciones.`
+        : 'El aviso al cliente por correo está desactivado: el servicio no se suspenderá de forma automática.',
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
   } else if (target === 2) {
@@ -224,19 +274,32 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
     auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   }
   updateWorkspace(workspaceId, fields);
-  // El aviso al cliente sale DESPUÉS de guardar la etapa: la etapa solo avanza,
-  // así que cada una se avisa una vez aunque el correo tarde o falle (y un fallo
-  // deja su alerta en la cuenta; nunca deshace el corte ni detiene el ciclo).
-  if (avisarCliente) {
-    void enviarAvisoDeImpago({ workspaceId, etapa: target, vencidas: overdue, saldoCents, vencioMs: oldestDue, graceDays, cancelDays }).catch(() => undefined);
-  }
+  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  // El aviso de la etapa nueva sale DESPUÉS de guardarla.
+  avisar(target);
+}
+
+/** El plazo se ha cumplido, pero el cliente no ha recibido el aviso: no se corta y se dice por qué. */
+function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean): void {
+  const paso = stage === 1 ? 'suspendido' : 'cancelado';
+  fireWorkspaceAlert({
+    severity: 'warning',
+    workspaceId,
+    type: 'overdue_held',
+    title: `Impago sin aviso enviado — ${nombre}`,
+    message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${paso}: el cliente no ha recibido el aviso previo.`,
+    explanation: avisarCliente
+      ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
+      : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',
+    dedupeKey: `ws:${workspaceId}:overdue_held`,
+  });
 }
 
 /** Recorre las facturas vencidas y avanza la etapa de dunning de cada cuenta. */
 export function dunningTick(nowMs: number): void {
   const termsDays = paymentTermsDays();
   const { dunningGraceDays: graceDays, dunningCancelDays: cancelDays } = getBillingAutomation();
-  const pendientes = listUnpaidIssuedInvoices();
+  const pendientes = facturasDeMora();
   const workspaceIds = new Set(pendientes.map((i) => i.workspace_id));
   for (const workspaceId of workspaceIds) {
     try {

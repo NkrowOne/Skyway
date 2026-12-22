@@ -1013,6 +1013,7 @@ interface PresDraft {
   reminderDays: string;
   defaultStart: RecurringStart;
   paymentReminderDays: string;
+  cancelUnpaidDays: string;
   notifyEmail: string;
   autoQuoteUpgrades: boolean;
 }
@@ -1023,6 +1024,7 @@ const aDraft = (s: QuoteSettings): PresDraft => ({
   reminderDays: String(s.reminderDays),
   defaultStart: s.defaultStart ?? 'on_payment',
   paymentReminderDays: String(s.paymentReminderDays ?? 3),
+  cancelUnpaidDays: String(s.cancelUnpaidDays ?? 30),
   autoQuoteUpgrades: s.autoQuoteUpgrades === true,
 });
 
@@ -1039,13 +1041,15 @@ function AjustesPresupuestos() {
   const validDays = Number(d?.validDays);
   const reminderDays = Number(d?.reminderDays);
   const paymentReminderDays = Number(d?.paymentReminderDays);
+  const cancelUnpaidDays = Number(d?.cancelUnpaidDays);
   const errs = {
     validDays: Number.isInteger(validDays) && validDays >= 1 && validDays <= 365 ? null : 'Entre 1 y 365',
     reminderDays: Number.isInteger(reminderDays) && reminderDays >= 0 && reminderDays <= 60 ? null : 'Entre 0 y 60',
     paymentReminderDays: Number.isInteger(paymentReminderDays) && paymentReminderDays >= 0 && paymentReminderDays <= 60 ? null : 'Entre 0 y 60',
+    cancelUnpaidDays: d?.cancelUnpaidDays.trim() && Number.isInteger(cancelUnpaidDays) && cancelUnpaidDays >= 0 && cancelUnpaidDays <= 365 ? null : 'Entre 0 y 365',
     notifyEmail: !d?.notifyEmail.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.notifyEmail.trim()) ? null : 'Correo electrónico no válido',
   };
-  const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.notifyEmail;
+  const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.cancelUnpaidDays && !errs.notifyEmail;
   const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(aDraft(q.data));
 
   const guardar = useMutation({
@@ -1059,6 +1063,7 @@ function AjustesPresupuestos() {
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
+        cancelUnpaidDays,
         notifyEmail: d!.notifyEmail.trim(),
         autoQuoteUpgrades: d!.autoQuoteUpgrades,
       }),
@@ -1120,6 +1125,19 @@ function AjustesPresupuestos() {
               />
             </Field>
           </div>
+          <Field
+            label="Cancelar el pedido sin pagar (días)"
+            error={errs.cancelUnpaidDays}
+            hint="Días tras aceptar sin que conste el pago. Solo afecta a los pedidos que esperan al cobro para empezar y se avisa a la administración. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar"
+          >
+            <input
+              className="input tnum"
+              inputMode="numeric"
+              value={d.cancelUnpaidDays}
+              onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
+              aria-invalid={!!errs.cancelUnpaidDays}
+            />
+          </Field>
           <Field label="Al aceptar el cliente" group hint={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>
             <Segmented
               size="sm"
