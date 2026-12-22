@@ -255,6 +255,18 @@ describe('conciliación de los ingresos', () => {
     expect((await sincronizarQonto()).cobradas).toBe(0);
   });
 
+  it('una segunda lectura en el mismo milisegundo no vuelve a contar el ingreso', async () => {
+    const { inv } = await facturaPendiente('mismo-ms@nuevo.test');
+    movimientos = [ingreso(inv.total_cents, inv.number!)];
+    const reloj = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      expect((await sincronizarQonto()).cobradas).toBe(1);
+      expect((await sincronizarQonto()).cobradas).toBe(0);
+    } finally {
+      reloj.mockRestore();
+    }
+  });
+
   it('otro ingreso para una factura ya cobrada por Qonto: aviso de posible duplicado', async () => {
     const { inv } = await facturaPendiente('doble@nuevo.test');
     movimientos = [ingreso(inv.total_cents, inv.number!)];
