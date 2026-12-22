@@ -208,6 +208,9 @@ const avisos = () =>
     });
 const marcador = (nombre: string) => path.join(servidor, '.git', nombre);
 
+const unidad = (ext: string) => path.join(systemdDir, `skyway-auto-update.${ext}`);
+const reinicio = (ext: string) => path.join(systemdDir, `skyway-reinicio-parches.${ext}`);
+
 beforeEach(() => {
   raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'skyway-actualizacion-'));
   dev = path.join(raiz, 'dev');
@@ -607,7 +610,6 @@ describe('skyway update y las copias externas', () => {
 });
 
 describe('skyway auto-update', () => {
-  const unidad = (ext: string) => path.join(systemdDir, `skyway-auto-update.${ext}`);
 
   it('on instala el servicio y el temporizador; status los describe; off los retira', () => {
     let r = skyway(['auto-update', 'on', '--hora', '05:15']);
@@ -678,6 +680,8 @@ describe('skyway auto-update', () => {
       'systemctl enable --now skyway-auto-update.timer',
       'apt-get update -qq',
       'apt-get install -y -qq unattended-upgrades',
+      'systemctl daemon-reload',
+      'systemctl enable --now skyway-reinicio-parches.timer',
     ]);
     const conf = leer(path.join(aptDir, '52skyway-actualizaciones'));
     expect(conf).toContain('#clear Unattended-Upgrade::Allowed-Origins;');
@@ -685,8 +689,12 @@ describe('skyway auto-update', () => {
     expect(conf).toContain('"origin=Ubuntu,archive=${distro_codename}-security";');
     expect(conf).toContain('"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";');
     expect(conf).not.toMatch(/-updates|-backports|-proposed/);
-    expect(conf).toContain('Unattended-Upgrade::Automatic-Reboot "true";');
-    expect(conf).toContain('Unattended-Upgrade::Automatic-Reboot-Time "05:30";');
+    // unattended-upgrades reiniciaría a hora fija, aunque hubiera una copia en curso: lo hace el temporizador.
+    expect(conf).toContain('Unattended-Upgrade::Automatic-Reboot "false";');
+    expect(conf).not.toContain('Automatic-Reboot-Time');
+    expect(leer(reinicio('timer'))).toContain('OnCalendar=*-*-* 05:30:00');
+    expect(leer(reinicio('timer'))).not.toContain('Persistent');
+    expect(leer(reinicio('service'))).toContain('/scripts/parches/reiniciar.sh"');
     expect(leer(path.join(aptDir, '20auto-upgrades'))).toMatch(
       /APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";/,
     );
@@ -704,12 +712,14 @@ describe('skyway auto-update', () => {
     // cambiar la hora sin repetir --sistema: nunca puede cortarla.
     r = skyway(['auto-update', 'on', '--hora', '23:30']);
     expect(r.code, r.salida).toBe(0);
-    expect(leer(path.join(aptDir, '52skyway-actualizaciones'))).toContain('Unattended-Upgrade::Automatic-Reboot-Time "00:30";');
+    expect(leer(reinicio('timer'))).toContain('OnCalendar=*-*-* 00:30:00');
     expect(skyway(['auto-update', 'status']).salida).toContain('reinicio a las 00:30');
 
     r = skyway(['auto-update', 'off', '--sistema']);
     expect(r.code, r.salida).toBe(0);
     expect(fs.existsSync(path.join(aptDir, '52skyway-actualizaciones'))).toBe(false);
+    expect(fs.existsSync(reinicio('timer'))).toBe(false);
+    expect(fs.existsSync(reinicio('service'))).toBe(false);
     // El 20auto-upgrades lo había creado Skyway: también se retira.
     expect(fs.existsSync(path.join(aptDir, '20auto-upgrades'))).toBe(false);
   });
@@ -734,6 +744,128 @@ describe('skyway auto-update', () => {
     expect(r.salida).toMatch(/solo está disponible en Debian y Ubuntu/);
     expect(fs.existsSync(unidad('timer'))).toBe(false);
     expect(llamadas()).toEqual([]);
+  });
+});
+
+describe('skyway parches', () => {
+  beforeEach(() => fs.writeFileSync(path.join(raiz, 'os-release'), 'ID=debian\n'));
+
+  it('activa solo los parches del sistema: la actualización de Skyway no se instala ni se cambia', () => {
+    const r = skyway(['parches', 'on']);
+    expect(r.code, r.salida).toBe(0);
+    expect(fs.existsSync(unidad('timer'))).toBe(false);
+    expect(leer(path.join(aptDir, '52skyway-actualizaciones'))).toContain('APT::Periodic::Unattended-Upgrade "1";');
+    expect(leer(reinicio('timer'))).toContain('OnCalendar=*-*-* 05:30:00');
+    expect(skyway(['auto-update', 'status']).salida).toMatch(/Actualización automática: desactivada[\s\S]*Parches de seguridad del sistema: activados/);
+    expect(skyway(['parches', 'off']).code).toBe(0);
+    expect(fs.existsSync(path.join(aptDir, '52skyway-actualizaciones'))).toBe(false);
+    expect(fs.existsSync(reinicio('timer'))).toBe(false);
+  });
+
+  it('repetirlo conserva la hora puesta, y con la actualización activa va una hora después', () => {
+    expect(skyway(['auto-update', 'on', '--hora', '05:15']).code).toBe(0);
+    const antes = leer(unidad('timer'));
+    expect(skyway(['parches', 'on']).code).toBe(0);
+    expect(leer(reinicio('timer'))).toContain('OnCalendar=*-*-* 06:15:00');
+    fs.writeFileSync(reinicio('timer'), leer(reinicio('timer')).replace('06:15:00', '07:00:00'));
+    expect(skyway(['parches', 'on']).code).toBe(0);
+    expect(leer(reinicio('timer'))).toContain('OnCalendar=*-*-* 07:00:00');
+    expect(leer(unidad('timer'))).toBe(antes);
+  });
+
+  it('exige root, Debian o Ubuntu y una acción conocida', () => {
+    expect(skyway(['parches', 'on'], { FALSO_UID: '1000' }).salida).toContain('sudo skyway parches on');
+    expect(skyway(['parches']).code).toBe(1);
+    fs.writeFileSync(path.join(raiz, 'os-release'), 'ID=fedora\n');
+    expect(skyway(['parches', 'on']).code).toBe(1);
+    expect(fs.existsSync(aptDir)).toBe(false);
+  });
+});
+
+describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
+  const REINICIAR = path.resolve(__dirname, '../../scripts/parches/reiniciar.sh');
+  const cerrojo = (nombre: string) => path.join(raiz, nombre);
+  const enTiempo = (minutos: number) => new Date(Date.now() + minutos * 60_000).toISOString();
+  const entornoReinicio = (extra: Record<string, string> = {}) => ({
+    PATH: `${path.join(raiz, 'bin')}:${process.env.PATH}`,
+    FALSO_DIR: estado,
+    FALSO_PROXIMA: enTiempo(20 * 60),
+    PARCHES_PENDIENTE: path.join(raiz, 'reboot-required'),
+    PARCHES_CERROJO_COPIAS: cerrojo('copias'),
+    PARCHES_CERROJO_ORDENES: cerrojo('ordenes'),
+    PARCHES_CERROJO_ACTUALIZACION: cerrojo('actualizacion'),
+    PARCHES_INTENTOS: '2',
+    PARCHES_PAUSA: '0',
+    PARCHES_APAGADO: '0',
+    ...extra,
+  });
+  const reiniciar = (extra: Record<string, string> = {}) => {
+    const r = spawnSync('bash', [REINICIAR], { env: entornoReinicio(extra), encoding: 'utf8', timeout: 30_000 });
+    return { code: r.status, salida: r.stderr };
+  };
+  const reiniciado = () => llamadas().includes('systemctl reboot');
+
+  beforeEach(() => {
+    fs.writeFileSync(path.join(raiz, 'reboot-required'), '');
+    for (const c of ['copias', 'ordenes', 'actualizacion']) fs.writeFileSync(cerrojo(c), '');
+    fs.writeFileSync(
+      path.join(raiz, 'bin/systemctl'),
+      [
+        '#!/usr/bin/env bash',
+        'printf \'systemctl %s\\n\' "$*" >> "$FALSO_DIR/llamadas"',
+        'case "$1" in',
+        '  is-active) if [ "$2" = "${FALSO_ACTIVA:-}" ]; then echo activating; else echo inactive; exit 3; fi;;',
+        '  show) echo "$FALSO_PROXIMA";;',
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+  });
+
+  it('reinicia y avisa solo si un parche lo exige', () => {
+    fs.rmSync(path.join(raiz, 'reboot-required'));
+    expect(reiniciar().code).toBe(0);
+    expect(reiniciado()).toBe(false);
+    expect(avisos()).toEqual([]);
+    fs.writeFileSync(path.join(raiz, 'reboot-required'), '');
+    expect(reiniciar().code).toBe(0);
+    expect(reiniciado()).toBe(true);
+    expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('El servidor se reinicia') }]);
+  });
+
+  it('conserva los cerrojos mientras el servidor se apaga', () => {
+    // Al pedir el reinicio, el doble deja una espera corta y otra orden intenta entrar.
+    fs.writeFileSync(
+      path.join(raiz, 'bin/sleep'),
+      '#!/usr/bin/env bash\nfor c in copias ordenes actualizacion; do flock -n "$CERROJOS/$c" true && echo "$c libre" >> "$FALSO_DIR/libres"; done\necho "sleep $1" >> "$FALSO_DIR/llamadas"\n',
+      { mode: 0o755 },
+    );
+    expect(reiniciar({ CERROJOS: raiz, PARCHES_APAGADO: '7' }).code).toBe(0);
+    expect(llamadas().slice(-2)).toEqual(['systemctl reboot', 'sleep 7']);
+    expect(leer(path.join(estado, 'libres'))).toBe('');
+  });
+
+  it('también reinicia en un servidor sin copias ni órdenes', () => {
+    for (const c of ['copias', 'ordenes', 'actualizacion']) fs.rmSync(cerrojo(c));
+    expect(reiniciar({ FALSO_PROXIMA: '' }).code).toBe(0);
+    expect(reiniciado()).toBe(true);
+  });
+
+  it.each(['copias', 'ordenes', 'actualizacion'])('espera con el cerrojo de «%s» tomado y lo deja para la noche siguiente', (nombre) => {
+    const r = spawnSync('flock', [cerrojo(nombre), 'bash', REINICIAR], { env: entornoReinicio(), encoding: 'utf8', timeout: 30_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr.match(/Reinicio en espera/g)).toHaveLength(2);
+    expect(reiniciado()).toBe(false);
+    expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('la noche siguiente') }]);
+  });
+
+  it('espera con una tarea programada en marcha o con la copia a punto de empezar', () => {
+    for (const u of ['skyway-copias', 'mailway-auto-update', 'skyway-ordenes', 'apt-daily-upgrade']) reiniciar({ FALSO_ACTIVA: `${u}.service` });
+    expect(reiniciar({ FALSO_PROXIMA: enTiempo(30) }).salida).toContain('la copia externa empieza');
+    expect(reiniciado()).toBe(false);
+    expect(reiniciar({ FALSO_PROXIMA: enTiempo(60) }).code).toBe(0);
+    expect(reiniciado()).toBe(true);
   });
 });
 
