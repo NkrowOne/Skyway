@@ -3,7 +3,7 @@
  *
  * Una cuota anual es una suscripción `interval = 'yearly'`: el ciclo la factura
  * entera en el periodo que contiene cada aniversario de su alta
- * (`annualDueInCycle` en `routes/billing.ts`). De ahí salen las dos cosas que
+ * (`anualidadDelCiclo` en `cuotaanual.ts`). De ahí salen las dos cosas que
  * hace este módulo:
  *
  * 1. Recordatorio al cliente, 30 y 7 días antes de cada aniversario, con lo que
@@ -26,6 +26,7 @@ import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
 import { brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
+import { aniversario, primeraRenovacion } from './cuotaanual';
 import { mailReady } from './correo';
 import { skywayPublicUrl } from './sso';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
@@ -48,15 +49,6 @@ const MAX_INTENTOS_RECORDATORIO = 5;
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-
-/**
- * El k-ésimo aniversario de una fecha, a medianoche local: la misma cuenta que
- * hace `annualDueInCycle` al decidir en qué ciclo se factura la anualidad.
- */
-export function aniversario(desdeMs: number, k: number): number {
-  const d = new Date(desdeMs);
-  return new Date(d.getFullYear() + k, d.getMonth(), d.getDate()).getTime();
-}
 
 /** Mismo día y mes, un año después, en UTC (la caducidad de un dominio). */
 function unAnoDespues(ms: number): number {
@@ -95,6 +87,7 @@ interface CuotaAnual {
   unit_cents: number | null;
   currency: string;
   started_at: number;
+  created_at: number;
   producto: string;
   price_cents: number;
   tax_rate: number;
@@ -113,7 +106,7 @@ export interface Renovacion {
 
 function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
   return negocioAll<CuotaAnual>(
-    `SELECT s.id, s.workspace_id, s.qty, s.unit_cents, s.currency, s.started_at,
+    `SELECT s.id, s.workspace_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
             p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt
      FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
      WHERE s.interval = 'yearly' AND s.status = 'active'${workspaceId ? ' AND s.workspace_id = ?' : ''}
@@ -133,7 +126,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
   const descuentos = new Map<string, number>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
-    for (let k = 1; k < 200; k++) {
+    for (let k: number = primeraRenovacion(c); k < 200; k++) {
       vence = aniversario(c.started_at, k);
       if (vence > nowMs) break;
     }
@@ -351,8 +344,8 @@ interface FilaRenovacion {
 export function facturaDeRenovacion(workspaceId: string, dominio: string, expiraMs: number): string | null {
   const desde = expiraMs - (VENTANA_RENOVAR_DIAS + 30) * DAY;
   const hasta = expiraMs + 31 * DAY;
-  const cuotas = negocioAll<{ started_at: number; producto: string }>(
-    `SELECT s.started_at, p.name AS producto FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+  const cuotas = negocioAll<{ id: string; started_at: number; created_at: number; producto: string }>(
+    `SELECT s.id, s.started_at, s.created_at, p.name AS producto FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
      WHERE s.workspace_id = ? AND s.interval = 'yearly'`,
     workspaceId,
   );
@@ -362,14 +355,20 @@ export function facturaDeRenovacion(workspaceId: string, dominio: string, expira
   );
   const nombre = dominio.toLowerCase();
   for (const f of facturas) {
-    const lineas = safeParse<{ label?: unknown }[]>(f.lines, []);
+    const lineas = safeParse<{ label?: unknown; annualFee?: { subscriptionId: string; dueAt: number } }[]>(f.lines, []);
     const etiquetas = (Array.isArray(lineas) ? lineas : []).map((l) => (typeof l?.label === 'string' ? l.label : ''));
     const emitida = f.issued_at ?? f.created_at;
     if (emitida >= desde && emitida <= hasta && etiquetas.some((e) => e.toLowerCase().includes(nombre))) return f.id;
+    // La anualidad de una pausa se cobra en un periodo posterior: manda el vencimiento de su línea.
+    const cobra = (Array.isArray(lineas) ? lineas : []).some((l) => {
+      const c = l?.annualFee && cuotas.find((x) => x.id === l.annualFee!.subscriptionId);
+      return !!c && l.annualFee!.dueAt >= desde && l.annualFee!.dueAt <= hasta && (primeraRenovacion(c) === 0 || l.annualFee!.dueAt !== c.started_at);
+    });
+    if (cobra) return f.id;
     for (const c of cuotas) {
       const linea = `${c.producto} (anual)`;
       if (!etiquetas.some((e) => e.startsWith(linea))) continue;
-      for (let k = 1; k < 200; k++) {
+      for (let k: number = primeraRenovacion(c); k < 200; k++) {
         const a = aniversario(c.started_at, k);
         if (a > hasta) break;
         if (a >= desde && f.period_start <= a && a < f.period_end) return f.id;

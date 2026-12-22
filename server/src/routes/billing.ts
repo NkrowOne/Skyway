@@ -49,6 +49,7 @@ import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
+import { anualidadDelCiclo } from '../cuotaanual';
 import { facturaCobrada } from '../pagos';
 import {
   StripeCheckoutSession,
@@ -96,6 +97,8 @@ const lineSchema = z.object({
   // Cargo puntual del que procede la línea; viaja de ida y vuelta con el editor
   // para poder reabrir el cargo si se elimina su línea.
   chargeId: z.string().trim().max(60).optional(),
+  // Anualidad que cobra la línea: es la constancia de que ya está facturada.
+  annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int() }).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -251,6 +254,7 @@ export function computeTotals(
     taxRate: l.taxRate ?? opts.defaultTaxRate,
     irpfRate: l.irpfRate ?? opts.irpfRate,
     ...(l.chargeId ? { chargeId: l.chargeId } : {}),
+    ...(l.annualFee ? { annualFee: l.annualFee } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
   const tipoEfectivo = (l: InvoiceLine): number => (zeroVat ? 0 : l.taxRate ?? 0);
@@ -743,7 +747,8 @@ function planSegments(ws: WorkspaceRow, cycle: { start: number; end: number }): 
 }
 
 /**
- * ¿Toca cobrar en este ciclo una cuota ANUAL contratada en `sinceMs`?
+ * ¿Toca cobrar en este ciclo el PLAN anual contratado en `sinceMs`? (Las cuotas
+ * anuales de catálogo, que admiten pausas, van por `cuotaanual.ts`.)
  *
  * El ciclo de facturación es mensual, así que una cuota anual solo se devenga en
  * el ciclo que contiene su aniversario (o el del alta, la primera vez). Sin esto,
@@ -1281,7 +1286,8 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       // Cuota fija: anual una vez al año (entera), mensual prorrateada por los días
       // servidos entre el alta (o el inicio del ciclo) y la baja (o su cierre).
       const anual = sub.interval === 'yearly';
-      const factor = anual ? (annualDueInCycle(sub.started_at, cycle) ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
+      const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
+      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
       rawLines.push({
         label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
@@ -1290,6 +1296,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         unitCents: Math.round(unitPrice * factor),
         taxRate: rate,
         irpfRate: irpf,
+        ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence } } : {}),
         discountable: !negotiated,
       });
     }
