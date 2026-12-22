@@ -142,13 +142,13 @@ const SEGMENTOS: Record<string, string> = {
   alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services',
-  github: 'services',
+  github: 'services', analytics: 'services',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros',
+  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

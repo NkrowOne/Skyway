@@ -271,6 +271,14 @@ identificador nuevo se apunta en `SEGMENTOS`.
   un punto de entrada. Una web con enlaces secretos en la ruta solo mide con
   `visitasSolo`. Solo se guardan totales por día, y el texto nunca dice
   «visitantes» ni «usuarios».
+- **Analítica completa** (`medidor.ts`, `medicion/`,
+  [docs/ANALITICA.md](docs/ANALITICA.md)): visitantes únicos y recorridos, solo
+  de quien acepta las cookies y solo en webs propias (`config.analitica`). Sin
+  permiso no se guarda nada; la web sale del `Host`, nunca del envío. El medidor
+  es un proceso aparte sin docker.sock, `/data` ni secretos: no le des ninguno
+  ni importes en él algo que los necesite. `recorridos.db` nunca entra en las
+  copias. Nunca muestres la hora de una visita ni el número del visitante.
+  `medir.js` se cambia en `skyway-tools`, no aquí.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,

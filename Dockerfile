@@ -75,6 +75,8 @@ COPY server/package.json server/
 COPY --from=prod-deps /app/node_modules node_modules
 COPY --from=build /app/server/dist server/dist
 COPY --from=build /app/web/dist web/dist
+# Lo que reparte y usa el medidor (docs/ANALITICA.md).
+COPY server/medicion server/medicion
 
 VOLUME /data
 EXPOSE 4000
