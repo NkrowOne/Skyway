@@ -374,7 +374,7 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     await runProvisionJobs({ force: true });
     reg.error = null;
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_dominio', sobrecoste_pagado_cents: 2500 });
-    expect(avisosA('sobrecoste', negocio(c.altaId))).toHaveLength(1);
+    await vi.waitFor(() => expect(avisosA('sobrecoste', negocio(c.altaId))).toHaveLength(1));
     expect(correosA(c.email, 'Elige otro dominio')[0].text).toContain('el importe que ya has pagado se aplicará a él');
 
     // Otro nombre caro, dentro de lo ya pagado: no se le cobra otra vez.
@@ -408,7 +408,7 @@ describe('lo que tarda o falla durante días', () => {
     await elegir(c, c.dominio);
     await pasadas(c.altaId, 72);
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'registrando', dominio: c.dominio });
-    expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1);
+    await vi.waitFor(() => expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1));
     expect(alertas(c.ws)).toHaveLength(1);
     expect(getAlta(c.altaId)!.siguiente_at! - Date.now()).toBeLessThanOrEqual(30 * MINUTO);
     reg.error = null;
@@ -430,8 +430,7 @@ describe('lo que tarda o falla durante días', () => {
     expect(alertas(c.ws)).toHaveLength(0);
     publicandoDesde(c.altaId, 7);
     await pasadas(c.altaId, 5);
-    const avisos = avisosA('se está retrasando', negocio(c.altaId));
-    expect(avisos).toHaveLength(1);
+    const avisos = await vi.waitFor(() => { const x = avisosA('se está retrasando', negocio(c.altaId)); expect(x).toHaveLength(1); return x; });
     expect(avisos[0].text).toContain(motivo);
     arreglar();
     await pasadas(c.altaId);
@@ -447,7 +446,7 @@ describe('lo que tarda o falla durante días', () => {
     await pasadas(c.altaId, 5);
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'publicando', mail_domain_id: null });
     expect(getAlta(c.altaId)!.web_at).toBeTruthy();
-    expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1);
+    await vi.waitFor(() => expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1));
     sinMailway = false;
     mw.down = false;
     await pasadas(c.altaId);
@@ -481,7 +480,8 @@ describe('lo que tarda o falla durante días', () => {
     await post(`/api/portal/altas/${c.token}/buzones`, portal, { buzones: ['hola'] });
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_dns', ultimo_error: 'Mailway no ha contestado al comprobar el dominio.' });
     for (let h = 1; h <= 3; h++) await altasTick(Date.now() + h * 60 * MINUTO);
-    expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1);
+    // El aviso sale sin que el alta lo espere.
+    await vi.waitFor(() => expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1));
     expect(correosA(c.email, 'Activa el correo')).toEqual([]);
     corte.siempre = null;
     await altasTick(Date.now() + 4 * 60 * MINUTO);
