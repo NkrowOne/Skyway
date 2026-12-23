@@ -3899,7 +3899,10 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   cuándo salió, y el que falla se repite (`avisoseguro.ts`).
 - Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
   urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
-  hasta cinco; los demás van juntos (`respuestas_sin_atender`).
+  hasta cinco; los demás van juntos (`respuestas_sin_atender`). Los que la IA da
+  por automáticos (códigos, altas en otros servicios) van en otra fila, que nunca
+  es urgente. Lo que llega a `abuse@`, `security@` o `seguridad@` no pasa por la
+  IA: se avisa siempre, aunque lo envíe un programa.
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía

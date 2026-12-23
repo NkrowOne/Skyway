@@ -689,6 +689,18 @@ describe('se avisa antes de contestar', () => {
     return dichos;
   }
   const limpia = () => negocioRun('UPDATE captacion_respuestas SET aviso_at = COALESCE(aviso_at, 1), atendida_at = COALESCE(atendida_at, 1)');
+  /** Un mensaje ya apuntado en el buzón de soporte, que la IA lee en su pasada. */
+  async function llegaASoporte(texto: string, para = 'hola@nubimio.test'): Promise<void> {
+    const id = `s${++n}`;
+    correos.push({ id, de: 'avisos@servicio.example', asunto: 'Aviso', texto, at: Date.now(), dmarc: true, para });
+    negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at) VALUES (?, 'soporte', ?, NULL, 'soporte', ?, ?)", id, id, Date.now(), Date.now());
+    setSetting('captacion.buzon.soporte', getSetting('captacion.buzon.captacion'));
+    try {
+      await respuestasIaTick();
+    } finally {
+      setSetting('captacion.buzon.soporte', null);
+    }
+  }
   beforeEach(() => {
     limpia();
     // Sin correo configurado, un aviso anterior que no salió deja una espera antes del siguiente.
@@ -745,6 +757,26 @@ describe('se avisa antes de contestar', () => {
     const { pendientes } = await listarPendientes();
     expect(pendientes.find((p) => p.tipo === 'respuesta_por_aprobar')).toMatchObject({ titulo: 'Negocio quiere-saber pide información', enlace: `/client-area?respuesta=${id}#buzones` });
     expect(pendientes.some((p) => p.tipo === 'respuestas_sin_atender')).toBe(false);
+  });
+
+  it('«Pendiente» aparta lo automático: no cuenta como sin atender ni es urgente', async () => {
+    const deCorreo = async () => (await listarPendientes({ ahora: Date.now() + 72 * 3_600_000 })).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
+    ia.salida = { categoria: 'automatico', resumen: 'Envía un código.', borrador: '' };
+    for (const texto of ['Tu código es 1', 'Cuenta creada']) await llegaASoporte(texto);
+    expect(await deCorreo()).toMatchObject([{ id: 'respuestas:automaticas', titulo: '2 mensajes automáticos por revisar', gravedad: 'info', enlace: '/client-area?respuestas=automaticas#buzones' }]);
+    ia.salida = { categoria: 'incidencia', resumen: 'No le llega el correo.', borrador: 'Hola:\n\nLo revisamos.' };
+    await llegaASoporte('No me llega el correo');
+    expect((await deCorreo()).map((p) => [p.titulo, p.gravedad, p.enlace])).toEqual([
+      ['1 mensaje de correo sin atender', 'urgente', '/client-area?respuestas=soporte#buzones'],
+      ['2 mensajes automáticos por revisar', 'info', '/client-area?respuestas=automaticas#buzones'],
+    ]);
+  });
+
+  it('una denuncia de abuso se avisa aunque la envíe un programa', async () => {
+    ia.salida = { categoria: 'automatico', resumen: 'Informe automático.', borrador: '' };
+    const hechas = ia.peticiones.length;
+    expect(await avisos(() => llegaASoporte('Automated report: spam from your server', 'abuse@nubimio.test'))).toHaveLength(1);
+    expect(ia.peticiones).toHaveLength(hechas);
   });
 });
 

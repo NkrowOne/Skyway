@@ -45,12 +45,16 @@ const SALUD =
   /\b(salud|enferm\w*|diagnostic\w*|pacientes?|historia(l|s)? clinic\w*|tratamientos? medic\w*|medicacion|medicamentos?|medic[oa]s?|cirugia|quirurgic\w*|hospital\w*|embaraz\w*|discapacidad|minusvalia|cancer|tumor|depresion|ansiedad|psicolog\w*|psiquiatr\w*|terapia|alergi\w*|sintomas?|lesion(es)?|baja (medica|laboral)|incapacidad|analitica|vih|covid)\b/;
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
+/** Donde se denuncia un abuso o un fallo de seguridad. Llegan al buzón de soporte. */
+const BUZON_DE_ABUSO = /^(abuse|security|seguridad)@/;
+
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
 export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
   // Lo primero: tiene plazo legal, también si además reclama.
   if (pideDerechosDeDatos(c)) return 'datos';
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
-  if (RECLAMACION.test(texto)) return 'legal';
+  // Una denuncia de abuso suele enviarla un programa: la IA la daría por automática, y lo automático no se avisa.
+  if (RECLAMACION.test(texto) || c.para.some((d) => BUZON_DE_ABUSO.test(d))) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
   return null;
 }
