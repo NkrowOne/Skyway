@@ -36,9 +36,9 @@ import { billingAutomationTick, reactivateWorkspaceIfCurrent } from '../src/bill
 import { setBillingAutomation } from '../src/billingsettings';
 import { fechaCorreo } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { cortesImpagoTick } from '../src/corteimpago';
+import { cortesImpagoTick, programarCorte } from '../src/corteimpago';
 import {
-  closeDb, createInvoice, createProduct, createProject, createService, createSubscription, createWorkspaceRow, getService, getWorkspace, initDb, listWorkspaceAlerts,
+  closeDb, createInvoice, createUser, createProduct, createProject, createService, createSubscription, createWorkspaceRow, getService, getWorkspace, initDb, listWorkspaceAlerts,
   negocioAll, negocioGet, negocioRun, setSetting, updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
@@ -54,7 +54,7 @@ const DAY = 86_400_000;
 const ADMIN = 'avisos@nubimio.test';
 
 /** El registrador de verdad: lo que hay allí, que puede no coincidir con lo que Skyway tiene guardado. */
-const registro = { caducidad: new Map<string, string>(), renovaciones: [] as string[], /** Dominios de Cloudflare con la renovación automática encendida. Nace apagada. */ automatica: new Set<string>(), /** Cloudflare no llega a renovar (sin saldo en la tarjeta, por ejemplo). */ renuevaCloudflare: true, responde: 'ok' as 'ok' | 'sin_saldo' | 'red' | 'red_tras_renovar' | 'acceso' };
+const registro = { caducidad: new Map<string, string>(), enCloudflare: new Set<string>(), renovaciones: [] as string[], /** Dominios de Cloudflare con la renovación automática encendida. Nace apagada. */ automatica: new Set<string>(), /** Cloudflare no llega a renovar (sin saldo en la tarjeta, por ejemplo). */ renuevaCloudflare: true, responde: 'ok' as 'ok' | 'sin_saldo' | 'red' | 'red_tras_renovar' | 'acceso' };
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const masUnAno = (d: string) => `${Number(d.slice(0, 4)) + 1}${d.slice(4)}`;
 
@@ -99,9 +99,15 @@ function renovacionesDeCloudflare(): void {
   }
 }
 
+/** Lo que hace el registro de los .es: a los 10 días de caducar sin renovar, elimina el dominio. */
+function eliminarCaducados(): void {
+  for (const [dominio, caduca] of registro.caducidad) if (!registro.enCloudflare.has(dominio) && Date.now() > Date.parse(caduca) + 10 * DAY) registro.caducidad.delete(dominio);
+}
+
 /** Las tareas del planificador que intervienen, en su orden. */
 async function ciclo(): Promise<void> {
   renovacionesDeCloudflare();
+  eliminarCaducados();
   billingAutomationTick(new Date());
   await renovacionesTick(Date.now());
   // Los avisos de impago y los cortes van en segundo plano.
@@ -142,6 +148,7 @@ function cliente(opciones: { registrador?: 'dondominio' | 'cloudflare' } = {}) {
   const dominio = `${nombre}.es`;
   const expira = Date.UTC(alAno.getFullYear(), alAno.getMonth(), alAno.getDate() + 2);
   registro.caducidad.set(dominio, iso(expira));
+  if (opciones.registrador === 'cloudflare') registro.enCloudflare.add(dominio);
   cuentaActual = { expira };
   negocioRun(
     "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, expira_at, ns_comprobado_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, ?, ?, ?)",
@@ -238,6 +245,7 @@ describe('cliente que no paga', () => {
     expect(asuntos.filter((a) => a.startsWith('Recordatorio: factura pendiente'))).toHaveLength(1);
     expect(asuntos.filter((a) => a.startsWith('Servicio suspendido'))).toHaveLength(1);
     expect(asuntos.filter((a) => a.startsWith('Contrato terminado'))).toHaveLength(0);
+    expect(asuntos.filter((a) => a.startsWith('Servicio reactivado'))).toHaveLength(1);
     expect(etapa(c)).toBe(0);
     expect(c.buzones.suspended).toBe(false);
     expect(getService(c.web.id)?.stopped_at).toBeFalsy();
@@ -253,6 +261,86 @@ describe('cliente que no paga', () => {
     expect(correos(c, c.dominio).map((e) => e.subject)).toHaveLength(1);
     expect(alAdmin(c).length).toBeGreaterThan(0);
     expect(registro.renovaciones).toHaveLength(0);
+  });
+
+  const caducado = (c: Cliente) => smtp.enviados.filter((e) => e.to !== ADMIN && e.subject.startsWith(`Tu dominio ${c.dominio} ha caducado`));
+  const sinAvisar = (c: Cliente) => alAdmin(c).filter((e) => e.subject.startsWith('Cliente sin avisar de la caducidad de su dominio'));
+
+  it.each([['dondominio', 9], ['cloudflare', 29]] as const)('el dominio caduca en %s: el cliente lo sabe ese día, una vez y con la fecha límite, aunque el correo falle al principio', async (registrador, plazo) => {
+    const c = cliente({ registrador });
+    await vivirHasta(c.expira + 50 * DAY, () => {
+      pagar(c, (f) => !esDominio(f));
+      smtp.caido = Date.now() > c.expira - DAY && Date.now() < c.expira + 2 * DAY;
+    });
+    expect(caducado(c)).toHaveLength(1);
+    expect(caducado(c)[0].to).toBe(c.correo);
+    expect(caducado(c)[0].text).toContain(fechaCorreo(c.expira + plazo * DAY));
+    // El primer día en que el correo vuelve a salir.
+    expect(Math.floor((caducado(c)[0].at - c.expira) / DAY)).toBe(3);
+    expect(listWorkspaceAlerts(c.ws.id).filter((a) => a.title.startsWith('Cliente sin avisar de la caducidad de su dominio') && !a.resolved_at)).toHaveLength(0);
+    // Sin otra renovación que facturar, no queda nada vivo.
+    expect(alAdmin(c).at(-1)!.subject).toBe(`Dominio caducado sin pagar: ${c.dominio}`);
+  });
+
+  it('quien paga antes de la fecha límite del aviso recupera su .es', async () => {
+    const c = cliente();
+    await vivirHasta(c.expira + 8 * DAY);
+    expect(caducado(c)).toHaveLength(1);
+    pagar(c);
+    await vivirHasta(Date.now() + DAY);
+    expect(registro.renovaciones).toHaveLength(1);
+    expect(caducidad(c)).toBeGreaterThan(c.expira + 360 * DAY);
+  });
+
+  it('si su dirección es del dominio que ha caducado, el aviso va a la de su acceso; sin otra, lo sabe la administración una vez', async () => {
+    const [c, otro] = [cliente(), cliente()];
+    for (const x of [c, otro]) updateWorkspace(x.ws.id, { billing_email: `info@${x.dominio}` });
+    createUser(`acceso@${c.nombre}.test`, 'x', 'owner', c.ws.id);
+    await vivirHasta(c.expira + 5 * DAY);
+    expect(caducado(c).map((e) => e.to)).toEqual([`acceso@${c.nombre}.test`]);
+    expect(sinAvisar(c)).toHaveLength(0);
+    expect(caducado(otro)).toHaveLength(0);
+    expect(sinAvisar(otro)).toHaveLength(1);
+    // Con otra dirección, el aviso sale.
+    updateWorkspace(otro.ws.id, { billing_email: otro.correo });
+    await vivirHasta(Date.now() + DAY);
+    expect(caducado(otro).map((e) => e.to)).toEqual([otro.correo]);
+    expect(sinAvisar(otro)).toHaveLength(1);
+  });
+
+  it('trasladado o renovado sin pasar por Skyway: al cliente no se le dice que ha caducado', async () => {
+    const [trasladado, renovado, mudo] = [cliente(), cliente(), cliente()];
+    await vivirHasta(trasladado.expira - DAY);
+    registro.caducidad.delete(trasladado.dominio);
+    registro.caducidad.set(renovado.dominio, masUnAno(registro.caducidad.get(renovado.dominio)!));
+    await vivirHasta(trasladado.expira + 3 * DAY);
+    expect([caducado(trasladado).length, sinAvisar(trasladado).length]).toEqual([0, 1]);
+    expect([caducado(renovado).length, sinAvisar(renovado).length]).toEqual([0, 0]);
+    expect([caducado(mudo).length, sinAvisar(mudo).length]).toEqual([1, 0]);
+  });
+
+  it('el registrador no responde al caducar: se pregunta otra vez y, a los dos días, lo comprueba una persona', async () => {
+    const c = cliente();
+    await vivirHasta(c.expira - DAY);
+    registro.responde = 'red';
+    await vivirHasta(c.expira + DAY);
+    expect([caducado(c).length, sinAvisar(c).length]).toEqual([0, 0]);
+    await vivirHasta(c.expira + 4 * DAY);
+    expect([caducado(c).length, sinAvisar(c).length]).toEqual([0, 1]);
+    registro.responde = 'ok';
+    await vivirHasta(c.expira + 6 * DAY);
+    expect([caducado(c).length, sinAvisar(c).length]).toEqual([1, 1]);
+  });
+
+  it('con la cuenta suspendida, el aviso de los 15 días no va a uno de sus buzones cerrados', async () => {
+    const c = cliente();
+    createUser(`acceso@${c.nombre}.test`, 'x', 'owner', c.ws.id);
+    updateWorkspace(c.ws.id, { billing_email: `info@${c.dominio}` });
+    mw.domains.push({ id: `dom_${c.nombre}`, clientId: c.buzones.id, domain: c.dominio, status: 'active', ownershipVerifiedAt: 1 });
+    await vivirHasta(c.expira - 20 * DAY, () => pagar(c, (f) => !esDominio(f)));
+    programarCorte(c.ws.id, 'suspendido');
+    await vivirHasta(c.expira - 10 * DAY);
+    expect(smtp.enviados.filter((e) => e.subject.startsWith(`Tu dominio ${c.dominio} está pendiente de pago`)).map((e) => e.to)).toEqual([`acceso@${c.nombre}.test`]);
   });
 
   it.each([[-1], [0], [12]])('un .com pagado con la caducidad a %i días: Cloudflare ya no lo renueva y la administración lo sabe ese mismo día', async (tras) => {
@@ -535,13 +623,14 @@ describe('cortes a mitad', () => {
     expect(etapa(c)).toBe(1);
   });
 
-  it('paga el dominio pasado el plazo: la administración sabe que se ha cobrado algo que ya no se puede renovar', async () => {
-    const c = cliente();
-    await vivirHasta(c.expira + 32 * DAY, () => pagar(c, (f) => !esDominio(f)));
+  it.each([['dondominio', 12], ['dondominio', 32], ['cloudflare', 32]] as const)('en %s, paga el dominio a %i días de caducar: la administración sabe que se ha cobrado algo que ya no se puede renovar', async (registrador, dias) => {
+    const c = cliente({ registrador });
+    await vivirHasta(c.expira + dias * DAY, () => pagar(c, (f) => !esDominio(f)));
     smtp.enviados.length = 0;
     pagar(c);
     await vivirHasta(Date.now() + 3 * DAY);
-    expect(alAdmin(c)).toHaveLength(1);
+    expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio cobrado fuera de plazo: ${c.dominio}`]);
+    expect(registro.renovaciones).toHaveLength(0);
     expect(listWorkspaceAlerts(c.ws.id).some((a) => a.title.includes(c.dominio) && !a.resolved_at)).toBe(true);
   });
 
@@ -557,7 +646,7 @@ describe('cortes a mitad', () => {
     expect(correos(c, 'renovación anual')).toHaveLength(2);
   });
 
-  it.each([-1, 5, 29])('paga el dominio a %i días de la caducidad: se renueva', async (dias) => {
+  it.each([-1, 5, 9])('paga un .es a %i días de la caducidad: se renueva', async (dias) => {
     const c = cliente();
     await vivirHasta(c.expira + dias * DAY);
     expect(registro.renovaciones).toHaveLength(0);

@@ -480,3 +480,35 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     return fallo(err instanceof Error ? err.message : 'error desconocido');
   }
 }
+
+/**
+ * Los servicios suspendidos por impago han vuelto. Cierra los avisos anteriores,
+ * así que sale con el mismo ajuste. No dice «hemos recibido el pago»: la deuda
+ * también puede haberse saldado con una rectificativa. Devuelve si ha salido o
+ * si no hay a quién escribir.
+ */
+export async function avisarReactivacion(workspaceId: string, { conCorreo, clave }: { conCorreo: boolean; clave: string }): Promise<boolean> {
+  const ws = getWorkspace(workspaceId);
+  const destino = ws?.billing_email?.trim();
+  if (!ws || !destino) return true;
+  const base = portalPublicUrl();
+  const res = await sendBrandMail({
+    to: destino,
+    kind: 'services_active',
+    workspaceId: ws.id,
+    replyTo: getBillingProfile().email || undefined,
+    subject: `Servicio reactivado · ${brandName()}`,
+    label: 'Servicios',
+    preheader: 'Los servicios de tu cuenta vuelven a estar activos.',
+    heading: 'Servicio reactivado',
+    paragraphs: [
+      saludoCorreo(ws.contact_name || ws.name),
+      `Tu cuenta está al corriente de pago. Hemos reactivado la web${conCorreo ? ', el acceso al correo' : ''} y los demás servicios de la cuenta.`,
+      ...(conCorreo ? ['Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te pide la contraseña, introduce la misma que utilizabas antes.'] : []),
+    ],
+    action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,
+    idempotencyKey: clave,
+  });
+  if (res.ok) auditSystem('reactivated_notice_sent', `${ws.name} → ${destino}`, { type: 'workspace', id: ws.id });
+  return res.ok;
+}

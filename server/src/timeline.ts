@@ -390,6 +390,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
   overdue_notice_confirmed: { cat: 'account', admin: 'Confirmado que el cliente conoce el impago' },
   overdue_notice_sent: { cat: 'email', admin: 'Aviso de impago enviado al cliente', cliente: fijo('Aviso de pago pendiente enviado por correo') },
+  reactivated_notice_sent: { cat: 'email', admin: 'Aviso de servicio reactivado enviado al cliente', cliente: fijo('Aviso de servicio reactivado enviado por correo') },
   overdue_notice_failed: { cat: 'email', admin: 'Aviso de impago al cliente fallido' },
   portal_invoice_transfer_notice: {
     cat: 'billing',
@@ -1277,7 +1278,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed', 'mailbox_full_notice_sent'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'reactivated_notice_sent', 'renewal_reminder_sent', 'renewal_reminder_failed', 'mailbox_full_notice_sent'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

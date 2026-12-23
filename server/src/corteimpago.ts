@@ -30,6 +30,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
+import { avisarReactivacion } from './avisosimpago';
 import { corteDeCuenta, type MotivoCorte } from './cortado';
 import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
@@ -52,6 +53,9 @@ interface FilaCorte {
   recepcion_hecho: number;
   /** Desde cuándo todos sus dominios reciben el correo en otro proveedor; null, alguno sigue aquí. */
   correo_fuera_at: number | null;
+  /** Reactivada tras el pago: desde cuándo se debe al cliente el correo que se lo dice; null, ninguno. */
+  vuelta_at: number | null;
+  vuelta_intento_at: number | null;
   intentos: number;
   ultimo_error: string | null;
 }
@@ -90,9 +94,10 @@ const ACCIONES: Record<MotivoCorte, Record<'correoFuera' | 'correoDentro' | 'web
  * ciclo de facturación al suspender (y al cancelar, por si la cuenta pasó
  * directamente a esa etapa) y al reactivarse tras el pago, y `supresion.ts` al
  * terminar el contrato o deshacer su fin. Arranca el trabajo en segundo plano
- * sin esperarlo.
+ * sin esperarlo. Con `avisar`, el cliente recibe un correo cuando ya ha vuelto
+ * todo, no antes.
  */
-export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, motivo: MotivoCorte = 'impago'): void {
+export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, motivo: MotivoCorte = 'impago', { avisar = false } = {}): void {
   const ahora = Date.now();
   const actual = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
   if (objetivo === 'activo') {
@@ -114,9 +119,10 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, mot
     // clientes de Mailway suspendidos se conserva: es lo que hay que reactivar.
     // La recepción no: Mailway la abre al reactivar el cliente.
     negocioRun(
-      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, recepcion_at = NULL, recepcion_hecho = 1, correo_fuera_at = NULL, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
+      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, recepcion_at = NULL, recepcion_hecho = 1, correo_fuera_at = NULL, vuelta_at = ?, vuelta_intento_at = NULL, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
       objetivo,
       motivo,
+      objetivo === 'activo' && avisar ? ahora : null,
       ahora,
       workspaceId,
     );
@@ -431,8 +437,8 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
     if (final && final.objetivo === f.objetivo && final.web_hecho && final.correo_hecho && final.recepcion_hecho) {
       resolveAlertsByDedupe(dedupe);
       if (final.ultimo_error !== null) negocioRun('UPDATE cortes_impago SET intentos = 0, ultimo_error = NULL WHERE workspace_id = ?', workspaceId);
-      // Reactivada del todo: la fila ya no hace falta (la de los servicios se vació al arrancarlos).
-      if (final.objetivo === 'activo' && safeParse<string[]>(final.correo_clientes, []).length === 0) {
+      // Reactivada del todo: la fila ya no hace falta (la de los servicios se vació al arrancarlos), salvo que el cliente aún no lo sepa.
+      if (final.objetivo === 'activo' && safeParse<string[]>(final.correo_clientes, []).length === 0 && (await clienteAvisadoDeLaVuelta(final))) {
         negocioRun("DELETE FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'activo'", workspaceId);
       }
     }
@@ -448,12 +454,29 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
   if (f && ahora && (ahora.objetivo !== f.objetivo || otraRecepcion)) await aplicarCorte(workspaceId);
 }
 
+/** Cuánto se insiste en el correo de la reactivación: después ya no es noticia, y su fallo tiene su propia alerta. */
+const VUELTA_PLAZO_MS = 86_400_000;
+const VUELTA_REINTENTO_MS = 3_600_000;
+
+/** Envía al cliente el correo de que sus servicios han vuelto, si se le debe. Devuelve si ya no queda nada que enviar. */
+async function clienteAvisadoDeLaVuelta(f: FilaCorte): Promise<boolean> {
+  if (f.vuelta_at === null) return true;
+  const ahora = Date.now();
+  // El plazo cuenta desde que los servicios han vuelto, no desde el pago: entre los dos puede haber estado parado el servidor.
+  const desde = f.vuelta_intento_at === null ? ahora : f.vuelta_at;
+  if (ahora - desde > VUELTA_PLAZO_MS) return true;
+  if (ahora - (f.vuelta_intento_at ?? 0) < VUELTA_REINTENTO_MS) return false;
+  negocioRun('UPDATE cortes_impago SET vuelta_at = ?, vuelta_intento_at = ? WHERE workspace_id = ?', desde, ahora, f.workspace_id);
+  const conCorreo = mailwayConfigured() && (await clientesDeCorreo(f.workspace_id).catch(() => [])).length > 0;
+  return avisarReactivacion(f.workspace_id, { conCorreo, clave: `reactivacion:${f.workspace_id}:${desde}` });
+}
+
 /** Ciclo de 10 minutos: retoma cada corte o reactivación pendiente. Nunca lanza. */
 export async function cortesImpagoTick(): Promise<void> {
   let pendientes: { workspace_id: string }[] = [];
   try {
     levantarAlVolver();
-    pendientes = negocioAll<{ workspace_id: string }>('SELECT workspace_id FROM cortes_impago WHERE web_hecho = 0 OR correo_hecho = 0 OR recepcion_hecho = 0');
+    pendientes = negocioAll<{ workspace_id: string }>('SELECT workspace_id FROM cortes_impago WHERE web_hecho = 0 OR correo_hecho = 0 OR recepcion_hecho = 0 OR vuelta_at IS NOT NULL');
   } catch {
     return;
   }
