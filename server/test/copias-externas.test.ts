@@ -21,7 +21,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
-import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
+import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_CONTRASENA, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
 import {
   closeDb,
   createProject,
@@ -697,6 +697,9 @@ describe('kit', () => {
 describe('configuración del destino y ajustes', () => {
   const CONFIG = `${RUTA}/configuracion`;
   const AJUSTES = `${RUTA}/ajustes`;
+  const SEGUNDA = `${RUTA}/segunda-contrasena`;
+  /** La contraseña de la cuenta de la administración. */
+  const CUENTA = 'contraseña1';
   let privada: crypto.KeyObject;
   let publicaPem = '';
 
@@ -1049,6 +1052,101 @@ describe('configuración del destino y ajustes', () => {
     expect(r.status, r.raw.toString()).toBe(202);
     expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', borradoCorreo: false, cifrado: {} });
     expect(listAudit({ action: 'copias_externas_ajustes' })[0].detail).toContain('borrado completo del correo eliminado desactivado');
+  });
+
+  it('segunda contraseña: la añade una sesión con la contraseña de la cuenta, cifrada, auditada y con aviso', async () => {
+    const nueva = 'segunda-contraseña-ñ-€-2026-larga';
+    const cuerpo = { operacion: 'anadir', etiqueta: '  Caja fuerte ', contrasena: nueva, actual: CUENTA };
+    const con = (segundaContrasena: unknown) => {
+      fs.rmSync(carpeta('peticiones'), { recursive: true, force: true });
+      preparar(estadoEjemplo({ segundaContrasena }));
+    };
+
+    // Con unas herramientas del servidor anteriores no se puede.
+    preparar(estadoEjemplo());
+    let r = await call('POST', SEGUNDA, admin(), cuerpo);
+    expect([r.status, r.json.code]).toEqual([409, 'copias_no_preparadas']);
+
+    con({ otras: 0, etiqueta: null, desde: null });
+    expect((await call('GET', RUTA, admin())).json.estado.segundaContrasena).toEqual({ otras: 0, etiqueta: null, desde: null });
+    r = await call('POST', SEGUNDA, admin(), { ...cuerpo, actual: 'otra-contraseña' });
+    expect([r.status, r.json.code]).toEqual([400, 'invalid_password']);
+    expect(listAudit({ action: 'copias_externas_segunda_rechazada' })).toHaveLength(1);
+    expect(peticiones()).toEqual([]);
+    expect(listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA)).toEqual([]);
+
+    r = await call('POST', SEGUNDA, admin(), cuerpo);
+    expect(r.status, r.raw.toString()).toBe(202);
+    const id = peticiones()[0].replace(/\.json$/, '');
+    expect(r.json).toEqual({ ok: true, peticion: { id, accion: 'segunda-contrasena', operacion: 'anadir' } });
+    const crudo = fs.readFileSync(carpeta('peticiones', `${id}.json`), 'utf8');
+    const p = JSON.parse(crudo);
+    expect(p).toMatchObject({ formato: 1, accion: 'segunda-contrasena', operacion: 'anadir', etiqueta: 'Caja fuerte', solicitadoPor: 'admin@example.com' });
+    expect(descifrar(p.cifrado.contrasena)).toBe(nueva);
+    expect(listAudit({ action: 'copias_externas_segunda_contrasena' })[0].detail).toBe(`${id}: añadir · etiqueta «Caja fuerte»`);
+    const aviso = listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA);
+    expect(aviso).toHaveLength(1);
+    expect(aviso[0]).toMatchObject({ severity: 'warning', project_id: null });
+    expect(aviso[0].message).toBe('admin@example.com ha pedido añadir la segunda contraseña de las copias externas («Caja fuerte»).');
+    // Ni la segunda ni la de la cuenta quedan en claro en ningún sitio.
+    for (const texto of [crudo, r.raw.toString(), JSON.stringify(listAudit({})), JSON.stringify(aviso)]) sinSecretos(texto, [nueva, CUENTA]);
+
+    // Una a la vez; y con una puesta no se añade otra: se cambia o se quita.
+    expect((await call('POST', SEGUNDA, admin(), cuerpo)).json.code).toBe('copias_ocupadas');
+    con({ otras: 1, etiqueta: 'Caja fuerte', desde: iso(Date.now()) });
+    expect((await call('POST', SEGUNDA, admin(), cuerpo)).json.code).toBe('segunda_contrasena');
+    expect((await call('POST', SEGUNDA, admin(), { ...cuerpo, operacion: 'cambiar' })).status).toBe(202);
+    con({ otras: 1, etiqueta: 'Caja fuerte', desde: iso(Date.now()) });
+    expect((await call('POST', SEGUNDA, admin(), { operacion: 'quitar', actual: CUENTA })).status).toBe(202);
+    const quitar = unicaPeticion();
+    expect(quitar).toMatchObject({ accion: 'segunda-contrasena', operacion: 'quitar' });
+    expect(quitar.cifrado).toBeUndefined();
+    expect(listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA)).toHaveLength(3);
+    con({ otras: 0, etiqueta: null, desde: null });
+    expect((await call('POST', SEGUNDA, admin(), { operacion: 'quitar', actual: CUENTA })).json.code).toBe('segunda_contrasena');
+  });
+
+  it('segunda contraseña: ni un token ni un cuerpo no válido la cambian, y los intentos tienen límite', async () => {
+    preparar(estadoEjemplo({ segundaContrasena: { otras: 0, etiqueta: null, desde: null } }));
+    const cuerpo = { operacion: 'anadir', etiqueta: 'Caja fuerte', contrasena: 'segunda-contrasena-de-prueba', actual: CUENTA };
+    const conToken = await call('POST', SEGUNDA, adminBearer, cuerpo);
+    expect(conToken.status).toBe(403);
+    expect(conToken.json.error).toMatch(/sesión de navegador/);
+    expect((await call('POST', SEGUNDA, ownerA, cuerpo)).status).toBe(403);
+    // El límite es de cada cuenta: con una propia no depende de las demás pruebas.
+    const sesion = async (email: string): Promise<Record<string, string>> => {
+      createUser(email, hashPassword(CUENTA), 'admin', null);
+      const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: SAME_ORIGIN, payload: { email, password: CUENTA } });
+      expect(r.statusCode, r.body).toBe(200);
+      return { cookie: String(r.headers['set-cookie']).split(';')[0], ...SAME_ORIGIN };
+    };
+    let quien = await sesion('admin2@example.com');
+    for (const [cambio, mensaje] of [
+      [{ contrasena: 'diecinueve-letras-x' }, /al menos 20/],
+      [{ contrasena: ' segunda-contrasena-de-prueba' }, /espacio/],
+      [{ contrasena: 'segunda-contrasena\nde-prueba' }, /caracteres de control/],
+      [{ contrasena: 'x'.repeat(129) }, /128/],
+      [{ etiqueta: '  ' }, /etiqueta/],
+      [{ etiqueta: 'x'.repeat(61) }, /60/],
+      [{ actual: undefined }, /contraseña de tu cuenta/],
+      [{ operacion: 'quitar' }, /no corresponden/],
+      [{ operacion: 'otra' }, /«anadir», «cambiar» o «quitar»/],
+    ] as [Record<string, unknown>, RegExp][]) {
+      const r = await call('POST', SEGUNDA, quien, { ...cuerpo, ...cambio });
+      expect(r.status, JSON.stringify(cambio)).toBe(400);
+      expect(r.json.error).toMatch(mensaje);
+      sinSecretos(r.raw.toString(), ['diecinueve-letras-x', 'segunda-contrasena']);
+    }
+    expect(peticiones()).toEqual([]);
+    quien = await sesion('admin3@example.com');
+    let ultimo = 0;
+    let intentos = 0;
+    while (ultimo !== 429 && intentos < 20) {
+      ultimo = (await call('POST', SEGUNDA, quien, { ...cuerpo, actual: `mala-${intentos}` })).status;
+      intentos++;
+    }
+    expect([ultimo, intentos]).toEqual([429, 11]);
+    expect(peticiones()).toEqual([]);
   });
 
   it('el estado nuevo del host se lee: proveedor, región, retención, vigilante y contraseña', async () => {

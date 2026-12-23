@@ -39,6 +39,7 @@ const TYPE_ICON: Record<string, typeof Rocket> = {
   crash_loop: RefreshCw,
   backup_failed: Archive,
   copias_externas_atrasadas: Archive,
+  copias_externas_contrasena: Archive,
   copias_externas_fallidas: Archive,
   conexion: KeyRound,
   correo_incidencia: Mail,

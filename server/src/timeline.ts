@@ -608,6 +608,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   copias_externas_kit_descargado: 'Kit de copias externas descargado',
   copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
   copias_externas_peticion: 'Petición de copias externas enviada al servidor',
+  copias_externas_segunda_contrasena: 'Segunda contraseña de las copias externas: cambio pedido',
+  copias_externas_segunda_rechazada: 'Segunda contraseña de las copias externas: contraseña de la cuenta incorrecta',
   registros_recortados: 'Registros antiguos eliminados',
   registros_recorte_activado: 'Eliminación de registros antiguos activada',
   registros_recorte_desactivado: 'Eliminación de registros antiguos desactivada',

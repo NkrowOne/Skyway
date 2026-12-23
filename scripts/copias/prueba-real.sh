@@ -888,6 +888,55 @@ comprobar "Panel: el estado dice qué hay sin secretos" \
   jq -e '.destino.proveedor == "otro" and .destino.bucket == "copias-panel" and .contrasenaGuardada == true and .retencion.diarias == 3' "$DATOS/copias/estado.json"
 con_panel bash "$COPIAS" copia --alcance skyway > "$TMP/copia-panel.log" 2>&1 || { cat "$TMP/copia-panel.log"; mal "La copia tras configurar desde el panel ha fallado"; }
 comprobar "Panel: la primera copia sale bien" jq -e '.ultima.resultado == "correcta"' "$DATOS/copias/estado.json"
+
+# Segunda contraseña: se añade, se cambia y se quita desde el panel. Lo que abre
+# cada una se mira con restic directamente, sin pasar por copias.sh.
+abre() {
+  printf '%s' "$1" | docker run --rm -i --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 \
+    -e "RESTIC_REPOSITORY=s3:http://127.0.0.1:$PUERTO_S3/copias-panel/servidor-panel" -e RESTIC_PASSWORD_FILE=/dev/stdin \
+    restic/restic:0.19.1 cat config >/dev/null 2>&1
+}
+segunda() { # segunda <operación> [contraseña]
+  if [[ $# -gt 1 ]]; then
+    jq -n --arg o "$1" --arg c "$(cifrar "$2")" '{accion: "segunda-contrasena", operacion: $o, etiqueta: "Caja fuerte", cifrado: {contrasena: [$c]}}' | peticion_panel
+  else jq -n --arg o "$1" '{accion: "segunda-contrasena", operacion: $o}' | peticion_panel; fi
+  con_panel bash "$COPIAS" atender > "$TMP/segunda.log" 2>&1 || true
+}
+# quedo <resultado de la petición> <cuántas hay> <contraseña que abre> [la que no abre]
+quedo() {
+  jq -e --arg r "$1" --argjson n "$2" '.ultimaPeticion.accion == "segunda-contrasena" and .ultimaPeticion.resultado == $r and .segundaContrasena.otras == $n' "$DATOS/copias/estado.json" \
+    && abre "$3" && { [[ -z "${4:-}" ]] || ! abre "$4"; } && return 0
+  jq '{ultimaPeticion, segundaContrasena}' "$DATOS/copias/estado.json" >&2; cat "$TMP/segunda.log" >&2
+  return 1
+}
+DEL_SERVIDOR='contraseña-del-panel-ñ-123456'; SEGUNDA='segunda-contraseña-ñ-0123456789'; OTRA='otra-segunda-contraseña-9876543210'
+comprobar "Segunda contraseña: la copia ya dice que no hay ninguna" jq -e '.segundaContrasena.otras == 0' "$DATOS/copias/estado.json"
+segunda anadir "$SEGUNDA"
+comprobar "Segunda contraseña: se añade y abre las copias" quedo correcta 1 "$SEGUNDA"
+comprobar "Segunda contraseña: la del servidor también las sigue abriendo" abre "$DEL_SERVIDOR"
+comprobar "Segunda contraseña: el panel sabe su etiqueta y su fecha" \
+  jq -e '.segundaContrasena.etiqueta == "Caja fuerte" and (.segundaContrasena.desde | type == "string")' "$DATOS/copias/estado.json"
+comprobar "Segunda contraseña: no queda en el servidor, en la carpeta del panel ni en los mensajes" \
+  bash -c "! grep -rqF '$SEGUNDA' '$PAN' '$DATOS/copias' '$TMP/segunda.log'"
+segunda anadir "$OTRA"
+comprobar "Segunda contraseña: con una puesta no se añade otra" quedo fallida 1 "$SEGUNDA" "$OTRA"
+segunda cambiar 'corta-de-19-letras-'
+comprobar "Segunda contraseña: con menos de 20 caracteres no se cambia" quedo fallida 1 "$SEGUNDA" 'corta-de-19-letras-'
+segunda cambiar "$DEL_SERVIDOR"
+comprobar "Segunda contraseña: la del servidor no vale como segunda" quedo fallida 1 "$SEGUNDA"
+segunda cambiar "$OTRA"
+comprobar "Segunda contraseña: al cambiarla, la nueva abre y la anterior no" quedo correcta 1 "$OTRA" "$SEGUNDA"
+mkdir -p "$TMP/otro/etc" && cp -p "$PAN/etc/config" "$PAN/etc/s3.env" "$TMP/otro/etc/" && printf '%s\n' "$OTRA" > "$TMP/otro/etc/contrasena"
+comprobar "Segunda contraseña: con ella, otro servidor ve las copias" \
+  bash -c "COPIAS_CONFIG_DIR='$TMP/otro/etc' COPIAS_ESTADO_DIR='$TMP/otro/var' COPIAS_SIN_SYSTEMD=1 bash '$COPIAS' lista --json | jq -e 'length > 0'"
+segunda quitar
+comprobar "Segunda contraseña: al quitarla deja de abrir" quedo correcta 0 "$DEL_SERVIDOR" "$OTRA"
+# Lo que dice la guía (§9.4): con el bloqueo, el fichero de la quitada sigue en una versión anterior.
+comprobar "Segunda contraseña: la baja no borra la versión bloqueada del bucket" \
+  jq -e '([.Versions[].Key] | unique | length) == 3 and ([.DeleteMarkers[].Key] | unique | length) == 2' \
+  <<< "$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+    "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api list-object-versions --bucket copias-panel --prefix servidor-panel/keys/)"
+con_panel bash "$COPIAS" comprobar > "$TMP/segunda-comprobar.log" 2>&1 || { cat "$TMP/segunda-comprobar.log"; mal "comprobar tras quitar la segunda contraseña ha fallado"; }
 huella_esperada="$(openssl pkey -pubin -in "$DATOS/copias/clave-publica.pem" -outform DER | sha256sum | cut -c1-64 | tr '[:lower:]' '[:upper:]' | sed 's/..../& /g; s/ $//')"
 comprobar "Huella: el host da la de la clave que lee el panel" bash -c "con_huella=\"\$(COPIAS_CONFIG_DIR='$PAN/etc' COPIAS_ESTADO_DIR='$PAN/var' bash '$COPIAS' huella 2>/dev/null)\"; [[ \"\$con_huella\" == *'$huella_esperada'* ]]"
 

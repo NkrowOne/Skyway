@@ -64,6 +64,8 @@ source "$DIR_COPIAS/repositorios.sh"
 source "$DIR_COPIAS/por-partes.sh"
 # shellcheck source=scripts/copias/borrado-correo.sh
 source "$DIR_COPIAS/borrado-correo.sh"
+# shellcheck source=scripts/copias/segunda-contrasena.sh
+source "$DIR_COPIAS/segunda-contrasena.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -742,7 +744,8 @@ estado_base() {
     | .retencion = {diarias: ($rd | tonumber), semanales: ($rs | tonumber), mensuales: ($rm | tonumber)}
     | .avisoExterno = $aviso
     | .borradoCorreo = ($borrado == "si")
-    | .contrasenaGuardada = $contrasena' \
+    | .contrasenaGuardada = $contrasena
+    | .segundaContrasena = (.segundaContrasena // {otras: null, etiqueta: null, desde: null})' \
     --arg e "$CFG_S3_ENDPOINT" --arg b "$CFG_S3_BUCKET" --arg p "$CFG_S3_PREFIJO" --arg r "$CFG_S3_REGION" --arg pv "$pv" \
     --argjson activa "$activa" --arg horaria "$CFG_HORARIA" --arg hora "$CFG_HORA" --arg proxima "$proxima" \
     --arg rd "$CFG_RETENCION_DIARIAS" --arg rs "$CFG_RETENCION_SEMANALES" --arg rm "$CFG_RETENCION_MENSUALES" \
@@ -1447,6 +1450,7 @@ cmd_copia() {
     ( mantenimiento_programado ) || warn "El mantenimiento del repositorio ha fallado; se reintentará en la próxima copia."
   fi
   limpiar_kits_caducados
+  anotar_segunda_contrasena || warn "No se ha podido comprobar si las copias tienen una segunda contraseña."
 
   local a
   for a in ${AVISOS[@]+"${AVISOS[@]}"}; do warn "$a"; done
@@ -3409,6 +3413,8 @@ configurar_repositorio() {
   mkdir_estado
   localizar_skyway
   estado_base
+  # Con otro destino, el repositorio es otro: la segunda contraseña de antes no está en él.
+  anotar_segunda_contrasena || warn "No se ha podido comprobar si las copias tienen una segunda contraseña."
 }
 
 # Bloqueo de objetos y ciclo de vida. Si la clave no puede consultarlo
@@ -3650,12 +3656,12 @@ cmd_atender() {
     # 32 KB: la de configuración lleva varios secretos cifrados (unos 700 bytes cada uno).
     if [[ "$nombre" =~ ^[0-9]{13}-[0-9a-f]{4}\.json$ && -f "$f" && ! -L "$f" && $(stat -c %s "$f") -lt 32768 ]]; then peticion="$(cat "$f")"; fi
     rm -f "$f"
-    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "ensayo", "kit", "configurar", "ajustes"))' >/dev/null 2>&1 <<< "$peticion" || {
+    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "ensayo", "kit", "configurar", "ajustes", "segunda-contrasena"))' >/dev/null 2>&1 <<< "$peticion" || {
       [[ -n "$peticion" ]] && estado_set '.ultimaPeticion = {id: $id, accion: null, resultado: "fallida", detalle: "Petición no válida.", fecha: $f}' --arg id "${nombre%.json}" --arg f "$(ahora_iso)"
       continue
     }
     accion="$(jq -r '.accion' <<< "$peticion")"
-    if [[ "$accion" == configurar || "$accion" == ajustes ]]; then
+    if [[ "$accion" =~ ^(configurar|ajustes|segunda-contrasena)$ ]]; then
       # Los secretos van cifrados por la entrada estándar, nunca en la línea de órdenes.
       if detalle="$(COPIAS_CERROJO_HEREDADO=1 bash "$SELF" "$accion-panel" 2>&1 <<< "$peticion")"; then resultado=correcta; else resultado=fallida; fi
       if configuradas; then leer_config; listas=1; fi
@@ -4232,6 +4238,7 @@ main() {
     facturas-anuales) cmd_facturas_anuales "$@";;
     configurar-panel) cmd_configurar_panel;;
     ajustes-panel) cmd_ajustes_panel;;
+    segunda-contrasena-panel) cmd_segunda_contrasena_panel;;
     -h|--help|help|ayuda) ayuda;;
     *) die "Orden desconocida: «$cmd» (prueba «skyway copias ayuda»).";;
   esac
