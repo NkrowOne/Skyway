@@ -188,9 +188,12 @@ services:
       # Holgura sobre los 5 s que Skyway espera a Mailway antes de servir la
       # última configuración buena.
       - --providers.http.pollTimeout=10s
+    # Solo por IPv4. Los contenedores no tienen IPv6: lo que llegara por ella, Docker
+    # lo pasaría con la IP de su puente, y todos esos visitantes parecerían uno solo
+    # (la auditoría, los topes por IP). Un AAAA hacia este servidor no hace falta.
     ports:
-      - "80:80"
-      - "443:443"
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt
