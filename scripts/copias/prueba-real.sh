@@ -479,8 +479,8 @@ comprobar "Lleva solo la configuración, los datos del panel y los certificados 
 ID_HC="$(jq -r '.ultimaHorariaCorreo.id' "$DATOS/copias/estado.json")"
 comprobar "La del correo va aparte, y dice cuánto ha estado en pausa" \
   jq -e --arg h "$ID_H" '.ultimaHorariaCorreo | .resultado == "correcta" and .id != $h and (.detalle | test("con el correo [0-9]+,[0-9] s en pausa"))' "$DATOS/copias/estado.json"
-comprobar "Lleva los volúmenes del motor, su configuración y el código" \
-  jq -e '.alcance == "correo" and .motivo == "horaria" and ([.elementos[] | .tipo + ":" + (.rol // "")] | sort) == ["codigo:", "config:", "volumen:motor-config", "volumen:motor-datos"]' "$COPIAS_ESTADO_DIR/ejecuciones/$ID_HC.json"
+comprobar "Lleva los volúmenes del motor y del panel de Mailway, la configuración y el código" \
+  jq -e '.alcance == "correo" and .motivo == "horaria" and ([.elementos[] | .tipo + ":" + (.rol // "")] | sort) == ["codigo:", "config:", "volumen:motor-config", "volumen:motor-datos", "volumen:panel"]' "$COPIAS_ESTADO_DIR/ejecuciones/$ID_HC.json"
 comprobar "Nada se reinicia ni queda en pausa" test "$(sin_parar)" = "$inicio_web"
 sin_fotos() { ! compgen -G "$(dirname "$(docker volume inspect -f '{{.Mountpoint}}' mailway-stalwart-data)")/.foto*" >/dev/null; }
 comprobar "y no queda ninguna foto en el disco" sin_fotos
@@ -601,9 +601,9 @@ comprobar "y queda como fallida en lo que ve el panel" jq -e '.ultima.resultado 
 comprobar "y avisa por los canales del panel" grep -q 'Copias externas' "$DATOS/avisos.log"
 docker start copias-prueba-s3 >/dev/null
 for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$PUERTO_S3" && break; sleep 1; done
-comprobar "Hay 7 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 7
+comprobar "Hay 11 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 11
 bash "$COPIAS" mantenimiento > "$TMP/mant.log" 2>&1 || { cat "$TMP/mant.log"; mal "El mantenimiento ha fallado"; }
-comprobar "La retención (1 diaria) deja la última copia completa del día y las de cada hora" test "$(bash "$COPIAS" lista --json | jq -c 'map(.motivo == "horaria") | sort')" = '[false,true,true,true]'
+comprobar "La retención (1 diaria) deja la última copia completa del día y las de cada hora" test "$(bash "$COPIAS" lista --json | jq -c 'map(.motivo == "horaria") | [length, (map(select(.)) | length)]')" = '[8,7]'
 bash "$COPIAS" comprobar > "$TMP/comprobar.log" 2>&1 && bien "El repositorio pasa la comprobación" || { cat "$TMP/comprobar.log"; mal "comprobar ha fallado"; }
 rm -f "$COPIAS_ESTADO_DIR/ultima-prueba-restauracion"
 bash "$COPIAS" copia --motivo programada --auto > "$TMP/programada.log" 2>&1 || { cat "$TMP/programada.log"; mal "La copia programada ha fallado"; }
@@ -658,6 +658,11 @@ limpiar_servidor() {
 }
 cp "$SRV/Skyway/scripts/copias/restaurar.sh" "$TMP/restaurar.sh"
 limpiar_servidor
+# Algunas máquinas de GitHub tienen un programa suyo en estos puertos. Aquí
+# Skyway es un doble que no los usa: solo cuenta el que pone la prueba.
+mkdir -p "$TMP/bin-ss"
+printf '#!/bin/sh\n%s "$@" | grep -v outbound-proxy || true\n' "$(command -v ss)" > "$TMP/bin-ss/ss"; chmod 755 "$TMP/bin-ss/ss"
+export PATH="$TMP/bin-ss:$PATH"
 rm -f /tmp/copias-prueba-mailway.log
 mkdir -p "$TMP/vacia"
 python3 -m http.server 443 --bind 127.0.0.1 --directory "$TMP/vacia" > /dev/null 2>&1 & PID_443=$!
