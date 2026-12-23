@@ -122,7 +122,10 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
         const ruta = pendientes.shift();
         const errores = [];
         const anotar = (e) => errores.push(e.message);
+        // El panel atrapa el error de una pantalla y pinta un aviso en su lugar: solo queda en la consola.
+        const anotarConsola = (m) => m.type() === 'error' && /^Error de render/.test(m.text()) && errores.push(m.text().split('\n')[0]);
         pagina.on('pageerror', anotar);
+        pagina.on('console', anotarConsola);
         await pagina.goto(base + ruta, { waitUntil: 'load' });
         await listo();
         await mirar(ruta);
@@ -139,6 +142,7 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
           await mirar(`${ruta}, pestaña «${texto}»`);
         }
         pagina.off('pageerror', anotar);
+        pagina.off('console', anotarConsola);
         for (const e of new Set(errores)) fallos.set(`error de JavaScript: ${e}`, new Map([[ruta, []]]));
       }
       await contexto.close();
