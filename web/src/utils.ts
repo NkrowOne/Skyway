@@ -341,7 +341,7 @@ const TIPO_ALERTA: Record<string, string> = {
   registros_contenedores: 'Registros sin recortar',
   medidor: 'Analítica de las webs',
   sistema: 'Aviso del sistema',
-  alta_web: 'Alta web detenida',
+  alta_web: 'Alta de servicios detenida',
   alta_contenidos: 'Contenidos recibidos para una web',
   encargo_web_bloqueado: 'Encargo web bloqueado',
   captacion_respuesta: 'Respuestas de los negocios',
