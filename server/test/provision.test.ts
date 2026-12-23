@@ -27,6 +27,7 @@ import {
   setSetting,
   transaction,
 } from '../src/db';
+import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { generatePortalKey } from '../src/portalauth';
 import { MAIL_MAX_ATTEMPTS, enqueueProvisionJobsTx, listProvisionJobs, runProvisionJobs } from '../src/provision';
@@ -309,6 +310,36 @@ describe('presupuesto: instantánea y activación', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.job.status).toBe('done');
     expect(mw.clients.some((c) => c.externalRef === `skyway:workspace:${wsB.id}`)).toBe(true);
+  });
+
+  it('con Mailway caído al pagar, se repite al minuto y a los cinco, sin esperar a la tarea periódica; en espera, no', async () => {
+    const ws = createWorkspaceRow('Cuenta con espera corta', { billing_email: 'e@cuenta-e.test' });
+    const qq = await presupuesto({ workspaceId: ws.id, email: 'e@cuenta-e.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    const job = () => jobsDe(qq.id)[0];
+    // Solo el reloj y los temporizadores: aquí nadie llama a `runProvisionJobs` después del pago.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    mw.down = true;
+    try {
+      acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
+      await vi.waitFor(() => expect(job()).toMatchObject({ status: 'pending', attempts: 1, last_error: expect.any(String) }));
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(job().attempts).toBe(1);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(job()).toMatchObject({ status: 'pending', attempts: 2 }));
+      mw.down = false;
+      ponerEnEspera('restauracion');
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(job()).toMatchObject({ status: 'pending', attempts: 2 });
+      quitarEspera();
+      // El aviso perdido en espera lo recupera la tarea periódica: el trabajo sigue anotado y vencido.
+      expect(job().next_attempt_at).toBeLessThanOrEqual(Date.now());
+      await runProvisionJobs();
+      expect(job()).toMatchObject({ status: 'done', attempts: 3 });
+    } finally {
+      quitarEspera();
+      mw.down = false;
+      vi.useRealTimers();
+    }
   });
 
   it.each([
