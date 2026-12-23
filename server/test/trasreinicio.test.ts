@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 interface Falso {
   estado: string;
   fin?: string;
+  inicio?: string;
   politica?: string;
   etiquetas?: Record<string, string>;
   /** Si está, encenderlo falla con este texto. */
@@ -28,7 +29,7 @@ vi.mock('../src/docker/client', () => {
         if (!c) throw no(nombre);
         return {
           Created: '2026-12-01T00:00:00Z',
-          State: { Status: c.estado, Running: c.estado === 'running', FinishedAt: c.fin ?? '0001-01-01T00:00:00Z', ExitCode: 0 },
+          State: { Status: c.estado, Running: c.estado === 'running', FinishedAt: c.fin ?? '0001-01-01T00:00:00Z', StartedAt: c.inicio ?? c.fin, ExitCode: 0 },
           HostConfig: { RestartPolicy: { Name: c.politica ?? 'unless-stopped' } },
         };
       },
@@ -68,7 +69,7 @@ beforeEach(() => {
   docker.arrancados.length = 0;
   docker.responde = true;
   estadoCopias(null);
-  poner({ skyway: { estado: 'running', fin: a(0) } });
+  poner({ skyway: { estado: 'running', fin: a(0), inicio: a(100) } });
 });
 
 describe('tras un reinicio', () => {
@@ -94,6 +95,14 @@ describe('tras un reinicio', () => {
       'nunca-arrancado': { estado: 'created' },
     });
     expect(await encenderLoQueFalta()).toEqual({ encendidos: [], errores: [] });
+  });
+
+  it('lo que alguien detiene después de volver Skyway sigue parado', async () => {
+    poner({
+      'mailway-stalwart': { estado: 'exited', fin: a(100 + 61) },
+      'skyway-web': { estado: 'exited', fin: a(100 + 5) },
+    });
+    expect((await encenderLoQueFalta()).encendidos).toEqual(['skyway-web']);
   });
 
   it('un servicio que alguien detuvo, o que ya no existe, sigue parado', async () => {

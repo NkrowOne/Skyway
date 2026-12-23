@@ -6832,10 +6832,11 @@ el servidor volvió sin él: ninguna web respondió durante más de dos horas.
 
 - **40 segundos y 3 minutos después de arrancar** compara cada contenedor parado con la última parada
   del propio Skyway. Los que se pararon a la vez (hasta tres minutos antes) y tienen la política `always` o
-  `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni un
-  servicio que alguien detuvo en el panel o por impago (`services.stopped_at`).
+  `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni lo que
+  se detiene más de un minuto después de volver Skyway (por ejemplo, el motor en `mailway migrar-motor`),
+  ni un servicio que alguien detuvo en el panel o por impago (`services.stopped_at`).
 - **Cada 20 segundos** mira Traefik. Si lleva parado más de 45, lo enciende. Para mantenerlo parado
-  hay que detener antes Skyway.
+  hay que detener antes Skyway: `docker stop skyway` y después `docker stop skyway-traefik`.
 - **No enciende nada** con el servidor en espera (§9.3) ni con una restauración a medias. Con una copia
   externa en marcha espera a que termine.
 
