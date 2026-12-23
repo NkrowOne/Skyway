@@ -2526,10 +2526,10 @@ function exigirFacturaCobrable(q: QuoteRow): void {
   const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
   if (inv?.status === 'void') {
     const servicios = awaitsPayment(q) ? ' Después, inicia los servicios desde el presupuesto.' : '';
-    throw new QuoteError(409, 'invoice_void', `La factura de este presupuesto está anulada y el cobro quedaría fuera de la contabilidad. Crea una factura nueva en la cuenta del cliente y registra en ella el cobro.${servicios}`);
+    throw new QuoteError(409, 'invoice_void', `La factura de este presupuesto está anulada y el cobro no constaría en la contabilidad. Crea una factura nueva en la cuenta del cliente y registra en ella el cobro.${servicios}`);
   }
   if (inv?.status === 'issued' && inv.total_cents > 0 && pendienteDeFactura(inv) === 0) {
-    throw new QuoteError(409, 'nothing_due', 'La factura de este presupuesto no tiene nada por cobrar: su rectificativa la compensa. Si el cliente la pagó antes de corregirla, registra el cobro en la propia factura e indica su importe.');
+    throw new QuoteError(409, 'nothing_due', 'La factura de este presupuesto no tiene importe pendiente: una rectificativa la compensa por completo. Si el cliente pagó antes de la rectificación, registra el cobro en la propia factura e indica el importe.');
   }
 }
 
