@@ -5,6 +5,7 @@ import { api } from '../api';
 import { fecha } from '../negocio';
 import { timeAgo } from '../utils';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, useToast } from './ui';
+import { EnLinea } from './listas';
 
 /*
  * Claves `ska_` de los agentes que operan la plataforma (docs/AGENTES.md): se
@@ -99,7 +100,7 @@ export default function ClavesAgentes() {
                       : 'Sin proyecto de webs'}
                   </p>
                   <p className="text-xs text-subtle">
-                    Caduca el {fecha(k.expiresAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                    <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
                   </p>
                 </div>
                 {k.status === 'active' && (

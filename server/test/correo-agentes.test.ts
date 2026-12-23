@@ -101,6 +101,8 @@ async function llega(c: Partial<Mensaje> & { slug?: string }): Promise<string> {
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
 }
 const abrir = (id: string, h = agente()) => call('GET', `${RUTA}/${id}?motivo=resumen_insuficiente`, h);
+/** Lo entregado sin el id ni la hora: son números al azar y pueden contener las cifras que se buscan. */
+const entregado = (r: { json: Json }) => JSON.stringify({ ...r.json, id: undefined, recibidaAt: undefined });
 /** Lo que quedó apuntado de la última apertura. */
 const apuntado = () => listAudit({ limit: 1 })[0] as Json;
 
@@ -189,7 +191,7 @@ describe('quién puede y con qué límites', () => {
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
     poner(TOPE_DIA - 1, 2 * 3_600_000);
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
-    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Tope de lectura'))).toHaveLength(2);
+    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Límite de lectura'))).toHaveLength(2);
     poner(TOPE_DIA, 25 * 3_600_000);
     expect((await abrir(id)).status).toBe(200);
   });
@@ -243,9 +245,7 @@ describe('avisos automáticos', () => {
     expect(r.json.texto).toContain('[enlace a cloudflare.com]');
     expect(r.json.texto).toMatch(/2026-12-22/);
     expect(r.json.texto).toContain('25 GB, 12,50 €');
-    // Sin el identificador ni la hora: sus cifras cambian en cada prueba y pueden contener «913».
-    const { id: _id, recibidaAt: _hora, ...contenido } = r.json;
-    expect(JSON.stringify(contenido)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
+    expect(entregado(r)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
     expect(ia.peticiones).toHaveLength(0);
   });
 
@@ -309,7 +309,7 @@ describe('lo que escribe una persona', () => {
     // La IA lo devuelve tal cual: no sale.
     ia.responde = () => ({ menor: false, asunto: 'Consulta de Marta', texto });
     const mala = await abrir(id);
-    expect(mala.body).not.toMatch(/Ruiz|Gómez|600|Mayor|28013|12345678|BCD|panaderiaruiz|@/i);
+    expect(entregado(mala)).not.toMatch(/Ruiz|Gómez|600|Mayor|28013|12345678|BCD|panaderiaruiz|@/i);
     // Lo que se envía a la IA ya va sin teléfonos, correos ni documentos.
     expect(ia.peticiones[0]).not.toMatch(/600 12|12345678Z|1234 BCD|marta\.ruiz@/);
     // Bien hecha: sale.

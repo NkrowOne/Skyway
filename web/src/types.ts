@@ -1218,6 +1218,8 @@ export interface Alert {
   read_at: number | null;
   /** Despliegue fallido o interrumpido que volvía a una versión: el despliegue correcto al que volver. */
   rollback_to?: string | null;
+  /** Pantalla del panel donde se arregla; null si es algo del servidor. */
+  enlace?: string | null;
 }
 
 export interface AuditEntry {

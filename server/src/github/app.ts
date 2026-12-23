@@ -15,6 +15,7 @@
  */
 
 import jwt from 'jsonwebtoken';
+import { leerSecreto } from '../ajustessecretos';
 import { getSetting, setSetting } from '../db';
 import { GhRequest, GithubError, ghFetch, GithubRepo, toGithubRepo } from './client';
 
@@ -43,7 +44,7 @@ const SETTING = {
 /** Credenciales de la App, o null si aún no se ha creado/enlazado ninguna. */
 export function githubAppConfig(): GithubAppConfig | null {
   const appId = getSetting(SETTING.appId);
-  const privateKey = getSetting(SETTING.privateKey);
+  const privateKey = leerSecreto(SETTING.privateKey);
   const slug = getSetting(SETTING.slug);
   if (!appId || !privateKey || !slug) return null;
   return {
@@ -52,8 +53,8 @@ export function githubAppConfig(): GithubAppConfig | null {
     name: getSetting(SETTING.name) || slug,
     privateKey,
     clientId: getSetting(SETTING.clientId) || '',
-    clientSecret: getSetting(SETTING.clientSecret) || '',
-    webhookSecret: getSetting(SETTING.webhookSecret) || '',
+    clientSecret: leerSecreto(SETTING.clientSecret) || '',
+    webhookSecret: leerSecreto(SETTING.webhookSecret) || '',
     htmlUrl: getSetting(SETTING.htmlUrl) || `https://github.com/apps/${slug}`,
   };
 }

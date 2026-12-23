@@ -6,6 +6,7 @@ import { ClaveEncargos, PERMISO, PermisoEncargos, ResumenEncargos } from '../../
 import { fecha } from '../../negocio';
 import { timeAgo } from '../../utils';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, NumberInput, Section, Skeleton, StatusBadge, useToast } from '../ui';
+import { EnLinea } from '../listas';
 
 const MAX_CONSTRUCCION = 50;
 const ESTADO_CLAVE: Record<ClaveEncargos['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
@@ -132,7 +133,7 @@ function Claves() {
                 </p>
                 <p className="text-xs text-subtle">{k.permisos.map((p) => PERMISO[p]).join(', ')}</p>
                 <p className="text-xs text-subtle">
-                  Caduca el {fecha(k.expiresAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                  <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
                 </p>
               </div>
               {k.status === 'active' && (

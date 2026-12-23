@@ -78,6 +78,8 @@ quién son:
   navegador de quien entra: si no tienen su forma, sale «…». Con `contando: false`, Traefik no
   escribe el registro y los ceros no significan nada.
 - `GET /api/agentes/captacion`: cuántos negocios hay en cada paso y en cada estado, y cuántas bajas.
+  También cuántas solicitudes han llegado por la web, cómo conocieron a la empresa quienes las
+  enviaron y cuántas ampliaciones han pedido los clientes. Ninguna en concreto.
 - `GET /api/agentes/conexiones`: qué servicios externos hay conectados y si funcionan (`conexiones.ts`),
   sin el detalle, que puede llevar el nombre de una cuenta o el error de un proveedor. Comprobarlos y
   cambiar una clave es de una persona.

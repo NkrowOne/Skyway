@@ -136,7 +136,9 @@ con `ColumnaOrden`, desde `lg`) y sus filas. Las piezas están en
   «Activa» ni siquiera se escribe.
 - **Filtros** con `FiltroUnico`: la cifra en gris, y la opción que no tiene nada
   no se ofrece.
-- **La fila entera abre**, y lo que no es abrir va en «…». Una acción a la vista
+- **Los datos seguidos** van con `EnLinea`: cada uno baja entero y ninguna línea
+  acaba en «·».
+- **La fila entera abre**, y lo que no es abrir va en «…» (`MenuFila`). Una acción a la vista
   por fila como mucho: la que toca hacer ahora.
 - **Nada repetido.** Lo que es igual en todas las filas se dice una vez, arriba:
   las alertas del mismo tipo van en un bloque (`agruparAlertas`, `web/src/alertas.ts`)
