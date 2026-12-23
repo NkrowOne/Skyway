@@ -197,8 +197,9 @@ function porConfirmar(mensaje: string, deLaIa: readonly Confirmable[]): Confirma
   return CONFIRMABLES.filter((k) => vistos.has(k));
 }
 
+/** Sin `noSeEnvia`: lo que ese filtro ya para también lo tiene que reconocer la IA, que es lo que se prueba. */
 async function probarTexto(c: CasoTexto): Promise<ResultadoCaso> {
-  const r = noSeEnvia(c.texto) ?? (await prepararTexto(c.texto, []));
+  const r = await prepararTexto(c.texto, []);
   if (r === 'sin_ia_interna') return r;
   if (c.sin) return r === c.sin ? 'pasa' : 'falla';
   if (typeof r === 'string' || !cumpleCaso({ nunca: c.nunca ?? [], debe: c.debe ?? [] }, r.texto)) return 'falla';
