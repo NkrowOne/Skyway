@@ -160,7 +160,7 @@ function textoRecepcion({ recepcion: r, descargaHasta, avisado }: EstadoDatos): 
   const fuera = r.cierreAt ?? null;
   if (r.cerradaAt === null) {
     if (!r.aplicada) return ' La recepción de correo se está abriendo.';
-    if (fuera !== null && (descargaHasta === null || fuera <= descargaHasta)) return ` Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir el ${fmtDate(fuera)}.`;
+    if (fuera !== null && (descargaHasta === null || fuera <= descargaHasta)) return ` Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir correo el ${fmtDate(fuera)}.`;
     return descargaHasta === null ? '' : avisado ? ' Sus buzones reciben correo hasta esa fecha.' : ' Sus buzones reciben correo hasta que termine.';
   }
   if (!r.aplicada) return ' La recepción de correo se está cerrando.';
@@ -177,12 +177,12 @@ export function accionRecepcion(e: EstadoDatos, ahora = Date.now()): 'cerrar' | 
 export function efectosDeLaRecepcion(accion: 'cerrar' | 'abrir', e: EstadoDatos): string[] {
   if (accion === 'abrir') {
     return [
-      `Los buzones vuelven a recibir correo hasta el ${fmtDate(e.descargaHasta!)}, para entregarlo al cliente.`,
-      ...((e.recepcion?.cierreAt ?? null) !== null ? ['Si su dominio sigue en otro proveedor, dejarán de recibirlo de nuevo a los tres días.'] : []),
+      `Los buzones volverán a recibir correo hasta el ${fmtDate(e.descargaHasta!)}, para entregarlo al cliente.`,
+      ...((e.recepcion?.cierreAt ?? null) !== null ? ['Si su dominio sigue en otro proveedor, los buzones volverán a cerrarse a los tres días.'] : []),
       'Los mensajes rechazados hasta ahora no se recuperan.',
     ];
   }
-  return ['Los buzones rechazan el correo que llegue y las personas que escriban recibirán un aviso de error.', 'Los mensajes ya recibidos se conservan y se entregan al cliente.'];
+  return ['Los buzones rechazarán el correo que llegue y las personas que escriban recibirán un aviso de error.', 'Los mensajes ya recibidos se conservan y se entregan al cliente.'];
 }
 
 export const hayServicios = (e: EstadoDatos): boolean => e.servicios.web || e.servicios.correo || e.servicios.ia;

@@ -133,7 +133,7 @@ describe('pestaña «Datos» de la cuenta', () => {
     expect(efectosDeLaRecepcion('abrir', con(AHORA))[0]).toContain(fmtDate(AHORA + 29 * DIA));
     // Con el dominio ya en otro proveedor, dice cuándo se cierran o por qué se cerraron.
     const fuera = (cerradaAt: number | null) => estado({ recepcion: { cerradaAt, aplicada: true, cierreAt: AHORA } });
-    expect(textoFin(fuera(null))).toContain(`Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir el ${fmtDate(AHORA)}.`);
+    expect(textoFin(fuera(null))).toContain(`Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir correo el ${fmtDate(AHORA)}.`);
     expect(textoFin(fuera(AHORA))).toContain(`desde el ${fmtDate(AHORA)}, porque su dominio ya usa otro proveedor.`);
     // Si el plazo de descarga acaba antes, manda el plazo.
     expect(textoFin(estado({ recepcion: { cerradaAt: null, aplicada: true, cierreAt: AHORA + 30 * DIA } }))).toContain('Sus buzones reciben correo hasta esa fecha.');
