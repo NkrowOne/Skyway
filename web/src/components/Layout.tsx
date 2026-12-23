@@ -43,7 +43,7 @@ import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
-import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_TONE, timeAgo } from '../utils';
+import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
@@ -580,18 +580,20 @@ function AlertBell() {
                 key={a.id}
                 to={a.enlace ?? '/alerts'}
                 onClick={() => setOpen(false)}
-                className="block rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >
-                <div className="flex items-center gap-2">
-                  <StatusBadge
-                    tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
-                    label={a.resolved_at ? 'Resuelta' : 'Activa'}
-                  />
-                  <span className="truncate text-xs font-medium">{a.title}</span>
-                </div>
-                <p className="mt-0.5 truncate text-xs text-sub">
-                  {a.message} · {timeAgo(a.ts)}
-                </p>
+                {/* Sin «Activa»: es lo normal en esta lista. Solo se dice cuando ya está resuelta. */}
+                <StatusBadge
+                  tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
+                  label={a.resolved_at ? null : <span className="sr-only">{SEVERITY_LABEL[a.severity]}</span>}
+                  className="self-center"
+                />
+                <span className={cx('truncate text-xs font-medium', !!a.resolved_at && 'text-sub')}>{a.title}</span>
+                <span className="text-xs text-subtle tnum">{timeAgo(a.ts)}</span>
+                <span className="col-start-2 col-end-4 truncate text-xs text-sub">
+                  {!!a.resolved_at && 'Resuelta · '}
+                  {a.message}
+                </span>
               </Link>
             ))}
           </div>

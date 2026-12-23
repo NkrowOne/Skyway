@@ -21,7 +21,7 @@ interface AlertChannels {
   hasGithubIssuesToken: boolean;
 }
 
-/** Color del nivel en la línea de contexto (el riel y el icono ya lo llevan). */
+/** Color del nivel en la línea de contexto (el icono ya lo lleva). */
 const SEVERITY_TEXT: Record<string, string> = {
   critical: 'text-err',
   warning: 'text-warn',
@@ -92,23 +92,21 @@ function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Aler
 }
 
 /*
- * La gravedad se dice dos veces: el filo de color y el icono teñido. Con más
- * señales (píldora, fondo), una lista de alertas graves quedaba en un bloque
- * rojo donde ya no destacaba ninguna.
+ * La gravedad la dicen el icono teñido y su nombre. Con más señales (filo,
+ * píldora, fondo), una lista de alertas graves quedaba en un bloque rojo donde
+ * ya no destacaba ninguna.
  */
-const TONO: Record<string, { filo: string; icono: string }> = {
-  critical: { filo: 'bg-err', icono: 'bg-err/[.14] text-err' },
-  warning: { filo: 'bg-warn', icono: 'bg-warn/[.14] text-warn' },
-  info: { filo: 'bg-info', icono: 'bg-info/[.14] text-info' },
+const TONO: Record<string, string> = {
+  critical: 'bg-err/[.14] text-err',
+  warning: 'bg-warn/[.14] text-warn',
+  info: 'bg-info/[.14] text-info',
 };
 
 function Marco({ severity, type, children }: { severity: string; type: string; children: React.ReactNode }) {
   const Icon = iconoDe(type);
-  const tono = TONO[severity] ?? TONO.info;
   return (
-    <section className="relative flex items-start gap-3 overflow-hidden rounded-xl border border-line bg-surface p-4">
-      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', tono.filo)} />
-      <span aria-hidden className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]', tono.icono)}>
+    <section className="flex items-start gap-3 rounded-xl border border-line bg-surface p-4">
+      <span aria-hidden className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]', TONO[severity] ?? TONO.info)}>
         <Icon size={16} strokeWidth={1.9} />
       </span>
       <div className="min-w-0 flex-1">{children}</div>
