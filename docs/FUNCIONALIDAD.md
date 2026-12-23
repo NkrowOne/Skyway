@@ -6690,8 +6690,8 @@ a arrancar de madrugada, y encenderlo solo es posible en el panel del proveedor.
 
 El reinicio se pide en el servidor con `sudo skyway reiniciar servidor`, a una hora en
 la que haya alguien con acceso a ese panel y en los 14 días siguientes al aviso.
-`scripts/parches/reiniciar.sh` exige una copia externa correcta de menos de dos horas (si las copias están activas), lo programa aparte y espera hasta diez minutos a
-que no haya copias, órdenes, actualizaciones ni instalaciones de parches en marcha, ni
+`scripts/parches/reiniciar.sh` exige una copia externa completa de menos de dos horas
+(si las copias están activas), lo programa aparte y espera hasta diez minutos a que no haya copias, órdenes, actualizaciones ni instalaciones de parches en marcha, ni
 una copia externa a menos de 45 minutos. Conserva sus cerrojos hasta el apagado y, si no
 es posible, avisa. `sudo skyway parches on` activa solo esto, sin tocar la actualización
 de Skyway; repetirlo conserva la hora, y es lo que ejecuta la orden «activar

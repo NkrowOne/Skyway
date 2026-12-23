@@ -1260,7 +1260,7 @@ ${C_BOLD}skyway${C_RESET} — control de Skyway desde la terminal
 En el servidor donde corre Skyway:
   ${C_ACC}skyway reiniciar${C_RESET} panel | traefik | servidor
                                    Reinicia el panel o Traefik y comprueba que responden; «servidor»,
-                                   la máquina entera (con sudo y una copia reciente)
+                                   la máquina entera (con sudo y una copia completa reciente)
   ${C_ACC}skyway parches${C_RESET} on | off          Parches de seguridad del sistema (Debian y Ubuntu)
   ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
                                    Mailway (con sudo)

@@ -844,20 +844,28 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     expect(lanzar(['otra']).code).toBe(1);
   });
 
-  it('pedirlo exige una copia reciente y lo deja programado, sin apagar nada todavía', () => {
+  it('pedirlo exige una copia completa reciente y lo deja programado, sin apagar nada todavía', () => {
     const copias = (estadoCopias: unknown) => fs.writeFileSync(path.join(raiz, 'estado-copias.json'), JSON.stringify(estadoCopias));
     const programados = () => llamadas().filter((l) => l.startsWith('systemd-run'));
     fs.writeFileSync(path.join(raiz, 'bin/systemd-run'), '#!/usr/bin/env bash\nprintf \'systemd-run %s\\n\' "$*" >> "$FALSO_DIR/llamadas"\nexit "${FALSO_PROGRAMAR:-0}"\n', { mode: 0o755 });
-    for (const vieja of [
-      { ultimaCorrecta: { fin: haceMinutos(130) }, ultimaHoraria: null },
-      { ultimaCorrecta: { fin: haceMinutos(300) }, ultimaHoraria: { fin: haceMinutos(5), resultado: 'fallida' } },
+    const completa = { alcance: 'todo', resultado: 'correcta', fin: haceMinutos(40) };
+    const reciente = { resultado: 'correcta', fin: haceMinutos(5) };
+    for (const mala of [
+      { ultima: { ...completa, fin: haceMinutos(130) } },
+      { ultima: { ...completa, resultado: 'fallida' } },
+      // Las de cada hora no llevan las bases de las webs, y la del correo puede fallar aparte.
+      { ultima: { ...completa, fin: haceMinutos(300) }, ultimaHoraria: reciente, ultimaHorariaCorreo: { ...reciente, resultado: 'fallida' } },
+      { ultima: { ...completa, fin: haceMinutos(300) }, ultimaHoraria: reciente, ultimaHorariaCorreo: reciente },
+      // La de antes de actualizar es solo del panel.
+      { ultima: { ...completa, alcance: 'skyway' }, ultimaCorrecta: { fin: haceMinutos(5) } },
       {},
+      'ilegible',
     ]) {
-      copias(vieja);
-      expect(lanzar(['pedir'])).toMatchObject({ code: 1, salida: expect.stringContaining('más de 2 horas') });
+      copias(mala);
+      expect(lanzar(['pedir']), JSON.stringify(mala)).toMatchObject({ code: 1, salida: expect.stringContaining('copia externa completa') });
     }
     expect(programados()).toEqual([]);
-    copias({ ultimaCorrecta: { fin: haceMinutos(300) }, ultimaHoraria: { fin: haceMinutos(40), resultado: 'correcta' } });
+    copias({ ultima: completa });
     expect(lanzar(['pedir'])).toMatchObject({ code: 0, salida: expect.stringContaining('menos de un minuto') });
     expect(programados()).toEqual([expect.stringMatching(/--unit=skyway-reinicio-servidor --on-active=20 \/bin\/bash .*reiniciar\.sh ahora$/)]);
     expect(reiniciado()).toBe(false);

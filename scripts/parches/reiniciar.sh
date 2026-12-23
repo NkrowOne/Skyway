@@ -4,8 +4,8 @@
 #
 #   (sin nada)  Lo lanza cada noche skyway-reinicio-parches.timer, que instala
 #               «skyway parches on»: si un parche exige reiniciar, avisa. No reinicia.
-#   pedir       «skyway reiniciar servidor»: comprueba que hay una copia reciente
-#               y deja programado el reinicio para dentro de unos segundos.
+#   pedir       «skyway reiniciar servidor»: comprueba que hay una copia completa
+#               reciente y deja programado el reinicio para dentro de unos segundos.
 #   ahora       Lo que lanza «pedir»: espera a que no haya nada en marcha y reinicia.
 #
 # El servidor nunca se reinicia sin que alguien lo pida: el 23-12-2026 no volvió
@@ -30,7 +30,7 @@ PAUSA="${PARCHES_PAUSA:-60}"
 APAGADO="${PARCHES_APAGADO:-600}"
 # Una copia que empiece antes de este plazo coincidiría con el arranque.
 MARGEN_COPIA_S=2700
-# Sin una copia más reciente que esto no se reinicia.
+# Sin una copia completa más reciente que esto no se reinicia.
 COPIA_MAXIMA_S=7200
 # El mismo reinicio pendiente se recuerda como mucho una vez por semana.
 RECORDAR_S=604800
@@ -72,13 +72,15 @@ comprobar() {
   if [[ -n "$OCUPADO" ]]; then soltar; fi
 }
 
-# Segundos desde la última copia correcta del panel, la diaria o la de cada hora.
-# Nada si no hay copias externas en este servidor.
-edad_copia() {
+# Si la última copia externa es completa y reciente. La de cada hora no basta:
+# no lleva las bases ni los ficheros de las webs, y la del correo puede llevar
+# horas fallando aunque la del panel vaya bien. Sin copias externas en este
+# servidor no hay nada que exigir.
+copia_reciente() {
   [[ -f "$ESTADO_COPIAS" ]] || return 0
-  jq -r --argjson ahora "$(date +%s)" \
-    '[.ultimaCorrecta.fin, (.ultimaHoraria | select(.resultado == "correcta") | .fin)]
-     | map(fromdateiso8601? // 0) | $ahora - (max // 0)' "$ESTADO_COPIAS" 2>/dev/null || echo "$((COPIA_MAXIMA_S + 1))"
+  jq -e --argjson desde "$(( $(date +%s) - COPIA_MAXIMA_S ))" \
+    '.ultima | .alcance == "todo" and (.resultado // "fallida") != "fallida" and (.fin | fromdateiso8601) >= $desde' \
+    "$ESTADO_COPIAS" >/dev/null 2>&1
 }
 
 avisar_pendiente() {
@@ -90,9 +92,8 @@ avisar_pendiente() {
 }
 
 pedir() {
-  local edad; edad="$(edad_copia)"
-  if [[ -n "$edad" ]] && (( edad > COPIA_MAXIMA_S )); then
-    info "No se reinicia: la última copia externa correcta tiene más de $((COPIA_MAXIMA_S / 3600)) horas. Haz una con «sudo skyway copias copia» y vuelve a pedirlo."
+  if ! copia_reciente; then
+    info "No se reinicia: hace falta una copia externa completa de menos de $((COPIA_MAXIMA_S / 3600)) horas, por si el servidor no volviera a arrancar. Hazla con «sudo skyway copias copia» y vuelve a pedirlo."
     return 1
   fi
   # Aparte: el reinicio sigue adelante aunque se cierre la consola desde la que se pide.
