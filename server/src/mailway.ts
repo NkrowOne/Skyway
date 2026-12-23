@@ -877,7 +877,7 @@ async function parseResponse<T>(res: Response, credencial: string, texto = false
     // diciendo que algo no existe: no ha llegado a contestar.
     throw new MailwayError(
       'network',
-      'Mailway no responde en este momento. Vuelve a intentarlo en unos segundos y, si continúa, comprueba la dirección en Ajustes → Correo (Mailway).',
+      'Mailway no responde en este momento. Inténtalo de nuevo en unos segundos. Si el error continúa, comprueba la dirección en Ajustes → Correo (Mailway).',
     );
   }
   if (res.status >= 300 && res.status < 400) {
