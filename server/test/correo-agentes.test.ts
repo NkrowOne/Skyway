@@ -420,7 +420,7 @@ describe('los cambios de Legal (23-12-2026)', () => {
       expect(negocioGet<Json>('SELECT atendida_at FROM captacion_respuestas WHERE id = ?', id)!.atendida_at).toBeNull();
       expect((await call('POST', `/api/captacion-admin/respuestas/${id}/atendida`, persona(), {})).status).toBe(200);
     }
-    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200], ['Son detalles menores de la portada', 200], ['Hay fotos de menores en la web', 423]] as const) {
+    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200], ['Son detalles menores de la portada', 200], ['Hay fotos de menores en la web', 423], ['Hay menores que salen en las fotos sin permiso', 423], ['Se ven menores a 14 años en las fotos', 423], ['Son precios menores que los vuestros', 200]] as const) {
       const id = await llega({ texto });
       expect((await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {})).status).toBe(estado);
     }
