@@ -316,7 +316,7 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
     vuelve();
     await respuestasCaptacionTick();
     expect(esperaPorAvisoDevuelto(cuenta, 1)).toBe(true);
-    expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/El corte por impago espera mientras tanto\.$/) });
+    expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/La suspensión por impago queda en espera\.$/) });
     negocioRun('UPDATE workspaces SET dunning_stage = 0 WHERE id = ?', cuenta);
     negocioRun('DELETE FROM avisos_impago');
   });

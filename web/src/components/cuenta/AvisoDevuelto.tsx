@@ -24,11 +24,11 @@ export function AvisoDevuelto({ workspaceId, etapa, onChanged }: { workspaceId: 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/[.10] px-4 py-3 text-sm sm:flex-row sm:items-center sm:gap-5">
       <p className="min-w-0 flex-1 text-sub">
-        <span className="font-semibold text-err">El correo del cliente ha devuelto el aviso de impago.</span> {suspendida ? 'El fin del contrato' : 'La suspensión'} queda en espera. Corrige
-        el correo de facturación y el aviso saldrá de nuevo.
+        <span className="font-semibold text-err">El aviso de impago no ha llegado al cliente: su correo ha sido devuelto.</span>{' '}
+        {suspendida ? 'El fin del contrato' : 'La suspensión'} queda en espera. Corrige el correo de facturación y el aviso se enviará de nuevo.
       </p>
       <Button variant="secondary" size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setAbierto(true)}>
-        Confirmar que está avisado
+        Confirmar aviso al cliente
       </Button>
       <ConfirmModal
         open={abierto}

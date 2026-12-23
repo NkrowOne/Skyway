@@ -191,7 +191,7 @@ describe('quién puede y con qué límites', () => {
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
     poner(TOPE_DIA - 1, 2 * 3_600_000);
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
-    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Tope de lectura'))).toHaveLength(2);
+    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Límite de lectura'))).toHaveLength(2);
     poner(TOPE_DIA, 25 * 3_600_000);
     expect((await abrir(id)).status).toBe(200);
   });
