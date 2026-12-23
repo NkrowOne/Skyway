@@ -34,7 +34,7 @@ import { corteDeCuenta, type MotivoCorte } from './cortado';
 import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
-import { MailwayError, getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientReceptionClosed, setClientSuspended, workspaceExternalRef } from './mailway';
+import { type MailwayDomain, MailwayError, getClientByRef, listClientDomains, mailwayConfigured, mailwayProject, projectExternalRef, setClientReceptionClosed, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
 import { safeParse } from './util';
 
@@ -50,6 +50,8 @@ interface FilaCorte {
   /** Desde cuándo sus buzones rechazan el correo que llega; null, lo reciben. */
   recepcion_at: number | null;
   recepcion_hecho: number;
+  /** Desde cuándo todos sus dominios reciben el correo en otro proveedor; null, alguno sigue aquí. */
+  correo_fuera_at: number | null;
   intentos: number;
   ultimo_error: string | null;
 }
@@ -112,7 +114,7 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, mot
     // clientes de Mailway suspendidos se conserva: es lo que hay que reactivar.
     // La recepción no: Mailway la abre al reactivar el cliente.
     negocioRun(
-      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, recepcion_at = NULL, recepcion_hecho = 1, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
+      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, recepcion_at = NULL, recepcion_hecho = 1, correo_fuera_at = NULL, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
       objetivo,
       motivo,
       ahora,
@@ -148,11 +150,48 @@ export function levantarCorteDeContrato(workspaceId: string): void {
   programarCorte(workspaceId, 'activo', 'contrato');
 }
 
+/**
+ * Cuánto siguen recibiendo los buzones desde que el dominio usa otro
+ * proveedor: cubre los mensajes que aún llegan por la dirección anterior
+ * (Legal, 23-12-2026).
+ */
+const TRAS_CAMBIO_DE_PROVEEDOR_MS = 3 * 86_400_000;
+
+export interface EstadoRecepcion {
+  cerradaAt: number | null;
+  aplicada: boolean;
+  /** Sus dominios ya reciben en otro proveedor: cuándo se cierran, o se cerraron, sus buzones por ese motivo. */
+  cierreAt: number | null;
+}
+
 /** Estado de la recepción de correo de un contrato terminado; null si su corte no es ese o no ha cerrado ningún buzón. */
-export function recepcionDe(workspaceId: string): { cerradaAt: number | null; aplicada: boolean } | null {
+export function recepcionDe(workspaceId: string): EstadoRecepcion | null {
   const f = negocioGet<FilaCorte>("SELECT * FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'suspendido' AND motivo = 'contrato'", workspaceId);
   if (!f || safeParse<string[]>(f.correo_clientes, []).length === 0) return null;
-  return { cerradaAt: f.recepcion_at, aplicada: f.recepcion_hecho === 1 };
+  return { cerradaAt: f.recepcion_at, aplicada: f.recepcion_hecho === 1, cierreAt: f.correo_fuera_at === null ? null : f.correo_fuera_at + TRAS_CAMBIO_DE_PROVEEDOR_MS };
+}
+
+/**
+ * Cierra la recepción tres días después de que todos los dominios de la cuenta
+ * reciban su correo en otro proveedor. Con los buzones abiertos, el motor se
+ * queda con lo que otros clientes escriben a esa dirección y el nuevo proveedor
+ * no lo recibe. La medición es de Mailway; si no responde, no se cierra nada.
+ */
+export async function cerrarSiRecibeFuera(workspaceId: string, ahora = Date.now()): Promise<void> {
+  const f = negocioGet<FilaCorte>("SELECT * FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'suspendido' AND motivo = 'contrato' AND recepcion_at IS NULL", workspaceId);
+  const clientes = safeParse<string[]>(f?.correo_clientes, []);
+  if (clientes.length === 0 || !mailwayConfigured()) return;
+  const dominios: MailwayDomain[] = [];
+  for (const id of clientes) dominios.push(...(await listClientDomains(id)));
+  const fuera = dominios.length > 0 && dominios.every((d) => d.recepcionExterna === true);
+  negocioRun(
+    "UPDATE cortes_impago SET correo_fuera_at = CASE WHEN ? THEN COALESCE(correo_fuera_at, ?) END WHERE workspace_id = ? AND objetivo = 'suspendido' AND motivo = 'contrato' AND recepcion_at IS NULL",
+    fuera ? 1 : 0,
+    ahora,
+    workspaceId,
+  );
+  const r = recepcionDe(workspaceId);
+  if (r?.cierreAt != null && ahora >= r.cierreAt) programarRecepcion(workspaceId, true, ahora);
 }
 
 /**
@@ -163,7 +202,14 @@ export function recepcionDe(workspaceId: string): { cerradaAt: number | null; ap
 export function programarRecepcion(workspaceId: string, cerrada: boolean, ahora = Date.now()): boolean {
   const actual = recepcionDe(workspaceId);
   if (!actual || (actual.cerradaAt !== null) === cerrada) return false;
-  negocioRun('UPDATE cortes_impago SET recepcion_at = ?, recepcion_hecho = 0, intentos = 0, updated_at = ? WHERE workspace_id = ?', cerrada ? ahora : null, ahora, workspaceId);
+  // Al abrirla se vuelve a contar desde cuándo recibe en otro proveedor: quien la pide abierta puede haber cancelado el cambio.
+  negocioRun(
+    'UPDATE cortes_impago SET recepcion_at = ?, recepcion_hecho = 0, correo_fuera_at = CASE WHEN ? THEN correo_fuera_at END, intentos = 0, updated_at = ? WHERE workspace_id = ?',
+    cerrada ? ahora : null,
+    cerrada ? 1 : 0,
+    ahora,
+    workspaceId,
+  );
   trasGuardar(() => void aplicarCorte(workspaceId).catch(() => undefined));
   return true;
 }
