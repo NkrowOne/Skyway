@@ -918,7 +918,39 @@ function BuzonesCaptacion() {
           ))}
         </ul>
       )}
+      <LecturaAgentes />
     </section>
+  );
+}
+
+function LecturaAgentes() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const q = useQuery({ queryKey: ['correo-agentes'], queryFn: () => api.get<{ activa: boolean }>('/correo-agentes') });
+  const cambiar = useMutation({
+    mutationFn: (activa: boolean) => api.put<{ activa: boolean }>('/correo-agentes', { activa }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['correo-agentes'], r);
+      toast(r.activa ? 'Lectura activada' : 'Lectura desactivada', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <div className="border-t border-line px-4 py-3">
+      {q.isError ? (
+        <ErrorState compact title="No se ha podido cargar la lectura por los agentes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : q.isLoading ? (
+        <Skeleton className="h-6 w-64" />
+      ) : (
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm font-medium">Lectura del correo de Nubimio por los agentes</p>
+          <Toggle checked={q.data?.activa ?? false} disabled={cambiar.isPending} onChange={(v) => cambiar.mutate(v)} label="Lectura del correo de Nubimio por los agentes" />
+        </div>
+      )}
+      <p className="mt-1 text-xs leading-5 text-subtle">
+        Reciben los avisos automáticos sin códigos ni enlaces, y una copia sin datos personales de lo que escriben las personas. Las solicitudes de datos, las reclamaciones y los temas delicados solo los abre una persona.
+      </p>
+    </div>
   );
 }
 

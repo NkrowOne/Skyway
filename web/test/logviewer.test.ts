@@ -1,17 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  advanceView,
-  CHUNK,
-  createViewState,
-  detectLevel,
-  diffLines,
-  freezeLines,
-  markRanges,
-  parseQuery,
-  parseRawLine,
-  tsText,
-  ViewOptions,
-} from '../src/components/LogViewer';
+import { markRanges, parseQuery } from '../src/components/registros/consulta';
+import { detectLevel, parseRawLine, tsText } from '../src/components/registros/lineas';
+import { advanceView, CHUNK, createViewState, diffLines, freezeLines, ViewOptions } from '../src/components/registros/vista';
 
 const OPTS: ViewOptions = { q: '', level: 'all' };
 

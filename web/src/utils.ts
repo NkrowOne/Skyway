@@ -288,6 +288,7 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
 
 /** Los tipos de alerta que crea el servidor. El panel de Nubimio lleva los mismos (`alojamiento.ts`). */
 const TIPO_ALERTA: Record<string, string> = {
+  security: 'Seguridad',
   service_down: 'Servicio interrumpido',
   crash_loop: 'Bucle de reinicios',
   cpu_high: 'CPU alta',
