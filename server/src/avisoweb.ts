@@ -239,6 +239,8 @@ ${aspecto.join('\n')}
 <style>
 body { background: #fff !important; color: #1b1b1b !important; }
 .aviso-legal :is(h1, h2, p, li, strong, a) { color: inherit; text-align: start; }
+/* La web puede sangrar sus titulares: aquí van alineados con el texto. */
+.aviso-legal :is(h1, h2) { padding: 0; }
 .aviso-legal { max-width: 46rem; margin-inline: auto; padding: 2.5rem 1.25rem 4rem; line-height: 1.6; overflow-wrap: anywhere; }
 .aviso-legal h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); line-height: 1.15; margin: 1.5rem 0 1rem; }
 .aviso-legal h2 { font-size: 1.25rem; line-height: 1.3; margin: 2rem 0 0.5rem; }
