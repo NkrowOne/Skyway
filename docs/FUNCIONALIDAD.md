@@ -441,7 +441,7 @@ caído). A quien no pide HTML se le responde el título en JSON
 | Qué pasa | Qué se ve | Quién lo pone |
 | --- | --- | --- |
 | El contenedor no contesta (caído, arrancando, puerto equivocado) | 502 «Error de conexión» o 504 «Tiempo de espera agotado» | las etiquetas del servicio |
-| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido) | 503 «Servicio no disponible» | el proveedor HTTP |
+| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido), o del panel o de Mailway mientras se actualizan | 503 «Servicio no disponible» | el proveedor HTTP |
 | El dominio no es de ningún servicio (también la IP del servidor) | 404 «Web no encontrada» | el proveedor HTTP |
 | Una web estática: dirección que no existe, contraseña, método no admitido, fallo de nginx | 404, 401, 405 y 500 | la imagen de la web (§5.8) |
 
@@ -457,8 +457,9 @@ caído). A quien no pide HTML se le responde el título en JSON
   proveedor HTTP no deja a ningún servicio sin router. No retiene las
   respuestas (SSE, descargas) ni estorba a los WebSocket.
 - **Rutas de último recurso** (`configuracionDeErrores`, en el proveedor
-  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, en
-  reglas de 40 nombres, prioridad −1) y `skyway-error-sin-web`
+  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, los
+  del panel y los de Mailway, en reglas de 40 nombres, prioridad −1) y
+  `skyway-error-sin-web`
   (``PathPrefix(`/`)``, prioridad −2), hacia `noop@internal` (que responde 418)
   con un middleware `errors` que convierte ese 418 en 503 o en 404
   (`statusRewrites`). Quedan por debajo de todo lo demás: etiquetas,
@@ -493,6 +494,11 @@ caído). A quien no pide HTML se le responde el título en JSON
   copia el middleware como los demás (`…@docker`).
 - **Si Skyway no responde**: las webs se siguen sirviendo igual; el error sale
   con su código y el texto de Traefik.
+- **Mientras se actualiza el propio Skyway** (o Mailway), su dominio responde
+  503, nunca 404: la web de Nubimio, la captación y el bot de WhatsApp leen un
+  404 como «eso no existe» y se lo dirían así al cliente. Por el mismo motivo,
+  un 404 de Traefik en la dirección pública de Mailway cuenta para Skyway como
+  «no responde» (`parseResponse`, en `mailway.ts`).
 - La letra (`paginaerrorletra.ts`) es Figtree recortada a los caracteres de
   los textos, con licencia SIL OFL 1.1. Una prueba comprueba que todos los
   textos caben en el recorte: al añadir un texto con un carácter nuevo hay que

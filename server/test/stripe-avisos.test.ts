@@ -9,7 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { apuntarStripeCobro, closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
+import { apuntarStripeCobro, closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, listWorkspaceAlerts, negocioRun, setSetting } from '../src/db';
 import { STRIPE_API_VERSION, createStripeCheckout, ensureStripeCustomer } from '../src/stripe';
 import { hmacSha256 } from '../src/util';
 
@@ -153,7 +153,7 @@ describe('avisos del webhook de Stripe', () => {
     expect(await webhook('evt_dis_1', 'charge.dispute.created', abierta)).toBe(200);
     const a = deDisputa('F-DIS-1');
     expect(a).toHaveLength(1);
-    expect(a[0].workspace_id).toBe(ws.id);
+    expect(listWorkspaceAlerts(ws.id).map((x) => x.id)).toContain(a[0].id);
     expect(a[0].message).toContain('Cuenta DIS-1');
     expect(a[0].message).toContain('fraudulent');
     expect(a[0].message).toMatch(/9 de febrero de 2027/);
