@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, efectosDeAnular, efectosDelFin, hayServicios, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -162,51 +162,91 @@ function Copias({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+type AccionFin = 'terminar' | 'retirar' | 'avisar' | 'anular';
+
+const ACCION_FIN: Record<AccionFin, { boton: string; peligro: boolean }> = {
+  terminar: { boton: 'Terminar el contrato', peligro: true },
+  retirar: { boton: 'Retirar los servicios', peligro: true },
+  avisar: { boton: 'Repetir el aviso', peligro: false },
+  anular: { boton: 'Anular el fin', peligro: false },
+};
+
 function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [abierto, setAbierto] = useState(false);
+  const [abierta, setAbierta] = useState<AccionFin | null>(null);
+  const [dia, setDia] = useState('');
+  const cerrar = () => setAbierta(null);
+  const hecho = (texto: string) => {
+    cerrar();
+    setDia('');
+    toast(texto, 'ok');
+    queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
+    onChanged();
+  };
   const terminar = useMutation({
-    mutationFn: (confirm: string) => api.post<{ finAt: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, { confirm }),
-    onSuccess: (r) => {
-      setAbierto(false);
-      toast(r.avisado ? 'Contrato terminado y cliente avisado por correo' : 'Contrato terminado. No se ha enviado ningún aviso nuevo.', 'ok');
-      queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
-      onChanged();
-    },
+    mutationFn: (confirm: string) =>
+      api.post<{ finAt: number; avisado: boolean; previsto: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, { confirm, date: abierta === 'terminar' && dia ? dia : null }),
+    onSuccess: (r) => hecho(`${r.previsto ? 'Fecha de fin guardada' : 'Contrato terminado'}${r.avisado ? ' y cliente avisado por correo' : '. No se ha enviado ningún aviso nuevo.'}`),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const anular = useMutation({
+    mutationFn: (confirm: string) => api.post<{ cuotas: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato/deshacer`, { confirm }),
+    onSuccess: (r) => hecho(r.avisado ? 'Fin anulado y cliente avisado por correo' : 'Fin anulado'),
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const terminado = estado.finContrato !== null;
+  const conFecha = estado.finPrevisto !== null;
+  const acciones: AccionFin[] = [
+    ...(terminado || conFecha ? (['anular'] as const) : []),
+    ...(terminado && estado.retirados && !estado.avisado ? (['avisar'] as const) : []),
+    ...(!terminado ? (['terminar'] as const) : !estado.retirados && hayServicios(estado) ? (['retirar'] as const) : []),
+  ];
   return (
     <Section title="Fin del contrato">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="min-w-0 text-sm text-sub">{textoFin(estado)}</p>
-        {/* Terminado, repetirlo solo vuelve a enviar el aviso si no salió. */}
-        <Button size="sm" variant={terminado ? 'secondary' : 'danger'} onClick={() => setAbierto(true)}>
-          {terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {acciones.map((a) => (
+            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro ? 'danger' : 'secondary'} onClick={() => setAbierta(a)}>
+              {a === 'terminar' && conFecha ? 'Cambiar la fecha' : ACCION_FIN[a].boton}
+            </Button>
+          ))}
+        </div>
       </div>
-      <Confirmar
-        open={abierto}
-        onClose={() => setAbierto(false)}
-        title={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        nombre={nombre}
-        boton={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        loading={terminar.isPending}
-        onConfirm={(confirm) => terminar.mutate(confirm)}
-      >
-        {terminado ? (
-          <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
-        ) : (
-          <>
-            <p>Se cancelan todas sus cuotas y el cliente recibe un correo: tiene 30 días para descargar sus datos.</p>
-            <p>Si queda consumo por cobrar, emite antes la última factura.</p>
-          </>
-        )}
-      </Confirmar>
+      {abierta && (
+        <Confirmar
+          open
+          onClose={cerrar}
+          title={ACCION_FIN[abierta].boton}
+          nombre={nombre}
+          boton={ACCION_FIN[abierta].boton}
+          peligro={ACCION_FIN[abierta].peligro}
+          loading={terminar.isPending || anular.isPending}
+          onConfirm={(confirm) => (abierta === 'anular' ? anular : terminar).mutate(confirm)}
+        >
+          {abierta === 'terminar' && (
+            <Field label="Último día con servicio" hint="Sin fecha, termina ahora. Hasta 30 días, para que el cliente cambie de proveedor.">
+              <input type="date" className="input" value={dia} min={hoy()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
+            </Field>
+          )}
+          {abierta === 'avisar' ? (
+            <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
+          ) : (
+            <ul className="list-disc space-y-1 pl-5">
+              {(abierta === 'anular' ? efectosDeAnular(estado) : efectosDelFin(estado, abierta === 'terminar' && dia && dia !== hoy() ? dia : null)).map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          )}
+        </Confirmar>
+      )}
     </Section>
   );
 }
+
+/** Hoy en Madrid, AAAA-MM-DD: el mismo día que cuenta el servidor. */
+const hoy = (): string => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date());
 
 function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
   const toast = useToast();
@@ -327,6 +367,7 @@ function Confirmar({
   title,
   nombre,
   boton,
+  peligro = true,
   loading,
   onConfirm,
   children,
@@ -336,6 +377,7 @@ function Confirmar({
   title: string;
   nombre: string;
   boton: string;
+  peligro?: boolean;
   loading: boolean;
   onConfirm: (confirm: string) => void;
   children: React.ReactNode;
@@ -362,7 +404,7 @@ function Confirmar({
           <Button variant="ghost" onClick={cerrar}>
             Cancelar
           </Button>
-          <Button type="submit" variant="danger" loading={loading} disabled={escrito.trim() !== nombre}>
+          <Button type="submit" variant={peligro ? 'danger' : 'primary'} loading={loading} disabled={escrito.trim() !== nombre}>
             {boton}
           </Button>
         </div>

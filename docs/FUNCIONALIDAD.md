@@ -102,9 +102,10 @@ server/src/
   pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
                         confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
-  corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
-                        Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
-  cortado.ts            «este servicio está cortado por impago»: la comprobación única de despliegues, Iniciar y Reiniciar
+  corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
+                        cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
+  cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
+  fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
@@ -1393,17 +1394,39 @@ confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
 «Datos» (`DatosTab.tsx`), con la copia de los datos, el fin del contrato y la
 supresión, en ese orden:
 
-- `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
-  (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
-  traslado de sus dominios durante 30 días, y después se suprime en 30 días
-  como máximo, o antes si lo pide por escrito. Lleva la caducidad de cada dominio. Si el aviso no salió, repetir
-  la llamada lo reintenta (`contratos_fin.aviso_at`).
-  Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
+- `POST /api/workspaces/:id/fin-contrato` `{ confirm, date? }` → `{ finAt, avisado, previsto }`
+  (`fincontrato.ts`). Sin `date`, o con la de hoy, termina en ese momento. Con otra
+  (`AAAA-MM-DD`, hasta 30 días: `400 invalid_end_date`) termina al acabar ese día en
+  Madrid: se guarda en `contratos_fin_previsto`, el cliente recibe la fecha
+  (`legal_fin_previsto`) y todo sigue igual hasta entonces, también las cuotas. Si después
+  de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
+- **En la fecha** (`finesDeContratoTick`, antes de facturar), todo en una transacción: anota
+  `contratos_fin` (idempotente), cancela el plan y las cuotas (guarda cómo estaban en
+  `contratos_fin.antes`) y pide el corte de la web y el correo, el mismo que el del impago
+  con `cortes_impago.motivo = 'contrato'`. Las claves de IA responden 403 y no se crean
+  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**: los buzones siguen
+  recibiendo, para entregar sus mensajes al cliente. Pagar una factura antigua no levanta
+  este corte, y una factura sin pagar se reclama sin anunciar una suspensión.
+- El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
+  descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
+  sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
+  antes si lo pide por escrito. Un aviso que no sale se repite cada hora
+  (`contratos_fin.aviso_at`).
+- `POST /api/workspaces/:id/fin-contrato/deshacer` `{ confirm }` → `{ cuotas, avisado }`:
+  quita la fecha o anula el fin, y vuelven el plan, las cuotas, la web y el correo. Deshecho
+  el mismo día se factura como si no hubiera terminado; después, desde ese momento. Con la
+  cuenta suspendida por impago, los servicios esperan al pago. No se puede con la supresión
+  pedida (`409 deletion_requested`). Se avisa solo a quien sabía que terminaba
+  (`legal_fin_anulado`, pendiente en `contratos_fin_anulado` hasta que sale).
+- Los contratos que terminaron antes de existir este corte no se cortan automáticamente:
+  salen en «Pendiente» (`contrato_con_servicios`) y una persona retira sus servicios con el
+  mismo botón.
+- Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
   posterior), ese fin deja de contar y queda en la actividad
   (`contrato_reanudado`): hay que terminar otra vez para suprimir, y los 5 años
   de sus documentos cuentan desde el último fin. Con una suscripción o un
-  proyecto en marcha no vence ninguno (`reanudarContratos`, en `legal.ts`).
+  proyecto en marcha no vence ninguno (`reanudarContratos`, en `legal.ts`). La web y el
+  correo vuelven con una cuota activa que no sea solo la de un dominio (`levantarAlVolver`).
 - `POST /api/workspaces/:id/supresion` `{ confirm, via, renuncia? }` →
   `200 { supresion }` (hecha) o `202` (pendiente). `via`: `correo_cuenta`,
   `sesion_cliente` o `fin_contrato` (cómo se comprobó que es el cliente).
@@ -1415,7 +1438,8 @@ supresión, en ese orden:
   escrito en `renuncia` (`409 delivery_missing`). `fin_contrato` exige además
   que el aviso haya salido (`409 notice_missing`). Idempotente: una supresión
   por cuenta. Las dos rutas POST admiten 5 peticiones por minuto.
-- `GET /api/workspaces/:id/supresion` → `{ finContrato, descargaHasta, deuda, archivadosQueSeBorran, supresion }`.
+- `GET /api/workspaces/:id/supresion` → `{ finContrato, finPrevisto, finMaximo, servicios, retirados, avisado,
+  anualidades, impago, descargaHasta, deuda, archivadosQueSeBorran, supresion }`.
 
 Pasos, en este orden e idempotentes (`pasos` en la fila):
 1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
@@ -5302,7 +5326,7 @@ ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
 commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
-(la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
+(`contract_ended` si el corte es por fin de contrato, §3.3; la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
 venga de donde venga. Los que pide una persona (`deploy`, `deploy-all`,
 `rollback`, una pila o plantilla nueva) responden ese mismo 409; los demás (un
 aviso de GitHub, la consulta periódica, una web subida, las variables de correo)

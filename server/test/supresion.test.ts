@@ -269,7 +269,7 @@ describe('quién y cuándo', () => {
 
     vi.setSystemTime(Date.now() + 1000);
     const otra = await terminar();
-    expect(otra.json).toEqual({ finAt: Date.now(), avisado: true });
+    expect(otra.json).toEqual({ finAt: Date.now(), avisado: true, previsto: false });
     expect(correo.enviados.filter((m) => m.kind === 'legal_fin_contrato')).toHaveLength(2);
   });
 

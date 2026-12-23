@@ -6586,8 +6586,8 @@ export function revokeCaptacionKey(keyId: string): boolean {
  * - `recordatorios_renovacion`: UNA fila por cuenta, fecha de renovación y
  *   aviso (30 o 7 días antes). La clave única hace que cada recordatorio salga
  *   una sola vez aunque el ciclo pase cien veces o se reinicie a mitad.
- * - `cortes_impago`: lo que el impago tiene pendiente en una cuenta fuera de la
- *   base de datos (parar la web, suspender el correo o deshacerlo al pagar).
+ * - `cortes_impago`: lo que el impago o el fin del contrato tienen pendiente en
+ *   una cuenta fuera de la base de datos (parar la web, suspender el correo o deshacerlo).
  *   Docker y Mailway pueden no estar: el trabajo se guarda y se reintenta en el
  *   ciclo siguiente.
  * - `cortes_impago_servicios`: los servicios que paró el impago. Al pagar solo
@@ -6676,6 +6676,8 @@ function ensureRenovacionesSchema(): void {
       UNIQUE (dominio, expira_at)
     );
   `);
+  // Por qué está cortada: el impago (se deshace al pagar) o el fin del contrato (al deshacerlo o si el cliente vuelve).
+  ensureColumn('cortes_impago', 'motivo', "TEXT NOT NULL DEFAULT 'impago'");
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // Avisos de cada periodo: cuándo salió cada uno y el último intento, para
@@ -7104,6 +7106,25 @@ function ensureSupresionesSchema(): void {
   `);
   // Cuándo se avisó al cliente: desde ahí cuentan sus 30 días para descargar.
   ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
+  // El plan y las cuotas que canceló el fin del contrato, en JSON y como estaban, para poder deshacerlo.
+  ensureColumn('contratos_fin', 'antes', 'TEXT');
+  // Fin con fecha: hasta ese día los servicios siguen en marcha. Al llegar pasa
+  // a `contratos_fin`, que solo guarda contratos ya terminados.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS contratos_fin_previsto (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      fin_at INTEGER NOT NULL,
+      aviso_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    -- Fin deshecho cuyo aviso al cliente aún no ha salido: hasta entonces cree que se queda sin servicio.
+    CREATE TABLE IF NOT EXISTS contratos_fin_anulado (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      fin_at INTEGER NOT NULL,
+      terminado INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
   // Con deuda: cuándo se borraron los datos que se guardaban para cobrar.
   ensureColumn('supresiones', 'cobro_cerrado_at', 'INTEGER');
   // Ficha del cliente en Stripe (`stripeficha.ts`): su id mientras no se elimina,

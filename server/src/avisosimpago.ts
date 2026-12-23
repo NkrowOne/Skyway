@@ -133,6 +133,15 @@ export function olvidarAvisos(workspaceId: string): void {
 }
 
 /**
+ * El aviso de una factura vencida tras el fin del contrato no lleva fecha de
+ * suspensión, porque ya no queda nada que suspender. Si el fin se deshace, tiene
+ * que salir otra vez con ella: sin esa fecha el impago no avanza.
+ */
+export function repetirAvisoConFecha(workspaceId: string): void {
+  negocioRun('DELETE FROM avisos_impago WHERE workspace_id = ? AND etapa = 1 AND enviado_en IS NOT NULL AND limite_en IS NULL', workspaceId);
+}
+
+/**
  * Al quitar la exención de una cuenta (su reclamación ya está contestada), el
  * corte queda como mínimo a 7 días (condición de Legal, 22-12-2026). Si eso
  * retrasa la fecha comunicada, se olvida el segundo aviso para que salga otro

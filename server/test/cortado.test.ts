@@ -43,7 +43,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 
 import { buildApp } from '../src/app';
 import { cortesImpagoTick, programarCorte } from '../src/corteimpago';
-import { cortadoPorImpago, ERROR_CORTADO, MOTIVO_RETENIDO } from '../src/cortado';
+import { corteDeServicio, TEXTOS_CORTE } from '../src/cortado';
 import {
   closeDb,
   createDeployment,
@@ -151,7 +151,7 @@ describe('web cortada por impago', () => {
       `/api/projects/${c.p.id}/stacks`,
     ]) {
       const r = await pedir(url, c.titular);
-      expect([url, r.statusCode, r.json()]).toEqual([url, 409, { error: ERROR_CORTADO, code: 'suspended_for_nonpayment' }]);
+      expect([url, r.statusCode, r.json()]).toEqual([url, 409, { error: TEXTOS_CORTE.impago.error, code: 'suspended_for_nonpayment' }]);
     }
     expect(getService(c.web.id)?.stopped_at).toBeTruthy();
     expect(listDeployments(c.web.id)).toHaveLength(0);
@@ -169,8 +169,8 @@ describe('web cortada por impago', () => {
     // Sin contenedores de verdad la acción no llega a buen fin: lo que cuenta es que el impago no la rechaza.
     expect((await pedir(`/api/services/${c.web.id}/start`, admin)).json().code).toBeUndefined();
     expect((await pedir(`/api/services/${c.base.id}/restart`, c.titular)).json().code).toBeUndefined();
-    expect(cortadoPorImpago(c.web)).toBe(true);
-    expect(cortadoPorImpago(c.base)).toBe(false);
+    expect(corteDeServicio(c.web)).toBe('impago');
+    expect(corteDeServicio(c.base)).toBeNull();
   });
 
   it('un aviso de GitHub queda retenido, no borra la parada y se despliega una sola vez al pagar', async () => {
@@ -181,8 +181,8 @@ describe('web cortada por impago', () => {
     expect(getService(c.repo.id)?.stopped_at).toBeTruthy();
     const retenidos = listDeployments(c.repo.id);
     expect(retenidos.map((d) => [d.status, d.error])).toEqual([
-      ['canceled', MOTIVO_RETENIDO],
-      ['canceled', MOTIVO_RETENIDO],
+      ['canceled', TEXTOS_CORTE.impago.retenido],
+      ['canceled', TEXTOS_CORTE.impago.retenido],
     ]);
 
     docker.acciones = [];
@@ -205,7 +205,7 @@ describe('web cortada por impago', () => {
     const sitio = createService(c.p.id, 'sitio', 'sitio', 'image', { image: 'nginx:1.27.0', port: 8080, domains: [], staticSite: {} } as never);
     await llevarA(c.ws.id, 'suspendido');
     const d = publicarWeb(sitio.id, 'manual');
-    expect(d?.error).toBe(MOTIVO_RETENIDO);
+    expect(d?.error).toBe(TEXTOS_CORTE.impago.retenido);
     expect(getService(sitio.id)?.stopped_at).toBeTruthy();
   });
 
@@ -234,7 +234,7 @@ describe('web cortada por impago', () => {
     await llevarA(c.ws.id, 'suspendido');
     expect(docker.acciones).toContain(`stop:${c.web.id}`);
     const fila = listDeployments(c.web.id).find((x) => x.id === d.id);
-    expect([fila?.status, fila?.error]).toEqual(['canceled', MOTIVO_RETENIDO]);
+    expect([fila?.status, fila?.error]).toEqual(['canceled', TEXTOS_CORTE.impago.retenido]);
     expect(getService(c.web.id)?.stopped_at).toBeTruthy();
   });
 
@@ -286,7 +286,7 @@ describe('web cortada por impago', () => {
     try {
       await llevarA(c.ws.id, 'suspendido');
       expect(docker.acciones).toEqual([]);
-      expect(cortadoPorImpago(c.web)).toBe(false);
+      expect(corteDeServicio(c.web)).toBeNull();
     } finally {
       setSetting(MAILWAY_SETTING.serviceId, '');
     }

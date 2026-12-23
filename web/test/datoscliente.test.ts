@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { EstadoDatos, Supresion, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
+import { EstadoDatos, Supresion, avisoArchivados, efectosDeAnular, efectosDelFin, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
 
 const DIA = 86_400_000;
 const AHORA = Date.UTC(2027, 0, 20, 12);
-const estado = (e: Partial<EstadoDatos> = {}): EstadoDatos => ({ finContrato: AHORA - DIA, descargaHasta: AHORA + 29 * DIA, deuda: false, archivadosQueSeBorran: 0, supresion: null, ...e });
+const estado = (e: Partial<EstadoDatos> = {}): EstadoDatos => ({
+  finContrato: AHORA - DIA, finPrevisto: null, finMaximo: '2027-02-19', servicios: { web: true, correo: true, ia: false }, retirados: true, avisado: true, anualidades: [], impago: false,
+  descargaHasta: AHORA + 29 * DIA, deuda: false, archivadosQueSeBorran: 0, supresion: null, ...e,
+});
 const supresion = (s: Partial<Supresion> = {}): Supresion => ({
   estado: 'hecha', motivo: null, pasos: {}, deuda: false, anonimizada: true, pedidaEn: 1, hechaEn: 2, certificadoEn: 3, certificadoEnEspera: false, borradoRealEn: null, borradoRealFalta: null, cobroCerradoEn: null, stripe: null, ...s,
 });
@@ -58,5 +61,29 @@ describe('pestaña «Datos» de la cuenta', () => {
   it('el texto del contrato dice si sigue activo o hasta cuándo se descarga', () => {
     expect(textoFin(estado({ finContrato: null, descargaHasta: null }))).toBe('El contrato sigue activo.');
     expect(textoFin(estado())).toMatch(/terminado el .+ hasta el /);
+  });
+
+  it('con fecha de fin, o terminado con los servicios en marcha, el estado lo dice', () => {
+    expect(textoFin(estado({ finContrato: null, finPrevisto: AHORA + 5 * DIA }))).toContain('Hasta ese día, los servicios siguen activos.');
+    expect(textoFin(estado({ retirados: false }))).toContain('Los servicios siguen activos.');
+    expect(textoFin(estado())).not.toContain('siguen activos');
+  });
+
+  it('antes de confirmar el fin dice qué se retira, cuándo y hasta cuándo se descarga', () => {
+    const activa = estado({ finContrato: null, descargaHasta: null, retirados: false, avisado: false, anualidades: [{ nombre: 'Web', venceAt: AHORA + 4 * DIA }] });
+    const hoy = efectosDelFin(activa, null, AHORA).join('\n');
+    expect(hoy).toMatch(/^Ahora, la web deja de estar publicada y se cierra el acceso a los buzones\. No se elimina nada\./);
+    expect(hoy).not.toMatch(/IA|cuota anual/);
+    expect(efectosDelFin(activa, '2027-01-30', AHORA).join('\n')).toContain('La cuota anual «Web» vence el');
+    expect(efectosDelFin(activa, '2027-01-22', AHORA).join('\n')).not.toContain('La cuota anual');
+    // Un contrato que ya había terminado solo retira lo que seguía en marcha.
+    expect(efectosDelFin(estado({ retirados: false }), null, AHORA).join('\n')).not.toContain('Se cancelan el plan');
+    expect(efectosDelFin(estado({ finContrato: null, servicios: { web: false, correo: false, ia: false } }), null, AHORA)[0]).toBe('El contrato termina ahora. No se elimina nada.');
+  });
+
+  it('antes de anularlo dice qué vuelve, y que con un impago espera al pago', () => {
+    expect(efectosDeAnular(estado({ finContrato: null, finPrevisto: AHORA }))).toHaveLength(1);
+    expect(efectosDeAnular(estado()).join(' ')).toContain('vuelven en unos minutos');
+    expect(efectosDeAnular(estado({ impago: true })).join(' ')).toContain('al registrar el pago');
   });
 });

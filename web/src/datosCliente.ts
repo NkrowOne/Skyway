@@ -32,6 +32,20 @@ export interface Supresion {
 
 export interface EstadoDatos {
   finContrato: number | null;
+  /** Contrato con fecha de fin que aún no ha llegado. */
+  finPrevisto: number | null;
+  /** Último día que se puede elegir, AAAA-MM-DD. */
+  finMaximo: string;
+  /** Lo que tiene la cuenta y retira el fin del contrato. */
+  servicios: { web: boolean; correo: boolean; ia: boolean };
+  /** El fin ya ha retirado la web y el correo. */
+  retirados: boolean;
+  /** El cliente ha recibido el correo del fin (o de su fecha). */
+  avisado: boolean;
+  /** Cuotas anuales que vencen antes de la última fecha posible. */
+  anualidades: { nombre: string; venceAt: number }[];
+  /** Suspendida por impago. */
+  impago: boolean;
   descargaHasta: number | null;
   deuda: boolean;
   /** Documentos archivados que no prueban un contrato ni un pago: se borran al suprimir. */
@@ -106,8 +120,44 @@ export function avisoArchivados(n: number): string | null {
   return `${cuantos} un contrato ni un pago. Si hay que conservar alguno, súbelo antes con el tipo que le corresponde (por ejemplo, «Factura o justificante de pago»).`;
 }
 
+const DIA = 86_400_000;
+/** Lo que tiene el cliente para descargar sus datos desde el fin (`DIAS_DESCARGA` del servidor). */
+const DIAS_DESCARGA = 30;
+
 export function textoFin(e: EstadoDatos): string {
+  if (e.finPrevisto !== null) return `El contrato termina el ${fmtDate(e.finPrevisto)}. Hasta ese día, los servicios siguen activos.`;
   if (e.finContrato === null) return 'El contrato sigue activo.';
   const fin = `Contrato terminado el ${fmtDate(e.finContrato)}.`;
-  return e.descargaHasta === null ? fin : `${fin} Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.`;
+  const servicios = e.retirados ? '' : hayServicios(e) ? ' Los servicios siguen activos.' : '';
+  return e.descargaHasta === null ? `${fin}${servicios}` : `${fin}${servicios} Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.`;
+}
+
+export const hayServicios = (e: EstadoDatos): boolean => e.servicios.web || e.servicios.correo || e.servicios.ia;
+
+const mayuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? ''));
+
+/** Qué se retira, en qué fecha y hasta cuándo se pueden descargar los datos: se lee antes de confirmar. `dia`, AAAA-MM-DD; null, ahora. */
+export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.now()): string[] {
+  const { web, correo, ia } = e.servicios;
+  const fecha = dia === null ? ahora : Date.parse(`${dia}T12:00:00Z`);
+  const retira = enumerar([...(web ? ['la web deja de estar publicada'] : []), ...(correo ? ['se cierra el acceso a los buzones'] : []), ...(ia ? ['las claves de IA dejan de funcionar'] : [])]);
+  const cuando = dia === null ? 'ahora' : `al terminar el ${fmtDate(fecha)}`;
+  const anual = e.anualidades.filter((a) => dia !== null && a.venceAt < fecha);
+  return [
+    retira ? `${mayuscula(cuando)}, ${retira}. No se elimina nada.` : `El contrato termina ${cuando}. No se elimina nada.`,
+    ...(correo ? ['Los buzones siguen recibiendo mensajes, para entregarlos al cliente.'] : []),
+    `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + DIAS_DESCARGA * DIA)}.`,
+    e.finContrato !== null ? '' : 'Se cancelan el plan y todas las cuotas, y el cliente recibe un correo con estas fechas.',
+    ...anual.map((a) => `La cuota anual «${a.nombre}» vence el ${fmtDate(a.venceAt)}: se factura completa si el contrato termina después.`),
+  ].filter(Boolean);
+}
+
+/** Qué vuelve al anular el fin. */
+export function efectosDeAnular(e: EstadoDatos): string[] {
+  if (e.finPrevisto !== null) return ['El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.'];
+  return [
+    'Vuelven el plan y las cuotas que tenía la cuenta. Desde el segundo día, los días sin servicio no se facturan.',
+    ...(!e.retirados ? [] : [e.impago ? 'La cuenta está suspendida por impago: la web y el correo vuelven al registrar el pago.' : 'La web y el acceso al correo vuelven en unos minutos.']),
+  ];
 }

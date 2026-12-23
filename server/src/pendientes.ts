@@ -37,6 +37,7 @@ import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { paradaIaInterna } from './iainterna';
 import { mailwayConfigured } from './mailway';
+import { contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
@@ -927,7 +928,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
   const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; n: number }>(
     `SELECT m.id, m.workspace_id, w.name AS cuenta, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
-            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_supresion', 'alta_web')) AS urgente
+            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        LEFT JOIN avisos_impago a ON a.correo_id = m.id AND a.workspace_id = m.workspace_id AND a.etapa = w.dunning_stage AND a.limite_en IS NOT NULL
       WHERE m.devuelto_at > ? AND m.to_addr <> ''
@@ -1013,6 +1014,25 @@ function recogerContratosTerminados(ahora: number): Borrador[] {
       desde: c.desde,
     };
   });
+}
+
+/** Contratos con fin que no se ha aplicado y que decide una persona (`contratosPorRevisar`). */
+function recogerFinesPorRevisar(ahora: number): Borrador[] {
+  return contratosPorRevisar(ahora).map((c): Borrador => ({
+    id: `fin-contrato-revisar:${c.id}`,
+    tipo: c.motivo === 'en_marcha' ? 'contrato_con_servicios' : 'fin_contrato_sin_aplicar',
+    grupo: 'facturacion',
+    gravedad: 'atencion',
+    titulo: `${c.motivo === 'en_marcha' ? 'Contrato terminado con servicios activos' : 'Fin de contrato sin aplicar'}: ${c.nombre}`,
+    detalle:
+      c.motivo === 'en_marcha'
+        ? `El contrato terminó el ${fechaCorreo(c.desde)} y la web o el correo siguen activos. Revisa la cuenta y retira los servicios si procede.`
+        : `La fecha de fin era el ${fechaCorreo(c.desde)}, pero el cliente ha contratado otro servicio después. Termina el contrato o anula la fecha.`,
+    cuenta: { id: c.id, nombre: c.nombre },
+    enlace: `/workspaces/${c.id}?tab=datos`,
+    accion: 'Abrir la cuenta',
+    desde: c.desde,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1644,7 +1664,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
   const devueltos = seguro('correos devueltos', [] as Borrador[], () => recogerDevueltos(ahora));
   const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
-  const contratos = seguro('contratos terminados', [] as Borrador[], () => recogerContratosTerminados(ahora));
+  const contratos = seguro('contratos terminados', [] as Borrador[], () => [...recogerContratosTerminados(ahora), ...recogerFinesPorRevisar(ahora)]);
   const ia = seguro('IA', vacio, () => recogerIa());
   const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
     fallo('plataforma', err);

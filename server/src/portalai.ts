@@ -13,6 +13,7 @@ import { aiUsageBreakdown, aiUsageSummary } from './aiusage';
 import { getBillingProfile } from './company';
 import { countLiveWorkspaceApiKeys, createWorkspaceApiKey, getWorkspace, listWorkspaceApiKeys } from './db';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import { WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -136,7 +137,7 @@ export type PortalAiBlock = 'not_enabled' | 'suspended' | 'limit' | 'disabled';
 
 /** Por qué la cuenta no puede crear una clave ahora (o null si puede). Mismo orden que los errores del alta. */
 export function aiKeyBlock(ws: WorkspaceRow, selfService: boolean): PortalAiBlock | null {
-  if (!selfService) return 'disabled';
+  if (!selfService || corteDeCuenta(ws.id) === 'contrato') return 'disabled';
   if (!ws.ai_enabled) return 'not_enabled';
   if (ws.ai_suspended) return 'suspended';
   if (countLiveWorkspaceApiKeys(ws.id) >= getAiAccountDefaults().maxKeys) return 'limit';

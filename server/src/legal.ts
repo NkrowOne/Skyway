@@ -325,6 +325,19 @@ export function finDeContrato(workspaceId: string): number | null {
   );
 }
 
+/** Días que tiene el cliente para descargar sus datos tras el fin del contrato (cláusula 13). */
+export const DIAS_DESCARGA = 30;
+
+/**
+ * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
+ * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
+ */
+export function finDeDescarga(workspaceId: string): number | null {
+  if (finDeContrato(workspaceId) === null) return null;
+  const c = negocioGet<{ fin_at: number; aviso_at: number | null }>('SELECT fin_at, aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
+  return c ? Math.max(c.fin_at, c.aviso_at ?? 0) + DIAS_DESCARGA * 86_400_000 : null;
+}
+
 /**
  * Un cliente que se va y vuelve (Legal, 22-12-2026): los 5 años cuentan desde
  * el fin del último servicio, así que el fin anterior deja de contar y sus

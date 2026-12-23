@@ -21,6 +21,8 @@ import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/comp
 import { cortesImpagoTick } from '../src/corteimpago';
 import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, setSetting, transaction, trasGuardar } from '../src/db';
 import { contratosAutomaticosTick } from '../src/firmaautomatica';
+import { deshacerFin, finesDeContratoTick, ponerFinDeContrato } from '../src/fincontrato';
+import { finDeContrato } from '../src/legal';
 import { generatePortalKey } from '../src/portalauth';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
@@ -123,6 +125,7 @@ async function tareas(): Promise<void> {
   await espera();
   for (const pausa of [11 * 60_000, 7 * 3_600_000]) {
     vi.setSystemTime(Date.now() + pausa);
+    await finesDeContratoTick(Date.now());
     billingAutomationTick(new Date());
     await espera();
     await quotesTick(Date.now());
@@ -362,5 +365,54 @@ describe('Skyway se apaga a mitad de la facturación y del impago', () => {
     expect(r.fallos).toEqual([]);
     expect(cuenta(ia)).toMatchObject({ dunning_stage: 0, ai_suspended: 0 });
     expect(negocioGet('SELECT objetivo FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id)).toEqual({ objetivo: 'activo' });
+  });
+});
+
+describe('Skyway se apaga a mitad del fin de un contrato', () => {
+  const corte = () => negocioGet('SELECT objetivo, motivo FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id);
+  const cuotas = () => negocioAll<{ status: string }>('SELECT status FROM workspace_subscriptions WHERE workspace_id = ?', cuenta(ia).id).map((x) => x.status);
+  /** Quien lo pide repite su petición: si ya estaba hecha, la respuesta es un aviso y no un fallo. */
+  const pedir = (accion: () => Promise<unknown>) => async (): Promise<{ status: number }> => {
+    await accion().catch((e: { status?: number }) => {
+      if (e.status !== 409) throw e;
+    });
+    return { status: 200 };
+  };
+
+  it('lo termina hoy: cancela, corta y avisa una vez', async () => {
+    const r = await probar(activo(ia, 3), pedir(() => ponerFinDeContrato(cuenta(ia).id, null)));
+    expect(r.fallos).toEqual([]);
+    expect(r.cortes).toBeGreaterThan(2);
+    expect(finDeContrato(cuenta(ia).id)).not.toBeNull();
+    expect([corte(), cuotas()]).toEqual([{ objetivo: 'suspendido', motivo: 'contrato' }, ['cancelled']]);
+    expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'legal_fin_contrato' AND status = 'sent'")).toHaveLength(1);
+  });
+  it('llega la fecha de fin', async () => {
+    const r = await probar(
+      async () => {
+        await activo(ia, 3)();
+        await ponerFinDeContrato(cuenta(ia).id, new Date(Date.now() + 2 * DIA).toISOString().slice(0, 10));
+        await espera();
+        vi.setSystemTime(Date.now() + 4 * DIA);
+      },
+      pedir(() => finesDeContratoTick(Date.now())),
+    );
+    expect(r.fallos).toEqual([]);
+    expect([corte(), cuotas()]).toEqual([{ objetivo: 'suspendido', motivo: 'contrato' }, ['cancelled']]);
+  });
+  it('se deshace', async () => {
+    const r = await probar(
+      async () => {
+        await activo(ia, 3)();
+        await ponerFinDeContrato(cuenta(ia).id, null);
+        await espera();
+        await cortesImpagoTick();
+        vi.setSystemTime(Date.now() + 2 * DIA);
+      },
+      pedir(() => deshacerFin(cuenta(ia).id)),
+    );
+    expect(r.fallos).toEqual([]);
+    expect(finDeContrato(cuenta(ia).id)).toBeNull();
+    expect([corte(), cuotas()]).toEqual([{ objetivo: 'activo', motivo: 'contrato' }, ['active']]);
   });
 });
