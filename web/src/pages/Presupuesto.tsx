@@ -993,8 +993,8 @@ function AceptarModal({ open, quote, onClose, onDone }: { open: boolean; quote: 
     <Modal open={open} onClose={onClose} title="Registrar aceptación" dirty={!!(nombre.trim() || nota.trim())}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-sub">
-          Para cuando el cliente acepta por otra vía (correo, teléfono, firma en papel). El efecto es el mismo que al aceptar desde su enlace: cuenta, factura y
-          cuotas. Después el presupuesto ya no se puede modificar.
+          Para un cliente que acepta por correo, por teléfono o en papel. Crea la cuenta, la factura y las cuotas, como al aceptar desde su enlace. Después,
+          el presupuesto ya no se puede modificar.
         </p>
         <Field label="Persona que acepta" hint="Opcional. Por ejemplo, la persona que confirmó la aceptación.">
           <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={quote.contactName || quote.customerName} />

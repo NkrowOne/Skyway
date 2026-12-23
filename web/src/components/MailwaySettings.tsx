@@ -177,7 +177,7 @@ export default function MailwaySettings() {
 
       <Field
         label="Servicio del panel de Mailway"
-        hint="Opcional. Si Mailway se despliega con Skyway en este servidor, las peticiones se envían por la red interna, sin salir a internet."
+        hint="Opcional. Si Mailway está en este servidor, las peticiones van por la red interna."
       >
         <select className="input" value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
           <option value="">Ninguno (usar la URL pública)</option>
@@ -235,7 +235,7 @@ export default function MailwaySettings() {
       {cfg.configured && (
         <Field
           label="Plan predeterminado de los proyectos"
-          hint="Plan con el que se crea el cliente de correo cuando lo activa el propietario de un proyecto. Solo un administrador puede elegir otro."
+          hint="Se aplica cuando el propietario de un proyecto activa el correo. Solo un administrador puede elegir otro."
         >
           <select
             className="input"
@@ -345,14 +345,12 @@ export default function MailwaySettings() {
           </summary>
           <div className="details-body mt-2 space-y-1.5 text-xs leading-5 text-subtle">
             <p>
-              Traefik lee cada 15 s las rutas de los dominios de marca blanca y de autoconfiguración de Mailway a través de Skyway,
-              que solo admite reglas de dominio hacia los contenedores de Mailway.
+              Traefik lee cada 15 segundos las rutas de los dominios de Mailway.
               {bridge.syncedAt ? ` Última lectura correcta: ${timeAgo(bridge.syncedAt)}.` : ''}
             </p>
             {bridge.error && <p className="text-warn">{bridge.error} Se mantiene la última configuración correcta.</p>}
             <p>
-              Eliminar el token o cambiar la dirección no retira estas rutas, para que el webmail de los clientes siga
-              funcionando; solo las retira «Desconectar Mailway».
+              Para que el webmail de los clientes siga funcionando, estas rutas solo se retiran con «Desconectar Mailway».
             </p>
             {bridge.dropped.length > 0 && (
               <>
@@ -370,9 +368,8 @@ export default function MailwaySettings() {
       {(cfg.previousHosts?.length ?? 0) > 0 && (
         <div className="border-t border-line pt-3 text-xs">
           <p className="mb-1.5 text-subtle">
-            Nombres que fueron de Mailway y siguen reservados ({cfg.previousHosts!.length}). Su DNS puede seguir apuntando a este servidor
-            y los titulares pueden tenerlos configurados como servidor de correo o webmail, por lo que ningún servicio de un cliente puede
-            asignárselos hasta que los liberes.
+            Nombres que fueron de Mailway y siguen reservados ({cfg.previousHosts!.length}), porque algún titular puede tenerlos configurados.
+            Ningún servicio puede utilizarlos hasta que los liberes.
           </p>
           <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
             {cfg.previousHosts!.map((h) => (

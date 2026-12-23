@@ -340,8 +340,7 @@ function RegistrosCreados() {
         confirmLabel="Restaurar"
       />
       <p className="mb-1.5 text-subtle">
-        Registros creados automáticamente ({lista.length}). Cada nombre queda reservado al proyecto para el que se creó, aunque deje de
-        usarse, hasta que elimines aquí su registro.
+        Registros creados automáticamente ({lista.length}). Cada nombre queda reservado a su proyecto hasta que elimines aquí el registro.
       </p>
       {lista.length === 0 ? (
         <p className="text-subtle">Todavía no se ha creado ningún registro.</p>

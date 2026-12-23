@@ -224,10 +224,9 @@ export function CloudflareDialog({
           {porRegistro && p.summary.conflict > 0 && (
             <div className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs text-sub">
               <p>
-                Marca en cada conflicto si se reemplaza. Mailway guarda una copia de los registros reemplazados, para poder restaurarlos. Si el
-                dominio recibe actualmente correo en otro proveedor, dejará de recibirlo allí en cuanto se cambie el MX: hazlo solo al
-                trasladar el correo a este servidor, y conserva el resto (autodiscover, el <span className="font-mono">mail.</span> del
-                hosting) hasta terminar la importación y la reconfiguración de los dispositivos.
+                Marca los registros que se reemplazan; Mailway guarda una copia para restaurarlos. Si el dominio recibe el correo en otro proveedor,
+                dejará de recibirlo allí en cuanto cambie el MX: hazlo solo al trasladar el correo y conserva los demás (autodiscover,{' '}
+                <span className="font-mono">mail.</span>) hasta configurar los dispositivos.
               </p>
               {cambioProveedor.length > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">

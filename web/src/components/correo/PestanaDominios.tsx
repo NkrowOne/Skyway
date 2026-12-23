@@ -128,9 +128,8 @@ export function DomainsTab({
               <CopyButton value={prueba.record.content} title="Copiar valor" className="-my-0.5" />
             </dl>
             <p className="text-xs leading-5">
-              Los registros se añaden en el panel del proveedor donde gestionas el dominio, en «DNS» o «Zona DNS». Si el
-              proveedor añade el dominio al nombre automáticamente, escribe solo {parteDelNombre(prueba.record)}. Puedes cerrar esta
-              página: cuando vuelvas a introducir el dominio, aparecerá el mismo registro.
+              Añádelo en el panel del proveedor del dominio, en «DNS» o «Zona DNS». Si el proveedor completa el nombre con el dominio, escribe
+              solo {parteDelNombre(prueba.record)}. Puedes cerrar esta página: el registro será el mismo cuando vuelvas.
             </p>
             {prueba.aviso && (
               <p role="status" className="flex items-start gap-1.5 text-xs leading-5 text-txt">
@@ -158,26 +157,23 @@ export function DomainsTab({
             </p>
             <ul className="list-disc space-y-1 pl-5 text-xs leading-5">
               <li>
-                Para trasladar el correo, crea primero aquí los buzones y cambia el MX cuando estén listos. No importes el fichero de
-                zona ni reemplaces el MX en Cloudflare antes de ese momento: el correo se repartiría entre los dos proveedores.
+                Para trasladar el correo, crea primero aquí los buzones y cambia el MX cuando estén listos. Hasta entonces, no importes el
+                fichero de zona: el correo se repartiría entre los dos proveedores.
               </li>
               {mailwayEncamina ? (
                 <>
                   <li>
-                    Para usar este servidor solo para enviar (por ejemplo, desde la web), no cambies el MX. Si el dominio ya tiene un
-                    SPF, complétalo con el valor que se indique en la tarjeta del dominio en lugar de sustituirlo.
+                    Para usar este servidor solo para enviar, no cambies el MX. Si el dominio ya tiene un SPF, complétalo con el valor de su
+                    tarjeta, sin sustituirlo.
                   </li>
                   <li>
-                    Mientras el MX siga allí, la tarjeta del dominio indicará cómo se entrega el correo que se envíe a este dominio
-                    desde este servidor (la web, otros buzones).
+                    Mientras el MX siga allí, la tarjeta del dominio indicará cómo se entrega el correo que le envíe este servidor.
                   </li>
                 </>
               ) : (
                 <li>
-                  Según la versión del servidor de correo, el correo enviado desde aquí a direcciones de este dominio (por ejemplo, el
-                  formulario de contacto de la web) puede permanecer en este servidor aunque el MX siga allí: la tarjeta del dominio
-                  indicará cómo se entrega. Si el dominio ya tiene un SPF, complétalo con el valor que se indique en ella en lugar de
-                  sustituirlo.
+                  El correo que se envíe desde aquí a este dominio puede quedarse en este servidor aunque el MX siga allí: la tarjeta del
+                  dominio indicará cómo se entrega. Si ya tiene un SPF, complétalo con el valor de la tarjeta, sin sustituirlo.
                 </li>
               )}
             </ul>
@@ -191,7 +187,7 @@ export function DomainsTab({
                 />
                 <span>
                   <span className="font-medium text-txt">Configurar ahora el DNS en Cloudflare.</span> Crea los registros que faltan sin
-                  sustituir ninguno. Es preferible dejarlo para el traslado y revisar antes los cambios con «Configurar en Cloudflare».
+                  sustituir ninguno. Es preferible hacerlo al trasladar el correo, con «Configurar en Cloudflare».
                 </span>
               </label>
             )}

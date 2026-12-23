@@ -188,14 +188,14 @@ export default function DataMigrationModal({
       ) : (
         <>
           <p className="text-xs text-sub">
-            Vuelca la base de datos de origen sobre la de este servicio. El destino <b>se sobrescribe</b>: se recomienda
-            realizarlo antes de que la aplicación empiece a escribir en él, o crear una copia de seguridad previamente.
+            Copia la base de datos de origen sobre la de este servicio, que <b>se sobrescribe</b>. Hazlo antes de que la aplicación
+            escriba en ella o crea antes una copia de seguridad.
           </p>
 
           <div className="mt-4">
             <Field
               label="URL de conexión del origen"
-              hint="La URL pública de Railway (DATABASE_PUBLIC_URL y equivalentes). Es necesario que el TCP Proxy esté activo para que este servidor pueda conectarse."
+              hint="La URL pública de Railway (DATABASE_PUBLIC_URL o equivalente), con su TCP Proxy activo."
               error={probe && !probe.ok ? probe.message : null}
             >
               {/* type="text" y no "url": el navegador solo admite esquemas

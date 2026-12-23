@@ -139,8 +139,7 @@ export default function SharedVarsModal({
     return (
       <Modal open={open} onClose={onClose} title="Variables compartidas guardadas" wide>
         <p className="text-sm text-sub">
-          Las variables compartidas llegan a todos los servicios del proyecto, pero cada contenedor las recibe al volver a
-          desplegarse. Hasta entonces, estos servicios muestran «Sin desplegar»:
+          Cada servicio recibe las variables compartidas al volver a desplegarse. Hasta entonces, estos muestran «Sin desplegar»:
         </p>
         {apps.length > 0 && (
           <ul className="mt-3 flex flex-col divide-y divide-line rounded-lg border border-line">
@@ -188,10 +187,8 @@ export default function SharedVarsModal({
   return (
     <Modal open={open} onClose={onClose} title="Variables compartidas del proyecto" wide dirty={dirty}>
       <p className="mb-4 text-xs text-sub">
-        Se inyectan automáticamente en <strong className="text-txt">todos los servicios</strong> del proyecto (si un
-        servicio define la misma clave, prevalece la del servicio). También pueden referenciarse con{' '}
-        <span className="font-mono text-info">{'${{shared.VAR}}'}</span>. Resultan útiles para valores comunes de la
-        empresa: SMTP, claves de API, zona horaria, entorno.
+        Llegan a <strong className="text-txt">todos los servicios</strong> del proyecto. Si un servicio define la misma clave, prevalece la
+        suya. También se pueden citar con <span className="font-mono text-info">{'${{shared.VAR}}'}</span>.
       </p>
       {vars.isLoading && (
         <div aria-busy className="mb-2 flex flex-col gap-2">
