@@ -2813,11 +2813,16 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
     ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+    El correo que falla a ratos sigue la misma regla, con una hora desde que se
+    cerró (`reabrirAlerta`). Lo que se comprueba cada pocos minutos y avisa por
+    correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
+    incidencia, no uno por comprobación.
   - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
     5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
-    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+    texto las dejan atrás, o cuando la web se vuelve a leer bien; la de una versión
+    nueva sin clientes que avisar, a las 24 horas.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
@@ -4433,7 +4438,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, buzones que no
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que
+  vuelve sin entregar (el que falló y salió después no cuenta), buzones que no
   cuadran con los contratados (§6.6), IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
