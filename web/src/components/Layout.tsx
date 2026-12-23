@@ -1143,7 +1143,10 @@ export default function Layout() {
       <main
         // overscroll-contain: al tocar fondo el scroll no se encadena al
         // documento, que en iOS hacía rebotar la pantalla entera con la topbar.
-        className="flex-1 overflow-y-auto overscroll-y-contain"
+        // relative: sin él, un texto oculto (sr-only) de una página larga se
+        // colocaba fuera de <main> y alargaba el documento: al llegar al final,
+        // la pantalla entera se iba y quedaba vacía.
+        className="relative flex-1 overflow-y-auto overscroll-y-contain"
         onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 8)}
       >
         {/* La clave por ruta reinicia la animación de entrada al navegar (los searchParams no la relanzan). */}
