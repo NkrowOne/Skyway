@@ -152,8 +152,8 @@ abrir_mudanza() {
 
 # contenedores_en_marcha "<id de servicio> …"
 contenedores_en_marcha() {
-  local ids="$1" id
-  for id in $ids; do docker ps -q --filter "label=skyway.service=$id" 2>/dev/null; done
+  local servicios="$1" id
+  for id in $servicios; do docker ps -q --filter "label=skyway.service=$id" 2>/dev/null; done
 }
 
 # detener_servicios <JSON con [{id, nombre, tipo}]>: primero las aplicaciones y
@@ -247,7 +247,9 @@ cmd_mudanza_conectar() {
 # este no tiene que mostrarlas como suyas.
 usar_copias_de_origen() {
   [[ -s "$MUDANZA_CONFIG_DIR/contrasena" ]] || die "Este servidor aún no puede leer las copias del actual: sudo skyway mudanza conectar"
-  CONFIG_DIR="$MUDANZA_CONFIG_DIR"; ESTADO_DIR="$MUDANZA_ESTADO_DIR"; DIR_PANEL=''
+  # shellcheck disable=SC2034 # las leen las funciones de copias.sh
+  CONFIG_DIR="$MUDANZA_CONFIG_DIR" DIR_PANEL=''
+  ESTADO_DIR="$MUDANZA_ESTADO_DIR"
   mkdir_estado
   cargar_config
   exigir_conexion

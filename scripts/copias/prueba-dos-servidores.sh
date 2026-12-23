@@ -28,9 +28,13 @@ ENSAYO="${ENSAYO:-mudanza}"
 SUBRED="${SUBRED:-10.88.0}"
 RED="skyway-prueba-$ENSAYO"
 IP_S3=$SUBRED.5 IP_CF=$SUBRED.6 IP_GIT=$SUBRED.7
+# Lo que sigue lo usan también las pruebas que cargan este fichero.
+# shellcheck disable=SC2034
 IP_ANTES=$SUBRED.10 IP_DESPUES=$SUBRED.20
 A="$ENSAYO-antes" D="$ENSAYO-despues" S3="$ENSAYO-s3" CF="$ENSAYO-cf" REPOS="$ENSAYO-git"
+# shellcheck disable=SC2034
 TOKEN_CF='token-de-prueba-de-cloudflare-1234567890'
+# shellcheck disable=SC2034
 ZONA=prueba.test
 # Otras imágenes que necesita la prueba dentro de los servidores.
 IMAGENES=(${IMAGENES[@]+"${IMAGENES[@]}"})

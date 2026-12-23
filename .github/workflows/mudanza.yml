@@ -47,8 +47,8 @@ jobs:
           persist-credentials: false
       - run: sudo bash scripts/copias/prueba-mudanza.sh ${{ matrix.parte }}
 
-  correo:
-    name: ${{ matrix.parte == 'correo' && 'el correo' || 'el servidor entero' }}
+  # Sin «name»: cuando no toca, GitHub enseñaría la expresión sin resolver.
+  completa:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90

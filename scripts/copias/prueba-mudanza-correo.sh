@@ -207,12 +207,13 @@ igual "  Un token de Skyway" Skyway "$(tokens)"
 # está en marcha en los dos servidores con la salida abierta en el que no toca.
 sondear() {
   set +e
-  local ip fuera
+  local ip dentro fuera
   while :; do
     ip="$(dns_de "mail.$ZONA")"
     if timeout 2 bash -c "exec 3<>/dev/tcp/$ip/993" 2>/dev/null; then echo "$(date +%s) si"; else echo "$(date +%s) no"; fi >> "$TMP/sonda.txt"
-    fuera="$D"; [[ "$ip" == "$IP_ANTES" ]] || fuera="$A"
-    if [[ "$(en "$fuera" docker inspect -f '{{.State.Running}}' mailway-mail 2>/dev/null)" == true ]] && ! salida_cerrada "$fuera"; then
+    dentro="$A" fuera="$D"; [[ "$ip" == "$IP_ANTES" ]] || dentro="$D" fuera="$A"
+    # Con el de las direcciones apagado (vuelta atrás del servidor entero) solo queda uno.
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$dentro")" == true ]] && [[ "$(en "$fuera" docker inspect -f '{{.State.Running}}' mailway-mail 2>/dev/null)" == true ]] && ! salida_cerrada "$fuera"; then
       # Entre las dos preguntas ha podido parar, abrirse la salida o cambiar el DNS.
       sleep 1
       if [[ "$(dns_de "mail.$ZONA")" == "$ip" && "$(en "$fuera" docker inspect -f '{{.State.Running}}' mailway-mail 2>/dev/null)" == true ]] && ! salida_cerrada "$fuera"; then
