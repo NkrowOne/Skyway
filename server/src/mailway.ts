@@ -195,6 +195,8 @@ export interface MailwayInfo {
      * en texto en lugar del logotipo (`correo.ts`).
      */
     inlineImages?: boolean;
+    /** `PATCH /api/clients/:id` admite `receptionClosed`: ver `setClientReceptionClosed`. */
+    receptionClosed?: boolean;
     /**
      * Quien administra un cliente enlazado a Skyway accede a Mailway solo con
      * su cuenta Nubimio: los enlaces de bienvenida ya no hacen falta y Mailway
@@ -1097,6 +1099,23 @@ export async function setClientSuspended(clientId: string, suspended: boolean): 
   const fallidos = Array.isArray(res.suspension?.failed) ? res.suspension!.failed : [];
   if (fallidos.length > 0) {
     throw new MailwayError('http', `Mailway no ha podido aplicar el cambio a ${fallidos.length === 1 ? '1 buzón' : `${fallidos.length} buzones`} en el motor.`, 502);
+  }
+}
+
+/**
+ * Con el cliente suspendido, sus buzones rechazan el correo que llega y quien
+ * escribe recibe el error, o vuelven a recibirlo. Solo en un Mailway que lo
+ * declare (`features.receptionClosed`). Si el motor no lo ha aplicado todavía,
+ * lanza para que quien llama lo repita; Mailway también lo reintenta.
+ */
+export async function setClientReceptionClosed(clientId: string, closed: boolean): Promise<void> {
+  if ((await getInfo()).features?.receptionClosed !== true) {
+    if (!closed) return; // nunca se cerró
+    throw new MailwayError('http', 'Esta versión de Mailway no permite cerrar la recepción de correo. Hay que actualizarla.', 502);
+  }
+  const res = await mailwayFetch<{ client?: { id?: unknown }; reception?: { applied?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
+  if (res.client?.id !== clientId || res.reception?.applied !== true) {
+    throw new MailwayError('http', `Mailway no ha podido ${closed ? 'cerrar' : 'abrir'} la recepción de correo en el motor.`, 502);
   }
 }
 

@@ -1415,8 +1415,8 @@ supresión, en ese orden:
   ese momento. Con otra (`AAAA-MM-DD`, hasta un año: `400 invalid_end_date`) termina al
   acabar ese día en Madrid: se guarda en `contratos_fin_previsto`, el cliente recibe la fecha
   (`legal_fin_previsto`) y todo sigue igual hasta entonces, también las cuotas mensuales. La
-  ficha propone el final de lo que el cliente ya ha pagado (`pagadoHasta`). Si después
-  de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
+  ficha propone el final de lo que el cliente ya ha pagado (`pagadoHasta`) y, si faltan menos
+  de 30 días, 30 días después de la solicitud (`fechaPropuesta`). Si después de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
 - **Cuotas anuales** (Legal, 23-12-2026): la que vence después de pedir la baja
   (`pedido_at`, que no cambia al mover la fecha) no se cobra otro año ni se recuerda. Si el
   fin llega más de 30 días después de ese vencimiento, los días que pasen de 30 se cobran a
@@ -1435,9 +1435,20 @@ supresión, en ese orden:
   `contratos_fin` (idempotente), cancela el plan y las cuotas (guarda cómo estaban en
   `contratos_fin.antes`) y pide el corte de la web y el correo, el mismo que el del impago
   con `cortes_impago.motivo = 'contrato'`. Las claves de IA responden 403 y no se crean
-  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**: los buzones siguen
-  recibiendo, para entregar sus mensajes al cliente. Pagar una factura antigua no levanta
+  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**. Pagar una factura antigua no levanta
   este corte, y una factura sin pagar se reclama sin anunciar una suspensión.
+- **Recepción del correo** (Legal, 23-12-2026): los buzones cerrados siguen recibiendo
+  durante el plazo de descarga, para entregar los mensajes al cliente. Al día siguiente de
+  acabar (`cerrarRecepciones`) rechazan el correo y quien escribe recibe el error. Si el
+  cliente lo pide antes por escrito, `POST /api/workspaces/:id/fin-contrato/recepcion`
+  `{ confirm, closed, request }` la cierra o la vuelve a abrir, y `request` (fecha y vía)
+  queda en la actividad (`contrato_recepcion_admin`). Lo aplica Mailway
+  (`receptionClosed`, si declara `features.receptionClosed`) y se repite cada 10 minutos
+  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Al deshacer el
+  fin vuelve a abrirse, también si la cuenta queda suspendida por impago.
+- **Qué cuenta como volver**: un presupuesto aceptado o una cuota contratada después del fin
+  (`HA_VUELTO`, en `legal.ts`). Aceptar un documento legal suelto, no: con el contrato
+  terminado ni se ofrece ni se admite (`409 contract_ended`).
 - El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
   descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
   sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
@@ -1448,7 +1459,7 @@ supresión, en ese orden:
   estado `cancelada`). Sale en «Pendiente» (`fin_contrato_alta_a_medias`), porque está pagada
   y sin entregar. Si el fin se deshace, continúa donde estaba.
 - `contract_end` en la cuenta (`GET /api/workspaces` y `/:id`): `null` o
-  `{ at, ended, downloadUntil }`, la misma forma que `contractEnd` en el Área de clientes.
+  `{ at, ended, downloadUntil, mailClosedAt }`, la misma forma que `contractEnd` en el Área de clientes.
 - `POST /api/workspaces/:id/fin-contrato/deshacer` `{ confirm }` → `{ cuotas, avisado }`:
   quita la fecha o anula el fin, y vuelven el plan, las cuotas, la web y el correo. Deshecho
   el mismo día se factura como si no hubiera terminado; después, desde ese momento. El año

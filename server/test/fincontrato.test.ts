@@ -70,8 +70,9 @@ import {
   updateWorkspaceAi,
 } from '../src/db';
 import { triggerDeploy } from '../src/deploy/deployer';
-import { contratosPorRevisar, deshacerFin, finesDeContratoTick, ponerFinDeContrato, terminarContrato, textoFinDeServicios, textoFinPrevisto } from '../src/fincontrato';
-import { finDeContrato, registrarFinContrato } from '../src/legal';
+import { cambiarRecepcion, contratosPorRevisar, deshacerFin, finesDeContratoTick, ponerFinDeContrato, terminarContrato, textoFinDeServicios, textoFinPrevisto } from '../src/fincontrato';
+import { diaMadrid } from '../src/fechamadrid';
+import { finDeContrato, finDeDescarga, guardarDocumentoLegal, registrarFinContrato } from '../src/legal';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
@@ -126,6 +127,8 @@ beforeEach(() => {
   correo.enviados.length = 0;
   correo.falla = false;
   mw.down = false;
+  mw.recepcionSoportada = true;
+  mw.fallarRecepcion = false;
   // Las cuentas de los casos anteriores no entran en el ciclo.
   negocioRun("UPDATE workspaces SET status = 'suspended'");
   negocioRun("UPDATE workspace_invoices SET status = 'void' WHERE status = 'issued'");
@@ -191,7 +194,7 @@ describe('termina ahora', () => {
     expect(estado(c)).toEqual(RETIRADO);
     expect(await ficha(c)).toMatchObject({ finContrato: r.json.finAt, retirados: true, avisado: true });
     expect(mw.clients).toContainEqual(expect.objectContaining({ id: c.correoWs.id }));
-    expect(await area(c)).toEqual({ at: r.json.finAt, ended: true, downloadUntil: expect.closeTo(r.json.finAt + 30 * DIA, -4) });
+    expect(await area(c)).toEqual({ at: r.json.finAt, ended: true, downloadUntil: expect.closeTo(r.json.finAt + 30 * DIA, -4), mailClosedAt: null });
     expect(aiKeyBlock(getWorkspace(c.ws.id)!, true)).toBe('disabled');
     const ia = await pedir('POST', '/gw/anthropic/v1/messages', { 'x-api-key': c.claveIa }, { model: 'claude-haiku-4-5', max_tokens: 5, messages: [] });
     expect([ia.status, JSON.stringify(ia.json)]).toEqual([403, expect.stringContaining('El contrato de la cuenta ha terminado.')]);
@@ -638,7 +641,202 @@ describe('deshacer', () => {
   });
 });
 
+describe('recepción del correo', () => {
+  const recepcion = (c: Cuenta, closed: boolean, extra: object = {}) =>
+    pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato/recepcion`, admin(), { confirm: c.nombre, closed, request: 'Correo del 5 de enero', ...extra });
+  const cerrada = (c: Cuenta) => mw.clients.find((x) => x.id === c.correoWs.id)!.receptionClosedAt ?? null;
+  const pasar = async (dias: number) => {
+    vi.setSystemTime(Date.now() + dias * DIA);
+    await tareas();
+  };
+
+  it('los buzones reciben durante todo el plazo de descarga y dejan de recibir al día siguiente', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    await pasar(30);
+    expect(cerrada(c)).toBeNull();
+    expect(await ficha(c)).toMatchObject({ recepcion: { cerradaAt: null, aplicada: true } });
+    await pasar(1);
+    expect(cerrada(c)).toBe(Date.now());
+    expect(await ficha(c)).toMatchObject({ recepcion: { cerradaAt: Date.now(), aplicada: true } });
+    expect((await area(c)).mailClosedAt).toBe(Date.now());
+    // Una sola vez, y sin poder abrirla después del plazo.
+    const veces = () => negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'contrato_recepcion_cerrada' AND target_id = ?", c.ws.id)!.n;
+    await pasar(1);
+    expect(veces()).toBe(1);
+    expect((await recepcion(c, false)).json.code).toBe('download_ended');
+  });
+
+  it('si el cliente no ha recibido el aviso, su plazo no corre y los buzones siguen recibiendo', async () => {
+    const c = await cuenta();
+    correo.falla = true;
+    await fin(c);
+    await tareas();
+    await pasar(40);
+    expect(cerrada(c)).toBeNull();
+    correo.falla = false;
+    await pasar(1);
+    await pasar(30);
+    expect(cerrada(c)).toBeNull();
+    await pasar(1);
+    expect(cerrada(c)).not.toBeNull();
+  });
+
+  it('el cliente la cierra antes por escrito y puede pedir que se abra; queda registrado', async () => {
+    const c = await cuenta();
+    expect((await recepcion(c, true)).json.code).toBe('mail_not_closed');
+    await fin(c);
+    await tareas();
+    expect((await recepcion(c, true, { confirm: 'otra' })).status).toBe(400);
+    expect((await recepcion(c, true, { request: ' ' })).status).toBe(400);
+    expect((await recepcion(c, true)).status).toBe(200);
+    await tareas();
+    expect(cerrada(c)).not.toBeNull();
+    expect(negocioGet<{ detail: string }>("SELECT detail FROM audit_log WHERE action = 'contrato_recepcion_admin' AND target_id = ?", c.ws.id)!.detail).toContain('Correo del 5 de enero');
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await recepcion(c, false)).status).toBe(200);
+    await tareas();
+    expect(cerrada(c)).toBeNull();
+    // Abierta de nuevo, se cierra igualmente al acabar el plazo.
+    await pasar(31);
+    expect(cerrada(c)).not.toBeNull();
+  });
+
+  it('una clave de acceso a la API no la cambia', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    const r = await pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato/recepcion`, token, { confirm: c.nombre, closed: true, request: 'Correo del 5 de enero' });
+    expect(r.status).toBe(403);
+    await tareas();
+    expect(cerrada(c)).toBeNull();
+  });
+
+  it('anular el fin la abre; con un impago pendiente, los buzones vuelven a recibir aunque sigan cerrados', async () => {
+    const a = await cuenta();
+    const b = await cuenta();
+    createInvoice({ workspace_id: b.ws.id, period_start: 1, period_end: 2, currency: 'EUR', subtotal_cents: 1000, tax_cents: 210, tax_rate: 21, total_cents: 1210, lines: '[]', status: 'issued', number: `R-${b.nombre}`, issued_at: Date.now() - 40 * DIA, locked: 1 });
+    updateWorkspace(b.ws.id, { dunning_stage: 2 });
+    for (const c of [a, b]) {
+      vi.setSystemTime(Date.now() + 61_000);
+      await fin(c);
+      await tareas();
+      await recepcion(c, true);
+      await tareas();
+      expect(cerrada(c)).not.toBeNull();
+      await deshacer(c);
+      await tareas();
+      expect(cerrada(c)).toBeNull();
+    }
+    expect(estado(a)).toEqual(EN_MARCHA);
+    expect(estado(b)).toMatchObject({ web: false, correo: false });
+    expect(corteDeCuenta(b.ws.id)).toBe('impago');
+  });
+
+  it('con Mailway caído, el motor sin responder o una versión anterior, se repite hasta que queda hecho', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    mw.down = true;
+    await pasar(31);
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
+    mw.down = false;
+    mw.fallarRecepcion = true;
+    await tareas();
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
+    mw.fallarRecepcion = false;
+    mw.recepcionSoportada = false;
+    vi.setSystemTime(Date.now() + 6 * 60_000); // lo que Mailway declara se recuerda 5 minutos
+    await tareas();
+    expect(negocioGet<{ ultimo_error: string }>('SELECT ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id)!.ultimo_error).toContain('Hay que actualizarla');
+    mw.recepcionSoportada = true;
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await tareas();
+    expect(cerrada(c)).not.toBeNull();
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+    expect(negocioGet<{ ultimo_error: string | null }>('SELECT ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id)!.ultimo_error).toBeNull();
+  });
+
+  it('un cliente eliminado en Mailway no la deja pendiente para siempre', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    mw.clients.splice(mw.clients.findIndex((x) => x.id === c.correoWs.id), 1);
+    await pasar(31);
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+  });
+
+  it('cerrar y abrir varias veces seguidas, con las tareas en marcha, acaba como se pidió la última vez', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    for (let i = 0; i < 5; i++) {
+      cambiarRecepcion(c.ws.id, true);
+      const corte = cortesImpagoTick();
+      cambiarRecepcion(c.ws.id, false);
+      await corte;
+    }
+    await tareas();
+    expect(cerrada(c)).toBeNull();
+    cambiarRecepcion(c.ws.id, true);
+    await tareas();
+    expect(cerrada(c)).not.toBeNull();
+  });
+
+  it('sin buzones no hay nada que cerrar', async () => {
+    const c = await cuenta();
+    mw.clients.splice(mw.clients.findIndex((x) => x.id === c.correoWs.id), 1);
+    await fin(c);
+    await tareas();
+    await pasar(31);
+    expect(await ficha(c)).toMatchObject({ recepcion: null });
+    expect((await recepcion(c, true)).json.code).toBe('mail_not_closed');
+  });
+});
+
+describe('fecha propuesta', () => {
+  it('es el final de lo pagado y nunca menos de 30 días desde la solicitud', async () => {
+    const c = await cuenta();
+    const minima = diaMadrid(Date.now() + 30 * DIA);
+    expect((await ficha(c)).fechaPropuesta).toBe(minima);
+    c.cuota(36500, 'yearly', Date.now() - 350 * DIA);
+    const corta = await ficha(c);
+    expect(corta.pagadoHasta < minima).toBe(true);
+    expect(corta.fechaPropuesta).toBe(minima);
+    c.cuota(36500, 'yearly', Date.now() - 100 * DIA);
+    const larga = await ficha(c);
+    expect(larga.fechaPropuesta).toBe(larga.pagadoHasta);
+    expect(larga.fechaPropuesta > minima).toBe(true);
+    // Suspendida por impago, no se propone ninguna.
+    updateWorkspace(c.ws.id, { dunning_stage: 2 });
+    expect((await ficha(c)).fechaPropuesta).toBeNull();
+  });
+});
+
 describe('un cliente que vuelve', () => {
+  it('un documento suelto ni se ofrece ni se acepta con el contrato terminado, y nunca lo reactiva', async () => {
+    guardarDocumentoLegal('encargo', { version: '1', url: 'https://nubimio.test/legal/contrato-encargo' });
+    guardarDocumentoLegal('dominios', { version: '1', url: 'https://nubimio.test/legal/dominios' });
+    const c = await cuenta();
+    const cliente = { ...portal, 'x-portal-user': c.titular.id };
+    const pendientes = async () => (await pedir('GET', `/api/portal/accounts/${c.ws.id}/legal`, cliente)).json.documentos.filter((d: Json) => d.pendiente).length;
+    expect(await pendientes()).toBeGreaterThan(0);
+    await fin(c);
+    await tareas();
+    vi.setSystemTime(Date.now() + 5 * DIA);
+    const antes = [finDeContrato(c.ws.id), finDeDescarga(c.ws.id)];
+    guardarDocumentoLegal('encargo', { version: '2', url: 'https://nubimio.test/legal/contrato-encargo' });
+    expect(await pendientes()).toBe(0);
+    const r = await pedir('POST', `/api/portal/accounts/${c.ws.id}/legal/accept`, cliente, { name: 'Ana', accept: true, versions: { encargo: '2' } });
+    expect([r.status, r.json.code]).toEqual([409, 'contract_ended']);
+    // Ni aunque la aceptación llegue por otra vía.
+    negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '2', 'https://nubimio.test/legal/contrato-encargo', ?, 'client_portal')", `acl_${c.nombre}`, c.ws.id, Date.now());
+    expect([finDeContrato(c.ws.id), finDeDescarga(c.ws.id)]).toEqual(antes);
+    await tareas();
+    expect(estado(c)).toEqual(RETIRADO);
+  });
+
   it('recupera la web y el correo con una cuota nueva; aceptar un presupuesto o renovar solo el dominio no basta', async () => {
     const c = await cuenta();
     await fin(c);

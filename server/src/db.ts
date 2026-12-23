@@ -6701,6 +6701,9 @@ function ensureRenovacionesSchema(): void {
   `);
   // Por qué está cortada: el impago (se deshace al pagar) o el fin del contrato (al deshacerlo o si el cliente vuelve).
   ensureColumn('cortes_impago', 'motivo', "TEXT NOT NULL DEFAULT 'impago'");
+  // Contrato terminado: desde cuándo sus buzones rechazan el correo que llega (NULL, lo reciben) y si Mailway ya lo tiene así.
+  ensureColumn('cortes_impago', 'recepcion_at', 'INTEGER');
+  ensureColumn('cortes_impago', 'recepcion_hecho', 'INTEGER NOT NULL DEFAULT 1');
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.
