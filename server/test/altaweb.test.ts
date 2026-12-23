@@ -1190,11 +1190,11 @@ describe('«Solo correo»', () => {
     r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana', 'luis'] });
     expect(r.json.alta).toMatchObject({ fase: 'cambiar', buzonesMax: 3 });
 
-    // Con el correo ya en marcha, los buzones nuevos no se adivinan: la activación queda fallida con el motivo.
+    // Con el correo ya en marcha, el buzón pagado amplía los que puede crear y el cliente recibe dónde hacerlo.
     const otra = await contratarCorreo(1, workspaceId);
     const trabajo = listProvisionJobs({ quoteId: otra.quoteId }).find((j) => j.kind === 'mailboxes')!;
-    expect(trabajo.status).toBe('failed');
-    expect(trabajo.last_error ?? '').toContain('ya tiene correo');
+    expect(trabajo).toMatchObject({ status: 'done', last_error: null });
+    expect(listAltas({ workspaceId })).toHaveLength(1);
   });
 });
 

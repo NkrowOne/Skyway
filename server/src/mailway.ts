@@ -205,6 +205,8 @@ export interface MailwayInfo {
     cuentaNubimioObligatoria?: boolean;
     /** Informa de cuándo deja de estar en sus ficheros lo eliminado (Mailway 1.17+): ver `borradoreal.ts`. */
     borradoReal?: boolean;
+    /** `PATCH /api/clients/:id` admite `buzonesContratados`: ver `buzonescontratados.ts`. */
+    buzonesContratados?: boolean;
   };
   /** Solo para la administración y desde Mailway 1.17; fechas en milisegundos. */
   borradoReal?: {
@@ -237,6 +239,8 @@ export interface MailwayClient {
   suspended: boolean;
   externalRef?: string | null;
   createdAt?: number;
+  /** Buzones que paga, si los contrata por unidades; null = manda el plan. Ausente en un Mailway que no lo tiene. */
+  buzonesContratados?: number | null;
 }
 
 export interface MailwayDnsCheck {
@@ -1105,17 +1109,18 @@ export async function setClientSuspended(clientId: string, suspended: boolean): 
 /**
  * Con el cliente suspendido, sus buzones rechazan el correo que llega y quien
  * escribe recibe el error, o vuelven a recibirlo. Solo en un Mailway que lo
- * declare (`features.receptionClosed`). Si el motor no lo ha aplicado todavía,
- * lanza para que quien llama lo repita; Mailway también lo reintenta.
+ * declare (`features.receptionClosed`): uno anterior respondería bien sin hacer
+ * nada. Una vez guardado, si el motor falla lo repite Mailway, que además avisa
+ * (`incidenciascorreo.ts`): aquí no se vuelve a pedir.
  */
 export async function setClientReceptionClosed(clientId: string, closed: boolean): Promise<void> {
   if ((await getInfo()).features?.receptionClosed !== true) {
     if (!closed) return; // nunca se cerró
     throw new MailwayError('http', 'Esta versión de Mailway no permite cerrar la recepción de correo. Hay que actualizarla.', 502);
   }
-  const res = await mailwayFetch<{ client?: { id?: unknown }; reception?: { applied?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
-  if (res.client?.id !== clientId || res.reception?.applied !== true) {
-    throw new MailwayError('http', `Mailway no ha podido ${closed ? 'cerrar' : 'abrir'} la recepción de correo en el motor.`, 502);
+  const res = await mailwayFetch<{ client?: { id?: unknown }; reception?: unknown }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
+  if (res.client?.id !== clientId || !res.reception) {
+    throw new MailwayError('http', `Mailway no ha confirmado que la recepción de correo esté ${closed ? 'cerrada' : 'abierta'}.`, 502);
   }
 }
 

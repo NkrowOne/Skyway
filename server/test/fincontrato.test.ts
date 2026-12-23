@@ -734,28 +734,39 @@ describe('recepción del correo', () => {
     expect(corteDeCuenta(b.ws.id)).toBe('impago');
   });
 
-  it('con Mailway caído, el motor sin responder o una versión anterior, se repite hasta que queda hecho', async () => {
+  it('con Mailway caído o una versión anterior, se repite hasta que Mailway lo tiene', async () => {
     const c = await cuenta();
+    const error = () => negocioGet<{ ultimo_error: string | null }>('SELECT ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id)!.ultimo_error;
     await fin(c);
     await tareas();
     mw.down = true;
     await pasar(31);
     expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
     mw.down = false;
-    mw.fallarRecepcion = true;
-    await tareas();
-    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
-    mw.fallarRecepcion = false;
     mw.recepcionSoportada = false;
     vi.setSystemTime(Date.now() + 6 * 60_000); // lo que Mailway declara se recuerda 5 minutos
     await tareas();
-    expect(negocioGet<{ ultimo_error: string }>('SELECT ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id)!.ultimo_error).toContain('Hay que actualizarla');
+    expect(error()).toContain('Hay que actualizarla');
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
     mw.recepcionSoportada = true;
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await tareas();
     expect(cerrada(c)).not.toBeNull();
     expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
-    expect(negocioGet<{ ultimo_error: string | null }>('SELECT ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id)!.ultimo_error).toBeNull();
+    expect(error()).toBeNull();
+  });
+
+  it('si el motor falla, lo repite Mailway: Skyway no vuelve a pedirlo', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    mw.fallarRecepcion = true;
+    await pasar(31);
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+    const pedidas = () => mw.calls.filter((x) => x.method === 'PATCH' && x.path === `/api/clients/${c.correoWs.id}`).length;
+    const antes = pedidas();
+    await tareas();
+    expect(pedidas()).toBe(antes);
   });
 
   it('un cliente eliminado en Mailway no la deja pendiente para siempre', async () => {

@@ -27,6 +27,7 @@ import {
   providerOf,
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
+import { cuentasConBuzonesPorRevisar } from './buzonescontratados';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
@@ -994,6 +995,43 @@ function recogerCertificados(): Borrador[] {
 }
 
 /**
+ * Buzones que no cuadran con lo contratado. Nunca se corrige sin una persona: los
+ * creados de más se conservan, y un buzón pagado que no cabe en el plan de correo
+ * es algo que el cliente ha pagado y no puede utilizar.
+ */
+function recogerBuzones(): { items: Borrador[]; lleno: boolean } {
+  const filas = cuentasConBuzonesPorRevisar(LIMITE + 1);
+  const items = filas.slice(0, LIMITE).flatMap((c): Borrador[] => {
+    const base = { grupo: 'correo' as const, cuenta: { id: c.id, nombre: c.nombre }, enlace: `/workspaces/${c.id}?tab=correo`, accion: 'Ver el correo', desde: null };
+    return [
+      ...(c.creados > c.contratados
+        ? [{
+            ...base,
+            // Con las cifras: si cambian, es otro asunto.
+            id: `buzones:exceso:${c.id}:${c.creados}:${c.contratados}`,
+            tipo: 'buzones_sin_contratar',
+            gravedad: 'atencion' as const,
+            titulo: `Más buzones que los contratados: ${c.nombre}`,
+            detalle: `${plural(c.creados, 'buzón creado', 'buzones creados')} y ${plural(c.contratados, 'contratado', 'contratados')}. Se conservan todos y la cuenta no puede crear más. Acuerda con el cliente si contrata los que faltan o elimina alguno.`,
+            omitible: true,
+          }]
+        : []),
+      ...(c.planMax !== null && c.contratados > c.planMax
+        ? [{
+            ...base,
+            id: `buzones:plan:${c.id}:${c.contratados}:${c.planMax}`,
+            tipo: 'plan_correo_insuficiente',
+            gravedad: 'urgente' as const,
+            titulo: `Plan de correo insuficiente: ${c.nombre}`,
+            detalle: `Tiene ${plural(c.contratados, 'buzón contratado', 'buzones contratados')} y su plan de correo admite ${c.planMax}. Cámbialo por uno mayor en Mailway para que pueda crearlos.`,
+          }]
+        : []),
+    ];
+  });
+  return { items, lleno: filas.length > LIMITE };
+}
+
+/**
  * Contratos terminados que esperan un paso de la administración. Al cliente ya
  * se le han dado dos fechas, la de descargar sus datos y la de su supresión, y
  * ninguna de las dos se cumple sin una persona.
@@ -1658,6 +1696,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
   const devueltos = seguro('correos devueltos', [] as Borrador[], () => recogerDevueltos(ahora));
   const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
+  const buzones = seguro('buzones contratados', vacio, () => recogerBuzones());
   const contratos = seguro('contratos terminados', [] as Borrador[], () => [...recogerContratosTerminados(ahora), ...recogerFinesPorRevisar(ahora)]);
   const ia = seguro('IA', vacio, () => recogerIa());
   const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
@@ -1671,7 +1710,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
@@ -1692,7 +1731,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || buzones.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

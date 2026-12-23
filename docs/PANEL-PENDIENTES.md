@@ -28,6 +28,7 @@ diario.
 | El ciclo de una cuenta no se puede facturar | Registro de auditoría | Ninguno | Solo lo ve quien lee el registro | Bandeja y alerta automática |
 | Facturas vencidas y cuentas suspendidas o canceladas por impago | Ficha de la cuenta y Alertas | Alertas | La alerta no enlazaba a la cuenta | Bandeja, con lo que se debe; «Abrir la cuenta» en Alertas |
 | Correos que no salen | Ajustes → Últimos envíos | Solo auditoría | El cliente no recibe su presupuesto y nadie lo sabe | Bandeja y alerta por los canales (no por correo); urgente si el último envío falló |
+| Una cuenta con más buzones que los contratados, o con buzones contratados que no caben en su plan de correo | En ningún sitio | Ninguno | Se utilizan sin cobrar, o el cliente ha pagado un buzón que no puede crear | Bandeja, con las cifras: atención y urgente. Nunca se elimina ningún buzón |
 | Correo saliente sin configurar o sin respaldo | Ajustes | Ninguno | — | Puesta en marcha |
 | Cuenta cerca de su tope de IA o en el tope | Consumo de IA de la cuenta | Ninguno | El servicio del cliente se para sin avisar | Bandeja y alerta (80 % atención, 100 % urgente), a precio de venta |
 | Cuentas con IA sin tope de gasto | Ficha de la cuenta | Ninguno | — | Bandeja, informativo, se puede omitir |

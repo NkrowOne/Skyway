@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, bajoCatalogo, importe, rebajaDeSuscripcion } from '../avisoprecios';
+import { alCambiarCantidad } from '../buzonescontratados';
+import { programarBuzonesContratados } from '../cuentacorreo';
 import { bajaDeExcesoBloqueada } from '../tope';
 import {
   PRIMERA_CUOTA_MESES_MAX,
@@ -68,6 +70,8 @@ function publicSubscription(s: SubscriptionRow, product: ProductRow | undefined)
     anchor_day: s.anchor_day,
     started_at: s.started_at,
     cancelled_at: s.cancelled_at,
+    // Buzones que da cada unidad mientras se paga (0 = ninguno).
+    mailboxes: s.mailboxes,
   };
 }
 
@@ -148,6 +152,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       started_at: sumarMeses(Date.now(), aplazada),
       cancelled_at: null,
     });
+    programarBuzonesContratados(id);
     audit(req, 'subscription_created', { type: 'workspace', id, detail: aplazada > 0 ? `${product.name} · primera cuota a los ${aplazada} meses` : product.name });
     if (body.unitCents != null) {
       anotarRebaja(req, `Cuota de «${ws.name}» a «${product.name}»`, bajoCatalogo(body.unitCents, product.price_cents, product.currency), { type: 'workspace', id });
@@ -198,7 +203,8 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     }
     const fields: Record<string, unknown> = {};
-    if (body.qty !== undefined) fields.qty = body.qty;
+    // Los buzones que dejan de renovarse siguen siendo suyos hasta el final del periodo pagado.
+    if (body.qty !== undefined) Object.assign(fields, { qty: body.qty }, alCambiarCantidad(sub, body.qty));
     if (body.unitCents !== undefined) fields.unit_cents = body.unitCents;
     if (body.status !== undefined) {
       fields.status = body.status;
@@ -208,6 +214,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       if (body.status === 'cancelled') fields.cancelled_at = Date.now();
     }
     updateSubscription(subId, fields);
+    programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_updated', { type: 'workspace', id: sub.workspace_id, detail: body.status ?? 'edición' });
     const product = getProduct(sub.product_id);
     const despues = getSubscription(subId)!;
@@ -222,6 +229,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     const bloqueo = bajaDeExcesoBloqueada(sub);
     if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     deleteSubscription(subId);
+    programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_deleted', { type: 'workspace', id: sub.workspace_id });
     anotarRebaja(req, deQuien(sub, getProduct(sub.product_id)), ['eliminada'], { type: 'workspace', id: sub.workspace_id });
     return { ok: true };
