@@ -1143,18 +1143,19 @@ export function rechazarDocumento(docId: string, motivo: string, actor: Actor): 
     pasarA(docId, ['pendiente'], 'rechazado', at);
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
     evento(docId, 'rechazado', actor, motivo, at);
+    // El aviso se guarda con el rechazo: el cliente no puede repetirlo, así que perderlo aquí es que no se entere nadie.
+    const d = getDocumento(docId);
+    void notifyAdmin({
+      subject: `Documento rechazado: ${d.titulo}`,
+      heading: 'El cliente ha rechazado un documento',
+      paragraphs: [motivo ? `Motivo: ${motivo}` : 'No ha indicado el motivo.'],
+      details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
+      workspaceId: d.workspace_id,
+      type: 'portal_document_rejected',
+      dedupeKey: `documento:${docId}:rechazado`,
+    }).catch(() => undefined);
   });
-  const d = getDocumento(docId);
-  void notifyAdmin({
-    subject: `Documento rechazado: ${d.titulo}`,
-    heading: 'El cliente ha rechazado un documento',
-    paragraphs: [motivo ? `Motivo: ${motivo}` : 'No ha indicado el motivo.'],
-    details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
-    workspaceId: d.workspace_id,
-    type: 'portal_document_rejected',
-    dedupeKey: `documento:${docId}:rechazado`,
-  }).catch(() => undefined);
-  return d;
+  return getDocumento(docId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,6 +1210,7 @@ export async function subirFirmado(
         at,
       });
       evento(docId, 'firmado_subido', actor, `${datos.metodo === 'papel' ? 'En papel' : 'Con certificado'}. Huella ${f.sha256}`, at);
+      if (!o.revisado) avisarPorRevisar(d);
     });
   } catch (err) {
     archivo.borrar(nombreEnDisco(docId, 'firmado'));
@@ -1216,6 +1218,10 @@ export async function subirFirmado(
     throw err;
   }
   if (o.revisado) return revisarFirmado(docId, { valido: true, copia: false }, actor);
+  return getDocumento(docId);
+}
+
+function avisarPorRevisar(d: DocumentoRow): void {
   void notifyAdmin({
     subject: `Documento firmado por revisar: ${d.titulo}`,
     heading: 'Hay un documento firmado por revisar',
@@ -1223,9 +1229,8 @@ export async function subirFirmado(
     details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
     workspaceId: d.workspace_id,
     type: 'portal_document_review',
-    dedupeKey: `documento:${docId}:revisar`,
+    dedupeKey: `documento:${d.id}:revisar`,
   }).catch(() => undefined);
-  return getDocumento(docId);
 }
 
 /**
