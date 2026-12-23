@@ -498,8 +498,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   (`checkout.session.async_payment_failed`). Mientras está puesta,
   `cardPayment` es `false`: las lecturas no consultan a Stripe.
 - El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
-  Si el aviso no llega, un repaso cada 15 minutos (`repasarPagosStripe`)
-  pregunta por las sesiones de las facturas sin cobrar y concilia las pagadas.
+  Si el aviso no llega, un repaso al arrancar, antes de cada ciclo de
+  facturación y cada 15 minutos (`repasarPagosStripe`) pregunta por las sesiones
+  de las facturas sin cobrar y concilia las pagadas.
 - El importe es siempre lo pendiente. Al emitir una rectificativa se cierra la
   sesión abierta de la original, y una sesión abierta con otro importe se
   cierra y se sustituye al pedir el enlace. Si aun así se paga el importe
