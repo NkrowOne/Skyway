@@ -227,7 +227,7 @@ export const FAQ: FaqEntry[] = [
       'En la cabecera del servicio dispones de **Detener**, **Iniciar** y **Reiniciar**. Detener conserva la imagen, las variables y los volúmenes: al iniciar, el servicio vuelve exactamente al estado anterior, sin compilación. Reiniciar sigue la estrategia del servicio: con **Sin corte** y varias réplicas, las reinicia una a una (siempre queda una en servicio); con **Una sola copia**, las detiene todas y después las vuelve a iniciar.\n\n' +
       'Un servicio detenido manualmente aparece en gris y no genera alertas de caída. Si necesitas que deje de consumir cuota, es suficiente con detenerlo; para liberarla por completo, elimínalo desde Ajustes.\n\n' +
       'Si Reiniciar tarda la gracia de parada completa (30 s por defecto) y avisa de que el servicio se detuvo con SIGKILL, la copia se creó sin init: **vuelve a desplegar el servicio una vez** y el reinicio será inmediato.\n\n' +
-      'Si el servicio está caído sin que nadie lo haya detenido, consulta primero **Logs**: casi siempre hay una excepción justo antes del cierre.',
+      'Si el servicio está interrumpido sin que nadie lo haya detenido, consulta primero **Logs**: casi siempre hay una excepción justo antes del cierre.',
     keywords: ['parar', 'detener', 'stop', 'iniciar', 'start', 'reiniciar', 'restart', 'apagar', 'encender', 'detenido', 'gris', 'no reinicia', 'tarda en reiniciar'],
   },
   {
@@ -389,11 +389,11 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo creo buzones de correo con mi dominio y los conecto a mi aplicación?',
     answer:
       'En la página del proyecto, pulsa **Correo**. La primera vez, el propietario de la cuenta pulsa **Activar correo**, que crea el cliente de correo de la cuenta con el plan que asigna el administrador de la plataforma. Todos los proyectos de una cuenta que activan el correo comparten ese cliente, con el nombre de la cuenta: los dominios, los buzones y el plan son los mismos en todos ellos. Si el correo se desactivó antes, al volver a activarlo se recupera el mismo cliente con sus dominios y buzones.\n\n' +
-      '- **Dominios**: añade el dominio (`tuempresa.com`); los dominios de los servicios del proyecto aparecen como sugerencias que se añaden con un clic. Crea en tu proveedor de DNS los registros que se indican en **Registros DNS** (MX, SPF, DKIM y DMARC) o descarga el **fichero de zona** e impórtalo en Cloudflare (DNS → Registros → Importar y exportar). Importar añade y no sustituye: los registros de la web de los servicios del proyecto van comentados (elimina primero el registro actual de ese nombre) y, si el dominio ya tiene un SPF, combínalo con el valor que indica la tarjeta en lugar de crear otro. Si el dominio está en una cuenta de Cloudflare del cliente, **Configurar en Cloudflare** muestra los cambios y los aplica. **Verificar ahora** comprueba el estado. Si el dominio recibe actualmente el correo en otro proveedor (Google, Microsoft…), el panel lo avisa antes de añadirlo y en la tarjeta: añadirlo no mueve el correo, que sigue llegando allí hasta que cambies el MX.\n' +
+      '- **Dominios**: añade el dominio (`tuempresa.com`); los dominios de los servicios del proyecto aparecen como sugerencias. Crea en tu proveedor de DNS los registros que se indican en **Registros DNS** (MX, SPF, DKIM y DMARC) o descarga el **fichero de zona** e impórtalo en Cloudflare (DNS → Registros → Importar y exportar). Importar añade y no sustituye: los registros de la web de los servicios del proyecto van comentados (elimina primero el registro actual de ese nombre) y, si el dominio ya tiene un SPF, combínalo con el valor que indica la tarjeta en lugar de crear otro. Si el dominio está en una cuenta de Cloudflare del cliente, **Configurar en Cloudflare** muestra los cambios y los aplica. **Verificar ahora** comprueba el estado. Si el dominio recibe actualmente el correo en otro proveedor (Google, Microsoft…), el panel lo avisa antes de añadirlo y en la tarjeta: añadirlo no mueve el correo, que sigue llegando allí hasta que cambies el MX.\n' +
       '- **Webmail con tu dominio** (opcional): en la ficha del dominio, **Webmail en webmail.tuempresa.com** configura el acceso al webmail con el dominio de la empresa y un certificado propio. Crea el registro DNS que se indica y pulsa **Comprobar** hasta que el estado pase de «Esperando DNS» a «Emitiendo certificado» y a «En servicio». Es necesario haber comprobado antes la propiedad del dominio.\n' +
       '- **Webmail propio**: si el servicio de correo crea el webmail automáticamente, la pestaña **Dominios** muestra el de cada dominio con su estado, y el interruptor **Crear el webmail automáticamente** lo activa o lo desactiva para el cliente de correo (en una cuenta, para todos sus proyectos). Al desactivarlo, los webmail creados automáticamente dejan de funcionar y los titulares vuelven al webmail general.\n' +
       '- **Configuración inicial**: **Enviar configuración inicial** crea un enlace para la persona de contacto del cliente. Con él crea su propio acceso al panel de correo y un asistente le guía para añadir el dominio y los buzones. El enlace sirve una sola vez y caduca en el plazo elegido; se puede copiar, enviar por correo, volver a ver mientras esté pendiente o revocar.\n' +
-      '- **Buzones**: el propietario de la cuenta crea las direcciones que necesite; info, contacto y no-reply se proponen con un clic (los nombres reservados, como postmaster o abuse, solo los crea el administrador). La contraseña se muestra **una sola vez**; para configurar el correo en un teléfono o en un ordenador, envía al titular el **enlace de configuración**.\n' +
+      '- **Buzones**: el propietario de la cuenta crea las direcciones que necesite; info, contacto y no-reply aparecen como sugerencias (los nombres reservados, como postmaster o abuse, solo los crea el administrador). La contraseña se muestra **una sola vez**; para configurar el correo en un teléfono o en un ordenador, envía al titular el **enlace de configuración**.\n' +
       '- **Conectar a un servicio**: elige el servicio y el buzón remitente. En modo **SMTP** se añaden `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`… con una contraseña de aplicación propia; en modo **API**, `MAILWAY_API_URL`, `MAILWAY_API_KEY` y `MAIL_FROM`. Es necesario volver a desplegar el servicio para aplicarlas. Si el servicio ya estaba conectado, la credencial anterior se revoca y **Volver a desplegar ahora** aparece marcado: sin desplegar, el servicio no puede enviar correo hasta el siguiente despliegue. En modo API, `MAILWAY_API_URL` es la dirección base del servicio de correo: para enviar, haz POST a `{MAILWAY_API_URL}/v1/send` con la cabecera `Authorization: Bearer {MAILWAY_API_KEY}`. Para un bot o un worker que solo envía se recomienda el modo API: la clave solo envía desde su buzón, mientras que la contraseña de aplicación también permite leer el buzón por IMAP. Las credenciales vigentes se pueden revocar desde la misma pestaña.\n' +
       '- **Actualización del servidor de correo**: si una actualización del servidor de correo invalida la contraseña de aplicación de un servicio conectado por SMTP, Skyway crea una nueva para el mismo buzón, la guarda en sus variables y vuelve a desplegar el servicio, sin intervención. En **Conectar a un servicio** se indica cuándo se renovó o por qué no ha sido posible todavía (por ejemplo, porque el servicio está detenido: se renueva cuando vuelve a estar en marcha). Los servicios conectados por la API de envío no se ven afectados.\n\n' +
       'Si el botón **Correo** indica que no está disponible, el plan de la cuenta no incluye el módulo «Correo» o el administrador aún no ha conectado Mailway.',
@@ -471,10 +471,10 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'alertas',
     category: 'logs-y-errores',
-    question: '¿Cómo recibo aviso de que un servicio se ha caído?',
+    question: '¿Cómo recibo aviso de que un servicio ha dejado de funcionar?',
     answer:
       'Skyway supervisa todos los servicios y crea una **alerta** cuando uno deja de funcionar, entra en bucle de reinicios, mantiene CPU o RAM al límite, supera su cuota de disco o falla un despliegue o una copia de seguridad. Las alertas se muestran en el **panel de notificaciones** y en la página **Alertas**, con una explicación de la causa probable.\n\n' +
-      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Alertas y notificaciones. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
+      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Canal de avisos. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
       'Para compartir el estado con tus usuarios, activa la **Página de estado** pública del proyecto: disponibilidad de 90 días e incidencias, sin necesidad de iniciar sesión.',
     keywords: ['alertas', 'alerta', 'notificacion', 'aviso', 'discord', 'telegram', 'caida', 'monitorizar', 'uptime', 'disponibilidad', 'pagina de estado', 'status page', 'campana'],
   },
@@ -635,11 +635,11 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Cómo envía Skyway el correo a los clientes (presupuestos, enlaces, avisos)?',
     answer:
-      'En **Ajustes → Correo a clientes** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
+      'En **Ajustes → Correo saliente** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
       'Con el interruptor «Si Mailway falla, enviar por SMTP» el correo se envía por SMTP cuando Mailway no responde. **Enviar correo de prueba** comprueba la vía y **Últimos envíos** lista cada correo con su estado y el error, si lo hubo.\n\n' +
       'Si Mailway no está conectado en Skyway, esa sección te lo indica y enlaza a su ajuste.',
     keywords: ['correo a clientes', 'mailway', 'smtp', 'remitente', 'enviar correo', 'correo de prueba', 'no se envia', 'no llega', 'ultimos envios', 'presupuesto no llega'],
-    links: [{ label: 'Correo a clientes', to: '/settings#correo' }],
+    links: [{ label: 'Correo saliente', to: '/settings#correo' }],
   },
   {
     id: 'autoservicio-area-clientes',
@@ -661,11 +661,11 @@ export const FAQ: FaqEntry[] = [
     answer:
       'En **Usuarios**, pulsa **Enviar enlace para crear contraseña** en el usuario. Recibe un correo con un enlace a `/crear-contrasena` donde elige su contraseña.\n\n' +
       'El enlace es válido **una sola vez** y caduca (2 horas para restablecer, 72 horas para una invitación). Al usarlo se cierran sus sesiones y se revocan sus tokens y llaves de acceso. Solicitar uno nuevo anula el anterior.\n\n' +
-      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo a clientes**. También es necesaria la dirección pública del panel.',
+      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo saliente**. También es necesaria la dirección pública del panel.',
     keywords: ['enlace contraseña', 'crear contraseña', 'restablecer contraseña', 'olvide contraseña', 'invitar usuario', 'enlace caducado', 'enlace no valido', 'reset', 'password'],
     links: [
       { label: 'Usuarios', to: '/users' },
-      { label: 'Correo a clientes', to: '/settings#correo' },
+      { label: 'Correo saliente', to: '/settings#correo' },
     ],
   },
   {
@@ -673,7 +673,7 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Qué es la red de servidores?',
     answer:
-      'En **Red de servidores** (`/network`) registras los servidores de Skyway y de Mailway que forman parte de tu plataforma. Actualmente todo se aloja en este servidor; al añadir otros, aquí ves su estado (correcto, caído o sin comprobar), la última comprobación, la versión y cuántas cuentas aloja cada uno.\n\n' +
+      'En **Red de servidores** (`/network`) registras los servidores de Skyway y de Mailway que forman parte de tu plataforma. Actualmente todo se aloja en este servidor; al añadir otros, aquí ves su estado (correcto, sin respuesta o sin comprobar), la última comprobación, la versión y cuántas cuentas aloja cada uno.\n\n' +
       'Cada cuenta indica en qué servidor se aloja. Mover una cuenta de un servidor a otro sigue siendo un trabajo manual. El token de un servidor se guarda cifrado y no se vuelve a mostrar, y no se puede eliminar un servidor que aloja cuentas.',
     keywords: ['red', 'servidores', 'nodos', 'multiservidor', 'varios servidores', 'estado del servidor', 'caido', 'region', 'mover cuenta'],
     links: [{ label: 'Red de servidores', to: '/network' }],

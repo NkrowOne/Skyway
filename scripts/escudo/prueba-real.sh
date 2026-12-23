@@ -19,6 +19,7 @@ tmp="$(mktemp -d)"
 terminar() {
   local codigo=$?
   if (( codigo != 0 )); then dc logs --tail 40 traefik crowdsec >&2 || true; fi
+  docker rm -f "$proyecto-nueva" >/dev/null 2>&1 || true
   dc down -v -t 2 >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -74,6 +75,49 @@ if command -v node >/dev/null; then
   espera_codigo 'WebSocket' hola "$eco"
 fi
 
+# Una web que se despliega con todo en marcha, con las etiquetas que le pone
+# Skyway (applyTraefikLabels): tiene que nacer protegida, sin tocar nada.
+echo 'Una web nueva'
+docker run -d --rm --name "$proyecto-nueva" --network prueba-escudo-edge \
+  -l traefik.enable=true -l traefik.docker.network=prueba-escudo-edge \
+  -l 'traefik.http.routers.svc-nueva-secure.rule=Host(`nueva.example`)' \
+  -l traefik.http.routers.svc-nueva-secure.entrypoints=websecure \
+  -l traefik.http.routers.svc-nueva-secure.tls=true \
+  -l traefik.http.services.svc-nueva.loadbalancer.server.port=80 \
+  "$(dc config --images web)" -name nueva >/dev/null
+nueva=(-H 'Host: nueva.example')
+for _ in $(seq 30); do codigo_de 203.0.113.30 "${nueva[@]}" "$POR_CLOUDFLARE/" >/dev/null; if grep -q '^Name: nueva$' "$tmp/cuerpo"; then break; fi; sleep 1; done
+espera_codigo 'carga' 200 "$(codigo_de 203.0.113.30 "${nueva[@]}" "$POR_CLOUDFLARE/")"
+if grep -q '^Name: nueva$' "$tmp/cuerpo"; then echo '  ✓ y es ella la que contesta'; else echo '  ✗ ha contestado otra web' >&2; fallos=$((fallos + 1)); fi
+espera_codigo 'un ataque se corta sin configurar nada' 403 "$(codigo_de 203.0.113.31 "${nueva[@]}" "$POR_CLOUDFLARE/.env")"
+
+# Los que no son una persona con un navegador y tienen que pasar siempre.
+echo 'Buscadores, avisos de otros servicios y correo'
+n=100
+pasa() { n=$((n + 1)); local que="$1"; shift; espera_codigo "$que" 200 "$(codigo_de "203.0.113.$n" "$@")"; }
+pasa 'Google' -A 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' "$POR_CLOUDFLARE/robots.txt"
+pasa 'Bing' -A 'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)' "$POR_CLOUDFLARE/sitemap.xml"
+pasa 'vista previa de WhatsApp y Facebook' -A 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' "$POR_CLOUDFLARE/"
+pasa 'una herramienta sin navegador' -A 'curl/8.5.0' "$POR_CLOUDFLARE/api/health"
+pasa 'un cliente sin identificar' -A '' "$POR_CLOUDFLARE/api/health"
+pasa 'Stripe' "${json[@]}" -A 'Stripe/1.0 (+https://stripe.com/docs/webhooks)' -H 'Stripe-Signature: t=1,v1=abc' \
+  -d '{"id":"evt_1","type":"invoice.paid","data":{"object":{"id":"in_1","hosted_invoice_url":"https://invoice.stripe.com/i/acct_1/test?s=ap","description":"Web & correo <Pack> (50 %)"}}}' "$POR_CLOUDFLARE/api/stripe/webhook"
+pasa 'Qonto' "${json[@]}" -H 'X-Qonto-Signature: t=1,v1=abc' \
+  -d '{"event":"v1/transactions","data":{"id":"a-b","label":"JOSE O'\''BRIEN; S.L. -- FACTURA 1","amount":121.0,"side":"credit"}}' "$POR_CLOUDFLARE/api/qonto/webhook"
+pasa 'WhatsApp' "${json[@]}" -A 'facebookplatform/1.0 (+http://developers.facebook.com)' -H 'X-Hub-Signature-256: sha256=abc' \
+  -d '{"object":"whatsapp_business_account","entry":[{"changes":[{"value":{"messages":[{"text":{"body":"Hola, ¿precio? <3 ${x} {{y}}"}}]}}]}]}' "$POR_CLOUDFLARE/webhook"
+pasa 'Telegram' "${json[@]}" -H 'X-Telegram-Bot-Api-Secret-Token: abc' -d '{"update_id":1,"message":{"text":"/start"}}' "$POR_CLOUDFLARE/telegram/webhook"
+pasa 'configuración automática de Outlook' -H 'content-type: text/xml' -A 'Microsoft Office/16.0 (Windows NT 10.0; Microsoft Outlook 16.0; Pro)' \
+  -d '<?xml version="1.0" encoding="utf-8"?><Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006"><Request><EMailAddress>a@example.com</EMailAddress></Request></Autodiscover>' "$POR_CLOUDFLARE/autodiscover/autodiscover.xml"
+pasa 'configuración automática de Thunderbird' "$POR_CLOUDFLARE/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=a%40example.com"
+pasa 'perfil de iPhone' "$POR_CLOUDFLARE/mail/perfil.mobileconfig?email=a%40example.com"
+pasa 'entrada en Roundcube' -d '_task=login&_action=login&_url=_task%3Dmail&_user=a%40example.com&_pass=C%27l4ve%22%3C%3E%26--%3B' "$POR_CLOUDFLARE/?_task=login"
+pasa 'abrir un correo en Roundcube' "$POR_CLOUDFLARE/?_task=mail&_mbox=INBOX&_uid=12&_part=2&_action=get&_framed=1"
+pasa 'Bulwark (JMAP)' "${json[@]}" -d '{"using":["urn:ietf:params:jmap:mail"],"methodCalls":[["Email/query",{"filter":{"text":"select * from"}},"0"]]}' "$POR_CLOUDFLARE/jmap/"
+pasa 'sincronizar el calendario' -X PROPFIND -H 'Depth: 1' -H 'content-type: application/xml' -d '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>' "$POR_CLOUDFLARE/dav/cal/a%40example.com/"
+pasa 'envío de un correo por la API' "${json[@]}" -d '{"to":"a@example.com","subject":"Hola","html":"<html><script src=\"x\"></script><img src=x onerror=alert(1)></html>"}' "$POR_CLOUDFLARE/v1/send"
+pasa 'formulario con una clave larga en el enlace' "$POR_CLOUDFLARE/acceso?token=eyJhbGciOiJIUzI1NiJ9.eyJhIjoiLi4vLi4vIn0.abc-_%3D&volver=https%3A%2F%2Fexample.com%2F%3Fa%3D1"
+
 # El escudo no mira las redes privadas (el servidor y sus contenedores). Nadie de
 # fuera puede hacerse pasar por una: ni conectando directo, donde Traefik no cree
 # ninguna cabecera, ni a través de Cloudflare, que añade la IP real al final.
@@ -101,6 +145,10 @@ if [[ "$vistos" == *' 200'* && "$vistos" == *' 429'* ]]; then echo "  ✓ una in
 # El tope es por visitante: si contara a todos juntos, uno solo tumbaría las webs.
 otro="$(docker run --rm --network "${proyecto}_visitantes" --entrypoint sh crowdsecurity/crowdsec:v1.8.3 -c 'wget -q --no-check-certificate -O /dev/null https://198.51.100.10/ && echo 200' 2>/dev/null || true)"
 espera_codigo 'y a otro visitante no le afecta' 200 "${otro:-error}"
+
+echo 'Sin IP de visitantes en los registros'
+dc logs --no-log-prefix traefik crowdsec > "$tmp/registros" 2>&1
+if grep -q '203\.0\.113\.' "$tmp/registros"; then echo '  ✗ hay IP de visitantes en los registros' >&2; fallos=$((fallos + 1)); else echo '  ✓ ninguna'; fi
 
 echo 'CrowdSec se para'
 dc stop -t 2 crowdsec >/dev/null

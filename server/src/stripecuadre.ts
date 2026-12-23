@@ -25,7 +25,9 @@ import {
   asignarPayoutStripeCobros,
   getInvoice,
   stripeCobrosSinCuadre,
+  trasGuardar,
 } from './db';
+import { siActivo } from './esperavigia';
 import { STRIPE_API_VERSION } from './stripe';
 
 const STRIPE_API = 'https://api.stripe.com/v1';
@@ -95,7 +97,7 @@ export function apuntarCobroStripe(invoiceId: string, sessionId: string): void {
   try {
     const inv = getInvoice(invoiceId);
     const cobro = apuntarStripeCobro({ invoice_id: invoiceId, workspace_id: inv?.workspace_id ?? null, session_id: sessionId, paid_at: inv?.paid_at ?? Date.now() });
-    void completarCuadre(cobro).catch(() => undefined);
+    trasGuardar(() => void completarCuadre(cobro).catch(() => undefined));
   } catch {
     // El cuadre nunca puede romper el registro del cobro.
   }
@@ -114,7 +116,7 @@ export async function repasarCuadreStripe(): Promise<number> {
         type: 'stripe_cuadre_pendiente',
         title: 'Cobro de Stripe sin comisión conocida',
         message: `No se ha podido saber la comisión ni el neto del cobro de la sesión ${c.session_id}.`,
-        explanation: 'Consulta el cobro en el panel de Stripe y anota la comisión como gasto a mano.',
+        explanation: 'Consulta el cobro en el panel de Stripe y registra manualmente la comisión como gasto.',
         dedupeKey: `stripe:cuadre:${c.id}`,
       });
     }
@@ -123,7 +125,7 @@ export async function repasarCuadreStripe(): Promise<number> {
 }
 
 export function iniciarRepasoCuadreStripe(): void {
-  setInterval(() => void repasarCuadreStripe().catch(() => undefined), REPASO_MS).unref();
+  setInterval(() => void siActivo(repasarCuadreStripe).catch(() => undefined), REPASO_MS).unref();
 }
 
 /**

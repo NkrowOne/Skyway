@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, usePrefetchQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CloudflareConfigView, CloudflareDnsRecord, CloudflareTestResult } from '../types';
@@ -8,6 +8,12 @@ import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useT
 
 /** Cuántas zonas se enseñan antes de resumir el resto. */
 const ZONAS_VISIBLES = 12;
+
+/** Registros creados por el DNS automático (salen de la base de Skyway, sin consultar a Cloudflare). */
+const consultaRegistros = {
+  queryKey: ['cloudflareRecords'],
+  queryFn: () => api.get<{ records: CloudflareDnsRecord[] }>('/cloudflare/records'),
+};
 
 /**
  * Token de Cloudflare del administrador (Ajustes → Cloudflare). Con él, los
@@ -28,6 +34,8 @@ export default function CloudflareSettings() {
     queryKey: ['cloudflareConfig'],
     queryFn: () => api.get<CloudflareConfigView>('/cloudflare/config'),
   });
+  // A la vez que la configuración: la lista de abajo no espera a saber si hay token.
+  usePrefetchQuery(consultaRegistros);
 
   const save = useMutation({
     mutationFn: () => api.put<{ ok: boolean; config: CloudflareConfigView }>('/cloudflare/config', { token: token.trim() }),
@@ -104,21 +112,18 @@ export default function CloudflareSettings() {
           {createHref && (
             <>
               {' '}
-              (
-              <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
-                crear el token <ExternalLink size={11} />
-              </a>
-              )
+              <span className="whitespace-nowrap">
+                (
+                <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
+                  crear el token <ExternalLink size={11} />
+                </a>
+                )
+              </span>
             </>
           )}
           .
         </li>
         <li>Pégalo aquí, pulsa «Probar» y guarda.</li>
-        <li>
-          Cuando un administrador dé de alta un dominio en un servicio, se creará su registro A hacia este servidor (sin
-          el proxy de Cloudflare); en la importación de Railway, solo el de los dominios que marques. Nunca se modifica un registro que ya exista: los
-          conflictos se informan. Las acciones de los clientes no usan nunca este token.
-        </li>
       </ol>
 
       <Field
@@ -231,10 +236,7 @@ function RegistrosCreados() {
   const [borrar, setBorrar] = useState<CloudflareDnsRecord | null>(null);
   const [restaurar, setRestaurar] = useState<CloudflareDnsRecord | null>(null);
 
-  const records = useQuery({
-    queryKey: ['cloudflareRecords'],
-    queryFn: () => api.get<{ records: CloudflareDnsRecord[] }>('/cloudflare/records'),
-  });
+  const records = useQuery(consultaRegistros);
 
   const remove = useMutation({
     mutationFn: (domain: string) =>

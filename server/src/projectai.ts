@@ -24,17 +24,19 @@ import {
 import type { AiBillingMode, AiProvider } from './aigateway';
 import { ensureFreshPrices, getSyncState } from './aiprices';
 import { repartirCentimos } from './aiusage';
+import { tieneAsistenteActivo } from './asistente';
 import { auditSystem } from './audit';
 import { canManageProject, hashApiToken } from './auth';
 import { getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
 import { config } from './config';
 import {
-  aiUsageByKeysAndHour, aiUsageByKeysAndModel, appliedConfigRevs, bumpProjectConfigRev, createWorkspaceApiKey, getProject, getProjectAiKey,
-  getWorkspace, listProjectAiKeyIds, listServices, revokeProjectAiKeys, servicesWithPendingChanges, updateWorkspaceAi,
+  aiUsageByKeysAndHour, aiUsageByKeysAndModel, appliedConfigRevs, bumpProjectConfigRev, createWorkspaceApiKey, getLastProjectAiKey, getProject, getProjectAiKey,
+  getWorkspace, listProjectAiKeyIds, listServices, revokeProjectAiKeys, servicesWithPendingChanges, updateWorkspaceAi, updateWorkspaceApiKey,
 } from './db';
 import { aiEndpoints, cycleEndFrom } from './portalai';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import type { ProjectRow, UserRow, WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -169,7 +171,7 @@ export type ProjectAiReason =
   | 'not_billable';
 
 const REASON_TEXT: Record<ProjectAiReason, string> = {
-  no_gateway: 'El gateway de IA no está configurado. Añade la clave de un proveedor en Ajustes → IA.',
+  no_gateway: 'Falta la clave de un proveedor de IA. Añádela en Contabilidad → IA de los clientes.',
   no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Ajustes → Área de clientes.',
   no_workspace: 'El proyecto no pertenece a ninguna cuenta de cliente: el consumo de IA no se podría facturar. Asígnalo a una cuenta para activar la IA.',
   forbidden: 'Solo la administración o el propietario de la cuenta pueden gestionar la IA del proyecto.',
@@ -203,7 +205,7 @@ export function projectAiBlock(user: UserRow, ws: WorkspaceRow | undefined, canM
   if (!skywayPublicUrl()) return 'no_panel_url';
   if (!ws) return 'no_workspace';
   if (!canManage) return 'forbidden';
-  if (ws.status !== 'active') return 'account_inactive';
+  if (ws.status !== 'active' || corteDeCuenta(ws.id) === 'contrato') return 'account_inactive';
   if (ws.ai_suspended) return 'suspended';
   if (user.role !== 'admin') {
     if (!getPortalSettings().selfService.ai) return 'self_service_disabled';
@@ -314,7 +316,14 @@ function tarifasDeLaCuenta(ws: WorkspaceRow, mode?: AiBillingMode): { providers:
 
 // ---------- activar, renovar y desactivar ----------
 
+/** Lo incluido no lo paga el cliente: sin un tope, un fallo de su web lo pagaría entero el operador. */
+export const SIN_PRESUPUESTO = 'Una IA incluida en el servicio necesita un presupuesto mensual: ese consumo no se factura al cliente.';
+
+const ASISTENTE_ACTIVO = 'El proyecto tiene un asistente con IA que ya se cobra por conversaciones: su uso no se puede facturar aparte. Desactiva antes el asistente.';
+
 export interface ProjectAiLimits {
+  /** Su consumo va incluido en el servicio contratado: no se factura. */
+  included?: boolean;
   budgetCentsMonth?: number | null;
   rateLimitRpm?: number | null;
 }
@@ -324,7 +333,7 @@ function emitirClave(
   project: ProjectRow,
   ws: WorkspaceRow,
   user: UserRow | null,
-  campos: Pick<WorkspaceApiKeyRow, 'budget_cents_month' | 'rate_limit_rpm'> & Partial<Pick<WorkspaceApiKeyRow, 'spend_cents_cycle' | 'cycle_anchor'>>,
+  campos: Pick<WorkspaceApiKeyRow, 'budget_cents_month' | 'rate_limit_rpm'> & Partial<Pick<WorkspaceApiKeyRow, 'spend_cents_cycle' | 'cycle_anchor' | 'incluida'>>,
 ): { secret: string; row: WorkspaceApiKeyRow } {
   const secret = `${PROXY_KEY_PREFIX}${randomToken(24)}`;
   const row = createWorkspaceApiKey({
@@ -351,6 +360,8 @@ function emitirClave(
  * cobrar por el catálogo, la pasa al cobro por modelo (con aviso): la opción
  * tiene que dejar una clave que funcione, no una que rechace cada petición.
  * Un propietario no cambia nada de la cuenta y no elige presupuesto ni ritmo.
+ * Si la clave anterior del proyecto iba incluida en el servicio, la nueva también,
+ * con su mismo presupuesto: desactivar y activar no cambia lo contratado.
  */
 export async function enableProjectAi(
   projectId: string,
@@ -369,10 +380,18 @@ export async function enableProjectAi(
 
   const isAdmin = user.role === 'admin';
   const notices: string[] = [];
+  const defaults = getAiAccountDefaults();
+  const anterior = getLastProjectAiKey(project.id, ws.id);
+  const heredada = anterior?.incluida ? anterior : undefined;
+  const incluida = isAdmin && limits.included !== undefined ? limits.included : !!heredada;
+  if (!incluida && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
+  const presupuesto =
+    isAdmin && limits.budgetCentsMonth !== undefined ? limits.budgetCentsMonth : incluida && heredada ? heredada.budget_cents_month : defaults.keyBudgetCents;
+  if (incluida && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
   let modo: AiBillingMode | undefined;
-  let tarifas = tarifasDeLaCuenta(ws);
+  let tarifas = tarifasDeLaCuenta(ws, incluida ? 'cost_plus' : undefined);
   const gemini = tarifas.providers.find((p) => p.provider === 'gemini')!;
-  if (isAdmin && gemini.configured && !gemini.billable && workspaceBillingMode(ws) === 'catalog') {
+  if (isAdmin && !incluida && gemini.configured && !gemini.billable && workspaceBillingMode(ws) === 'catalog') {
     const porModelo = tarifasDeLaCuenta(ws, 'cost_plus');
     if (porModelo.providers.find((p) => p.provider === 'gemini')!.billable) {
       modo = 'cost_plus';
@@ -393,10 +412,12 @@ export async function enableProjectAi(
   }
   for (const p of tarifas.providers) if (p.configured && p.problem) notices.push(p.problem);
 
-  const defaults = getAiAccountDefaults();
   const { secret, row } = emitirClave(project, ws, user, {
-    budget_cents_month: isAdmin && limits.budgetCentsMonth !== undefined ? limits.budgetCentsMonth : defaults.keyBudgetCents,
+    budget_cents_month: presupuesto,
     rate_limit_rpm: isAdmin && limits.rateLimitRpm !== undefined ? limits.rateLimitRpm : defaults.keyRateRpm,
+    incluida: incluida ? 1 : 0,
+    // El gasto del ciclo sigue: activarla otra vez no estrena presupuesto.
+    ...(incluida && heredada ? { spend_cents_cycle: heredada.spend_cents_cycle, cycle_anchor: heredada.cycle_anchor } : {}),
   });
   return { secret, row, notices };
 }
@@ -421,7 +442,26 @@ export async function rotateProjectAi(projectId: string, user: UserRow): Promise
     rate_limit_rpm: actual.rate_limit_rpm,
     spend_cents_cycle: actual.spend_cents_cycle,
     cycle_anchor: actual.cycle_anchor,
+    incluida: actual.incluida,
   });
+}
+
+/**
+ * Marca si el consumo de la IA del proyecto va incluido en el servicio contratado
+ * o se factura. Vale desde la siguiente petición: las ya medidas, y las que están en
+ * marcha, conservan el cobro con el que empezaron. La clave no cambia.
+ */
+export function setProjectAiIncluded(project: ProjectRow, included: boolean, budgetCentsMonth?: number | null): WorkspaceApiKeyRow {
+  const key = getProjectAiKey(project.id);
+  const ws = project.workspace_id ? getWorkspace(project.workspace_id) : undefined;
+  if (!key || !ws) throw new ProjectAiError(409, 'not_enabled_in_project', 'La IA no está activada en este proyecto.');
+  const presupuesto = budgetCentsMonth !== undefined ? budgetCentsMonth : key.budget_cents_month;
+  if (included && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
+  if (!included && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
+  // Sin precio no se puede medir el coste, y el gateway rechazaría todas las peticiones.
+  if (included && !tarifasDeLaCuenta(ws, 'cost_plus').providers.some((p) => p.billable)) throw new ProjectAiError(409, 'not_billable', REASON_TEXT.not_billable);
+  updateWorkspaceApiKey(key.id, { incluida: included ? 1 : 0, budget_cents_month: presupuesto });
+  return getProjectAiKey(project.id)!;
 }
 
 /**
@@ -518,7 +558,8 @@ export function projectAiView(project: ProjectRow, user: UserRow) {
   const ws = project.workspace_id ? getWorkspace(project.workspace_id) : undefined;
   const canManage = canManageProject(user, project);
   const key = getProjectAiKey(project.id) ?? null;
-  const tarifas = ws ? tarifasDeLaCuenta(ws) : null;
+  const incluida = !!key?.incluida;
+  const tarifas = ws ? tarifasDeLaCuenta(ws, incluida ? 'cost_plus' : undefined) : null;
   let reason = projectAiBlock(user, ws, canManage);
   // Un propietario no puede arreglar la falta de precios: se le dice antes de que lo intente.
   if (!reason && tarifas && !isAdmin && !tarifas.providers.some((p) => p.billable)) reason = 'not_billable';
@@ -529,6 +570,7 @@ export function projectAiView(project: ProjectRow, user: UserRow) {
   const sync = getSyncState();
   const largos = (tarifas?.prices ?? []).some((p) => (costPlusPrice(p.model)?.long_threshold_tokens ?? 0) > 0);
   const notas = [
+    incluida ? 'El consumo de este proyecto está incluido en el servicio: no se factura aparte.' : null,
     tarifas?.catalogo ? 'Los modelos de Gemini se cobran con los productos de IA contratados por la cuenta.' : null,
     largos ? 'Algunos modelos tienen una tarifa mayor en las peticiones con mucho contexto.' : null,
   ].filter(Boolean);
@@ -545,9 +587,11 @@ export function projectAiView(project: ProjectRow, user: UserRow) {
           id: key.id,
           prefix: key.prefix,
           status: key.status === 'suspended' ? ('suspended' as const) : ('active' as const),
-          budgetCentsMonth: key.budget_cents_month,
+          included: incluida,
+          // El presupuesto de lo incluido lo pone y lo paga el operador: al cliente no se le enseña.
+          budgetCentsMonth: incluida && !isAdmin ? null : key.budget_cents_month,
           // El contador es del ciclo en el que se reancló por última vez.
-          spendCentsCycle: key.cycle_anchor === cycleStart ? key.spend_cents_cycle : 0,
+          spendCentsCycle: key.cycle_anchor === cycleStart && (!incluida || isAdmin) ? key.spend_cents_cycle : 0,
           rateLimitRpm: key.rate_limit_rpm,
           lastUsedAt: key.last_used_at,
           createdAt: key.created_at,
@@ -557,7 +601,7 @@ export function projectAiView(project: ProjectRow, user: UserRow) {
     variables: varGroups('').flatMap((g) => g.vars).map((v) => ({ name: v.name, value: v.secret ? null : v.value })),
     endpoints: endpoints(),
     providers: tarifas?.providers ?? [],
-    prices: tarifas?.prices ?? [],
+    prices: incluida && !isAdmin ? [] : (tarifas?.prices ?? []),
     pricesNote: notas.length ? notas.join(' ') : null,
     pricesUpdatedAt: sync.last?.ok ? sync.lastAt : null,
     services: services.map((s) => ({ id: s.id, name: s.name, deployed: desplegados.has(s.id), pending: pendientes.has(s.id) })),

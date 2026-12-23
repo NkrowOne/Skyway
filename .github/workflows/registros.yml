@@ -1,0 +1,39 @@
+name: Registros de los contenedores
+
+# El recorte de los registros a 90 días, con Docker de verdad: `docker logs`
+# tiene que seguir respondiendo después (scripts/registros/prueba-real.sh).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/src/tools/recortar-registros.ts'
+      - 'scripts/registros/**'
+      - '.github/workflows/registros.yml'
+  pull_request:
+    paths:
+      - 'server/src/tools/recortar-registros.ts'
+      - 'scripts/registros/**'
+      - '.github/workflows/registros.yml'
+  schedule:
+    - cron: '47 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registros:
+    name: recorte con Docker real
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: shellcheck -S warning scripts/registros/*.sh
+      - run: bash scripts/registros/prueba-real.sh

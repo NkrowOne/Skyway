@@ -6,7 +6,7 @@
  */
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { currentUser, hashApiToken, requireAdmin, requireSession } from '../auth';
+import { currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireSession } from '../auth';
 import { audit } from '../audit';
 import {
   adminNotifyEmail,
@@ -101,14 +101,14 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Logotipo de los correos de marca. Va en la cabecera en tinta: tiene que ser
-  // claro. Solo con la sesión de Skyway: no está en la lista de la clave de
-  // gestión (lo que se pone en cada correo a los clientes se decide aquí).
+  // claro. Desde Skyway, con la sesión o con un token de administrador: la clave
+  // de gestión no entra (lo que se pone en cada correo a los clientes se decide aquí).
   app.get('/api/portal-admin/logo', async (_req, reply) => {
     reply.header('Content-Type', 'image/png').header('Cache-Control', 'no-store');
     return reply.send(brandLogo());
   });
 
-  app.put('/api/portal-admin/logo', { preHandler: requireSession, bodyLimit: Math.ceil(MAX_LOGO_BYTES * 1.4) + 1024 }, async (req, reply) => {
+  app.put('/api/portal-admin/logo', { preHandler: requireAdminSinGestion, bodyLimit: Math.ceil(MAX_LOGO_BYTES * 1.4) + 1024 }, async (req, reply) => {
     const parsed = z.object({ png: z.string().max(Math.ceil(MAX_LOGO_BYTES * 1.4)) }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Envía el logotipo en PNG codificado en base64.', code: 'validation' });
     const limpio = parsed.data.png.replace(/^data:image\/png;base64,/, '').replace(/\s+/g, '');
@@ -121,7 +121,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     return settingsView();
   });
 
-  app.delete('/api/portal-admin/logo', { preHandler: requireSession }, async (req) => {
+  app.delete('/api/portal-admin/logo', { preHandler: requireAdminSinGestion }, async (req) => {
     saveBrandLogo(null);
     audit(req, 'brand_logo_removed', { type: 'settings', id: 'portal' });
     return settingsView();
@@ -173,7 +173,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     const to = parsed.data.to ?? (currentUser(req)?.email || adminNotifyEmail());
     // La web del panel espera 200 también cuando el envío falla: `{ ok: false, to, error }`.
     if (!to) return { ok: false, to: '', error: 'No hay ningún correo al que enviar la prueba.' };
-    if (!canSendMail()) return { ok: false, to, error: 'No hay servidor de correo configurado. Configúralo en Contabilidad.' };
+    if (!canSendMail()) return { ok: false, to, error: 'Falta configurar el correo saliente.' };
     const url = portalPublicUrl();
     const r = await sendBrandMail({
       to,

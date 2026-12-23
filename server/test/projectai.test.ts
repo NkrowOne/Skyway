@@ -1,17 +1,20 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
+import { accountSpendCentsCycle, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
+import { aiCostPlusLines } from '../src/aiusage';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import {
   closeDb, createProject, createService, createUser, createWorkspaceRow, getProjectAiKey, getService, getWorkspace, getWorkspaceApiKey, initDb,
-  insertApiToken, setModelPrice, setSetting, updateWorkspace, updateWorkspaceAi,
+  insertApiToken, setModelPrice, setSetting, updateWorkspace, updateWorkspaceAi, updateWorkspaceApiKey, aiUsageAggregate, workspaceMeterUsage,
 } from '../src/db';
+import { portalAiSummary } from '../src/portalai';
 import { applyProjectAiEnv } from '../src/projectai';
 import { saveSkywayUrlSetting } from '../src/sso';
 import type { ProjectRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { guardarTopeTotal } from '../src/topeia';
 
 /**
  * «IA del proyecto»: la opción que emite la clave del gateway al crear un
@@ -101,6 +104,8 @@ afterAll(async () => {
 beforeEach(() => {
   setAnthropicApiKey('sk-ant-operador');
   setGeminiApiKey(null);
+  // Las peticiones de estas pruebas son grandes y se acumulan: el tope total tiene las suyas (`topeia.test.ts`).
+  guardarTopeTotal(1_000_000);
   setOpenAIApiKey(null);
   saveSkywayUrlSetting(PANEL);
   setAllowedModels(['claude-sonnet-5-5']);
@@ -350,6 +355,130 @@ describe('activar, renovar y desactivar desde el proyecto', () => {
     expect(r.status, r.raw).toBe(200);
     expect(getProjectAiKey(p.id)).toBeUndefined();
     expect(getWorkspaceApiKey(keyId)).toMatchObject({ status: 'revoked', workspace_id: ws.id });
+  });
+});
+
+describe('IA incluida en el servicio', () => {
+  const lineas = () => aiCostPlusLines(ws.id, 0, Math.ceil(Date.now() / 3_600_000) + 1).reduce((s, l) => s + l.requests, 0);
+  const marcar = (id: string, body: unknown, quien = admin()) => call('PATCH', `/api/projects/${id}/ai`, quien, body);
+
+  it('se mide y gasta presupuesto, pero no llega a la factura ni al Área de clientes', async () => {
+    const p = proyecto();
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), { included: true, budgetCentsMonth: 1000 });
+    const facturadas = lineas();
+    const antes = portalAiSummary(ws.id)!.totalCents;
+    const cuenta = accountSpendCentsCycle(getWorkspace(ws.id)!);
+    expect((await pedir(json.key, 'msg_incluida_1')).statusCode).toBe(200);
+
+    expect(lineas()).toBe(facturadas);
+    expect(portalAiSummary(ws.id)!.totalCents).toBe(antes);
+    expect(portalAiSummary(ws.id)!.keys.find((k) => k.id === json.ai.key.id)).toMatchObject({ included: true, spendCentsCycle: 0, budgetCentsMonth: null });
+    expect(accountSpendCentsCycle(getWorkspace(ws.id)!)).toBe(cuenta);
+    const vista = (await call('GET', `/api/projects/${p.id}/ai`, admin())).json;
+    expect(vista).toMatchObject({ key: { included: true, spendCentsCycle: 875, budgetCentsMonth: 1000 }, usage: { requests: 1, saleCents: 0, costCents: 700 } });
+    // El cliente ve que está incluida; ni el presupuesto ni las tarifas del operador.
+    const suya = (await call('GET', `/api/projects/${p.id}/ai`, owner())).json;
+    expect(suya).toMatchObject({ key: { included: true, spendCentsCycle: 0, budgetCentsMonth: null }, prices: [], usage: { requests: 1, saleCents: 0 } });
+
+    const clave = async (quien: Record<string, string>) =>
+      (await call('GET', `/api/workspaces/${ws.id}/keys`, quien)).json.keys.find((k: Json) => k.id === json.ai.key.id);
+    expect(await clave(owner())).toMatchObject({ included: true, budget_cents_month: null, spend_cents_cycle: 0 });
+    expect(await clave(admin())).toMatchObject({ included: true, budget_cents_month: 1000, spend_cents_cycle: 875 });
+
+    // El presupuesto corta igual.
+    expect((await pedir(json.key, 'msg_incluida_2')).statusCode).toBe(200);
+    expect((await pedir(json.key, 'msg_incluida_3')).statusCode).toBe(402);
+  });
+
+  it('no gasta el presupuesto de la cuenta ni se corta cuando se agota', async () => {
+    const otra = createWorkspaceRow('Cuenta con tope');
+    const incluida = (await call('POST', `/api/projects/${proyecto(otra).id}/ai`, admin(), { included: true, budgetCentsMonth: 9000 })).json.key;
+    const pagada = (await call('POST', `/api/projects/${proyecto(otra).id}/ai`, admin(), {})).json.key;
+    updateWorkspaceAi(otra.id, { ai_budget_cents_month: 800 });
+    expect((await pedir(incluida, 'msg_tope_1')).statusCode).toBe(200);
+    expect((await pedir(pagada, 'msg_tope_2')).statusCode).toBe(200);
+    expect((await pedir(pagada, 'msg_tope_3')).statusCode).toBe(402);
+    expect((await pedir(incluida, 'msg_tope_4')).statusCode).toBe(200);
+  });
+
+  it('cambiar la marca vale desde la petición siguiente y no toca lo ya medido', async () => {
+    const p = proyecto();
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), {});
+    const facturadas = lineas();
+    await pedir(json.key, 'msg_marca_1');
+    expect((await marcar(p.id, { included: true })).json.code).toBe('included_needs_budget');
+    expect((await marcar(p.id, { included: true, budgetCentsMonth: 5000 })).json.ai.key).toMatchObject({ included: true, budgetCentsMonth: 5000 });
+    await pedir(json.key, 'msg_marca_2');
+    expect(lineas()).toBe(facturadas + 1);
+    // Mientras está incluida no se le puede quitar el presupuesto.
+    expect((await call('PATCH', `/api/workspaces/${ws.id}/keys/${json.ai.key.id}`, admin(), { budgetCentsMonth: null })).json.code).toBe('included_needs_budget');
+    await marcar(p.id, { included: false });
+    await pedir(json.key, 'msg_marca_3');
+    expect(lineas()).toBe(facturadas + 2);
+  });
+
+  it('una petición en marcha conserva el cobro con el que empezó', async () => {
+    const p = proyecto();
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), { included: true, budgetCentsMonth: 5000 });
+    const facturadas = lineas();
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      updateWorkspaceApiKey(json.ai.key.id, { incluida: 0 });
+      return respuestaAnthropic('msg_en_marcha');
+    }));
+    const r = await app.inject({
+      method: 'POST',
+      url: '/gw/anthropic/v1/messages',
+      payload: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 64, messages: [{ role: 'user', content: 'hola' }] }),
+      headers: { 'content-type': 'application/json', 'x-api-key': json.key },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(lineas()).toBe(facturadas);
+  });
+
+  it('en una cuenta que cobra Gemini por el catálogo, tampoco pasa por los medidores', async () => {
+    setGeminiApiKey('clave-google');
+    setAllowedModels(['claude-sonnet-5-5', 'gemini-4-carbon']);
+    setModelPrice({ model: 'gemini-4-carbon', cost_micros_in: 400e6, cost_micros_cache: 20e6, cost_micros_out: 2000e6, margin_pct: 0, currency: 'EUR', source: 'auto' });
+    const otra = createWorkspaceRow('Cuenta con catálogo');
+    updateWorkspaceAi(otra.id, { ai_billing_mode: 'catalog' });
+    const p = proyecto(otra);
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), { included: true, budgetCentsMonth: 5000 });
+    // Una clave incluida no necesita cambiar el cobro de la cuenta.
+    expect(getWorkspace(otra.id)!.ai_billing_mode).toBe('catalog');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ responseId: 'gem_1', candidates: [{ content: { parts: [{ text: 'hola' }] } }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 500, totalTokenCount: 1500 } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    const r = await app.inject({
+      method: 'POST',
+      url: '/gw/v1beta/models/gemini-4-carbon:generateContent',
+      payload: JSON.stringify({ contents: [{ parts: [{ text: 'hola' }] }] }),
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': json.key },
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    const hasta = Math.ceil(Date.now() / 3_600_000) + 1;
+    expect(aiUsageAggregate(otra.id, 0, hasta)).toMatchObject([{ billing: 'included', requests: 1, sale_micros: 0 }]);
+    for (const medidor of ['ai_tokens_in', 'ai_tokens_out', 'ai_requests']) expect(workspaceMeterUsage(otra.id, medidor, 0, hasta)).toBe(0);
+  });
+
+  it('solo la marca la administración con su sesión', async () => {
+    const p = proyecto();
+    expect((await call('POST', `/api/projects/${p.id}/ai`, owner(), { included: true })).status).toBe(403);
+    await call('POST', `/api/projects/${p.id}/ai`, owner(), {});
+    expect((await marcar(p.id, { included: true, budgetCentsMonth: 100 }, owner())).status).toBe(403);
+    expect((await marcar(p.id, { included: true, budgetCentsMonth: 100 }, { authorization: `Bearer ${adminToken}` } as never)).status).toBe(403);
+    expect(getProjectAiKey(p.id)!.incluida).toBe(0);
+  });
+
+  it('se conserva al renovar la clave y al desactivar y volver a activar', async () => {
+    const p = proyecto();
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), { included: true, budgetCentsMonth: 5000 });
+    await pedir(json.key, 'msg_conserva_1');
+    await call('POST', `/api/projects/${p.id}/ai/rotate`, owner(), {});
+    expect(getProjectAiKey(p.id)).toMatchObject({ incluida: 1, budget_cents_month: 5000, spend_cents_cycle: 875 });
+    await call('DELETE', `/api/projects/${p.id}/ai`, owner());
+    await call('POST', `/api/projects/${p.id}/ai`, owner(), {});
+    expect(getProjectAiKey(p.id)).toMatchObject({ incluida: 1, budget_cents_month: 5000, spend_cents_cycle: 875 });
   });
 });
 

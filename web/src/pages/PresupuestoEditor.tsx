@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, History, Lock, Plus, Tras
 import { api, ApiError } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from '../countries';
 import { Button, EditorBar, ErrorState, Field, PageHeader, Segmented, Skeleton, useToast } from '../components/ui';
+import { OpcionesDeCatalogo } from '../components/OpcionesDeCatalogo';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import {
   INICIO_SERVICIOS,
@@ -18,6 +19,7 @@ import {
   QuoteSettings,
   RecurringStart,
   DIA_MS,
+  TIPOS_CONDICIONES,
   decimalTexto,
   desdeFechaInput,
   dinero,
@@ -573,7 +575,7 @@ function Editor({
         <div className="mb-5 flex items-start gap-2 rounded-xl border border-line bg-surface2/60 px-4 py-3 text-xs leading-5 text-sub">
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
           <span>
-            Este presupuesto ya se ha enviado. El cliente seguirá viendo la versión {quote.version} hasta que lo reenvíes desde su ficha.
+            Este presupuesto ya se ha enviado. El cliente seguirá viendo la versión {quote.version} hasta el próximo envío desde la ficha.
           </span>
         </div>
       )}
@@ -649,7 +651,7 @@ function Editor({
               <Field label="Teléfono" error={err('phone')}>
                 <input className="input" type="tel" value={b.phone} onChange={(e) => set({ phone: e.target.value })} />
               </Field>
-              <Field label="NIF / CIF" error={err('taxId')} hint="Opcional: el cliente lo indica al aceptar.">
+              <Field label="NIF / CIF" error={err('taxId')} hint="Opcional: el cliente indica el NIF al aceptar.">
                 <input className="input" value={b.taxId} onChange={(e) => set({ taxId: e.target.value })} />
               </Field>
               <Field label="País" error={err('country')}>
@@ -672,7 +674,7 @@ function Editor({
           {/* ---------- Contenido ---------- */}
           <section className="card p-5">
             <h2 className="mb-4 text-base font-semibold">Contenido</h2>
-            <Field label="Título" error={err('title')} hint="Lo primero que lee el cliente. Por ejemplo: «Web corporativa y correo profesional».">
+            <Field label="Título" error={err('title')} hint="El título que lee el cliente. Por ejemplo: «Web corporativa y correo profesional».">
               <input className="input" value={b.title} aria-invalid={!!err('title')} onChange={(e) => set({ title: e.target.value })} />
             </Field>
 
@@ -756,8 +758,9 @@ function Editor({
                           onChange={(e) => setLinea(i, { taxRate: e.target.value })}
                         />
                       </Field>
-                      <div className="flex items-end justify-between gap-2 sm:justify-end">
-                        <span className="min-w-0 pb-2 text-right">
+                      {/* En el móvil, en su propia línea: con los tres botones al lado, el importe no cabe en media. */}
+                      <div className="flex items-end justify-between gap-2 max-sm:col-span-2 sm:justify-end">
+                        <span className="min-w-0 pb-2 sm:text-right">
                           <span className="block text-micro text-subtle">Importe sin IVA</span>
                           <span className={cx('tnum text-sm font-semibold', calculando && 'opacity-60')}>
                             {importe != null ? dinero(importe, b.currency) : '—'}
@@ -833,12 +836,7 @@ function Editor({
                   <option value="">
                     {products.isLoading ? 'Cargando catálogo…' : catalogo.length === 0 ? 'El catálogo no tiene productos de precio fijo' : 'Añadir del catálogo…'}
                   </option>
-                  {catalogo.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · {dinero(p.price_cents, p.currency)}
-                      {p.interval === 'monthly' ? ' al mes' : p.interval === 'yearly' ? ' al año' : ''}
-                    </option>
-                  ))}
+                  <OpcionesDeCatalogo productos={catalogo} />
                 </select>
               </label>
             </div>
@@ -866,7 +864,6 @@ function Editor({
                   value={b.recurringStart}
                   onChange={(k) => set({ recurringStart: k })}
                   options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-                  className="max-w-full overflow-x-auto"
                 />
               </Field>
               <Field label="Plan de alojamiento" hint="Opcional. Se asigna a la cuenta al iniciar las cuotas.">
@@ -895,13 +892,7 @@ function Editor({
               error={err('intro')}
             />
             <div className="mt-3">
-              <TextoConDefecto
-                label="Condiciones"
-                value={b.terms}
-                porDefecto={settings?.defaultTerms ?? ''}
-                onChange={(v) => set({ terms: v })}
-                error={err('terms')}
-              />
+              <CondicionesDelPresupuesto value={b.terms} settings={settings} onChange={(v) => set({ terms: v })} error={err('terms')} />
             </div>
           </section>
 
@@ -965,6 +956,38 @@ function Editor({
         }}
         saveLabel={quote ? 'Guardar cambios' : 'Guardar borrador'}
       />
+    </div>
+  );
+}
+
+/**
+ * Cada tipo de presupuesto tiene sus condiciones, de Legal: se eligen aquí y se
+ * pueden retocar. Un texto que no es ninguno de ellos sale como «Texto propio».
+ */
+function CondicionesDelPresupuesto({ value, settings, onChange, error }: { value: string; settings: QuoteSettings | undefined; onChange: (v: string) => void; error: string | null }) {
+  const tipos = settings ? TIPOS_CONDICIONES.filter((t) => settings[t.clave]?.trim()) : [];
+  const actual = settings ? tipos.find((t) => settings[t.clave].trim() === value.trim())?.clave : undefined;
+  return (
+    <div className="grid gap-3">
+      {settings && tipos.length > 0 && (
+        <Field label="Tipo de condiciones" hint="Al elegir un tipo se sustituye todo el texto.">
+          <select className="input" value={actual ?? ''} onChange={(e) => onChange(settings[e.target.value as (typeof tipos)[number]['clave']])}>
+            {!actual && (
+              <option value="" disabled>
+                {value.trim() ? 'Texto propio' : 'Sin condiciones'}
+              </option>
+            )}
+            {tipos.map((t) => (
+              <option key={t.clave} value={t.clave}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <Field label="Condiciones" error={error}>
+        <textarea className="input min-h-24" value={value} onChange={(e) => onChange(e.target.value)} />
+      </Field>
     </div>
   );
 }

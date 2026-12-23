@@ -16,8 +16,9 @@
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
+import { solicitudesDeDatos } from './captacionrespuestas';
 import { getSetting, negocioAll, resolveAlertsByDedupe, setSetting } from './db';
-import { listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
+import { GrupoPendiente, listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
 import { skywayPublicUrl } from './sso';
 
 // ---------------------------------------------------------------------------
@@ -69,8 +70,20 @@ function diaLocal(d: Date): string {
 // Resumen diario
 // ---------------------------------------------------------------------------
 
-/** Cuántos asuntos lleva el correo: los más urgentes; el resto se ve en el panel. */
-const MAX_EN_CORREO = 10;
+/**
+ * El correo da las cifras de cada área y ningún título: muchos copian lo que ha
+ * escrito un cliente, y entonces el resumen contaría como un mensaje suyo al
+ * llegar a un buzón que lee Skyway (Legal, 22-12-2026).
+ */
+const AREAS: [GrupoPendiente, string][] = [
+  ['cobros', 'Cobros'],
+  ['servicios', 'Servicios'],
+  ['ventas', 'Clientes y ventas'],
+  ['facturacion', 'Facturación'],
+  ['correo', 'Correo'],
+  ['ia', 'IA'],
+  ['plataforma', 'Servidor'],
+];
 
 export type MotivoSinResumen = 'desactivado' | 'antes_de_hora' | 'ya_enviado' | 'sin_destino' | 'nada_pendiente' | 'fallo';
 
@@ -114,11 +127,12 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
   const asuntos = r.totales.urgente + r.totales.atencion;
   if (asuntos === 0) return no('nada_pendiente');
 
-  const elegidos = r.pendientes.filter((p) => p.gravedad !== 'info' && !p.omitido).slice(0, MAX_EN_CORREO);
-  const reparto = [
-    r.totales.urgente > 0 ? plural(r.totales.urgente, 'urgente', 'urgentes') : '',
-    r.totales.atencion > 0 ? `${r.totales.atencion} que ${r.totales.atencion === 1 ? 'requiere' : 'requieren'} atención` : '',
-  ].filter(Boolean);
+  const cifras = (urgente: number, atencion: number): string =>
+    [urgente > 0 ? plural(urgente, 'urgente', 'urgentes') : '', atencion > 0 ? `${atencion} que ${atencion === 1 ? 'requiere' : 'requieren'} atención` : ''].filter(Boolean).join(' y ');
+  const reparto = cifras(r.totales.urgente, r.totales.atencion);
+  const visibles = r.pendientes.filter((p) => !p.omitido);
+  const cuantos = (grupo: GrupoPendiente, gravedad: Pendiente['gravedad']): number => visibles.filter((p) => p.grupo === grupo && p.gravedad === gravedad).length;
+  const datos = solicitudesDeDatos();
   const panel = skywayPublicUrl();
   const res = await sendBrandMail({
     to: destino,
@@ -126,16 +140,19 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
     // sabe nombrarlo y el asunto dice que es el resumen.
     kind: 'admin_notice',
     internal: true,
+    soloSkyway: true,
     label: 'Resumen diario',
-    preheader: `${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}: ${reparto.join(' y ')}.`,
+    preheader: `${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}: ${reparto}.`,
     subject: `Resumen diario: ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}${r.totales.urgente > 0 ? `, ${plural(r.totales.urgente, 'urgente', 'urgentes')}` : ''}`,
     heading: 'Resumen de pendientes',
     paragraphs: [
-      `Hay ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')} en el panel: ${reparto.join(' y ')}.`,
-      asuntos > elegidos.length ? `Estos son los ${elegidos.length} más urgentes. El resto está en el panel.` : '',
+      `Hay ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')} en el panel: ${reparto}.`,
+      datos.limite !== null
+        ? `**${plural(datos.n, 'solicitud', 'solicitudes')} de privacidad sin responder.** Fecha límite de la más antigua: ${new Date(datos.limite).toLocaleDateString('es-ES')}.`
+        : '',
       r.totales.info > 0 ? `Además, hay ${plural(r.totales.info, 'aviso informativo', 'avisos informativos')} de puesta en marcha y recomendaciones.` : '',
     ].filter(Boolean),
-    details: elegidos.map((p) => ({ label: p.gravedad === 'urgente' ? 'Urgente' : 'Atención', value: `${p.titulo}\n${p.detalle}` })),
+    details: AREAS.map(([grupo, label]) => ({ label, value: cifras(cuantos(grupo, 'urgente'), cuantos(grupo, 'atencion')) })).filter((d) => d.value),
     action: panel ? { label: 'Abrir el panel', url: panel } : undefined,
     footnote: 'Este resumen se envía una vez al día y solo si hay asuntos pendientes. La hora se cambia, y el resumen se desactiva, en la página Alertas del panel.',
   });
@@ -155,12 +172,14 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
 const TIPOS_CON_ALERTA = new Set([
   'disco',
   'correo_fallido',
+  'correo_devuelto',
   'ia_tope',
   'ia_modelo_sin_precio',
   'ciclo_error',
   'activacion_pendiente',
   'dominio_dns',
   'dominio_certificado',
+  'web_caida',
 ]);
 /** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
 const MAX_CORREOS_POR_PASADA = 3;
@@ -244,17 +263,18 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
  * mantienen abierto. Las claves las pone quien avisa (presupuestos,
  * solicitudes, activaciones y el Área de clientes).
  */
-const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; aceptado?: boolean }[] = [
+const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; aceptado?: boolean; noticia?: boolean }[] = [
   { patron: /^request:([^:]+)$/, asuntos: (id) => [`solicitud:${id}`] },
   { patron: /^quote:([^:]+):transfer$/, asuntos: (id) => [`cobro:${id}`] },
   { patron: /^quote:([^:]+):accepted$/, asuntos: (id) => [`cobro:${id}`, `servicios:${id}`], aceptado: true },
+  { patron: /^quote:([^:]+):paid$/, asuntos: () => [], noticia: true },
   { patron: /^quote:([^:]+):changes:\d+$/, asuntos: (id) => [`presupuesto:${id}:cambios`] },
   { patron: /^quote:([^:]+):start_failed$/, asuntos: (id) => [`servicios:${id}`] },
   { patron: /^invoice:([^:]+):transfer$/, asuntos: (id) => [`factura:${id}:avisada`] },
   { patron: /^provision:([^:]+):failed$/, asuntos: (id) => [`activacion:${id}`] },
 ];
 /**
- * Un «presupuesto aceptado» que no pide nada es una buena noticia, no una
+ * Un «presupuesto aceptado» que no pide nada, o un pago, es una buena noticia, no una
  * tarea: se deja a la vista un día antes de pasarlo al historial.
  */
 const GRACIA_ACEPTADO_MS = 24 * 3_600_000;
@@ -287,7 +307,9 @@ export function cerrarAvisosAtendidos(r: ResultadoPendientes, ahora = Date.now()
     if (!regla) continue;
     const id = regla.patron.exec(a.dedupe_key)![1];
     if (regla.asuntos(id).some((asunto) => pendientes.has(asunto))) continue;
-    if (regla.aceptado && ahora - a.ts < GRACIA_ACEPTADO_MS) enGracia.set(id, a.dedupe_key);
+    const reciente = ahora - a.ts < GRACIA_ACEPTADO_MS;
+    if (regla.noticia && reciente) continue;
+    if (regla.aceptado && reciente) enGracia.set(id, a.dedupe_key);
     else cerrar.push(a.dedupe_key);
   }
   if (enGracia.size > 0) {

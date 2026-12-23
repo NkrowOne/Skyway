@@ -28,7 +28,7 @@ async function asentar(): Promise<void> {
 }
 
 async function webhook(type: string, object: Record<string, unknown>): Promise<number> {
-  const raw = JSON.stringify({ id: `evt_${randomToken(4)}`, type, data: { object } });
+  const raw = JSON.stringify({ id: `evt_${randomToken(4)}`, type, livemode: true, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -60,7 +60,7 @@ function factura(cents: number) {
 beforeAll(async () => {
   initDb();
   setSetting('stripeWebhookSecret', WHSEC);
-  setSetting('stripeSecretKey', 'sk_test_cuadre');
+  setSetting('stripeSecretKey', 'sk_live_cuadre');
   const u = createUser('admin@cuadre.test', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: u.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });

@@ -31,6 +31,9 @@ IMG_PANEL=copias-prueba-skyway:1
 PUERTO_S3=7071
 PUERTO_API=7072
 PUERTO_B2=7073
+# Los contenedores que solo hacen «sleep» van con --init: sin él, sleep es el
+# proceso 1 y no atiende al SIGTERM, así que cada «docker stop -t 120» de las
+# copias agotaba sus dos minutos (18 de los 26 que tardaba esta prueba).
 ETIQUETA='copias-prueba-real=1'
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copias-prueba.XXXXXX")"
@@ -59,7 +62,7 @@ comprobar() { local d="$1"; shift; if "$@" >/dev/null; then bien "$d"; else mal 
 seccion() { printf '\n== %s ==\n' "$*"; }
 
 CONTENEDORES=(skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail copias-prueba-s3)
-VOLUMENES=(skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-mail-certs copias-prueba-suelto copias-prueba-cache)
+VOLUMENES=(skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache)
 
 limpiar() {
   local c v
@@ -141,14 +144,17 @@ services:
   skyway:
     image: $IMG_PANEL
     container_name: skyway
+    init: true
     command: ["sleep", "infinity"]
     labels: ["$ETIQUETA"]
     networks: [skyway-edge]
     volumes:
       - skyway-data:/data
+      - medicion:/medicion
   traefik:
     image: $IMG_ALPINE
     container_name: skyway-traefik
+    init: true
     command: ["sleep", "infinity"]
     labels: ["$ETIQUETA"]
     volumes:
@@ -158,6 +164,7 @@ networks:
     name: skyway-edge
 volumes:
   skyway-data:
+  medicion:
   traefik-letsencrypt:
 EOF
 printf '.env\n' > "$SRV/Skyway/.gitignore"
@@ -176,6 +183,7 @@ case "$1" in
         else
           echo '[]'
         fi;;
+      base) sqlite3 "$DATA_DIR/skyway.db" ".backup $3";;
       repuntar)
         echo "$*" >> /data/repuntar.log
         aplicado=false; case "$*" in *"--aplicar si"*) aplicado=true;; esac
@@ -202,26 +210,42 @@ COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
 mkdir -p "$SRV/Mailway/deploy"
 printf '{\n  "name": "mailway",\n  "version": "8.8.8"\n}\n' > "$SRV/Mailway/package.json"
 printf 'MAIL_HOSTNAME=mail.prueba.test\nMAILWAY_SECRET=secreto-de-mailway-que-no-debe-salir\n' > "$SRV/Mailway/deploy/.env"
+# Otro fichero con estado, fuera de los volúmenes y de git, como el registro
+# antiguo del motor: Mailway lo elimina por su fecha, así que tiene que volver igual.
+REGISTRO_MW="$SRV/Mailway/deploy/.registros-motor/mailway-motor-20260101-000000.log.gz"
+( umask 077; mkdir -p "$(dirname "$REGISTRO_MW")"; printf 'registro del motor\n' | gzip -c > "$REGISTRO_MW" )
+touch -d '2026-01-01 00:00:00Z' "$REGISTRO_MW"
 cat > "$SRV/Mailway/deploy/copias.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   inventario)
-    printf '{"formato":1,"producto":"mailway","version":"8.8.8","raiz":"%s","git":{"commit":null,"rama":null,"origen":null},"instalacion":"skyway","env":"%s/deploy/.env","ficheros":["%s/deploy/.env"],"motor":{"serie":"0.16","imagen":"alpine","contenedor":"mailway-mail"},"panel":{"contenedor":"skyway-mailway-panel","volumen":null},"contenedores":["mailway-mail"],"volumenes":[{"nombre":"mailway-stalwart-data","rol":"motor-datos","descripcion":"Correo","consistencia":"parar","contenedores":["mailway-mail"]}],"ignorados":[{"nombre":"mailway-mail-certs","motivo":"Se regenera."}]}\n' "$RAIZ" "$RAIZ" "$RAIZ";;
+    printf '{"formato":1,"producto":"mailway","version":"8.8.8","raiz":"%s","git":{"commit":null,"rama":null,"origen":null},"instalacion":"skyway","env":"%s/deploy/.env","ficheros":["%s/deploy/.env","%s/deploy/.registros-motor/mailway-motor-20260101-000000.log.gz"],"motor":{"serie":"0.16","imagen":"alpine","contenedor":"mailway-mail"},"panel":{"contenedor":"skyway-mailway-panel","volumen":null},"contenedores":["mailway-mail"],"volumenes":[{"nombre":"mailway-stalwart-data","rol":"motor-datos","descripcion":"Correo","consistencia":"parar","contenedores":["mailway-mail"]},{"nombre":"mailway-stalwart-config","rol":"motor-config","descripcion":"Arranque","consistencia":"parar","contenedores":["mailway-mail"]}],"ignorados":[{"nombre":"mailway-mail-certs","motivo":"Se regenera."}]}\n' "$RAIZ" "$RAIZ" "$RAIZ" "$RAIZ";;
   parar) docker stop mailway-mail >/dev/null; echo parar >> /tmp/copias-prueba-mailway.log;;
   arrancar) docker start mailway-mail >/dev/null; echo arrancar >> /tmp/copias-prueba-mailway.log;;
   reaplicar)
     shift
-    docker start mailway-mail >/dev/null 2>&1 || docker run -d --name mailway-mail --label copias-prueba-real=1 -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs alpine:3.22.2 sleep infinity >/dev/null
+    docker start mailway-mail >/dev/null 2>&1 || docker run -d --init --name mailway-mail --label copias-prueba-real=1 -v mailway-stalwart-data:/datos -v mailway-stalwart-config:/config -v mailway-mail-certs:/certs alpine:3.22.2 sleep infinity >/dev/null
     echo "reaplicar $*" >> /tmp/copias-prueba-mailway.log;;
+  almacen)
+    en_marcha="$(docker inspect -f '{{.State.Running}}' mailway-mail)"
+    echo "almacen $2 motor=$en_marcha" >> /tmp/copias-prueba-mailway.log
+    [[ "$2" == "$(cat /tmp/copias-prueba-falla 2>/dev/null)" ]] && { echo "Error: fallo de prueba" >&2; exit 1; }
+    case "$2" in
+      preparar) touch "$RAIZ/deploy/.almacen-pendiente";;
+      terminar) rm -f "$RAIZ/deploy/.almacen-pendiente";;
+    esac;;
 esac
 EOF
 chmod 755 "$SRV/Mailway/deploy/copias.sh"
-printf 'deploy/.env\n' > "$SRV/Mailway/.gitignore"
+printf 'deploy/.env\ndeploy/.almacen-pendiente\ndeploy/.registros-motor/\n' > "$SRV/Mailway/.gitignore"
 ( cd "$SRV/Mailway" && git init -q -b main && git add -A && git -c user.email=p@p -c user.name=p commit -qm "Mailway de prueba" \
   && git remote add origin https://origen.invalid/Mailway.git && git update-ref refs/remotes/origin/main HEAD && git branch -q --set-upstream-to=origin/main main )
 rm -f /tmp/copias-prueba-mailway.log
+estado_registro_mw() { sha256sum < "$REGISTRO_MW" && stat -c '%Y %a' "$REGISTRO_MW" "$(dirname "$REGISTRO_MW")" | sed '2s/^[0-9]* //'; }
+REGISTRO_MW_ANTES="$(estado_registro_mw)"
+registro_mw_igual() { [[ "$(estado_registro_mw)" == "$REGISTRO_MW_ANTES" ]]; }
 
 ( cd "$SRV/Skyway" && docker compose up -d >/dev/null 2>&1 )
 DATOS="$(docker volume inspect -f '{{.Mountpoint}}' skyway_skyway-data)"
@@ -251,6 +275,8 @@ cat > "$DATOS/inventario.json" <<'EOF'
 EOF
 docker run --rm -v skyway_traefik-letsencrypt:/l "$IMG_ALPINE" sh -c 'echo "{\"le\":\"certificados\"}" > /l/acme.json; chmod 600 /l/acme.json'
 
+docker run --rm -v skyway_medicion:/m "$IMG_ALPINE" sh -c 'echo permisos > /m/medicion.db; echo recorridos > /m/recorridos.db; echo wal > /m/recorridos.db-wal'
+
 # Proyecto «Demo»: la base y la web, como las crearía Skyway.
 crear_bd() {
   docker run -d --name skyway-demo-db --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
@@ -259,7 +285,7 @@ crear_bd() {
     -v skyway-demo-db-data:/var/lib/postgresql/data "$IMG_PG" >/dev/null
 }
 crear_web() {
-  docker run -d --name skyway-demo-web --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
+  docker run -d --init --name skyway-demo-web --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
     --label skyway.service=svc_00000000000000eb -v skyway-demo-web-data:/datos skyway/demo-web:prueba01 sleep infinity >/dev/null
 }
 sql() { docker exec skyway-demo-db psql -U skyway -d skyway -tAq -c "$1"; }
@@ -276,11 +302,11 @@ crear_bd; crear_web
 esperar_pg
 sql "create table clientes (id serial primary key, nombre text); insert into clientes (nombre) select 'cliente ' || g from generate_series(1, 250) g;"
 docker exec skyway-demo-web sh -c 'mkdir -p /datos/subidas && echo "factura original" > /datos/subidas/factura.pdf && echo "logo" > /datos/logo.png'
-docker run -d --name mailway-mail --label "$ETIQUETA" -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs "$IMG_ALPINE" sleep infinity >/dev/null
-docker run -d --name skyway-mailway-panel --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000002 \
+docker run -d --init --name mailway-mail --label "$ETIQUETA" -v mailway-stalwart-data:/datos -v mailway-stalwart-config:/config -v mailway-mail-certs:/certs "$IMG_ALPINE" sleep infinity >/dev/null
+docker run -d --init --name skyway-mailway-panel --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000002 \
   --label skyway.service=svc_0000000000000a11 -v skyway-mailway-panel-data:/data "$IMG_ALPINE" sleep infinity >/dev/null
 docker exec skyway-mailway-panel sh -c 'echo "base del panel de mailway" > /data/mailway.db; echo clave > /data/.secret'
-docker exec mailway-mail sh -c 'mkdir -p /datos/buzones && echo "correo de ana" > /datos/buzones/ana.eml; echo cert > /certs/mail.pem'
+docker exec mailway-mail sh -c 'mkdir -p /datos/buzones && echo "correo de ana" > /datos/buzones/ana.eml; echo cert > /certs/mail.pem; chown 2000:2000 /datos; chmod 750 /datos'
 docker volume create copias-prueba-suelto >/dev/null
 docker run --rm -v copias-prueba-suelto:/v "$IMG_ALPINE" sh -c 'echo "dato suelto" > /v/importante.txt'
 
@@ -293,11 +319,11 @@ SERVICIOS = {
     '--label', 'skyway.project=prj_0000000000000001', '--label', 'skyway.service=svc_00000000000000db', '--network', 'skyway-edge',
     '-e', 'POSTGRES_USER=skyway', '-e', 'POSTGRES_PASSWORD=clave-bd', '-e', 'POSTGRES_DB=skyway',
     '-v', 'skyway-demo-db-data:/var/lib/postgresql/data', 'postgres:16.10-alpine3.22'],
-  'svc_0000000000000a11': ['docker', 'run', '-d', '--name', 'skyway-mailway-panel', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
+  'svc_0000000000000a11': ['docker', 'run', '-d', '--init', '--name', 'skyway-mailway-panel', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
     '--label', 'skyway.project=prj_0000000000000002', '--label', 'skyway.service=svc_0000000000000a11',
     '-v', 'skyway-mailway-panel-data:/data', 'alpine:3.22.2', 'sleep', 'infinity'],
 }
-WEB = ['docker', 'run', '-d', '--name', 'skyway-demo-web', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
+WEB = ['docker', 'run', '-d', '--init', '--name', 'skyway-demo-web', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
   '--label', 'skyway.project=prj_0000000000000001', '--label', 'skyway.service=svc_00000000000000eb',
   '-v', 'skyway-demo-web-data:/datos', 'skyway/demo-web:prueba01', 'sleep', 'infinity']
 ESTADOS = {}
@@ -307,7 +333,7 @@ class H(http.server.BaseHTTPRequestHandler):
     datos = json.dumps(cuerpo).encode()
     self.send_response(codigo); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(datos)
   def do_GET(self):
-    if self.path == '/api/health': return self.responder(200, {'ok': True, 'version': '9.9.9'})
+    if self.path.split('?')[0] == '/api/health': return self.responder(200, {'ok': True, 'version': '9.9.9', 'instancia': 'este'})
     if self.path.startswith('/api/deployments/'):
       return self.responder(200, {'deployment': {'status': ESTADOS.get(self.path.split('/')[3], 'failed')}})
     self.responder(404, {'error': 'no'})
@@ -339,7 +365,8 @@ leer_vol() { docker run --rm -v "$1:/v:ro" "$IMG_ALPINE" cat "/v/$2" 2>/dev/null
 todos_en_marcha() {
   local c
   for c in skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail; do
-    [[ "$(docker inspect -f '{{.State.Running}} {{.State.Paused}}' "$c" 2>/dev/null)" == "true false" ]] || return 1
+    [[ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" == true ]] || return 1
+    if ( source "$DIR/reanudar.sh"; sigue_suspendido pausa "$c" ); then return 1; fi
   done
 }
 
@@ -352,7 +379,7 @@ ID1="$(jq -r '.[0].id' <<< "$LISTA")"
 MAN="$COPIAS_ESTADO_DIR/ejecuciones/$ID1.json"
 comprobar "El manifiesto tiene configuración, código, volúmenes, volcado e imagen" \
   jq -e '[.elementos[] | select(.estado == "ok") | .tipo] | (index("config") and index("codigo") and index("volumen") and index("volcado") and index("imagen"))' "$MAN"
-for v in skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data mailway-stalwart-data copias-prueba-suelto; do
+for v in skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data mailway-stalwart-data copias-prueba-suelto; do
   comprobar "Volumen $v copiado" jq -e --arg v "$v" 'any(.elementos[]; .tipo == "volumen" and .nombre == $v and .estado == "ok")' "$MAN"
 done
 comprobar "El volumen del panel de Mailway va con el correo" jq -e 'any(.elementos[]; .tipo == "volumen" and .nombre == "skyway-mailway-panel-data" and .origen == "mailway")' "$MAN"
@@ -368,6 +395,8 @@ comprobar "Ningún secreto en el manifiesto" bash -c "! grep -q 'secreto-de-mail
 bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /volumenes/skyway_skyway-data > "$TMP/extraer1.log" 2>&1 || { cat "$TMP/extraer1.log"; mal "extraer ha fallado"; }
 comprobar "Las carpetas temporales del panel (builds) no se copian" test ! -e "$TMP/extraido/volumenes/skyway_skyway-data/builds"
 comprobar "La base del panel sí" test -s "$TMP/extraido/volumenes/skyway_skyway-data/skyway.db"
+bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /volumenes/skyway_medicion > "$TMP/extraer-med.log" 2>&1 || { cat "$TMP/extraer-med.log"; mal "extraer ha fallado"; }
+comprobar "De la analítica van los permisos y los totales, nunca los recorridos" test "$(ls "$TMP/extraido/volumenes/skyway_medicion")" = medicion.db
 bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /elementos/config > "$TMP/extraer2.log" 2>&1 || { cat "$TMP/extraer2.log"; mal "extraer ha fallado"; }
 comprobar "La configuración lleva el .env de Mailway" grep -q 'MAILWAY_SECRET=secreto-de-mailway' "$TMP/extraido/elementos/config/mailway/.env"
 
@@ -395,9 +424,11 @@ comprobar "Una copia solo del correo lleva el motor y el panel de Mailway, y nad
 docker exec mailway-mail sh -c 'echo "borrado" > /datos/buzones/ana.eml'
 docker run --rm -v copias-prueba-suelto:/v "$IMG_ALPINE" sh -c 'rm /v/importante.txt'
 docker exec skyway-mailway-panel sh -c 'echo "estropeado" > /data/mailway.db'
+rm -rf "$(dirname "$REGISTRO_MW")"
 bash "$COPIAS" restaurar correo --ejecucion "$ID1" -y > "$TMP/r3.log" 2>&1 || { cat "$TMP/r3.log"; mal "restaurar correo ha fallado"; }
 comprobar "El correo de Ana vuelve" test "$(leer_vol mailway-stalwart-data buzones/ana.eml)" = "correo de ana"
 comprobar "El panel de Mailway vuelve" test "$(leer_vol skyway-mailway-panel-data mailway.db)" = "base del panel de mailway"
+comprobar "Los demás ficheros con estado de Mailway vuelven igual" registro_mw_igual
 comprobar "Mailway se ha parado y arrancado con su copias.sh" grep -q '^arrancar' /tmp/copias-prueba-mailway.log
 bash "$COPIAS" restaurar volumen copias-prueba-suelto --ejecucion "$ID1" -y > "$TMP/r4.log" 2>&1 || { cat "$TMP/r4.log"; mal "restaurar volumen ha fallado"; }
 comprobar "El volumen suelto vuelve" test "$(leer_vol copias-prueba-suelto importante.txt)" = "dato suelto"
@@ -432,6 +463,105 @@ comprobar "y lo dice" grep -q '2 supresiones de datos se vuelven a aplicar' "$TM
 comprobar "y el panel vuelve a estar en marcha" todos_en_marcha
 docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm -f /v/supresiones-tras-restaurar.json
 
+seccion "Copias de cada hora: Skyway y el correo"
+ULTIMA_ANTES="$(jq -c '[.ultima.id, .ultimaCorrecta.id]' "$COPIAS_ESTADO_DIR/estado.json")"
+N_ANTES="$(bash "$COPIAS" lista --json | jq 'length')"
+mkdir -p "$DATOS/documentos"; echo cifrado > "$DATOS/documentos/doc_a-original.enc"; echo local > "$DATOS/backups/copia-local.sql.gz"
+docker exec mailway-mail sh -c 'echo inmutable > /datos/000001.sst; echo escritura > /datos/000002.log; chown 1234:4321 /datos/000001.sst'
+sin_parar() { docker inspect -f '{{.State.StartedAt}}' skyway skyway-traefik mailway-mail; ! correo_en_pausa || echo 'en pausa'; }
+# Las copias congelan el grupo del contenedor: Docker no lo ve en pausa.
+correo_en_pausa() { ( source "$DIR/reanudar.sh"; sigue_suspendido pausa mailway-mail ); }
+inicio_web="$(sin_parar)"
+bash "$COPIAS" horaria --auto > "$TMP/horaria.log" 2>&1 || { cat "$TMP/horaria.log"; mal "La copia de cada hora ha fallado"; }
+ID_H="$(jq -r '.ultimaHoraria.id' "$DATOS/copias/estado.json")"
+MAN_H="$COPIAS_ESTADO_DIR/ejecuciones/$ID_H.json"
+comprobar "La copia de cada hora termina bien y el panel la ve" jq -e '.ultimaHoraria.resultado == "correcta" and .enCurso == null' "$DATOS/copias/estado.json"
+comprobar "sin cambiar cuál es la última copia completa" test "$(jq -c '[.ultima.id, .ultimaCorrecta.id]' "$DATOS/copias/estado.json")" = "$ULTIMA_ANTES"
+comprobar "Lleva solo la configuración, los datos del panel y los certificados (sin la analítica de las webs)" \
+  jq -e '.motivo == "horaria" and ([.elementos[] | .tipo + ":" + (.rol // "")] | sort) == ["codigo:", "config:", "volumen:certificados", "volumen:datos-skyway"]' "$MAN_H"
+ID_HC="$(jq -r '.ultimaHorariaCorreo.id' "$DATOS/copias/estado.json")"
+comprobar "La del correo va aparte, y dice cuánto ha estado en pausa" \
+  jq -e --arg h "$ID_H" '.ultimaHorariaCorreo | .resultado == "correcta" and .id != $h and (.detalle | test("con el correo [0-9]+,[0-9] s en pausa"))' "$DATOS/copias/estado.json"
+comprobar "Lleva los volúmenes del motor y del panel de Mailway, la configuración y el código" \
+  jq -e '.alcance == "correo" and .motivo == "horaria" and ([.elementos[] | .tipo + ":" + (.rol // "")] | sort) == ["codigo:", "config:", "volumen:motor-config", "volumen:motor-datos", "volumen:panel"]' "$COPIAS_ESTADO_DIR/ejecuciones/$ID_HC.json"
+comprobar "Nada se reinicia ni queda en pausa" test "$(sin_parar)" = "$inicio_web"
+sin_fotos() { ! compgen -G "$(dirname "$(docker volume inspect -f '{{.Mountpoint}}' mailway-stalwart-data)")/.foto*" >/dev/null; }
+comprobar "y no queda ninguna foto en el disco" sin_fotos
+docker exec mailway-mail sh -c 'echo posterior > /datos/000002.log; rm /datos/000001.sst; echo sobra > /datos/000003.sst'
+bash "$COPIAS" restaurar correo -y > "$TMP/r-horaria-correo.log" 2>&1 || { cat "$TMP/r-horaria-correo.log"; mal "restaurar correo desde la copia de cada hora ha fallado"; }
+comprobar "«restaurar correo» usa la de cada hora" grep -q "$ID_HC" "$TMP/r-horaria-correo.log"
+comprobar "y el almacén vuelve al momento de la foto" test "$(leer_vol mailway-stalwart-data 000001.sst) $(leer_vol mailway-stalwart-data 000002.log) $(leer_vol mailway-stalwart-data 000003.sst)" = 'inmutable escritura (no existe)'
+comprobar "con sus dueños" test "$(docker run --rm -v mailway-stalwart-data:/v:ro "$IMG_ALPINE" stat -c %u:%g /v/000001.sst)" = 1234:4321
+docker exec mailway-mail rm -f /datos/000001.sst /datos/000002.log
+# Un fallo con el correo en pausa (disco lleno, por ejemplo) no puede dejarlo parado.
+mkdir -p "$TMP/bin-cp"; printf '#!/bin/sh\necho "No queda espacio" >&2; exit 1\n' > "$TMP/bin-cp/xargs"; chmod 755 "$TMP/bin-cp/xargs"
+inicio_web="$(sin_parar)"
+PATH="$TMP/bin-cp:$PATH" bash "$COPIAS" horaria --auto > "$TMP/horaria-falla.log" 2>&1 && mal "Si la foto falla, la copia del correo no falla" || bien "Si la foto falla, la copia del correo falla"
+comprobar "sin dejar nada en pausa" test "$(sin_parar)" = "$inicio_web"
+comprobar "ni restos en el disco" sin_fotos
+comprobar "la de Skyway se hace igual" jq -e --arg h "$ID_H" '.ultimaHoraria | .resultado == "correcta" and .id != $h' "$DATOS/copias/estado.json"
+comprobar "y el panel dice por qué" jq -e '.ultimaHorariaCorreo | .resultado == "fallida" and .fallosSeguidos == 1 and (.detalle | contains("No queda espacio"))' "$DATOS/copias/estado.json"
+# Si muere de golpe (kill -9) no hay limpieza que valga: lo reanuda la orden que systemd ejecuta después.
+matar_en_pausa() {
+  local pid i
+  PATH="$TMP/bin-cp:$PATH" setsid bash "$COPIAS" horaria --auto > "$TMP/horaria-muerta.log" 2>&1 & pid=$!
+  for ((i = 0; i < 90; i++)); do if correo_en_pausa; then break; fi; sleep 1; done
+  kill -KILL -- "-$pid"; wait "$pid" 2>/dev/null || true
+}
+printf '#!/bin/sh\nexec sleep 120\n' > "$TMP/bin-cp/xargs"
+matar_en_pausa
+comprobar "Si la copia muere de golpe con el correo en pausa, así se queda" correo_en_pausa
+bash "$COPIAS" reanudar --auto > "$TMP/reanudar.log" 2>&1 || { cat "$TMP/reanudar.log"; mal "«reanudar» ha fallado"; }
+comprobar "y se reanuda al acabar, sin reiniciarse" test "$(sin_parar)" = "$inicio_web"
+comprobar "con un aviso por el panel" grep -q 'Una copia se cortó y dejó servicios en pausa' "$DATOS/avisos.log"
+comprobar "Sin nada pendiente, no hace nada" test -z "$(bash "$COPIAS" reanudar --auto 2>&1)"
+matar_en_pausa
+rm "$TMP/bin-cp/xargs"
+bash "$COPIAS" horaria --auto > "$TMP/horaria-tras-muerta.log" 2>&1 || { cat "$TMP/horaria-tras-muerta.log"; mal "La copia siguiente a una cortada ha fallado"; }
+comprobar "Sin esa orden, lo reanuda la copia siguiente" test "$(sin_parar)" = "$inicio_web"
+comprobar "que termina bien y no deja restos" bash -c "jq -e '.ultimaHorariaCorreo.resultado == \"correcta\"' '$DATOS/copias/estado.json' && ! test -e '$COPIAS_ESTADO_DIR/suspendidos'"
+comprobar "ni la foto de la cortada" sin_fotos
+ID_H="$(jq -r '.ultimaHoraria.id' "$DATOS/copias/estado.json")"
+python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("delete from proyectos"); db.commit()' "$DATOS/skyway.db"
+docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" sh -c 'rm /v/documentos/doc_a-original.enc; echo sobra > /v/sobra.txt; echo viejo > /v/skyway.db-wal'
+bash "$COPIAS" restaurar skyway -y > "$TMP/r-horaria.log" 2>&1 || { cat "$TMP/r-horaria.log"; mal "restaurar skyway desde la copia de cada hora ha fallado"; }
+comprobar "«restaurar skyway» usa la más reciente, que es la de cada hora" grep -q "$ID_H" "$TMP/r-horaria.log"
+comprobar "La base vuelve" test "$(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from proyectos").fetchone()[0])' "$DATOS/skyway.db")" = 1
+comprobar "Los documentos vuelven" test "$(leer_vol skyway_skyway-data documentos/doc_a-original.enc)" = cifrado
+comprobar "Lo que sobraba desaparece" test "$(leer_vol skyway_skyway-data sobra.txt)" = '(no existe)'
+comprobar "y las copias locales, que esta copia no lleva, se conservan" test "$(leer_vol skyway_skyway-data backups/copia-local.sql.gz)" = local
+docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm -f /v/backups/copia-local.sql.gz /v/supresiones-tras-restaurar.json
+( exec 7>>"$COPIAS_ESTADO_DIR/cerrojo"; flock 7; bash "$COPIAS" horaria --auto > "$TMP/horaria-ocupada.log" 2>&1 7>&- ) && bien "Con otra operación en curso, se omite sin fallar" || mal "Con otra operación en curso, la de cada hora falla"
+comprobar "Solo hay siete copias más en la lista (cinco de Skyway y dos del correo)" test "$(bash "$COPIAS" lista --json | jq 'length')" = $((N_ANTES + 7))
+comprobar "Un kit no sale de una copia de cada hora" bash -c "bash '$COPIAS' kit skyway --destino '$TMP/kit-h' >/dev/null 2>&1; ls '$TMP/kit-h' | grep '^kit-' | grep -qv '$ID_H'"
+comprobar "ni pidiéndola por su identificador, como hace el panel" bash -c "! bash '$COPIAS' kit skyway --ejecucion '$ID_H' --destino '$TMP/kit-h2' > '$TMP/kit-h2.log' 2>&1 && grep -q 'de las de cada hora' '$TMP/kit-h2.log' && ! ls '$TMP/kit-h2' 2>/dev/null | grep -q '^kit-'"
+
+seccion "Dos servidores con la misma base: solo copia el que está en uso"
+cuantas() { bash "$COPIAS" lista --json | jq 'length'; }
+N_ANTES="$(cuantas)"
+docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" sh -c 'echo "{}" > /v/en-espera.json'
+bash "$COPIAS" horaria --auto > "$TMP/espera.log" 2>&1 && bash "$COPIAS" copia --auto --motivo programada >> "$TMP/espera.log" 2>&1 \
+  && bien "En espera, las copias programadas se omiten sin fallar" || { cat "$TMP/espera.log"; mal "En espera, una copia programada falla"; }
+comprobar "y dicen por qué" test "$(grep -c 'está en espera: no se hacen copias' "$TMP/espera.log")" = 2
+comprobar "El panel lo muestra, y no como un fallo" jq -e '(.sinCopias.motivo | contains("está en espera")) and .ultima.resultado != "fallida"' "$DATOS/copias/estado.json"
+comprobar "Pedida a mano, falla y lo dice" bash -c "! bash '$COPIAS' copia > '$TMP/espera-mano.log' 2>&1 && grep -q 'está en espera' '$TMP/espera-mano.log'"
+comprobar "La de una mudanza sí se puede hacer" bash -c "bash '$COPIAS' copia --simular --motivo mudanza 2>/dev/null | grep -q datos-skyway"
+docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm /v/en-espera.json
+# El nombre público del panel (SKYWAY_DOMAIN) lo contesta un doble.
+mkdir -p "$TMP/bin-curl"
+cat > "$TMP/bin-curl/curl" <<CURL
+#!/usr/bin/env bash
+if [[ " \$* " == *' https://panel.prueba.test/api/health?t='* ]]; then printf '{"ok":true,"instancia":"%s"}' "\$QUIEN_CONTESTA"; exit 0; fi
+exec $(command -v curl) "\$@"
+CURL
+chmod 755 "$TMP/bin-curl/curl"
+programada_si_contesta() { QUIEN_CONTESTA="$1" COPIAS_ESPERA_INSTANCIA=0 PATH="$TMP/bin-curl:$PATH" bash "$COPIAS" copia --simular --auto --motivo programada 2> "$TMP/otro.log"; }
+comprobar "Si otro servidor contesta en el nombre del panel, no se copia" test -z "$(programada_si_contesta otro)"
+comprobar "y dice por qué" grep -q 'Otro servidor atiende ya el nombre de este panel' "$TMP/otro.log"
+comprobar "Si contesta este mismo, se copia" grep datos-skyway <<< "$(programada_si_contesta este)"
+comprobar "y el aviso del panel desaparece" jq -e '.sinCopias == null and .ultima.resultado != "fallida"' "$DATOS/copias/estado.json"
+comprobar "Ninguna copia nueva" test "$(cuantas)" = "$N_ANTES"
+
 seccion "Kit para guardar en local"
 bash "$COPIAS" kit todo --ejecucion "$ID1" > "$TMP/kit.log" 2>&1 || { cat "$TMP/kit.log"; mal "El kit ha fallado"; }
 ZIP="$(ls "$DATOS"/copias/kits/kit-*.zip 2>/dev/null | head -n 1)"
@@ -458,6 +588,12 @@ printf '{"formato":1,"accion":"copia","solicitadoPor":"admin@prueba.test","fecha
 bash "$COPIAS" atender > "$TMP/atender.log" 2>&1 || { cat "$TMP/atender.log"; mal "atender ha fallado"; }
 comprobar "La petición del panel se atiende y se borra" jq -e '.ultimaPeticion.resultado == "correcta" and .ultimaPeticion.accion == "copia"' "$DATOS/copias/estado.json"
 comprobar "No quedan peticiones" test -z "$(ls -A "$DATOS/copias/peticiones")"
+printf '{"formato":1,"accion":"ensayo","proyecto":"prj_0000000000000001","solicitadoPor":"admin@prueba.test","fecha":"2026-10-13T10:05:00Z"}\n' > "$DATOS/copias/peticiones/1760349900000-ab13.json"
+bash "$COPIAS" atender > "$TMP/atender-ensayo.log" 2>&1 || { cat "$TMP/atender-ensayo.log"; mal "atender ha fallado con el ensayo"; }
+comprobar "Ensayo pedido desde el panel: la base del proyecto se carga desde la copia" \
+  jq -e '.ultimaPeticion.resultado == "correcta" and .ultimoEnsayo.resultado == "correcta" and (.ultimoEnsayo.detalle | contains("(tablas: 1; filas: 250)"))' "$DATOS/copias/estado.json"
+comprobar "y no deja contenedores ni ficheros" bash -c "test -z \"\$(docker ps -aq --filter label=skyway.ensayo=1)\" && test -z \"\$(ls '$COPIAS_ESTADO_DIR/trabajo' | grep '^ensayo')\""
+comprobar "y la base en marcha sigue igual" todos_en_marcha
 docker stop copias-prueba-s3 >/dev/null
 inicio_s=$SECONDS
 COPIAS_PAUSA_CONEXION=1 bash "$COPIAS" copia --auto > "$TMP/copia-sin-s3.log" 2>&1 && mal "Con el S3 caído, la copia no falla" || bien "Con el S3 caído, la copia falla"
@@ -467,17 +603,47 @@ comprobar "y queda como fallida en lo que ve el panel" jq -e '.ultima.resultado 
 comprobar "y avisa por los canales del panel" grep -q 'Copias externas' "$DATOS/avisos.log"
 docker start copias-prueba-s3 >/dev/null
 for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$PUERTO_S3" && break; sleep 1; done
-comprobar "Hay 4 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 4
+comprobar "Hay 11 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 11
 bash "$COPIAS" mantenimiento > "$TMP/mant.log" 2>&1 || { cat "$TMP/mant.log"; mal "El mantenimiento ha fallado"; }
-comprobar "La retención (1 diaria) deja solo la última copia completa del día" test "$(bash "$COPIAS" lista --json | jq 'length')" = 1
+comprobar "La retención (1 diaria) deja la última copia completa del día y las de cada hora" test "$(bash "$COPIAS" lista --json | jq -c 'map(.motivo == "horaria") | [length, (map(select(.)) | length)]')" = '[8,7]'
 bash "$COPIAS" comprobar > "$TMP/comprobar.log" 2>&1 && bien "El repositorio pasa la comprobación" || { cat "$TMP/comprobar.log"; mal "comprobar ha fallado"; }
 rm -f "$COPIAS_ESTADO_DIR/ultima-prueba-restauracion"
 bash "$COPIAS" copia --motivo programada --auto > "$TMP/programada.log" 2>&1 || { cat "$TMP/programada.log"; mal "La copia programada ha fallado"; }
 comprobar "La copia programada hace la restauración de prueba mensual" test -s "$COPIAS_ESTADO_DIR/ultima-prueba-restauracion"
 comprobar "y el panel la ve, correcta" jq -e '.ultimaPruebaRestauracion.resultado == "correcta"' "$DATOS/copias/estado.json"
+comprobar "y ha leído entera la base del proyecto" jq -e '.ultimaPruebaRestauracion.detalle | contains("Bases de los proyectos leídas enteras: 1.")' "$DATOS/copias/estado.json"
 comprobar "y comprueba que las claves de cifrado de Skyway y Mailway van en la copia" \
   jq -e '.ultimaPruebaRestauracion.detalle | contains("Claves de Skyway en la copia: 1") and contains("Claves de Mailway en la copia: 1")' "$DATOS/copias/estado.json"
-comprobar "y aplica la retención: queda solo la última" test "$(bash "$COPIAS" lista --json | jq 'length')" = 1
+comprobar "y aplica la retención: queda solo la última completa" test "$(bash "$COPIAS" lista --json | jq 'map(select(.motivo != "horaria")) | length')" = 1
+
+seccion "Borrado completo del correo eliminado"
+MWLOG=/tmp/copias-prueba-mailway.log
+sin_almacen() { ! grep -q '^almacen' "$MWLOG" 2>/dev/null; }
+rm -f "$MWLOG" /tmp/copias-prueba-falla
+bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado0.log" 2>&1 || { cat "$TMP/borrado0.log"; mal "La copia programada ha fallado"; }
+comprobar "Apagado de fábrica: no se pide nada a Mailway" sin_almacen
+bash "$COPIAS" borrado-correo on > "$TMP/borrado-on.log" 2>&1 || { cat "$TMP/borrado-on.log"; mal "borrado-correo on ha fallado"; }
+comprobar "El panel ve que está activado" jq -e '.borradoCorreo == true' "$DATOS/copias/estado.json"
+bash "$COPIAS" copia --motivo manual > "$TMP/borrado1.log" 2>&1 || { cat "$TMP/borrado1.log"; mal "La copia manual ha fallado"; }
+comprobar "Una copia manual no lo pide" sin_almacen
+bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado2.log" 2>&1 || { cat "$TMP/borrado2.log"; mal "La copia programada ha fallado"; }
+comprobar "La programada: preparar en marcha, rehacer parado y terminar en marcha" \
+  test "$(grep '^almacen' "$MWLOG" | tr '\n' ',')" = "almacen preparar motor=true,almacen rehacer motor=false,almacen terminar motor=true,"
+rm -f "$MWLOG"; echo rehacer > /tmp/copias-prueba-falla
+bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado3.log" 2>&1 || { cat "$TMP/borrado3.log"; mal "Un fallo del borrado no debía hacer fallar la copia"; }
+comprobar "Si rehacer falla, el motor arranca y se cierra con terminar" \
+  test "$(grep '^almacen' "$MWLOG" | tail -n 1)" = "almacen terminar motor=true"
+comprobar "Y la copia sigue siendo correcta, con su aviso" bash -c "jq -e '.ultima.resultado != \"fallida\"' '$DATOS/copias/estado.json' && grep -q 'no ha terminado' '$TMP/borrado3.log'"
+rm -f "$MWLOG"; echo preparar > /tmp/copias-prueba-falla
+bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado4.log" 2>&1 || { cat "$TMP/borrado4.log"; mal "Un fallo de preparar no debía hacer fallar la copia"; }
+comprobar "Si preparar falla, el motor no se para otra vez" test "$(grep -c '^almacen' "$MWLOG")" = 1
+rm -f "$MWLOG" /tmp/copias-prueba-falla
+sed -i 's/"rol":"motor-config"/"rol":"otro"/' "$SRV/Mailway/deploy/copias.sh"
+bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado5.log" 2>&1 || { cat "$TMP/borrado5.log"; mal "La copia programada ha fallado"; }
+comprobar "Sin los dos volúmenes del motor copiados esa noche, no se pide" sin_almacen
+sed -i 's/"rol":"otro"/"rol":"motor-config"/' "$SRV/Mailway/deploy/copias.sh"
+bash "$COPIAS" borrado-correo off > /dev/null 2>&1
+comprobar "Todo sigue en marcha" todos_en_marcha
 ID_ULTIMA="$(bash "$COPIAS" lista --json | jq -r '.[0].id')"
 
 seccion "Servidor nuevo: se borra TODO y se restaura con restaurar.sh"
@@ -485,7 +651,7 @@ CLIENTES_ANTES="$(cuenta_clientes)"
 limpiar_servidor() {
   local c v
   for c in skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail; do docker rm -f "$c" >/dev/null 2>&1 || true; done
-  for v in skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-mail-certs copias-prueba-suelto copias-prueba-cache; do
+  for v in skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache; do
     docker volume rm -f "$v" >/dev/null 2>&1 || true
   done
   docker image rm -f skyway/demo-web:prueba01 >/dev/null 2>&1 || true
@@ -494,12 +660,25 @@ limpiar_servidor() {
 }
 cp "$SRV/Skyway/scripts/copias/restaurar.sh" "$TMP/restaurar.sh"
 limpiar_servidor
+# Algunas máquinas de GitHub tienen un programa suyo en estos puertos. Aquí
+# Skyway es un doble que no los usa: solo cuenta el que pone la prueba.
+mkdir -p "$TMP/bin-ss"
+printf '#!/bin/sh\n%s "$@" | grep -v outbound-proxy || true\n' "$(command -v ss)" > "$TMP/bin-ss/ss"; chmod 755 "$TMP/bin-ss/ss"
+export PATH="$TMP/bin-ss:$PATH"
 rm -f /tmp/copias-prueba-mailway.log
+mkdir -p "$TMP/vacia"
+python3 -m http.server 443 --bind 127.0.0.1 --directory "$TMP/vacia" > /dev/null 2>&1 & PID_443=$!
+for _ in $(seq 1 20); do [[ -n "$(ss -Hltn 'sport = :443')" ]] && break; sleep 0.5; done
+comprobar "Con el puerto 443 ocupado, no empieza y dice por quién" bash -c "! bash '$TMP/restaurar.sh' --datos '$TMP/datos.txt' --ip 198.51.100.7 -y > '$TMP/ocupado.log' 2>&1 && grep -q '80 y 443.*python3' '$TMP/ocupado.log'"
+comprobar "y no ha tocado nada" test ! -e "$SRV/Skyway"
+kill "$PID_443"; wait "$PID_443" 2>/dev/null || true
+rm -rf "$COPIAS_CONFIG_DIR" "$COPIAS_ESTADO_DIR"
 bash "$TMP/restaurar.sh" --datos "$TMP/datos.txt" --ip 198.51.100.7 -y > "$TMP/nuevo.log" 2>&1 || { cat "$TMP/nuevo.log"; mal "restaurar.sh ha fallado"; }
 comprobar "El código de Skyway vuelve en su commit" test "$(git -C "$SRV/Skyway" rev-parse HEAD 2>/dev/null)" = "$COMMIT_SKYWAY"
 comprobar "La rama de Skyway vuelve a seguir a GitHub" test "$(git -C "$SRV/Skyway" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/main
 comprobar "El .env de Skyway vuelve" grep -q 'SKYWAY_DOMAIN=panel.prueba.test' "$SRV/Skyway/.env"
 comprobar "El .env de Mailway vuelve" grep -q 'MAILWAY_SECRET=secreto-de-mailway' "$SRV/Mailway/deploy/.env"
+comprobar "El registro antiguo del motor vuelve, con su fecha y solo para root" registro_mw_igual
 comprobar "La imagen de la web se carga desde la copia" docker image inspect skyway/demo-web:prueba01
 comprobar "La web vuelve con su rollback (sin GitHub)" grep -q '/api/deployments/dep_00000000000000eb/rollback Bearer sky_prueba' "$TMP/api.log"
 comprobar "La base se vuelve a desplegar" grep -q '/api/services/svc_00000000000000db/deploy' "$TMP/api.log"
@@ -514,6 +693,8 @@ DATOS="$(docker volume inspect -f '{{.Mountpoint}}' skyway_skyway-data 2>/dev/nu
 comprobar "La IP nueva se aplica en Skyway (y en su DNS)" grep -q -- '--ip-anterior 203.0.113.10 --ip-nueva 198.51.100.7 --aplicar si' "$DATOS/repuntar.log"
 comprobar "Mailway se reaplica con la IP nueva" grep -q 'reaplicar --ip 198.51.100.7' /tmp/copias-prueba-mailway.log
 comprobar "Todo en marcha en el servidor nuevo" todos_en_marcha
+comprobar "El volumen del correo recupera su propietario y sus permisos" \
+  test "$(docker run --rm -v mailway-stalwart-data:/v:ro "$IMG_ALPINE" stat -c '%u:%g %a' /v)" = '2000:2000 750'
 comprobar "Las copias siguen configuradas en el servidor nuevo" test -s "$COPIAS_CONFIG_DIR/config" -a -s "$COPIAS_CONFIG_DIR/contrasena"
 grep -q "$ID_ULTIMA" "$TMP/nuevo.log" && bien "Restaurada la última copia ($ID_ULTIMA)" || mal "No se ha restaurado la última copia"
 rm -f /tmp/copias-prueba-mailway.log
@@ -703,18 +884,59 @@ printf 'no tocar' > "$TMP/victima"
 rm -f "$DATOS/copias/estado.json" && ln -s "$TMP/victima" "$DATOS/copias/estado.json"
 con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas.log" 2>&1 && mal "facturas-anuales debía fallar por el paquete manipulado"
 comprobar "Facturas: el paquete se sube con COMPLIANCE hasta el 31-1 del séptimo año" \
-  bash -c "aws_out=\"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip)\" && jq -e '.ObjectLockMode == \"COMPLIANCE\" and (.ObjectLockRetainUntilDate | startswith(\"2032-01-31\"))' <<< \"\$aws_out\"" \
+  bash -c "aws_out=\"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc)\" && jq -e '.ObjectLockMode == \"COMPLIANCE\" and (.ObjectLockRetainUntilDate | startswith(\"2032-01-31\"))' <<< \"\$aws_out\"" \
   || cat "$TMP/facturas.log" >&2
-comprobar "Facturas: el manipulado no se sube" bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2024.zip >/dev/null 2>&1"
-version="$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2025.zip | jq -r '.Versions[0].VersionId')"
+comprobar "Facturas: el manipulado no se sube" bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2024.zip.enc >/dev/null 2>&1"
+version="$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2025.zip.enc | jq -r '.Versions[0].VersionId')"
 comprobar "Facturas: nadie puede borrarlo, ni saltándose el modo GOVERNANCE" \
-  bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api delete-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip --version-id '$version' --bypass-governance-retention >/dev/null 2>&1"
+  bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api delete-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc --version-id '$version' --bypass-governance-retention >/dev/null 2>&1"
 comprobar "Enlaces: el host no escribe a través de un enlace en la carpeta del panel" test "$(cat "$TMP/victima")" = 'no tocar'
 comprobar "Enlaces: estado.json vuelve a ser un fichero normal" test -f "$DATOS/copias/estado.json" -a ! -L "$DATOS/copias/estado.json"
 comprobar "Facturas: el estado dice lo subido y lo fallido" jq -e '.facturasAnuales.subidos == [2025] and .facturasAnuales.fallidos == [2024]' "$DATOS/copias/estado.json"
 rm -f "$DATOS/copias/facturas/facturas-2024."*
 con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas2.log" 2>&1 || { cat "$TMP/facturas2.log"; mal "facturas-anuales (segunda vez) ha fallado"; }
 comprobar "Facturas: un año ya subido no se vuelve a subir" bash -c "! grep -q 'subido con bloqueo' '$TMP/facturas2.log'"
+aws_panel s3 cp s3://copias-panel/facturas-anuales/servidor-panel/facturas-2025.zip.enc - > "$TMP/facturas-2025.zip.enc" 2>/dev/null || true
+comprobar "Facturas: el paquete sube cifrado" bash -c "! cmp -s '$TMP/facturas-2025.zip.enc' '$DATOS/copias/facturas/facturas-2025.zip'"
+con_panel bash "$COPIAS" facturas-anuales recuperar 2025 "$TMP/recuperado-2025.zip" > "$TMP/facturas-rec.log" 2>&1 || cat "$TMP/facturas-rec.log" >&2
+comprobar "Facturas: y se recupera igual que el original" cmp -s "$TMP/recuperado-2025.zip" "$DATOS/copias/facturas/facturas-2025.zip"
+# Sin el registro (un servidor restaurado), el que ya está en el bucket se comprueba y no se repite.
+mv "$PAN/var/facturas-anuales.json" "$TMP/registro-guardado.json"
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas-reg.log" 2>&1 || { cat "$TMP/facturas-reg.log"; mal "facturas-anuales sin el registro ha fallado"; }
+comprobar "Facturas: sin el registro, reconoce el que ya está en el bucket" grep -q '2025 ya está en el bucket' "$TMP/facturas-reg.log"
+# Alguien que escribe en el bucket cambia un byte: la recuperación falla.
+python3 - "$TMP/facturas-2025.zip.enc" "$TMP/facturas-alterado.enc" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read()); b[5000] ^= 1; open(sys.argv[2], 'wb').write(b)
+PY
+docker run --rm --network host -v "$TMP:/t:ro" -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+  "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api put-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc \
+  --body /t/facturas-alterado.enc >/dev/null || mal "No se ha podido subir el paquete alterado de prueba"
+con_panel bash "$COPIAS" facturas-anuales recuperar 2025 "$TMP/alterado-2025.zip" > "$TMP/facturas-alt.log" 2>&1 && mal "Un paquete alterado no debía recuperarse"
+comprobar "Facturas: con un byte cambiado no se recupera nada" bash -c "grep -q 'alterado' '$TMP/facturas-alt.log' && [[ ! -e '$TMP/alterado-2025.zip' ]]"
+# Un paquete que ya ha cumplido los seis años: solo se borra si está autorizado.
+printf 'paquete antiguo' > "$TMP/facturas-2018.zip.enc"
+docker run --rm --network host -v "$TMP:/t:ro" -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+  "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api put-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2018.zip.enc \
+  --body /t/facturas-2018.zip.enc --object-lock-mode COMPLIANCE --object-lock-retain-until-date "$(date -u -d '+3 seconds' +%Y-%m-%dT%H:%M:%SZ)" >/dev/null \
+  || mal "No se ha podido subir el paquete antiguo de prueba"
+jq --arg h "$(date -u -d '+3 seconds' +%Y-%m-%dT%H:%M:%SZ)" '.["2018"] = {sha256: ("0" * 64), clave: "facturas-anuales/servidor-panel/facturas-2018.zip.enc", bloqueadoHasta: $h, subido: "2019-01-02T00:00:00Z"}' \
+  "$PAN/var/facturas-anuales.json" > "$TMP/registro-facturas.json" && cat "$TMP/registro-facturas.json" > "$PAN/var/facturas-anuales.json"
+sleep 5
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas-sin.log" 2>&1 || { cat "$TMP/facturas-sin.log"; mal "facturas-anuales (sin autorizar) ha fallado"; }
+comprobar "Facturas: sin autorización, el caducado no se borra" \
+  test "$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2018 | jq '(.Versions // []) | length')" = 1
+comprobar "Facturas: y avisa de cómo autorizarlo" grep -q 'autorizar-borrado' "$TMP/facturas-sin.log"
+printf 'no\n' | con_panel bash "$COPIAS" facturas-anuales autorizar-borrado > /dev/null 2>&1 || true
+comprobar "Facturas: sin escribir BORRAR no se autoriza" grep -qx 'FACTURAS_BORRADO=no' "$PAN/etc/config"
+printf 'BORRAR\n' | con_panel bash "$COPIAS" facturas-anuales autorizar-borrado > "$TMP/autorizar.log" 2>&1 || cat "$TMP/autorizar.log" >&2
+comprobar "Facturas: con BORRAR, sí" grep -qx 'FACTURAS_BORRADO=si' "$PAN/etc/config"
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas3.log" 2>&1 || { cat "$TMP/facturas3.log"; mal "facturas-anuales (paquete caducado) ha fallado"; }
+comprobar "Facturas: el paquete caducado se borra del bucket" \
+  bash -c "[[ \"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2018 | jq '[(.Versions // [])[], (.DeleteMarkers // [])[]] | length')\" == 0 ]]" \
+  || cat "$TMP/facturas3.log" >&2
+comprobar "Facturas: y queda apuntado con la fecha, sin tocar el que sigue bloqueado" \
+  jq -e '(.["2018"].borrado | type == "string") and .["2025"].borrado == null' "$PAN/var/facturas-anuales.json"
 # peticiones/ cambiada por un enlace a otra carpeta: no se atiende nada.
 mv "$DATOS/copias/peticiones" "$TMP/peticiones-reales"
 mkdir -p "$TMP/otra-carpeta" && ln -s "$TMP/otra-carpeta" "$DATOS/copias/peticiones"
@@ -774,6 +996,46 @@ comprobar "rclone: la copia sale bien" jq -e '.ultima.resultado == "correcta"' "
 comprobar "rclone: y se lista" bash -c "COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTADO_DIR='$DRV/var' bash '$COPIAS' lista --json | jq -e 'length >= 1' >/dev/null"
 comprobar "rclone: datos de recuperación con DESTINO=drive" \
   bash -c "printf 's\n' | COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTADO_DIR='$DRV/var' bash '$COPIAS' datos-recuperacion -y 2>&1 | grep -qx 'DESTINO=drive'"
+
+seccion "Un proyecto fuera de las copias externas"
+EXC="$TMP/excluido"
+mkdir -p "$EXC/etc" "$DATOS/backups/svc_00000000000000db" "$DATOS/backups/svc_otro"
+cp -p "$COPIAS_CONFIG_DIR/s3.env" "$COPIAS_CONFIG_DIR/contrasena" "$EXC/etc/"
+sed 's#^S3_PREFIJO=.*#S3_PREFIJO=servidor-excluido#; /^RETENCION_/d' "$COPIAS_CONFIG_DIR/config" > "$EXC/etc/config"
+echo volcado-local > "$DATOS/backups/svc_00000000000000db/copia.sql.gz"
+echo de-otro > "$DATOS/backups/svc_otro/copia.sql.gz"
+DEMO=prj_0000000000000001
+excluido() { COPIAS_CONFIG_DIR="$EXC/etc" COPIAS_ESTADO_DIR="$EXC/var" COPIAS_SIN_SYSTEMD=1 bash "$COPIAS" "$@"; }
+excluido copia > "$TMP/exc1.log" 2>&1 || { cat "$TMP/exc1.log"; mal "La copia previa a excluir ha fallado"; }
+EID1="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+printf 'RETIRAR\n' | excluido proyectos-excluidos retirar "$DEMO" > /dev/null 2>&1 && mal "Se ha retirado un proyecto sin excluirlo" || bien "Sin excluirlo antes, no se retira"
+excluido proyectos-excluidos excluir prj_0000000000000002 > /dev/null 2>&1 && mal "Se ha excluido el proyecto de Mailway" || bien "El proyecto de Mailway no se puede excluir"
+excluido proyectos-excluidos excluir "$DEMO" > "$TMP/exc2.log" 2>&1 || { cat "$TMP/exc2.log"; mal "excluir ha fallado"; }
+excluido copia > "$TMP/exc3.log" 2>&1 || { cat "$TMP/exc3.log"; mal "La copia con un proyecto excluido ha fallado"; }
+EID2="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+comprobar "Excluido: ni volúmenes, ni volcado, ni imagen, ni aviso en la copia nueva" \
+  jq -e --arg p "$DEMO" 'all(.elementos[]; .proyecto != $p and ((.nombre // "") | startswith("skyway-demo-") | not)) and all(.skyway.inventario.proyectos[]; .id != $p) and all(.avisos[]; contains("skyway-demo-") | not)' "$EXC/var/ejecuciones/$EID2.json"
+excluido extraer "$TMP/exc-datos" --ejecucion "$EID2" --elemento /volumenes/skyway_skyway-data > "$TMP/exc4.log" 2>&1 || { cat "$TMP/exc4.log"; mal "extraer ha fallado"; }
+comprobar "Excluido: tampoco las copias locales de su base" test ! -e "$TMP/exc-datos/volumenes/skyway_skyway-data/backups/svc_00000000000000db"
+comprobar "Excluido: las de los demás, sí" test -s "$TMP/exc-datos/volumenes/skyway_skyway-data/backups/svc_otro/copia.sql.gz"
+printf 'no\n' | excluido proyectos-excluidos retirar "$DEMO" > /dev/null 2>&1 || true
+comprobar "Sin escribir RETIRAR, la copia anterior lo conserva" jq -e --arg p "$DEMO" 'any(.elementos[]; .proyecto == $p)' "$EXC/var/ejecuciones/$EID1.json"
+printf 'RETIRAR\n' | excluido proyectos-excluidos retirar "$DEMO" > "$TMP/exc5.log" 2>&1 || { cat "$TMP/exc5.log"; mal "retirar ha fallado"; }
+comprobar "Retirado: la copia anterior ya no lo tiene" jq -e --arg p "$DEMO" '.retirados == [$p] and all(.elementos[]; .proyecto != $p) and all(.skyway.inventario.proyectos[]; .id != $p)' "$EXC/var/ejecuciones/$EID1.json"
+# Aunque el proyecto se borre de Skyway y se queden sus datos, no vuelven a salir.
+cp "$DATOS/inventario.json" "$TMP/inventario-guardado.json"
+jq --arg p "$DEMO" '.proyectos |= map(select(.id != $p))' "$TMP/inventario-guardado.json" > "$DATOS/inventario.json"
+excluido copia > "$TMP/exc9.log" 2>&1 || { cat "$TMP/exc9.log"; mal "La copia con el proyecto borrado ha fallado"; }
+cp "$TMP/inventario-guardado.json" "$DATOS/inventario.json"
+EID3="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+comprobar "Excluido y borrado: sus volúmenes no se copian como sin regla" \
+  jq -e 'all(.elementos[]; (.nombre // "") | startswith("skyway-demo-") | not)' "$EXC/var/ejecuciones/$EID3.json"
+excluido extraer "$TMP/exc-datos3" --ejecucion "$EID3" --elemento /volumenes/skyway_skyway-data > "$TMP/exc10.log" 2>&1 || { cat "$TMP/exc10.log"; mal "extraer ha fallado"; }
+comprobar "Excluido y borrado: ni las copias locales de su base" \
+  test ! -e "$TMP/exc-datos3/volumenes/skyway_skyway-data/backups/svc_00000000000000db" -a -s "$TMP/exc-datos3/volumenes/skyway_skyway-data/backups/svc_otro/copia.sql.gz"
+excluido restaurar proyecto demo --ejecucion "$EID1" -y > "$TMP/exc6.log" 2>&1 && mal "Se ha podido restaurar un proyecto retirado" || bien "Retirado: no se puede restaurar"
+excluido restaurar volumen copias-prueba-suelto --ejecucion "$EID1" -y > "$TMP/exc7.log" 2>&1 && bien "Lo demás de esa copia se sigue pudiendo restaurar" || { cat "$TMP/exc7.log"; mal "Lo demás de esa copia no se restaura"; }
+excluido comprobar > "$TMP/exc8.log" 2>&1 && bien "Retirado: el repositorio pasa la comprobación" || { cat "$TMP/exc8.log"; mal "comprobar ha fallado tras retirar"; }
 
 printf '\n%d comprobaciones correctas, %d fallos.\n' "$PASOS" "$FALLOS"
 (( FALLOS == 0 ))

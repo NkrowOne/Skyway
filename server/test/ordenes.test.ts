@@ -106,6 +106,13 @@ describe('API de las órdenes', () => {
     for (const mala of [
       { accion: 'actualizar', pieza: 'traefik', motivo: MOTIVO },
       { accion: 'parar', pieza: 'skyway', motivo: MOTIVO },
+      { accion: 'desactivar', pieza: 'parches', motivo: MOTIVO },
+      { accion: 'activar', pieza: 'mailway', motivo: MOTIVO },
+      { accion: 'reiniciar', pieza: 'traslado', motivo: MOTIVO },
+      { accion: 'reiniciar', pieza: 'servidor', motivo: MOTIVO },
+      { accion: 'activar', pieza: 'traslado', motivo: MOTIVO, buzon: 'info@example.com' },
+      { accion: 'reiniciar', pieza: 'parches', motivo: MOTIVO },
+      { accion: 'activar', pieza: 'parches', motivo: MOTIVO, hora: '03:30' },
       { accion: 'actualizar', pieza: 'skyway; reboot', motivo: MOTIVO },
       { accion: 'actualizar', pieza: 'skyway', motivo: MOTIVO, rama: 'otra' },
       { accion: 'actualizar', pieza: 'skyway', motivo: '   corto   ' },
@@ -184,11 +191,14 @@ describe('ordenes.sh en el host', () => {
     );
     return id;
   }
-  /** Como si las órdenes anteriores hubieran terminado hace 10 minutos. */
-  function pasaElTiempo() {
+  /** Como si las órdenes anteriores hubieran terminado hace 10 minutos (o empezado hace `inicioMs`). */
+  function pasaElTiempo(inicioMs?: number) {
     const f = en('var/estado.json');
     const e = JSON.parse(leer(f));
-    for (const o of e.historial ?? []) o.fin = iso(Date.now() - 600_000);
+    for (const o of e.historial ?? []) {
+      o.fin = iso(Date.now() - 600_000);
+      if (inicioMs) o.inicio = iso(Date.now() - inicioMs);
+    }
     fs.writeFileSync(f, JSON.stringify(e));
   }
   const MAIN = 'a'.repeat(40);
@@ -238,12 +248,15 @@ describe('ordenes.sh en el host', () => {
   const piezas = () => llamadas().filter((l) => !l.startsWith('systemctl'));
 
   it('ejecuta exactamente la lista del panel, cada una con su línea fija', () => {
-    const esperadas: Record<string, string> = {
+    const esperadas: Record<string, string | string[]> = {
       'actualizar:skyway': 'skyway update --auto',
       'actualizar:mailway': 'mailway update --auto',
       'reiniciar:skyway': 'skyway reiniciar panel --auto',
       'reiniciar:traefik': 'skyway reiniciar traefik --auto',
       'reiniciar:mailway': 'mailway reiniciar --auto',
+      'activar:parches': 'skyway parches on',
+      'activar:traslado': ['mailway traslado on', 'mailway traslado status'],
+      'desactivar:traslado': ['mailway traslado off', 'mailway traslado status'],
     };
     expect(Object.keys(esperadas).sort()).toEqual([...PARES].sort());
     // La lista del script, leída de su «case»: una de más allí también falla.
@@ -256,9 +269,10 @@ describe('ordenes.sh en el host', () => {
       dejar({ accion, pieza });
       const r = ordenes('atender');
       expect(r.code, r.salida).toBe(0);
-      pasaElTiempo();
+      // La lista ya tiene más pares que el tope por hora: que no cuenten.
+      pasaElTiempo(2 * 3600_000);
     }
-    expect(piezas()).toEqual(PARES.map((p) => esperadas[p]));
+    expect(piezas()).toEqual(PARES.flatMap((p) => esperadas[p]));
     expect(quedan()).toEqual([]);
   });
 
@@ -290,6 +304,7 @@ describe('ordenes.sh en el host', () => {
 
   it('descarta lo que no es una orden de la lista, aunque el panel lo haya dejado pasar', () => {
     dejar({ accion: 'actualizar', pieza: 'traefik' });
+    dejar({ accion: 'desactivar', pieza: 'parches' });
     dejar({ accion: 'reiniciar', pieza: 'skyway --forzar' });
     dejar({ accion: 'reiniciar', pieza: '$(touch /tmp/no)' });
     dejar({ accion: 'reiniciar', pieza: 'skyway', formato: 2 });
@@ -305,7 +320,7 @@ describe('ordenes.sh en el host', () => {
     expect(quedan()).toEqual([]);
     expect(fs.existsSync(en('fuera.json'))).toBe(true);
     // Un solo aviso con el total, no uno por fichero.
-    expect(leer(en('avisos')).trim().split('\n')).toEqual([expect.stringMatching(/--nivel error .*ha descartado 8 peticiones/)]);
+    expect(leer(en('avisos')).trim().split('\n')).toEqual([expect.stringMatching(/--nivel error .*ha descartado 9 peticiones/)]);
   });
 
   it('rechaza una orden caducada, la que pasa del tope y la que se cruza con una copia o una tarea programada', async () => {
@@ -345,7 +360,27 @@ describe('ordenes.sh en el host', () => {
     expect(ultimo()).toMatchObject({ resultado: 'rechazada', detalle: expect.stringContaining('máximo') });
   });
 
-  it('un reinicio conserva el cerrojo de las copias; una actualización lo suelta para su copia previa', () => {
+  it('el traslado solo consta como correcto si su comprobación también lo es', () => {
+    const conFallo = (orden: string) =>
+      fs.writeFileSync(
+        en('mailway/deploy/mailway.sh'),
+        `#!/usr/bin/env bash\necho "mailway $*" >> "$FALSO_DIR/llamadas"\necho "! Resultado de $2."\n[ "$2" != ${orden} ]\n`,
+      );
+    // Los contenedores no quedan sanos: «traslado on» termina bien y lo dice «status».
+    conFallo('status');
+    dejar({ accion: 'activar', pieza: 'traslado' });
+    ordenes('atender');
+    expect(estadoPanel().historial[0]).toMatchObject({ resultado: 'fallida', codigo: 1, detalle: expect.stringContaining('Resultado de status') });
+    // Si falla el propio cambio, no se comprueba nada más.
+    pasaElTiempo();
+    conFallo('off');
+    dejar({ accion: 'desactivar', pieza: 'traslado' });
+    ordenes('atender');
+    expect(estadoPanel().historial[0]).toMatchObject({ accion: 'desactivar', pieza: 'traslado', resultado: 'fallida', codigo: 1 });
+    expect(piezas()).toEqual(['mailway traslado on', 'mailway traslado status', 'mailway traslado off']);
+  });
+
+  it('un reinicio y el traslado conservan el cerrojo de las copias; una actualización lo suelta para su copia previa', () => {
     fs.writeFileSync(en('cerrojo-copias'), '');
     fs.writeFileSync(
       en('mailway/deploy/mailway.sh'),
@@ -356,7 +391,10 @@ describe('ordenes.sh en el host', () => {
     pasaElTiempo();
     dejar({ accion: 'actualizar', pieza: 'mailway' });
     ordenes('atender');
-    expect(piezas()).toEqual(['reiniciar tomado', 'update libre']);
+    pasaElTiempo();
+    dejar({ accion: 'desactivar', pieza: 'traslado' });
+    ordenes('atender');
+    expect(piezas()).toEqual(['reiniciar tomado', 'update libre', 'traslado tomado', 'traslado tomado']);
   });
 
   it('solo actualiza la punta de «main» de la casa con la CI en verde, y fija ese commit', () => {

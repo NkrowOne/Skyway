@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ExternalLink, Trash2, Unplug } from 'lucide-react';
-import { api } from '../api';
-import { MailPlan, MailwayConfigView, MailwayTestResult, Project } from '../types';
+import { api, listarProyectos } from '../api';
+import { MailPlan, MailwayConfigView, MailwayTestResult } from '../types';
 import { cx, fmtBytes, safeHref, timeAgo } from '../utils';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
@@ -31,7 +31,7 @@ export default function MailwaySettings() {
   // Servicios candidatos a ser el panel de Mailway: los de repositorio o imagen.
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
 
@@ -40,7 +40,8 @@ export default function MailwaySettings() {
   const plans = useQuery({
     queryKey: ['mailwayPlans'],
     queryFn: () => api.get<{ plans: MailPlan[]; defaultPlanId: string | null }>('/mailway/plans'),
-    enabled: !!config.data?.configured,
+    // A la vez que la configuración: solo se deja de pedir si no hay conexión.
+    enabled: config.data?.configured !== false,
     staleTime: 60_000,
     retry: false,
   });

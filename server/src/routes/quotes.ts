@@ -6,7 +6,9 @@
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
+import { evidenciaDelPanel } from '../evidencia';
 import { audit } from '../audit';
+import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
 import {
   QuoteError,
@@ -97,12 +99,19 @@ const settingsSchema = z.object({
   validDays: z.coerce.number().int().min(1).max(365).optional(),
   defaultIntro: textoLibre(4000).optional(),
   defaultTerms: textoLibre(8000).optional(),
+  mailOnlyTerms: textoLibre(8000).optional(),
+  mailDomainTerms: textoLibre(8000).optional(),
+  mailTransferTerms: textoLibre(8000).optional(),
+  domainTerms: textoLibre(8000).optional(),
+  transferTerms: textoLibre(8000).optional(),
   onAccept: z.enum(['draft', 'issue', 'none']).optional(),
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
   defaultStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
   paymentReminderDays: z.coerce.number().int().min(0).max(60).optional(),
+  cancelUnpaidDays: z.coerce.number().int().min(0).max(365).optional(),
   notifyEmail: emailOVacio.optional(),
   autoQuoteUpgrades: z.boolean().optional(),
+  acuseSolicitudes: z.boolean().optional(),
 });
 
 /** Errores de zod por campo (`lines.0.label` → mensaje). */
@@ -186,7 +195,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
     const s = saveQuoteSettings(body);
-    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades}` });
+    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades} · acuseSolicitudes=${s.acuseSolicitudes}` });
     return s;
   });
 
@@ -244,7 +253,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/quotes/:id/accept', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(z.object({ name: unaLinea(120).optional(), note: textoLibre(2000).optional() }), req.body);
-    const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, req.ip);
+    const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, evidenciaDelPanel(req).ip);
     audit(req, 'quote_accepted_admin', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r.quote), account: r.account };
   });
@@ -272,7 +281,11 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
       if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
     }
     const r = markQuotePaid(q, actorOf(req), paidAt);
-    if (!q.paid_at) audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+    if (!q.paid_at) {
+      audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+      const { currency, totals } = quoteAdminView(q);
+      anotarRebaja(req, `Presupuesto ${q.number}`, cobroAMano(totals.dueOnAccept.totalCents, currency), { type: 'quote', id: q.id });
+    }
     return { quote: quoteAdminView(r) };
   });
 

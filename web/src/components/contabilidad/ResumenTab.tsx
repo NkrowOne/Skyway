@@ -121,6 +121,9 @@ function Extracto({ resumen, dinero, className }: { resumen?: ResumenContable; d
               importe={dinero(t.overdue ?? 0)}
               tone={(t.overdueCount ?? 0) > 0 ? 'err' : undefined}
             />
+            {(t.refundCount ?? 0) > 0 && (
+              <LineaExtracto to={rutaContabilidad('facturas', { params: { estado: 'issued' } })} rotulo="Pendiente de devolución" facturas={t.refundCount ?? 0} importe={dinero(t.refund ?? 0)} />
+            )}
             <LineaExtracto
               to={rutaContabilidad('facturas', { params: { estado: 'draft' } })}
               rotulo="Borradores por emitir"
@@ -171,8 +174,10 @@ function Automatico({ className }: { className?: string }) {
             <LineaAutomatica activa={a.autoGenerate}>Genera el borrador de cada ciclo</LineaAutomatica>
             <LineaAutomatica activa={a.autoGenerate && a.autoIssue}>Emite las facturas sin revisión</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnIssue}>Envía cada factura al cliente al emitirla</LineaAutomatica>
+            <LineaAutomatica activa={a.emailOnPaid}>Confirma al cliente cada pago recibido</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnOverdue}>Avisa al cliente por correo si no paga</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnRenewal}>Recuerda al cliente cada renovación anual</LineaAutomatica>
+            <LineaAutomatica activa={a.emailOnMailboxFull}>Avisa al cliente cuando un buzón está casi lleno</LineaAutomatica>
           </ul>
           <p className="mt-3 text-xs leading-5 text-subtle">
             Impago: suspensión a los <span className="text-sub tnum">{a.dunningGraceDays}</span> días del vencimiento y cancelación a los{' '}

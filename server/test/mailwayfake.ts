@@ -19,6 +19,8 @@ export interface FakeClient {
   suspended: boolean;
   planId: string;
   contactEmail?: string;
+  /** Buzones que paga el cliente; ausente o null = manda su plan. */
+  buzonesContratados?: number | null;
   /** Interruptor del webmail automático del cliente (activado si no se indica, como en Mailway). */
   webmailAutomatico?: boolean;
 }
@@ -29,6 +31,8 @@ export interface FakeDomain {
   status: 'pending_dns' | 'active' | 'error';
   /** null = propiedad sin probar: Mailway no deja crear buzones. */
   ownershipVerifiedAt: number | null;
+  /** Cliente del TXT de verificación; ausente = el del dominio, sin cliente. */
+  propiedadRef?: string;
   /** Cuenta de Cloudflare asociada al dominio (Mailway la guarda al aplicar su DNS). */
   cloudflareAccountId?: string | null;
   /** Comprobaciones DNS que devuelve Mailway (vacías si no se indican). */
@@ -45,7 +49,9 @@ export interface FakeMailbox {
   displayName: string;
   quotaMb: number;
   status: 'active';
+  createdAt?: number;
   usedBytes: number | null;
+  configuredAt?: number | null;
   /**
    * Usuario del motor cuando NO coincide con la dirección (`usuario_motor` de
    * Mailway 1.3): tras pasar a un dominio nuevo, la dirección anterior hasta
@@ -172,6 +178,8 @@ export const mw = {
   fallarSuspension: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
+  exigirPlan: false,
   plans: PLANES,
   clients: [] as FakeClient[],
   domains: [] as FakeDomain[],
@@ -196,6 +204,10 @@ export const mw = {
    * de bienvenida con `409 nubimio_account_required`.
    */
   cuentaNubimioObligatoria: false,
+  /** Mailway con límite por buzones contratados (`features.buzonesContratados`). false = uno anterior, que ignora el dato. */
+  contratadosSoportado: true,
+  /** Si es true, no se puede cambiar lo contratado: Mailway responde 502. */
+  fallarContratados: false,
   /**
    * El Mailway conectado marca las contraseñas de aplicación que invalida un
    * cambio de motor: declara `features.appPasswordInvalidation` y `engine`, y
@@ -238,10 +250,19 @@ export const mw = {
    */
   whitelabelListDelayMs: 0,
   traefikConfig: {} as unknown,
+  /** Incidencias abiertas que devuelve `GET /api/alerts`; cualquier otra cosa simula una respuesta rara. */
+  incidencias: [] as unknown,
   /** Campos con los que se sobrescribe la respuesta de `/api/integrations/info`. */
   infoOverride: {} as Record<string, unknown>,
   /** Si es true, los dominios nuevos nacen con la propiedad pendiente (como Mailway). */
   requireOwnership: false,
+  /** A un cliente se le exige el TXT antes de crear el dominio (Mailway #244). */
+  propiedadAntesDelAlta: false,
+  /**
+   * Dominios cuyo DNS se comprueba como en Mailway: `verify` da la propiedad con
+   * `txt` (true, el correcto; un texto, el valor que hay publicado) y solo los activa con `mx`. Sin entrada, la primera comprobación los activa.
+   */
+  dnsDelDominio: new Map<string, { txt?: boolean | string; mx?: boolean }>(),
   /** Con `autoDns`, Mailway crea también los CNAME de autoconfiguración (como el real con los recomendados). */
   autoDnsConAutoconfig: false,
   /** Si se indica, toda petición con Bearer recibe este 401 (token revocado, caducado…). */
@@ -342,7 +363,7 @@ const appsManuales = (mailboxId: string) =>
   mw.appPasswords.filter((a) => a.mailboxId === mailboxId && !a.revokedAt && !a.name.startsWith('skyway:')).map((a) => a.name);
 
 function domainRecord(fake: FakeDomain) {
-  const { cloudflareAccountId, checks, ...d } = fake;
+  const { cloudflareAccountId, checks, propiedadRef, ...d } = fake;
   return {
     ...(mw.cambiosDeDominio ? { migracion: migracionDe(fake.id) } : {}),
     ...d,
@@ -353,8 +374,36 @@ function domainRecord(fake: FakeDomain) {
     createdAt: 1,
     cloudflare: cloudflareAccountId ? { accountId: cloudflareAccountId, zoneId: 'z1' } : null,
     ownershipVerifiedAt: d.ownershipVerifiedAt,
-    ownershipRecord: { type: 'TXT', name: `_mailway.${d.domain}`, content: `mailway-verificacion=${d.id}` },
+    ownershipRecord: registroPropiedad(d.domain, propiedadRef),
   };
+}
+
+function superaPlan(clientId: string, limite: 'maxDomains' | 'maxMailboxes'): boolean {
+  const plan = mw.plans.find((p) => p.id === mw.clients.find((c) => c.id === clientId)?.planId);
+  if (!mw.exigirPlan || !plan) return false;
+  const suyos = mw.domains.filter((d) => d.clientId === clientId);
+  return (limite === 'maxDomains' ? suyos.length : buzonesDe(clientId)) >= (limite === 'maxDomains' ? plan.maxDomains : planDe(clientId).maxMailboxes);
+}
+
+const buzonesDe = (clientId: string): number => {
+  const suyos = new Set(mw.domains.filter((d) => d.clientId === clientId).map((d) => d.id));
+  return mw.mailboxes.filter((m) => suyos.has(m.domainId)).length;
+};
+
+/** El plan tal como se le aplica al cliente: con lo contratado, si es menor. */
+function planDe(clientId: string) {
+  const client = mw.clients.find((c) => c.id === clientId);
+  const plan = mw.plans.find((p) => p.id === client?.planId) ?? mw.plans[0];
+  return { ...plan, maxMailboxes: Math.min(plan.maxMailboxes, client?.buzonesContratados ?? plan.maxMailboxes) };
+}
+
+function txtPublicado(dns: { txt?: boolean | string }, record: { content: string }): boolean {
+  return dns.txt === true || dns.txt === record.content;
+}
+
+/** Como en Mailway, es el mismo antes y después del alta y, si se dice el cliente, solo suyo. */
+export function registroPropiedad(domain: string, clientId?: string | null): { type: string; name: string; content: string } {
+  return { type: 'TXT', name: `_mailway.${domain}`, content: `mailway-verificacion=${clientId ? `${domain}:${clientId}` : domain}` };
 }
 
 /** Mismo patrón que `mailboxes.ts` de Mailway. */
@@ -426,7 +475,7 @@ function ficheroDeZona(d: FakeDomain, nivel: string): string {
       : [
           `autoconfig.${d.domain}.\t3600\tIN\tCNAME\tmail.example.com.`,
           `_imaps._tcp.${d.domain}.\t3600\tIN\tSRV\t0 1 993 mail.example.com.`,
-          `_mailway.${d.domain}.\t3600\tIN\tTXT\t"mailway-verificacion=${d.id}"`,
+          `_mailway.${d.domain}.\t3600\tIN\tTXT\t"mailway-verificacion=${d.domain}"`,
         ]),
     ...mw.zoneExtra,
     '',
@@ -466,6 +515,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   const forbidden = () => json(403, { error: 'No tienes permiso para hacer esto.', code: 'forbidden' });
   let m: RegExpMatchArray | null;
 
+  if (path === '/api/alerts' && method === 'GET') return json(200, { alerts: mw.incidencias });
   if (path === '/api/integrations/info' && method === 'GET') {
     // Como Mailway 1.1: declara `cloudflareSoloCrear` (el DNS automático solo
     // crea lo que falta). Para simular uno anterior, `mw.infoOverride` con
@@ -485,11 +535,13 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         autoconfig: true,
         portal: true,
         cloudflareSoloCrear: true,
+        propiedadPrevia: true,
         ...(mw.webmailAutoSoportado ? { webmailAutomatico: mw.webmailAutoGlobal } : {}),
         ...(mw.invitesSoportado ? { invites: true } : {}),
         ...(mw.cuentaNubimioObligatoria ? { cuentaNubimioObligatoria: true } : {}),
         ...(mw.invalidacionSoportada ? { appPasswordInvalidation: true } : {}),
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
+        ...(mw.contratadosSoportado ? { buzonesContratados: true } : {}),
       },
       ...(mw.invalidacionSoportada ? { engine: { api: mw.motor } } : {}),
       traefik: admin ? { configPath: '/api/traefik/config', token: mw.traefikToken } : null,
@@ -502,7 +554,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   }
   if (path === '/api/clients' && method === 'GET') {
     if (!admin) return forbidden();
-    return json(200, { clients: mw.clients });
+    return json(200, { clients: mw.clients.map((c) => ({ ...c, plan: planDe(c.id), usage: { mailboxes: buzonesDe(c.id) } })) });
   }
   if (path === '/api/integrations/clients/ensure' && method === 'POST') {
     if (!admin) return forbidden();
@@ -559,7 +611,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     const ids = new Set(domains.map((d) => d.id));
     const mailboxes = mw.mailboxes.filter((x) => ids.has(x.domainId));
     const boxIds = new Set(mailboxes.map((x) => x.id));
-    const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
+    const plan = planDe(client.id);
     const respuesta = json(200, {
       // Como Mailway: el cliente del resumen no lleva el correo de contacto ni el plan.
       client: {
@@ -594,6 +646,11 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         if (name.length > 80) return badRequest('El nombre del cliente no puede superar los 80 caracteres.');
         client.name = name;
       }
+      if (b.buzonesContratados !== undefined && mw.contratadosSoportado) {
+        if (mw.fallarContratados) return json(502, { error: 'Mailway no responde.', code: 'internal' });
+        if (b.buzonesContratados !== null && !Number.isInteger(b.buzonesContratados)) return badRequest('El número de buzones contratados no es válido.');
+        client.buzonesContratados = b.buzonesContratados as number | null;
+      }
       // Cambio de plan (aprovisionamiento del correo): el plan tiene que existir.
       if (b.planId !== undefined) {
         if (typeof b.planId !== 'string' || !mw.plans.some((p) => p.id === b.planId)) return badRequest('El plan indicado no existe.', 'plan_not_found');
@@ -610,8 +667,8 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] }, suspension: { updated: 0, skipped: 0, failed: [] } });
       }
     }
-    const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
-    const full = { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] };
+    const plan = planDe(client.id);
+    const full = { ...client, contactEmail: client.contactEmail ?? '', plan, usage: { mailboxes: buzonesDe(client.id) }, users: [] };
     return json(200, method === 'GET' ? { client: full, plan, users: [] } : { client: full });
   }
   if ((m = path.match(/^\/api\/clients\/([^/]+)\/webmail-automatico$/)) && method === 'PUT' && mw.webmailAutoSoportado) {
@@ -746,20 +803,67 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       return json(200, { ok: true });
     }
   }
+  // Borrado de un dominio (con sus buzones, confirmado con su nombre) y de un cliente sin dominios.
+  if ((m = path.match(/^\/api\/domains\/([^/]+)$/)) && method === 'DELETE') {
+    const d = mw.domains.find((x) => x.id === m![1]);
+    if (!d) return json(404, { error: 'Dominio no encontrado.', code: 'not_found' });
+    const buzones = mw.mailboxes.filter((x) => x.domainId === d.id);
+    if (buzones.length > 0 && url.searchParams.get('confirm') !== d.domain) {
+      return json(409, { error: 'Confirma con el nombre del dominio.', code: 'confirm_required' });
+    }
+    mw.mailboxes = mw.mailboxes.filter((x) => x.domainId !== d.id);
+    mw.domains = mw.domains.filter((x) => x.id !== d.id);
+    return json(200, { ok: true });
+  }
+  if ((m = path.match(/^\/api\/clients\/([^/]+)$/)) && method === 'DELETE') {
+    if (!admin) return json(403, { error: 'Solo la administración.', code: 'forbidden' });
+    const c = mw.clients.find((x) => x.id === m![1]);
+    if (!c) return json(404, { error: 'Cliente no encontrado.', code: 'not_found' });
+    if (mw.domains.some((x) => x.clientId === c.id)) {
+      return json(409, { error: 'No es posible eliminar un cliente con dominios.', code: 'client_has_domains' });
+    }
+    mw.clients = mw.clients.filter((x) => x.id !== c.id);
+    return json(200, { ok: true });
+  }
   if (path === '/api/cloudflare/accounts' && method === 'GET') {
     // Como Mailway: el administrador filtra por cliente con ?clientId.
     const clientId = url.searchParams.get('clientId');
     const accounts = mw.cloudflareAccounts.filter((a) => (admin ? !clientId || a.clientId === clientId : false));
     return json(200, { accounts: accounts.map((a) => ({ ...a, tokenHint: 'abcd', createdAt: 1, lastVerifiedAt: null, lastError: null })) });
   }
+  if (path === '/api/integrations/propiedad') {
+    const domain = url.searchParams.get('domain')!;
+    const clientId = url.searchParams.get('clientId');
+    if (clientId && !mw.clients.some((c) => c.id === clientId)) return json(404, { error: 'Cliente no encontrado.', code: 'not_found' });
+    const dns = mw.dnsDelDominio.get(domain);
+    const record = registroPropiedad(domain, clientId);
+    // Con cliente, el MX no demuestra nada: pudo dejarlo así quien se fue.
+    return json(200, { domain, record, verified: dns ? txtPublicado(dns, record) || (!clientId && !!dns.mx) : !mw.requireOwnership });
+  }
   if (path === '/api/domains' && method === 'POST') {
+    const soloCliente = url.searchParams.get('soloCliente') === '1';
+    // Como Mailway: el plan se mira antes que el nombre, y el dominio que ya está también cuenta.
+    if (superaPlan(String(b.clientId), 'maxDomains')) return json(400, { error: 'Se ha alcanzado el máximo de dominios del plan.', code: 'plan_limit_reached' });
+    if (mw.domains.some((x) => x.domain === b.domain)) {
+      return json(409, { error: 'Ese dominio ya está dado de alta en esta instancia.', code: 'domain_exists' });
+    }
     const d: FakeDomain = {
       id: nextId('dom'),
       clientId: String(b.clientId),
       domain: String(b.domain),
       status: 'pending_dns',
       ownershipVerifiedAt: mw.requireOwnership ? null : 1,
+      ...(b.propiedadPorCliente === true || soloCliente ? { propiedadRef: String(b.clientId) } : {}),
     };
+    // A un cliente se le exige antes de crear nada.
+    if (soloCliente && mw.propiedadAntesDelAlta) {
+      const dns = mw.dnsDelDominio.get(d.domain);
+      const record = registroPropiedad(d.domain, d.clientId);
+      if (!dns || !txtPublicado(dns, record)) {
+        return json(409, { error: `Añade en su DNS este registro TXT, nombre «${record.name}», valor «${record.content}».`, code: 'domain_ownership_required' });
+      }
+      d.ownershipVerifiedAt = 1;
+    }
     mw.domains.push(d);
     // Como Mailway: con `autoDns` aplica los registros que faltan sin reemplazar
     // nada (aquí, siempre el MX); sin él, `cloudflare: null`.
@@ -810,8 +914,9 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       });
     }
     if (m[2] === 'verify') {
-      d.status = 'active';
-      d.ownershipVerifiedAt ??= Date.now();
+      const dns = mw.dnsDelDominio.get(d.domain);
+      if (!dns || dns.mx) d.status = 'active';
+      if (!dns || txtPublicado(dns, registroPropiedad(d.domain, d.propiedadRef)) || dns.mx) d.ownershipVerifiedAt ??= Date.now();
       return json(200, { domain: domainRecord(d) });
     }
     if (m[2] === 'dns') return json(200, { records: [{ type: 'MX', name: d.domain, content: '10 mail.example.com' }] });
@@ -924,6 +1029,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       return json(200, { domain: w });
     }
   }
+  if (path === '/api/mailboxes' && method === 'GET') {
+    const ids = new Set(mw.domains.filter((d) => d.clientId === url.searchParams.get('clientId')).map((d) => d.id));
+    return json(200, { mailboxes: mw.mailboxes.filter((x) => ids.has(x.domainId)).map(mailboxRecord) });
+  }
   if (path === '/api/mailboxes' && method === 'POST') {
     const d = mw.domains.find((x) => x.id === b.domainId);
     if (!d) return json(404, { error: 'Dominio no encontrado.' });
@@ -940,6 +1049,14 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     if (typeof b.displayName === 'string' && b.displayName.length > 80) {
       return badRequest('El nombre visible no puede superar los 80 caracteres.');
     }
+    // Medio emoji: el motor (Stalwart 1.3.1) rechaza la petición entera.
+    if (typeof b.displayName === 'string' && !(b.displayName as string & { isWellFormed(): boolean }).isWellFormed()) {
+      return json(502, { error: 'El motor de correo ha rechazado la operación: unexpected end of hex escape.', code: 'engine_error' });
+    }
+    if (superaPlan(d.clientId, 'maxMailboxes')) return json(400, { error: 'Se ha alcanzado el máximo de buzones del plan.', code: 'plan_limit_reached' });
+    if (mw.mailboxes.some((x) => x.domainId === d.id && x.localPart === localPart)) {
+      return json(409, { error: `El buzón ${localPart}@${d.domain} ya existe.`, code: 'mailbox_exists' });
+    }
     const box: FakeMailbox = {
       id: nextId('mbx'),
       domainId: d.id,
@@ -949,6 +1066,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       displayName: typeof b.displayName === 'string' ? b.displayName : '',
       quotaMb: 1024,
       status: 'active',
+      createdAt: Date.now(),
       usedBytes: 2048,
     };
     mw.mailboxes.push(box);
@@ -978,6 +1096,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     }
     if (m[2] === '/password') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
     if (m[2] === '/setup-links') {
+      // Como Mailway: la contraseña solo va en el enlace si se indica la que se acaba de generar.
+      if (b.includePassword && !b.password) {
+        return json(400, { error: 'Para incluir la contraseña en el enlace, indica la contraseña que se acaba de generar.', code: 'password_required' });
+      }
       return json(200, { link: { id: 'lnk_1', url: `${MW_BASE}/conectar/tok-secreto`, expiresAt: 99, hasPassword: !!b.password } });
     }
     if (m[2] === '/app-passwords' && method === 'GET') {

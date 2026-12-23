@@ -15,6 +15,7 @@
  */
 
 import jwt from 'jsonwebtoken';
+import { leerSecreto } from '../ajustessecretos';
 import { getSetting, setSetting } from '../db';
 import { GhRequest, GithubError, ghFetch, GithubRepo, toGithubRepo } from './client';
 
@@ -43,7 +44,7 @@ const SETTING = {
 /** Credenciales de la App, o null si aún no se ha creado/enlazado ninguna. */
 export function githubAppConfig(): GithubAppConfig | null {
   const appId = getSetting(SETTING.appId);
-  const privateKey = getSetting(SETTING.privateKey);
+  const privateKey = leerSecreto(SETTING.privateKey);
   const slug = getSetting(SETTING.slug);
   if (!appId || !privateKey || !slug) return null;
   return {
@@ -52,8 +53,8 @@ export function githubAppConfig(): GithubAppConfig | null {
     name: getSetting(SETTING.name) || slug,
     privateKey,
     clientId: getSetting(SETTING.clientId) || '',
-    clientSecret: getSetting(SETTING.clientSecret) || '',
-    webhookSecret: getSetting(SETTING.webhookSecret) || '',
+    clientSecret: leerSecreto(SETTING.clientSecret) || '',
+    webhookSecret: leerSecreto(SETTING.webhookSecret) || '',
     htmlUrl: getSetting(SETTING.htmlUrl) || `https://github.com/apps/${slug}`,
   };
 }
@@ -119,6 +120,12 @@ export async function refreshAppInfo(opts: { force?: boolean } = {}): Promise<Gi
   }
   await appInfoInflight;
   return githubAppConfig();
+}
+
+/** Comprueba que GitHub sigue aceptando la App. Lanza `GithubError` si no. */
+export async function probarGithubApp(): Promise<void> {
+  const cfg = githubAppConfig();
+  if (cfg) await appFetch(cfg, '/app', { timeoutMs: 8_000 });
 }
 
 /**
@@ -256,26 +263,6 @@ export async function getInstallation(installationId: number): Promise<GithubIns
     throw new GithubError('GitHub devolvió una instalación que no se corresponde con la solicitada.');
   }
   return info;
-}
-
-const INSTALLATIONS_MAX_PAGES = 10; // hasta 1000 instalaciones: de sobra para un servidor
-
-/** Todas las instalaciones vivas de la App (para reconciliar con la BD). */
-export async function listAppInstallations(): Promise<GithubInstallationInfo[]> {
-  const cfg = githubAppConfig();
-  if (!cfg) return [];
-  const out: GithubInstallationInfo[] = [];
-  for (let page = 1; page <= INSTALLATIONS_MAX_PAGES; page++) {
-    const res = await appFetch(cfg, `/app/installations?per_page=100&page=${page}`);
-    const body: any[] = (await res.json().catch(() => [])) as any[];
-    if (!Array.isArray(body) || body.length === 0) break;
-    for (const raw of body) {
-      const info = toInstallationInfo(raw);
-      if (Number.isInteger(info.installationId)) out.push(info);
-    }
-    if (body.length < 100) break;
-  }
-  return out;
 }
 
 const REPOS_MAX_PAGES = 5; // hasta 500 repos accesibles por instalación

@@ -1,25 +1,35 @@
 /**
- * Vencimiento por impago de la web y el correo de una cuenta.
+ * Corte de la web y el correo de una cuenta, por impago o por el fin del contrato.
  *
  * `billingauto.ts` decide la etapa de impago dentro del ciclo, que es síncrono
- * y no puede esperar a Docker ni a Mailway. Este módulo hace el trabajo de
- * fuera: en la suspensión (etapa 2) para los servicios web de la cuenta y
- * suspende su cliente de Mailway (los buzones no inician sesión ni envían; el
- * correo que llega se sigue recibiendo); al pagar, deshace las dos cosas.
+ * y no puede esperar a Docker ni a Mailway, y `supresion.ts` termina el
+ * contrato. Este módulo hace el trabajo de fuera: para los servicios web de la
+ * cuenta y suspende su cliente de Mailway (los buzones no inician sesión ni
+ * envían; el correo que llega se sigue recibiendo); al levantar el corte,
+ * deshace las dos cosas.
  *
+ * - Hay UN corte por cuenta, con su motivo. Pagar levanta el del impago, nunca
+ *   el del contrato: quien se fue debiendo una factura y la paga no vuelve a
+ *   tener la web publicada. El del contrato se levanta al deshacer su fin o
+ *   cuando el cliente vuelve con una cuota nueva (`levantarAlVolver`).
  * - El objetivo se guarda en `cortes_impago` ANTES de tocar nada: un reinicio,
  *   Docker parado o Mailway caído dejan el trabajo pendiente y el ciclo
  *   siguiente lo retoma. Nada de aquí lanza fuera del ciclo.
- * - Solo se deshace lo que hizo el impago. Los servicios que para quedan en
- *   `cortes_impago_servicios`; al pagar se arrancan esos y ninguno más (uno que
+ * - Solo se deshace lo que hizo el corte. Los servicios que para quedan en
+ *   `cortes_impago_servicios`; al levantarlo se arrancan esos y ninguno más (uno que
  *   el operador había parado a mano sigue parado). Del correo, igual: solo se
- *   reactiva un cliente de Mailway que suspendió el impago.
+ *   reactiva un cliente de Mailway que suspendió el corte.
+ * - Mientras dura el corte nada vuelve a poner en marcha la web sin que la
+ *   administración la inicie: los despliegues quedan retenidos y el propietario
+ *   no puede iniciarla (`cortado.ts`). Al levantarlo se despliega lo retenido.
  * - Las bases de datos no se paran: no sirven nada al público y pararlas solo
  *   arriesga los datos. Tampoco el proyecto de Mailway, aunque sea de la cuenta.
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { corteDeCuenta, type MotivoCorte } from './cortado';
+import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
+import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
@@ -30,6 +40,7 @@ export type ObjetivoCorte = 'suspendido' | 'activo';
 interface FilaCorte {
   workspace_id: string;
   objetivo: ObjetivoCorte;
+  motivo: MotivoCorte;
   web_hecho: number;
   correo_hecho: number;
   correo_clientes: string;
@@ -48,13 +59,32 @@ const enCurso = new Set<string>();
 
 const silencioso = { info: () => undefined, warn: () => undefined };
 
+/** Actividad de la cuenta en cada paso, según el motivo del corte. */
+const ACCIONES: Record<MotivoCorte, Record<'correoFuera' | 'correoDentro' | 'webFuera' | 'webDentro' | 'webRecreada', string>> = {
+  impago: {
+    correoFuera: 'dunning_mail_suspended',
+    correoDentro: 'dunning_mail_resumed',
+    webFuera: 'dunning_service_stopped',
+    webDentro: 'dunning_service_started',
+    webRecreada: 'dunning_service_recreated',
+  },
+  contrato: {
+    correoFuera: 'contrato_correo_cerrado',
+    correoDentro: 'contrato_correo_abierto',
+    webFuera: 'contrato_servicio_parado',
+    webDentro: 'contrato_servicio_arrancado',
+    webRecreada: 'contrato_servicio_recreado',
+  },
+};
+
 /**
- * Anota lo que el impago quiere para la cuenta. Síncrona e idempotente: la
- * llama el ciclo de facturación al suspender (y al cancelar, por si la cuenta
- * pasó directamente a esa etapa) y al reactivarse tras el pago. Arranca el
- * trabajo en segundo plano sin esperarlo.
+ * Anota lo que se quiere para la cuenta. Síncrona e idempotente: la llaman el
+ * ciclo de facturación al suspender (y al cancelar, por si la cuenta pasó
+ * directamente a esa etapa) y al reactivarse tras el pago, y `supresion.ts` al
+ * terminar el contrato o deshacer su fin. Arranca el trabajo en segundo plano
+ * sin esperarlo.
  */
-export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte): void {
+export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, motivo: MotivoCorte = 'impago'): void {
   const ahora = Date.now();
   const actual = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
   if (objetivo === 'activo') {
@@ -62,37 +92,69 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte): vo
     const servicios = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM cortes_impago_servicios WHERE workspace_id = ?', workspaceId)?.n ?? 0;
     if (!actual && servicios === 0) return;
     if (actual?.objetivo === 'activo') return;
+    // Pagar no devuelve los servicios de un contrato terminado.
+    if (actual && actual.motivo !== motivo) return;
   } else if (actual?.objetivo === 'suspendido') {
+    // Ya está todo cortado. El fin del contrato manda sobre el impago: pagar ya no lo levanta.
+    if (motivo === 'contrato' && actual.motivo !== motivo) {
+      negocioRun("UPDATE cortes_impago SET motivo = 'contrato', updated_at = ? WHERE workspace_id = ?", ahora, workspaceId);
+    }
     return;
   }
   if (actual) {
     // Al cambiar de objetivo, cada parte vuelve a estar por hacer. La lista de
     // clientes de Mailway suspendidos se conserva: es lo que hay que reactivar.
     negocioRun(
-      'UPDATE cortes_impago SET objetivo = ?, web_hecho = 0, correo_hecho = 0, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
+      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
       objetivo,
+      motivo,
       ahora,
       workspaceId,
     );
   } else {
     negocioRun(
-      'INSERT INTO cortes_impago (workspace_id, objetivo, web_hecho, correo_hecho, correo_clientes, created_at, updated_at) VALUES (?, ?, 0, 0, ?, ?, ?)',
+      'INSERT INTO cortes_impago (workspace_id, objetivo, motivo, web_hecho, correo_hecho, correo_clientes, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
       workspaceId,
       objetivo,
+      motivo,
       '[]',
       ahora,
       ahora,
     );
   }
-  void aplicarCorte(workspaceId).catch(() => undefined);
+  // La reactivación se anota en la misma transacción que el cobro: el trabajo empieza al quedar guardada.
+  trasGuardar(() => void aplicarCorte(workspaceId).catch(() => undefined));
 }
 
-/** ¿Tiene la cuenta la web y el correo suspendidos (o por suspender) por impago? */
-export function corteDeCuenta(workspaceId: string): { objetivo: ObjetivoCorte; web: boolean; correo: boolean; servicios: number } | null {
-  const f = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
-  if (!f) return null;
-  const servicios = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM cortes_impago_servicios WHERE workspace_id = ? AND parado = 1', workspaceId)?.n ?? 0;
-  return { objetivo: f.objetivo, web: !!f.web_hecho, correo: !!f.correo_hecho, servicios };
+/**
+ * El fin del contrato ya no cuenta: vuelven la web y el correo, salvo que la
+ * cuenta siga suspendida por impago; entonces vuelven al pagar.
+ */
+export function levantarCorteDeContrato(workspaceId: string): void {
+  if (corteDeCuenta(workspaceId) !== 'contrato') return;
+  if ((getWorkspace(workspaceId)?.dunning_stage ?? 0) >= 2) {
+    negocioRun("UPDATE cortes_impago SET motivo = 'impago', updated_at = ? WHERE workspace_id = ?", Date.now(), workspaceId);
+    return;
+  }
+  programarCorte(workspaceId, 'activo', 'contrato');
+}
+
+/**
+ * Un cliente que se fue y ha vuelto recupera lo que se le retiró cuando tiene
+ * una cuota en vigor. Aceptar un presupuesto no basta: puede no llegar a
+ * pagarlo. Tampoco la de un dominio, que se puede contratar solo para no
+ * perderlo. Al terminar el contrato se cancelan todas, así que cualquiera en
+ * vigor es posterior.
+ */
+function levantarAlVolver(): void {
+  const vueltos = negocioAll<{ workspace_id: string }>(
+    `SELECT c.workspace_id FROM cortes_impago c
+      WHERE c.objetivo = 'suspendido' AND c.motivo = 'contrato'
+        AND EXISTS (SELECT 1 FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+                     WHERE s.workspace_id = c.workspace_id AND s.status = 'active' AND COALESCE(json_extract(p.provision, '$.kind'), '') <> 'domain')
+        AND NOT EXISTS (SELECT 1 FROM supresiones x WHERE x.workspace_id = c.workspace_id)`,
+  );
+  for (const v of vueltos) levantarCorteDeContrato(v.workspace_id);
 }
 
 function errorTexto(err: unknown): string {
@@ -114,10 +176,10 @@ async function suspenderCorreo(f: FilaCorte): Promise<void> {
   if (!mailwayConfigured()) return; // sin Mailway no hay correo que suspender
   const yaSuspendidos = new Set(safeParse<string[]>(f.correo_clientes, []));
   for (const c of await clientesDeCorreo(f.workspace_id)) {
-    // Uno que ya estaba suspendido y no lo suspendió el impago es decisión del
-    // operador: no se apunta, y pagar no lo reactiva.
+    // Uno que ya estaba suspendido y no lo suspendió el corte es decisión del
+    // operador: no se apunta, y levantar el corte no lo reactiva.
     if (c.suspended && !yaSuspendidos.has(c.id)) continue;
-    // Se apunta ANTES de pedirlo: si la respuesta se pierde, al pagar se reactiva igual.
+    // Se apunta ANTES de pedirlo: si la respuesta se pierde, al levantar el corte se reactiva igual.
     yaSuspendidos.add(c.id);
     negocioRun('UPDATE cortes_impago SET correo_clientes = ? WHERE workspace_id = ?', JSON.stringify([...yaSuspendidos]), f.workspace_id);
     await setClientSuspended(c.id, true);
@@ -136,7 +198,7 @@ async function reactivarCorreo(f: FilaCorte): Promise<void> {
   }
 }
 
-async function pararWeb(workspaceId: string): Promise<void> {
+async function pararWeb({ workspace_id: workspaceId, motivo }: FilaCorte): Promise<void> {
   const mailway = mailwayProject()?.id ?? null;
   let fallo: unknown = null;
   for (const project of listWorkspaceProjects(workspaceId)) {
@@ -144,7 +206,13 @@ async function pararWeb(workspaceId: string): Promise<void> {
     for (const service of listServices(project.id)) {
       if (service.type === 'database') continue;
       const ya = negocioGet<FilaServicioCortado>('SELECT * FROM cortes_impago_servicios WHERE service_id = ?', service.id);
-      // Uno parado a mano (y que no paró el impago) se queda como está y no se apunta.
+      // Un despliegue a medias crearía su contenedor después de la parada: se
+      // corta antes. Si no termina a tiempo, el ciclo siguiente lo reintenta.
+      if (!(await retenerDespliegueEnMarcha(service.id, motivo))) {
+        fallo = new Error(`«${service.name}» tiene un despliegue en curso que no se ha podido detener.`);
+        continue;
+      }
+      // Uno parado a mano (y que no paró el corte) se queda como está y no se apunta.
       if (service.stopped_at && !ya) continue;
       if (ya?.parado) continue;
       if (!ya) {
@@ -153,7 +221,7 @@ async function pararWeb(workspaceId: string): Promise<void> {
       try {
         await pararOArrancarServicio(project, service, 'stop', silencioso);
         negocioRun('UPDATE cortes_impago_servicios SET parado = 1 WHERE service_id = ?', service.id);
-        auditSystem('dunning_service_stopped', `${service.name} (${project.name})`, { type: 'service', id: service.id });
+        auditSystem(ACCIONES[motivo].webFuera, `${service.name} (${project.name})`, { type: 'service', id: service.id });
       } catch (err) {
         fallo = err;
       }
@@ -162,25 +230,37 @@ async function pararWeb(workspaceId: string): Promise<void> {
   if (fallo) throw fallo;
 }
 
-async function arrancarWeb(workspaceId: string): Promise<void> {
+async function arrancarWeb({ workspace_id: workspaceId, motivo }: FilaCorte): Promise<void> {
   let fallo: unknown = null;
+  const sinContenedor: string[] = [];
   for (const fila of negocioAll<FilaServicioCortado>('SELECT * FROM cortes_impago_servicios WHERE workspace_id = ?', workspaceId)) {
     const service = getService(fila.service_id);
     const project = service ? getProject(service.project_id) : undefined;
-    // Se arranca lo que paró el impago y sigue parado. Si el operador lo arrancó
+    // Se arranca lo que paró el corte y sigue parado. Si el operador lo arrancó
     // entretanto (o lo borró), no hay nada que hacer. Uno que no llegó a pararse
     // del todo se arranca igualmente: arrancar lo que ya está en marcha no cambia nada.
     const arrancar = !!service && !!project && (fila.parado ? !!service.stopped_at : !service.stopped_at);
     if (arrancar) {
       try {
-        await pararOArrancarServicio(project!, service!, 'start', silencioso);
-        auditSystem('dunning_service_started', `${service!.name} (${project!.name})`, { type: 'service', id: service!.id });
+        if ((await pararOArrancarServicio(project!, service!, 'start', silencioso)) === 0) {
+          sinContenedor.push(service!.id); // su fila se quita cuando se haya pedido recrearlo
+          continue;
+        }
+        auditSystem(ACCIONES[motivo].webDentro, `${service!.name} (${project!.name})`, { type: 'service', id: service!.id });
       } catch (err) {
         fallo = err;
         continue;
       }
     }
     negocioRun('DELETE FROM cortes_impago_servicios WHERE service_id = ?', fila.service_id);
+  }
+  // Primero vuelve la versión que había y después se despliega lo que llegó
+  // durante el corte: si falla, la web sigue en marcha con la anterior.
+  await desplegarRetenidos(workspaceId, sinContenedor);
+  for (const id of sinContenedor) {
+    setServiceStopped(id, false);
+    negocioRun('DELETE FROM cortes_impago_servicios WHERE service_id = ?', id);
+    auditSystem(ACCIONES[motivo].webRecreada, getService(id)?.name ?? id, { type: 'service', id });
   }
   if (fallo) throw fallo;
 }
@@ -192,8 +272,8 @@ async function arrancarWeb(workspaceId: string): Promise<void> {
 export async function aplicarCorte(workspaceId: string): Promise<void> {
   if (enCurso.has(workspaceId)) return;
   enCurso.add(workspaceId);
+  const f = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
   try {
-    const f = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
     if (!f) return;
     const ws = getWorkspace(workspaceId);
     if (!ws) {
@@ -208,7 +288,7 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
         if (suspender) await suspenderCorreo(f);
         else await reactivarCorreo(negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId) ?? f);
         negocioRun('UPDATE cortes_impago SET correo_hecho = 1 WHERE workspace_id = ? AND objetivo = ?', workspaceId, f.objetivo);
-        auditSystem(suspender ? 'dunning_mail_suspended' : 'dunning_mail_resumed', ws.name, { type: 'workspace', id: workspaceId });
+        auditSystem(ACCIONES[f.motivo][suspender ? 'correoFuera' : 'correoDentro'], ws.name, { type: 'workspace', id: workspaceId });
       } catch (err) {
         errores.push(`correo: ${errorTexto(err)}`);
       }
@@ -217,8 +297,8 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
       // Sin Docker no se puede parar ni arrancar nada: se deja para el ciclo siguiente, sin alerta.
       if (await dockerAvailable()) {
         try {
-          if (suspender) await pararWeb(workspaceId);
-          else await arrancarWeb(workspaceId);
+          if (suspender) await pararWeb(f);
+          else await arrancarWeb(f);
           negocioRun('UPDATE cortes_impago SET web_hecho = 1 WHERE workspace_id = ? AND objetivo = ?', workspaceId, f.objetivo);
         } catch (err) {
           errores.push(`web: ${errorTexto(err)}`);
@@ -261,12 +341,17 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
   } finally {
     enCurso.delete(workspaceId);
   }
+  // Lo contrario se ha pedido mientras trabajaba (deshacer el fin del contrato
+  // recién puesto, un pago): se hace ya, sin esperar al ciclo siguiente.
+  const ahora = negocioGet<{ objetivo: ObjetivoCorte }>('SELECT objetivo FROM cortes_impago WHERE workspace_id = ?', workspaceId);
+  if (f && ahora && ahora.objetivo !== f.objetivo) await aplicarCorte(workspaceId);
 }
 
 /** Ciclo de 10 minutos: retoma cada corte o reactivación pendiente. Nunca lanza. */
 export async function cortesImpagoTick(): Promise<void> {
   let pendientes: { workspace_id: string }[] = [];
   try {
+    levantarAlVolver();
     pendientes = negocioAll<{ workspace_id: string }>('SELECT workspace_id FROM cortes_impago WHERE web_hecho = 0 OR correo_hecho = 0');
   } catch {
     return;

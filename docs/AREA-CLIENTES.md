@@ -95,13 +95,15 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
+| `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
+| `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
-| `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
+| `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
-| `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/reject` | `{ reason?, version? }` → `{ quote }`. Con `version`, 409 `quote_changed` si ya no es la vigente |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
 | `POST /api/portal/quotes/by-token/:token/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de la factura del pago al aceptar (ver «Pago con tarjeta») |
@@ -110,22 +112,39 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview` |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `account.contractEnd` es `null` o `{ at, ended, downloadUntil }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended` |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
-| `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez) |
+| `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
-| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
+| `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
+| `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
+| `POST /api/portal/accounts/:ws/documentos/:doc/codigo` | envía el código al correo de la persona → `{ correo, expiraEn }` (correo tapado) |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/visits?days=` | Visitas de las webs de la cuenta que las miden (20 como máximo) → `{ period, recording, sites }`. Formato en [VISITAS.md](VISITAS.md) |
+| `GET /api/portal/accounts/:ws/reviews`, `PUT` y `DELETE …/reviews/:id` | Negocio de Google cuyas reseñas muestra cada web. Formato en [RESENAS-GOOGLE.md](RESENAS-GOOGLE.md) |
+| `GET /api/portal/accounts/:ws/encargos` | Webs a medida de la cuenta → `{ encargos: [{ id, titulo, tipo, estado, urlPrueba, version, texto, conformidad, entregado }] }`. `estado`: `preparacion`, `construccion`, `revision`, `para_ti` (espera su conformidad), `publicacion` o `entregado`. `urlPrueba`, `version` y `texto` (`{ contenido, nota, huella }`: la casilla y la nota de debajo, un párrafo por línea, que se enseñan tal cual. La nota cambia si queda un segundo pago), solo en `para_ti` |
+| `POST /api/portal/accounts/:ws/encargos/:id/conformidad` | `{ commit, texto, nombre }`: la `version` que ha visto, la huella del texto leído y el nombre de quien la da → `{ ok, fecha }`. Queda como prueba 5 años desde el fin del contrato. `409 otro_texto` si el texto ha cambiado. `409 otra_version` si ya hay otra; `409 paso_no_valido` si todavía no puede darla. No publica la web: falta la aprobación de Nubimio |
+| `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
+| `POST /api/portal/accounts/:ws/exportaciones` | Pide una → `202 { exportacion }` (se prepara en segundo plano). Una cada 24 h (`429 export_too_soon`); una a la vez (`409 export_in_progress`); `413 export_too_large`, `507 export_no_space` |
+| `GET /api/portal/accounts/:ws/contenidos` · `DELETE …/contenidos/:id` | Los archivos que ha subido para su web, y eliminar uno: el enlace del alta caduca antes que ellos. `404 contenido_no_existe` |
+| `GET /api/portal/accounts/:ws/exportaciones/:exp/descarga` | El ZIP en flujo (`application/zip`, `no-store`, hasta 2 GB); `410 export_gone` si caducó. La web lo pasa en flujo, nunca entero en memoria. Anota la entrega (`descargadaEn`) |
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
 | `POST /api/portal/accounts/:ws/upgrades` | `{ externalId, items: [{ productId, qty }], message? }` → `{ requestId, created, quote }` |
 | `GET /api/portal/accounts/:ws/ai` | Estado de la IA, claves y consumo del ciclo |
+| `GET /api/portal/accounts/:ws/asistentes` | Conversaciones del asistente con IA de cada web ([ASISTENTE.md](ASISTENTE.md)). `assistants` del resumen dice cuántas hay |
+| `PUT /api/portal/accounts/:ws/asistentes/:id/tope` | Máximo de conversaciones al mes que elige el cliente |
 | `POST /api/portal/accounts/:ws/ai/keys` | `{ name }` → `201 { key, apiKey }` (el secreto, una sola vez) |
 | `DELETE /api/portal/accounts/:ws/ai/keys/:keyId` | Revoca una clave → `{ ok: true }` |
 | `POST /api/portal/accounts/:ws/mail/mailboxes` | `{ domainId, localPart, displayName?, quotaMb? }` → `201 { mailbox, password }` |
@@ -144,13 +163,28 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 Notas del resumen (`overview`):
 
 - `invoices`: solo emitidas, cobradas o anuladas, de la más reciente a la más
-  antigua (máx. 100). `overdue` = emitida, con importe y vencimiento pasado.
+  antigua (máx. 100). `pendingCents` es lo que falta por pagar, con sus
+  rectificativas descontadas: 0 si está cobrada, anulada, rectificada por
+  completo o es un abono. Es el importe que se pide y se cobra; `totalCents`, el
+  del documento. `overdue` = con importe pendiente y vencimiento pasado.
   `stripeUrl` solo mientras está pendiente de cobro (el último enlace creado,
   que puede haber caducado). `cardPayment` dice si la web puede ofrecer «Pagar
   con tarjeta» (emitida, con importe, sin un cobro de Stripe en curso y con
   Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
-- `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
+- `balance.dueCents`: la suma de lo pendiente (`pendingCents`); `overdueCents`,
+  la de las vencidas.
+- `subscriptions`: las cuotas sin cancelar: `{ id, name, serviceGroup, category,
+  unit, qty, unitCents, interval, status, firstChargeAt }`. `serviceGroup` es el
+  servicio al que pertenece (null = el propio producto) y `unit`, qué se cuenta
+  («buzón»; vacío si es una por cliente).
+- `altas`: la puesta en marcha de la web o del correo tras el pago
+  (`altaportal.ts`, máx. 10, sin las canceladas): `{ id, negocio, tipo, estado,
+  modo, fase, dominio, pendiente, url, createdAt, hechaAt }`. `pendiente` es lo
+  que se espera del cliente, por orden, de una lista cerrada: `titular`,
+  `elegir_dominio`, `indicar_dominio`, `pagar_dominio`, `indicar_buzones`,
+  `registros` y `aviso`. `url` es su página `/dominio/<token>`, o null si el
+  enlace ha caducado.
 - `services`: estado guardado, sin consultar Docker (`stopped` si se detuvo a
   propósito; si no, el del último despliegue; `unknown` si no lo hay).
   `kind` es `database` para bases de datos, `web` para webs estáticas o
@@ -264,8 +298,9 @@ también los modelos de Gemini. `provider` en `byModel` es `gemini`, `anthropic`
   "budgetCentsMonth": null, "spendCentsCycle": 0, "lastUsedAt": null, "createdAt": 1766400000000, "expiresAt": null } }
 ```
 
-Errores: `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_limit`,
-`404 ai_key_not_found`. Crear una clave avisa por correo a los propietarios de la
+Errores: `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_name` (ya hay una clave
+sin revocar con ese nombre, sin distinguir mayúsculas: un formulario enviado dos veces no
+crea dos claves), `409 ai_key_limit`, `404 ai_key_not_found`. Crear una clave avisa por correo a los propietarios de la
 cuenta (sin el secreto).
 
 **Correo** (`GET …/mail`, ahora a nivel de cuenta):
@@ -300,6 +335,11 @@ Errores propios: `404 mail_not_enabled`, `404 mailbox_not_found`,
 `502 mail_unavailable`. La contraseña de un buzón nuevo o restablecido la genera
 Skyway (20 caracteres) y se devuelve una sola vez (`{ "password": "…" }`);
 dar de baja un buzón exige escribir su dirección completa en `confirm`.
+
+`limits.maxMailboxes` son los buzones que puede tener la cuenta: los que tiene
+contratados o, si admite menos, los de su plan. 0 significa ninguno. Al llegar,
+`409 mail_limit`, y el buzón adicional que le corresponde está en `GET …/catalog`
+(«Ampliar servicios»). Cómo se cuentan, en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.6.
 
 **Equipo** (`GET …/team`):
 
@@ -357,14 +397,22 @@ el nombre de la marca); la respuesta no lleva `actor`, `internal` ni enlaces.
   "currency": "EUR",
   "autoQuote": true,
   "items": [
-    { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "soporte", "kind": "mail",
-      "priceCents": 300, "interval": "monthly", "unit": null, "taxRate": 21 }
+    { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "correo", "serviceGroup": null, "kind": "mail",
+      "priceCents": 600, "interval": "yearly", "unit": "", "taxRate": 21, "extraMailbox": true, "maxQty": 3 }
   ]
 }
 ```
 
+`extraMailbox` marca el buzón adicional de esa cuenta y `maxQty`, cuántos puede pedir
+(en los demás, `false` y `null`). Sale solo a la cuenta a la que le corresponde, aunque
+el producto no se ofrezca a todas, y mientras su plan de correo admita más. Pedir más
+de `maxQty` responde `400 validation` con `errors["items.N.qty"]`. Su cuota empieza al
+cobrar: el buzón se puede crear cuando está pagado.
+
 `interval` es `one_off`, `monthly` o `yearly`; `kind` es el tipo de activación
-(`none`, `hosting_plan`, `resources`, `mail` o `ai`), nunca sus detalles ni costes.
+(`none`, `hosting_plan`, `resources`, `mail`, `mailboxes` o `ai`), nunca sus detalles ni costes.
+`serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
+null si el producto es un servicio por sí mismo.
 `autoQuote` dice si la petición genera sola un presupuesto
 (`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
 (idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si
@@ -450,6 +498,15 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   (`checkout.session.async_payment_failed`). Mientras está puesta,
   `cardPayment` es `false`: las lecturas no consultan a Stripe.
 - El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
+  Si el aviso no llega, un repaso cada 15 minutos (`repasarPagosStripe`)
+  pregunta por las sesiones de las facturas sin cobrar y concilia las pagadas.
+- El importe es siempre lo pendiente. Al emitir una rectificativa se cierra la
+  sesión abierta de la original, y una sesión abierta con otro importe se
+  cierra y se sustituye al pedir el enlace. Si aun así se paga el importe
+  anterior, la factura no se marca y queda la alerta
+  `stripe_importe_descuadrado`.
+- Con la factura del pago al aceptar anulada o rectificada por completo, el
+  presupuesto deja de pedir el pago (`payment.amountCents` es 0).
 - La sesión que crea la administración (`POST /api/invoices/:id/stripe-link`)
   también vuelve a `/clientes/facturas` de la URL pública del Área de clientes
   cuando está configurada, porque la reutiliza el cliente; solo sin URL
@@ -463,7 +520,12 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   que se creó.
 - `payment.cardPayment` del presupuesto y `cardPayment` de cada factura dicen si
   conviene enseñar el botón: factura emitida, con importe, sin cobrar, sin un
-  cobro de Stripe en curso y con Stripe configurado.
+  cobro de Stripe en curso y con Stripe configurado. Con la clave de pruebas
+  (`sk_test_`), solo en las cuentas de prueba: en las demás es `false`,
+  `stripeUrl` es `null` y la ruta responde `stripe_unavailable`.
+- Si la factura se cobra por otra vía o se anula, Skyway cierra en Stripe la
+  sesión que siga abierta. Si Stripe no responde, el cobro o la anulación se
+  guardan igual y queda en el registro (`stripe_sesion_sin_cerrar`).
 - Riesgo aceptado: la vuelta por defecto del presupuesto lleva el token público
   (`/presupuesto/<token>`) en la `success_url` y la `cancel_url`, que quedan
   guardadas en Stripe. Se acepta porque el token ya está en el correo y en el
@@ -498,12 +560,62 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
-    el presupuesto pendiente. Nunca ids internos.
+    el presupuesto pendiente. Nunca ids internos. Con el contrato terminado,
+    `contratoTerminado: true`, estado `cancelada` y ninguna acción; las rutas
+    siguientes responden `409 alta_cerrada`.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
-  - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
-    `POST …/nuevo` (pide «Dominio nuevo»), 10/min.
+  - `POST …/elegir` (`{ dominio, buzones? }`), `POST …/propio` (`{ dominio }`) y
+    `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
+    terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
+    (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+    Con un dominio nuevo, la vista trae en `direccionesAlElegir` los nombres
+    propuestos para sus buzones (`['info']`), y `elegir` admite en `buzones` los que
+    quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre
+    (`400 buzones_invalidos`, `demasiados_buzones`). Sin ellos (respuesta por
+    correo, WhatsApp o una web anterior) se crea `info@`.
+  - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
+    10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
+    `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
+    para y avisa a la administración.
+  - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
+    o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`,
+    `puedeCorregirDominio` (escribió mal su dominio y puede repetir `…/propio`),
+    `nombrePerdido` (el nombre que eligió y ya no se puede comprar), `retrasada`
+    (tarda por algo que no depende de él), `buzones` y
+    `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
+    `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
+    reemplaza al que ya existe (el SPF).
+  - `POST …/titular` (`{ telefono?, direccion?, codigoPostal?, ciudad? }`,
+    10/min): completa los datos con los que se registra el dominio. La vista los
+    pide en `faltaTitular` (`telefono`, `domicilio`), y mientras falte alguno
+    `elegir` responde `409 faltan_datos_titular`. Solo se guardan los que faltan:
+    un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
+    detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
+  - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
+    `{ domicilio, registrales?, sinRegistro?, autorizada, autorizacion?, regulada, profesion? }`.
+    Las dos preguntas (`autorizada` y `regulada`) se contestan siempre.
+    `autorizacion` (`{ datos, organo }`) va solo y siempre con `autorizada: true`;
+    `profesion` (`{ titulo, normas, colegiado, homologacion? }`, `normas` una URL y
+    `colegiado` `{ colegio, numero }` o `null` si no se exige colegiación), con
+    `regulada: true`. `registro`, en la vista, dice qué se exige por la letra
+    del NIF: `obligatorio` (sociedades y cooperativas), `declarado` (asociaciones y
+    fundaciones: `registrales` o `sinRegistro: true`, no los dos) u `opcional`. Si
+    falta: `400 faltan_registrales`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
+    revisar la web antes, `confirmado` y el
+    texto por `secciones`), o `null` si no se puede confirmar.
+  - `POST …/contenidos` (6/min, 30 MB): fotografías y textos para su web.
+    `{ fotos: [{ nombre, datos }], texto?, declaracion }`, con `datos` en base64
+    (JPEG, PNG o WebP, 10 MB cada una, 10 por envío) y `declaracion`, la versión
+    del texto de la casilla que ha marcado. Se guarda todo el envío o nada.
+    `DELETE …/contenidos/:id` elimina uno. La vista lleva `contenidos`
+    (`puedeSubir`, `declaracion` y `archivos`, sin huella ni dirección), o `null`
+    si la cuenta no ha aceptado el contrato de encargo 1.2 o posterior.
+    `400 contenidos_vacio`, `foto_grande` o `foto_invalida`; `409
+    contenidos_cerrado`, `declaracion_cambiada` o `contenidos_tope`.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
-    `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
+    `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
+    `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
 
 ### Contrato de encargo
 
@@ -517,30 +629,75 @@ y condiciones de dominios») no se acepta ningún presupuesto.
 
 La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
-tratan datos del cliente o registran a su nombre (`mail`, `web` y `domain`)
+tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mailboxes`)
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato).
+
+La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
+cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).
+Skyway pide `/publicado.json` y la página de cada documento en la dirección que
+guardó un administrador, sin seguir redirecciones (salvo la diferencia con y sin
+«www», el dominio tiene que ser el de `publicUrl`). Solo adopta una versión mayor
+con formato N o N.N, sin saltar más de una versión mayor, y si la página enseña
+esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
+aceptación apunta a esa huella. De `/publicado.json` guarda también los `subencargados`
+del contrato de encargo, uno por elemento: van en el contrato que genera la firma
+automática (`docs/DOCUMENTOS.md`). Si algo no cuadra, avisa a la administración y no
+adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
+responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
+versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
+leer, se avisa a la administración una vez al día.
+
+Si la web publica la huella de cada texto (`huella` y `huellaPartes`; formato en
+`docs/PLATAFORMA.md` de Nubimio, «Huella de los textos legales»), Skyway la
+calcula otra vez desde la página (`legaltexto.ts`; la dirección de cada enlace
+cuenta como texto) y además:
+
+- La aceptación tiene que traer la huella de lo que vio el cliente
+  (`legalHashes`, o `hashes` en `legal/accept`). Si falta o no es la vigente,
+  `409 legal_changed`.
+- Las cláusulas y los subencargados no cambian dentro de una versión: si ocurre,
+  no se acepta nada (`503 legal_unavailable`) y se avisa, hasta que se publique
+  una versión nueva o vuelva el texto anterior.
+- Si solo cambian los datos de Nubimio (titular, NIF, domicilio), se guarda otra
+  copia y la versión sigue.
 
 Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
 contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
 desde su última aceptación.
 
+### Recomendaciones
+
+Desde la 0.64. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
+programa no se ha activado nunca. Desde la primera activación es
+`{ activo, condiciones, desde, descuentoCents }`: con `activo: false` la web deja de
+admitir códigos, pero mantiene las condiciones y las frases de privacidad.
+
+`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo,
+condiciones, desde, descuentoCents, pendiente: { obtenidoEn, descuentoCents } | null,
+utilizados: [{ obtenidoEn }] }`. `disponible` es `false` si la cuenta no puede
+recomendar; `pendiente` puede venir igualmente, porque un descuento concedido se
+conserva. Nunca lleva el nombre, el correo ni el presupuesto del recomendado.
+Reglas en [RECOMENDACIONES.md](RECOMENDACIONES.md).
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial, y desde la 0.48 `activity` y `whatsapp` del pie de los correos) y además `skywayUrl`, `skywayUrlFromEnv` y `customLogo` (solo lectura) |
-| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` exigen la sesión del navegador y no están en `RUTAS_GESTION` |
+| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` admiten la sesión o el token `sky_` de un administrador, nunca la clave `skg_` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
-| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado }` |
+| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado, web: { activo, enlazada, leidaAt, error } }` |
 | `PUT /api/legal/documentos/:id` | `{ version, url }` (https) → `{ documento, versionNueva, configurado }` (exige sesión de navegador) |
+| `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
+| `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId, presupuesto }] }`. De una cuenta suprimida, solo con la sesión del navegador (`404` con `skg_` o `sky_`) |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene
@@ -569,8 +726,9 @@ puede llegar a Skyway por la red interna.
    pública del panel, con https y sin barra final: el panel de Nubimio manda
    allí al navegador para acceder) y `SKYWAY_PORTAL_KEY` con la clave.
    Comprueba con `GET /api/portal/ping`.
-6. **Prueba de correo.** `POST /api/portal-admin/test-email` envía un correo de
-   prueba con la plantilla de marca a tu correo.
+6. **Prueba de correo.** Ajustes → Correo saliente → «Enviar correo de prueba»
+   (`POST /api/portal-admin/test-email`) manda uno con la plantilla de marca a
+   tu correo.
 7. **Correo (opcional).** Para el salto al panel de Mailway, Skyway tiene que
    estar conectado a Mailway (Ajustes → Correo (Mailway)) con un token de administración,
    y la cuenta del cliente debe tener su cliente de correo.
@@ -619,15 +777,67 @@ precios, correo y alojamiento). No usa la clave del portal: tiene la suya, una
    a la administración.
 4. **Rotación**: crea otra clave, cámbiala en la web y revoca la anterior.
 
+## Exportación de los datos de la cuenta (RGPD 1)
+
+Derecho de acceso y portabilidad (RGPD art. 15 y 20) y entrega de los datos al
+terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
+`exportaciones.ts`; las rutas, en `routes/exportaciones.ts`.
+
+- **Quién**: el propietario de la cuenta desde el Área de clientes, o el
+  administrador con la sesión del navegador
+  (`POST /api/workspaces/:id/exportaciones`, `GET …/exportaciones` y
+  `GET …/exportaciones/:exp/descarga`). Ni un token `sky_` ni la clave `skg_`
+  (no está en `RUTAS_GESTION`). No hay enlace público: descargar con la sesión
+  del cliente es lo que prueba que es él. La descarga del administrador no
+  cuenta como entrega.
+- **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
+  a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
+  `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
+  `aceptaciones.json`, `altas.json` (altas de web y correo, con lo que el cliente
+  confirmó para el aviso legal), `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
+  (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
+  configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
+  que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al
+  exportar; si pasa de 500 MB se entrega aparte). El contenido de los buzones no
+  pasa por Skyway: `correo/LEEME.txt` dice que se entrega aparte si se pide (la
+  entrega desde el panel de Mailway será la fase 2).
+- **Qué no lleva nunca**: contraseñas, hashes, tokens, claves, valores de
+  variables, notas internas, costes, avisos de operación ni `audit_log`.
+  De una web subida se omiten `.env*`, claves (`*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `id_rsa` y similares) y `.git`, y de WhatsApp, los mensajes que son
+  solo un código o un PIN (`[código omitido]`). La copia temporal de cada base
+  se borra siempre, antes de escribirla en el ZIP.
+- **Dónde y cuánto**: `DATA_DIR/exportaciones/<id>.zip`, con permisos 0600 y
+  fuera de las copias externas (`scripts/copias/copias.sh`: un dato suprimido no
+  debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
+  (fecha, tamaño y huella sha256) queda como prueba de la entrega. Antes de
+  preparar se comprueba el espacio libre; el tope es 2 GB.
+- **Aviso**: cuando está lista, un correo de tú a los propietarios
+  (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
+  `/clientes/datos` del Área de clientes.
+
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
-(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
+(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
 para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
 de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
 aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
 social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
 logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
 el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`.
+pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
+dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
+no puede invitar a responder.
+
+La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
+tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
+relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
+textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
+tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
+también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
+texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
+en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
+adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
+las capturas `-gmail`.

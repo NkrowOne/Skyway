@@ -9,7 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
+import { apuntarStripeCobro, closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, listWorkspaceAlerts, negocioRun, setSetting } from '../src/db';
 import { STRIPE_API_VERSION, createStripeCheckout, ensureStripeCustomer } from '../src/stripe';
 import { hmacSha256 } from '../src/util';
 
@@ -102,7 +102,7 @@ describe('peticiones a Stripe', () => {
 
 /** Evento de webhook firmado. */
 async function webhook(id: string, type: string, object: Record<string, unknown>): Promise<number> {
-  const raw = JSON.stringify({ id, type, data: { object } });
+  const raw = JSON.stringify({ id, type, livemode: true, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -129,16 +129,71 @@ describe('avisos del webhook de Stripe', () => {
     const a = avisos('stripe_devolucion');
     expect(a).toHaveLength(1);
     expect(a[0].message).toContain('F-DEV-1');
-    expect(a[0].message).toContain('145,20 EUR');
+    expect(a[0].message).toContain('145,20\u00a0€');
     expect(getInvoice(inv.id)!.status).toBe('paid');
   });
 
-  it('una reclamación avisa con el cargo y el motivo', async () => {
-    expect(await webhook('evt_dis_1', 'charge.dispute.created', { id: 'dp_1', charge: 'ch_9', amount: 3630, currency: 'eur', reason: 'fraudulent' })).toBe(200);
-    const a = avisos('stripe_disputa');
+  /** Una factura pagada con tarjeta y ya cuadrada con su cargo. */
+  function pagada(n: string) {
+    const ws = createWorkspaceRow(`Cuenta ${n}`);
+    const inv = createInvoice({
+      workspace_id: ws.id, period_start: 0, period_end: 1, status: 'paid', currency: 'EUR',
+      subtotal_cents: 3000, tax_cents: 630, tax_rate: 21, total_cents: 3630, lines: '[]', number: `F-${n}`,
+    });
+    apuntarStripeCobro({ invoice_id: inv.id, workspace_id: ws.id, session_id: `cs_${n}`, paid_at: Date.now() });
+    negocioRun('UPDATE stripe_cobros SET charge_id = ?, payment_intent_id = ? WHERE session_id = ?', `ch_${n}`, `pi_${n}`, `cs_${n}`);
+    return { ws, inv, disputa: { id: `dp_${n}`, charge: `ch_${n}`, payment_intent: `pi_${n}`, amount: 3630, currency: 'eur', reason: 'fraudulent' } };
+  }
+  const deDisputa = (texto: string) => avisos('stripe_disputa').filter((a) => a.message.includes(texto));
+
+  it('una reclamación dice de qué factura y cuenta es, el motivo y hasta cuándo se responde', async () => {
+    const { ws, disputa } = pagada('DIS-1');
+    const abierta = { ...disputa, status: 'needs_response', evidence_details: { due_by: Date.UTC(2027, 1, 9, 12) / 1000 } };
+    expect(await webhook('evt_dis_1', 'charge.dispute.created', abierta)).toBe(200);
+    expect(await webhook('evt_dis_1', 'charge.dispute.created', abierta)).toBe(200);
+    const a = deDisputa('F-DIS-1');
     expect(a).toHaveLength(1);
-    expect(a[0].message).toContain('ch_9');
-    expect(a[0].message).toContain('fraudulent');
+    expect(listWorkspaceAlerts(ws.id).map((x) => x.id)).toContain(a[0].id);
+    expect(a[0].message).toBe('Cuenta DIS-1 ha reclamado a su banco el pago de 36,30\u00a0€ de la factura F-DIS-1. Motivo: pago no reconocido. Puedes responder hasta el 9 de febrero de 2027.');
+  });
+
+  it('una reclamación de un cargo que Skyway no conoce avisa con el cargo', async () => {
+    expect(await webhook('evt_dis_2', 'charge.dispute.created', { id: 'dp_9', charge: 'ch_9', amount: 3630, currency: 'eur', reason: 'fraudulent' })).toBe(200);
+    expect(deDisputa('ch_9').map((a) => a.message)).toEqual([
+      'El titular ha reclamado a su banco el pago de 36,30\u00a0€ del cargo ch_9 (sin factura de Skyway). Motivo: pago no reconocido.',
+    ]);
+  });
+
+  it('una consulta del banco no dice que Stripe haya retenido el dinero', async () => {
+    const { disputa } = pagada('DIS-3');
+    expect(await webhook('evt_dis_3', 'charge.dispute.created', { ...disputa, reason: 'otro_codigo', status: 'warning_needs_response' })).toBe(200);
+    const [a] = deDisputa('F-DIS-3');
+    // Un motivo que aquí no se conoce no sale en inglés.
+    expect(a.message).toBe('El banco de Cuenta DIS-3 ha pedido información sobre el pago de 36,30\u00a0€ de la factura F-DIS-3. Motivo: sin especificar.');
+    expect(a.explanation).toContain('no ha retenido');
+  });
+
+  it.each(['won', 'warning_closed'])('cerrada como «%s»: se resuelve su aviso y no sale otro', async (status) => {
+    const { inv, disputa } = pagada(`DIS-${status}`);
+    await webhook(`evt_a_${status}`, 'charge.dispute.created', { ...disputa, status: 'needs_response' });
+    expect(await webhook(`evt_c_${status}`, 'charge.dispute.closed', { ...disputa, status })).toBe(200);
+    const a = deDisputa(`F-DIS-${status}`);
+    expect(a).toHaveLength(1);
+    expect(a[0].resolved_at).not.toBeNull();
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+  });
+
+  it('perdida: se resuelve el aviso anterior y sale otro, una sola vez, sin tocar la factura', async () => {
+    const { inv, disputa } = pagada('DIS-5');
+    await webhook('evt_a_5', 'charge.dispute.created', { ...disputa, status: 'needs_response' });
+    await webhook('evt_c_5', 'charge.dispute.closed', { ...disputa, status: 'lost' });
+    expect(await webhook('evt_c_5', 'charge.dispute.closed', { ...disputa, status: 'lost' })).toBe(200);
+    const abiertos = deDisputa('F-DIS-5').filter((a) => a.resolved_at === null);
+    expect(deDisputa('F-DIS-5')).toHaveLength(2);
+    expect(abiertos.map((a) => [a.title, a.message])).toEqual([
+      ['Reclamación perdida en Stripe', 'El banco ha resuelto a favor de Cuenta DIS-5. Stripe ha devuelto 36,30\u00a0€ de la factura F-DIS-5.'],
+    ]);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
   });
 
   it('una transferencia por menos importe dice cuánto falta', async () => {
@@ -155,7 +210,7 @@ describe('avisos del webhook de Stripe', () => {
     const a = avisos('stripe_transferencia_incompleta');
     expect(a).toHaveLength(1);
     expect(a[0].message).toContain('F-TR-1');
-    expect(a[0].message).toContain('6,30 EUR');
+    expect(a[0].message).toContain('6,30\u00a0€');
     expect(getInvoice(inv.id)!.status).toBe('issued');
   });
 
@@ -165,7 +220,7 @@ describe('avisos del webhook de Stripe', () => {
     expect(await webhook('evt_cb_1', 'cash_balance.funds_available', { object: 'cash_balance', customer: 'cus_saldo', available: { eur: 1000 } })).toBe(200);
     const a = avisos('stripe_saldo_sin_aplicar');
     expect(a).toHaveLength(1);
-    expect(a[0].message).toContain('10,00 EUR');
+    expect(a[0].message).toContain('10,00\u00a0€');
   });
 
   it('un evento sin firma válida no avisa', async () => {

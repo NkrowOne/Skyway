@@ -23,8 +23,10 @@ import path from 'node:path';
 import { getSmtpSettings } from './company';
 import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { enEspera } from './espera';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
 import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
+import { recortarTexto } from './util';
 
 // ---------------------------------------------------------------------------
 // Ajustes
@@ -228,6 +230,14 @@ function registrar(fila: {
   } catch {
     /* el registro nunca debe romper el envío */
   }
+}
+
+/** Identificador en `mail_log` del último envío de un tipo a una cuenta: para saber después si ese correo ha vuelto. */
+export function ultimoEnvio(workspaceId: string, kind: string): string | null {
+  return (
+    negocioGet<{ id: string }>("SELECT id FROM mail_log WHERE workspace_id = ? AND kind = ? AND status = 'sent' ORDER BY rowid DESC LIMIT 1", workspaceId, kind)?.id ??
+    null
+  );
 }
 
 export interface MailLogItem {
@@ -463,8 +473,9 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     subject: msg.subject,
     ...(html ? { html } : {}),
     ...(text ? { text } : {}),
-    ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
+    ...(marca.fromName ? { fromName: recortarTexto(marca.fromName, 80) } : {}),
     ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
+    ...(msg.headers ? { headers: msg.headers } : {}),
     ...(adjuntos.length > 0
       ? {
           attachments: adjuntos.map((a) => ({
@@ -486,6 +497,35 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     if (ultimo.ok || !ultimo.reintentable) return ultimo;
   }
   return ultimo;
+}
+
+/**
+ * Envía por la API de Mailway con otra clave que la general: el remitente lo
+ * fija la clave. Es para contestar desde el buzón al que escribieron, en su
+ * mismo hilo. En `mail_log` queda `referencia`, nunca la dirección ni el asunto.
+ */
+export async function enviarConClaveDeBuzon(
+  clave: string,
+  cuerpo: { to: string; subject: string; text: string; html: string; fromName: string; replyTo: string; headers: Record<string, string> },
+  meta: { kind: string; idempotencyKey: string; referencia: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const bases = basesMailway();
+  const r: ResultadoMailway = enEspera()
+    ? { ok: false, reintentable: false, error: EN_ESPERA }
+    : bases.length === 0
+      ? { ok: false, reintentable: false, error: 'No se ha configurado la dirección del panel de Mailway.' }
+      : await intentarEnBases(bases, clave, JSON.stringify(cuerpo), claveIdempotencia(meta.idempotencyKey));
+  registrar({
+    workspaceId: null,
+    kind: meta.kind,
+    to: meta.referencia,
+    subject: '',
+    transport: 'mailway',
+    status: r.ok ? 'sent' : 'failed',
+    error: r.ok ? null : r.error,
+    messageId: r.ok ? r.messageId : null,
+  });
+  return r.ok ? { ok: true } : { ok: false, error: sinSecretos(r.error) };
 }
 
 async function intentarEnBases(bases: string[], clave: string, cuerpo: string, idempotencia: string): Promise<ResultadoMailway> {
@@ -520,9 +560,14 @@ export interface MailMeta {
    * se genera una aleatoria por envío.
    */
   idempotencyKey?: string;
+  /** Sale por Mailway o no sale: el SMTP de respaldo cambiaría el remitente. */
+  sinRespaldo?: boolean;
 }
 
-export type DeliverResult = { ok: true; transport: MailTransport } | { ok: false; error: string };
+export type DeliverResult = { ok: true; transport: MailTransport; messageId?: string } | { ok: false; error: string };
+
+/** Con dos servidores en marcha, el cliente recibiría cada correo dos veces: el que está en espera no envía ninguno. */
+const EN_ESPERA = 'Este servidor está en espera y no envía correos.';
 
 /** Nombre y respuesta de la marca. Importado de forma diferida: `brandmail.ts` importa este módulo. */
 async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> {
@@ -536,7 +581,7 @@ async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> 
 
 async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const smtp = getSmtpSettings();
-  if (!smtp) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  if (!smtp) return { ok: false, error: 'Falta configurar el correo saliente.' };
   // Si el remitente ya trae nombre («Facturación <facturas@…>») se respeta.
   const conNombre = /<[^<>]+>\s*$/.test(smtp.from);
   try {
@@ -573,17 +618,18 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
 
   try {
     const transporte = getMailTransport();
-    const permiteRespaldo = getFallbackSmtp() && smtpConfigured();
+    if (enEspera()) return final({ ok: false, error: EN_ESPERA }, transporte);
+    const permiteRespaldo = !meta.sinRespaldo && getFallbackSmtp() && smtpConfigured();
     const marca = await marcaDelCorreo();
 
     if (transporte === 'mailway') {
       let intento: ResultadoMailway;
       if (!adjuntosAptos(msg.attachments)) {
-        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan lo que admite la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
+        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan el límite de la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
       } else {
         intento = await enviarPorMailway(msg, meta, marca);
       }
-      if (intento.ok) return final({ ok: true, transport: 'mailway' }, 'mailway', intento.messageId);
+      if (intento.ok) return final({ ok: true, transport: 'mailway', ...(intento.messageId ? { messageId: intento.messageId } : {}) }, 'mailway', intento.messageId);
       if ((intento.reintentable || intento.respaldo) && permiteRespaldo) {
         const smtp = await enviarPorSmtp(msg, marca.fromName);
         if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
@@ -592,7 +638,8 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       return final({ ok: false, error: intento.error }, 'mailway');
     }
 
-    if (!smtpConfigured()) return final({ ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' }, 'smtp');
+    if (meta.sinRespaldo) return final({ ok: false, error: 'El envío por Mailway no está activo.' }, 'smtp');
+    if (!smtpConfigured()) return final({ ok: false, error: 'Falta configurar el correo saliente.' }, 'smtp');
     const smtp = await enviarPorSmtp(msg, marca.fromName);
     return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error }, 'smtp');
   } catch (err) {
@@ -604,9 +651,4 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
 /** Nombre de la cuenta para mostrarlo junto al registro (o null). */
 export function nombreDeCuenta(workspaceId: string | null): string | null {
   return workspaceId ? (getWorkspace(workspaceId)?.name ?? null) : null;
-}
-
-/** ¿Hay algún mensaje registrado? Lo usan las pruebas. */
-export function totalMailLog(): number {
-  return negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM mail_log')?.n ?? 0;
 }

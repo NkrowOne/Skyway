@@ -342,12 +342,13 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   automáticamente a la versión anterior, sin tocar volúmenes ni restaurar
   datos; el texto de los avisos va a `docker exec` como argumento, sin shell.
   `--sistema` limita unattended-upgrades a los orígenes de seguridad de Debian
-  y Ubuntu y solo reinicia cuando un parche lo exige, una hora después de la
-  actualización (05:30 por defecto). Lo prueban
+  y Ubuntu y, si un parche exige reiniciar, avisa: el servidor solo se reinicia
+  cuando se pide, con una copia reciente. Lo prueban
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
 - **Órdenes del panel al servidor** (0.49.0, FUNCIONALIDAD §9.2): un token de
-  administrador puede actualizar y reiniciar Skyway y Mailway. Se instalan
+  administrador puede actualizar y reiniciar Skyway y Mailway, activar los
+  parches del sistema y activar o desactivar el traslado de buzones. Se instalan
   desactivadas y solo se activan con `sudo skyway ordenes on`. La petición solo
   lleva acción, pieza y motivo; el host tiene su propia lista cerrada, descarta
   (y avisa) cualquier fichero con otra cosa, no sigue enlaces y solo actualiza a
@@ -537,9 +538,10 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   son dominios públicos y nombres de contenedor, sin secretos. Desde la
   corrección 27 en esa red solo quedan la plataforma y los servicios que aún no
   se han pasado a la red de su proyecto.
-- **Token de Cloudflare del operador en claro**: se guarda en `settings`
-  (`cloudflare.token`) como el token de Mailway, porque se envía tal cual a
-  Cloudflare; por tanto viaja también en las copias de `skyway.db`, cuya
+- **Token de Cloudflare del operador** (corregido): se guarda en `settings`
+  (`cloudflare.token`) cifrado con `registrador-secrets.key`, como el token de
+  Mailway, las claves de Stripe y la contraseña del correo saliente
+  (`ajustessecretos.ts`). Viaja cifrado en las copias de `skyway.db`, cuya
   descarga exige sesión de navegador de un admin (un token de API de admin
   puede crear la copia, pero no llevársela). Solo lo escribe un admin con
   sesión de navegador (o la terminal del servidor), se verifica antes de

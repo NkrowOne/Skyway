@@ -24,13 +24,12 @@ import { z } from 'zod';
 import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { auditSystem } from './audit';
 import { saludoCorreo, sendBrandMail } from './brandmail';
+import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
 import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import {
   CODIGO_CLIENTE_RE,
   getInvoice,
-  getService,
-  getSetting,
   getWorkspace,
   getWorkspaceByClientCode,
   listInvoices,
@@ -38,11 +37,12 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
-  setSetting,
 } from './db';
 import { alCobrarFactura } from './pagos';
+import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
+import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { purgarPruebas } from './whatsappprueba';
@@ -239,13 +239,12 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   if (correo) {
     void sendBrandMail({
       to: correo,
-      subject: 'Número vinculado a su cuenta para WhatsApp',
+      subject: 'Número vinculado a tu cuenta para WhatsApp',
       heading: 'Número vinculado para WhatsApp',
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
-        `Se ha vinculado el número ${telefonoEnmascarado(waId)} a su cuenta de Nubimio para atenderle por WhatsApp. Si no ha sido usted, responda a este correo y lo desvincularemos.`,
+        `Se ha vinculado el número ${telefonoEnmascarado(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
       ],
-      formal: true,
       kind: 'whatsapp_vinculado',
       workspaceId: ws.id,
     });
@@ -298,9 +297,9 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     to: correo,
     subject: 'Código de verificación de WhatsApp',
     heading: 'Código de verificación de WhatsApp',
-    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Su código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo ha pedido usted, ignore este correo.'],
-    formal: true,
+    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
+    sinFirma: true,
     workspaceId: ws.id,
   });
   return 'pendiente';
@@ -482,7 +481,7 @@ export function derivar(waId: string, motivo: string, ahora = Date.now()): void 
   avisarAdminWhatsapp({
     urgente: true,
     conversationId: conv.id,
-    texto: `Cliente ${quien} pide hablar con una persona: ${motivo.slice(0, 500)}\n\nResponda citando este mensaje.`,
+    texto: `Cliente ${quien} pide hablar con una persona: ${motivo.slice(0, 500)}\n\nResponde citando este mensaje.`,
   });
 }
 
@@ -538,7 +537,7 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
       estado: i.status as 'issued' | 'paid' | 'void',
       totalCents: i.total_cents,
       vence: venceDe(i),
-      pagable: i.status === 'issued' && i.total_cents > 0,
+      pagable: pendienteDeFactura(i) > 0,
     }));
   const altas = listAltas({ workspaceId: ws.id })
     .filter((a) => a.estado !== 'cancelada')
@@ -669,7 +668,7 @@ interface AccionRow {
 /** Factura emitida y pagable de la cuenta; si no, `no_encontrado` (sin decir por qué). */
 function facturaPagable(ws: WorkspaceRow, facturaId: string): InvoiceRow {
   const inv = getInvoice(facturaId);
-  if (!inv || inv.workspace_id !== ws.id || inv.status !== 'issued' || inv.total_cents <= 0) throw noEncontrado();
+  if (!inv || inv.workspace_id !== ws.id || pendienteDeFactura(inv) <= 0) throw noEncontrado();
   return inv;
 }
 
@@ -694,7 +693,7 @@ async function correoDeLaCuenta(ws: WorkspaceRow) {
 
 function textoFactura(inv: InvoiceRow): string {
   const vence = venceDe(inv);
-  return `la factura ${inv.number ?? ''}, de ${euros(inv.total_cents)}${vence ? `, con vencimiento el ${fechaLarga(vence)}` : ''}`;
+  return `la factura ${inv.number ?? ''}, de ${euros(pendienteDeFactura(inv))}${vence ? `, con vencimiento el ${fechaLarga(vence)}` : ''}`;
 }
 
 /**
@@ -705,11 +704,11 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
   switch (tipo) {
     case 'enlace_pago': {
       const inv = facturaPagable(ws, String(params.facturaId));
-      return `Le enviaré el enlace para pagar con tarjeta ${textoFactura(inv)}.`;
+      return `Te enviaré el enlace para pagar con tarjeta ${textoFactura(inv)}.`;
     }
     case 'transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
-      return `Le enviaré los datos para pagar por transferencia ${textoFactura(inv)}.`;
+      return `Te enviaré los datos para pagar por transferencia ${textoFactura(inv)}.`;
     }
     case 'elegir_dominio': {
       const a = altaDeCuenta(ws, String(params.altaId));
@@ -717,21 +716,19 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
       return opcion.sobrecosteCents > 0
-        ? `Elegirá el dominio ${opcion.dominio}. Tiene un coste adicional de ${euros(opcion.sobrecosteCents)}: le enviaré el presupuesto.`
-        : `Elegirá el dominio ${opcion.dominio} para su web y su correo. Lo registraremos a su nombre.`;
+        ? `Vas a elegir el dominio ${opcion.dominio}. Tiene un coste adicional de ${euros(opcion.sobrecosteCents)}: te enviaré el presupuesto.`
+        : `Vas a elegir el dominio ${opcion.dominio} para tu web y tu correo. Lo registraremos a tu nombre.`;
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(params.altaId));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
-      return `Indicará que ya tiene el dominio ${String(params.dominio)}. Después le diremos qué registros DNS debe configurar.`;
+      return `Vas a indicar que ya tienes el dominio ${String(params.dominio)}. Después te diremos qué registros DNS debes configurar.`;
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
       const d = v.domains.find((x) => x.domain.toLowerCase() === params.dominio);
       if (!d || !d.canCreate) throw noEncontrado();
-      if (v.limits.maxMailboxes > 0 && v.usage.mailboxes >= v.limits.maxMailboxes) {
-        throw new WhatsappError(409, 'limite_plan', 'Su plan de correo no admite más buzones.');
-      }
+      if (v.usage.mailboxes >= v.limits.maxMailboxes) throw new WhatsappError(409, 'limite_plan', sinMasBuzones(ws, v.usage.mailboxes));
       const correo = correoDeCuenta(ws);
       if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que enviar la configuración.');
       return `Crearé el buzón ${String(params.usuario)}@${d.domain} y enviaré el enlace de configuración a ${correoEnmascarado(correo)}.`;
@@ -742,7 +739,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       const destino = v.mailboxes.find((m) => m.email.toLowerCase() === params.destino);
       if (!d || !d.canCreate || !destino) throw noEncontrado();
       if (v.limits.maxAliases > 0 && v.usage.aliases >= v.limits.maxAliases) {
-        throw new WhatsappError(409, 'limite_plan', 'Su plan de correo no admite más alias.');
+        throw new WhatsappError(409, 'limite_plan', 'Tu plan de correo no admite más alias.');
       }
       return `Crearé el alias ${String(params.alias)}@${d.domain}, que entregará el correo en ${destino.email}.`;
     }
@@ -755,6 +752,20 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       return `Enviaré a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}.`;
     }
   }
+}
+
+/** Por qué no puede crear otro buzón y, si le corresponde uno adicional, su precio y dónde pedirlo. */
+function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
+  const contratados = buzonesContratados(ws.id);
+  if (contratados === null) return 'Tu plan de correo no admite más buzones.';
+  const oferta = ofertaBuzonAdicional(ws.id, accountCurrency(ws));
+  const faltan = Math.max(1, creados - contratados + 1);
+  // Sin un buzón adicional a la venta para esta cuenta, o con los que admite su plan, lo resuelve una persona.
+  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, pídelo en el Área de clientes, en «Ayuda».';
+  const precio = `${euros(oferta.product.price_cents)} al año${oferta.product.tax_exempt ? '' : ', más IVA'}`;
+  return faltan === 1
+    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}: puedes pedirlo en el Área de clientes, en «Correo».`
+    : `Tienes más buzones que los contratados. Para crear otro hay que contratar ${faltan}, a ${precio} cada uno: puedes pedirlos en el Área de clientes, en «Correo».`;
 }
 
 /** Propone una acción: la guarda con un id de un solo uso y devuelve el resumen. */
@@ -837,7 +848,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
             `Datos para pagar por transferencia ${textoFactura(inv)}:`,
             `IBAN: ${perfil.iban}${perfil.bic ? ` (BIC ${perfil.bic})` : ''}`,
             titular ? `Titular: ${titular}` : '',
-            `Importe: ${euros(inv.total_cents)}`,
+            `Importe: ${euros(pendienteDeFactura(inv))}`,
             `Concepto: ${conceptoTransferencia(inv.number ?? '')}`,
           ]
             .filter(Boolean)
@@ -845,10 +856,10 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
         };
       }
       if (tipo === 'transferencia' && !transferenciaStripeDisponible()) {
-        return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos darle los datos de transferencia. Una persona del equipo se los enviará.' };
+        return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos darte los datos de transferencia. Una persona del equipo te los enviará.' };
       }
       const urls = urlsDeVuelta(undefined, vueltaFacturasAreaClientes());
-      if (!urls) return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos generar el enlace de pago. Una persona del equipo se lo enviará.' };
+      if (!urls) return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos generar el enlace de pago. Una persona del equipo te lo enviará.' };
       // Con la transferencia de Stripe, la sesión ofrece también la transferencia (sus datos los da Stripe).
       const r = await enlaceStripeFactura(inv, {
         ...urls,
@@ -857,26 +868,33 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
         alRegistrar: (accion, detail) =>
           auditSystem(accion === 'caducado' ? 'whatsapp_enlace_pago_caducado' : 'whatsapp_enlace_pago', `${inv.number ?? inv.id} · ${detail}`, { type: 'invoice', id: inv.id }),
       });
-      if (!r.ok) return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos generar el enlace de pago. Una persona del equipo se lo enviará.' };
+      if (!r.ok) return { resultado: 'no_disponible', texto: 'Ahora mismo no podemos generar el enlace de pago. Una persona del equipo te lo enviará.' };
       return {
         resultado: 'hecho',
-        texto: tipo === 'enlace_pago' ? `Puede pagar ${textoFactura(inv)} con tarjeta en este enlace:` : `Puede pagar ${textoFactura(inv)} por transferencia desde este enlace:`,
+        texto: tipo === 'enlace_pago' ? `Puedes pagar ${textoFactura(inv)} con tarjeta en este enlace:` : `Puedes pagar ${textoFactura(inv)} por transferencia desde este enlace:`,
         url: r.url,
       };
     }
     case 'elegir_dominio': {
       const a = altaDeCuenta(ws, String(p.altaId));
       if (!opcionesDe(a).some((o) => o.dominio === p.dominio)) throw noEncontrado();
-      const r = await elegirDominio(a, String(p.dominio), 'whatsapp');
+      let r;
+      try {
+        r = await elegirDominio(a, String(p.dominio), 'whatsapp');
+      } catch (err) {
+        const url = enlaceAlta(a, String(p.dominio));
+        if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
+        return { resultado: 'no_disponible', texto: 'Para registrar el dominio a tu nombre nos falta algún dato. Puedes completarlo y confirmar tu elección en esta página:', url };
+      }
       return r.presupuestoUrl
-        ? { resultado: 'hecho', texto: `Ha elegido ${String(p.dominio)}. Para continuar, acepte y pague el presupuesto del coste adicional:`, url: r.presupuestoUrl }
-        : { resultado: 'hecho', texto: `Ha elegido ${String(p.dominio)}. Lo registramos a su nombre y le avisaremos cuando su web y su correo estén listos.` };
+        ? { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Para continuar, acepta y paga el presupuesto del coste adicional:`, url: r.presupuestoUrl }
+        : { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Lo registramos a tu nombre y te avisaremos cuando tu web y tu correo estén listos.` };
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: `Hemos anotado su dominio ${alta.dominio ?? String(p.dominio)}. En esta página tiene los registros DNS que debe configurar:`, ...(url ? { url } : {}) };
+      return { resultado: 'hecho', texto: `Hemos anotado tu dominio ${alta.dominio ?? String(p.dominio)}. No cambies todavía el correo del dominio: en esta página tienes los pasos, en orden:`, ...(url ? { url } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1031,7 +1049,7 @@ export function comprobarPin(pin: string, ahora = Date.now()): 'ok' | 'incorrect
     bloquear('pin', 'admin', ahora + PIN_BLOQUEO_MS, ahora);
     negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'pin_vigente' AND clave = 'admin'");
     auditSystem('whatsapp_pin_bloqueado', 'demasiados intentos del PIN');
-    avisarAdminWhatsapp({ clave: `pin_bloqueado:${Math.floor(ahora / HORA)}`, urgente: true, texto: 'Se ha bloqueado una hora el PIN del WhatsApp tras 5 intentos fallidos. Si no ha sido usted, revise quién tiene acceso a su teléfono.' });
+    avisarAdminWhatsapp({ clave: `pin_bloqueado:${Math.floor(ahora / HORA)}`, urgente: true, texto: 'Se ha bloqueado una hora el PIN del WhatsApp tras 5 intentos fallidos. Si no has sido tú, revisa quién tiene acceso a tu teléfono.' });
     return 'bloqueado';
   }
   return 'incorrecto';
@@ -1055,14 +1073,14 @@ export async function consultaAdmin(que: Consulta, codigo: string | undefined, a
       };
     }
     case 'impagadas': {
-      const filas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents > 0 ORDER BY issued_at LIMIT 200");
+      const filas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents > 0 ORDER BY issued_at LIMIT 200").filter((i) => pendienteDeFactura(i) > 0);
       const vencidas = filas.filter((i) => (venceDe(i) ?? Infinity) < ahora);
       if (filas.length === 0) return { texto: 'No hay facturas pendientes de cobro.' };
-      const total = filas.reduce((s, i) => s + i.total_cents, 0);
+      const total = filas.reduce((s, i) => s + pendienteDeFactura(i), 0);
       return {
         texto: [
           `Facturas pendientes: ${filas.length} (${euros(total)}), ${vencidas.length} vencidas.`,
-          ...vencidas.slice(0, 10).map((i) => `· ${i.number ?? i.id} · ${getWorkspace(i.workspace_id)?.name ?? ''} · ${euros(i.total_cents)} · venció el ${fechaLarga(venceDe(i)!)}`),
+          ...vencidas.slice(0, 10).map((i) => `· ${i.number ?? i.id} · ${getWorkspace(i.workspace_id)?.name ?? ''} · ${euros(pendienteDeFactura(i))} · venció el ${fechaLarga(venceDe(i)!)}`),
         ].join('\n'),
       };
     }
@@ -1187,8 +1205,6 @@ export function usarIa(waId: string, ahora = Date.now()): UsoIa {
 
 // ---------- tareas periódicas ----------
 
-const SALDO_CADA_MS = 6 * HORA;
-const AJUSTE_ULTIMO_SALDO = 'whatsapp_ultimo_saldo';
 
 /** Purga lo caducado: mensajes de más de 12 meses, códigos, intentos, acciones y salida vieja. */
 export function purgarWhatsapp(ahora = Date.now()): void {
@@ -1208,7 +1224,7 @@ export function purgarWhatsapp(ahora = Date.now()): void {
 
 let tickEnCurso = false;
 
-/** Purga, saldo de Dondominio cada 6 h y altas atascadas. Nunca lanza ni se solapa. */
+/** Purga y altas atascadas. Nunca lanza ni se solapa. */
 export async function whatsappTick(ahora = Date.now()): Promise<void> {
   if (tickEnCurso) return;
   tickEnCurso = true;
@@ -1216,11 +1232,6 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
     purgarWhatsapp(ahora);
     const ajustes = leerAjustesWhatsapp();
     if (!ajustes.activo) return;
-    const ultimo = Number(getSetting(AJUSTE_ULTIMO_SALDO) ?? 0);
-    if (!Number.isFinite(ultimo) || ahora - ultimo >= SALDO_CADA_MS) {
-      setSetting(AJUSTE_ULTIMO_SALDO, String(ahora));
-      await saldoDondominio();
-    }
     // Alta atascada: pasó a «atención» (14 días sin elegir dominio o sin DNS). Una vez por alta.
     for (const a of listAltas({ estado: 'atencion' })) {
       avisarAdminWhatsapp({
@@ -1256,9 +1267,3 @@ export function escucharPagosWhatsapp(): void {
     });
   });
 }
-
-/** Nombre del servicio del bot, para el panel (sin nada de su configuración). */
-export function nombreServicioBot(serviceId: string): string | null {
-  return serviceId ? (getService(serviceId)?.name ?? null) : null;
-}
-

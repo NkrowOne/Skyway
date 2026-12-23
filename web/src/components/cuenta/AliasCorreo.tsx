@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowRight, Forward, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../api';
-import { CorreoActivo, CorreoAlias, enElLimite, errorParteLocal, leerDestinos, mensajeErrorCorreo, usoDe } from '../../cuenta';
+import { CorreoActivo, CorreoAlias, enElLimite, errorParteLocal, leerDestinos, mensajeErrorCorreo, usoCorreo } from '../../cuenta';
 import { cx } from '../../utils';
 import { Button, ConfirmModal, EmptyState, Field, Modal, useToast } from '../ui';
 
@@ -32,7 +32,7 @@ export function AliasCorreo({ workspaceId, correo, onChanged }: { workspaceId: s
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Alias</h2>
-          <p className="mt-0.5 text-xs text-subtle tnum">{usoDe(correo.usage.aliases, correo.limits.maxAliases)}</p>
+          <p className="mt-0.5 text-xs text-subtle tnum">{usoCorreo(correo.usage.aliases, correo.limits.maxAliases)}</p>
         </div>
         {puede && (
           <Button size="sm" variant="secondary" onClick={() => setCreando(true)} disabled={lleno || correo.domains.length === 0} title={lleno ? 'El plan no admite más alias' : undefined}>
@@ -45,7 +45,7 @@ export function AliasCorreo({ workspaceId, correo, onChanged }: { workspaceId: s
           compact
           icon={<Forward />}
           title="No hay alias"
-          description={puede ? 'Un alias reenvía lo que recibe una dirección (por ejemplo, info@) a uno o varios buzones.' : 'Todavía no se ha creado ningún alias en esta cuenta.'}
+          description={puede ? 'Un alias reenvía el correo de una dirección (por ejemplo, info@) a uno o varios buzones.' : 'Todavía no se ha creado ningún alias en esta cuenta.'}
         />
       ) : (
         alias.map((a, i) => (

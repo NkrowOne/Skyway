@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Boxes, Clock, FileText, Mail, Sparkles } from 'lucide-react';
 import { api } from '../../api';
-import { importeCuota, ServiciosDeCuenta, usoDe } from '../../cuenta';
+import { importeCuota, ServiciosDeCuenta, usoCorreo, usoDe } from '../../cuenta';
 import { serviciosQueryKey } from '../../lanzamiento';
 import { QUOTE_STATUS_LABEL, QuoteStatus } from '../../negocio';
 import { cx, fmtMb, fmtMoney } from '../../utils';
@@ -113,7 +113,7 @@ export function ServiciosCuenta({
               ) : (
                 <>
                   <Linea label="Plan" valor={d.mail.plan ?? 'Sin plan'} />
-                  <Linea label="Buzones" valor={usoDe(d.mail.mailboxes, d.mail.maxMailboxes)} />
+                  <Linea label="Buzones" valor={usoCorreo(d.mail.mailboxes, d.mail.maxMailboxes)} />
                   <Linea label="Dominios" valor={String(d.mail.domains)} />
                 </>
               )}
@@ -139,7 +139,7 @@ export function ServiciosCuenta({
                   {d.subscriptions.map((s) => (
                     <li key={s.id} className="flex items-baseline justify-between gap-3 text-xs">
                       <span className="min-w-0">
-                        <span className="break-words text-txt">{s.qty !== 1 ? `${s.qty} × ${s.name}` : s.name}</span>
+                        <span className="break-words text-txt">{s.qty !== 1 ? `${s.qty} × ${s.serviceGroup || s.name}` : s.serviceGroup || s.name}</span>
                         {s.status !== 'active' && <StatusBadge className="ml-1.5" tone={SUB_ESTADO[s.status].tone} label={SUB_ESTADO[s.status].label} />}
                       </span>
                       <span className="shrink-0 tnum text-sub">

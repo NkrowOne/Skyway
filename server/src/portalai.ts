@@ -13,6 +13,7 @@ import { aiUsageBreakdown, aiUsageSummary } from './aiusage';
 import { getBillingProfile } from './company';
 import { countLiveWorkspaceApiKeys, createWorkspaceApiKey, getWorkspace, listWorkspaceApiKeys } from './db';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import { WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -37,6 +38,8 @@ export interface PortalAi {
     prefix: string;
     status: 'active' | 'suspended' | 'revoked';
     budgetCentsMonth: number | null;
+    /** Su consumo va incluido en el servicio: no se factura y no suma en `totalCents`. */
+    included: boolean;
     spendCentsCycle: number;
     lastUsedAt: number | null;
     createdAt: number;
@@ -68,6 +71,16 @@ export function cycleEndFrom(start: number, billingDay: number): number {
   return new Date(d.getFullYear(), d.getMonth() + 1, billingDay).getTime();
 }
 
+/**
+ * Lo que la clave lleva gastado en el ciclo, como lo pagará el cliente: nada si va
+ * incluida en el servicio. El contador es del ciclo en el que se reancló por última
+ * vez: si es de uno anterior, en este todavía no ha gastado nada.
+ */
+const gastoFacturable = (k: WorkspaceApiKeyRow, cycleStart: number): number => (!k.incluida && k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0);
+
+/** El presupuesto de una clave incluida lo pone y lo paga el operador: al cliente no se le enseña. */
+const presupuestoDelCliente = (k: WorkspaceApiKeyRow): number | null => (k.incluida ? null : k.budget_cents_month);
+
 /** null si la cuenta no tiene claves de IA (ni vivas ni con gasto) ni consumo en el ciclo. */
 export function portalAiSummary(workspaceId: string): PortalAi | null {
   const ws = getWorkspace(workspaceId);
@@ -79,10 +92,9 @@ export function portalAiSummary(workspaceId: string): PortalAi | null {
       name: k.name,
       prefix: k.prefix,
       status: k.status,
-      budgetCentsMonth: k.budget_cents_month,
-      // El contador es del ciclo en el que se reancló por última vez: si es de
-      // uno anterior, en este todavía no ha gastado nada.
-      spendCentsCycle: k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0,
+      budgetCentsMonth: presupuestoDelCliente(k),
+      included: !!k.incluida,
+      spendCentsCycle: gastoFacturable(k, cycleStart),
       lastUsedAt: k.last_used_at,
       createdAt: k.created_at,
       expiresAt: k.expires_at,
@@ -125,7 +137,7 @@ export type PortalAiBlock = 'not_enabled' | 'suspended' | 'limit' | 'disabled';
 
 /** Por qué la cuenta no puede crear una clave ahora (o null si puede). Mismo orden que los errores del alta. */
 export function aiKeyBlock(ws: WorkspaceRow, selfService: boolean): PortalAiBlock | null {
-  if (!selfService) return 'disabled';
+  if (!selfService || corteDeCuenta(ws.id) === 'contrato') return 'disabled';
   if (!ws.ai_enabled) return 'not_enabled';
   if (ws.ai_suspended) return 'suspended';
   if (countLiveWorkspaceApiKeys(ws.id) >= getAiAccountDefaults().maxKeys) return 'limit';
@@ -165,6 +177,16 @@ export function portalAiDetail(ws: WorkspaceRow, selfService: boolean) {
 }
 
 /**
+ * ¿Hay ya una clave sin revocar con ese nombre? El Área de clientes no lleva
+ * JavaScript: una doble pulsación o una respuesta que se pierde repiten el alta,
+ * y la primera clave quedaría viva sin que nadie hubiera visto su secreto.
+ */
+export function tieneClaveConNombre(workspaceId: string, name: string): boolean {
+  const igual = (n: string) => n.trim().toLocaleLowerCase('es');
+  return listWorkspaceApiKeys(workspaceId).some((k) => igual(k.name) === igual(name));
+}
+
+/**
  * Alta de una clave de IA con las reglas de un propietario en el panel: solo
  * el nombre; presupuesto y ritmo, los de por defecto de las cuentas; todos los
  * modelos permitidos. El secreto se devuelve aquí y no se guarda (solo su hash).
@@ -194,8 +216,9 @@ export function portalAiKeyView(k: WorkspaceApiKeyRow, cycleStart: number) {
     name: k.name,
     prefix: k.prefix,
     status: k.status,
-    budgetCentsMonth: k.budget_cents_month,
-    spendCentsCycle: k.cycle_anchor === cycleStart ? k.spend_cents_cycle : 0,
+    budgetCentsMonth: presupuestoDelCliente(k),
+    included: !!k.incluida,
+    spendCentsCycle: gastoFacturable(k, cycleStart),
     lastUsedAt: k.last_used_at,
     createdAt: k.created_at,
     expiresAt: k.expires_at,

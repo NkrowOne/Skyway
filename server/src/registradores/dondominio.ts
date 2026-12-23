@@ -22,12 +22,12 @@
  * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
  * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
  * caducidad de cada dominio (lo usan sus ejemplos).
- * SIN CONFIRMAR en la documentación: los campos de la respuesta de
- * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
- * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
- * el formato de la caducidad `tsExpir` (se acepta «AAAA-MM-DD» con o sin hora,
- * en `responseData` o en `responseData.domains[0]`; si no se entiende, quien
- * llama la calcula).
+ * Comprobado (22-12-2026) en dondominio.dev: `tsExpir` va como «AAAA-MM-DD» en
+ * `domain/getinfo`, con `renewable` (si está en plazo de renovación); en la
+ * respuesta de `domain/create` llega vacía, así que la caducidad guardada tras
+ * la compra es calculada y hay que preguntar la real antes de renovar.
+ * SIN CONFIRMAR en la documentación: si `domain/check` admite varios dominios a
+ * la vez (se pregunta de uno en uno).
  *
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
@@ -60,8 +60,9 @@ interface Sobre {
 
 /**
  * Errores de acceso (credenciales, IP no autorizada). SIN CONFIRMAR: el rango
- * 1000-1099 se toma por los de sesión y acceso; solo cambia el texto del aviso,
- * nunca si se compra o no.
+ * 1000-1099 se toma por los de sesión y acceso. No decide si se compra, pero un
+ * rechazo de acceso con otro código parecería un dominio que ya no está en la
+ * cuenta: quien concluya eso comprueba antes el acceso (`caducidadEnRegistrador`).
  */
 function esDeAcceso(code: number): boolean {
   return code >= 1000 && code < 1100;
@@ -192,10 +193,53 @@ export async function renovacionManualDd(cred: DdCredenciales, dominio: string):
   await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
 }
 
+/**
+ * Servidores de nombres que tiene el dominio en Dondominio (`domain/getinfo`
+ * con `infoType: nameservers`), en minúsculas. Se aceptan las dos formas en que
+ * puede venir la lista: textos o filas con `name`.
+ */
+export async function nameserversDd(cred: DdCredenciales, dominio: string): Promise<string[]> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'nameservers' });
+  const lista = Array.isArray(data.nameservers) ? data.nameservers : Array.isArray(data.domains?.[0]?.nameservers) ? data.domains[0].nameservers : [];
+  return lista
+    .map((n: unknown) => (typeof n === 'string' ? n : typeof (n as { name?: unknown })?.name === 'string' ? (n as { name: string }).name : ''))
+    .map((n: string) => n.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean);
+}
+
+const HOST_NS_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+
+/** ¿Es un nombre de host completo? Sin comas ni espacios: la lista viaja separada por comas. */
+export function nameserverValido(ns: string): boolean {
+  return HOST_NS_RE.test(ns);
+}
+
+/** Pone los servidores de nombres (`domain/update`, `updateType: nameservers`, de 2 a 7 separados por comas). */
+export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, nameServers: string[]): Promise<void> {
+  // Cada uno se valida antes de unirlos: una coma colada añadiría un servidor ajeno.
+  if (nameServers.length < 2 || nameServers.length > 7 || !nameServers.every(nameserverValido)) {
+    throw new DdError('Los servidores de nombres no son válidos.', 'proveedor');
+  }
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'nameservers', nameservers: nameServers.join(',') });
+}
+
 /** Caducidad actual del dominio en Dondominio (null si no la da). */
 export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
+  return (await vigenciaDd(cred, dominio)).expiraMs;
+}
+
+export interface DdVigencia {
+  /** Caducidad actual, o null si no la da. */
+  expiraMs: number | null;
+  /** `false` solo si Dondominio dice que aún no está en plazo de renovación. */
+  renovable: boolean;
+}
+
+/** Lo que hay que saber justo antes de renovar (`renewable`: «el dominio está en plazo de renovación»). */
+export async function vigenciaDd(cred: DdCredenciales, dominio: string): Promise<DdVigencia> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
-  return caducidadDe(data) ?? caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined);
+  const fila = Array.isArray(data.domains) ? data.domains[0] : undefined;
+  return { expiraMs: caducidadDe(data) ?? caducidadDe(fila), renovable: (data.renewable ?? fila?.renewable) !== false };
 }
 
 /**
@@ -216,6 +260,18 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
   } catch (e) {
     // «No es tuyo» es una respuesta de proveedor; la red o el acceso no lo son.
     if (e instanceof DdError && e.tipo === 'proveedor') return { si: false, referencia: null };
+    throw e;
+  }
+}
+
+/** Estado, caducidad y referencia de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null } | null> {
+  try {
+    const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+    if (String(data.name ?? '').toLowerCase() !== dominio) return null;
+    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID) };
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'proveedor') return null;
     throw e;
   }
 }

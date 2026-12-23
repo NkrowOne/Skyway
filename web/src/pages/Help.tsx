@@ -13,10 +13,10 @@ import {
   Stethoscope,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { Chip, ErrorState, PageHeader, Skeleton, Spinner } from '../components/ui';
 import { matchesSearch, parseRichText, RichSpan } from '../helpText';
-import { AskResponse, FaqCategory, FaqEntry, HelpIssue, HelpLink, IssueSeverity, Project } from '../types';
+import { AskResponse, FaqCategory, FaqEntry, HelpIssue, HelpLink, IssueSeverity } from '../types';
 import { cx, EMPTY_LIST, SEVERITY_LABEL } from '../utils';
 
 // ---------- piezas de texto ----------
@@ -69,13 +69,13 @@ function RichText({ text, className }: { text: string; className?: string }) {
 /** Enlace de la ayuda: interno con el router, externo en pestaña nueva. */
 function HelpLinkButton({ link, small }: { link: HelpLink; small?: boolean }) {
   const cls = cx(
-    'press inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface font-medium text-txt transition-colors hover:border-line2 hover:bg-surface2',
+    'press inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface font-medium text-txt transition-colors hover:border-line2 hover:bg-surface2',
     small ? 'h-8 px-2.5 text-xs max-sm:h-10' : 'h-9 px-3 text-xs max-sm:h-11',
   );
   if (link.to.startsWith('/')) {
     return (
-      <Link to={link.to} className={cls}>
-        {link.label}
+      <Link to={link.to} className={cls} title={link.label}>
+        <span className="truncate">{link.label}</span>
       </Link>
     );
   }
@@ -240,7 +240,7 @@ export default function HelpPage() {
   // Servicios a los que llega quien pregunta: los mismos proyectos del panel.
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
   const services = useMemo<ServiceOption[]>(() => {

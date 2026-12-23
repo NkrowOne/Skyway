@@ -1,5 +1,5 @@
 /**
- * Respuestas por correo al «Elija el nombre de su web» (`respuestascorreo.ts`):
+ * Respuestas por correo al «Elige el nombre de tu web» (`respuestascorreo.ts`):
  * qué se entiende como elección y la lectura por JMAP contra un doble.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import {
   leerRespuestas,
   marcarProcesada,
   quitarCita,
+  respuestaDeJmap,
   respuestasConfiguradas,
   textoDeHtml,
   vistaAjustesRespuestas,
@@ -50,6 +51,19 @@ describe('interpretarEleccion', () => {
 });
 
 describe('quitarCita y textoDeHtml', () => {
+  // Un correo lo escribe cualquiera: ninguno puede dejar Skyway parado mientras lo lee.
+  it.each<[string, () => string]>([
+    ['etiquetas sin cerrar', () => textoDeHtml('<a '.repeat(66_000))],
+    ['estilos sin cerrar', () => textoDeHtml('<style '.repeat(28_000))],
+    ['citas sin cerrar', () => textoDeHtml('<blockquote>'.repeat(16_000))],
+    ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
+    ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
+  ])('%s: menos de un segundo', (_n, f) => {
+    const inicio = performance.now();
+    f();
+    expect(performance.now() - inicio).toBeLessThan(1_000);
+  });
+
   it('corta la cita en sus formas habituales', () => {
     expect(quitarCita('Sí\n\nOn Mon, Dec 21, 2026 at 10:00 Nubimio wrote:\n> hola')).toBe('Sí');
     expect(quitarCita('Vale\n-----Mensaje original-----\nDe: x')).toBe('Vale');
@@ -71,12 +85,12 @@ describe('JMAP', () => {
     {
       id: 'm1',
       from: [{ email: 'Ana@Example.com' }],
-      subject: 'Re: Elija el nombre de su web [ALTA-abc]',
+      subject: 'Re: Elige el nombre de tu web [ALTA-abc]',
       receivedAt: '2026-12-21T10:00:00Z',
       textBody: [{ partId: '1' }],
       htmlBody: [{ partId: '2' }],
       bodyValues: { '1': { value: 'La 2\n\nEl lun, Nubimio escribió:\n> 1. a.es' }, '2': { value: '<p>ignorado</p>' } },
-      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com'],
+      'header:Authentication-Results:asText:all': ['correo.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com'],
     },
     {
       id: 'm2',
@@ -86,7 +100,11 @@ describe('JMAP', () => {
       textBody: [],
       htmlBody: [{ partId: '9' }],
       bodyValues: { '9': { value: '<div>panaderia.es</div>' } },
-      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com'],
+      'header:Authentication-Results:asText:all': [
+        'correo.example.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com',
+        // La puso quien envió el correo: no cuenta.
+        'correo.example.com; spf=pass; dkim=pass; dmarc=pass header.from=example.com',
+      ],
     },
   ];
 
@@ -145,11 +163,24 @@ describe('JMAP', () => {
     expect(buzonRespuestas()).toBe('respuestas@nubimio.com');
   });
 
+  it('un correo que solo es HTML se lee sin etiquetas, aunque venga también en textBody', () => {
+    const r = respuestaDeJmap(
+      {
+        id: 'h1',
+        textBody: [{ partId: '1', type: 'text/html' }],
+        htmlBody: [{ partId: '1', type: 'text/html' }],
+        bodyValues: { 1: { value: '<html><body><div>No me envíen más correos.</div><hr><div><b>De:</b> Nubimio</div></body></html>' } },
+      },
+      'https://correo.example.com/.well-known/jmap',
+    );
+    expect(r.texto).toBe('No me envíen más correos.');
+  });
+
   it('lee los no leídos del buzón de entrada, sin la cita, y los marca', async () => {
     const r = await leerRespuestas();
     expect(r).toEqual([
-      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elija el nombre de su web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true },
-      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false },
+      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elige el nombre de tu web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true, remitente: 'comprobado' },
+      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false, remitente: 'fallido' },
     ]);
     const query = llamadas.at(-1).methodCalls[0];
     expect(query[1].filter).toEqual({ inMailbox: 'inbox1', notKeyword: '$seen' });
@@ -161,6 +192,13 @@ describe('JMAP', () => {
     apiUrl = 'https://otro.example.net/jmap/';
     await expect(leerRespuestas()).rejects.toThrow(/mismo servidor/);
     apiUrl = 'https://correo.example.com/jmap/';
+  });
+
+  it('sin la cabecera de nuestro servidor, el remitente no está comprobado', () => {
+    const con = (c: string) => respuestaDeJmap({ id: 'x', 'header:Authentication-Results:asText:all': [c] }, SESION).autenticado;
+    expect(con('correo.example.com; dmarc=pass')).toBe(true);
+    expect(con('Correo.Example.com 1; dkim=pass; spf=pass')).toBe(true);
+    for (const ajena of ['otro.example.net; dmarc=pass', 'correo.example.com.otro.net; dmarc=pass', 'dmarc=pass', '; dmarc=pass', '']) expect(con(ajena), ajena).toBe(false);
   });
 
   it('se borra con null', () => {

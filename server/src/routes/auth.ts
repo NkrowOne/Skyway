@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   clearAuthCookie,
@@ -53,6 +53,19 @@ function publicUser(user: UserRow) {
   };
 }
 
+/** Quién hace la petición: `GET /api/auth/me` y la página del panel (`sesioninicial.ts`). */
+export function estadoDeSesion(req: FastifyRequest) {
+  const needsSetup = countUsers() === 0;
+  const user = currentUser(req);
+  return {
+    needsSetup,
+    user: user ? publicUser(user) : null,
+    // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
+    // dice nada de ninguna cuenta, solo si hay correo y URL pública.
+    recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
+  };
+}
+
 /**
  * Límite de las rutas públicas de los enlaces de contraseña, por IP: el token
  * tiene 256 bits, pero sin tope un bucle podría tantear sin coste.
@@ -94,16 +107,15 @@ function avisarRecuperacion(user: UserRow, remaining: number): void {
     to: user.email,
     kind: 'password',
     workspaceId: user.workspace_id ?? null,
-    subject: `Se ha recuperado el acceso a su cuenta · ${marca}`,
-    heading: 'Se ha recuperado el acceso a su cuenta',
-    formal: true,
+    subject: `Acceso a tu cuenta recuperado · ${marca}`,
+    heading: 'Acceso a tu cuenta recuperado',
     label: 'Seguridad',
-    preheader: 'Aviso de seguridad: se ha cambiado su contraseña con un código de recuperación.',
+    preheader: 'Aviso de seguridad: se ha cambiado tu contraseña con un código de recuperación.',
     paragraphs: [
       saludoCorreo(user.workspace_id ? getWorkspace(user.workspace_id)?.name : null),
-      'Se ha cambiado la contraseña de su cuenta con un código de recuperación y se han cerrado las demás sesiones.',
-      remaining === 1 ? 'Le queda 1 código de recuperación sin usar.' : `Le quedan ${remaining} códigos de recuperación sin usar.`,
-      '**Si no ha sido usted**, recupere el acceso con otro de sus códigos o avise a quien administra el servicio. Después, genere códigos nuevos en «Mi perfil» y revise sus passkeys y tokens de API.',
+      'Se ha cambiado la contraseña de tu cuenta con un código de recuperación y se han cerrado las demás sesiones.',
+      remaining === 1 ? 'Te queda 1 código de recuperación sin usar.' : `Te quedan ${remaining} códigos de recuperación sin usar.`,
+      '**Si no has sido tú**, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus passkeys y tokens de API.',
     ],
     details: [{ label: 'Usuario', value: user.email }],
   }).catch(() => undefined);
@@ -143,17 +155,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get('/api/auth/me', async (req) => {
-    const needsSetup = countUsers() === 0;
-    const user = currentUser(req);
-    return {
-      needsSetup,
-      user: user ? publicUser(user) : null,
-      // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
-      // dice nada de ninguna cuenta, solo si hay correo y URL pública.
-      recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
-    };
-  });
+  app.get('/api/auth/me', async (req) => estadoDeSesion(req));
 
   // Recuperar el acceso con un código de recuperación (cualquier cuenta, también administración).
   app.post('/api/auth/recover', async (req, reply) => {

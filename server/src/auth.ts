@@ -3,8 +3,10 @@ import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
+import { claveAgentes } from './agentesauth';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
+import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe } from './whatsappauth';
 import { MODULE_LABEL, ModuleKey } from './modules';
 import { moduleEnabled, workspaceOfProject, workspacePlan } from './quota';
@@ -157,6 +159,16 @@ export function currentUser(req: FastifyRequest): UserRow | null {
     req.authUser = null;
     return null;
   }
+  // Ni una clave de encargos (`ske_`): sus rutas la aceptan aparte (`routes/encargosweb.ts`).
+  if (claveEncargos.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni la clave de los agentes (`ska_`): sus rutas están en `routes/agentes.ts` y, las que comparte, en `routes/captacion.ts` y `routes/encargosweb.ts`.
+  if (claveAgentes.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
   // Tampoco la clave del bot de WhatsApp (`skw_`): sus rutas la aceptan aparte (`routes/whatsapp.ts`).
   if (claveWhatsappDe(req) !== null) {
     req.authUser = null;
@@ -254,6 +266,17 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
   if (user.role !== 'admin') {
     reply.code(403).send({ error: 'Requiere permisos de administrador' });
   }
+}
+
+/**
+ * Administrador con su sesión del navegador o con su token `sky_`: acciones sin
+ * secretos ni cambios de destino del dinero, que un agente puede hacer sin una
+ * persona delante. La clave de gestión `skg_` no: además de no estar en
+ * `RUTAS_GESTION`, se rechaza aquí por si alguien añade la ruta a la lista.
+ */
+export async function requireAdminSinGestion(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  await requireAdmin(req, reply);
+  if (!reply.sent && req.authMethod === 'gestion') exigirSesionDeSkyway(reply, 'Esta acción se hace en Skyway.');
 }
 
 /**

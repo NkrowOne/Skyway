@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Terminal } from 'lucide-react';
 import { api } from '../api';
-import { cx } from '../utils';
+import { cx, fmtNum } from '../utils';
 import { Button, Modal, useToast } from './ui';
 
 interface ExecResult {
@@ -103,7 +103,7 @@ export default function ExecModal({
                 result.exitCode === 0 ? 'border-ok/40 bg-ok/10 text-ok' : 'border-err/40 bg-err/10 text-err',
               )}
             >
-              {result.timedOut ? 'tiempo de espera agotado (60 s)' : `código de salida ${result.exitCode ?? '?'}`} · {(result.durationMs / 1000).toFixed(1)}s
+              {result.timedOut ? 'tiempo de espera agotado (60 s)' : `código de salida ${result.exitCode ?? '?'}`} · {fmtNum(result.durationMs / 1000, 1)} s
               {result.truncated ? ' · salida truncada' : ''}
             </span>
           )}

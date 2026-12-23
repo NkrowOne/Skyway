@@ -70,6 +70,7 @@ import {
   cachedInfo,
   clientRefFor,
   createDomain,
+  propiedadPrevia,
   createInvite,
   createMailbox,
   createSetupLink,
@@ -99,6 +100,7 @@ import {
   mailwayCurrentHosts,
   mailwayPreviousHosts,
   mailwayReservedHosts,
+  mailwayWebHosts,
   ownClientKey,
   previousClientKey,
   releaseMailwayPreviousHost,
@@ -136,6 +138,8 @@ import {
   stableStringify,
 } from '../mailwaytraefik';
 import { configuracionDeErrores } from '../paginaerrortraefik';
+import { configuracionDeMedicion } from '../medicion/webs';
+import { configuracionDeResenas } from '../resenasgoogle';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
@@ -169,6 +173,9 @@ import { tlsEnabled } from '../tls';
 import { MailwayLinkRow, ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../types';
 import { withTimeout } from '../util';
 import { domainSchema } from './services';
+
+/** Mailway no ha creado el dominio: falta el TXT que demuestra que es del cliente, o su DNS no contesta. */
+const FALTA_PROPIEDAD = new Set(['domain_ownership_required', 'domain_ownership_unchecked']);
 
 const MODULO_INACTIVO = 'El módulo «Correo» no está activo en este workspace.';
 
@@ -1301,6 +1308,14 @@ async function imagenEnMarcha(service: ServiceRow): Promise<string | undefined> 
   }
 }
 
+/**
+ * Los nombres que alguien sirve en este servidor: si ahora no contesta nadie,
+ * es una parada (503) y no una web que no existe (404).
+ */
+function hostsConWeb(): string[] {
+  return [...listAssignedDomains(), ...panelDomains(), ...mailwayWebHosts()];
+}
+
 export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Configuración dinámica para el proveedor HTTP de Traefik (ver
@@ -1334,13 +1349,15 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     const relevos = configuracionDeRelevos();
     // Y las rutas de último recurso: la página de error de los dominios que
     // ahora no sirve nadie (paginaerrortraefik.ts).
-    const errores = configuracionDeErrores({ hosts: listAssignedDomains(), tls: tlsEnabled() });
+    const errores = configuracionDeErrores({ hosts: hostsConWeb(), tls: tlsEnabled() });
     const mezclada = mezclarConfiguracion(
       deMailway,
       configuracionTraefikSkyway(),
       panelExtraTraefikConfig(),
       relevos.config,
       errores,
+      configuracionDeMedicion(),
+      configuracionDeResenas(),
     );
     const cuerpo = stableStringify(mezclada);
     // Solo cuenta como lectura de Traefik la que llega desde una de sus
@@ -1832,7 +1849,16 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
             }
           }
         }
-        const created = await createDomain(link.client_id, body.domain, { soloCliente: !ctx.isAdmin, autoDns: dnsCorreo.pedir });
+        let created: Awaited<ReturnType<typeof createDomain>>;
+        try {
+          created = await createDomain(link.client_id, body.domain, { soloCliente: !ctx.isAdmin, autoDns: dnsCorreo.pedir });
+        } catch (err) {
+          // A quien no es administrador, Mailway le pide antes demostrar que el
+          // dominio es suyo: la interfaz necesita el registro, no solo la frase.
+          if (!(err instanceof MailwayError) || !err.code || !FALTA_PROPIEDAD.has(err.code)) throw err;
+          const { record } = await propiedadPrevia(body.domain, link.client_id);
+          return reply.code(409).send({ error: err.message, code: err.code, propiedad: { domain: body.domain, record } });
+        }
         const cf = created.cloudflare;
         if (ctx.isAdmin && cf) reservarCreadosPorMailway(cf.applied, ctx.project.id);
         audit(req, 'mailway_domain_added', {

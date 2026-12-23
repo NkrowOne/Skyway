@@ -86,16 +86,16 @@ beforeAll(async () => {
   r = await call('PATCH', `/api/workspaces/${ws}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(r.status).toBe(200);
 
-  // Dos expedidas en 2025 (una el 31 de diciembre por la noche, hora local),
+  // Dos expedidas en 2025 (una el 31 de diciembre por la noche, hora de Madrid),
   // un borrador y una expedida en 2026: solo las dos primeras van al paquete.
   const a = await factura(ws, 10000, true);
   const b = await factura(ws, 20000, true);
   const borrador = await factura(ws, 5000, false);
   const otroAnio = await factura(ws, 7000, true);
   updateInvoice(a, { issued_at: new Date(ANIO, 5, 15, 12).getTime() });
-  updateInvoice(b, { issued_at: new Date(ANIO, 11, 31, 23, 30).getTime() });
+  updateInvoice(b, { issued_at: Date.parse(`${ANIO}-12-31T23:30:00+01:00`) });
   updateInvoice(borrador, { period_start: new Date(ANIO, 3, 1).getTime() });
-  updateInvoice(otroAnio, { issued_at: new Date(ANIO + 1, 0, 1, 0, 30).getTime() });
+  updateInvoice(otroAnio, { issued_at: Date.parse(`${ANIO + 1}-01-01T00:30:00+01:00`) });
 });
 
 afterAll(async () => {
@@ -123,8 +123,8 @@ describe('paquete anual de facturas', () => {
     expect(d).not.toBeNull();
     const leido = descriptor(ANIO);
     expect(leido).toEqual(d);
-    expect(Object.keys(leido).sort()).toEqual(['anio', 'creado', 'facturas', 'fichero', 'formato', 'sha256', 'tamano']);
-    expect(leido).toMatchObject({ formato: 1, anio: ANIO, fichero: `facturas-${ANIO}.zip`, facturas: 2 });
+    expect(Object.keys(leido).sort()).toEqual(['anio', 'creado', 'facturas', 'fichero', 'formato', 'gastos', 'sha256', 'tamano']);
+    expect(leido).toMatchObject({ formato: 1, anio: ANIO, fichero: `facturas-${ANIO}.zip`, facturas: 2, gastos: 0 });
     expect(new Date(leido.creado).toISOString()).toBe(leido.creado);
 
     const rutaZip = path.join(carpetaPaquetesFacturas(), leido.fichero);
@@ -142,6 +142,7 @@ describe('paquete anual de facturas', () => {
       const pdfs = nombres.filter((n) => n.startsWith('facturas/'));
       expect(nombres).toContain('LEEME.txt');
       expect(nombres).toContain(`libro-registro-${ANIO}.csv`);
+      expect(nombres).toContain(`libros/libros-registro-${ANIO}.xlsx`);
       expect(pdfs).toHaveLength(2);
       expect(pdfs.every((n) => /^facturas\/factura-[A-Za-z0-9._-]+\.pdf$/.test(n))).toBe(true);
       const pdf = await leerEntradaZip(fh, bytes.length, entradas.find((e) => e.nombre === pdfs[0])!, 10 * 1024 * 1024);
@@ -149,7 +150,7 @@ describe('paquete anual de facturas', () => {
       const csv = (await leerEntradaZip(fh, bytes.length, entradas.find((e) => e.nombre === `libro-registro-${ANIO}.csv`)!, 1024 * 1024)).toString('utf8');
       const filas = csv.split('\n');
       expect(filas).toHaveLength(3);
-      expect(csv).toBe(libroRegistroCsv(facturasDelLibro({ desdeMs: new Date(ANIO, 0, 1).getTime(), hastaMs: new Date(ANIO + 1, 0, 1).getTime() })));
+      expect(csv).toBe(libroRegistroCsv(facturasDelLibro({ desdeMs: Date.parse(`${ANIO}-01-01T00:00:00+01:00`), hastaMs: Date.parse(`${ANIO + 1}-01-01T00:00:00+01:00`) })));
       expect(filas.slice(1).every((f) => f.includes(',issued,'))).toBe(true);
     } finally {
       await fh.close();
@@ -162,7 +163,7 @@ describe('paquete anual de facturas', () => {
     const bytes = fs.readFileSync(path.join(carpetaPaquetesFacturas(), antes.fichero));
     expect(await generarPaqueteFacturas(ANIO)).toBeNull();
     reiniciarPaqueteFacturasTick();
-    await paqueteFacturasTick(new Date(ANIO + 1, 0, 2, 5));
+    await paqueteFacturasTick(new Date(ANIO + 1, 1, 2, 5));
     expect(descriptor(ANIO)).toEqual(antes);
     expect(fs.readFileSync(path.join(carpetaPaquetesFacturas(), antes.fichero)).equals(bytes)).toBe(true);
   });
@@ -176,16 +177,16 @@ describe('paquete anual de facturas', () => {
     fs.writeFileSync(carpeta, 'no es una carpeta');
     try {
       reiniciarPaqueteFacturasTick();
-      await paqueteFacturasTick(new Date(ANIO + 2, 0, 2, 5));
+      await paqueteFacturasTick(new Date(ANIO + 2, 1, 2, 5));
       expect(listAlerts().some((a: Json) => a.type === 'invoice_archive_failed' && !a.resolved_at)).toBe(true);
     } finally {
       fs.rmSync(carpeta);
       fs.renameSync(apartada, carpeta);
     }
     // El mismo día no se vuelve a intentar; al día siguiente sí, y el aviso se cierra.
-    await paqueteFacturasTick(new Date(ANIO + 2, 0, 2, 6));
+    await paqueteFacturasTick(new Date(ANIO + 2, 1, 2, 6));
     expect(fs.existsSync(path.join(carpeta, `facturas-${ANIO + 1}.json`))).toBe(false);
-    await paqueteFacturasTick(new Date(ANIO + 2, 0, 3, 5));
+    await paqueteFacturasTick(new Date(ANIO + 2, 1, 3, 5));
     expect(descriptor(ANIO + 1)).toMatchObject({ anio: ANIO + 1, facturas: 1 });
     expect(listAlerts().some((a: Json) => a.type === 'invoice_archive_failed' && !a.resolved_at)).toBe(false);
   });

@@ -22,7 +22,11 @@ bloqueo afectaría a todas).
 
 Se aplica a **todo lo que entra por el 443** (`docker-compose.yml`,
 `entrypoints.websecure.http.middlewares`): webs de clientes, panel y correo web,
-también lo que se dé de alta después. No hay que configurar nada por web.
+también lo que se dé de alta después. No hay que configurar nada por web: la prueba
+despliega una con todo en marcha y comprueba que nace protegida. También comprueba
+que pasan los buscadores, los avisos de Stripe, Qonto, WhatsApp, Telegram y GitHub, y
+la configuración, la entrada y la API del correo. Un aviso o un acceso nuevo de otro
+servicio se añade ahí.
 
 ## Decisiones
 
@@ -51,7 +55,8 @@ también lo que se dé de alta después. No hay que configurar nada por web.
   servidor ninguna IP de los visitantes y no se usan sus listas, que el plan
   gratuito no autoriza para proteger webs de clientes. El motor y las reglas son
   de licencia MIT.
-- **Los bloqueos viven en memoria.** No hay datos personales en disco ni nada que
+- **Los bloqueos viven en memoria** y CrowdSec solo registra avisos y errores
+  (`escudo/crowdsec/config.yaml.local`), sin las IP cortadas. No hay datos personales en disco ni nada que
   añadir a las copias. Al recrear el contenedor se empieza de cero.
 - **Reglas al día.** Se descargan al minuto de arrancar y después cada 24 horas
   (`escudo/crowdsec/arranque.sh`).

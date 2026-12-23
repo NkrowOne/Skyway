@@ -61,7 +61,7 @@ typecheck, lint y build en verde.
 diferida por ruta ya presente (18 páginas con `lazy()`), y dentro del drawer
 del servicio por pestaña.
 
-**SQLite**: WAL, `synchronous=NORMAL`, `busy_timeout` 5 s, caché de 64 MB,
+**SQLite**: WAL, `synchronous=NORMAL` (`FULL` dentro de `transaction`), `busy_timeout` 5 s, caché de 64 MB,
 `mmap` de 256 MB, `foreign_keys` activas. 26 índices (todos los predicados
 calientes cubiertos, salvo `usage_events(ts)` para la poda diaria). Retención:
 disponibilidad 92 días, consumo y contadores 90 días, alertas resueltas 90
@@ -286,7 +286,7 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
 - **`deployments` guarda `logs` (≤400 kB) y `runtime_logs` (≤256 kB) en la
   misma fila y nunca se borra**: 20 servicios × 3 despliegues/día ≈ 12–36 MB al
   día, es decir, varios GB al año de `skyway.db`, con el coste asociado en la
-  copia diaria (`VACUUM INTO`, síncrona) y en el `integrity_check` del arranque.
+  copia diaria (`VACUUM INTO`) y en el `integrity_check` del arranque.
   Propuesta: tabla `deployment_logs` aparte y retención (p. ej. últimos 50 por
   servicio o 90 días). Es una migración de esquema y una política de borrado:
   decisión de producto. Esfuerzo: medio.
@@ -294,10 +294,10 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
   fuerza bruta. Propuesta: 90 días para `login_failed`, 365 para el resto,
   dentro de la poda diaria. Esfuerzo: bajo; decisión de producto (obligaciones
   de conservación).
-- **`VACUUM INTO` y `integrity_check` bloquean el proceso**: segundos con una
-  base grande, una vez al día y en cada arranque (el panel no escucha hasta
-  terminar). better-sqlite3 ofrece `db.backup()` asíncrono por lotes de
-  páginas; `quick_check` o comprobar después de `listen`. Esfuerzo: bajo.
+- **`VACUUM INTO` y `integrity_check` bloqueaban el proceso**. Resuelto el
+  22-12-2026: van en otro hilo (`hilobase.ts`) y la comprobación, después de
+  empezar a atender. Con una base de 630 MB, la copia para el panel 3 ms en
+  lugar de 913 ms, y la comprobación, 1 ms en lugar de 155 ms.
 
 ### 5.2 Rutas lentas o pesadas
 
@@ -350,8 +350,7 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
   bajo; conviene probarlo con una pila real.
 - Tipos: `ServiceRow.config` como unión discriminada por `type` quitaría 31
   casts; `parseRepoConfig` debería fusionar con `EMPTY`. Código muerto:
-  `filesSupported`, `listAppInstallations`, `forgetHeadCache`, un mensaje de
-  `diagnose.ts` que nadie produce.
+  un mensaje de `diagnose.ts` que nadie produce.
 - Pruebas: sin ninguna en `deployer`, `builder`, `railwayconfig`, `diagnose`,
   `queue`, `stackdeploy`, `stacks`, `templates`, `needs`, `datamigrate`,
   `mailer`, `invoicepdf`, `aiprices`, `aigateway`. Candidatos puros y baratos:
@@ -360,6 +359,10 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
 
 ### 5.4 Web
 
+- **Hecho**: el panel sale comprimido. La compilación deja una copia en brotli y
+  gzip de cada fichero de texto (`web/scripts/comprimir.mjs`) y `app.ts` la sirve
+  con `preCompressed`: de 1.791 kB a 484 kB, sin gasto de procesador por visita.
+  Las respuestas de `/api` siguen sin comprimir.
 - `Workspace.tsx` (75 kB) carga cinco pestañas y seis modales aunque se vea
   una; `lazy()` por pestaña. Esfuerzo: bajo.
 - La página de alertas pide `/alerts` dos veces cada 15 s (lista y campana con

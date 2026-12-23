@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
+import { FilaFiltros } from '../components/listas';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { useMediaQuery } from '../hooks';
 import type { Project } from '../types';
@@ -74,7 +75,7 @@ function fecha(ms: number | null): string {
 
 function avisoVariables(v: Variables): string {
   if (!v.servicio) return 'Se ha guardado. Elige el servicio del bot para que reciba las variables.';
-  if (v.manuales.length) return `Se ha guardado. No se han cambiado las variables puestas a mano: ${v.manuales.join(', ')}.`;
+  if (v.manuales.length) return `Se ha guardado. Las variables configuradas manualmente no han cambiado: ${v.manuales.join(', ')}.`;
   if (v.desplegado) return 'Se ha guardado y se ha vuelto a desplegar el bot.';
   return 'Se ha guardado.';
 }
@@ -85,9 +86,7 @@ export default function WhatsAppPage() {
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="WhatsApp"
-        description="Conversaciones de los clientes con Nubimio por WhatsApp. Las que piden una persona aparecen primero."
         className="mb-6"
       />
       <Segmented
@@ -134,7 +133,8 @@ function Bandeja() {
     <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
       {listaVisible && (
         <section className="card min-w-0 self-start overflow-hidden">
-          <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto border-b border-line px-5 py-3 [scrollbar-width:none]" role="group" aria-label="Filtrar por estado">
+          <div className="border-b border-line px-5 py-3">
+            <FilaFiltros etiqueta="Filtrar por estado">
             <Chip active={estado === ''} onClick={() => setEstado('')}>
               Todas
             </Chip>
@@ -144,6 +144,7 @@ function Bandeja() {
                 {s === 'persona' && (lista.data?.pendientes ?? 0) > 0 && <span className="tnum text-acc-soft">{lista.data?.pendientes}</span>}
               </Chip>
             ))}
+          </FilaFiltros>
           </div>
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4">
@@ -341,7 +342,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
 function AjustesWhatsApp() {
   const datos = useQuery({ queryKey: ['whatsapp', 'ajustes'], queryFn: () => api.get<{ ajustes: Ajustes }>('/whatsapp/ajustes') });
-  const proyectos = useQuery({ queryKey: ['projects'], queryFn: () => api.get<{ projects: Project[] }>('/projects') });
+  const proyectos = useQuery({ queryKey: ['projects'], queryFn: listarProyectos });
 
   if (datos.isLoading)
     return (
@@ -410,7 +411,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
   const borrarSecreto = useMutation({
     mutationFn: (campo: 'token' | 'appSecret') => api.put('/whatsapp/ajustes', { [campo]: '' }),
     onSuccess: () => {
-      toast('Se ha borrado', 'ok');
+      toast('Se ha eliminado', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -429,7 +430,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
   const emitir = useMutation({
     mutationFn: () => api.post<{ variables: Variables }>('/whatsapp/clave'),
     onSuccess: (r) => {
-      toast(r.variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'Clave emitida. La variable SKYWAY_WHATSAPP_KEY está puesta a mano: cámbiala en el servicio.' : 'Clave emitida y guardada en el servicio del bot', 'ok');
+      toast(r.variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'Clave emitida. La variable SKYWAY_WHATSAPP_KEY tiene un valor manual: cámbialo en el servicio.' : 'Clave emitida y guardada en el servicio del bot', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -511,7 +512,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
               <input className="input min-w-0" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
               {ajustes.hasToken && (
                 <Button size="sm" variant="secondary" onClick={() => borrarSecreto.mutate('token')} loading={borrarSecreto.isPending}>
-                  Borrar
+                  Eliminar
                 </Button>
               )}
             </div>
@@ -521,7 +522,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
               <input className="input min-w-0" type="password" autoComplete="off" value={appSecret} onChange={(e) => setAppSecret(e.target.value)} />
               {ajustes.hasAppSecret && (
                 <Button size="sm" variant="secondary" onClick={() => borrarSecreto.mutate('appSecret')} loading={borrarSecreto.isPending}>
-                  Borrar
+                  Eliminar
                 </Button>
               )}
             </div>
@@ -578,7 +579,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
                 <span className="text-sub">
                   {' '}
                   · emitida {fecha(ajustes.clave.createdAt)} · caduca {fecha(ajustes.clave.expiresAt)}
-                  {ajustes.clave.lastUsedAt ? ` · último uso ${timeAgo(ajustes.clave.lastUsedAt)}` : ' · sin usar'}
+                  {ajustes.clave.lastUsedAt ? ` · último uso: ${timeAgo(ajustes.clave.lastUsedAt)}` : ' · sin uso'}
                 </span>
               </>
             ) : (
@@ -603,7 +604,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             guardarPin.mutate();
           }}
         >
-          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; vale 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
+          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={12} />
           </Field>
           <Button type="submit" size="sm" variant="secondary" loading={guardarPin.isPending} disabled={pin.length < 6}>

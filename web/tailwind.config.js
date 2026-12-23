@@ -66,8 +66,8 @@ export default {
          * negativo fuerte era para Inter: Figtree ya viene apretada y más
          * ancha, así que aquí solo se cierra un poco en los titulares.
          */
-        micro: ['10.5px', { lineHeight: '14px', letterSpacing: '0.01em' }],
-        xs: ['11.5px', { lineHeight: '16px', letterSpacing: '0' }],
+        micro: ['11px', { lineHeight: '14px', letterSpacing: '0.01em' }],
+        xs: ['12px', { lineHeight: '17px', letterSpacing: '0' }],
         sm: ['13px', { lineHeight: '18px', letterSpacing: '0' }],
         base: ['14px', { lineHeight: '21px', letterSpacing: '0' }],
         lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.005em' }],

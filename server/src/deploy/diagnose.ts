@@ -160,7 +160,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'no space left on device'),
     title: 'Sin espacio en disco',
     cause: 'El disco del servidor está lleno: no es posible escribir capas de imagen ni volúmenes.',
-    fix: 'Libera espacio: `docker system prune -a` elimina imágenes y capas sin usar (comprueba antes qué elimina). Skyway ya purga imágenes antiguas, pero otros contenedores o registros pueden estar ocupando disco.',
+    fix: 'Libera espacio con el botón «Liberar espacio» del Monitor o con `docker builder prune`, que elimina la caché de compilación. No uses `docker system prune`: elimina también los contenedores de los servicios detenidos, sus redes y las imágenes para volver a una versión anterior. Skyway ya purga imágenes antiguas; los registros u otros programas pueden estar ocupando disco.',
   },
   {
     id: 'registry-rate-limit',
@@ -220,7 +220,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'unused mount/volume', 'appears to be PostgreSQL data in', 'docker-library/postgres/pull/1259'),
     title: 'Postgres 18+ rechaza el volumen (cambio de formato en la versión 18)',
     cause: 'Desde la versión 18, la imagen oficial almacena los datos en un subdirectorio versionado de /var/lib/postgresql y no se inicia si el volumen está montado en la ruta antigua (/var/lib/postgresql/data), aunque esté vacío, o si encuentra datos con el formato de una versión anterior.',
-    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para empezar de cero, elimina el servicio (su volumen se elimina con él) y vuelve a crearlo.',
+    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para partir de una base de datos vacía, elimina el servicio (su volumen se elimina con él) y vuelve a crearlo.',
   },
   {
     id: 'postgres-version-mismatch',

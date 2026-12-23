@@ -11,12 +11,15 @@ import {
   requireAuth,
   requireSession,
 } from '../auth';
+import { rehacerCookies } from '../altaweb';
 import { audit } from '../audit';
 import { cloudflareConfigurado } from '../cloudflareconfig';
+import { rechazarSiCortado } from '../cortado';
 import { cambiarProxyCloudflare, dnsAutomaticoAdmin, dnsSinBase, planReemplazo, reemplazarRegistros, verificarEnCloudflare } from '../cloudflaredns';
 import { dbConsoleEngine } from '../dbconsole';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
 import { limpiarSinPareja, ordenarDominios } from '../dominioprincipal';
+import { esCuentaDeCliente } from '../legal';
 import { markManualAction } from '../monitor';
 import {
   bumpConfigRev,
@@ -73,6 +76,7 @@ import { EnvFileSource, envImportContextFor, fetchRepoEnvFiles, finalizeEnvImpor
 import { GithubError, parseGithubSlug } from '../github/client';
 import { resolveGitToken } from '../github/resolve';
 import { rateLimit } from '../ratelimit';
+import { RUTA_MEDIDA_RE } from '../visitasregla';
 import { dockerAvailable } from '../docker/client';
 import { checkDomain } from '../domains';
 import {
@@ -96,9 +100,11 @@ import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
+import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
-import { esWebSubida, imagenServidorWeb, USUARIO_WEB_RE } from '../webestatica';
+import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
+import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -216,6 +222,20 @@ const rootDirSchema = z
   .trim()
   .refine((v) => normalizeRootDir(v) !== null, ROOT_DIR_FUERA);
 
+/** Redirecciones de una web estática, ya normalizadas (`redireccionesweb.ts`). */
+const redireccionesSchema = z
+  .array(z.object({ desde: z.string().max(500), hacia: z.string().max(500) }).strict())
+  .max(MAX_REDIRECCIONES)
+  .transform((lista, ctx) => {
+    try {
+      return normalizarRedirecciones(lista);
+    } catch (err) {
+      if (!(err instanceof RedireccionError)) throw err;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: err.message });
+      return z.NEVER;
+    }
+  });
+
 const createGitSchema = z.object({
   type: z.literal('git'),
   name: z.string().trim().min(1).max(60).regex(VISIBLE_NAME_RE, VISIBLE_NAME_ERROR),
@@ -227,7 +247,7 @@ const createGitSchema = z.object({
   dockerfilePath: z.string().trim().optional(),
   builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
   // Opciones de la web cuando el repositorio se publica como web estática.
-  staticSite: z.object({ spa: z.boolean().optional(), cleanUrls: z.boolean().optional() }).strict().optional(),
+  staticSite: z.object({ spa: z.boolean().optional(), cleanUrls: z.boolean().optional(), redirecciones: redireccionesSchema.optional() }).strict().optional(),
   startCmd: z.string().trim().optional(),
   buildCmd: z.string().trim().optional(),
   // Sin `.default`: que no venga puerto es un dato —nadie lo ha elegido— y el
@@ -283,6 +303,7 @@ const createStaticSchema = z.object({
   dominiosSinPareja: sinParejaSchema.optional(),
   spa: z.boolean().optional(),
   cleanUrls: z.boolean().optional(),
+  redirecciones: redireccionesSchema.optional(),
   deploy: z.boolean().default(true),
   // Sin dominios: se le da `<nombre>.<dominio raíz>` (si hay dominio raíz).
   autoDomain: z.boolean().optional(),
@@ -314,6 +335,8 @@ const staticSitePatchSchema = z
   .object({
     spa: z.boolean().optional(),
     cleanUrls: z.boolean().optional(),
+    /** La lista entera: sustituye a la que hubiera. Vacía, las retira. */
+    redirecciones: redireccionesSchema.optional(),
     auth: z
       .object({
         user: z.string().trim().regex(USUARIO_WEB_RE, 'El usuario admite letras, números y . _ @ - (hasta 64 caracteres).'),
@@ -376,6 +399,19 @@ const patchSchema = z.object({
             .nullable(),
         )
         .optional(),
+      // Visitas (visitas.ts). La ruta acaba dentro de una regla de Traefik: solo
+      // caracteres que no puedan salirse de ella.
+      visitas: z.boolean().optional(),
+      visitasSolo: z
+        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
+        .max(20, 'Se pueden indicar 20 rutas como máximo.')
+        .optional(),
+      // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
+      analitica: z.enum(['propia']).nullable().optional(),
+      // La prueba del permiso de cookies, para webs con mapas, vídeos o reseñas: solo un administrador.
+      pruebaCookies: z.boolean().optional(),
+      // Reseñas de Google (docs/RESENAS-GOOGLE.md): solo un administrador, que comprueba el sector.
+      resenasGoogle: z.boolean().optional(),
       stopCommand: z.string().trim().max(1000, 'El comando al parar admite hasta 1000 caracteres.').nullable().optional(),
     })
     .optional(),
@@ -417,6 +453,7 @@ const INSTALACION_DEL_ADMINISTRADOR =
 const REDEPLOY_FIELDS = [
   'repoUrl', 'connectorId', 'githubInstallationId', 'branch', 'rootDir', 'dockerfilePath', 'builder', 'startCmd', 'buildCmd', 'port',
   'domains', 'hostPort', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas', 'staticSite',
+  'visitas', 'visitasSolo',
 ] as const;
 
 /**
@@ -538,20 +575,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const web: StaticSiteOptions = {};
       if (body.spa) web.spa = true;
       if (body.cleanUrls === false) web.cleanUrls = false;
-      // Un servicio de imagen: todo lo que sabe hacer Skyway con uno (dominios,
-      // TLS, réplicas, recursos) vale tal cual. La imagen que figura es la del
-      // servidor web; la que se despliega la construye cada publicación.
-      const cfg: ImageConfig = {
-        image: imagenServidorWeb(),
-        port: 80,
-        staticSite: web,
-        // La sonda propia de la web: responde aunque esté vacía o protegida, y
-        // con ella el relevo es sin corte aunque aún no tenga dominio.
-        healthcheckPath: '/.skyway/health',
-        domains: dominiosPedidos,
-        dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
-      };
-      service = createService(projectId, body.name, slug, 'image', cfg);
+      if (body.redirecciones?.length) web.redirecciones = body.redirecciones;
+      service = createService(projectId, body.name, slug, 'image', configDeWebSubida(web, dominiosPedidos, sinPareja));
       desplegar = body.deploy;
     } else if (base.type === 'image') {
       const body = createImageSchema.parse(req.body);
@@ -848,6 +873,19 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Traefik ni por el cortafuegos (podría ser el 25): solo lo decide un
         // administrador. Ajustes lo reenvía al guardar cualquier cosa, así que
         // el mismo valor que ya había no es un intento de cambiarlo.
+        if (key === 'analitica' && !isAdmin && (value ?? undefined) !== oldCfg.analitica) {
+          return reply.code(403).send({ error: 'La analítica completa la activa un administrador.' });
+        }
+        if (key === 'pruebaCookies' && !isAdmin && value !== (oldCfg.pruebaCookies ?? false)) {
+          return reply.code(403).send({ error: 'El registro del permiso de cookies lo activa un administrador.' });
+        }
+        if (key === 'resenasGoogle' && !isAdmin && !!value !== !!oldCfg.resenasGoogle) {
+          return reply.code(403).send({ error: 'Las reseñas de Google las activa un administrador.' });
+        }
+        // Solo para webs propias: una cuenta con un contrato aceptado o firmado es la de un cliente.
+        if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && esCuentaDeCliente(found.project.workspace_id)) {
+          return reply.code(409).send({ error: 'Esta web es de la cuenta de un cliente. La analítica completa solo se activa en webs propias.' });
+        }
         if (key === 'hostPort' && !isAdmin) {
           if ((value ?? null) !== (oldCfg.hostPort ?? null)) {
             return reply.code(403).send({ error: 'Solo un administrador puede publicar un puerto del servidor.' });
@@ -870,6 +908,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           const nueva: StaticSiteOptions = { ...previa };
           if (pedida.spa !== undefined) nueva.spa = pedida.spa || undefined;
           if (pedida.cleanUrls !== undefined) nueva.cleanUrls = pedida.cleanUrls ? undefined : false;
+          if (pedida.redirecciones !== undefined) nueva.redirecciones = pedida.redirecciones.length > 0 ? pedida.redirecciones : undefined;
           if (pedida.auth === null) delete nueva.auth;
           else if (pedida.auth) {
             if (pedida.auth.password) {
@@ -890,7 +929,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.
-        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand'].includes(key)) continue;
+        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica', 'pruebaCookies', 'resenasGoogle'].includes(key)) continue;
         if (found.service.type !== 'database' && ['backupSchedule', 'backupRetention'].includes(key)) continue;
         // Un servicio git siempre escucha en un puerto: null no lo borra.
         if (key === 'port' && value === null && found.service.type === 'git') continue;
@@ -900,6 +939,14 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'builder' && value === 'auto') normalized = undefined;
         if (key === 'deployStrategy' && value === 'auto') normalized = undefined;
         if (key === 'stopCommand' && value === '') normalized = undefined;
+        // Activado ya está bien como estuviera (Ajustes reenvía el campo). Sin el
+        // contrato de encargo aceptado, contar solo lo decide un administrador:
+        // para los demás, activarlo es dejarlo en automático (visitasregla.ts).
+        if (key === 'visitas' && value === true) normalized = oldCfg.visitas || (isAdmin ? true : 'auto');
+        if (key === 'visitasSolo') {
+          const rutas = [...new Set(value as string[])].sort();
+          normalized = rutas.length > 0 ? rutas : undefined;
+        }
         // Una base de datos nunca se para con menos de 10 s (`graciaParada` lo
         // aplica igualmente): se dice aquí en vez de guardar lo que no se usará.
         if (
@@ -1161,6 +1208,19 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (needsRedeploy) bumpConfigRev([id]);
     const updated = getService(id)!;
     audit(req, 'service_updated', { type: 'service', id, detail: updated.name });
+    if (newCfg.analitica !== oldCfg.analitica) {
+      audit(req, 'service_analitica', { type: 'service', id, detail: `${updated.name}: ${newCfg.analitica ? 'activada' : 'desactivada'}` });
+      // Sin esperar al minuto siguiente. Si falla, lo repite la próxima vuelta.
+      void medicionTick().catch(() => undefined);
+    }
+    if ((newCfg.pruebaCookies ?? false) !== (oldCfg.pruebaCookies ?? false)) {
+      audit(req, 'service_prueba_cookies', { type: 'service', id, detail: `${updated.name}: ${newCfg.pruebaCookies ? 'activado' : 'desactivado'}` });
+      void medicionTick().catch(() => undefined);
+    }
+    if (!!newCfg.resenasGoogle !== !!oldCfg.resenasGoogle) {
+      audit(req, 'service_resenas', { type: 'service', id, detail: `${updated.name}: ${newCfg.resenasGoogle ? 'activadas' : 'desactivadas'}` });
+      await rehacerCookies(id).catch((err) => req.log.warn({ err }, 'El aviso de cookies de la web no se ha actualizado'));
+    }
     if (cambiaOrigenGit) {
       audit(req, 'service_git_origin', {
         type: 'service',
@@ -1408,37 +1468,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             : `Para eliminar el servicio, confirma con su nombre («${found.service.name}») en el parámetro confirm. Se eliminarán sus datos (volúmenes y copias de seguridad) sin posibilidad de recuperarlos.`,
       });
     }
-    if (deletingServices.has(id)) return reply.code(409).send({ error: 'El servicio ya se está eliminando.' });
-    if (!(await dockerAvailable(true))) {
-      return reply.code(503).send({
-        error: 'Docker no está disponible: no es posible eliminar el servicio sin eliminar sus datos. Vuelve a intentarlo cuando Docker responda. No se ha eliminado nada.',
-      });
-    }
-
-    deletingServices.add(id);
-    try {
-      const report = await purgeService(found.project, found.service);
-      audit(req, 'service_deleted', {
-        type: 'service',
-        id,
-        detail:
-          `${found.service.name} (${found.project.slug}/${found.service.slug}) · ${purgeSummary(report)}` +
-          warningsForAudit(report.warnings),
-      });
-      return {
-        ok: true,
-        warnings: report.warnings,
-        removed: { volumes: report.volumes, images: report.images, backups: report.backups },
-      };
-    } catch (err) {
-      if (!(err instanceof PurgeBlockedError)) throw err;
-      return reply.code(409).send({
-        error: `No se ha podido detener todo lo que está en marcha, por lo que no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
-        warnings: err.warnings,
-      });
-    } finally {
-      deletingServices.delete(id);
-    }
+    return eliminarServicio(req, reply, found.project, found.service);
   });
 
   /**
@@ -1463,6 +1493,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (body.commit && found.service.type !== 'git') {
       return reply.code(400).send({ error: 'Solo los servicios de repositorio pueden reconstruir un commit concreto.', code: 'not_git' });
     }
+    if (rechazarSiCortado(reply, found.service)) return reply;
     markManualAction(id);
     audit(req, 'service_deploy', {
       type: 'service',
@@ -1480,19 +1511,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const found = loadService(id);
       if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
       if (!assertProjectAccess(req, reply, found.project.id)) return reply;
-      if (!(await dockerAvailable())) return reply.code(503).send({ error: 'Docker no está disponible' });
-      // El monitor solo perdona una caída durante 3 min tras una acción
-      // manual, y una parada con una gracia larga (hasta 600 s, más el comando
-      // al parar) puede terminar fuera de esa ventana: se renueva mientras dura
-      // la acción y una vez más al acabar.
-      markManualAction(id);
-      const latido = setInterval(() => markManualAction(id), 60_000);
-      try {
-        return await accionSobreCopias(req, reply, found.project, found.service, action);
-      } finally {
-        clearInterval(latido);
-        markManualAction(id);
-      }
+      // Con la cuenta cortada, solo la administración puede volver a ponerlo en marcha.
+      if (action !== 'stop' && currentUser(req)!.role !== 'admin' && rechazarSiCortado(reply, found.service)) return reply;
+      return accionSobreCopias(req, reply, found.project, found.service, action);
     });
   }
 
@@ -1651,6 +1672,45 @@ function auditPlan(req: FastifyRequest, service: ServiceRow, result: ApplyResult
 }
 
 /**
+ * Elimina un servicio con sus datos, ya confirmado y con el acceso comprobado
+ * por quien llama (el panel aquí, la clave de los agentes en `routes/agentes.ts`).
+ */
+export async function eliminarServicio(req: FastifyRequest, reply: FastifyReply, project: ProjectRow, service: ServiceRow) {
+  const { id } = service;
+  if (deletingServices.has(id)) return reply.code(409).send({ error: 'El servicio ya se está eliminando.' });
+  if (!(await dockerAvailable(true))) {
+    return reply.code(503).send({
+      error: 'Docker no está disponible: no es posible eliminar el servicio sin eliminar sus datos. Vuelve a intentarlo cuando Docker responda. No se ha eliminado nada.',
+    });
+  }
+
+  deletingServices.add(id);
+  try {
+    const report = await purgeService(project, service);
+    audit(req, 'service_deleted', {
+      type: 'service',
+      id,
+      detail:
+        `${service.name} (${project.slug}/${service.slug}) · ${purgeSummary(report)}` +
+        warningsForAudit(report.warnings),
+    });
+    return {
+      ok: true,
+      warnings: report.warnings,
+      removed: { volumes: report.volumes, images: report.images, backups: report.backups },
+    };
+  } catch (err) {
+    if (!(err instanceof PurgeBlockedError)) throw err;
+    return reply.code(409).send({
+      error: `No se han podido detener todos los contenedores en marcha: no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
+      warnings: err.warnings,
+    });
+  } finally {
+    deletingServices.delete(id);
+  }
+}
+
+/**
  * Iniciar, Detener o Reiniciar todas las copias del servicio.
  *
  * Antes, si el servicio no tiene un despliegue en cola o en marcha, se tratan
@@ -1679,26 +1739,64 @@ async function accionSobreCopias(
   service: ServiceRow,
   action: 'start' | 'stop' | 'restart',
 ) {
-  const id = service.id;
-  const { tocadas, fallo, forced, initOnRedeploy } = await actuarSobreCopias(project, service, action, {
-    info: (l) => req.log.info(l),
-    warn: (err, l) => req.log.warn({ err }, l),
-  });
-  if (fallo) return reply.code(500).send({ error: fallo?.message || 'Operación fallida' });
-  if (tocadas === 0 && action !== 'stop') {
+  const r = await accionManual(req, project, service, action);
+  if (r.estado === 'sin_docker') return reply.code(503).send({ error: 'Docker no está disponible' });
+  if (r.estado === 'fallo') return reply.code(500).send({ error: r.error });
+  if (r.estado === 'sin_contenedor') {
     return reply.code(409).send({ error: 'El contenedor aún no existe: es necesario desplegar el servicio primero' });
   }
-  audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
-  // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
-  setServiceStopped(id, action === 'stop');
-  // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
-  // y aquí se lee la verdad, no la caché.
-  invalidateDockerSnapshot();
   return {
     ok: true,
     runtime: await getRuntime(containerName(project, service)),
-    ...(action !== 'start' ? { forced, initOnRedeploy } : {}),
+    ...(action !== 'start' ? { forced: r.forced, initOnRedeploy: r.initOnRedeploy } : {}),
   };
+}
+
+export type ResultadoAccion =
+  | { estado: 'hecha'; forced: string[]; initOnRedeploy: boolean }
+  | { estado: 'sin_docker' }
+  | { estado: 'sin_contenedor' }
+  /** `error` lleva el nombre del contenedor: solo para quien puede ver el servicio. */
+  | { estado: 'fallo'; error: string };
+
+/**
+ * Iniciar, Detener o Reiniciar pedido por alguien, con todo lo que acompaña a la
+ * acción (margen del monitor, auditoría, marca de parado) y sin la respuesta: la
+ * redacta quien llama (el panel arriba, la clave de los agentes en
+ * `routes/agentes.ts`, que no nombra al cliente).
+ */
+export async function accionManual(
+  req: FastifyRequest,
+  project: ProjectRow,
+  service: ServiceRow,
+  action: 'start' | 'stop' | 'restart',
+): Promise<ResultadoAccion> {
+  const { id } = service;
+  if (!(await dockerAvailable())) return { estado: 'sin_docker' };
+  // El monitor solo perdona una caída durante 3 min tras una acción
+  // manual, y una parada con una gracia larga (hasta 600 s, más el comando
+  // al parar) puede terminar fuera de esa ventana: se renueva mientras dura
+  // la acción y una vez más al acabar.
+  markManualAction(id);
+  const latido = setInterval(() => markManualAction(id), 60_000);
+  try {
+    const { tocadas, fallo, forced, initOnRedeploy } = await actuarSobreCopias(project, service, action, {
+      info: (l) => req.log.info(l),
+      warn: (err, l) => req.log.warn({ err }, l),
+    });
+    if (fallo) return { estado: 'fallo', error: fallo?.message || 'Operación fallida' };
+    if (tocadas === 0 && action !== 'stop') return { estado: 'sin_contenedor' };
+    audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
+    // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
+    setServiceStopped(id, action === 'stop');
+    // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
+    // y aquí se lee la verdad, no la caché.
+    invalidateDockerSnapshot();
+    return { estado: 'hecha', forced, initOnRedeploy };
+  } finally {
+    clearInterval(latido);
+    markManualAction(id);
+  }
 }
 
 /** Resultado de Iniciar, Detener o Reiniciar sobre las copias de un servicio. */
@@ -1825,16 +1923,20 @@ export async function actuarSobreCopias(
  * Detiene o vuelve a arrancar un servicio sin petición de por medio (el corte
  * por impago). Como la ruta: el monitor no lo toma por una caída mientras dura
  * la parada, el panel lo pinta en gris al pararlo y la foto de Docker se
- * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo.
+ * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo, pero
+ * se dice: devuelve cuántas ha tocado y, al iniciar, 0 es que no queda ninguna
+ * que arrancar (`docker start` responde lo mismo si falta su red).
  */
-export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<void> {
+export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<number> {
   markManualAction(service.id);
   const latido = setInterval(() => markManualAction(service.id), 60_000);
   try {
     const r = await actuarSobreCopias(project, service, action, log);
     if (r.fallo) throw r.fallo instanceof Error ? r.fallo : new Error(String(r.fallo?.message ?? r.fallo));
-    setServiceStopped(service.id, action === 'stop');
+    // Iniciar sin ningún contenedor que arrancar no lo pone en marcha: sigue constando como parado.
+    if (action === 'stop' || r.tocadas > 0) setServiceStopped(service.id, action === 'stop');
     invalidateDockerSnapshot();
+    return r.tocadas;
   } finally {
     clearInterval(latido);
     markManualAction(service.id);

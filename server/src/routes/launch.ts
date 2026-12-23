@@ -89,19 +89,26 @@ export function productPeriod(p: ProductRow): 'once' | 'monthly' | 'yearly' {
   return p.interval === 'yearly' ? 'yearly' : 'monthly';
 }
 
+/** La misma periodicidad, con el nombre que usa la API del portal para un pago único. */
+export function productInterval(p: ProductRow): 'one_off' | 'monthly' | 'yearly' {
+  const period = productPeriod(p);
+  return period === 'once' ? 'one_off' : period;
+}
+
 /**
  * Líneas del presupuesto con el texto, el precio, el IVA (lo resuelve
  * `normalizeLines` desde el producto) y la periodicidad del catálogo, salvo lo
  * que se sobrescriba. Lanza `QuoteError` 400 con el campo de cada producto que
- * no vale (`items.N.productId`).
+ * no vale (`items.N.productId`). Con `portalOnly`, solo lo que se ofrece en el
+ * Área de clientes y, si se indica, el producto `tambien`.
  */
-export function catalogQuoteLines(items: CatalogItem[], opts: { currency: string; portalOnly?: boolean; field?: string }): QuoteLineInput[] {
+export function catalogQuoteLines(items: CatalogItem[], opts: { currency: string; portalOnly?: boolean; tambien?: string; field?: string }): QuoteLineInput[] {
   const errors: Record<string, string> = {};
   const field = opts.field ?? 'items';
   const out: QuoteLineInput[] = [];
   items.forEach((it, i) => {
     const p = getProduct(it.productId);
-    if (!quotableProduct(p) || (opts.portalOnly && !p.portal_offer)) {
+    if (!quotableProduct(p) || (opts.portalOnly && !p.portal_offer && p.id !== opts.tambien)) {
       errors[`${field}.${i}.productId`] = opts.portalOnly ? 'Ese producto no se ofrece en el Área de clientes.' : 'El producto no existe, no está activo o no tiene un precio fijo.';
       return;
     }
@@ -194,7 +201,10 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
       const p = getProduct(s.product_id);
       return {
         id: s.id,
-        name: p?.name ?? 'Suscripción',
+        name: p?.name ?? 'Cuota',
+        serviceGroup: p?.service_group ?? null,
+        category: p?.category ?? 'custom',
+        unit: p?.unit ?? '',
         qty: s.qty,
         unitCents: s.unit_cents ?? p?.price_cents ?? 0,
         interval: s.interval,

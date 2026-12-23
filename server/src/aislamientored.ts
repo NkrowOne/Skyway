@@ -20,6 +20,7 @@
  *    compartida: es la vuelta atrás.
  */
 import { fireAlert } from './alerts';
+import { corteDeServicio } from './cortado';
 import { activeDeploymentIdsForServices, getProject, getService, lastSuccessfulImage, listProjects } from './db';
 import { awaitDeployment, triggerDeploy } from './deploy/deployer';
 import { dockerAvailable, dockerQuery } from './docker/client';
@@ -327,6 +328,7 @@ async function pasarServicio(acc: Acumulado): Promise<ResultadoMigracion> {
     if (activeDeploymentIdsForServices([service.id]).length > 0) {
       return omitido('Tiene un despliegue en curso, que lo conectará a la red que le corresponde.');
     }
+    if (corteDeServicio(service)) return omitido('Los servicios de la cuenta están suspendidos: cambiará de red en su próximo despliegue.');
     let imagen: string | null = null;
     if (service.type === 'git' || esWebSubida(service)) {
       imagen = await imagenParaVolverADesplegar(service, acc.imagen);
@@ -344,9 +346,4 @@ async function pasarServicio(acc: Acumulado): Promise<ResultadoMigracion> {
   } catch (err) {
     return { ...base, estado: 'fallo', detalle: err instanceof Error ? err.message : String(err), deploymentId: null };
   }
-}
-
-/** Solo para las pruebas: olvida la última migración. */
-export function reiniciarMigracion(): void {
-  migracion = { enCurso: false, total: 0, hechos: 0, actual: null, resultados: [], iniciada: null, terminada: null };
 }

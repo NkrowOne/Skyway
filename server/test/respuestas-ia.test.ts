@@ -1,0 +1,844 @@
+/**
+ * Lo que contestan negocios y clientes: qué pasa por la IA, qué ve un hilo y qué
+ * solo ve una persona, y cómo se contesta. Mailway, JMAP y Anthropic son dobles.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAnthropicApiKey } from '../src/aigateway';
+import { buildApp } from '../src/app';
+import * as avisoseguro from '../src/avisoseguro';
+import { savePortalSettings } from '../src/brandmail';
+import { hashCaptacion } from '../src/captacionauth';
+import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, textoAviso, vistaSegura } from '../src/captacionrespuestas';
+import {
+  closeDb,
+  createProduct,
+  createWorkspaceRow,
+  getCaptacionOportunidad,
+  getSetting,
+  guardarCaptacionOportunidad,
+  initDb,
+  insertCaptacionKey,
+  listAlerts,
+  listAudit,
+  negocioAll,
+  negocioRun,
+  setSetting,
+  updateWorkspace,
+} from '../src/db';
+import { estadoIaInterna, gastoInternoCents, guardarIaInterna } from '../src/iainterna';
+import { listarPendientes } from '../src/pendientes';
+import { createQuote, getQuote, quotePublicUrl } from '../src/quotes';
+import { getRemitente, guardarRemitente } from '../src/remitente';
+import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
+import { referencias } from '../src/respuestasenvio';
+import { TOPE_TOTAL_DEFECTO_CENTS, estadoTopeIa, guardarTopeTotal } from '../src/topeia';
+import { randomToken } from '../src/util';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+
+type Json = any;
+const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
+const CLAVE_IA = 'sk-ant-secreta-interna';
+const CLAVE_CLIENTES = 'sk-ant-de-los-clientes';
+const INTERNA = '/api/ai/interna';
+const PENDIENTES = '/api/captacion/respuestas';
+const ADMIN = '/api/captacion-admin/respuestas';
+let app: FastifyInstance;
+let cookie = '';
+let tokenApi = '';
+let claveLee = '';
+const persona = () => ({ cookie, ...SAME_ORIGIN });
+const con = (clave: string) => ({ authorization: `Bearer ${clave}` });
+
+async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record<string, string>, body?: unknown) {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.statusCode, body: r.body, json: r.json() as Json };
+}
+
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean; para?: string }[] = [];
+const ia = {
+  peticiones: [] as { clave: string; cuerpo: Json }[],
+  estado: 200,
+  stop: 'end_turn',
+  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' } as Json,
+  uso: { input_tokens: 1_000_000, output_tokens: 100_000 },
+};
+const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
+let envioFalla = false;
+
+function jmap(url: string, init?: RequestInit): Response {
+  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  const methodResponses = (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([m, args, tag]) => {
+    if (m === 'Mailbox/query') return [m, { ids: ['inbox'] }, tag];
+    if (m === 'Email/query') return [m, { ids: [] }, tag];
+    const list = correos
+      .filter((c) => (args.ids ? args.ids.includes(c.id) : true))
+      .map((c) => ({
+        id: c.id,
+        from: [{ email: c.de }],
+        to: [{ email: c.para ?? 'respuestas@nubimio.test' }],
+        subject: c.asunto,
+        receivedAt: new Date(c.at).toISOString(),
+        messageId: [`${c.id}@cliente.es`],
+        references: ['propuesta@web.nubimio.test'],
+        textBody: [{ partId: '1' }],
+        bodyValues: { 1: { value: c.texto } },
+        'header:Authentication-Results:asText:all': [c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
+      }));
+    return [m, { list }, tag];
+  });
+  return Response.json({ methodResponses });
+}
+
+function anthropic(url: string, init?: RequestInit): Response {
+  const clave = (new Headers(init?.headers).get('authorization') ?? '').slice(7);
+  if (url.includes('/v1/models/')) {
+    return clave === CLAVE_IA || clave.startsWith(CLAVE_CLIENTES)
+      ? Response.json({ id: 'claude-sonnet-5-6', type: 'model' })
+      : Response.json({ type: 'error', error: { type: 'authentication_error', message: 'x' } }, { status: 401 });
+  }
+  ia.peticiones.push({ clave, cuerpo: JSON.parse(String(init?.body)) });
+  if (ia.estado !== 200) return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'el texto privado' } }, { status: ia.estado });
+  return Response.json({
+    id: `msg_${ia.peticiones.length}`,
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-sonnet-5-6',
+    stop_reason: ia.stop,
+    content: [{ type: 'text', text: JSON.stringify(ia.salida) }],
+    usage: ia.uso,
+  });
+}
+
+let n = 0;
+/** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
+async function llega(c: { slug?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string; para?: string }): Promise<string> {
+  const id = `m${++n}`;
+  const slug = c.slug ?? `negocio-${n}`;
+  if (!c.de) {
+    guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
+  }
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false, para: c.para });
+  await respuestasCaptacionTick();
+  await respuestasIaTick();
+  return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
+}
+/** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
+const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
+const alertaIa = () => listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:respuestas-ia');
+const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn saludo,\nEl equipo de Nubimio';
+
+beforeAll(async () => {
+  initDb();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (entrada: string | URL | Request, init?: RequestInit) => {
+      const url = String(entrada instanceof Request ? entrada.url : entrada);
+      if (url.startsWith('https://mail.example.com/')) return jmap(url, init);
+      if (url.startsWith('https://api.anthropic.com/')) return anthropic(url, init);
+      if (url === `${MW_BASE}/v1/send`) {
+        const h = new Headers(init?.headers);
+        envios.push({ clave: (h.get('authorization') ?? '').slice(7), cuerpo: JSON.parse(String(init?.body)), idempotencia: h.get('idempotency-key') ?? '' });
+        return envioFalla ? Response.json({ error: 'No disponible' }, { status: 503 }) : Response.json({ id: 's1', status: 'sent' });
+      }
+      return fakeFetch(url, init as never);
+    }),
+  );
+  app = buildApp();
+  await app.ready();
+  const setup = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'admin@example.com', password: 'contraseña1' }, headers: SAME_ORIGIN });
+  cookie = String(setup.headers['set-cookie']).split(';')[0];
+  tokenApi = (await call('POST', '/api/tokens', persona(), { name: 'Agente' })).json.token;
+  expect(tokenApi).toMatch(/^sky_/);
+  expect((await call('PUT', '/api/mailway/config', persona(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
+  savePortalSettings({ supportEmail: 'hola@nubimio.test' });
+  mw.clients.push({ id: 'cli_n', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
+  mw.domains.push({ id: 'dom_n', clientId: 'cli_n', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
+  mw.mailboxes.push({ id: 'mbx_r', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+  claveLee = `skc_${randomToken(24)}`;
+  insertCaptacionKey({ name: 'Atención', key_hash: hashCaptacion(claveLee), prefix: claveLee.slice(0, 12), created_by: null, expires_at: Date.now() + 86_400_000, lee_respuestas: 1 });
+  for (const [name, price_cents] of [['Dominio nuevo .es', 1200], ['Dominio nuevo .com', 2000]] as const) {
+    createProduct({ name, category: 'dominio', billing_model: 'subscription', price_cents, interval: 'yearly', tax_rate: 21 } as never);
+  }
+  createProduct({ name: 'Pack Arranque', category: 'web', billing_model: 'flat_one_off', price_cents: 12000, interval: 'one_off', tax_rate: 21 } as never);
+  expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', persona(), { buzon: 'respuestas@nubimio.test' })).status).toBe(200);
+});
+beforeEach(() => {
+  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
+  envioFalla = false;
+});
+afterAll(async () => {
+  await app.close();
+  closeDb();
+  vi.unstubAllGlobals();
+});
+
+describe('la clave de uso interno', () => {
+  it('sin ella no se usa la de los clientes, y no tenerla no es una avería', async () => {
+    setAnthropicApiKey(CLAVE_CLIENTES);
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(0);
+    expect(await segura(id)).toMatchObject({ lectura: 'pendiente', resumen: null });
+    expect(estadoIaInterna()).toMatchObject({ configurada: false, origen: null, claveDeClientes: true, motivo: 'sin_clave' });
+    expect(alertaIa()).toBeUndefined();
+  });
+
+  it('solo se cambia con la sesión del navegador, se comprueba, va cifrada y no se devuelve', async () => {
+    expect((await call('PUT', INTERNA, con(tokenApi), { clave: CLAVE_IA })).status).toBe(403);
+    expect((await call('PUT', INTERNA, persona(), { clave: 'sk-ant-mala' })).json.code).toBe('clave_no_valida');
+    const r = await call('PUT', INTERNA, persona(), { clave: CLAVE_IA });
+    expect(r.json).toMatchObject({ configurada: true, origen: 'propia', disponible: true, motivo: null });
+    expect(r.body + (await call('GET', INTERNA, persona())).body + JSON.stringify(listAudit({ limit: 20 }))).not.toContain(CLAVE_IA);
+    expect(getSetting('ai.interna.clave')).not.toContain(CLAVE_IA);
+    await respuestasIaTick();
+    expect(ia.peticiones.at(-1)!.clave).toBe(CLAVE_IA);
+  });
+
+  it('mide el gasto, no lo factura a nadie y se para al llegar al tope', async () => {
+    const antes = gastoInternoCents();
+    ia.uso = { input_tokens: 1_000_000, output_tokens: 100_000 };
+    await llega({ texto: 'Me interesa' });
+    // 2 $ de entrada y 1 $ de salida; sin cambio guardado, un dólar cuenta como un euro.
+    expect(gastoInternoCents() - antes).toBeCloseTo(300, 5);
+    expect(negocioAll<Json>("SELECT SUM(sale_micros) AS v FROM ai_usage_hourly WHERE workspace_id = 'interno'")[0].v).toBe(0);
+    // Con su propia clave tiene su tope aparte: no gasta el de los clientes.
+    expect(estadoTopeIa().gastoCents).toBe(0);
+    await call('PUT', INTERNA, persona(), { topeCents: 100 });
+    const hechas = ia.peticiones.length;
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect(estadoIaInterna()).toMatchObject({ disponible: false, motivo: 'tope' });
+    expect((await segura(id)).lectura).toBe('pendiente');
+    expect(alertaIa()).toMatchObject({ type: 'ia_interna', message: expect.stringContaining('tope mensual') });
+    await call('PUT', INTERNA, persona(), { topeCents: 100_000 });
+    expect(alertaIa()).toBeUndefined();
+    await respuestasIaTick();
+    expect((await segura(id)).lectura).toBe('hecha');
+  });
+});
+
+describe('la clave de los clientes, si un administrador la elige', () => {
+  beforeAll(() => {
+    negocioRun('DELETE FROM ai_usage_hourly');
+  });
+  afterAll(async () => {
+    guardarTopeTotal(TOPE_TOTAL_DEFECTO_CENTS);
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA })).json.origen).toBe('propia');
+  });
+
+  it('solo con la sesión del navegador, queda apuntado y no se guarda una copia', async () => {
+    expect((await call('PUT', INTERNA, con(tokenApi), { compartida: true })).status).toBe(403);
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA, compartida: true })).status).toBe(400);
+    // Mientras tenga la suya, manda la suya; y quitarla no pasa a la de los clientes.
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('clave_propia');
+    expect((await call('PUT', INTERNA, persona(), { clave: '' })).json).toMatchObject({ origen: null, motivo: 'sin_clave' });
+    const r = await call('PUT', INTERNA, persona(), { compartida: true });
+    expect(r.json).toMatchObject({ configurada: true, origen: 'clientes', disponible: true });
+    const [apunte] = listAudit({ limit: 1 });
+    expect(apunte).toMatchObject({ action: 'ai_interna_actualizada', detail: 'usa la clave de los clientes', actor: 'admin@example.com' });
+    expect(apunte.ts).toBeGreaterThan(Date.now() - 60_000);
+    const guardado = negocioAll<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'ai.interna.%'");
+    expect(guardado.map((s) => s.key)).toContain('ai.interna.compartida');
+    expect(r.body + JSON.stringify(guardado)).not.toContain(CLAVE_CLIENTES);
+  });
+
+  it('el gasto se apunta como uso interno y cuenta en los dos topes', async () => {
+    ia.uso = { input_tokens: 1_000_000, output_tokens: 100_000 };
+    await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones.at(-1)!.clave).toBe(CLAVE_CLIENTES);
+    expect(gastoInternoCents()).toBeCloseTo(300, 5);
+    expect(estadoTopeIa().gastoCents).toBe(300);
+    expect(negocioAll<Json>('SELECT DISTINCT workspace_id, sale_micros FROM ai_usage_hourly')).toEqual([{ workspace_id: 'interno', sale_micros: 0 }]);
+    // Alcanzado el tope total, tampoco pregunta la IA interna.
+    guardarTopeTotal(300);
+    const hechas = ia.peticiones.length;
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect((await segura(id)).lectura).toBe('pendiente');
+    expect(alertaIa()!.message).toContain('tope total');
+    guardarTopeTotal(TOPE_TOTAL_DEFECTO_CENTS);
+    await respuestasIaTick();
+    expect((await segura(id)).lectura).toBe('hecha');
+    expect(alertaIa()).toBeUndefined();
+  });
+
+  it('si esa clave cambia o se quita, se detiene y avisa: nunca usa otra por su cuenta', async () => {
+    const hechas = ia.peticiones.length;
+    for (const nueva of [`${CLAVE_CLIENTES}-nueva`, null]) {
+      setAnthropicApiKey(nueva);
+      await llega({ texto: 'Me interesa' });
+      expect(estadoIaInterna()).toMatchObject({ configurada: false, origen: null, motivo: 'clave_cambiada' });
+      expect(alertaIa()!.message).toContain('es necesario volver a elegirla');
+    }
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('sin_clave_clientes');
+    setAnthropicApiKey('sk-ant-mala');
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('clave_no_valida');
+    setAnthropicApiKey(`${CLAVE_CLIENTES}-nueva`);
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.disponible).toBe(true);
+    expect(alertaIa()).toBeUndefined();
+    // Dejar de usarla es una elección, no una avería.
+    expect((await call('PUT', INTERNA, persona(), { compartida: false })).json.motivo).toBe('sin_clave');
+    await respuestasIaTick();
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect(alertaIa()).toBeUndefined();
+  });
+
+  it('guardar una clave propia deja de usar la de los clientes', async () => {
+    await call('PUT', INTERNA, persona(), { compartida: true });
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA })).json.origen).toBe('propia');
+    expect((await call('PUT', INTERNA, persona(), { clave: '' })).json).toMatchObject({ origen: null, motivo: 'sin_clave' });
+  });
+});
+
+describe('qué ve cada uno', () => {
+  it('la IA recibe el mensaje sin la dirección; el hilo, solo el tipo y el resumen', async () => {
+    const id = await llega({ slug: 'taller-sur', texto: 'Soy Ana López, 600 123 123. Me interesa.' });
+    const cuerpo = JSON.stringify(ia.peticiones.at(-1)!.cuerpo);
+    expect(cuerpo).toContain('Me interesa.');
+    expect(cuerpo).not.toContain('ana.lopez@');
+    expect(cuerpo).toContain('Pack Arranque: 120,00 € + IVA (145,20 € con IVA)');
+    // El dominio se paga aparte cada año, y sus precios salen del catálogo.
+    expect(cuerpo).toContain('El dominio que registra Nubimio se paga aparte cada año, al precio de «Precios vigentes».');
+    expect(cuerpo).toContain('Dominio nuevo .es: 12,00 € + IVA (14,52 € con IVA), al año');
+    expect(cuerpo).toContain('Dominio nuevo .com: 20,00 € + IVA (24,20 € con IVA), al año');
+    const r = await call('GET', PENDIENTES, con(claveLee));
+    expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ slug: 'taller-sur', categoria: 'interesado', resumen: 'Quiere seguir adelante.', lectura: 'hecha' });
+    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por tu respuesta|Negocio /);
+    // El borrador, cifrado en la base.
+    expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toMatch(/^v1\./);
+  });
+
+  it('el mensaje y el borrador exigen una persona: ni la clave ni un token de API', async () => {
+    const id = await llega({ texto: 'Me interesa' });
+    for (const h of [con(claveLee), con(tokenApi)]) {
+      for (const url of [ADMIN, `${ADMIN}/${id}`]) expect((await call('GET', url, h)).status, url).toBe(403);
+      expect((await call('POST', `${ADMIN}/${id}/enviar`, h, { texto: TEXTO })).status).toBe(403);
+    }
+    expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
+    const r = await call('GET', `${ADMIN}/${id}`, persona());
+    expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
+    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio\n/);
+  });
+
+  it('la lista de una persona dice quién escribe si no es de un negocio conocido, y sale igual sin el buzón', async () => {
+    const [sin, suyo, borrado] = [await llega({ de: 'pilar@herbolario.example', texto: 'Me interesa' }), await llega({ slug: 'taller-sur', texto: 'Me interesa' }), await llega({ de: 'otra@tienda.example', texto: 'Me interesa' })];
+    correos.splice(correos.findIndex((c) => c.de === 'otra@tienda.example'), 1);
+    const lista = async () => {
+      const r = (await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[];
+      return [sin, suyo, borrado].map((id) => r.find((x) => x.id === id)?.de);
+    };
+    expect(await lista()).toEqual(['pilar@herbolario.example', null, null]);
+    // Un hilo no lo ve.
+    for (const h of [con(claveLee), con(tokenApi)]) expect((await call('GET', `${PENDIENTES}?todas=1`, h)).body).not.toContain('herbolario');
+    const buzon = getSetting('captacion.buzon.captacion')!;
+    setSetting('captacion.buzon.captacion', JSON.stringify({ ...JSON.parse(buzon), clave: 'rota' }));
+    try {
+      expect(await lista()).toEqual([null, null, null]);
+    } finally {
+      setSetting('captacion.buzon.captacion', buzon);
+    }
+  });
+
+  it('salud, despachos y reclamaciones no pasan por la IA', async () => {
+    const hechas = ia.peticiones.length;
+    const casos: [Parameters<typeof llega>[0], string][] = [
+      [{ texto: 'No puedo: me operan, estoy de baja médica.' }, 'delicada'],
+      [{ texto: 'Me interesa', sector: 'Abogados' }, 'delicada'],
+      [{ texto: 'Voy a denunciarles ante la AEPD.' }, 'legal'],
+    ];
+    for (const [c, motivo] of casos) expect(await segura(await llega(c))).toMatchObject({ lectura: 'a_mano', motivo, resumen: null });
+    expect(ia.peticiones).toHaveLength(hechas);
+    const c = (texto: string, de = 'a@b.es') => motivoAMano({ asunto: '', texto, de, para: [] }, []);
+    expect(c('Me interesa', 'info@ruizabogados.es')).toBe('delicada');
+    expect(c('Un saludo y muchas gracias')).toBeNull();
+    expect(c('¿Cuánto cuesta el dominio?')).toBeNull();
+  });
+
+  it('una solicitud sobre datos personales la lleva una persona, también sin clave de IA', async () => {
+    const hechas = ia.peticiones.length;
+    const antes = getSetting('ai.interna.clave');
+    setSetting('ai.interna.clave', null);
+    const id = await llega({ texto: 'Quiero saber qué datos tienen de mí.' });
+    const r = await call('GET', PENDIENTES, con(claveLee));
+    expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos', categoria: null, resumen: null });
+    expect(r.body).not.toContain('qué datos tienen');
+    setSetting('ai.interna.clave', antes);
+    expect(await segura(await llega({ para: 'Privacidad@nubimio.test', texto: 'Buenos días, tengo una consulta.' }))).toMatchObject({ motivo: 'datos' });
+    // El origen de su correo tiene texto fijo, y no sale sin completar la fuente.
+    const origen = await llega({ texto: '¿De dónde han sacado mi correo?' });
+    const { borrador } = (await call('GET', `${ADMIN}/${origen}`, persona())).json;
+    expect(borrador).toContain('La dirección es la que tu negocio publica como contacto en [');
+    expect((await call('POST', `${ADMIN}/${origen}/enviar`, persona(), { texto: borrador })).json.code).toBe('falta_dato');
+    // La baja se registra, pero la supresión la contesta una persona.
+    const baja = await llega({ slug: 'borra-datos', texto: 'Borren mis datos.' });
+    expect(await segura(baja)).toMatchObject({ tipo: 'baja', motivo: 'datos', atendidaAt: null });
+    expect((await call('GET', `${ADMIN}/${baja}`, persona())).json.borrador).toContain('No volveremos a escribirte');
+    expect(getCaptacionOportunidad('borra-datos')).toMatchObject({ no_contactar: 1 });
+    // Una fila anterior a esta regla tampoco llega a la IA.
+    negocioRun('UPDATE captacion_respuestas SET ia_estado = NULL, ia_motivo = NULL WHERE id = ?', id);
+    await respuestasIaTick();
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos' });
+    expect(ia.peticiones).toHaveLength(hechas);
+  });
+
+  it('si es la IA quien lo detecta, queda para una persona y no se guarda nada de lo que ha escrito', async () => {
+    ia.salida = { categoria: 'datos', resumen: 'Pregunta por sus datos.', borrador: 'Buenos días:\n\nEliminamos sus datos.' };
+    const id = await llega({ texto: 'Me gustaría que olvidaseis que existo.' });
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos', categoria: null, resumen: null });
+    expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toBeNull();
+    const hechas = ia.peticiones.length;
+    await respuestasIaTick();
+    expect(ia.peticiones).toHaveLength(hechas);
+  });
+
+  it('reconoce cada derecho y no aparta las preguntas normales', () => {
+    const c = (texto: string) => motivoAMano({ asunto: '', texto, de: 'a@b.es', para: [] }, []);
+    for (const t of [
+      'Solicito una copia de los datos que conservan sobre mi negocio.',
+      '¿Qué información tenéis guardada sobre mí?',
+      'Ejerzo mi derecho de acceso.',
+      'Quiero acceder a mis datos.',
+      'Pido la rectificación de mis datos: el teléfono está mal.',
+      'Corrijan mis datos, por favor.',
+      'Solicito la supresión de toda la información.',
+      'Eliminad todos los datos\nque tengáis de mi empresa.',
+      'Que mis datos sean eliminados cuanto antes.',
+      'Quiero ejercer el derecho al olvido.',
+      'Me opongo a que usen mi correo para publicidad.',
+      'Solicito la portabilidad.',
+      'Pido la limitación del tratamiento.',
+      '¿Cumplís el RGPD?',
+      'Es una consulta de protección de datos.',
+      '¿De dónde han sacado mis datos?',
+      'Borren mis datos o les denuncio ante la AEPD.',
+      'No quiero que tengáis mis datos',
+      'Quiero que me borren',
+      'Bórrenme de su lista',
+      'Retiren mis datos',
+      '¿Quién os ha dado mi email?',
+      '¿De dónde han sacado mi correo?',
+      '¿De dónde nos habéis sacado?',
+      'Please delete my data',
+      'Quiero ejercer mis derechos',
+      'Eliminen mi email',
+      'Quiero que eliminéis mi correo',
+      '¿Por qué tenéis mi correo?',
+      'No autorizo el uso de mi correo',
+      'Quiero saber qué sabéis de mí',
+      'I want my data deleted',
+      'Quiero que borréis todo lo que tengáis mío.',
+      'Borrad todo sobre nosotros.',
+      'Borren cuanto sepan de mí.',
+      'Exijo que me quiten de sus ficheros.',
+      'Sáquenme de su base de datos.',
+      'Mi correo no es público, ¿por qué me escribís?',
+    ]) expect(c(t), t).toBe('datos');
+    for (const t of [
+      '¿Qué datos necesitáis para la web?',
+      'Os paso los datos de facturación.',
+      'No encuentro los datos de acceso al correo.',
+      '¿Podéis cambiar el teléfono y quitar una foto?',
+      'Eliminad la sección de precios, por favor.',
+      '¿Cuánto cuesta el dominio?',
+      '¿Hay límite de buzones?',
+      'Borrad la foto de la portada',
+      '¿Me borráis la foto de la portada?',
+      '¿Quién me va a llamar?',
+      '¿Dónde puedo ver mi correo?',
+      '¿Cómo configuro mi correo en el móvil?',
+      '¿Quién tiene que cambiar el dominio?',
+      '¿Por qué no sale mi correo en la web?',
+      '¿Qué sabéis hacer además de webs?',
+      'No autorizo ningún cambio de precio.',
+      'Borrad todo lo que pone en la portada.',
+      'Borrad todo lo de mi portada y poned otra cosa.',
+      'Eliminad todo nuestro texto y os paso otro.',
+      'Borrad cuanto antes la foto.',
+      'Quitadme de la portada.',
+      '¿Por qué no me escribís mañana?',
+      'Mi correo no está en la web.',
+    ]) expect(c(t), t).toBeNull();
+    expect(c('Les denunciaré ante la Agencia Española de Protección de Datos.')).toBe('legal');
+  });
+
+  it('un resumen que podría identificar a alguien se sustituye', () => {
+    const generico = 'Le interesa la propuesta.';
+    for (const t of ['Juan quiere la web.', 'Quiere que llamemos a María.', 'Escriba a ana@x.es', 'Pide que le llamen al 600 123 123.', 'Tiene la web en miweb.es.', 'Tiene el NIF 12345678Z.', '']) {
+      expect(resumenSeguro(t, 'interesado'), t).toBe(generico);
+    }
+    for (const t of ['Pregunta si los 120 € llevan IVA.', 'Quiere empezar en enero. Pide cambiar el horario.', 'No tiene claro el precio.']) expect(resumenSeguro(t, 'interesado')).toBe(t);
+  });
+
+  it('si la IA falla tres veces, queda para leer a mano y sin rastro del error', async () => {
+    ia.estado = 400;
+    const id = await llega({ texto: 'Hola' });
+    expect((await segura(id)).lectura).toBe('pendiente');
+    await respuestasIaTick();
+    await respuestasIaTick();
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'ia' });
+    ia.estado = 200;
+    ia.stop = 'refusal';
+    const otra = await llega({ texto: 'Hola' });
+    expect((await segura(otra)).lectura).toBe('pendiente');
+    expect(JSON.stringify(listAlerts({}))).not.toContain('texto privado');
+  });
+
+  it('señala los importes que no están en el catálogo', () => {
+    expect(importesDesconocidos('Son 120 € + IVA (145,20 € con IVA).')).toEqual([]);
+    expect(importesDesconocidos('Se lo dejamos en 99 € o 1.250,50 euros.')).toEqual(['99 €', '1.250,50 euros']);
+  });
+});
+
+describe('un «no» lo corta todo y solo se sigue con interés', () => {
+  const borradorDe = (id: string) => negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador;
+  const leida = (categoria: string) => {
+    ia.salida = { categoria, resumen: 'Dice algo.', borrador: 'Hola:\n\nGracias por tu respuesta.' };
+  };
+
+  it('el rechazo que las reglas no reconocen lo lee la IA: baja registrada, cerrada y sin borrador', async () => {
+    leida('baja');
+    const id = await llega({ slug: 'ya-tiene', texto: 'Os lo agradezco, pero ya trabajamos con un informático.' });
+    expect(await segura(id)).toMatchObject({ tipo: 'baja', categoria: 'baja', atendidaAt: expect.any(Number) });
+    expect(getCaptacionOportunidad('ya-tiene')).toMatchObject({ no_contactar: 1, estado: 'descartada' });
+    expect(borradorDe(id)).toBeNull();
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuesta:captacion:ya-tiene')).toBe(false);
+    expect(JSON.stringify(listAudit({ limit: 10 }))).toContain('rechazo leído por la IA');
+  });
+
+  it('sin saber de qué negocio es, la dirección queda de baja y el mensaje sigue pendiente', async () => {
+    leida('baja');
+    const id = await llega({ de: 'otra.persona@correo-suelto.es', texto: 'Os lo agradezco, pero estamos bien así.' });
+    expect(await segura(id)).toMatchObject({ tipo: 'baja', slug: null, atendidaAt: null });
+    expect((await call('POST', '/api/captacion/bajas/consulta', con(claveLee), { correos: ['otra.persona@correo-suelto.es'] })).json.deBaja).toBe(true);
+  });
+
+  it('no corta a quien pregunta, a un cliente ni a mitad de una conversación', async () => {
+    leida('baja');
+    for (const [slug, texto] of [
+      ['pregunta-algo', 'Ya tenemos web. ¿Se puede contratar solo el correo?'],
+      ['le-interesa-otra', 'La web no, pero nos interesa el correo.'],
+      ['luego-quiza', 'Este mes imposible, más adelante os digo.'],
+    ]) {
+      expect(await segura(await llega({ slug, texto })), texto).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+      expect(getCaptacionOportunidad(slug), texto).toMatchObject({ no_contactar: 0 });
+    }
+    const w = createWorkspaceRow('Cliente');
+    updateWorkspace(w.id, { billing_email: 'ana.lopez@es-cliente.es' });
+    expect(await segura(await llega({ slug: 'es-cliente', texto: 'Al final lo dejamos como está.' }))).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+    expect(getCaptacionOportunidad('es-cliente')).toMatchObject({ no_contactar: 0 });
+
+    leida('interesado');
+    const primera = await llega({ slug: 'conversa', texto: 'Me interesa' });
+    expect((await call('POST', `${ADMIN}/${primera}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
+    // Responde a una pregunta nuestra, no a la propuesta.
+    leida('baja');
+    expect(await segura(await llega({ de: 'ana.lopez@conversa.es', texto: 'No.' }))).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+    expect(getCaptacionOportunidad('conversa')).toMatchObject({ no_contactar: 0 });
+    // Pedir que no se le escriba vale siempre.
+    expect(await segura(await llega({ de: 'ana.lopez@conversa.es', texto: 'No me escribáis más.' }))).toMatchObject({ tipo: 'baja', atendidaAt: expect.any(Number) });
+    expect(getCaptacionOportunidad('conversa')).toMatchObject({ no_contactar: 1 });
+  });
+
+  it('un «no» que además pide confirmación, pregunta o reclama se registra y queda para una persona', async () => {
+    leida('baja');
+    for (const [slug, texto, motivo] of [
+      ['confirma', 'No me escribáis más y confirmadme la baja, por favor.', null],
+      ['pregunta-no', 'No me escribáis más. ¿Quién sois?', null],
+      ['reclama', 'Dejad de escribirme.\n\nSi seguís, os denuncio.', 'legal'],
+      ['confirma-ia', 'Estamos bien así, confirmad que lo habéis anotado.', null],
+      ['confirma-pregunta-ia', 'Estamos bien así. ¿Me confirmáis que no vais a escribir más?', null],
+    ] as const) {
+      const id = await llega({ slug, texto });
+      expect(await segura(id), texto).toMatchObject({ tipo: 'baja', motivo, atendidaAt: null });
+      expect(getCaptacionOportunidad(slug), texto).toMatchObject({ no_contactar: 1 });
+      const { borrador } = (await call('GET', `${ADMIN}/${id}`, persona())).json;
+      if (slug.startsWith('confirma')) expect(borrador, texto).toContain('No volveremos a escribirte');
+      else expect(borrador, texto).not.toContain('No volveremos a escribirte');
+    }
+  });
+
+  it('en soporte solo corta a un negocio con propuesta', async () => {
+    leida('baja');
+    guardarCaptacionOportunidad({ slug: 'escribe-a-hola', id_fuente: 'osm:escribe-a-hola', nombre: 'N', estado: 'presentada', datos: JSON.stringify({ correo: 'info@escribe-a-hola.es' }) });
+    const fila = (de: string) => {
+      const id = `s${++n}`;
+      correos.push({ id, de, asunto: 'Re: Su web', texto: 'Estamos bien así, un saludo.', at: Date.now(), dmarc: true });
+      negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at) VALUES (?, 'soporte', ?, NULL, 'soporte', 1, 1)", id, id);
+      const f = filaRespuesta(id)!;
+      return { f, c: { de, asunto: 'Re: Su web', texto: 'Estamos bien así, un saludo.', autenticado: true } as never };
+    };
+    const suya = fila('info@escribe-a-hola.es');
+    expect(bajaLeidaPorIa(suya.f, suya.c)).toBe(true);
+    expect(filaRespuesta(suya.f.id)).toMatchObject({ tipo: 'soporte', slug: 'escribe-a-hola', atendida_at: expect.any(Number) });
+    const ajena = fila('alguien@otro-sitio.es');
+    expect(bajaLeidaPorIa(ajena.f, ajena.c)).toBe(false);
+    expect(filaRespuesta(ajena.f.id)).toMatchObject({ slug: null, atendida_at: null });
+    negocioRun("DELETE FROM captacion_respuestas WHERE uso = 'soporte'");
+  });
+
+  it('una baja que dice algo más la lee la IA: si solo era una baja, se cierra sin repetirla; si es una queja, detiene los correos', async () => {
+    const detiene = (id: string) => negocioAll("SELECT 1 FROM envio_comercial_paradas WHERE causa = 'queja' AND clave = ?", `queja:captacion:${filaRespuesta(id)!.jmap_id}`).length === 1;
+    // Las pendientes de otras pruebas se leen también en esta pasada.
+    const bajas = (slug: string) => listAudit({ limit: 200 }).filter((a) => a.action === 'captacion_baja' && a.target_id === slug).length;
+    leida('baja');
+    const simple = await llega({ slug: 'baja-larga', texto: 'No me escribáis más. Ya lo lleva mi cuñada.' });
+    expect(await segura(simple)).toMatchObject({ tipo: 'baja', categoria: 'baja', atendidaAt: expect.any(Number) });
+    expect(bajas('baja-larga')).toBe(1);
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuesta:captacion:baja-larga')).toBe(false);
+    expect(detiene(simple)).toBe(false);
+
+    leida('queja');
+    const queja = await llega({ slug: 'baja-enfado', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+    expect(await segura(queja)).toMatchObject({ tipo: 'baja', categoria: 'queja', atendidaAt: null });
+    expect(borradorDe(queja)).toBeNull();
+    expect(bajas('baja-enfado')).toBe(1);
+    expect(getCaptacionOportunidad('baja-enfado')).toMatchObject({ no_contactar: 1 });
+    expect(detiene(queja)).toBe(true);
+    expect(textoAviso(filaRespuesta(queja)!)).toEqual({ titulo: 'Negocio baja-enfado ha enviado una queja', mensaje: expect.stringContaining('La baja ya está registrada.') });
+    negocioRun('DELETE FROM envio_comercial_paradas');
+  });
+
+  it('sin un interés claro no se prepara ningún texto', async () => {
+    for (const categoria of ['otro', 'queja', 'automatico']) {
+      leida(categoria);
+      const id = await llega({ texto: 'Vale, recibido.' });
+      expect(borradorDe(id), categoria).toBeNull();
+      expect(await segura(id), categoria).toMatchObject({ tipo: 'respuesta', categoria, atendidaAt: null });
+    }
+    for (const categoria of ['interesado', 'pregunta', 'cambio', 'incidencia']) {
+      leida(categoria);
+      expect(borradorDe(await llega({ texto: 'Vale, recibido.' })), categoria).toMatch(/^v1\./);
+    }
+  });
+});
+
+describe('contestar', () => {
+  it('sale en su hilo, desde el buzón, una sola vez, y borra el borrador', async () => {
+    const id = await llega({ slug: 'taller-uno', asunto: 'Su web\r\nBcc: x@y.es', texto: 'Me interesa' });
+    const mal = async (texto: string) => (await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto })).json.code;
+    expect(await mal(' ')).toBe('texto_vacio');
+    expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
+    expect(await mal('Hola')).toBe('falta_firma');
+    envioFalla = true;
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(502);
+    expect((await segura(id)).atendidaAt).toBeNull();
+    envioFalla = false;
+    envios.length = 0;
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
+    expect(envios).toHaveLength(1);
+    expect(envios[0].clave).toMatch(/^mw_ClaveApiSecreta_/);
+    expect(envios[0].cuerpo).toMatchObject({
+      to: 'ana.lopez@taller-uno.es',
+      subject: 'Re: Su web Bcc: x@y.es',
+      fromName: 'Nubimio',
+      replyTo: 'respuestas@nubimio.test',
+      headers: { References: expect.stringMatching(/^<propuesta@web\.nubimio\.test> <m\d+@cliente\.es>$/) },
+    });
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
+    expect(negocioAll<Json>('SELECT borrador, enviada_at FROM captacion_respuestas WHERE id = ?', id)[0]).toMatchObject({ borrador: null, enviada_at: expect.any(Number) });
+    const rastro = JSON.stringify([negocioAll('SELECT * FROM mail_log'), listAudit({ limit: 100 })]);
+    expect(rastro).toContain(id);
+    expect(rastro).not.toMatch(/ana\.lopez@taller-uno/);
+  });
+
+  it('un remitente sin comprobar exige confirmarlo', async () => {
+    const id = await llega({ texto: 'Me interesa', dmarc: false });
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('sin_comprobar');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, remitenteComprobado: true })).status).toBe(200);
+  });
+
+  it('una baja que ve una persona se registra sin proponer ningún texto; después no se le escribe', async () => {
+    const id = await llega({ slug: 'no-quiere', texto: 'No nos encaja, dejen de escribir' });
+    expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
+    expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
+    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toMatch(/^Hola:\n\n\nUn saludo,/);
+    // Un «no» lo corta todo: solo se le contesta por un motivo legal que confirma una persona, y queda en el rastro.
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).status).toBe(200);
+    expect(JSON.stringify(listAudit({ limit: 5 }))).toContain('de baja: caso legal');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).json.code).toBe('atendida');
+    const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });
+    expect((await call('POST', `${ADMIN}/${otro}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
+  });
+
+  it('las referencias caben en la cabecera y acaban en el mensaje', () => {
+    const r = referencias(Array.from({ length: 40 }, (_, i) => `mensaje-${i}@ejemplo.es`), 'ultimo@ejemplo.es');
+    expect(r.length).toBeLessThanOrEqual(500);
+    expect(r.startsWith('<mensaje-0@ejemplo.es>') && r.endsWith('<ultimo@ejemplo.es>')).toBe(true);
+  });
+});
+
+describe('lo que enseña el panel', () => {
+  const CON_HUECO = 'Hola:\n\nGracias. Aquí tienes el presupuesto de tu nueva web:\n[enlace del presupuesto]\n\nLos datos de facturación los escribes al aceptarlo.';
+  const presupuesto = (slug: string, status: string) => {
+    const q = createQuote({ title: 'Web PRUEBA', customerName: `Negocio ${slug}`, propuestaSlug: slug, lines: [{ label: 'Web', qty: 1, unitCents: 20000, taxRate: 21 }] } as never, 'prueba');
+    negocioRun('UPDATE quotes SET status = ? WHERE id = ?', status, q.id);
+    return quotePublicUrl(getQuote(q.id)!)!;
+  };
+  const ficha = async (id: string) => (await call('GET', `${ADMIN}/${id}`, persona())).json;
+
+  it('a quien le interesa se le sugiere el enlace de su presupuesto y firma el titular', async () => {
+    savePortalSettings({ publicUrl: 'https://nubimio.test' });
+    guardarRemitente({ ...getRemitente(), titular: 'Nombre Apellido Segundo' });
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'con-presupuesto', texto: 'Me interesa, adelante' });
+    const enlace = presupuesto('con-presupuesto', 'sent');
+    const d = await ficha(id);
+    expect(d.borrador).toContain(`\n${enlace}\n`);
+    expect(d.borrador).toContain('\n\n¡Un saludo!\nNombre Apellido\nNubimio\n');
+    expect(d.borrador).not.toContain('El equipo de Nubimio');
+    expect(d.propuesta).toMatchObject({ sector: 'taller', noContactar: false, quote: { status: 'sent' } });
+    guardarRemitente({ ...getRemitente(), titular: 'Nubimio' });
+    expect((await ficha(id)).borrador).toContain('Un saludo,\nEl equipo de Nubimio');
+    savePortalSettings({ publicUrl: '' });
+  });
+
+  it('un presupuesto sin enviar deja el corchete, y con un corchete no sale', async () => {
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'en-borrador', texto: 'Me interesa' });
+    presupuesto('en-borrador', 'draft');
+    const { borrador } = await ficha(id);
+    expect(borrador).toContain('[enlace del presupuesto]');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: borrador })).status).toBe(400);
+  });
+
+  it('las pendientes salen siempre, y las cerradas, treinta días; con las anteriores del mismo negocio', async () => {
+    const vieja = await llega({ slug: 'dos-mensajes', texto: '¿Cuánto cuesta?' });
+    const id = await llega({ de: 'ana.lopez@dos-mensajes.es', slug: 'dos-mensajes', texto: '¿Incluye el dominio?' });
+    const enLista = async () => ((await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[]).filter((r) => r.negocio === 'Negocio dos-mensajes').map((r) => r.id);
+    negocioRun('UPDATE captacion_respuestas SET recibida_at = ? WHERE id = ?', Date.now() - 45 * 86_400_000, vieja);
+    expect((await enLista()).sort()).toEqual([id, vieja].sort());
+    negocioRun('UPDATE captacion_respuestas SET atendida_at = ? WHERE id = ?', Date.now(), vieja);
+    expect(await enLista()).toEqual([id]);
+    expect((await ficha(id)).anteriores.map((r: Json) => r.id)).toEqual([vieja]);
+  });
+});
+
+describe('se avisa antes de contestar', () => {
+  /** Los avisos por correo a la administración que salen mientras se hace algo. */
+  async function avisos(hacer: () => Promise<unknown>): Promise<{ titulo: string; mensaje: string }[]> {
+    const espia = vi.spyOn(avisoseguro, 'avisarSeguro').mockResolvedValue(true);
+    await hacer();
+    const dichos = espia.mock.calls.map(([a]) => ({ titulo: a.correo.heading ?? '', mensaje: (a.correo.paragraphs ?? []).join(' ') }));
+    espia.mockRestore();
+    return dichos;
+  }
+  const limpia = () => negocioRun('UPDATE captacion_respuestas SET aviso_at = COALESCE(aviso_at, 1), atendida_at = COALESCE(atendida_at, 1)');
+  /** Un mensaje ya apuntado en el buzón de soporte, que la IA lee en su pasada. */
+  async function llegaASoporte(texto: string, para = 'hola@nubimio.test'): Promise<void> {
+    const id = `s${++n}`;
+    correos.push({ id, de: 'avisos@servicio.example', asunto: 'Aviso', texto, at: Date.now(), dmarc: true, para });
+    negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at) VALUES (?, 'soporte', ?, NULL, 'soporte', ?, ?)", id, id, Date.now(), Date.now());
+    setSetting('captacion.buzon.soporte', getSetting('captacion.buzon.captacion'));
+    try {
+      await respuestasIaTick();
+    } finally {
+      setSetting('captacion.buzon.soporte', null);
+    }
+  }
+  beforeEach(() => {
+    limpia();
+    // Sin correo configurado, un aviso anterior que no salió deja una espera antes del siguiente.
+    avisoseguro._reiniciarAvisos();
+  });
+
+  it.each([
+    ['pregunta', '¿Qué incluye?', 'pide información'],
+    ['interesado', 'Adelante', 'quiere seguir adelante'],
+    ['cambio', '¿Podéis poner otra foto?', 'pide cambios en su propuesta'],
+    ['otro', 'Ya hablaremos', 'ha respondido a la propuesta'],
+  ])('%s: dice qué quiere, sin el texto ni la dirección', async (categoria, texto, dice) => {
+    ia.salida = { categoria, resumen: 'RESUMEN PRIVADO.', borrador: 'Hola:\n\nBORRADOR PRIVADO.' };
+    const slug = `avisa-${categoria}`;
+    const dichos = await avisos(() => llega({ slug, texto }));
+    expect(dichos).toHaveLength(1);
+    expect(dichos[0].titulo).toBe(`Negocio ${slug} ${dice}`);
+    expect(JSON.stringify(dichos)).not.toMatch(/PRIVADO|ana\.lopez|Qué incluye/);
+    if (categoria !== 'otro') expect(dichos[0].mensaje).toContain('no se envía hasta que la apruebes');
+    expect(envios.filter((e) => JSON.stringify(e.cuerpo).includes(slug))).toHaveLength(0);
+  });
+
+  it('un «no», una respuesta automática o la IA sin leerlo todavía: ningún aviso', async () => {
+    expect(await avisos(() => llega({ texto: 'No, gracias.' }))).toEqual([]);
+    ia.salida = { categoria: 'automatico', resumen: 'Fuera de la oficina.', borrador: '' };
+    expect(await avisos(() => llega({ texto: 'Estoy de vacaciones hasta el lunes' }))).toEqual([]);
+    limpia();
+    ia.estado = 500;
+    let id = '';
+    expect(await avisos(async () => (id = await llega({ slug: 'sin-leer', texto: 'Hola' })))).toEqual([]);
+    // Una hora sin que la IA pueda leerlo: se avisa igual, sin decir qué quiere.
+    negocioRun('UPDATE captacion_respuestas SET created_at = created_at - 3700000 WHERE id = ?', id);
+    expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-leer ha respondido a la propuesta']);
+  });
+
+  it('sin la clave de la IA interna, lo nuevo se avisa igual y una sola vez', async () => {
+    ia.estado = 500;
+    expect(await avisos(() => llega({ slug: 'sin-clave', texto: 'Hola' }))).toEqual([]);
+    guardarIaInterna({ clave: '' });
+    try {
+      // La pasada de la IA no tiene nada que leer, pero avisa de lo que estaba esperando.
+      expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-clave ha respondido a la propuesta']);
+      avisoseguro._reiniciarAvisos();
+      expect((await avisos(() => llega({ slug: 'sin-clave-nueva', texto: '¿Qué incluye?' }))).map((a) => a.titulo)).toHaveLength(1);
+      expect(await avisos(() => respuestasIaTick())).toEqual([]);
+    } finally {
+      guardarIaInterna({ clave: CLAVE_IA });
+    }
+  });
+
+  it('«Pendiente» lo nombra y lleva a su respuesta', async () => {
+    ia.salida = { categoria: 'pregunta', resumen: 'Pregunta el precio.', borrador: 'Hola:\n\nGracias.' };
+    const id = await llega({ slug: 'quiere-saber', texto: '¿Qué precio tiene?' });
+    const { pendientes } = await listarPendientes();
+    expect(pendientes.find((p) => p.tipo === 'respuesta_por_aprobar')).toMatchObject({ titulo: 'Negocio quiere-saber pide información', enlace: `/client-area?respuesta=${id}#buzones` });
+    expect(pendientes.some((p) => p.tipo === 'respuestas_sin_atender')).toBe(false);
+  });
+
+  it('«Pendiente» aparta lo automático: no cuenta como sin atender ni es urgente', async () => {
+    const deCorreo = async () => (await listarPendientes({ ahora: Date.now() + 72 * 3_600_000 })).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
+    ia.salida = { categoria: 'automatico', resumen: 'Envía un código.', borrador: '' };
+    for (const texto of ['Tu código es 1', 'Cuenta creada']) await llegaASoporte(texto);
+    expect(await deCorreo()).toMatchObject([{ id: 'respuestas:automaticas', titulo: '2 mensajes automáticos por revisar', gravedad: 'info', enlace: '/client-area?ver=soporte&clase=automaticas#buzones' }]);
+    ia.salida = { categoria: 'incidencia', resumen: 'No le llega el correo.', borrador: 'Hola:\n\nLo revisamos.' };
+    await llegaASoporte('No me llega el correo');
+    expect((await deCorreo()).map((p) => [p.titulo, p.gravedad, p.enlace])).toEqual([
+      ['1 mensaje de correo sin atender', 'urgente', '/client-area?ver=soporte#buzones'],
+      ['2 mensajes automáticos por revisar', 'info', '/client-area?ver=soporte&clase=automaticas#buzones'],
+    ]);
+  });
+
+  it('una denuncia de abuso se avisa aunque la envíe un programa', async () => {
+    ia.salida = { categoria: 'automatico', resumen: 'Informe automático.', borrador: '' };
+    const hechas = ia.peticiones.length;
+    expect(await avisos(() => llegaASoporte('Automated report: spam from your server', 'abuse@nubimio.test'))).toHaveLength(1);
+    expect(ia.peticiones).toHaveLength(hechas);
+  });
+});
+
+describe('las credenciales de los buzones', () => {
+  const RUTA = '/api/captacion-admin/buzones/captacion';
+  const vivas = () => ({ claves: mw.apiKeys.filter((k) => !k.revokedAt).length, contrasenas: mw.appPasswords.filter((a) => !a.revokedAt).length });
+
+  it('la clave de envío lleva un límite diario, y volver a conectar deja solo las nuevas', async () => {
+    const r = await call('POST', `${RUTA}/conectar`, persona(), { buzon: 'respuestas@nubimio.test' });
+    expect(r.json.sinRevocar).toEqual([]);
+    expect(vivas()).toEqual({ claves: 1, contrasenas: 1 });
+    const alta = mw.calls.filter((p) => p.path === '/api/apikeys' && p.method === 'POST').at(-1)!;
+    expect(alta.body).toMatchObject({ dailyLimit: 100 });
+  });
+
+  it('si falla una revocación, la otra se hace igual y se dice cuál queda', async () => {
+    mw.fallarRevocacionContrasena = true;
+    const r = await app.inject({ method: 'DELETE', url: RUTA, headers: persona() });
+    mw.fallarRevocacionContrasena = false;
+    expect(r.json().sinRevocar).toEqual(['contrasena']);
+    expect(vivas()).toEqual({ claves: 0, contrasenas: 1 });
+    expect(JSON.stringify(listAudit({ limit: 5 }))).toContain('sin revocar en Mailway: la contraseña de aplicación');
+  });
+});

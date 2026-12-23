@@ -1,12 +1,20 @@
 import { vigilarEscudoTick } from './vigiaescudo';
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
+import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
+import { iniciarLegalWeb } from './legalweb';
+import { iniciarIncidenciasCorreo } from './incidenciascorreo';
+import { iniciarMedicion } from './medicion/webs';
+import { iniciarTrasReinicio } from './trasreinicio';
+import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
+import { prepararSecretos } from './ajustessecretos';
+import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
-import { checkIntegrity, closeDb, initDb, markStaleDeploymentsFailed } from './db';
+import { closeDb, initDb, markStaleDeploymentsFailed } from './db';
 import { abortActiveDeployments, limpiarIntercambiosAlArrancar, resumeInterruptedDeployments } from './deploy/deployer';
 import { avisarServiciosQuePasanAUnaSolaCopia } from './deploy/avisoestrategia';
 import { marcarCambiosInterrumpidos } from './domainmigration';
@@ -14,6 +22,9 @@ import { panelDomainWarning } from './paneldomain';
 import { refreshTraefikAcme } from './tls';
 import { iniciarVigilanciaProxy } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
+import { comprobarIntegridad } from './hilobase';
+import { limpiarCopiasAMedias } from './sysbackup';
+import { detenerTraslado, trasladarRegistros } from './trasladoregistros';
 import { ensureNetwork, EDGE_NETWORK } from './docker/networks';
 import { conciliarYAnotar, detenerVigilanciaRedes, iniciarVigilanciaRedes } from './redesborde';
 import { revisarAislamiento } from './aislamientored';
@@ -21,16 +32,26 @@ import { startMonitor, stopMonitor } from './monitor';
 import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
 import { cuentaTick } from './cuentanubimio';
+import { cuandoActivo, detenerVigilanciaEspera, iniciarVigilanciaEspera } from './esperavigia';
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
+import { compactarBaseUnaVez } from './borradoreal';
+import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // Antes de escuchar: bloquea la base mientras dura. Una sola vez.
+  if (compactarBaseUnaVez() === 'fallo') console.warn('No se ha podido compactar la base de datos: se repite en el próximo arranque.');
+  // RGPD 2: tras restaurar una copia, las supresiones posteriores se vuelven a aplicar (Legal).
+  importarSupresionesTrasRestaurar(config.dataDir);
+  revisarSupresiones();
   // Subidas de webs estáticas que cortó el apagado anterior.
   limpiarTemporales();
+  // Copias del panel que cortó el apagado anterior.
+  limpiarCopiasAMedias();
 
   const stale = markStaleDeploymentsFailed();
   const app = buildApp();
@@ -38,26 +59,10 @@ async function main(): Promise<void> {
   if (stale > 0) app.log.warn(`${stale} despliegues interrumpidos marcados como fallidos`);
   const avisoDominio = panelDomainWarning();
   if (avisoDominio) app.log.warn(avisoDominio);
-
-  // Integridad de la BD del panel: detectar corrupción (disco, apagón) al
-  // arrancar, cuando aún hay backups recientes, y no semanas después.
-  const integrity = checkIntegrity();
-  if (integrity) {
-    app.log.error(`Integridad de skyway.db comprometida: ${integrity}`);
-    auditSystem('db_integrity_failed', integrity.slice(0, 300));
-    try {
-      fireAlert({
-        severity: 'critical',
-        type: 'db_integrity',
-        title: 'Base de datos del panel dañada',
-        message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
-        explanation:
-          'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
-        dedupeKey: 'system:db-integrity',
-      });
-    } catch {
-      /* con la BD dañada, la alerta puede fallar: el log queda como rastro */
-    }
+  const ilegibles = prepararSecretos();
+  if (ilegibles.length > 0) {
+    app.log.warn(`Ajustes que no se pueden descifrar: ${ilegibles.join(', ')}. Falta su clave en la carpeta de datos.`);
+    avisarSecretosIlegibles(ilegibles);
   }
 
   const conDocker = await dockerAvailable(true);
@@ -82,7 +87,7 @@ async function main(): Promise<void> {
   startServerWatch({ warn: (msg) => app.log.warn(msg) });
   // Cuenta Nubimio: al arrancar, Mailway vuelve a saber adónde lleva su botón
   // de acceso (el planificador lo repasa después). Nunca lanza.
-  void cuentaTick();
+  cuandoActivo(cuentaTick);
   // El correo real de Traefik decide si hay TLS (tls.ts): se lee ya, antes de
   // que el panel o un despliegue lo pregunten.
   void refreshTraefikAcme();
@@ -140,21 +145,71 @@ async function main(): Promise<void> {
   }
   // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
   iniciarRepasoCuadreStripe();
+  // Pagos con Stripe cuyo aviso no ha llegado: también cada 15 minutos.
+  iniciarRepasoPagosStripe();
   // Transferencias recibidas en Qonto: se leen cada 10 minutos (y al llegar su aviso).
   iniciarRepasoQonto();
+  // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.
+  iniciarLegalWeb();
+  // Lo que cayó con un reinicio y Docker no vuelve a encender; y Traefik, siempre en marcha.
+  if (conDocker) iniciarTrasReinicio((msg) => app.log.warn(msg));
+  // Visitas de las webs: el registro de Traefik se lee y se cuenta cada minuto.
+  if (conDocker) iniciarVisitas((msg) => app.log.warn(msg));
+  // Analítica completa: qué webs miden. Lo que envían lo recibe el medidor, en otro proceso.
+  iniciarMedicion((msg) => app.log.warn(msg));
+  // Incidencias que detecta Mailway: se leen cada dos minutos y salen en Alertas y en sus canales.
+  iniciarIncidenciasCorreo();
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(`Skyway listo en http://localhost:${config.port}`);
+  // Solo trabaja el servidor que atiende el nombre del panel. Se pregunta ya, con
+  // el panel atendiendo, y después cada pocos minutos.
+  iniciarVigilanciaEspera((msg) => app.log.warn(msg));
+
+  void revisarIntegridad(app);
+  // Registros de despliegues de versiones anteriores, a su tabla y sin prisa.
+  void trasladarRegistros().catch((err: unknown) => {
+    app.log.warn({ err }, 'Traslado de los registros de despliegues: sigue en el próximo arranque');
+  });
 
   // Vínculos de correo de antes de compartir un cliente por cuenta: se pasan
   // al de su cuenta en segundo plano, sin retrasar el arranque. Lo que falle
   // se registra y se reintenta al abrir el correo del proyecto.
-  void migrarVinculosACuentas((msg) => app.log.warn(msg)).catch((err: unknown) => {
-    app.log.warn({ err }, 'Migración de los clientes de correo por cuenta');
-  });
+  cuandoActivo(() =>
+    migrarVinculosACuentas((msg) => app.log.warn(msg)).catch((err: unknown) => {
+      app.log.warn({ err }, 'Migración de los clientes de correo por cuenta');
+    }),
+  );
+}
+
+/**
+ * Integridad de la BD del panel: detectar corrupción (disco, apagón) al
+ * arrancar, cuando aún hay backups recientes, y no semanas después. Va en otro
+ * hilo y con el panel ya atendiendo, así que no retrasa el arranque.
+ */
+async function revisarIntegridad(app: FastifyInstance): Promise<void> {
+  try {
+    const integrity = await comprobarIntegridad();
+    if (!integrity) return;
+    app.log.error(`Integridad de skyway.db comprometida: ${integrity}`);
+    // La alerta va antes que la auditoría: con la base dañada puede fallar cualquiera de las dos.
+    fireAlert({
+      severity: 'critical',
+      type: 'db_integrity',
+      title: 'Base de datos del panel dañada',
+      message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
+      explanation:
+        'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
+      dedupeKey: 'system:db-integrity',
+    });
+    auditSystem('db_integrity_failed', integrity.slice(0, 300));
+  } catch (err) {
+    // Sin resultado no se sabe nada de la base: queda en el registro, sin alerta crítica.
+    app.log.warn({ err }, 'No se pudo completar la comprobación de integridad de skyway.db');
+  }
 }
 
 /** Margen para terminar lo que esté en curso antes de matar el proceso. */
@@ -210,8 +265,10 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   // (un backup, un sondeo de repos) a mitad del cierre.
   stopMonitor();
   stopScheduler();
+  detenerTraslado();
   stopAutoDeploy();
   stopServerWatch();
+  detenerVigilanciaEspera();
   detenerVigilanciaRedes();
   // Los streams SSE no terminan solos: se cierran antes de que `app.close()`
   // se ponga a esperarlos.

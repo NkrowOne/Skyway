@@ -44,7 +44,7 @@ import {
 } from '../db';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { ensureFreshPrices } from '../aiprices';
-import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView } from '../portalai';
+import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView, tieneClaveConNombre } from '../portalai';
 import { disableProjectAi } from '../projectai';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { workspaceQuotaSummary } from '../quota';
@@ -98,7 +98,7 @@ const localPartSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .min(1, 'Indica lo que va antes de la @.')
+  .min(1, 'Indica el nombre que va antes de la @.')
   .max(64, 'El nombre no puede superar los 64 caracteres.')
   .regex(/^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/, 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.')
   .refine((v) => !v.includes('..'), 'El nombre no puede contener dos puntos seguidos.');
@@ -215,11 +215,16 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       // Comprobación y alta sin `await` de por medio: dos peticiones simultáneas
       // no pueden pasar las dos del tope de claves.
       const block = aiKeyBlock(ws, true);
+      if (block === 'disabled') return portalError(reply, 409, 'contract_ended', 'El contrato de la cuenta ha terminado. No se pueden crear claves.');
       if (block === 'not_enabled') {
         return portalError(reply, 403, 'ai_not_enabled', 'La IA no está activada para esta cuenta. Solicita su activación desde «Ayuda».');
       }
       if (block === 'suspended') {
         return portalError(reply, 409, 'ai_suspended', 'La IA de la cuenta está suspendida por un pago pendiente. No se pueden crear claves hasta regularizarlo.');
+      }
+      // Antes que el tope: si la primera petición ha creado la última clave posible, la repetida debe decir que ya existe.
+      if (tieneClaveConNombre(ws.id, body.name)) {
+        return portalError(reply, 409, 'ai_key_name', 'La cuenta ya tiene una clave activa con ese nombre. Usa otro nombre o revoca la anterior.');
       }
       if (block === 'limit') {
         return portalError(reply, 409, 'ai_key_limit', 'La cuenta ya tiene el máximo de claves activas. Revoca alguna antes de crear otra.');
@@ -233,15 +238,14 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
           to: o.email,
           kind: 'ai_key',
           workspaceId: ws.id,
-          formal: true,
           label: 'Seguridad',
-          preheader: 'Aviso de seguridad: se ha creado una clave de IA en su cuenta.',
+          preheader: 'Aviso de seguridad: se ha creado una clave de IA en tu cuenta.',
           subject: `Se ha creado una clave de IA · ${brandName()}`,
           heading: 'Se ha creado una clave de IA',
           paragraphs: [
             saludoCorreo(ws.name),
-            'Se ha creado una clave de IA en su cuenta desde el Área de clientes. Le avisamos por seguridad: el correo no incluye la clave.',
-            'Si no la ha creado usted ni nadie de su equipo, **revóquela desde el Área de clientes** y responda a este correo.',
+            'Se ha creado una clave de IA en tu cuenta desde el Área de clientes. Te avisamos por seguridad: el correo no incluye la clave.',
+            'Si no la has creado tú ni nadie de tu equipo, **revócala desde el Área de clientes** y responde a este correo.',
           ],
           details: [
             { label: 'Cuenta', value: ws.name },

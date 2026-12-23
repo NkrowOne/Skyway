@@ -216,7 +216,8 @@ export interface ProjectServiceSummary {
   id: string;
   name: string;
   type: 'git' | 'database' | 'image';
-  config: any;
+  /** Solo su origen (`?resumen=1`): la configuración completa se lee en el servicio. */
+  config: { repoUrl?: string; image?: string; template?: string; icon?: string; staticSite?: boolean };
 }
 
 export interface Project {
@@ -321,6 +322,12 @@ export interface WorkspacePlanRef {
   interval: BillingInterval;
 }
 
+/** Recomendación de otros servicios: si el cliente está informado, se ha opuesto o no consta. */
+export interface EstadoOfertas {
+  state: 'informado' | 'sin_ofertas' | 'sin_informar';
+  at: number | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -335,6 +342,8 @@ export interface Workspace {
   /** Persona de contacto y teléfono de la cuenta (alta de cliente y presupuestos). */
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Si se le pueden recomendar otros servicios (solo para la administración). */
+  offers?: EstadoOfertas;
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;
@@ -348,6 +357,10 @@ export interface Workspace {
   ai_suspended: number;
   /** Cuenta exenta del corte automático por impago. */
   dunning_exempt?: number;
+  /** El aviso de impago ha vuelto sin entregar y el paso siguiente espera (solo para la administración). */
+  overdue_notice_issue?: 'devuelto' | 'buzon_cerrado' | null;
+  /** Fin del contrato: ya terminado o con fecha. */
+  contract_end?: { at: number; ended: boolean; downloadUntil: number } | null;
   /** Etapa de morosidad: 0 al día · 1 vencida · 2 suspendida · 3 cancelada. */
   dunning_stage: number;
   created_at: number;
@@ -457,6 +470,10 @@ export interface InvoiceLine {
    * permite al servidor devolver a «pendiente» el cargo cuya línea se elimina.
    */
   chargeId?: string;
+  /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
+  annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 export interface TaxBreakdownEntry {
@@ -485,6 +502,8 @@ export interface Invoice {
   invoice_type: InvoiceType;
   rectifies_invoice_id: string | null;
   rectify_reason: string | null;
+  /** Causa para el libro registro: devolución o descuento, impagada o error en los datos. */
+  rectify_cause: 'R1' | 'R3' | 'R4' | null;
   period_start: number;
   period_end: number;
   operation_date: number | null;
@@ -499,6 +518,8 @@ export interface Invoice {
   irpf_rate: number;
   irpf_cents: number;
   total_cents: number;
+  /** Lo que queda por cobrar tras sus rectificativas. */
+  pending_cents?: number;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;
@@ -618,7 +639,7 @@ export interface AccountingInvoice {
 
 export interface BillingProfileResponse {
   profile: BillingProfile;
-  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean };
+  stripe: { hasSecretKey: boolean; secretKeyMode?: 'test' | 'live' | 'unknown' | null; hasWebhookSecret: boolean; publishableKey: string; testAccounts?: string[]; bankTransfer?: boolean };
   /** Servidor de correo saliente. La contraseña nunca viaja: solo si la hay. */
   smtp: { configured: boolean; host: string; port: number; secure: boolean; user: string; from: string; fromName: string; hasPassword: boolean };
   invoiceSeq: number;
@@ -635,11 +656,14 @@ export interface BillingAutomation {
   emailOnOverdue: boolean;
   /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
   emailOnRenewal: boolean;
+  /** Confirmar al cliente cada pago recibido, con su factura. */
+  emailOnPaid: boolean;
+  emailOnMailboxFull: boolean;
 }
 
 // ---------- catálogo multimodular ----------
 
-export type ProductCategory = 'web' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
+export type ProductCategory = 'web' | 'correo' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
 export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered';
 export type UsageMeter = 'cpu_core_hour' | 'mem_gb_hour' | 'cpu_core_hour_overage' | 'mem_gb_hour_overage' | 'ai_tokens_in' | 'ai_tokens_cache_in' | 'ai_tokens_out' | 'ai_requests' | 'ai_bytes' | 'unit';
 
@@ -678,6 +702,12 @@ export interface Product {
   portal_offer?: number;
   /** Meses desde la contratación hasta la primera cuota (0 = desde el primer ciclo). */
   first_charge_months?: number;
+  /** Servicio al que pertenece: une su pago único y sus cuotas. Null = el producto es el servicio. */
+  service_group?: string | null;
+  /** Buzones que puede crear el cliente por cada unidad, mientras paga su cuota. */
+  mailboxes?: number;
+  /** Producto con el que se contrata un buzón más. */
+  extra_mailbox_product_id?: string | null;
 }
 
 export interface Subscription {
@@ -686,6 +716,7 @@ export interface Subscription {
   product_id: string;
   product_name: string;
   category: ProductCategory;
+  service_group?: string | null;
   billing_model: BillingModel;
   meter: UsageMeter | null;
   unit: string;
@@ -862,6 +893,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior que llevan a su página en esta (301). */
+  redirecciones?: { desde: string; hacia: string }[];
   /** Protección por contraseña: solo se informa del usuario. */
   auth?: { user: string } | null;
 }
@@ -933,6 +966,16 @@ export interface GitConfig {
   /** Orden que se ejecuta dentro del contenedor antes del SIGTERM (hasta 1000 caracteres). */
   stopCommand?: string;
   autoDeploy?: boolean;
+  /** Contar las visitas de la web; 'auto' (los servicios nuevos) = cuando la cuenta tiene contrato; ausente = no. */
+  visitas?: boolean | 'auto';
+  /** Medir solo las rutas que empiezan así («/» es la portada); ausente = toda la web. */
+  visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies: solo webs propias y solo la cambia un administrador. */
+  analitica?: 'propia' | null;
+  /** Guardar la prueba del permiso de cookies: solo la cambia un administrador. */
+  pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio; solo lo cambia un administrador. */
+  resenasGoogle?: boolean;
   /** Importar el .env del repositorio al desplegar; ausente = activado. */
   autoImportEnv?: boolean;
   /** Última importación del .env del repositorio (sin valores). */
@@ -1183,6 +1226,8 @@ export interface Alert {
   read_at: number | null;
   /** Despliegue fallido o interrumpido que volvía a una versión: el despliegue correcto al que volver. */
   rollback_to?: string | null;
+  /** Pantalla del panel donde se arregla; null si es algo del servidor. */
+  enlace?: string | null;
 }
 
 export interface AuditEntry {
@@ -1190,6 +1235,8 @@ export interface AuditEntry {
   ts: number;
   actor: string;
   action: string;
+  /** La acción en palabras. */
+  title: string;
   target_type: string | null;
   target_id: string | null;
   detail: string | null;
@@ -1359,6 +1406,8 @@ export interface SystemInfo {
     uptime: number;
   };
   disk: { total: number; free: number } | null;
+  /** Restaurado o sustituido por otro: enseña el panel, pero no cobra ni escribe a nadie hasta que se active. */
+  espera?: { motivo: 'restauracion' | 'mudanza' | 'otro_servidor'; desde: number; copia: string | null } | null;
   /** Directorio de datos del host: solo llega a los administradores. */
   dataDir?: string;
 }
@@ -1711,6 +1760,13 @@ export interface MailwayTestResult {
 
 export type MailDnsCheckStatus = 'ok' | 'missing' | 'mismatch' | 'unknown';
 
+/** El TXT que demuestra que un dominio de correo es del cliente. */
+export interface RegistroPropiedad {
+  type: string;
+  name: string;
+  content: string;
+}
+
 export interface MailDomain {
   id: string;
   domain: string;
@@ -1724,7 +1780,7 @@ export interface MailDomain {
   /** Propiedad sin probar: Mailway no deja crear buzones en el dominio. */
   ownershipPending: boolean;
   /** Registro TXT que prueba la propiedad sin cambiar el MX. */
-  ownershipRecord: { type: string; name: string; content: string } | null;
+  ownershipRecord: RegistroPropiedad | null;
   dns: {
     requiredTotal: number;
     requiredOk: number;
@@ -2042,7 +2098,7 @@ export interface RegistradorAjustesView {
   topeCents: number;
   usdEurCents: number;
   cloudflare: { configurado: boolean; accountId: string | null };
-  dondominio: { configurado: boolean; usuario: string | null };
+  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null; saldoError: string | null };
   respuestas: { configurado: boolean; sessionUrl: string | null; usuario: string | null; buzon: string | null };
 }
 

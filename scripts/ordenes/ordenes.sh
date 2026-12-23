@@ -72,6 +72,12 @@ orden_de() {
     reiniciar:skyway) ORDEN=(bash "$SKYWAY" reiniciar panel --auto);;
     reiniciar:traefik) ORDEN=(bash "$SKYWAY" reiniciar traefik --auto);;
     reiniciar:mailway) ORDEN=("$MAILWAY" reiniciar --auto);;
+    # Solo activar: desactivar los parches se hace en el servidor.
+    activar:parches) ORDEN=(bash "$SKYWAY" parches on);;
+    # «status» detrás: el instalador de Mailway solo avisa si un contenedor no
+    # queda sano o si el panel conserva el secreto, y la orden tiene que decirlo.
+    activar:traslado) ORDEN=(bash -c '"$1" traslado on && "$1" traslado status' traslado "$MAILWAY");;
+    desactivar:traslado) ORDEN=(bash -c '"$1" traslado off && "$1" traslado status' traslado "$MAILWAY");;
     *) return 1;;
   esac
 }
@@ -183,8 +189,9 @@ ejecutadas_ultima_hora() {
 # tienen contenedores parados a propósito. Al revés lo garantiza systemd: las
 # programadas esperan a esta unidad (Before= en su .service).
 #
-# Un reinicio conserva el cerrojo de las copias (descriptor 8) hasta terminar;
-# una actualización lo suelta, porque hace su propia copia previa.
+# Un reinicio conserva el cerrojo de las copias (descriptor 8) hasta terminar,
+# y también el traslado, que recrea contenedores del correo; una actualización
+# lo suelta, porque hace su propia copia previa.
 OCUPADO=''
 comprobar_ocupado() {
   local u
@@ -201,7 +208,7 @@ comprobar_ocupado() {
   if ! flock -n 8; then
     exec 8>&-
     OCUPADO="Hay una copia o una restauración en curso. Repite la orden cuando termine."
-  elif [[ "$1" != reiniciar ]]; then
+  elif [[ "$1" != reiniciar:* && "$1" != *:traslado ]]; then
     exec 8>&-
   fi
 }
@@ -274,7 +281,7 @@ atender_una() {
   elif (( $(segundos_desde_la_ultima) < PAUSA_S )); then
     rechazo="Tienen que pasar $((PAUSA_S / 60)) minutos desde la orden anterior."
   else
-    comprobar_ocupado "$accion"
+    comprobar_ocupado "$accion:$pieza"
     rechazo="$OCUPADO"
     if [[ -z "$rechazo" && "$accion" == actualizar ]]; then
       comprobar_main "$pieza"

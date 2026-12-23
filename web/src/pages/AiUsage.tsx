@@ -24,9 +24,7 @@ export default function AiUsagePage() {
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Consumo de IA"
-        description="Peticiones, coste del proveedor, venta y margen del gateway de IA, por modelo y por cuenta."
         actions={<DateRangeFields range={range} />}
         className="mb-6"
       />

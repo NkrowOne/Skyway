@@ -22,11 +22,12 @@ vi.mock('../src/mailer', async (importOriginal) => {
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildApp } from '../src/app';
-import { savePortalSettings } from '../src/brandmail';
+import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
 import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
-import { closeDb, createWorkspaceRow, getSetting, initDb, negocioRun, setSetting } from '../src/db';
+import { construirMime } from '../src/mailer';
+import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
 import { createQuote, sendQuote } from '../src/quotes';
@@ -152,6 +153,8 @@ describe('conexión con Mailway', () => {
     expect(guardado).not.toContain('ClaveApiSecreta');
     expect(fs.existsSync(path.join(config.dataDir, 'mail-secrets.key'))).toBe(true);
     expect(canSendMail()).toBe(true);
+    // Los dos paneles miran aquí si pueden ofrecer un envío: sin SMTP, Mailway basta.
+    expect((await call('GET', '/api/billing/profile', admin())).json.smtp).toMatchObject({ configured: true, host: '' });
   });
 
   it('crear y borrar la clave exige sesión de navegador', async () => {
@@ -167,7 +170,7 @@ describe('envío por Mailway', () => {
       { ...mensaje, attachments: [{ filename: 'f.pdf', contentType: 'application/pdf', content: pdf }] },
       { kind: 'invoice', workspaceId: null, idempotencyKey: 'invoice:1' },
     );
-    expect(r).toEqual({ ok: true, transport: 'mailway' });
+    expect(r).toEqual({ ok: true, transport: 'mailway', messageId: '<abc@mail>' });
     expect(envio.llamadas).toHaveLength(1);
     const { headers, body } = envio.llamadas[0];
     expect(headers.get('authorization')).toMatch(/^Bearer mw_ClaveApiSecreta_/);
@@ -199,6 +202,22 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[1].body.attachments).toBeUndefined();
     mw.infoOverride = {};
     resetMailwayCaches();
+  });
+
+  it('un correo de marca sin respuesta sale sin Reply-To, aunque haya correo de soporte', async () => {
+    const antes = envio.llamadas.length;
+    expect((await sendBrandMail({ to: 'ana@cliente.test', subject: 'Aviso', heading: 'Aviso', paragraphs: ['Texto'], noReply: true })).ok).toBe(true);
+    expect(envio.llamadas[antes].body).not.toHaveProperty('replyTo');
+    expect((await sendBrandMail({ to: 'ana@cliente.test', subject: 'Aviso', heading: 'Aviso', paragraphs: ['Texto'] })).ok).toBe(true);
+    expect(envio.llamadas[antes + 1].body).toHaveProperty('replyTo', 'ayuda@nubimio.test');
+  });
+
+  it('las cabeceras propias viajan por los dos transportes', async () => {
+    const msg = { to: 'ana@cliente.test', subject: 'Hola', text: 'Texto', headers: { 'X-Skyway-Aviso': 'abc' } };
+    const antes = envio.llamadas.length;
+    await deliverMail(msg, { kind: 'test' });
+    expect(envio.llamadas[antes].body).toHaveProperty('headers', { 'X-Skyway-Aviso': 'abc' });
+    expect(construirMime({ host: 'smtp.test', port: 587, from: 'hola@nubimio.test' } as never, msg)).toContain('\r\nX-Skyway-Aviso: abc\r\n');
   });
 
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {
@@ -327,6 +346,20 @@ describe('una ruta existente que envía correo', () => {
     const enviado = envio.llamadas.at(-1)!.body;
     expect(enviado.html).toContain('#0bb5d8');
     expect(enviado.html).not.toMatch(/<img\b/i);
+  });
+
+  it('de la oportunidad al correo: el borrador no envía nada; al enviarlo, sale uno solo, al negocio', async () => {
+    updateProduct(createProduct({ name: 'Pack Arranque', price_cents: 12000, interval: 'one_off' }).id, { provision: '{"kind":"web"}' });
+    updateProduct(createProduct({ name: 'Renovación Pack Arranque', price_cents: 3900, interval: 'yearly' }).id, { first_charge_months: 12 });
+    guardarCaptacionOportunidad({ slug: 'asador', id_fuente: 'osm:asador', nombre: 'Asador', estado: 'presentada', datos: JSON.stringify({ correo: 'hola@asador.test' }) });
+    const borrador = await call('POST', '/api/captacion-admin/oportunidades/asador/presupuesto', admin(), { oferta: 'pack' });
+    expect(borrador.status, JSON.stringify(borrador.json)).toBe(201);
+    expect(envio.llamadas).toHaveLength(0);
+    const r = await call('POST', `/api/quotes/${borrador.json.quote.id}/send`, admin(), { sendEmail: true });
+    expect(r.json, JSON.stringify(r.json)).toMatchObject({ emailed: true, quote: { status: 'sent', email: 'hola@asador.test' } });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(JSON.stringify(envio.llamadas[0].body.to)).toContain('hola@asador.test');
+    expect(envio.llamadas[0].body.html).toContain(r.json.url);
   });
 });
 

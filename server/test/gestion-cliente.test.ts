@@ -453,6 +453,25 @@ describe('límites y autoservicio', () => {
     setAiAccountDefaults({ maxKeys: 100 });
   });
 
+  it('IA: pulsar dos veces «Crear clave» deja una sola clave; revocada, el nombre vuelve a servir', async () => {
+    const altas = () => listAudit({ limit: 500 }).filter((a) => a.action === 'portal_ai_key_created').length;
+    const antes = altas();
+    const dos = await Promise.all([1, 2].map(() => call('POST', A('/ai/keys'), portal(ownerA), { name: 'Doble pulsación' })));
+    expect(dos.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(dos.find((r) => r.status === 409)!.json.code).toBe('ai_key_name');
+    expect(altas()).toBe(antes + 1);
+
+    // La repetida dice lo que pasa también cuando la primera era la última posible.
+    const vivas = (await call('GET', A('/ai'), portal(ownerA))).json.liveKeys;
+    setAiAccountDefaults({ maxKeys: vivas });
+    expect((await call('POST', A('/ai/keys'), portal(ownerA), { name: ' doble PULSACIÓN ' })).json.code).toBe('ai_key_name');
+    setAiAccountDefaults({ maxKeys: 100 });
+
+    const id = dos.find((r) => r.status === 201)!.json.apiKey.id;
+    expect((await call('DELETE', A(`/ai/keys/${id}`), portal(ownerA))).status).toBeLessThan(300);
+    expect((await call('POST', A('/ai/keys'), portal(ownerA), { name: 'Doble pulsación' })).status).toBe(201);
+  });
+
   it('equipo: tope de usuarios de la cuenta', async () => {
     updateWorkspace(wsA.id, { max_members: 3 });
     const r = await call('POST', A('/team'), portal(ownerA), { email: 'nuevo@a.test', projectIds: [] });
@@ -791,7 +810,7 @@ describe('desgloses de consumo de IA', () => {
         keyId: key,
         provider: 'gemini',
         model: n % 2 ? 'gemini-a' : 'gemini-b',
-        billing: 'cost_plus',
+        billing: 'cost_plus',  incluida: false,
         currency: 'EUR',
         tokensIn: 10,
         tokensCacheRead: 0,
@@ -871,7 +890,11 @@ describe('correo de la cuenta en el panel', () => {
     ];
     const r = await call('GET', `/api/workspaces/${wsA.id}/mail/activity?limit=10`, adminS());
     expect(r.status, r.raw).toBe(200);
-    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', actor: 'Ana', detail: 'ana@a.test' }]);
+    // Un Mailway anterior no envía el nombre de la acción.
+    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', label: null, actor: 'Ana', detail: 'ana@a.test' }]);
+    Object.assign(extra.auditoria[0], { label: 'Buzón creado' });
+    const conNombre = await call('GET', `/api/workspaces/${wsA.id}/mail/activity?limit=10`, adminS());
+    expect(conNombre.json.entries[0].label).toBe('Buzón creado');
     mw.down = true;
     const caido = await call('GET', `/api/workspaces/${wsA.id}/mail/activity`, adminS());
     expect([caido.status, caido.json.code]).toEqual([502, 'mail_unavailable']);

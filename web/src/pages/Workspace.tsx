@@ -5,13 +5,16 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Boxes,
+  Check,
   CreditCard,
   Cpu,
   Download,
+  FileCheck,
   Gauge,
   HardDrive,
   KeyRound,
   Layers,
+  MailCheck,
   MemoryStick,
   Ban,
   Pause,
@@ -30,15 +33,22 @@ import {
 import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
+import { OpcionesDeCatalogo } from '../components/OpcionesDeCatalogo';
 import { QuotaMeter } from '../components/QuotaMeter';
-import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
-import { ActividadTab } from '../components/cuenta/ActividadTab';
-import { CorreoTab } from '../components/cuenta/CorreoTab';
-import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
+import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
+import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
-// Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
+import { estadoDeCuenta } from '../cuentas';
+import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
+import { importesDeCobro } from '../components/contabilidad/contabilidad';
+// La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
+const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
+const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
+const CorreoTab = lazy(() => import('../components/cuenta/CorreoTab').then((m) => ({ default: m.CorreoTab })));
+const DatosTab = lazy(() => import('../components/cuenta/DatosTab').then((m) => ({ default: m.DatosTab })));
+// Gráficos de la pestaña «Uso».
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
   BillingProfile,
@@ -63,7 +73,10 @@ import {
   WorkspaceProject,
   WorkspaceUsage,
 } from '../types';
-import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, timeAgo } from '../utils';
+import { SIN_INFORMAR } from '../datosCliente';
+import { cobroDe } from '../lanzamiento';
+import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo } from '../utils';
+import { EnLinea, MenuFila, descargar } from '../components/listas';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -99,7 +112,7 @@ const DIMS: {
   step: number;
   min: number;
 }[] = [
-  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${round2(n)} núcl.`, step: 0.5, min: 0.1 },
+  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${fmtNum(n)} ${n === 1 ? 'núcleo' : 'núcleos'}`, step: 0.5, min: 0.1 },
   { key: 'memoryMb', alloc: 'memoryMb', label: 'Memoria', icon: <MemoryStick size={14} />, fmt: fmtMb, step: 512, min: 128 },
   { key: 'diskMb', alloc: 'diskMb', label: 'Disco', icon: <HardDrive size={14} />, fmt: fmtMb, step: 1024, min: 256 },
   { key: 'maxProjects', alloc: 'projects', label: 'Proyectos', icon: <Boxes size={14} />, fmt: (n) => String(n), step: 1, min: 1 },
@@ -111,7 +124,7 @@ type ModoSel = 'heredar' | ConsumptionMode;
 const MODO_TXT: Record<ConsumptionMode, string> = { cerrado: 'Cerrado', ampliable: 'Ampliable', sin_tope: 'Sin tope' };
 const MODO_AYUDA: Record<ConsumptionMode, string> = {
   cerrado: 'La cuenta no consume más de su cuota: la suma de los límites de sus servicios no la supera. No se factura uso.',
-  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. Lo consumido por encima de la cuota se factura.',
+  ampliable: 'Los servicios pueden pasar de la cuota hasta el tope. El consumo por encima de la cuota se factura.',
   sin_tope: 'La cuota no limita el consumo: un servicio sin límite puede usar todos los recursos del servidor.',
 };
 /** Qué mide «núcleo·h», allí donde aparece. */
@@ -214,7 +227,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
   const cap = consumo.cap;
   const usoAhora = (key: QuotaKey): string | null => {
     if (!ahora.data?.available) return null;
-    if (key === 'cpuCores') return `${round2(ahora.data.cpuCores)} núcl.`;
+    if (key === 'cpuCores') return `${fmtNum(ahora.data.cpuCores)} núcleos`;
     if (key === 'memoryMb') return fmtMb(ahora.data.memoryMb);
     return null;
   };
@@ -242,7 +255,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         </div>
         <p className="mb-4 text-xs text-subtle">
           {isAdmin ? 'Suma de todos los proyectos de la cuenta; los servicios en ejecución aplican el cambio al volver a desplegar.' : 'Suma de todos los proyectos de la cuenta; la define tu proveedor.'}{' '}
-          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es lo que consumen en este momento.
+          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es su consumo en este momento.
         </p>
 
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -261,7 +274,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
             const notas = esComputo
               ? [
                   uso != null ? `Uso ahora: ${uso}` : null,
-                  techo != null && techo > ceiling + 1e-9 ? `Cuota: ${d.fmt(ceiling)} · techo ampliable: ${d.fmt(techo)}` : null,
+                  techo != null && techo > ceiling + 1e-9 ? `Cuota: ${d.fmt(ceiling)} · tope ampliable: ${d.fmt(techo)}` : null,
                 ].filter(Boolean).join(' · ')
               : '';
             // En «ampliable» la barra se mide contra el techo: reservar por
@@ -351,10 +364,10 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           </p>
           {isAdmin && modo === 'ampliable' && (
             <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
-              <Field label="Techo de CPU (núcleos)" hint="Vacío: el del plan o la cuota">
+              <Field label="Tope de CPU (núcleos)" hint="Vacío: el del plan o la cuota">
                 <input className="input tnum" type="number" inputMode="decimal" min={0.1} step="0.5" value={techoCpu} onChange={(e) => setTechoCpu(e.target.value)} />
               </Field>
-              <Field label="Techo de RAM (MB)" hint="Vacío: el del plan o la cuota">
+              <Field label="Tope de RAM (MB)" hint="Vacío: el del plan o la cuota">
                 <input className="input tnum" type="number" inputMode="numeric" min={128} step={256} value={techoMem} onChange={(e) => setTechoMem(e.target.value)} />
               </Field>
             </div>
@@ -432,7 +445,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
                       {l.aviso && <p className="mt-0.5 text-err">{l.aviso}</p>}
                     </td>
                     <td className="tnum px-3 py-2 text-right">
-                      {l.cpus > 0 ? `${round2(l.cpus)} núcl.` : '—'}
+                      {l.cpus > 0 ? `${fmtNum(l.cpus)} ${l.cpus === 1 ? 'núcleo' : 'núcleos'}` : '—'}
                       {l.cpuAsignada && <span className="text-subtle"> nuevo</span>}
                     </td>
                     <td className="tnum px-3 py-2 text-right">
@@ -657,11 +670,12 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
   const projectName = (id: string) => detail.projects.find((p) => p.id === id)?.name ?? id;
   const toggleProject = (id: string) =>
     setDraft((d) => (d ? { ...d, projectIds: d.projectIds.includes(id) ? d.projectIds.filter((p) => p !== id) : [...d.projectIds, id] } : d));
+  const enlace = useEnlaceContrasena(ws.id, isAdmin);
   // Copia ordenada: los datos de react-query no se mutan.
   const members = useMemo(() => [...detail.members].sort((a, b) => a.email.localeCompare(b.email, 'es')), [detail.members]);
 
   return (
-    <section className="card overflow-hidden">
+    <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Usuarios de la cuenta</h2>
@@ -677,42 +691,29 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
         <p className="px-4 py-8 text-center text-xs text-subtle">No hay usuarios. Crea uno para dar acceso a esta cuenta.</p>
       ) : (
         members.map((m, i) => (
-          <div key={m.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
+          <div key={m.id} className={cx('flex items-center gap-2 py-2.5 pl-4 pr-2', i > 0 && 'border-t border-line')}>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate text-sm font-medium">{m.email}</span>
-                <Chip size="sm" tone={m.role === 'owner' ? 'info' : 'neutral'}>
-                  {m.role === 'owner' ? 'propietario' : 'miembro'}
-                </Chip>
-              </div>
+              <p className="text-sm font-medium [overflow-wrap:anywhere]">{m.email}</p>
               <p className="mt-0.5 text-xs text-subtle">
-                {m.role === 'owner'
-                  ? 'acceso a todos los proyectos de la cuenta'
-                  : m.projectIds.length === 0
-                    ? 'sin proyectos asignados'
-                    : m.projectIds.map(projectName).join(', ')}
-                {' · '}alta {timeAgo(m.created_at)}
+                <EnLinea
+                  datos={[
+                    m.role === 'owner' ? 'Propietario' : 'Miembro',
+                    // Un propietario entra en todos los proyectos: solo se dice de quien tiene unos cuantos.
+                    m.role !== 'owner' && (m.projectIds.length === 0 ? 'sin proyectos' : m.projectIds.map(projectName).join(', ')),
+                    `alta ${timeAgo(m.created_at)}`,
+                  ]}
+                />
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <EnlaceContrasenaBoton workspaceId={ws.id} member={m} isAdmin={isAdmin} />
-              <button onClick={() => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds })} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar">
-                <Pencil size={14} />
-              </button>
-              {isAdmin && (
-                <button
-                  onClick={() => { setMoveTarget(''); setToMove(m); }}
-                  className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                  title="Mover a otra cuenta"
-                  aria-label="Mover a otra cuenta"
-                >
-                  <ArrowRightLeft size={14} />
-                </button>
-              )}
-              <button onClick={() => setToDelete(m)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar" aria-label="Eliminar">
-                <Trash2 size={14} />
-              </button>
-            </div>
+            <MenuFila
+              de={m.email}
+              acciones={[
+                { texto: 'Editar', icono: <Pencil size={14} />, onClick: () => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds }) },
+                ...(enlace.puede(m) ? [{ texto: 'Enviar enlace de contraseña', icono: <MailCheck size={14} />, onClick: () => enlace.enviar(m), disabled: enlace.enviandoA === m.id }] : []),
+                ...(isAdmin ? [{ texto: 'Mover a otra cuenta', icono: <ArrowRightLeft size={14} />, onClick: () => { setMoveTarget(''); setToMove(m); } }] : []),
+                { texto: 'Eliminar', icono: <Trash2 size={14} />, onClick: () => setToDelete(m), peligro: true },
+              ]}
+            />
           </div>
         ))
       )}
@@ -836,7 +837,7 @@ function Insight({ label, value, unit, trend, hint }: { label: string; value: st
         {trend != null && trend !== 0 && (
           <span className={cx('ml-auto flex items-center gap-0.5 text-xs font-medium', trend > 0 ? 'text-warn' : 'text-ok')}>
             {trend > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-            {Math.abs(trend)}%
+            {fmtPct(Math.abs(trend))}
           </span>
         )}
       </div>
@@ -857,14 +858,13 @@ function UsoTab({ detail }: { detail: Detail }) {
   const usage = useQuery({ queryKey: ['ws-usage-series', ws.id, days], queryFn: () => api.get<UsageSeries>(`/workspaces/${ws.id}/usage/series?days=${days}`) });
   const data = usage.data;
   const series = data?.series ?? [];
-  const round1 = (n: number) => Math.round(n * 10) / 10;
   const cpuTotal = series.reduce((a, p) => a + p.cpuCoreHours, 0);
   const ramTotal = series.reduce((a, p) => a + p.ramGbHours, 0);
   const reservedCpuH = ws.quota.cpuCores * days * 24;
   const util = reservedCpuH > 0 ? Math.round((cpuTotal / reservedCpuH) * 100) : 0;
   const cpuTrend = trendPct(series.map((p) => p.cpuCoreHours));
   const ramTrend = trendPct(series.map((p) => p.ramGbHours));
-  const monthlyCpu = days > 0 ? round1((cpuTotal / days) * 30) : 0;
+  const monthlyCpu = days > 0 ? (cpuTotal / days) * 30 : 0;
   const labelFor = (t: number) => fmtAxisTime(t, days * 24);
   // De mayor a menor consumo: la lista es un ranking, no un listado. Copia
   // ordenada para no mutar la caché de react-query.
@@ -893,18 +893,18 @@ function UsoTab({ detail }: { detail: Detail }) {
         </div>
       ) : (
         <>
-          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es lo mismo para la memoria: 1 GB ocupado durante 1 hora.</p>
+          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es la medida equivalente para la memoria: 1 GB ocupado durante 1 hora.</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Insight label="CPU acumulada" value={String(round1(cpuTotal))} unit="núcleo·h" trend={cpuTrend} />
-            <Insight label="Memoria acumulada" value={String(round1(ramTotal))} unit="GB·h" trend={ramTrend} />
-            <Insight label="Utilización de CPU" value={`${util}%`} hint={`de la cuota (${ws.quota.cpuCores} núcleos)`} />
-            <Insight label="Estimación mensual" value={String(monthlyCpu)} unit="núcleo·h/mes" hint="Al ritmo de consumo actual" />
+            <Insight label="CPU acumulada" value={fmtNum(cpuTotal, 1)} unit="núcleo·h" trend={cpuTrend} />
+            <Insight label="Memoria acumulada" value={fmtNum(ramTotal, 1)} unit="GB·h" trend={ramTrend} />
+            <Insight label="Utilización de CPU" value={fmtPct(util)} hint={`de la cuota (${fmtNum(ws.quota.cpuCores)} núcleos)`} />
+            <Insight label="Estimación mensual" value={fmtNum(monthlyCpu, 1)} unit="núcleo·h/mes" hint="Al ritmo de consumo actual" />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Suspense fallback={<><Skeleton className="h-56 w-full" /><Skeleton className="h-56 w-full" /></>}>
-              <UsageBars title="CPU consumida (núcleo·h)" points={series.map((p) => ({ t: p.t, value: p.cpuCoreHours }))} color="var(--color-chart-1)" format={(v) => String(round1(v))} labelFor={labelFor} />
-              <UsageBars title="Memoria consumida (GB·h)" points={series.map((p) => ({ t: p.t, value: p.ramGbHours }))} color="var(--color-chart-2)" format={(v) => String(round1(v))} labelFor={labelFor} />
+              <UsageBars title="CPU consumida (núcleo·h)" points={series.map((p) => ({ t: p.t, value: p.cpuCoreHours }))} color="var(--color-chart-1)" format={(v) => fmtNum(v, 1)} labelFor={labelFor} />
+              <UsageBars title="Memoria consumida (GB·h)" points={series.map((p) => ({ t: p.t, value: p.ramGbHours }))} color="var(--color-chart-2)" format={(v) => fmtNum(v, 1)} labelFor={labelFor} />
             </Suspense>
           </div>
 
@@ -922,7 +922,7 @@ function UsoTab({ detail }: { detail: Detail }) {
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface2">
                       <div className="h-full w-full origin-left rounded-full bg-acc transition-transform duration-500" style={{ transform: `scaleX(${Math.min(1, Math.max(0, p.cpuCoreHours / maxProj))})` }} />
                     </div>
-                    <span className="w-24 shrink-0 text-right text-xs tnum text-sub">{round1(p.cpuCoreHours)} núcleo·h</span>
+                    <span className="w-24 shrink-0 text-right text-xs tnum text-sub">{fmtNum(p.cpuCoreHours, 1)} núcleo·h</span>
                   </div>
                 ))}
               </div>
@@ -936,13 +936,15 @@ function UsoTab({ detail }: { detail: Detail }) {
 
 // ---------------- Facturación ----------------
 
-const INV_TONE: Record<string, 'neutral' | 'info' | 'ok' | 'warn'> = {
+const INV_TONE: Record<string, 'neutral' | 'info' | 'ok'> = {
   draft: 'neutral',
   issued: 'info',
   paid: 'ok',
-  void: 'warn',
+  void: 'neutral',
 };
-const INV_LABEL: Record<string, string> = { draft: 'borrador', issued: 'emitida', paid: 'pagada', void: 'anulada' };
+/** El estado de una factura para quien lo lee: quien la cobra la ve «Cobrada»; el cliente, «Pagada». */
+const estadoDeFactura = (status: string, isAdmin: boolean): string =>
+  ({ draft: 'Borrador', issued: 'Emitida', paid: isAdmin ? 'Cobrada' : 'Pagada', void: 'Anulada' })[status] ?? status;
 
 /**
  * Historial de plan por tramos. Explica por qué una factura reparte el mes entre
@@ -986,9 +988,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const [editing, setEditing] = useState<Invoice | null>(null);
   const [viewing, setViewing] = useState<Invoice | null>(null);
   const [rectifying, setRectifying] = useState<Invoice | null>(null);
-  // Emitir y marcar pagada son irreversibles: se confirman en un modal propio en
+  // Emitir y marcar como cobrada son irreversibles: se confirman en un modal propio en
   // vez de con `window.confirm`, que en móvil sale como diálogo del sistema.
   const [confirming, setConfirming] = useState<{ inv: Invoice; status: 'issued' | 'paid' } | null>(null);
+  const [cobrado, setCobrado] = useState(0);
   // Borrar un borrador también se confirma: la papelera está pegada a «Emitir» y
   // un toque de más en móvil se llevaba el trabajo de revisar las líneas.
   const [deleting, setDeleting] = useState<Invoice | null>(null);
@@ -1017,7 +1020,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const setStatus = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/invoices/${id}`, { status }),
+    mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/invoices/${id}`, { status, ...(status === 'paid' && cobrado > 0 ? { paidCents: cobrado } : {}) }),
     onSuccess: () => { toast('Factura actualizada', 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -1038,6 +1041,15 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
+  // Emitir es un acto legal IRREVERSIBLE: numera la factura en la serie y la congela. A partir de ahí
+  // solo se corrige con una rectificativa, así que se confirma antes.
+  const emitir = (inv: Invoice) => setConfirming({ inv, status: 'issued' });
+  // «Cobrada» es un estado terminal: no admite vuelta atrás.
+  const marcarCobrada = (inv: Invoice) => {
+    setCobrado(importesDeCobro(inv)[0]);
+    setConfirming({ inv, status: 'paid' });
+  };
+
   const alertsQ = useQuery({ queryKey: ['ws-alerts', ws.id], queryFn: () => api.get<{ alerts: WorkspaceAlert[] }>(`/workspaces/${ws.id}/alerts`) });
   const u = usage.data;
   const alerts = alertsQ.data?.alerts ?? [];
@@ -1045,20 +1057,21 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   return (
     <div className="flex flex-col gap-5">
       {dunLabel && (
-        <div className={cx('flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
-          <span className="font-semibold">{dunLabel}.</span>
-          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
-        </div>
+        <p className={cx('rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
+          <span className="font-semibold">{dunLabel}.</span>{' '}
+          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_issue ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
+        </p>
       )}
+      {isAdmin && ws.overdue_notice_issue && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} motivo={ws.overdue_notice_issue} onChanged={invalidate} />}
       {alerts.length > 0 && (
         <section className="card overflow-hidden">
           <h2 className="border-b border-line px-4 py-2.5 eyebrow text-subtle">Avisos de la cuenta</h2>
           {alerts.slice(0, 5).map((a, i) => (
             <div key={a.id} className={cx('px-4 py-2.5', i > 0 && 'border-t border-line')}>
-              <div className="flex items-center gap-2">
-                <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', a.severity === 'critical' || a.severity === 'serious' ? 'bg-err' : a.severity === 'warning' ? 'bg-warn' : 'bg-info')} />
-                <span className="text-sm font-medium">{a.title}</span>
-                <span className="ml-auto text-xs text-subtle">{timeAgo(a.ts)}</span>
+              <div className="flex items-baseline gap-2">
+                <span className={cx('h-1.5 w-1.5 shrink-0 -translate-y-px rounded-full', a.severity === 'critical' || a.severity === 'serious' ? 'bg-err' : a.severity === 'warning' ? 'bg-warn' : 'bg-info')} />
+                <span className="min-w-0 text-sm font-medium">{a.title}</span>
+                <span className="ml-auto shrink-0 text-xs text-subtle">{timeAgo(a.ts)}</span>
               </div>
               <p className="mt-0.5 pl-3.5 text-xs text-sub">{a.message}</p>
             </div>
@@ -1072,20 +1085,20 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           <Skeleton className="h-16 w-full" />
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="CPU" value={u ? `${u.cpuCoreHours}` : '—'} unit="núcleo·h" />
-            <Stat label="Memoria" value={u ? `${u.ramGbHours}` : '—'} unit="GB·h" />
-            <Stat label="Pico CPU" value={u ? `${u.cpuMaxCores}` : '—'} unit="núcleos" />
-            <Stat label="Pico disco" value={u ? `${u.diskMaxGb}` : '—'} unit="GB" />
+            <Stat label="CPU" value={u ? fmtNum(u.cpuCoreHours) : '—'} unit="núcleo·h" />
+            <Stat label="Memoria" value={u ? fmtNum(u.ramGbHours) : '—'} unit="GB·h" />
+            <Stat label="Pico CPU" value={u ? fmtNum(u.cpuMaxCores) : '—'} unit="núcleos" />
+            <Stat label="Pico disco" value={u ? fmtNum(u.diskMaxGb) : '—'} unit="GB" />
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'gratis' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
+          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'sin coste' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
         </p>
       </section>
 
       <HistorialPlan detail={detail} />
 
-      <section className="card overflow-hidden">
+      <section className="card">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
           <h2 className="min-w-0 text-base font-semibold">Facturas</h2>
           {isAdmin && (
@@ -1120,85 +1133,84 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           />
         ) : (
           data!.invoices.map((inv, i) => (
-            <div key={inv.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
-              <button onClick={() => setViewing(inv)} className="min-w-0 flex-1 text-left">
-                <div className="flex flex-wrap items-center gap-2">
-                  {inv.number && <span className="font-mono text-xs text-subtle">{inv.number}</span>}
-                  <span className="text-sm font-semibold tnum">{fmtMoney(inv.total_cents, inv.currency)}</span>
-                  <StatusBadge tone={INV_TONE[inv.status]} label={INV_LABEL[inv.status]} dot={false} className="text-micro" />
-                </div>
-                <p className="mt-0.5 text-xs text-subtle">
-                  {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
-                  {periodoDe(inv)}
-                  {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
-                      con «> 0» desaparecían de la línea. */}
-                  {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
-                  {inv.irpf_cents !== 0 ? ` · IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}` : ''}
-                  {inv.paid_at ? ` · pagada ${timeAgo(inv.paid_at)}` : inv.issued_at ? ` · emitida ${timeAgo(inv.issued_at)}` : ''}
-                </p>
-              </button>
-              <div className="flex shrink-0 flex-wrap items-center gap-1">
-                {/* La factura en PDF la descarga TAMBIÉN el cliente: es suya. El
-                    resto de acciones (cobrar, emitir, rectificar) son del admin. */}
-                <a
-                  href={`/api/invoices/${inv.id}/pdf`}
-                  download
-                  className="inline-flex rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                  title="Descargar la factura en PDF"
-                  aria-label="Descargar la factura en PDF"
-                >
-                  <Download size={14} />
-                </a>
-              </div>
-              {isAdmin && (
-                <div className="flex shrink-0 flex-wrap items-center gap-1">
-                  {data?.stripeEnabled && inv.status !== 'paid' && inv.status !== 'void' && inv.total_cents > 0 && (
-                    <Button size="sm" variant="ghost" loading={stripeLink.isPending} onClick={() => stripeLink.mutate(inv.id)}>
-                      <CreditCard size={13} /> Cobrar
-                    </Button>
-                  )}
-                  {inv.status !== 'draft' && inv.status !== 'void' && (
-                    <button
-                      onClick={() => email.mutate(inv.id)}
-                      disabled={email.isPending}
-                      className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt disabled:opacity-50 max-sm:p-2.5"
-                      title="Enviar la factura al correo electrónico de facturación del cliente"
-                      aria-label="Enviar la factura al cliente"
-                    >
-                      <Send size={14} />
-                    </button>
-                  )}
-                  {/* Una factura emitida es inmutable: solo se editan/borran los borradores. */}
-                  {inv.status === 'draft' && (
-                    <>
-                      <button onClick={() => setEditing(inv)} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar líneas" aria-label="Editar líneas">
-                        <Pencil size={14} />
-                      </button>
-                      {/* Emitir es un acto legal IRREVERSIBLE: numera la factura en
-                          la serie y la congela. A partir de ahí solo se corrige con
-                          una rectificativa, así que se confirma antes. */}
-                      <Button size="sm" variant="ghost" onClick={() => setConfirming({ inv, status: 'issued' })}>
-                        Emitir
-                      </Button>
-                      <button onClick={() => setDeleting(inv)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar borrador" aria-label="Eliminar borrador">
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  )}
-                  {inv.status === 'issued' && (
-                    // «Pagada» es un estado terminal: no admite vuelta atrás.
-                    <Button size="sm" variant="ghost" onClick={() => setConfirming({ inv, status: 'paid' })}>
-                      Marcar como pagada
-                    </Button>
-                  )}
-                  {/* Una factura emitida no se edita: se corrige con una rectificativa. */}
-                  {(inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa' && (
-                    <button onClick={() => setRectifying(inv)} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Emitir factura rectificativa" aria-label="Emitir factura rectificativa">
-                      <Undo2 size={14} />
-                    </button>
-                  )}
-                </div>
+            // La fila entera abre la factura: el botón es su número, y su zona ocupa toda la fila.
+            <div
+              key={inv.id}
+              className={cx(
+                'relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 py-2.5 pl-4 pr-2 transition-colors duration-[--dur-1] last:rounded-b-xl hover:bg-surface2/60',
+                i > 0 && 'border-t border-line',
               )}
+            >
+              <div className="min-w-0">
+                <button type="button" onClick={() => setViewing(inv)} className="rounded text-left text-sm font-medium after:absolute after:inset-0">
+                  {inv.number ?? 'Borrador'}
+                </button>
+                <p className="mt-0.5 text-xs text-subtle">
+                  <EnLinea
+                    datos={[
+                      // Un borrador ya lo dice donde iría su número.
+                      inv.number && <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />,
+                      `${inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}${periodoDe(inv)}`,
+                      // !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y con «> 0» desaparecían de la línea.
+                      inv.tax_cents !== 0 && `IVA ${fmtMoney(inv.tax_cents, inv.currency)}`,
+                      inv.irpf_cents !== 0 && `IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}`,
+                      inv.paid_at ? `${isAdmin ? 'cobrada' : 'pagada'} ${timeAgo(inv.paid_at)}` : inv.issued_at && `emitida ${timeAgo(inv.issued_at)}`,
+                    ]}
+                  />
+                </p>
+              </div>
+              <span className={cx('whitespace-nowrap text-sm font-semibold tnum', inv.status === 'void' && 'text-subtle line-through')}>{fmtMoney(inv.total_cents, inv.currency)}</span>
+              <div className="relative flex items-center gap-1">
+                {isAdmin && inv.status === 'draft' && (
+                  <Button size="sm" variant="secondary" className="max-sm:hidden" onClick={() => emitir(inv)}>
+                    Emitir
+                  </Button>
+                )}
+                {isAdmin && inv.status === 'issued' && (
+                  <Button size="sm" variant="secondary" className="max-sm:hidden" onClick={() => marcarCobrada(inv)}>
+                    Marcar como cobrada
+                  </Button>
+                )}
+                {/* La factura en PDF la descarga TAMBIÉN el cliente: es suya. Lo demás
+                    (cobrar, emitir, rectificar) es del administrador. */}
+                {isAdmin ? (
+                  <MenuFila
+                    de={inv.number ? `la factura ${inv.number}` : 'este borrador'}
+                    acciones={[
+                      ...(inv.status === 'draft'
+                        ? [
+                            { texto: 'Emitir', icono: <FileCheck size={14} />, onClick: () => emitir(inv), soloMovil: true },
+                            // Una factura emitida es inmutable: solo se editan y se borran los borradores.
+                            { texto: 'Editar líneas', icono: <Pencil size={14} />, onClick: () => setEditing(inv) },
+                          ]
+                        : []),
+                      ...(inv.status === 'issued' ? [{ texto: 'Marcar como cobrada', icono: <Check size={14} />, onClick: () => marcarCobrada(inv), soloMovil: true }] : []),
+                      ...(inv.status === 'issued' || inv.status === 'paid'
+                        ? [{ texto: 'Enviar por correo al cliente', icono: <Send size={14} />, onClick: () => email.mutate(inv.id), disabled: email.isPending }]
+                        : []),
+                      ...(data?.stripeEnabled && inv.status !== 'paid' && inv.status !== 'void' && inv.total_cents > 0
+                        ? [{ texto: 'Crear enlace de pago', icono: <CreditCard size={14} />, onClick: () => stripeLink.mutate(inv.id), disabled: stripeLink.isPending }]
+                        : []),
+                      { texto: 'Descargar PDF', icono: <Download size={14} />, onClick: () => descargar(`/api/invoices/${inv.id}/pdf`) },
+                      // Una factura emitida no se edita: se corrige con una rectificativa.
+                      ...((inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa'
+                        ? [{ texto: 'Emitir rectificativa', icono: <Undo2 size={14} />, onClick: () => setRectifying(inv) }]
+                        : []),
+                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => setDeleting(inv), peligro: true }] : []),
+                    ]}
+                  />
+                ) : (
+                  <a
+                    href={`/api/invoices/${inv.id}/pdf`}
+                    download
+                    className="inline-flex rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
+                    title="Descargar la factura en PDF"
+                    aria-label="Descargar la factura en PDF"
+                  >
+                    <Download size={14} />
+                  </a>
+                )}
+              </div>
             </div>
           ))
         )}
@@ -1221,18 +1233,20 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           if (!confirming) return;
           setStatus.mutate({ id: confirming.inv.id, status: confirming.status }, { onSettled: () => setConfirming(null) });
         }}
-        title={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir la factura'}
+        title={confirming?.status === 'paid' ? 'Marcar como cobrada' : 'Emitir la factura'}
         message={
           confirming?.status === 'paid'
-            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(confirming.inv.total_cents, confirming.inv.currency)} pasará a pagada. Es un estado definitivo que no se puede deshacer.`
+            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(cobrado, confirming.inv.currency)} pasará a cobrada. Es un estado definitivo que no se puede deshacer.`
             : confirming
               ? `Se emitirá esta factura por ${fmtMoney(confirming.inv.total_cents, confirming.inv.currency)}. Al emitirla recibe número de serie y queda bloqueada: ya no podrá editarse ni eliminarse, solo corregirse mediante una factura rectificativa.`
               : ''
         }
-        confirmLabel={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir'}
+        confirmLabel={confirming?.status === 'paid' ? 'Marcar como cobrada' : 'Emitir'}
         confirmVariant="primary"
         loading={setStatus.isPending}
-      />
+      >
+        {confirming?.status === 'paid' && <ImporteCobrado inv={confirming.inv} value={cobrado} onChange={setCobrado} />}
+      </ConfirmModal>
 
       <ConfirmModal
         open={!!deleting}
@@ -1262,12 +1276,13 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [reason, setReason] = useState('');
+  const [cause, setCause] = useState<'R1' | 'R3' | 'R4'>('R1');
   const [correct, setCorrect] = useState(false);
   const [lines, setLines] = useState(invoice.lines.map((l) => ({ uid: lineUid(), label: l.label, qty: l.qty, unit: l.unitCents / 100, taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0 })));
 
   const rectify = useMutation({
     mutationFn: () => {
-      const payload: Record<string, unknown> = { reason: reason.trim() };
+      const payload: Record<string, unknown> = { reason: reason.trim(), cause };
       if (correct) {
         payload.lines = lines
           .filter((l) => l.label.trim())
@@ -1290,6 +1305,15 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
         <Field label="Motivo de la rectificación" hint="Obligatorio; se muestra en la factura">
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Por ejemplo: error en el importe, descuento acordado, pedido cancelado" />
         </Field>
+        {invoice.invoice_type !== 'simplificada' && (
+          <Field label="Causa" hint="Se anota en el libro registro de facturas.">
+            <select className="input sm:max-w-sm" value={cause} onChange={(e) => setCause(e.target.value as typeof cause)}>
+              <option value="R1">Devolución, baja o descuento</option>
+              <option value="R4">Error en los datos</option>
+              <option value="R3">Factura impagada (art. 80.cuatro)</option>
+            </select>
+          </Field>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
           Corregir importes (en caso contrario, se anula la factura por completo)
@@ -1382,7 +1406,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
             <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
-            <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
+            <StatusBadge tone={INV_TONE[invoice.status]} label={estadoDeFactura(invoice.status, false)} className="mt-1" />
           </div>
         </div>
 
@@ -1468,7 +1492,7 @@ function Stat({ label, value, unit }: { label: string; value: string; unit: stri
 function EMPTY_INVOICE(workspaceId: string, currency: string): Invoice {
   return {
     id: '', workspace_id: workspaceId, series_id: null, number: null, invoice_type: 'normal',
-    rectifies_invoice_id: null, rectify_reason: null, period_start: Date.now(), period_end: Date.now(),
+    rectifies_invoice_id: null, rectify_reason: null, rectify_cause: null, period_start: Date.now(), period_end: Date.now(),
     operation_date: null, status: 'draft', currency, subtotal_cents: 0, tax_cents: 0, tax_rate: 0,
     tax_breakdown: [], vat_regime: 'general', legal_mentions: null, irpf_rate: 0, irpf_cents: 0, total_cents: 0,
     lines: [{ label: '', kind: 'custom', qty: 1, unitCents: 0, amountCents: 0 }], plan_name: null,
@@ -1493,7 +1517,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
     // incluidas donde no las había.
     invoice.lines.map((l) => ({
       uid: lineUid(), label: l.label, kind: l.kind ?? 'custom', qty: l.qty, unit: l.unitCents / 100,
-      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId,
+      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId,
     })),
   );
   const base = lines.reduce((s, l) => s + Math.round(l.qty * l.unit * 100), 0);
@@ -1506,7 +1530,9 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           .filter((l) => l.label.trim())
           // `chargeId` viaja de vuelta: es lo que dice al servidor qué cargos
           // puntuales siguen en la factura y cuáles vuelven a estar pendientes.
-          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId })),
+          // `annualFee` y `recomendacionId`, igual: sin ellos la anualidad se
+          // cobraría otra vez y el descuento volvería a estar pendiente.
+          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId })),
       };
       return isNew ? api.post(`/workspaces/${workspaceId}/invoices`, payload) : api.patch(`/invoices/${invoice.id}`, payload);
     },
@@ -1542,7 +1568,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           </div>
         ))}
         </div>
-        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, chargeId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
+        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, annualFee: undefined, chargeId: undefined, recomendacionId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
           + Añadir línea
         </button>
         {/* La suma de las líneas es la BASE IMPONIBLE, no el total: rotularla
@@ -1563,9 +1589,9 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
 }
 
 const SUB_STATUS: Record<Subscription['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
-  active: { tone: 'ok', label: 'activa' },
-  paused: { tone: 'warn', label: 'pausada' },
-  cancelled: { tone: 'neutral', label: 'cancelada' },
+  active: { tone: 'ok', label: 'Activa' },
+  paused: { tone: 'warn', label: 'Pausada' },
+  cancelled: { tone: 'neutral', label: 'Cancelada' },
 };
 
 /** Suscripciones y cargos puntuales que el cliente tiene contratados del catálogo. */
@@ -1583,17 +1609,17 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
   const invalidate = () => { queryClient.invalidateQueries({ queryKey: ['ws-subs', workspaceId] }); onChanged(); };
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/subscriptions/${id}`, { status }),
-    onSuccess: () => { toast('Suscripción actualizada', 'ok'); invalidate(); },
+    onSuccess: () => { toast('Cuota actualizada', 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const delSub = useMutation({
     mutationFn: (id: string) => api.del(`/subscriptions/${id}`),
-    onSuccess: () => { toast('Suscripción eliminada', 'ok'); setToDelete(null); invalidate(); },
+    onSuccess: () => { toast('Cuota eliminada', 'ok'); setToDelete(null); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const delCharge = useMutation({
     mutationFn: (id: string) => api.del(`/charges/${id}`),
-    onSuccess: () => { toast('Cargo eliminado', 'ok'); setToDelete(null); invalidate(); },
+    onSuccess: () => { toast('Pago único eliminado', 'ok'); setToDelete(null); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
@@ -1611,7 +1637,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
         <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><Boxes size={15} className="shrink-0 text-acc-soft" /> Servicios contratados</h2>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" onClick={() => setCharge(true)}><Plus size={13} /> Pago único</Button>
-          <Button size="sm" onClick={() => setAdding(true)} disabled={subscribable.length === 0}><Plus size={13} /> Suscribir</Button>
+          <Button size="sm" onClick={() => setAdding(true)} disabled={subscribable.length === 0}><Plus size={13} /> Cuota</Button>
         </div>
       </div>
 
@@ -1621,7 +1647,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
         <ErrorState compact title="No se han podido cargar los servicios contratados" error={subsQ.error} onRetry={() => subsQ.refetch()} retrying={subsQ.isFetching} />
       ) : subs.length === 0 && charges.length === 0 ? (
         <p className="px-4 py-8 text-center text-xs text-subtle">
-          No hay servicios contratados. {activeProducts.length === 0 ? 'Crea primero productos en el catálogo.' : 'Suscribe la cuenta a un producto recurrente o añade un pago único del catálogo.'}
+          No hay servicios contratados. {activeProducts.length === 0 ? 'Crea primero productos en el catálogo.' : 'Añade una cuota o un pago único del catálogo.'}
         </p>
       ) : (
         <>
@@ -1629,16 +1655,21 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={s.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{s.product_name}</span>
-                  <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} dot={false} className="text-micro" />
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{s.service_group || s.product_name}</span>
+                  <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
-                  {s.billing_model === 'metered' || s.billing_model === 'tiered'
-                    ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
-                    : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
-                  {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
-                  {/* Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra. */}
-                  {s.status === 'active' && s.started_at > Date.now() && ` · primera cuota el ${fmtDate(s.started_at)}`}
+                  <EnLinea
+                    datos={[
+                      s.service_group && s.billing_model === 'subscription' && cobroDe(s),
+                      ...(s.billing_model === 'metered' || s.billing_model === 'tiered'
+                        ? [`${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'}`, 'por uso']
+                        : [`${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`]),
+                      s.frozen ? 'precio fijo' : 'precio de catálogo',
+                      // Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra.
+                      s.status === 'active' && s.started_at > Date.now() && `primera cuota el ${fmtDate(s.started_at)}`,
+                    ]}
+                  />
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -1655,17 +1686,17 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={c.id} className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{c.label}</span>
-                  <StatusBadge tone="info" label="cargo pendiente" dot={false} className="text-micro" />
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{c.label}</span>
+                  <StatusBadge tone="info" label="Pago único pendiente" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>
               </div>
-              <button onClick={() => setToDelete({ kind: 'charge', id: c.id, name: c.label })} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar cargo" aria-label="Eliminar cargo"><Trash2 size={14} /></button>
+              <button onClick={() => setToDelete({ kind: 'charge', id: c.id, name: c.label })} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar pago único" aria-label="Eliminar pago único"><Trash2 size={14} /></button>
             </div>
           ))}
         </>
       )}
-      <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">La factura del ciclo incluye estas suscripciones, su uso medido y los pagos únicos pendientes.</p>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">La factura del ciclo incluye estas cuotas, su uso medido y los pagos únicos pendientes.</p>
 
       <ConfirmModal
         open={!!toDelete}
@@ -1675,13 +1706,13 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
           if (toDelete.kind === 'sub') delSub.mutate(toDelete.id);
           else delCharge.mutate(toDelete.id);
         }}
-        title={toDelete?.kind === 'charge' ? 'Eliminar cargo' : 'Eliminar suscripción'}
+        title={toDelete?.kind === 'charge' ? 'Eliminar pago único' : 'Eliminar cuota'}
         message={
           toDelete?.kind === 'charge'
-            ? `El cargo «${toDelete.name}» no se incluirá en la próxima factura.`
+            ? `El pago único «${toDelete.name}» no se incluirá en la próxima factura.`
             : `«${toDelete?.name ?? ''}» dejará de facturarse a esta cuenta. Si tenía un precio pactado, se perderá.`
         }
-        confirmLabel={toDelete?.kind === 'charge' ? 'Eliminar' : 'Eliminar'}
+        confirmLabel="Eliminar"
         loading={delSub.isPending || delCharge.isPending}
       />
 
@@ -1710,11 +1741,11 @@ function AddSubscriptionModal({ workspaceId, products, onClose, onSaved }: { wor
   });
 
   return (
-    <Modal open onClose={onClose} title="Suscribir a un producto">
+    <Modal open onClose={onClose} title="Añadir una cuota">
       <div className="flex flex-col gap-3.5">
         <Field label="Producto del catálogo">
           <select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}{p.billing_model === 'subscription' ? `/${p.interval === 'yearly' ? 'año' : 'mes'}` : p.unit ? `/${p.unit}` : ''}</option>)}
+            <OpcionesDeCatalogo productos={products} />
           </select>
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1767,10 +1798,10 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
     <Modal open onClose={onClose} title="Añadir pago único">
       <div className="flex flex-col gap-3.5">
         {products.length > 0 && (
-          <Field label="Producto de pago único (catálogo)" hint="Completa automáticamente el concepto y el precio; también puede dejarse en «cargo libre»">
+          <Field label="Producto de pago único (catálogo)" hint="Completa automáticamente el concepto y el precio; también puede dejarse sin producto">
             <select className="input" value={productId} onChange={(e) => pickProduct(e.target.value)}>
-              <option value="">— Cargo libre (a medida) —</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}</option>)}
+              <option value="">Sin producto (concepto libre)</option>
+              <OpcionesDeCatalogo productos={products} />
             </select>
           </Field>
         )}
@@ -1790,10 +1821,10 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
   );
 }
 
-const KEY_STATUS: Record<WorkspaceApiKey['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
-  active: { tone: 'ok', label: 'activa' },
-  suspended: { tone: 'warn', label: 'suspendida' },
-  revoked: { tone: 'neutral', label: 'revocada' },
+const KEY_STATUS: Record<WorkspaceApiKey['status'], { tone: 'ok' | 'err' | 'neutral'; label: string }> = {
+  active: { tone: 'ok', label: 'Activa' },
+  suspended: { tone: 'err', label: 'Suspendida' },
+  revoked: { tone: 'neutral', label: 'Revocada' },
 };
 
 /** Claves de API de IA del cliente: acceso al gateway de los proveedores, con corte reversible. */
@@ -1844,7 +1875,10 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
 
       {q.data && !q.data.geminiConfigured && !q.data.anthropicConfigured && !q.data.openaiConfigured && (
         <p className="border-b border-line bg-warn/[.08] px-4 py-2 text-xs text-warn">
-          El gateway de IA todavía no tiene la clave de ningún proveedor (en Contabilidad → Gateway de IA). Las claves emitidas no funcionarán hasta que se añada alguna.
+          Falta la clave de un proveedor de IA: las claves emitidas todavía no funcionan.{' '}
+          <Link to="/accounting?tab=ia#gateway" className="font-semibold underline underline-offset-2">
+            Añadir
+          </Link>
         </p>
       )}
 
@@ -1867,7 +1901,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
               <p className="mt-0.5 text-xs text-subtle">
                 {k.allowed_models.length ? `${k.allowed_models.length} modelo(s) · ` : 'todos los modelos · '}
                 {k.rate_limit_rpm ? `${k.rate_limit_rpm}/min · ` : ''}
-                {k.last_used_at ? `último uso ${timeAgo(k.last_used_at)}` : 'todavía sin uso'}
+                {k.last_used_at ? `último uso: ${timeAgo(k.last_used_at)}` : 'sin uso'}
               </p>
               {k.budget_cents_month != null && (
                 <div className="mt-1.5 max-w-[220px]">
@@ -2023,7 +2057,7 @@ function AiPricingSection({ workspaceId, currency }: { workspaceId: string; curr
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{s.product_name}</span>
-                  <StatusBadge tone={s.frozen ? 'info' : 'neutral'} label={s.frozen ? 'precio propio' : 'precio global'} dot={false} className="text-micro" />
+                  <StatusBadge tone={s.frozen ? 'info' : 'neutral'} label={s.frozen ? 'Precio propio' : 'Precio global'} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">Global {fmtMoney(globalCents, currency)} · por {prod?.unit || 'ud'}</p>
               </div>
@@ -2181,7 +2215,7 @@ function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
                 </span>
               </span>
               <Button size="sm" variant="secondary" onClick={() => setQuitar({ id: n.id, numero: n.numero })}>
-                Quitar
+                Desvincular
               </Button>
             </li>
           ))}
@@ -2189,9 +2223,9 @@ function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
       )}
       <ConfirmModal
         open={!!quitar}
-        title="Quitar el número"
+        title="Desvincular el número"
         message={`${quitar?.numero ?? ''} dejará de poder consultar esta cuenta por WhatsApp hasta que se vuelva a verificar.`}
-        confirmLabel="Quitar"
+        confirmLabel="Desvincular"
         onConfirm={() => quitar && quitarNumero.mutate(quitar.id)}
         onClose={() => setQuitar(null)}
         loading={quitarNumero.isPending}
@@ -2206,7 +2240,7 @@ export default function WorkspacePage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   // `?tab=` permite enlazar a una pestaña (p. ej. las facturas desde un presupuesto).
-  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
+  const [pedida, setPedida] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
   const [toDelete, setToDelete] = useState(false);
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
@@ -2274,7 +2308,10 @@ export default function WorkspacePage() {
     { key: 'usuarios', label: 'Usuarios' },
     { key: 'actividad', label: 'Actividad' },
     { key: 'modulos', label: 'Módulos' },
+    ...(isAdmin ? [{ key: 'datos', label: 'Datos' }] : []),
   ];
+  // Un enlace antiguo a una pestaña que ya no está abre la primera, no una página vacía.
+  const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
     <div className="mx-auto max-w-[900px] px-4 py-7 sm:px-6 sm:py-9">
@@ -2284,11 +2321,12 @@ export default function WorkspacePage() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold">{ws.name}</h1>
-            <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} />
+            <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
+            <StatusBadge tone={estadoDeCuenta(ws).tone} label={estadoDeCuenta(ws).label} />
           </div>
           <p className="mt-1 text-sm text-sub">
-            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} proyectos · {ws.allocation.members} usuarios
+            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}
+            {ws.allocation.members} {ws.allocation.members === 1 ? 'usuario' : 'usuarios'}
           </p>
         </div>
         {isAdmin && (
@@ -2296,18 +2334,18 @@ export default function WorkspacePage() {
             <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
               <Rocket size={13} /> Ampliar servicios
             </Button>
-            {suspended ? (
+            {suspended && (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>
                 <Play size={13} /> Reactivar
               </Button>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('suspended')} loading={setStatus.isPending}>
-                <Pause size={13} /> Suspender
-              </Button>
             )}
-            <button onClick={() => setToDelete(true)} className="inline-flex items-center justify-center rounded-lg border border-err/35 bg-err/[.10] p-2 text-err hover:bg-err/20 max-sm:h-10 max-sm:w-10" title="Eliminar cuenta" aria-label="Eliminar cuenta">
-              <Trash2 size={15} />
-            </button>
+            <MenuFila
+              de={ws.name}
+              acciones={[
+                ...(suspended ? [] : [{ texto: 'Suspender la cuenta', icono: <Pause size={14} />, onClick: () => setStatus.mutate('suspended'), disabled: setStatus.isPending }]),
+                { texto: 'Eliminar la cuenta', icono: <Trash2 size={14} />, onClick: () => setToDelete(true), peligro: true },
+              ]}
+            />
           </div>
         )}
       </div>
@@ -2318,25 +2356,28 @@ export default function WorkspacePage() {
         </div>
       )}
 
-      <Tabs tabs={tabs} active={tab} onChange={setTab} className="mb-5" />
+      <Tabs enPagina tabs={tabs} active={tab} onChange={setPedida} className="mb-5" />
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
-        {tab === 'resumen' && (
-          <div className="flex flex-col gap-5">
-            <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
-            <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
-            {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
-            {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
-          </div>
-        )}
-        {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
-        {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
-        {tab === 'uso' && <UsoTab detail={d} />}
-        {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
-        {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
-        {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
-        {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          {tab === 'resumen' && (
+            <div className="flex flex-col gap-5">
+              <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setPedida} />
+              <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+              {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
+              {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
+            </div>
+          )}
+          {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
+          {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setPedida} />}
+          {tab === 'uso' && <UsoTab detail={d} />}
+          {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
+          {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+          {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+          {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
+          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} ofertas={ws.offers ?? SIN_INFORMAR} onChanged={refresh} />}
+        </Suspense>
       </div>
 
       <ConfirmModal

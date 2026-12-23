@@ -112,10 +112,39 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/workspaces/:id/alerts',
   'GET /api/workspaces/:id/timeline',
   'GET /api/workspaces/:id/services',
+  // Visitas de las webs: solo totales por día, sin datos de quien visita.
+  'GET /api/visits',
+  'GET /api/visits/:id',
+  'GET /api/analytics',
+  'GET /api/analytics/:id',
+  'GET /api/analytics/:id/visits',
+  'GET /api/analytics/:id/visits.csv',
   // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
   'GET /api/legal/documentos',
+  // Documentos y contratos: el archivo, enviarlos a la firma y revisar lo
+  // firmado. Ninguna firma por el cliente; el código solo va a su correo.
+  'GET /api/documentos',
+  'GET /api/documentos/tipos',
+  'POST /api/documentos/generar',
+  'POST /api/documentos/subir',
+  'GET /api/documentos/:id',
+  'PATCH /api/documentos/:id',
+  'DELETE /api/documentos/:id',
+  'GET /api/documentos/:id/ficheros/:clase',
+  'POST /api/documentos/:id/enviar',
+  'POST /api/documentos/:id/avisar',
+  'POST /api/documentos/:id/anular',
+  'POST /api/documentos/:id/archivar',
+  'POST /api/documentos/:id/firmado',
+  'POST /api/documentos/:id/revisar',
+  'GET /api/workspaces/:id/documentos',
+  // Registros de brechas y de solicitudes de derechos (RGPD): sin ruta de borrado.
+  'GET /api/registros-proteccion',
+  'POST /api/registros-proteccion',
+  'PATCH /api/registros-proteccion/:id',
+  'PUT /api/workspaces/:id/casos',
   'GET /api/modules',
 
   // Facturas: emitir, corregir, cobrar y enviar. Sin el enlace de pago de
@@ -138,8 +167,25 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/accounting/summary',
   'GET /api/accounting/invoices',
   'GET /api/accounting/export.csv',
+  // Libros registro para la Agencia Tributaria: sumas, comprobaciones y Excel (solo lectura).
+  'GET /api/accounting/libros',
+  'GET /api/accounting/libros.xlsx',
+  // Calendario fiscal: verlo y marcar un plazo como presentado. Las fechas y el
+  // régimen de IVA se cambian con la sesión de Skyway.
+  'GET /api/accounting/plazos',
+  'POST /api/accounting/plazos/:id/presentado',
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso al banco (solo lectura).
   'GET /api/accounting/stripe',
+  // Gastos: apuntar, adjuntar el justificante y anular con otra fila. Ninguna
+  // paga nada ni cambia una cuenta; el PDF baja siempre como adjunto.
+  'GET /api/accounting/gastos',
+  'POST /api/accounting/gastos',
+  'GET /api/accounting/gastos.csv',
+  'POST /api/accounting/gastos/importar',
+  'GET /api/accounting/gastos/:id',
+  'POST /api/accounting/gastos/:id/anular',
+  'GET /api/accounting/gastos/:id/pdf',
+  'POST /api/accounting/gastos/:id/pdf',
 
   // Presupuestos: todo su ciclo, de borrador a cobrado.
   'GET /api/quotes',
@@ -165,6 +211,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/altas-web/:id/reintentar',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
+  'POST /api/altas-web/:id/primeros-pasos',
+  'GET /api/altas-web/:id/contenidos/:contenido',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.
   'GET /api/registrador/ajustes',
@@ -172,6 +220,22 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Remitente de las propuestas: datos públicos del aviso legal.
   'GET /api/remitente',
   'PUT /api/remitente',
+
+  // Captación: el embudo (solo lectura) y el borrador de presupuesto de una
+  // oportunidad. Lo que contestan negocios y clientes: leerlo y contestarlo es de
+  // una persona, mensaje a mensaje. Sin las claves, los buzones ni la IA interna.
+  'GET /api/captacion-admin/embudo',
+  'POST /api/captacion-admin/oportunidades/:slug/presupuesto',
+  'GET /api/captacion-admin/respuestas',
+  'GET /api/captacion-admin/respuestas/:id',
+  'POST /api/captacion-admin/respuestas/:id/enviar',
+  'POST /api/captacion-admin/respuestas/:id/atendida',
+  'POST /api/captacion-admin/respuestas/:id/baja',
+  'POST /api/captacion-admin/respuestas/:id/negocio',
+  // El freno del envío a negocios: verlo, detenerlo y reanudarlo.
+  'GET /api/captacion-admin/envio',
+  'POST /api/captacion/envio/detener',
+  'POST /api/captacion-admin/envio/reanudar',
 
   // Solicitudes que llegan por la web.
   'GET /api/requests',
@@ -190,6 +254,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/provision/jobs/:id/cancel',
 
   // Catálogo y precios: productos, planes, suscripciones y cargos puntuales.
+  // Lo que reduce un cobro se anota y se avisa a la administración (`avisoprecios.ts`):
+  // una ruta nueva que cambie un precio llama también a `anotarRebaja`.
   'GET /api/products',
   'POST /api/products',
   'PATCH /api/products/:id',
@@ -200,6 +266,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'DELETE /api/plans/:id',
   'GET /api/workspaces/:id/subscriptions',
   'POST /api/workspaces/:id/subscriptions',
+  // Cuota de un dominio ya trasladado: lee el registrador y crea la cuota. No traslada, renueva ni paga nada.
+  'POST /api/workspaces/:id/dominios-trasladados',
   'PATCH /api/subscriptions/:subId',
   'DELETE /api/subscriptions/:subId',
   'POST /api/workspaces/:id/charges',
@@ -232,6 +300,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/whatsapp/conversaciones/:id',
   'POST /api/whatsapp/conversaciones/:id/responder',
   'POST /api/whatsapp/conversaciones/:id/cerrar',
+  // Estado de las conexiones: nombres y si funcionan, nunca una clave. Cambiarlas exige la sesión de Skyway.
+  'GET /api/conexiones',
   'GET /api/pendientes',
   'POST /api/pendientes/omitir',
   'GET /api/pendientes/resumen',

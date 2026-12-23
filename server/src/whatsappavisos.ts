@@ -13,7 +13,7 @@
  *   provocó). Los no urgentes esperan al final del horario de silencio.
  */
 import crypto from 'crypto';
-import { getSetting, negocioGet, negocioRun, setSetting } from './db';
+import { getSetting, negocioRun, setSetting } from './db';
 import { cifrarToken, descifrarToken } from './servers';
 import { id as newId, safeParse } from './util';
 
@@ -134,12 +134,6 @@ export function asegurarVerifyToken(): string {
   return nuevo;
 }
 
-/** WhatsApp activo y con número público: lo que hace falta para anunciarlo a los clientes. */
-export function whatsappAnunciable(): boolean {
-  const a = leerAjustesWhatsapp();
-  return a.activo && !!a.numeroPublico;
-}
-
 // ---------- teléfonos ----------
 
 /** Prefijos de país que se reconocen al escribir un número sin «+» (el resto se toma tal cual). */
@@ -188,8 +182,8 @@ export function lineaWhatsapp(codigoCliente: string | null | undefined): string 
   if (!a.activo || !a.numeroPublico) return null;
   const numero = telefonoLegible(a.numeroPublico);
   return codigoCliente
-    ? `Hable con nosotros por WhatsApp: ${numero}. Su código de cliente es ${codigoCliente}.`
-    : `Hable con nosotros por WhatsApp: ${numero}.`;
+    ? `Habla con nosotros por WhatsApp: ${numero}. Tu código de cliente es ${codigoCliente}.`
+    : `Habla con nosotros por WhatsApp: ${numero}.`;
 }
 
 // ---------- horario de silencio ----------
@@ -282,8 +276,4 @@ export function avisarAdminWhatsapp(a: { clave?: string; texto: string; urgente?
 /** Lo que provocó el aviso ha cambiado: el siguiente vuelve a salir. */
 export function olvidarAviso(clave: string): void {
   negocioRun('DELETE FROM whatsapp_avisos WHERE clave = ?', clave);
-}
-
-export function avisoDado(clave: string): boolean {
-  return negocioGet<{ clave: string }>('SELECT clave FROM whatsapp_avisos WHERE clave = ?', clave) !== undefined;
 }

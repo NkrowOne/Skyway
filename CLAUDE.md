@@ -23,7 +23,8 @@ el proveedor HTTP de Traefik) está en
 **[docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.1**. Para configurar y
 desplegar bots, aplicaciones y webs (desde un repositorio o por la API), con la
 integración opcional de Skyway webtools, la guía para agentes es
-**[docs/DESPLIEGUE-IA.md](docs/DESPLIEGUE-IA.md)**.
+**[docs/DESPLIEGUE-IA.md](docs/DESPLIEGUE-IA.md)**; lo que puede hacer la clave
+de los agentes de Nubimio, en **[docs/AGENTES.md](docs/AGENTES.md)**.
 
 El modo de consumo de las cuentas (la cuota como tope real, el reparto de
 límites, el exceso facturable y la medida «núcleo·h»), con su contrato de API
@@ -62,8 +63,12 @@ npm run build       # compila web y server
 npm run typecheck   # SIEMPRE antes de dar por terminado un cambio
 npm run lint        # reglas de hooks de React en la web (orden de hooks, dependencias)
 npm test            # pruebas del servidor (vitest, base SQLite temporal por fichero)
+npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos (antes, build -w web; Chromium o CHROMIUM_PATH)
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
+sudo bash scripts/copias/prueba-pausa.sh  # que la pausa de las copias no corta ninguna web (un minuto)
+sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
+sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
 
 **`npm run typecheck` y `npm test` son la verificación mínima obligatoria** tras
@@ -76,6 +81,12 @@ Las pruebas viven en `server/test/*.test.ts`. Cada fichero arranca con una
 carpeta de datos temporal propia (`test/setup.ts`), llama a `initDb()` en
 `beforeAll` y prueba las rutas con `buildApp()` + `app.inject()` sin Docker.
 Si arreglas un fallo con una prueba que lo reproduce, mejor.
+`circuito-contable.test.ts` recorre el dinero (presupuesto, factura, PDF, cobro, abono
+y libro) y `circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
+la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
+`aislamiento-rutas.test.ts` pide cada ruta con la sesión de un cliente y los
+identificadores de otro: una ruta nueva se prueba sin añadirla, pero un tipo de
+identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
@@ -111,7 +122,9 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   manifiesto o algo que una copia antigua necesite para restaurarse, sube
   `FORMATO` en `copias.sh`: cada copia se restaura con el `copias.sh` que
   viaja dentro de ella, y `restaurar.sh` debe seguir sabiendo arrancar
-  cualquiera. Si tocas `scripts/copias/`, pasa `shellcheck -S warning` y
+  cualquiera. Un servidor en espera no sube copias (`espera.sh`): toda copia
+  nueva pasa antes por `exigir_servidor_activo`. Si tocas `scripts/copias/`,
+  pasa `shellcheck -S warning` y
   `sudo bash scripts/copias/prueba-real.sh` (la CI la ejecuta en
   `.github/workflows/copias.yml`). Las claves del destino se ponen en el
   panel (Ajustes → Copias externas) y solo viajan cifradas con la clave
@@ -123,14 +136,37 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
   aplica a todo el 443 y falla abierto: un nombre mal puesto deja sin servicio
   todas las webs. Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
+- **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
+  se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
+  tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos
   ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
   activa, y la ruta nunca entra en `RUTAS_GESTION`.
+- **Servidor en espera** (`espera.ts`, `esperavigia.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.3): solo trabaja el servidor que
+  atiende el nombre del panel. Todo trabajo programado que cobre, renueve, escriba a
+  alguien o hable con otro servicio va detrás de `siActivo` o `cuandoActivo`. Activar un
+  servidor lo hace una persona con su sesión: nunca un token, una clave ni un script.
+- **Tras un reinicio** (`trasreinicio.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.4):
+  a un contenedor que deba seguir en marcha nunca se le envía una señal con `docker kill` ni
+  con la API de Docker: queda como parado a propósito y no vuelve al reiniciar. Se envía desde
+  dentro (`execInContainer`). Si tocas el arranque o `docker-compose.yml`, la prueba es
+  `scripts/reinicio/prueba-real.sh` (la CI, en `ci.yml`).
+- **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
+  `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
+  `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
+  y el orden van en la dirección (`?orden=-fecha`, como en el panel de
+  Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
+  «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
+  primero, el estado normal en gris, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
-  `files.ts`).
+  `files.ts`). Nunca envíes una señal a un contenedor con `kill` de Docker
+  (salvo para pararlo): lo marca como parado a mano y no vuelve tras un reinicio.
 - **Área de clientes** (`routes/portal.ts`, `portalauth.ts`): una clave `skp_`
   solo abre `/api/portal/*`, y cada ruta comprueba que el recurso es de la
   cuenta del propietario (`requirePortalOwner`). El cliente nunca ve costes ni
@@ -145,6 +181,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   Una variable del servicio gana siempre a la que pone Skyway. Las tarifas
   de IA (`aiprices.ts`) nunca se inventan: página oficial o catálogo fechado;
   en las pruebas, `SKYWAY_AI_PRICES_SYNC=off` evita salir a internet.
+- **Asistente con IA de una web** (`asistente.ts`, `routes/asistente.ts`,
+  [docs/ASISTENTE.md](docs/ASISTENTE.md)): qué cuenta como conversación, los
+  avisos y cuándo no se cobra son una condición del contrato (Legal): no se
+  cambian solo aquí. Nunca se guarda el texto, la IP ni nada del visitante. El
+  proyecto sale de la clave `skai_`, nunca del cuerpo. Apagado de fábrica.
 - **Proveedores de IA** (`aiproviders.ts`, `aigateway.ts`, `aiprices.ts`):
   Gemini, Anthropic y OpenAI se tratan igual. Lo propio de cada uno (nombre,
   host, ajuste de la clave del operador, qué modelos son suyos y el recargo
@@ -179,12 +220,40 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   se comprueban la persona y su `session_epoch`. Una clave `skg_` nunca
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
-  lista, actualiza `server/test/gestion.test.ts`.
+  lista, actualiza `server/test/gestion.test.ts`. Un `POST` repetido con el mismo
+  `Idempotency-Key` no se ejecuta otra vez (`enviosgestion.ts`): si una ruta
+  nueva solo calcula, apúntala en `SOLO_CALCULAN`.
 - **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
-  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
+  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Un «no»
+  a una propuesta lo corta todo automáticamente (baja, presupuesto y maqueta) y
+  no se le escribe ni para confirmarlo; solo se sigue con un interés claro. El freno
+  del envío (`enviocomercial.ts`) falla cerrado: lo que no se puede comprobar es un
+  «no», reanudar es de una persona y subir un tope, de un PR con Ciberseguridad. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
+- **Lectura del correo propio por los agentes** (`correoagentes.ts`,
+  `textocorreo.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): solo
+  los buzones de la empresa. Ningún texto de una persona sale sin pasar por la copia y su
+  comprobación, y lo reservado no sale nunca. Las reglas son de Legal y de
+  Ciberseguridad: no añadas un proveedor a la lista ni una excepción sin su visto bueno.
+  Nunca registres ni guardes el texto, el asunto o el remitente.
+- **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web
+  a medida. La clave `ske_` de los agentes solo abre `RUTAS_ENCARGOS` y nunca ve
+  al cliente ni aprueba. La conformidad del cliente y la aprobación para publicar
+  son dos «sí» distintos y van con el commit. Una clave de lista cerrada nueva se
+  hace con `clavecerrada.ts`. Todo tiempo dedicado va a `minutos_trabajo`.
+- **Clave de los agentes** (`agentesauth.ts`, `routes/agentes.ts`,
+  [docs/AGENTES.md](docs/AGENTES.md)): la clave `ska_` de las sesiones de IA que
+  operan la plataforma solo abre `RUTAS_AGENTES`, todas en ese fichero y cada una
+  con su clase, y las listas de captación y de encargos (`TODAS_LAS_RUTAS`), donde ve
+  lo mismo que la clave de cada una; quien construye un encargo no anota ninguna de
+  sus revisiones. Lo que se dice de un cliente se monta campo a campo en
+  `agentesvistas.ts` (códigos, estados, fechas e importes): nunca una fila, un
+  nombre ni el texto de un error. En los proyectos de clientes solo despliega la
+  rama configurada, vuelve atrás y reinicia. Una ruta o un campo nuevo pasa por
+  `aislamiento-rutas.test.ts` y por Ciberseguridad.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
@@ -200,6 +269,41 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
   los acepte. La aceptación del administrador nunca cuenta como la del
   cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
+- **Buzones contratados** (`buzonescontratados.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.6): un cliente crea los buzones
+  que paga. El número sale siempre de sus cuotas (`buzonesContratados()`); `null` es
+  «nunca ha contratado por unidades» y manda su plan, y 0 es un límite de verdad. Sube
+  con el cobro y baja en la renovación. Nunca se elimina ni se suspende un buzón por
+  esto. El buzón adicional de cada cuenta lo dice el catálogo, nunca un precio escrito.
+- **Documentos y contratos** (`documentos.ts`, `routes/documentos.ts`,
+  [docs/DOCUMENTOS.md](docs/DOCUMENTOS.md)): lo firmado no cambia; firmas y
+  hechos solo se añaden (lo impide un disparador). La administración nunca firma
+  por el cliente y un token de API no firma ni envía nada. Los PDF van cifrados
+  con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
+  huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
+  textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
+- **Recomendaciones** (`recomendaciones.ts`, `premiosrecomendacion.ts`,
+  [docs/RECOMENDACIONES.md](docs/RECOMENDACIONES.md)): apagadas por defecto, y se
+  activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
+  factura o del presupuesto (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
+  nombre ni el importe del recomendado. No envían correos.
+- **Correos preparados** (`correospreparados.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md)
+  §6.5): un correo suelto se envía solo con la sesión del navegador, con la huella de
+  lo revisado y una sola vez. No abras el envío a un token ni a `RUTAS_GESTION`, y no
+  repitas uno fallido o sin confirmar.
+- **Gastos** (`gastos.ts`, `routes/gastos.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.1): un gasto apuntado no se
+  edita ni se borra (lo impiden dos disparadores): se anula con otra fila en
+  negativo. Los importes van en céntimos de euro. Un PDF guardado se cifra
+  siempre con `archivocifrado.ts`, nunca con código propio, y su clave es un
+  `*.key`. El año se cierra el 1 de febrero (`cierreDelAnio`), el mismo día en
+  que sale su paquete de seis años: no muevas una fecha sin la otra.
+- **Cobros y cortes** (`routes/billing.ts`, `quotes.ts`, `transferencias.ts`,
+  `billingauto.ts`): un cobro y todo lo que depende de él van en una sola
+  `transaction`, y lo que sale de la base (Docker, Mailway, Stripe), en
+  `trasGuardar`. Lo que siga en segundo plano se anota antes en la base y lo
+  retoma una tarea periódica. Si añades un paso, añade su caso a
+  `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la
@@ -219,10 +323,33 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   catálogo: no siembres productos con precio. Núcleo·h y GB·h se leen siempre
   con `CPU_PCT_HORAS_SQL` y `MEM_BYTE_HORAS_SQL` (`db.ts`); los cubos antiguos
   no se reescriben.
+- **Visitas de las webs** (`visitas.ts`, `visitasregla.ts`,
+  [docs/VISITAS.md](docs/VISITAS.md)): se cuentan con el registro de accesos de
+  Traefik, en memoria y borrado cada minuto. Nunca añadas al registro la IP, las
+  cookies, `Authorization` ni los parámetros de la dirección, ni lo enciendas en
+  un punto de entrada. Una web con enlaces secretos en la ruta solo mide con
+  `visitasSolo`. Solo se guardan totales por día, y el texto nunca dice
+  «visitantes» ni «usuarios».
+- **Analítica completa** (`medidor.ts`, `medicion/`,
+  [docs/ANALITICA.md](docs/ANALITICA.md)): visitantes únicos y recorridos, solo
+  de quien acepta las cookies y solo en webs propias (`config.analitica`). Sin
+  permiso no se guarda nada; la web sale del `Host`, nunca del envío. El medidor
+  es un proceso aparte sin docker.sock, `/data` ni secretos: no le des ninguno
+  ni importes en él algo que los necesite. `recorridos.db` nunca entra en las
+  copias. Nunca muestres la hora de una visita ni el número del visitante.
+  `medir.js` se cambia en `skyway-tools`, no aquí.
+- **Reseñas de Google** (`resenasgoogle.ts`, `enlacegoogle.ts`,
+  [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
+  Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
+  reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
-- **Versión**: `config.version`, `package.json` (raíz/server/web) y el
-  encabezado de `docs/FUNCIONALIDAD.md` van sincronizados.
+- **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
+  los PR abiertos chocan siempre en las mismas líneas. Se pone al publicar, con
+  todo lo del lote ya en `main`, en un PR que no lleva nada más: `npm run
+  version:poner -- siguiente`, que la cambia en todos los sitios
+  (`scripts/version.mjs`). Para decir desde cuándo existe algo, el número del
+  PR («desde #293»), nunca la versión que se espera.
 - **Dependencias congeladas**: ninguna versión mayor de npm se sube salvo
   por algo crítico (un fallo de seguridad grave que solo arregla la versión
   nueva); Dependabot no las propone. Las que más pesan, con su motivo en

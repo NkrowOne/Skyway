@@ -1,26 +1,51 @@
+import { avisosBuzonTick } from './avisosbuzon';
+import { buzonesContratadosTick } from './buzonescontratados';
+import { acusesTick } from './acusesolicitud';
 import { aiPricesTick } from './aiprices';
+import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { conexionesTick } from './conexiones';
 import { comprobarCopiasExternas } from './copiasexternas';
+import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { paqueteFacturasTick } from './paquetefacturas';
+import { documentosTick } from './documentos';
+import { contratosAutomaticosTick } from './firmaautomatica';
 import { plazosTick } from './plazos';
+import { registrosContenedoresTick } from './registroscontenedores';
+import { exportacionesTick } from './exportaciones';
+import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
+import { siActivo } from './esperavigia';
+import { pedidosImpagadosTick } from './pedidosimpagados';
+import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
+import { avisosTick } from './avisoseguro';
+import { solicitudesTick } from './requests';
 import { altasTick } from './altaweb';
+import { cierreCaptacionTick } from './captacioncircuito';
+import { rebotesTick } from './captacionrebotes';
+import { respuestasCaptacionTick } from './captacionrespuestas';
+import { envioComercialTick } from './enviocomercial';
+import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
+import { saldoDondominioTick } from './registrador';
 import { cortesImpagoTick } from './corteimpago';
+import { finesDeContratoTick } from './fincontrato';
 import { renovacionesTick } from './renovaciones';
+import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
 import { vigilarDominiosTick } from './vigiladominios';
+import { vigilarWebsTick } from './vigilaweb';
 
 const TICK_MS = 10 * 60_000;
 /** Hora local a partir de la cual se ejecutan los backups programados. */
@@ -46,11 +71,16 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-function systemBackupTick(now: Date): void {
+export async function systemBackupTick(now: Date): Promise<void> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
-  if (!isDue('daily', newestTs, now)) return;
+  if (!isDue('daily', newestTs, now)) {
+    // La copia que deja cada actualización (`scripts/skyway`) vale por la del día. Sin aplicar
+    // aquí la retención, con una actualización diaria no se aplicaba nunca y se acumulaban todas.
+    pruneSystemBackups(undefined, undefined, now);
+    return;
+  }
   try {
-    const entry = createSystemBackup();
+    const entry = await createSystemBackup();
     pruneSystemBackups();
     auditSystem('system_backup_created', `${entry.file} (programado diario)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
@@ -70,10 +100,19 @@ function systemBackupTick(now: Date): void {
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
   try {
-    systemBackupTick(nowDate);
+    await systemBackupTick(nowDate);
   } catch {
     /* nunca debe tumbar el tick de los backups de servicios */
   }
+  try {
+    // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
+    cerrarMeses(nowDate.getTime());
+  } catch (err: any) {
+    log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
+  }
+  // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
+  // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.
+  void finesDeContratoTick(nowDate.getTime());
   try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
@@ -99,37 +138,78 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     // Presupuestos y solicitudes: caduca los vencidos y manda un único
     // recordatorio unos días antes (no dependen de Docker).
     await quotesTick(nowDate.getTime());
+    // Después de los cobros: un pedido que acaba de constar cobrado no se cancela.
+    pedidosImpagadosTick(nowDate.getTime());
+    recomendacionesTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
+  void solicitudesTick(nowDate.getTime());
+  // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
+  void avisosTick(nowDate.getTime());
+  void acusesTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
   void paqueteFacturasTick(nowDate);
+  // Caché de compilación de Docker: repaso diario. Sin esperarlo y nunca lanza.
+  void cacheCompilacionTick(nowDate.getTime(), (msg) => log.warn(msg));
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
   void altasTick(nowDate.getTime());
-  // WhatsApp: purga a los 12 meses, saldo de Dondominio cada 6 h y altas atascadas. Nunca lanza.
+  // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
+  // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
+  void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Correos de propuesta devueltos y, con lo leído, el freno del envío a negocios. Sin esperarlos y nunca lanzan.
+  void rebotesTick(nowDate.getTime()).then(() => envioComercialTick(nowDate.getTime()));
+  // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
+  void asistenteTick(nowDate.getTime());
+  // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
-  // Impago: parar o volver a arrancar la web y suspender o reactivar el correo
+  // Conexiones: que cada clave guardada siga valiendo, cada 6 h. Sin esperarla (habla con cada servicio) y nunca lanza.
+  void conexionesTick(nowDate.getTime());
+  // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
+  void saldoDondominioTick(nowDate.getTime());
+  // Impago y fin del contrato: parar o volver a arrancar la web y suspender o reactivar el correo
   // de las cuentas que lo tengan pendiente (Docker o Mailway pudieron no estar).
   // Sin esperarlo y nunca lanza.
   void cortesImpagoTick();
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
+  void avisosBuzonTick(nowDate.getTime());
+  // Buzones contratados: lo que paga cada cuenta y lo que aplica Mailway, cada 10 minutos. Sin esperarla y nunca lanza ni se solapa.
+  void buzonesContratadosTick(nowDate.getTime());
+  // Documentos firmados: justificante y copia al cliente que no salieron a la
+  // primera. Sin esperarla y nunca lanza ni se solapa.
+  void documentosTick(nowDate.getTime());
+  // Contratos aceptados al contratar que no se generaron a la primera. Nunca lanza ni se solapa.
+  void contratosAutomaticosTick(nowDate.getTime());
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());
+  // Registros de todos los contenedores del servidor: 90 días como máximo. Una
+  // vez al día, sin esperarla; nunca lanza ni se solapa.
+  void registrosContenedoresTick(nowDate.getTime());
+  // ZIP de exportaciones caducados (7 días) y preparaciones interrumpidas.
+  void exportacionesTick(nowDate.getTime());
+  // Supresiones pendientes (Mailway o Docker no respondían) y certificados sin enviar.
+  void supresionesTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
   // escribe si cambia la dirección o el nombre de este panel; nunca lanza.
   await cuentaTick();
   // Dominios: DNS y certificado de cada nombre, por lotes. Sin esperarla (una
   // resolución lenta no debe retrasar las copias) y nunca lanza ni se solapa.
   void vigilarDominiosTick(nowDate.getTime());
+  // Webs: que la portada de cada dominio responda. Sin esperarla; nunca lanza ni se solapa.
+  void vigilarWebsTick(nowDate.getTime());
   // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
   await pendientesTick(nowDate);
+  // Precios rebajados desde el panel de Nubimio que un reinicio dejó sin avisar.
+  await avisoPreciosTick();
   if (!(await dockerAvailable())) return;
   try {
     // Contraseñas de aplicación que Mailway ha invalidado al cambiar de motor:
@@ -196,7 +276,7 @@ export function startScheduler(log: { warn: (msg: string) => void }): void {
     // encima del que aún está en marcha.
     if (tickRunning) return;
     tickRunning = true;
-    tick(log)
+    siActivo(() => tick(log))
       .catch((err) => log.warn(`scheduler: ${err?.message || err}`))
       .finally(() => {
         tickRunning = false;

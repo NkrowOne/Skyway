@@ -2,11 +2,13 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import { closeDb, initDb } from '../src/db';
+import { paginaConSesion } from '../src/sesioninicial';
 
 /**
  * La web compilada (`web/dist`) servida por @fastify/static con la vuelta a
@@ -16,6 +18,7 @@ import { closeDb, initDb } from '../src/db';
 
 const MARCA = 'MARCA-SECRETA-FUERA-DE-LA-WEB';
 const INDEX = '<!doctype html><html><head><script type="module" src="/assets/app-abc123.js"></script></head><body><div id="root"></div></body></html>';
+const GRANDE = 'console.log("panel");'.repeat(200);
 
 let base = '';
 let app: FastifyInstance;
@@ -29,6 +32,10 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(dist, 'index.html'), INDEX);
   fs.writeFileSync(path.join(dist, 'assets', 'app-abc123.js'), 'console.log("app");');
   fs.writeFileSync(path.join(dist, 'assets', 'estilo-abc123.css'), 'body{margin:0}');
+  // Como la compilación: con copias en brotli y gzip. `estilo` se queda sin ellas.
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js'), GRANDE);
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js.br'), zlib.brotliCompressSync(GRANDE));
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js.gz'), zlib.gzipSync(GRANDE));
   fs.writeFileSync(path.join(base, 'secreto.txt'), MARCA);
   config.webDist = dist;
   initDb();
@@ -82,6 +89,31 @@ describe('web compilada', () => {
     expect(css.headers['cache-control']).toBe('public, max-age=31536000, immutable');
   });
 
+  it.each([
+    ['gzip, deflate, br', 'br', (b: Buffer) => zlib.brotliDecompressSync(b)],
+    ['gzip', 'gzip', (b: Buffer) => zlib.gunzipSync(b)],
+  ] as const)('con «%s» sirve la copia en %s, con su tipo y su caché', async (acepta, codificacion, abrir) => {
+    const r = await app.inject({ method: 'GET', url: '/assets/grande-abc123.js', headers: { 'accept-encoding': acepta } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-encoding']).toBe(codificacion);
+    expect(r.headers['content-type']).toMatch(/^(application|text)\/javascript/);
+    expect(r.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(String(r.headers.vary)).toContain('accept-encoding');
+    expect(abrir(r.rawPayload).toString()).toBe(GRANDE);
+  });
+
+  it('sin compresión en el navegador, o sin copia, sale el fichero normal', async () => {
+    const normal = await app.inject({ method: 'GET', url: '/assets/grande-abc123.js' });
+    expect(normal.headers['content-encoding']).toBeUndefined();
+    expect(normal.body).toBe(GRANDE);
+    const sinCopia = await app.inject({ method: 'GET', url: '/assets/estilo-abc123.css', headers: { 'accept-encoding': 'br, gzip' } });
+    expect(sinCopia.statusCode).toBe(200);
+    expect(sinCopia.headers['content-encoding']).toBeUndefined();
+    expect(sinCopia.body).toBe('body{margin:0}');
+    const raiz = await app.inject({ method: 'GET', url: '/', headers: { 'accept-encoding': 'br, gzip' } });
+    expect(raiz.body).toBe(INDEX);
+  });
+
   it('un asset sin cambios responde 304 con su ETag', async () => {
     const primera = await app.inject({ method: 'GET', url: '/assets/app-abc123.js' });
     const r = await app.inject({ method: 'GET', url: '/assets/app-abc123.js', headers: { 'if-none-match': String(primera.headers.etag) } });
@@ -102,6 +134,41 @@ describe('web compilada', () => {
       expect(r.body, url).toBe(INDEX);
       expect(r.headers['cache-control'], url).toBe('no-cache, no-store, must-revalidate');
     }
+  });
+
+  it('con sesión, la página lleva quién la pide: lo mismo que /api/auth/me, y nada en las públicas', async () => {
+    const alta = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { email: 'admin@example.com', password: 'contraseña1' },
+      headers: { 'sec-fetch-site': 'same-origin' },
+    });
+    const cookie = String(alta.headers['set-cookie']).split(';')[0];
+    const me = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json();
+    expect(me.user.email).toBe('admin@example.com');
+    for (const url of ['/', '/?x=1', '/settings', '/web/abc']) {
+      const r = await app.inject({ method: 'GET', url, headers: { cookie } });
+      expect(r.headers['cache-control'], url).toBe('no-cache, no-store, must-revalidate');
+      const dentro = /<script type="application\/json" id="sesion-inicial">(.*?)<\/script><\/head>/.exec(r.body)?.[1];
+      expect(JSON.parse(dentro ?? 'null'), url).toEqual(me);
+      // Ni la cookie ni su contenido.
+      expect(r.body, url).not.toContain(cookie.split('=')[1]);
+      expect(r.body.replace(/<script type="application\/json".*?<\/script>/, ''), url).toBe(INDEX);
+    }
+    for (const url of ['/status/abc', '/acceso?t=abc', '/crear-contrasena?t=abc']) {
+      expect((await app.inject({ method: 'GET', url, headers: { cookie } })).body, url).toBe(INDEX);
+    }
+    // Una sesión que no vale: la página de siempre, y la web pregunta.
+    expect((await app.inject({ method: 'GET', url: '/', headers: { cookie: `${cookie.split('=')[0]}=otra` } })).body).toBe(INDEX);
+  });
+
+  it('un nombre de cuenta no puede cerrar el bloque de la sesión ni alterar la página', () => {
+    const sesion = { user: { id: 'u', workspaceName: '</script><script>alert(1)</script> $& $\'' } };
+    const pagina = paginaConSesion(INDEX, sesion);
+    expect(pagina).not.toContain('<script>alert');
+    const dentro = /id="sesion-inicial">(.*?)<\/script>/.exec(pagina)![1];
+    expect(JSON.parse(dentro)).toEqual(sesion);
+    expect(paginaConSesion('sin cabecera', sesion)).toBe('sin cabecera');
   });
 
   it('lo que no existe bajo /api o con otro método es un 404 en JSON', async () => {

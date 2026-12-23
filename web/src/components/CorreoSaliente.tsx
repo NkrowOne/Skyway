@@ -12,6 +12,7 @@ import type {
   TransporteCorreo,
 } from '../plataforma';
 import { cx, fmtDateTime } from '../utils';
+import CorreosPreparados from './CorreosPreparados';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useToast } from './ui';
 
 /** Tipos de correo que envía Skyway, en español legible. */
@@ -21,6 +22,7 @@ const TIPO_CORREO: Record<string, string> = {
   quote_reminder: 'Recordatorio de presupuesto',
   quote_payment_reminder: 'Recordatorio de pago',
   invoice: 'Factura',
+  invoice_paid: 'Confirmación de un pago',
   invoice_overdue: 'Aviso de impago',
   welcome: 'Bienvenida',
   portal_access: 'Acceso al Área de clientes',
@@ -30,7 +32,24 @@ const TIPO_CORREO: Record<string, string> = {
   password: 'Restablecer contraseña',
   brand: 'Aviso',
   admin_notice: 'Aviso interno',
+  request_ack: 'Acuse de una solicitud',
   test: 'Prueba',
+  preparado: 'Correo preparado',
+  renewal_reminder: 'Recordatorio de renovación',
+  mailbox_full: 'Buzón próximo a su límite',
+  assistant_usage: 'Uso del asistente',
+  alta_web: 'Alta de servicios',
+  legal_sign: 'Documento para firmar',
+  legal_code: 'Código para firmar',
+  legal_copy: 'Copia de un documento firmado',
+  legal_change: 'Cambio en un texto legal',
+  legal_fin_contrato: 'Fin de los servicios',
+  legal_fin_previsto: 'Fecha de fin de los servicios',
+  legal_fin_anulado: 'Fin de los servicios anulado',
+  legal_supresion: 'Certificado de supresión',
+  access_export: 'Descarga de datos',
+  whatsapp_codigo: 'Código de WhatsApp',
+  whatsapp_vinculado: 'Número de WhatsApp vinculado',
 };
 
 export function tipoCorreo(kind: string): string {
@@ -147,11 +166,10 @@ export default function CorreoSaliente() {
             <div className="rounded-lg border border-line bg-bg p-3.5">
               {!a.mailway.configured ? (
                 <p className="text-xs leading-5 text-sub">
-                  Mailway no está conectado a Skyway, por lo que no hay ningún remitente disponible.{' '}
+                  Falta conectar Mailway.{' '}
                   <Link to="/settings#mailway" className="font-medium text-acc-soft underline-offset-2 hover:underline">
-                    Configura Mailway en Ajustes
+                    Conectar
                   </Link>
-                  .
                 </p>
               ) : a.mailway.connected ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -187,28 +205,38 @@ export default function CorreoSaliente() {
 
           {a.transport === 'smtp' && !a.smtpConfigured && (
             <p className="text-xs leading-5 text-sub">
-              El SMTP no está configurado. Complétalo en{' '}
-              <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">Contabilidad → Ajustes → «Correo saliente»</Link>{' '}
-              o cambia a Mailway.
+              Falta el servidor SMTP.{' '}
+              <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
+                Configurar
+              </Link>
             </p>
           )}
 
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
-              <p className="mt-0.5 text-xs leading-5 text-subtle">
-                {a.smtpConfigured
-                  ? 'Evita perder un presupuesto o una factura cuando Mailway no responde.'
-                  : 'Disponible cuando haya un SMTP configurado en Contabilidad → «Correo saliente».'}
-              </p>
+          {a.transport === 'mailway' && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
+                <p className="mt-0.5 text-xs leading-5 text-subtle">
+                  {a.smtpConfigured
+                    ? 'Se usa si Mailway no responde.'
+                    : (
+                      <>
+                        Falta el servidor SMTP.{' '}
+                        <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
+                          Configurar
+                        </Link>
+                      </>
+                    )}
+                </p>
+              </div>
+              <Toggle
+                label="Si Mailway falla, enviar por SMTP"
+                checked={a.fallbackSmtp && a.smtpConfigured}
+                disabled={!a.smtpConfigured || guardar.isPending}
+                onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
+              />
             </div>
-            <Toggle
-              label="Si Mailway falla, enviar por SMTP"
-              checked={a.fallbackSmtp && a.smtpConfigured}
-              disabled={!a.smtpConfigured || guardar.isPending}
-              onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
-            />
-          </div>
+          )}
 
           <form
             className="space-y-2"
@@ -238,6 +266,8 @@ export default function CorreoSaliente() {
           </form>
         </>
       )}
+
+      <CorreosPreparados />
 
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
-  ArrowDownWideNarrow,
   ArrowUpRight,
   BellRing,
   Boxes,
@@ -23,21 +22,40 @@ import { api } from '../api';
 import { useMediaQuery } from '../hooks';
 import { ModuleChip, moduleKind } from '../components/ModuleIcon';
 import type { BandPoint } from '../components/HistoryChart';
-import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { BarraLista, Buscador, ColumnaOrden, FilaFiltros, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
+import { coincide } from '../busqueda';
+import { Columna, ordenarPor } from '../orden';
+import { Button, Chip, ConfirmModal, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { DiskBreakdown, HostMetricHistory, LogSearchResult, Me, MonitorOverview, MonitorService } from '../types';
-import { avisoReinicio, cx, EMPTY_LIST, fmtBytes, fmtDateTime, RespuestaParada, serviceStatus, timeAgo } from '../utils';
+import { avisoReinicio, cx, EMPTY_LIST, fmtBytes, fmtDateTime, fmtMb, fmtNum, fmtPct, RespuestaParada, serviceStatus, timeAgo } from '../utils';
 
 // El histórico del host solo se ve en la vista «host» (la vista por defecto es
 // «services»), así que su gráfico se carga bajo demanda al abrirla.
 const HistoryChart = lazy(() => import('../components/HistoryChart').then((m) => ({ default: m.HistoryChart })));
 
-type StateFilter = 'all' | 'running' | 'down' | 'stopped';
-type SortKey = 'default' | 'cpu' | 'mem' | 'disk';
+type Grupo = 'running' | 'down' | 'stopped';
 type View = 'services' | 'host' | 'disk';
+
+/** Partición exacta: cada servicio cae en un único filtro y los contadores cuadran con las filas. */
+function grupoDe(s: MonitorService): Grupo {
+  if (s.state === 'running') return 'running';
+  if (s.state === 'restarting') return 'down';
+  // Una parada a mano no cuenta como problema: va con los detenidos.
+  return serviceStatus(s.state, { exitCode: s.exitCode, stoppedAt: s.stoppedAt }).kind === 'down' ? 'down' : 'stopped';
+}
+
+const COLUMNAS_SERVICIOS: readonly Columna<MonitorService>[] = [
+  { clave: 'servicio', texto: 'Servicio', tipo: 'texto', valor: (s) => s.name },
+  // Lo que falla, arriba: un servicio caído no puede quedar en la pantalla de abajo del móvil.
+  { clave: 'estado', texto: 'Estado', tipo: 'numero', sentidos: ['interrumpidos primero', 'detenidos primero'], valor: (s) => ({ down: 2, running: 1, stopped: 0 })[grupoDe(s)] },
+  { clave: 'cpu', texto: 'CPU', tipo: 'numero', valor: (s) => s.stats?.cpuPercent },
+  { clave: 'ram', texto: 'RAM', tipo: 'numero', valor: (s) => s.stats?.memUsage },
+  { clave: 'disco', texto: 'Disco', tipo: 'numero', valor: (s) => s.disk.totalBytes },
+];
 
 // Formateadores fijos: pasados como funciones nuevas en cada render anulaban el
 // memo de las gráficas del histórico del servidor.
-const fmtLoadAxis = (v: number) => v.toFixed(v < 10 ? 2 : 1);
+const fmtLoadAxis = (v: number) => fmtNum(v, v < 10 ? 2 : 1, true);
 const fmtBytesAxis = (v: number) => fmtBytes(v);
 
 /** Tarjeta de indicador del host con barra de progreso opcional. */
@@ -58,11 +76,12 @@ function StatTile({
 }) {
   const barColor = tone === 'err' ? 'bg-err' : tone === 'warn' ? 'bg-warn' : 'bg-ok';
   return (
-    <div className="card p-4">
+    <div className="card min-w-0 p-4 max-sm:p-3">
       <div className="flex items-center gap-2 eyebrow text-subtle">
-        {icon} {label}
+        <span className="shrink-0 max-sm:hidden">{icon}</span>
+        <span className="truncate">{label}</span>
       </div>
-      <p className="mt-2 text-lg font-semibold tnum">{value}</p>
+      <p className="mt-2 truncate text-lg font-semibold tnum max-sm:mt-1 max-sm:text-base">{value}</p>
       {detail && <p className="mt-0.5 text-xs text-subtle">{detail}</p>}
       {pct !== undefined && pct !== null && (
         <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface2">
@@ -229,8 +248,8 @@ const ServiceRow = memo(function ServiceRow({
         className={cx(status.kind === 'stopped' && 'opacity-55 saturate-50')}
       />
       <div className="min-w-0">
-        <p className="flex items-center gap-1.5 truncate text-sm font-medium">
-          {s.name}
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          <span className="min-w-0 truncate" title={s.name}>{s.name}</span>
           {s.alerts > 0 && (
             <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>{s.alerts}</Chip>
           )}
@@ -253,7 +272,7 @@ const ServiceRow = memo(function ServiceRow({
       ) : (
         s.uptime24h !== null && (
           <p className={cx('tnum mt-1 text-micro', s.uptime24h < 99 ? 'text-warn' : 'text-subtle')} title="Disponibilidad en las últimas 24 h">
-            {s.uptime24h.toFixed(s.uptime24h >= 99.995 ? 0 : 1)}% · 24 h
+            {fmtPct(s.uptime24h, 1)} · 24 h
           </p>
         )
       )}
@@ -262,8 +281,8 @@ const ServiceRow = memo(function ServiceRow({
 
   const cpu = (
     <div className="text-xs text-sub tnum">
-      {s.stats ? `${s.stats.cpuPercent.toFixed(1)}%` : '—'}
-      {s.cpus ? <span className="text-micro text-subtle"> / {s.cpus} CPU</span> : null}
+      {s.stats ? fmtPct(s.stats.cpuPercent, 1) : '—'}
+      {s.cpus ? <span className="text-micro text-subtle"> / {fmtNum(s.cpus)} CPU</span> : null}
     </div>
   );
 
@@ -272,7 +291,7 @@ const ServiceRow = memo(function ServiceRow({
       {s.stats ? (
         <>
           <span className="tnum">{fmtBytes(s.stats.memUsage)}</span>
-          {s.memoryMb ? <span className="text-micro text-subtle"> / {s.memoryMb} MB</span> : null}
+          {s.memoryMb ? <span className="text-micro text-subtle"> / {fmtMb(s.memoryMb)}</span> : null}
           {memPct !== null && s.memoryMb ? <UsageBar pct={memPct} tone={memPct > 90 ? 'err' : memPct > 75 ? 'warn' : 'ok'} /> : null}
         </>
       ) : (
@@ -351,7 +370,7 @@ const ServiceRow = memo(function ServiceRow({
         </div>
       ) : (
         /* Escritorio: la fila de la tabla, con sus columnas alineadas. */
-        <div className="grid grid-cols-[minmax(180px,2fr)_110px_minmax(90px,1fr)_minmax(110px,1fr)_minmax(100px,1fr)_84px] items-center gap-3 px-4 py-2.5">
+        <div className="grid grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] items-center gap-3 px-4 py-2.5">
           {identidad}
           {estado}
           {cpu}
@@ -514,7 +533,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
                     {fmtBytes(s.totalBytes)}
                     {s.quotaMb && (
                       <span className={cx('block text-micro', pctOfQuota! > 100 ? 'text-err' : 'text-subtle')}>
-                        de {s.quotaMb} MB ({Math.round(pctOfQuota!)}%)
+                        de {fmtMb(s.quotaMb)} ({fmtPct(pctOfQuota!)})
                       </span>
                     )}
                   </span>
@@ -641,9 +660,10 @@ function HostHistoryPanel({ cpus }: { cpus: number | undefined }) {
 }
 
 export default function MonitorPage() {
-  const [text, setText] = useState('');
-  const [stateFilter, setStateFilter] = useState<StateFilter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('default');
+  const [text, setText] = useBusqueda();
+  const [pedido, setStateFilter] = useParametro('estado');
+  const stateFilter = (['running', 'down', 'stopped'].includes(pedido) ? pedido : '') as '' | Grupo;
+  const [orden, setOrden] = useOrden(COLUMNAS_SERVICIOS, 'estado');
   const [view, setView] = useState<View>('services');
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -687,39 +707,13 @@ export default function MonitorPage() {
 
   const services = overview.data?.services ?? EMPTY_LIST;
   const filtered = useMemo(() => {
-    const q = text.trim().toLowerCase();
-    // Partición exacta en tres grupos: cada servicio cae en un único chip y
-    // los contadores cuadran con las filas listadas.
-    const bucket = (s: MonitorService): StateFilter => {
-      if (s.state === 'running') return 'running';
-      if (s.state === 'restarting') return 'down';
-      const kind = serviceStatus(s.state, { exitCode: s.exitCode, stoppedAt: s.stoppedAt }).kind;
-      return kind === 'down' ? 'down' : 'stopped';
-    };
-    const list = services.filter((s) => {
-      if (stateFilter !== 'all' && bucket(s) !== stateFilter) return false;
-      if (!q) return true;
-      return `${s.name} ${s.projectName} ${s.client ?? ''} ${s.image ?? ''} ${s.domains.join(' ')}`.toLowerCase().includes(q);
-    });
-    if (sortKey === 'default') {
-      /*
-       * Orden «por estado»: lo que falla arriba, luego lo que corre, al final lo
-       * parado; dentro de cada grupo por proyecto y nombre. Antes se respetaba
-       * el orden del servidor y un servicio caído podía quedar en la pantalla
-       * de abajo del móvil.
-       */
-      const rango = (s: MonitorService) => {
-        const b = bucket(s);
-        return b === 'down' ? 0 : b === 'running' ? 1 : 2;
-      };
-      return [...list].sort(
-        (a, b) => rango(a) - rango(b) || a.projectName.localeCompare(b.projectName, 'es') || a.name.localeCompare(b.name, 'es'),
-      );
-    }
-    const value = (s: MonitorService) =>
-      sortKey === 'cpu' ? s.stats?.cpuPercent ?? -1 : sortKey === 'mem' ? s.stats?.memUsage ?? -1 : s.disk.totalBytes ?? -1;
-    return [...list].sort((a, b) => value(b) - value(a));
-  }, [services, text, stateFilter, sortKey]);
+    const list = services
+      .filter((s) => !stateFilter || grupoDe(s) === stateFilter)
+      .filter((s) => coincide([s.name, s.projectName, s.client, s.image, ...s.domains], text))
+      // Los que empatan quedan por proyecto y nombre.
+      .sort((a, b) => a.projectName.localeCompare(b.projectName, 'es') || a.name.localeCompare(b.name, 'es'));
+    return ordenarPor(list, orden);
+  }, [services, text, stateFilter, orden]);
 
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
@@ -733,10 +727,7 @@ export default function MonitorPage() {
     const started = services.filter((s) => s.startedAt).map((s) => Date.parse(s.startedAt!));
     return {
       running: services.filter((s) => s.state === 'running').length,
-      // Una parada a mano no cuenta como problema: va con los detenidos.
-      down: services.filter(
-        (s) => s.state === 'restarting' || serviceStatus(s.state, { exitCode: s.exitCode, stoppedAt: s.stoppedAt }).kind === 'down',
-      ).length,
+      down: services.filter((s) => grupoDe(s) === 'down').length,
       alerts: services.reduce((acc, s) => acc + s.alerts, 0),
       // El pie solo habla del último arranque si hay algo en marcha.
       latestStartedAt: services.some((s) => s.startedAt && s.state === 'running') ? Math.max(...started) : null,
@@ -747,7 +738,7 @@ export default function MonitorPage() {
   const diskPct = host?.disk ? ((host.disk.total - host.disk.free) / host.disk.total) * 100 : null;
   const cpuPct = host ? (host.load / host.cpus) * 100 : null;
 
-  const chip = (key: StateFilter, label: string, count?: number) => (
+  const chip = (key: '' | Grupo, label: string, count?: number) => (
     <Chip tone="info" active={stateFilter === key} onClick={() => setStateFilter(key)}>
       {label}
       {count !== undefined && <span className="tnum opacity-70">{count}</span>}
@@ -755,17 +746,12 @@ export default function MonitorPage() {
   );
 
   return (
-    <div className="mx-auto max-w-[1180px] px-4 py-7 sm:px-6 sm:py-9">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold">Monitor</h1>
-        <p className="mt-1.5 text-sm text-sub">
-          Todos los servicios del servidor: estado, consumo, espacio y búsqueda en los registros
-        </p>
-      </div>
+    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
+      <PageHeader title="Monitor" className="mb-6" />
 
       {overview.isLoading && (
         <div aria-busy className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-24 rounded-xl" />
             ))}
@@ -789,7 +775,7 @@ export default function MonitorPage() {
       {overview.data && (
         <>
           {/* Sin aviso de Docker aquí: Layout ya pinta uno global para toda la app. */}
-          <div className="stagger mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="stagger mb-6 grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
             <StatTile
               icon={<Server size={12} />}
               label="Servicios"
@@ -799,22 +785,22 @@ export default function MonitorPage() {
             />
             <StatTile
               icon={<TriangleAlert size={12} />}
-              label="Caídos"
+              label="Interrumpidos"
               value={down}
-              detail={down === 0 ? 'ninguno' : 'requieren atención'}
+              detail={down === 0 ? 'ninguno' : 'por revisar'}
               tone={down > 0 ? 'err' : 'ok'}
             />
             <StatTile
               icon={<BellRing size={12} />}
-              label="Alertas abiertas"
+              label="Alertas"
               value={alerts}
               detail={
                 alerts > 0 ? (
                   <Link to="/alerts" className="tap text-acc-soft hover:underline">
-                    ver alertas
+                    ver<span className="max-sm:sr-only"> alertas</span>
                   </Link>
                 ) : (
-                  'sin alertas'
+                  'ninguna'
                 )
               }
               tone={alerts > 0 ? 'warn' : 'ok'}
@@ -822,8 +808,8 @@ export default function MonitorPage() {
             <StatTile
               icon={<Cpu size={12} />}
               label="Carga CPU"
-              value={host ? `${host.load}` : '—'}
-              detail={host ? `${cpuPct !== null ? `${Math.round(cpuPct)}% de ` : ''}${host.cpus} núcleos` : undefined}
+              value={host ? fmtNum(host.load) : '—'}
+              detail={host ? `de ${host.cpus} núcleos` : undefined}
               pct={cpuPct}
               tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}
             />
@@ -867,69 +853,31 @@ export default function MonitorPage() {
           {view === 'services' && (
             <>
               <section className="card mb-6 overflow-hidden">
-                <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-                  <div className="relative min-w-[180px] flex-1">
-                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
-                    <input
-                      className="input h-8 pl-8 text-xs"
-                      placeholder="Filtrar por nombre, proyecto, cliente o dominio"
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
-                    {chip('all', 'Todos', services.length)}
-                    {chip('running', 'Activos', running)}
-                    {chip('down', 'Caídos', down)}
-                    {chip('stopped', 'Detenidos', services.length - running - down)}
-                  </div>
-                  {/* En móvil no hay cabecera de columnas donde pulsar para ordenar:
-                      el control vive aquí, solo por debajo de sm. */}
-                  <Segmented
-                    className="sm:hidden"
-                    full
-                    size="sm"
-                    label="Ordenar servicios"
-                    value={sortKey}
-                    onChange={setSortKey}
-                    options={[
-                      { key: 'default', label: 'Estado' },
-                      { key: 'cpu', label: 'CPU' },
-                      { key: 'mem', label: 'RAM' },
-                      { key: 'disk', label: 'Disco' },
-                    ]}
-                  />
-                </div>
+                <BarraLista
+                  className="border-b border-line px-4 py-3"
+                  filtros={
+                    <FilaFiltros etiqueta="Filtrar por estado">
+                      {chip('', 'Todos', services.length)}
+                      {chip('running', 'Activos', running)}
+                      {chip('down', 'Interrumpidos', down)}
+                      {chip('stopped', 'Detenidos', services.length - running - down)}
+                    </FilaFiltros>
+                  }
+                >
+                  <Buscador valor={text} onChange={setText} etiqueta="Buscar servicios" marcador="Servicio, cliente o dominio" />
+                  <SelectorOrden orden={orden} onChange={setOrden} conCabecera />
+                </BarraLista>
 
                 <div className="sm:overflow-x-auto">
-                  <div className="sm:min-w-[760px]">
+                  <div className="sm:min-w-[680px]">
                     {/* La cabecera de columnas solo existe donde hay columnas
                         —y donde hay filas debajo que encabezar. */}
                     <div className={cx(
-                      'hidden grid-cols-[minmax(180px,2fr)_110px_minmax(90px,1fr)_minmax(110px,1fr)_minmax(100px,1fr)_84px] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
+                      'hidden grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
                       filtered.length > 0 && 'sm:grid',
                     )}>
-                      <span>Servicio</span>
-                      <span>Estado</span>
-                      {(
-                        [
-                          { key: 'cpu', label: 'CPU' },
-                          { key: 'mem', label: 'RAM' },
-                          { key: 'disk', label: 'Disco' },
-                        ] as const
-                      ).map((c) => (
-                        <button
-                          key={c.key}
-                          onClick={() => setSortKey(sortKey === c.key ? 'default' : c.key)}
-                          className={cx(
-                            'eyebrow flex items-center gap-1 text-left transition-colors hover:text-txt',
-                            sortKey === c.key ? 'text-acc-soft' : 'text-subtle',
-                          )}
-                          title={sortKey === c.key ? 'Restablecer ordenación' : `Ordenar por ${c.label} (mayor primero)`}
-                        >
-                          {c.label}
-                          {sortKey === c.key && <ArrowDownWideNarrow size={11} />}
-                        </button>
+                      {COLUMNAS_SERVICIOS.map((c) => (
+                        <ColumnaOrden key={c.clave} orden={orden} clave={c.clave} onChange={setOrden} className="justify-self-start" />
                       ))}
                       <span className="text-right">Acciones</span>
                     </div>
@@ -957,7 +905,7 @@ export default function MonitorPage() {
                               variant="secondary"
                               onClick={() => {
                                 setText('');
-                                setStateFilter('all');
+                                setStateFilter('');
                               }}
                             >
                               Restablecer filtros
@@ -1003,7 +951,7 @@ export default function MonitorPage() {
         <p className="mt-4 text-right text-micro text-subtle">
           Actualización automática cada {view === 'services' ? 6 : 30} s ·{' '}
           {filtered.length !== services.length ? `${filtered.length} de ` : ''}
-          {services.length} servicios
+          {services.length === 1 ? '1 servicio' : `${services.length} servicios`}
           {latestStartedAt !== null ? ` · el más reciente se inició ${timeAgo(latestStartedAt)}` : ''}
         </p>
       )}

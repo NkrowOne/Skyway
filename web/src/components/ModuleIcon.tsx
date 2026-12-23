@@ -1,5 +1,5 @@
 import { Package } from 'lucide-react';
-import { Service } from '../types';
+import { ProjectServiceSummary, Service } from '../types';
 import { cx } from '../utils';
 import dockerSvg from '../assets/icons/docker.svg?raw';
 import ghostSvg from '../assets/icons/ghost.svg?raw';
@@ -107,7 +107,7 @@ export function isModuleKind(value: string): value is ModuleKind {
 }
 
 /** Deduce el módulo a partir del servicio (repo, plantilla de BD o nombre de imagen). */
-export function moduleKind(service: Pick<Service, 'type' | 'config'>): ModuleKind {
+export function moduleKind(service: { type: Service['type']; config: Pick<ProjectServiceSummary['config'], 'image' | 'template' | 'icon'> & { staticSite?: unknown } }): ModuleKind {
   // Una web estática subida a Skyway es, por dentro, una imagen de nginx: lo
   // que se despliega es la web, y así se pinta.
   if (service.type === 'image' && service.config.staticSite) return 'html5';
@@ -207,7 +207,7 @@ export function ModuleBadge({
   return (
     <span
       className={cx(
-        'inline-flex max-w-[140px] items-center gap-1.5 truncate rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
+        'inline-flex max-w-[140px] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
         className,
       )}
       title={`${name} (${kind})`}

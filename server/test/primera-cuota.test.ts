@@ -2,7 +2,8 @@
  * Cuota con la primera aplazada: una renovación anual que se vende con el
  * primer año incluido en el alta no se factura hasta que pasa ese año.
  *
- * Sin el aplazamiento, la primera anualidad vence en el ciclo en que se
+ * Sin el aplazamiento, un presupuesto cobra la primera anualidad al aceptar, con
+ * el pago único. Una suscripción dada de alta a mano la cobra en el ciclo en que se
  * contrata (`annualDueInCycle`): el cliente pagaría el alta y, a las pocas
  * semanas, la renovación. Aquí se comprueba el camino completo: el catálogo, la
  * línea del presupuesto (y lo que lee el cliente), la suscripción y el ciclo.
@@ -13,7 +14,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listAudit, listSubscriptions, negocioRun } from '../src/db';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listAudit, listSubscriptions, negocioGet, negocioRun } from '../src/db';
 import { QuoteActor, acceptQuote, condicionPrimeraCuota, getQuote, portalQuoteView } from '../src/quotes';
 import { generateCycleDraft } from '../src/routes/billing';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
@@ -136,6 +137,39 @@ describe('catálogo', () => {
 });
 
 describe('presupuesto con el primer año incluido', () => {
+  it('web, renovación y dominio anual: el dominio se paga al aceptar y, a los 12 meses, todo va en la misma factura', async () => {
+    const web = await crearProducto({ name: 'Web', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000 });
+    const renovacion = await crearProducto({ name: 'Renovación de la web', billingModel: 'subscription', interval: 'yearly', priceCents: 3900, firstChargeMonths: 12 });
+    const dominio = await crearProducto({ name: 'Dominio nuevo .es', billingModel: 'subscription', interval: 'yearly', priceCents: 1200, provision: { kind: 'domain', extension: 'es' } });
+    // Incluido en un plan: la misma línea a 0 € lo registra y no se cobra nunca.
+    const crear = (unitCents: number) =>
+      call('POST', '/api/quotes', {
+        customerName: 'Cliente SL',
+        title: 'Web',
+        email: nuevoEmail(),
+        recurringStart: 'on_accept',
+        lines: [
+          { label: 'Web', qty: 1, unitCents: 12000, taxRate: 21, productId: web.id },
+          { label: 'Dominio nuevo .es', qty: 1, unitCents, taxRate: 21, period: 'yearly', productId: dominio.id },
+          { label: 'Renovación de la web', qty: 1, unitCents: 3900, taxRate: 21, period: 'yearly', productId: renovacion.id },
+        ],
+      });
+    for (const [precio, alAceptar, alAno] of [[1200, 13200, 5100], [0, 12000, 3900]]) {
+      const r = await crear(precio);
+      expect(r.status, JSON.stringify(r.json)).toBe(201);
+      expect(r.json.quote.totals.dueOnAccept.totalCents).toBe(Math.round(alAceptar * 1.21));
+      expect(r.json.quote.lines[1].provision).toEqual({ kind: 'domain', extension: 'es' });
+      await call('POST', `/api/quotes/${r.json.quote.id}/send`, { sendEmail: false });
+      const ws = getWorkspace(acceptQuote(getQuote(r.json.quote.id)!, datosAceptacion(1), cliente).quote.workspace_id!)!;
+      const subs = listSubscriptions(ws.id);
+      expect(new Set(subs.map((s) => s.started_at)).size).toBe(1);
+      const factura = generateCycleDraft(ws, cicloDe(subs[0].started_at, ws.billing_day))!;
+      const lineas = JSON.parse(factura.lines) as { label: string; qty: number; unitCents: number }[];
+      expect(lineas.filter((l) => l.unitCents > 0).reduce((t, l) => t + l.qty * l.unitCents, 0)).toBe(alAno);
+      expect(etiquetas(generateCycleDraft(ws, cicloDe(sumarMeses(Date.now(), 1), ws.billing_day))).some((l) => l.includes('Dominio'))).toBe(false);
+    }
+  });
+
   it('la línea lo lleva del catálogo, el cliente lo lee y la renovación no se factura hasta el segundo año', async () => {
     const alta = await crearProducto({ name: 'Pack de alta', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000 });
     const renovacion = await crearProducto({ name: 'Renovación del pack', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
@@ -204,25 +238,80 @@ describe('presupuesto con el primer año incluido', () => {
     expect(segundo.filter((l) => l.includes('Renovación del pack'))).toHaveLength(1);
   });
 
-  it('sin aplazamiento, la anualidad sigue venciendo en el ciclo en que se contrata', async () => {
-    const cuota = await crearProducto({ name: 'Dominio anual', billingModel: 'subscription', interval: 'yearly', priceCents: 1500 });
+  /** Alta de 49 € y dos buzones de 15 € al año, sin aplazar («Solo correo»). */
+  async function altaConAnualidad(extra: Record<string, unknown> = {}, lineas?: Json[]) {
+    const cuota = await crearProducto({ name: 'Buzón al año', billingModel: 'subscription', interval: 'yearly', priceCents: 1500 });
     let r = await call('POST', '/api/quotes', {
       customerName: 'Cliente SL',
-      title: 'Dominio',
+      title: 'Correo profesional',
       email: nuevoEmail(),
-      recurringStart: 'on_accept',
-      lines: [{ label: 'Dominio anual', qty: 1, unitCents: 1500, taxRate: 21, period: 'yearly', productId: cuota.id }],
+      recurringStart: 'on_payment',
+      lines: lineas ?? [
+        { label: 'Alta', qty: 1, unitCents: 4900, taxRate: 21, period: 'once' },
+        { label: 'Buzón al año', qty: 2, unitCents: 1500, taxRate: 21, period: 'yearly', productId: cuota.id },
+      ],
+      ...extra,
     });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    const id = r.json.quote.id;
-    expect(r.json.quote.lines[0].firstChargeMonths).toBeUndefined();
-    expect(r.json.quote.lines[0].condition).toBeUndefined();
+    const id = r.json.quote.id as string;
     r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
     expect(r.status).toBe(200);
-    const aceptado = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
-    const ws = getWorkspace(aceptado.quote.workspace_id!)!;
-    const primero = etiquetas(generateCycleDraft(ws, cicloDe(Date.now(), ws.billing_day)));
-    expect(primero.filter((l) => l.includes('Dominio anual'))).toHaveLength(1);
+    return { id, quote: r.json.quote };
+  }
+  const facturaDe = (invoiceId: string | null) => {
+    const f = getInvoice(invoiceId!)!;
+    return { total: f.total_cents, lineas: (JSON.parse(f.lines) as Json[]).map((l) => [l.label, l.qty, l.unitCents]) };
+  };
+
+  it('sin aplazamiento, la primera anualidad se paga al aceptar, en la misma factura que el alta', async () => {
+    const { id, quote } = await altaConAnualidad();
+    // (49 + 2 × 15) + 21 % = 95,59 €.
+    expect(quote.totals.dueOnAccept).toMatchObject({ totalCents: 9559, firstYearCents: 3630 });
+    const vista = portalQuoteView(getQuote(id)!);
+    expect(vista.lines[1].description).toContain('La primera anualidad se paga al aceptar');
+    const { quote: q } = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    expect(facturaDe(q.deposit_invoice_id)).toEqual({ total: 9559, lineas: [['Alta', 1, 4900], ['Buzón al año (primer año)', 2, 1500]] });
+    // Nada empieza hasta el cobro; con él, la cuota siguiente queda a 12 meses.
+    expect(listSubscriptions(q.workspace_id!)).toHaveLength(0);
+    const antes = Date.now();
+    const r = await call('POST', `/api/quotes/${id}/paid`, {});
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const [sub] = listSubscriptions(q.workspace_id!);
+    expect(sub.started_at).toBeGreaterThanOrEqual(sumarMeses(antes, 12));
+    const ws = getWorkspace(q.workspace_id!)!;
+    expect(etiquetas(generateCycleDraft(ws, cicloDe(Date.now(), ws.billing_day))).some((l) => l.includes('Buzón al año'))).toBe(false);
+    expect(etiquetas(generateCycleDraft(ws, cicloDe(sub.started_at, ws.billing_day))).filter((l) => l.includes('Buzón al año'))).toHaveLength(1);
+  });
+
+  it('solo con una cuota anual, también se cobra al aceptar', async () => {
+    const { id } = await altaConAnualidad({}, [{ label: 'Dominio', qty: 1, unitCents: 1500, taxRate: 21, period: 'yearly' }]);
+    const { quote: q } = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    expect(facturaDe(q.deposit_invoice_id).total).toBe(1815);
+    expect(q.recurring_activated_at).toBeNull();
+  });
+
+  it('con anticipo y descuento: la anualidad va entera al aceptar y la factura del resto no la repite', async () => {
+    const { id, quote } = await altaConAnualidad({ depositPct: 50, discountPct: 10 });
+    // Alta con descuento 44,10 €, la mitad 22,05 €; buzones 2 × 13,50 €.
+    const { quote: q } = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    const anticipo = facturaDe(q.deposit_invoice_id);
+    expect(anticipo.total).toBe(Math.round((2205 + 2700) * 1.21));
+    expect(anticipo.total).toBe(quote.totals.dueOnAccept.totalCents);
+    const r = await call('POST', `/api/quotes/${id}/balance-invoice`, {});
+    expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+    expect(getInvoice(getQuote(id)!.balance_invoice_id!)!.subtotal_cents).toBe(2205);
+  });
+
+  it('un presupuesto guardado antes conserva lo aceptado: la anualidad vence en el ciclo', async () => {
+    const { id } = await altaConAnualidad({ recurringStart: 'on_accept' });
+    const sinMarca = (json: string) => json.replace(/,"firstYearOnAccept":true/g, '');
+    const v = negocioGet<{ content: string }>('SELECT content FROM quote_versions WHERE quote_id = ?', id)!;
+    negocioRun('UPDATE quote_versions SET content = ? WHERE quote_id = ?', sinMarca(v.content), id);
+    negocioRun('UPDATE quotes SET lines = ? WHERE id = ?', sinMarca(getQuote(id)!.lines), id);
+    const { quote: q } = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    expect(facturaDe(q.deposit_invoice_id).total).toBe(5929);
+    const ws = getWorkspace(q.workspace_id!)!;
+    expect(etiquetas(generateCycleDraft(ws, cicloDe(Date.now(), ws.billing_day))).filter((l) => l.includes('Buzón al año'))).toHaveLength(1);
   });
 
   it('una línea de pago único de un producto de cuota aplazada no arrastra el aplazamiento', async () => {

@@ -61,7 +61,7 @@ async function comprobar(): Promise<void> {
     title: 'El escudo de las webs no protege',
     message: `${motivo} Las webs siguen funcionando, pero sin el cortafuegos.`,
     explanation:
-      'En el servidor, revisa «docker logs skyway-crowdsec» y vuelve a arrancarlo con «docker compose up -d crowdsec traefik». La alerta se cierra sola cuando el escudo vuelve a cortar el ataque de prueba. Más detalle en docs/ESCUDO.md.',
+      'En el servidor, revisa «docker logs skyway-crowdsec» y vuelve a arrancarlo con «docker compose up -d crowdsec traefik». La alerta se cierra automáticamente cuando el escudo vuelve a cortar el ataque de prueba. Más detalle en docs/ESCUDO.md.',
     dedupeKey: DEDUPE,
   });
 }

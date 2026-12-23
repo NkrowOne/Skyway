@@ -2,6 +2,9 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, bajoCatalogo, importe, rebajaDeSuscripcion } from '../avisoprecios';
+import { alCambiarCantidad } from '../buzonescontratados';
+import { programarBuzonesContratados } from '../cuentacorreo';
 import { bajaDeExcesoBloqueada } from '../tope';
 import {
   PRIMERA_CUOTA_MESES_MAX,
@@ -20,10 +23,16 @@ import {
   updateSubscription,
 } from '../db';
 import { getBillingProfile } from '../company';
+import { DominioTrasladadoError, incorporarDominio } from '../dominiotrasladado';
 import { PendingChargeRow, ProductRow, SubscriptionRow, WorkspaceRow } from '../types';
 import { sumarMeses } from '../util';
 
 const MONEY = 100_000_00;
+
+/** Cómo se nombra una suscripción en el aviso de precios. */
+function deQuien(sub: SubscriptionRow, product: ProductRow | undefined): string {
+  return `Cuota de «${getWorkspace(sub.workspace_id)?.name ?? sub.workspace_id}» a «${product?.name ?? sub.product_id}»`;
+}
 
 /**
  * Moneda de facturación de la cuenta: la de su plan CONTRATADO o, sin plan, la del
@@ -45,6 +54,8 @@ function publicSubscription(s: SubscriptionRow, product: ProductRow | undefined)
     product_id: s.product_id,
     product_name: product?.name ?? 'Producto eliminado',
     category: product?.category ?? 'custom',
+    // Servicio al que pertenece: con él, las cuotas y los pagos únicos de una misma venta se leen juntos.
+    service_group: product?.service_group ?? null,
     billing_model: product?.billing_model ?? 'subscription',
     meter: product?.meter ?? null,
     unit: product?.unit ?? '',
@@ -59,12 +70,17 @@ function publicSubscription(s: SubscriptionRow, product: ProductRow | undefined)
     anchor_day: s.anchor_day,
     started_at: s.started_at,
     cancelled_at: s.cancelled_at,
+    // Buzones que da cada unidad mientras se paga (0 = ninguno).
+    mailboxes: s.mailboxes,
   };
 }
 
-function publicCharge(c: PendingChargeRow) {
+function publicCharge(c: PendingChargeRow, product: ProductRow | undefined) {
   return {
     id: c.id,
+    product_id: c.product_id ?? null,
+    category: product?.category ?? 'custom',
+    service_group: product?.service_group ?? null,
     label: c.label,
     kind: c.kind,
     qty: c.qty,
@@ -88,7 +104,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     const products = new Map(listProducts(true).map((p) => [p.id, p]));
     return {
       subscriptions: listSubscriptions(id).map((s) => publicSubscription(s, products.get(s.product_id))),
-      charges: listPendingCharges(id, 'pending').map(publicCharge),
+      charges: listPendingCharges(id, 'pending').map((c) => publicCharge(c, c.product_id ? products.get(c.product_id) : undefined)),
     };
   });
 
@@ -113,7 +129,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     // cobraría en cada ciclo. Se contrata como cargo puntual (`/charges`), que lo
     // incluye una sola vez en la próxima factura.
     if (product.billing_model === 'flat_one_off') {
-      return reply.code(400).send({ error: 'Es un producto de pago único: añádelo como cargo puntual, no como suscripción (se cobraría cada ciclo).' });
+      return reply.code(400).send({ error: 'Es un producto de pago único: añádelo como pago único, no como cuota (se cobraría en cada ciclo).' });
     }
     const currency = workspaceCurrency(ws);
     if (product.currency.toUpperCase() !== currency) {
@@ -136,15 +152,44 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       started_at: sumarMeses(Date.now(), aplazada),
       cancelled_at: null,
     });
+    programarBuzonesContratados(id);
     audit(req, 'subscription_created', { type: 'workspace', id, detail: aplazada > 0 ? `${product.name} · primera cuota a los ${aplazada} meses` : product.name });
+    if (body.unitCents != null) {
+      anotarRebaja(req, `Cuota de «${ws.name}» a «${product.name}»`, bajoCatalogo(body.unitCents, product.price_cents, product.currency), { type: 'workspace', id });
+    }
     reply.code(201);
     return { subscription: publicSubscription(sub, product) };
+  });
+
+  // Dominio que el cliente ya tenía y ha trasladado a Nubimio: su cuota anual, desde la caducidad que da el registrador.
+  app.post('/api/workspaces/:id/dominios-trasladados', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    const body = z
+      .object({
+        dominio: z.string().trim().toLowerCase().min(4).max(80),
+        // Precio pactado; omitir para el del catálogo. 0 = incluido en un plan.
+        unitCents: z.coerce.number().int().min(0).max(MONEY).optional(),
+      })
+      .strict()
+      .parse(req.body);
+    try {
+      const r = await incorporarDominio(ws, body.dominio, { unitCents: body.unitCents, moneda: workspaceCurrency(ws) });
+      audit(req, 'domain_transferred_in', { type: 'workspace', id, detail: `${r.dominio} · ${r.registrador} · caduca el ${new Date(r.expiraMs).toISOString().slice(0, 10)}` });
+      anotarRebaja(req, `Dominio ${r.dominio} de «${ws.name}»`, bajoCatalogo(r.subscription.unit_cents ?? 0, r.product.price_cents, r.product.currency), { type: 'workspace', id });
+      reply.code(201);
+      return { dominio: r.dominio, registrador: r.registrador, expiraAt: r.expiraMs, subscription: publicSubscription(r.subscription, r.product) };
+    } catch (err) {
+      if (err instanceof DominioTrasladadoError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
   });
 
   app.patch('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {
     const { subId } = req.params as { subId: string };
     const sub = getSubscription(subId);
-    if (!sub) return reply.code(404).send({ error: 'Suscripción no encontrada' });
+    if (!sub) return reply.code(404).send({ error: 'Cuota no encontrada' });
     const body = z
       .object({
         qty: z.coerce.number().min(0).max(1_000_000).optional(),
@@ -158,7 +203,8 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     }
     const fields: Record<string, unknown> = {};
-    if (body.qty !== undefined) fields.qty = body.qty;
+    // Los buzones que dejan de renovarse siguen siendo suyos hasta el final del periodo pagado.
+    if (body.qty !== undefined) Object.assign(fields, { qty: body.qty }, alCambiarCantidad(sub, body.qty));
     if (body.unitCents !== undefined) fields.unit_cents = body.unitCents;
     if (body.status !== undefined) {
       fields.status = body.status;
@@ -168,19 +214,24 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       if (body.status === 'cancelled') fields.cancelled_at = Date.now();
     }
     updateSubscription(subId, fields);
+    programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_updated', { type: 'workspace', id: sub.workspace_id, detail: body.status ?? 'edición' });
     const product = getProduct(sub.product_id);
-    return { subscription: publicSubscription(getSubscription(subId)!, product) };
+    const despues = getSubscription(subId)!;
+    anotarRebaja(req, deQuien(sub, product), rebajaDeSuscripcion(sub, despues, product?.price_cents ?? 0), { type: 'workspace', id: sub.workspace_id });
+    return { subscription: publicSubscription(despues, product) };
   });
 
   app.delete('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {
     const { subId } = req.params as { subId: string };
     const sub = getSubscription(subId);
-    if (!sub) return reply.code(404).send({ error: 'Suscripción no encontrada' });
+    if (!sub) return reply.code(404).send({ error: 'Cuota no encontrada' });
     const bloqueo = bajaDeExcesoBloqueada(sub);
     if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     deleteSubscription(subId);
+    programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_deleted', { type: 'workspace', id: sub.workspace_id });
+    anotarRebaja(req, deQuien(sub, getProduct(sub.product_id)), ['eliminada'], { type: 'workspace', id: sub.workspace_id });
     return { ok: true };
   });
 
@@ -225,8 +276,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       irpf_rate: body.irpfRate ?? product?.irpf_rate ?? 0,
     });
     audit(req, 'charge_added', { type: 'workspace', id, detail: label });
+    anotarRebaja(req, `Cargo «${label}» de «${ws.name}»`, bajoCatalogo(charge.unit_cents, product?.price_cents ?? null, currency), { type: 'workspace', id });
     reply.code(201);
-    return { charge: publicCharge(charge) };
+    return { charge: publicCharge(charge, product) };
   });
 
   app.delete('/api/charges/:chargeId', { preHandler: requireAdmin }, async (req, reply) => {
@@ -235,6 +287,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     if (!charge) return reply.code(404).send({ error: 'Cargo no encontrado' });
     cancelPendingCharge(chargeId);
     audit(req, 'charge_cancelled', { type: 'workspace', id: charge.workspace_id });
+    const cuenta = getWorkspace(charge.workspace_id);
+    const total = importe(charge.qty * charge.unit_cents, cuenta ? workspaceCurrency(cuenta) : '').trim();
+    anotarRebaja(req, `Cargo «${charge.label}» de «${cuenta?.name ?? charge.workspace_id}»`, [`${total} → eliminado`], { type: 'workspace', id: charge.workspace_id });
     return { ok: true };
   });
 }

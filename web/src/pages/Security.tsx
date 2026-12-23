@@ -6,7 +6,7 @@ import { api } from '../api';
 import { useMediaQuery } from '../hooks';
 import { Button, Chip, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { AuditEntry, SecurityFinding, SecurityReport } from '../types';
-import { AUDIT_ACTION_LABEL, cx, fmtDateTime, SEVERITY_LABEL, SEVERITY_TONE } from '../utils';
+import { cx, fmtDateTime, SEVERITY_LABEL, SEVERITY_TONE } from '../utils';
 
 const GRADE_COLOR: Record<string, string> = {
   A: 'var(--color-ok)',
@@ -403,7 +403,7 @@ export default function SecurityPage() {
                     <li key={entry.id} className={cx('border-b border-line px-3.5 py-2.5 text-xs last:border-b-0', failed && 'bg-err/[.04]')}>
                       <div className="flex items-baseline justify-between gap-2">
                         <span className={cx('min-w-0 truncate font-medium', failed && 'text-err')}>
-                          {AUDIT_ACTION_LABEL[entry.action] ?? entry.action}
+                          {entry.title}
                         </span>
                         <span className="tnum shrink-0 font-mono text-micro text-subtle">{fmtDateTime(entry.ts)}</span>
                       </div>
@@ -435,14 +435,14 @@ export default function SecurityPage() {
                     return (
                       <tr key={entry.id} className={cx('border-t border-line', failed && 'bg-err/[.04]')}>
                         <td className="whitespace-nowrap px-3.5 py-2 font-mono text-xs text-subtle">{fmtDateTime(entry.ts)}</td>
-                        <td className="px-3.5 py-2">{entry.actor}</td>
+                        <td className="max-w-[170px] truncate px-3.5 py-2" title={entry.actor}>{entry.actor}</td>
                         <td className="px-3.5 py-2">
                           <span className={cx(failed && 'font-medium text-err')}>
-                            {AUDIT_ACTION_LABEL[entry.action] ?? entry.action}
+                            {entry.title}
                           </span>
                         </td>
-                        <td className="max-w-[240px] truncate px-3.5 py-2 text-sub">{entry.detail ?? entry.target_id ?? ''}</td>
-                        <td className="px-3.5 py-2 font-mono text-xs text-subtle">{entry.ip ?? ''}</td>
+                        <td className="max-w-[140px] truncate px-3.5 py-2 text-sub lg:max-w-[240px]" title={entry.detail ?? undefined}>{entry.detail ?? entry.target_id ?? ''}</td>
+                        <td className="max-w-[140px] truncate px-3.5 py-2 font-mono text-xs text-subtle" title={entry.ip ?? undefined}>{entry.ip ?? ''}</td>
                       </tr>
                     );
                   })}

@@ -279,6 +279,9 @@ function esObjeto(v: unknown): v is Record<string, unknown> {
  * cuentan como hosts propios: nombran los dominios de los servicios, que el
  * puente ya no deja reclamar a Mailway, y con prioridad negativa no le quitan
  * nada a nadie.
+ *
+ * `rutas` son las que Skyway atiende dentro de cada web: la analítica completa
+ * (`medicion/webs.ts`) y las reseñas de Google (`resenasgoogle.ts`). Tampoco cuentan como hosts propios, por lo mismo.
  */
 export function mezclarConfiguracion(
   mailway: TraefikDynamicConfig,
@@ -286,6 +289,7 @@ export function mezclarConfiguracion(
   panel: TraefikDynamicConfig = {},
   relevos: ConfigRelevos = { http: { routers: {}, services: {} } },
   errores: ConfigErrores = SIN_ERRORES,
+  ...rutas: ConfigTraefikMezclada[]
 ): ConfigTraefikMezclada {
   const deSkyway = (nombre: string) => nombre.startsWith(PREFIJO_SKYWAY);
   const hostsPropios = new Set<string>();
@@ -314,18 +318,21 @@ export function mezclarConfiguracion(
     ...propia.http.routers,
     ...relevos.http.routers,
     ...errores.http.routers,
+    ...Object.assign({}, ...rutas.map((r) => r.http?.routers)),
   };
   const services: Record<string, unknown> = {
     ...Object.fromEntries(mwServicios.filter(([n]) => serviciosUsados.has(n))),
     ...(panel.http?.services ?? {}),
     ...relevos.http.services,
     ...errores.http.services,
+    ...Object.assign({}, ...rutas.map((r) => r.http?.services)),
   };
   const middlewares: Record<string, unknown> = {
     ...Object.fromEntries(mwMiddlewares.filter(([n]) => middlewaresUsados.has(n))),
     ...(panel.http?.middlewares ?? {}),
     ...propia.http.middlewares,
     ...errores.http.middlewares,
+    ...Object.assign({}, ...rutas.map((r) => r.http?.middlewares)),
   };
 
   // Sin nada que publicar (ni las páginas de error, desactivadas), `{}`:

@@ -1,0 +1,76 @@
+/**
+ * El alta de un encargo web por un agente (`POST /api/agentes/encargos`). El
+ * presupuesto ya está aceptado: abrir su encargo no gasta, no publica y no cambia
+ * nada del cliente. La administración usa `crearEncargo`, con el título que quiera.
+ *
+ * Lo que no se puede abrir responde siempre lo mismo: así la ruta no dice qué
+ * presupuestos existen ni en qué estado están.
+ */
+import { listProducts, negocioAll, transaction } from './db';
+import { Actor, crearEncargo, EncargoError, EncargoRow, RasgoEncargo, TIPOS_ENCARGO, TipoEncargo } from './encargosweb';
+import { parseProvision } from './provision';
+import { acceptedContent, getQuote, QuoteRow } from './quotes';
+import type { ProductCategory } from './types';
+
+/** El título lo ve también el cliente en su Área de clientes. */
+const TITULOS: Record<TipoEncargo, string> = {
+  web: 'Web a medida',
+  reservas: 'Web con reservas',
+  asistente: 'Web con asistente de IA',
+  listado: 'Web con listado',
+  aplicacion: 'Aplicación',
+};
+
+/** Qué tiene que haber comprado el cliente: la categoría, en el catálogo, de una línea de pago único. */
+const CATEGORIAS: Record<TipoEncargo, readonly ProductCategory[]> = {
+  web: ['web'],
+  reservas: ['web', 'app'],
+  asistente: ['web', 'ia'],
+  listado: ['web'],
+  aplicacion: ['app'],
+};
+
+/** Los que el propio tipo dice: sin ellos, un olvido dejaría la web sin las revisiones de Ciberseguridad y Legal. */
+const RASGOS: Partial<Record<TipoEncargo, readonly RasgoEncargo[]>> = { reservas: ['reservas'], asistente: ['ia'] };
+
+/** Un encargo se abre al poco de aceptarse el presupuesto: los de hace más tiempo no lo esperan. */
+const RECIENTES_MS = 180 * 86_400_000;
+
+type Categorias = ReadonlyMap<string, ProductCategory>;
+
+const categoriasDelCatalogo = (): Categorias => new Map(listProducts(true).map((p) => [p.id, p.category]));
+
+function tiposAdmitidos(q: QuoteRow, categorias: Categorias): TipoEncargo[] {
+  const { lines } = acceptedContent(q);
+  const compradas = new Set(lines.filter((l) => l.period === 'once').map((l) => categorias.get(l.productId ?? '')));
+  // La web de una página la monta el alta automática (`altaweb.ts`).
+  if (lines.some((l) => parseProvision(l.provision).kind === 'web')) compradas.delete('web');
+  return TIPOS_ENCARGO.filter((t) => CATEGORIAS[t].some((c) => compradas.has(c)));
+}
+
+/** Presupuestos aceptados que esperan su encargo, con los tipos que admite cada uno. */
+export function presupuestosSinEncargo(): { presupuesto: QuoteRow; tipos: TipoEncargo[] }[] {
+  const categorias = categoriasDelCatalogo();
+  return negocioAll<QuoteRow>(
+    `SELECT q.* FROM quotes q
+      WHERE q.status = 'accepted' AND q.accepted_at > ? AND NOT EXISTS (SELECT 1 FROM encargos_web e WHERE e.quote_id = q.id)
+      ORDER BY q.accepted_at`,
+    Date.now() - RECIENTES_MS,
+  )
+    .map((presupuesto) => ({ presupuesto, tipos: tiposAdmitidos(presupuesto, categorias) }))
+    .filter((x) => x.tipos.length > 0);
+}
+
+export function abrirEncargo(input: { quoteId: string; tipo: TipoEncargo; rasgos: RasgoEncargo[] }, actor: Actor): EncargoRow {
+  return transaction(() => {
+    try {
+      const q = getQuote(input.quoteId);
+      if (q && tiposAdmitidos(q, categoriasDelCatalogo()).includes(input.tipo)) {
+        return crearEncargo({ ...input, titulo: TITULOS[input.tipo], rasgos: [...(RASGOS[input.tipo] ?? []), ...input.rasgos] }, actor);
+      }
+    } catch (err) {
+      if (!(err instanceof EncargoError)) throw err;
+    }
+    throw new EncargoError(409, 'sin_encargo_posible', 'No se puede abrir un encargo de ese tipo con ese presupuesto.');
+  });
+}

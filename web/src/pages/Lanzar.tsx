@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, usePrefetchQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -54,6 +54,8 @@ export default function LanzarPage() {
   const [params] = useSearchParams();
   const opciones = useQuery({ queryKey: ['launch-options'], queryFn: () => api.get<LaunchOptions>('/launch/options'), staleTime: 30_000 });
   const perfil = useQuery({ queryKey: ['billing-profile'], queryFn: () => api.get<BillingProfileResponse>('/billing/profile'), staleTime: 60_000 });
+  // La usa el formulario, que no se monta hasta tener las opciones: se pide ya, a la vez.
+  usePrefetchQuery({ queryKey: ['workspaces'], queryFn: () => api.get<{ workspaces: Workspace[] }>('/workspaces'), staleTime: 30_000 });
 
   if (opciones.isError) {
     return (
@@ -252,7 +254,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
       <PageHeader
         eyebrow="Cuentas y clientes"
         title="Lanzar cliente"
-        description="Elige para quién y qué contrata. Se crea el presupuesto con esas líneas y, cuando se acepta, se activa lo contratado."
+        description="Elige para quién y qué contrata. Skyway crea el presupuesto con esas líneas y activa los servicios contratados cuando el cliente acepta."
         className="mb-6"
       />
 
@@ -278,7 +280,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
           {cuenta && (
             <section className="card">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-                <h2 className="text-base font-semibold">Qué tiene</h2>
+                <h2 className="text-base font-semibold">Servicios contratados</h2>
                 <Link to={`/workspaces/${cuenta.id}`} className="text-xs font-medium text-acc-soft hover:underline">
                   Abrir la ficha
                 </Link>
@@ -324,7 +326,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
             </button>
             {condVisibles && (
               <div className="flex flex-col gap-3 border-t border-line p-4">
-                <Field label="Título" error={err('title')} hint="Lo primero que lee el cliente.">
+                <Field label="Título" error={err('title')} hint="El título que lee el cliente.">
                   <input
                     className="input"
                     maxLength={160}
@@ -411,7 +413,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         onClose={() => !lanzar.isPending && setConfirmando(false)}
         onConfirm={activarYa}
         title="Activar ya"
-        message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura de lo que se cobra al aceptar${
+        message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura del pago al aceptar${
           e.condiciones.recurringStart === 'manual'
             ? '; las cuotas y los servicios esperan a que los inicies desde la ficha'
             : e.condiciones.recurringStart === 'on_payment'
@@ -430,10 +432,10 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
           </ul>
         )}
         <div className="mt-4 flex flex-col gap-3">
-          <Field label="Aceptado por" hint="Quién lo ha confirmado. Consta en el registro de la aceptación.">
+          <Field label="Aceptado por" hint="Persona que ha confirmado la aceptación. Consta en el registro de la aceptación.">
             <input className="input" maxLength={120} value={aceptadoPor} onChange={(ev) => setAceptadoPor(ev.target.value)} placeholder={e.modo === 'nuevo' ? e.cliente.contactName || e.cliente.name : cuenta?.contact_name || cuenta?.name || ''} />
           </Field>
-          <Field label="Nota" hint="Opcional. Cómo y cuándo lo aceptó.">
+          <Field label="Nota" hint="Opcional. Fecha y medio de la aceptación.">
             <textarea className="input min-h-14" maxLength={2000} value={nota} onChange={(ev) => setNota(ev.target.value)} />
           </Field>
         </div>

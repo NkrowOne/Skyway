@@ -15,19 +15,35 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
+import { fireAlert } from './alerts';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
-import { ClientAccountError, ensureClientAccount, sendPortalWelcome } from './clientaccounts';
-import { getBillingProfile, getStripeSecretKey } from './company';
+import { ClientAccountError, ensureClientAccount } from './clientaccounts';
+import {
+  AVISO_SIN_CONFIRMAR_MS,
+  PLAZO_CONFIRMAR_MS,
+  anotarAdminAvisado,
+  anotarEmision,
+  aplazarConfirmacion,
+  apuntarPorConfirmar,
+  porConfirmar,
+  quitarPorConfirmar,
+  reservarPorConfirmar,
+} from './confirmaciones';
+import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
 import {
+  buzonesPorUnidad,
   createInvoice,
   createProduct,
+  updateProduct,
   createSubscription,
   getInvoice,
   getPlan,
@@ -39,19 +55,24 @@ import {
   negocioGet,
   negocioRun,
   recordPlanChange,
+  resolveAlertsByDedupe,
   setSetting,
   transaction,
   updateWorkspace,
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
-import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
+import { diaMadrid } from './fechamadrid';
+import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
-import { alCobrarFactura } from './pagos';
+import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
+import { pendienteDeFactura } from './saldofacturas';
+import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { anotarInformado } from './ofertas';
 import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -108,6 +129,16 @@ export interface QuoteLine {
    * renovación anual con el primer año incluido en el alta.
    */
   firstChargeMonths?: number;
+  /**
+   * La primera anualidad se paga al aceptar, en la misma factura que el pago
+   * único, y la siguiente llega a los 12 meses del inicio del servicio (que es
+   * cuando nace su suscripción). La llevan las líneas `yearly` sin la primera
+   * cuota aplazada; las guardadas antes de existir no la tienen y siguen
+   * cobrándose en el ciclo, como se aceptaron.
+   */
+  firstYearOnAccept?: true;
+  /** Descuento por recomendación que resta la línea. La añade `conDescuentoRecomendacion`, nunca quien edita. */
+  recomendacionId?: string;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -137,7 +168,8 @@ export interface QuoteTotals {
   once: QuoteBucket;
   monthly: QuoteBucket;
   yearly: QuoteBucket;
-  dueOnAccept: { baseCents: number; taxCents: number; irpfCents: number; totalCents: number };
+  /** `firstYearCents`: lo que es de primeras anualidades, impuestos incluidos (parte de `totalCents`). */
+  dueOnAccept: { baseCents: number; taxCents: number; irpfCents: number; totalCents: number; firstYearCents: number };
 }
 
 export interface QuoteRow {
@@ -254,12 +286,24 @@ export interface QuoteAcceptance {
   note?: string;
   /** Versiones aceptadas del contrato de encargo y las condiciones de dominios. */
   legal?: Partial<Record<DocumentoLegalId, string>>;
+  /** Versión de la nota sobre recomendaciones que vio el cliente (`ofertas.ts`); ausente si no la vio. */
+  offersNotice?: string;
 }
 
 export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
   defaultTerms: string;
+  /** Condiciones de «Solo correo»: sustituyen enteras a las generales. */
+  mailOnlyTerms: string;
+  /** Las de «Solo correo» con un dominio nuevo. */
+  mailDomainTerms: string;
+  /** Las de «Solo correo» cuando el cliente traslada a Nubimio un dominio que ya tiene. */
+  mailTransferTerms: string;
+  /** Las de un dominio (o su sobrecoste) para quien ya es cliente. */
+  domainTerms: string;
+  /** Las del traslado de un dominio, sin nada más. */
+  transferTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /**
@@ -272,12 +316,16 @@ export interface QuoteSettings {
    * recordar). Se manda otro a los 7 días del primero y ninguno más.
    */
   paymentReminderDays: number;
+  /** Días tras la aceptación sin cobro en que se cancela un pedido que espera al pago (0 = nunca). */
+  cancelUnpaidDays: number;
   notifyEmail: string;
   /**
    * Las ampliaciones que pide el cliente desde el Área de clientes crean y
    * envían el presupuesto solas (si todo lo pedido se ofrece allí).
    */
   autoQuoteUpgrades: boolean;
+  /** Confirmar por correo a quien rellena el formulario de la web que su solicitud ha llegado (`acusesolicitud.ts`). */
+  acuseSolicitudes: boolean;
 }
 
 export interface QuoteActor {
@@ -301,6 +349,10 @@ export interface QuoteAcceptInput {
    */
   acceptLegal?: boolean;
   legalVersions?: Partial<Record<DocumentoLegalId, string>>;
+  /** El texto de la casilla con la que los acepta, tal como lo enseña la web. */
+  legalText?: string;
+  /** Versión de la nota sobre recomendaciones (`ofertas.ts`), si la página la ha mostrado. */
+  offersNotice?: string;
 }
 
 export interface PaymentInstructions {
@@ -412,13 +464,25 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   validDays: 30,
   defaultIntro: '',
   defaultTerms: '',
+  mailOnlyTerms: CONDICIONES_SOLO_CORREO,
+  mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
+  mailTransferTerms: CONDICIONES_CORREO_CON_TRASLADO,
+  domainTerms: CONDICIONES_DOMINIO,
+  transferTerms: CONDICIONES_TRASLADO,
   onAccept: 'draft',
   reminderDays: 3,
   defaultStart: 'on_payment',
   paymentReminderDays: 3,
+  cancelUnpaidDays: 30,
   notifyEmail: '',
   autoQuoteUpgrades: false,
+  acuseSolicitudes: false,
 };
+
+/** Vacías no valen: el presupuesto saldría sin condiciones. */
+function condiciones(v: unknown, porDefecto: string): string {
+  return typeof v === 'string' && v.trim() ? v.slice(0, 8000) : porDefecto;
+}
 
 export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
@@ -428,12 +492,19 @@ export function getQuoteSettings(): QuoteSettings {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
+    mailOnlyTerms: condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms),
+    mailDomainTerms: condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms),
+    mailTransferTerms: condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms),
+    domainTerms: condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms),
+    transferTerms: condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
     paymentReminderDays: int(raw.paymentReminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.paymentReminderDays),
+    cancelUnpaidDays: int(raw.cancelUnpaidDays, 0, 365, DEFAULT_QUOTE_SETTINGS.cancelUnpaidDays),
     notifyEmail: typeof raw.notifyEmail === 'string' ? raw.notifyEmail.trim().slice(0, 200) : '',
     autoQuoteUpgrades: raw.autoQuoteUpgrades === true,
+    acuseSolicitudes: raw.acuseSolicitudes === true,
   };
 }
 
@@ -521,13 +592,16 @@ export function quotePublicUrl(q: QuoteRow): string | null {
 
 /**
  * Lo que lee el cliente junto a una cuota con la primera aplazada. Impersonal:
- * vale igual para la web que tutea y para la que habla de usted.
+ * vale igual en la web y en los correos.
  */
 export function condicionPrimeraCuota(meses: number): string {
   return meses === 1
     ? 'La primera cuota se factura al mes del inicio del servicio.'
     : `La primera cuota se factura a los ${meses} meses del inicio del servicio.`;
 }
+
+/** Lo mismo junto a una cuota anual que se paga por adelantado. */
+export const CONDICION_PRIMERA_ANUALIDAD = 'La primera anualidad se paga al aceptar el presupuesto. La siguiente, a los 12 meses del inicio del servicio.';
 
 /** Descripción de la línea para el cliente: la suya y, debajo, la condición de consumo del plan. */
 function conCondicion(l: Pick<QuoteLine, 'description' | 'condition'>): string | undefined {
@@ -582,6 +656,9 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     if (aplazada > 0) {
       line.firstChargeMonths = aplazada;
       line.condition = [line.condition, condicionPrimeraCuota(aplazada)].filter(Boolean).join('\n');
+    } else if (line.period === 'yearly') {
+      line.firstYearOnAccept = true;
+      line.condition = [line.condition, CONDICION_PRIMERA_ANUALIDAD].filter(Boolean).join('\n');
     }
     return line;
   });
@@ -606,11 +683,12 @@ function onceInvoiceLines(lines: QuoteLine[], discountPct: number): LineDraft[] 
     .filter((l) => l.period === 'once')
     .map((l) => ({
       label: invoiceLabel(l.label),
-      kind: l.productId ? 'product' : 'custom',
+      kind: l.recomendacionId ? 'discount' : l.productId ? 'product' : 'custom',
       qty: l.qty,
       unitCents: l.unitCents,
       taxRate: l.taxRate,
       irpfRate: l.irpfRate ?? 0,
+      ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
       discountable: true,
     }));
   applyAccountDiscount(raw, discountPct, getBillingProfile().defaultIrpfRate);
@@ -658,6 +736,19 @@ function depositInvoiceLines(onceLines: LineDraft[], depositPct: number, number:
   return out;
 }
 
+/** Las primeras anualidades que se pagan al aceptar, enteras aunque el pago único lleve anticipo. */
+function firstYearInvoiceLines(lines: QuoteLine[], discountPct: number): LineDraft[] {
+  return recurringDraftLines(lines.filter((l) => l.firstYearOnAccept), 'yearly', discountPct).map((l) => ({
+    ...l,
+    label: `${invoiceLabel(l.label).slice(0, 106)} (primer año)`,
+  }));
+}
+
+/** Todo lo que se factura al aceptar: el pago único (o su anticipo) y las primeras anualidades. */
+function acceptInvoiceLines(lines: QuoteLine[], discountPct: number, depositPct: number, number: string): LineDraft[] {
+  return [...depositInvoiceLines(onceInvoiceLines(lines, discountPct), depositPct, number), ...firstYearInvoiceLines(lines, discountPct)];
+}
+
 function recurringDraftLines(lines: QuoteLine[], period: 'monthly' | 'yearly', discountPct: number): LineDraft[] {
   return lines
     .filter((l) => l.period === period)
@@ -692,17 +783,13 @@ const lineAmount = (l: Pick<QuoteLine, 'qty' | 'unitCents'>): number => roundCen
  */
 export function computeQuoteTotals(lines: QuoteLine[], discountPct: number, depositPct: number, number = ''): QuoteTotals {
   const sumBefore = (period: QuotePeriod): number => lines.filter((l) => l.period === period).reduce((s, l) => s + lineAmount(l), 0);
-  const onceLines = onceInvoiceLines(lines, discountPct);
-  const once = bucketFrom(onceLines, sumBefore('once'));
+  const once = bucketFrom(onceInvoiceLines(lines, discountPct), sumBefore('once'));
   const monthly = bucketFrom(recurringDraftLines(lines, 'monthly', discountPct), sumBefore('monthly'));
   const yearly = bucketFrom(recurringDraftLines(lines, 'yearly', discountPct), sumBefore('yearly'));
-  let dueOnAccept: QuoteTotals['dueOnAccept'];
-  if (depositPct >= 100) {
-    dueOnAccept = { baseCents: once.baseCents, taxCents: once.taxCents, irpfCents: once.irpfCents, totalCents: once.totalCents };
-  } else {
-    const t = computeTotals(depositInvoiceLines(onceLines, depositPct, number), totalsOpts());
-    dueOnAccept = { baseCents: t.subtotal, taxCents: t.tax, irpfCents: t.irpf, totalCents: t.total };
-  }
+  // Con las mismas líneas que la factura: lo anunciado es, al céntimo, lo que se factura.
+  const t = computeTotals(acceptInvoiceLines(lines, discountPct, depositPct, number), totalsOpts());
+  const firstYearCents = computeTotals(firstYearInvoiceLines(lines, discountPct), totalsOpts()).total;
+  const dueOnAccept = { baseCents: t.subtotal, taxCents: t.tax, irpfCents: t.irpf, totalCents: t.total, firstYearCents };
   return { once, monthly, yearly, dueOnAccept };
 }
 
@@ -743,6 +830,38 @@ export function quoteContent(q: QuoteRow): QuoteContent {
     planId: q.plan_id,
     currency: q.currency,
   };
+}
+
+/**
+ * El contenido con el descuento por recomendación de la cuenta, si tiene uno sin
+ * utilizar. Resta del pago único, sin contar dominios, y solo si lo supera; con
+ * varios tipos de IVA o de IRPF, del grupo de mayor importe. Se calcula al ver y
+ * al enviar: el editor no lo recibe como una línea más, y el cliente lo lee en la
+ * versión enviada antes de aceptar.
+ */
+function conDescuentoRecomendacion(q: Pick<QuoteRow, 'id' | 'workspace_id'>, c: QuoteContent): QuoteContent {
+  const premio = q.workspace_id ? premioPendiente(q.workspace_id, q.id) : null;
+  if (!premio) return c;
+  const grupos = new Map<string, { taxRate: number; irpfRate: number; base: number }>();
+  for (const l of c.lines) {
+    if (l.period !== 'once' || parseProvision(l.provision).kind === 'domain') continue;
+    const irpfRate = l.irpfRate ?? 0;
+    const g = grupos.get(`${l.taxRate}|${irpfRate}`) ?? { taxRate: l.taxRate, irpfRate, base: 0 };
+    g.base += lineAmount(l);
+    grupos.set(`${l.taxRate}|${irpfRate}`, g);
+  }
+  const g = [...grupos.values()].sort((a, b) => b.base - a.base)[0];
+  const descuento = g ? descuentoAplicable(premio, discountedUnit(g.base, c.discountPct)) : 0;
+  if (!g || !descuento) return c;
+  const linea: QuoteLine = { id: 'descuento-recomendacion', label: ETIQUETA_PREMIO, qty: 1, unitCents: -descuento, taxRate: g.taxRate, irpfRate: g.irpfRate, period: 'once', productId: null, recomendacionId: premio.id };
+  return { ...c, lines: [...c.lines, linea] };
+}
+
+/** El contenido vivo con el descuento que le toca: el que se enviaría ahora o, cerrado, el que llevó. */
+function contenidoConDescuento(q: QuoteRow): QuoteContent {
+  const c = quoteContent(q);
+  if (q.status === 'draft' || q.status === 'sent' || q.status === 'changes_requested') return conDescuentoRecomendacion(q, c);
+  return { ...c, lines: [...c.lines, ...acceptedContent(q).lines.filter((l) => l.recomendacionId)] };
 }
 
 /** JSON canónico (claves ordenadas): la huella no puede depender del orden de inserción. */
@@ -809,10 +928,10 @@ function addEvent(quoteId: string, type: string, actor: string, message: string 
 function isDirty(q: QuoteRow): boolean {
   if (q.version === 0) return q.status === 'draft';
   const v = getVersion(q.id, q.version);
-  return !v || v.hash !== contentHash(quoteContent(q));
+  return !v || v.hash !== contentHash(contenidoConDescuento(q));
 }
 
-function acceptanceOf(q: QuoteRow): QuoteAcceptance | null {
+export function acceptanceOf(q: QuoteRow): QuoteAcceptance | null {
   return q.acceptance ? safeParse<QuoteAcceptance | null>(q.acceptance, null) : null;
 }
 
@@ -843,7 +962,7 @@ export interface QuoteSummary {
 }
 
 export function quoteSummary(q: QuoteRow): QuoteSummary {
-  const c = quoteContent(q);
+  const c = contenidoConDescuento(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   return {
     id: q.id,
@@ -882,6 +1001,7 @@ export function provisionPlanOf(lines: QuoteLine[]): { lineId: string; kind: Pro
 
 export function quoteAdminView(q: QuoteRow) {
   const c = quoteContent(q);
+  const conDescuento = contenidoConDescuento(q);
   const acc = acceptanceOf(q);
   return {
     ...quoteSummary(q),
@@ -900,8 +1020,10 @@ export function quoteAdminView(q: QuoteRow) {
     depositPct: q.deposit_pct,
     recurringStart: q.recurring_start,
     planId: q.plan_id,
-    totals: computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number),
-    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at } : null,
+    totals: computeQuoteTotals(conDescuento.lines, c.discountPct, c.depositPct, q.number),
+    // Aparte de `lines`, que son las que se editan y vuelven. Ya está restado en `totals`.
+    descuentoRecomendacionCents: Math.abs(conDescuento.lines.find((l) => l.recomendacionId)?.unitCents ?? 0),
+    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at, offersNotice: acc.offersNotice ?? null } : null,
     rejectReason: q.reject_reason,
     depositInvoiceId: q.deposit_invoice_id,
     balanceInvoiceId: q.balance_invoice_id,
@@ -971,7 +1093,7 @@ function issuerOf() {
 }
 
 /** Contenido aceptado (la versión que firmó el cliente); si no, la última enviada. */
-function acceptedContent(q: QuoteRow): QuoteContent {
+export function acceptedContent(q: QuoteRow): QuoteContent {
   const acc = acceptanceOf(q);
   if (acc) {
     const v = getVersion(q.id, acc.version);
@@ -1014,7 +1136,15 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
   const viva = inv && inv.status !== 'void' ? inv : undefined;
   const emitida = viva && viva.status !== 'draft' ? viva : undefined;
-  const amount = viva ? viva.total_cents : computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents;
+  // Con la factura anulada o rectificada por completo no queda nada que pedir.
+  // La que aún es un borrador, o ya está cobrada, enseña su total.
+  const amount = !inv
+    ? computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents
+    : inv.status === 'void'
+      ? 0
+      : inv.status === 'issued'
+        ? pendienteDeFactura(inv)
+        : inv.total_cents;
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1025,11 +1155,11 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     holder: titularCuenta(profile),
     concept: conceptoTransferencia(emitida?.number ?? q.number),
     invoiceNumber: emitida?.number ?? null,
-    stripeUrl: viva?.stripe_url ?? null,
+    stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? viva.stripe_url : null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && !!getStripeSecretKey(),
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && amount > 0 && stripeDisponible(emitida.workspace_id),
     paidAt: q.paid_at ?? emitida?.paid_at ?? null,
     transferNotifiedAt: q.transfer_notified_at,
   };
@@ -1053,7 +1183,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     issuer: issuerOf(),
     // La condición de consumo va también dentro de la descripción: quien pinta
     // el presupuesto sin conocer `condition` la enseña igual.
-    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
+    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, recomendacionId: _r, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
     discountPct: c.discountPct,
     depositPct: c.depositPct,
     recurringStart: c.recurringStart,
@@ -1071,10 +1201,11 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
   };
 }
 
-export function portalQuoteSummaries(workspaceId: string): PortalQuoteSummary[] {
+export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQuoteSummary[] {
   const rows = negocioAll<QuoteRow>(
-    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 50",
+    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT ?",
     workspaceId,
+    limite,
   );
   return rows.map((q) => {
     const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);
@@ -1203,6 +1334,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
     if (input.propuestaSlug) negocioRun('UPDATE quotes SET propuesta_slug = ? WHERE id = ?', input.propuestaSlug, id);
     addEvent(id, 'created', actor);
     if (input.requestId) {
+      vincularDesdeSolicitud(id, input.requestId);
       negocioRun("UPDATE requests SET quote_id = COALESCE(quote_id, ?), status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, updated_at = ? WHERE id = ?", id, t, input.requestId);
     }
   });
@@ -1295,17 +1427,18 @@ export function fmtEur(cents: number, currency: string): string {
 }
 
 function fmtFecha(ms: number | null): string {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return ms == null ? '' : diaMadrid(ms).split('-').reverse().join('/');
 }
 
-function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
+export function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
   const d: { label: string; value: string }[] = [];
   if (t.once.subtotalCents !== 0) d.push({ label: 'Pago único', value: `${fmtEur(t.once.totalCents, currency)} (impuestos incluidos)` });
   if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes (impuestos incluidos)` });
   if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año (impuestos incluidos)` });
-  if (depositPct < 100 && t.once.subtotalCents !== 0) d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${fmtPct(depositPct)} % del pago único)` });
+  const partes = [t.once.subtotalCents === 0 ? '' : depositPct < 100 ? `${fmtPct(depositPct)} % del pago único` : 'pago único', t.dueOnAccept.firstYearCents > 0 ? 'primera anualidad' : ''].filter(Boolean);
+  if (t.dueOnAccept.firstYearCents > 0 || (depositPct < 100 && t.once.subtotalCents !== 0)) {
+    d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${partes.join(' y ')})` });
+  }
   return d;
 }
 
@@ -1315,13 +1448,13 @@ function saludo(nombre: string | null | undefined): string {
 }
 
 /** Enlace al panel de Skyway para los avisos a la administración, o undefined si no se conoce su URL. */
-function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
+export function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
   const base = skywayPublicUrl();
   return base ? { label, url: `${base}${ruta}` } : undefined;
 }
 
 /** Cliente y cuenta del resumen de un aviso a la administración. */
-function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
+export function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
   const cuenta = workspaceId ? getWorkspace(workspaceId)?.name : undefined;
   return [
     { label: 'Cliente', value: customerName },
@@ -1330,10 +1463,10 @@ function quienDetails(customerName: string, workspaceId: string | null): { label
 }
 
 /** Cómo se paga, en las palabras de siempre: con tarjeta solo si hay enlace de pago. */
-function frasePago(conTarjeta: boolean): string {
+export function frasePago(conTarjeta: boolean): string {
   return conTarjeta
-    ? 'Puede pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
-    : 'Puede pagar por transferencia bancaria con los datos del resumen.';
+    ? 'Puedes pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
+    : 'Puedes pagar por transferencia bancaria con los datos del resumen.';
 }
 
 /**
@@ -1341,13 +1474,13 @@ function frasePago(conTarjeta: boolean): string {
  * banco del cliente comprueba que coincide con el IBAN (decisión del
  * presidente, 21-12-2026; es la única vez que el nombre sale en un correo).
  */
-function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
+export function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
   return [
     { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
     { label: 'IBAN', value: pago.iban },
     ...(pago.holder ? [{ label: 'Titular de la cuenta', value: pago.holder }] : []),
     ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
-    { label: 'Concepto de la transferencia', value: pago.concept },
+    { label: 'Concepto', value: pago.concept },
   ];
 }
 
@@ -1371,7 +1504,7 @@ export async function sendQuote(
     const actual = getQuote(q.id);
     if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
     assertEditable(actual);
-    const c = quoteContent(actual);
+    const c = conDescuentoRecomendacion(actual, quoteContent(actual));
     assertSendable(actual, c);
     const now = Date.now();
     const settings = getQuoteSettings();
@@ -1418,9 +1551,23 @@ export async function sendQuote(
   return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
 }
 
+/**
+ * El cliente recibió antes una versión con el descuento por recomendación y la de
+ * ahora no lo lleva porque se anuló: el correo le dice el motivo. Texto de Legal,
+ * que no nombra al otro negocio (`docs/RECOMENDACIONES.md`).
+ */
+export function avisoDescuentoAnulado(q: QuoteRow): string | null {
+  if (sentContent(q).lines.some((l) => l.recomendacionId)) return null;
+  const anteriores = negocioAll<{ content: string }>('SELECT content FROM quote_versions WHERE quote_id = ? AND version < ?', q.id, q.version);
+  const anulado = anteriores.some((v) =>
+    (safeParse<Partial<QuoteContent>>(v.content, {}).lines ?? []).some((l) => l.recomendacionId && premioAnulado(l.recomendacionId)),
+  );
+  return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
+}
+
 async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
-  if (!canSendMail()) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
   const c = sentContent(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const marca = brandName();
@@ -1432,24 +1579,25 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   }
   const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
-    saludo(c.contactName),
-    `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
+    saludo(c.contactName || c.customerName),
+    `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
-  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se hace con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se hace por transferencia bancaria.');
+  if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
+  const anulado = avisoDescuentoAnulado(q);
+  if (anulado) parrafos.push(anulado);
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
     kind: 'quote',
     workspaceId: q.workspace_id,
-    formal: true,
     label: 'Presupuesto',
-    preheader: `Su presupuesto «${c.title}». Puede revisarlo y aceptarlo en línea.`,
-    subject: `Su presupuesto ${q.number} · ${marca}`,
-    heading: `Su presupuesto ${q.number}`,
+    preheader: `Tu presupuesto «${c.title}». Puedes revisarlo y aceptarlo en línea.`,
+    subject: `Tu presupuesto ${q.number} · ${marca}`,
+    heading: `Tu presupuesto ${q.number}`,
     paragraphs: parrafos,
     details: [{ label: 'Concepto', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fechaCorreo(q.valid_until) }] : [])],
     action: { label: 'Revisar y aceptar el presupuesto', url },
-    footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
+    footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
   });
 }
@@ -1482,6 +1630,7 @@ export function duplicateQuote(q: QuoteRow, actor: string, createdBy: string | n
     actor,
     createdBy,
   );
+  copiarRecomendacion(q.id, copia.id);
   addEvent(copia.id, 'duplicated', actor, `Copia de ${q.number}`);
   return copia;
 }
@@ -1505,6 +1654,7 @@ export function deleteQuote(q: QuoteRow): void {
     throw new QuoteError(409, 'quote_not_deletable', 'Solo se pueden eliminar los borradores que nunca se han enviado. Cancela el presupuesto en su lugar.');
   }
   transaction(() => {
+    desvincularRecomendacion(q.id);
     negocioRun("DELETE FROM quotes WHERE id = ? AND status = 'draft' AND version = 0", q.id);
     negocioRun('UPDATE requests SET quote_id = NULL WHERE quote_id = ?', q.id);
   });
@@ -1534,10 +1684,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   // de la cuota mensual (o anual). El resto va en un bloque aparte.
   const principal: { bucket: QuoteBucket; label: string } =
     t.once.subtotalCents !== 0 || (t.monthly.subtotalCents === 0 && t.yearly.subtotalCents === 0)
-      ? { bucket: t.once, label: 'TOTAL' }
+      ? { bucket: t.once, label: 'Total' }
       : t.monthly.subtotalCents !== 0
-        ? { bucket: t.monthly, label: 'TOTAL MENSUAL' }
-        : { bucket: t.yearly, label: 'TOTAL ANUAL' };
+        ? { bucket: t.monthly, label: 'Total mensual' }
+        : { bucket: t.yearly, label: 'Total anual' };
   const resumen: string[] = [];
   const resumenBucket = (nombre: string, b: QuoteBucket, sufijo: string): void => {
     if (b.subtotalCents === 0 || b === principal.bucket) return;
@@ -1549,12 +1699,11 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   resumenBucket('Cuota mensual', t.monthly, ' al mes');
   resumenBucket('Cuota anual', t.yearly, ' al año');
   if (c.discountPct > 0) resumen.push(`Descuento del ${fmtPct(c.discountPct)} % aplicado a todas las líneas${t.monthly.subtotalCents || t.yearly.subtotalCents ? ' (en las cuotas, sobre el precio unitario)' : ''}.`);
-  if (t.once.subtotalCents !== 0) {
-    resumen.push(
-      c.depositPct >= 100
-        ? `Al aceptar se factura el pago único: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}.`
-        : `Al aceptar se factura un anticipo del ${fmtPct(c.depositPct)} % del pago único: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}. El resto se factura al terminar.`,
-    );
+  const conAnualidad = t.dueOnAccept.firstYearCents > 0;
+  if (t.once.subtotalCents !== 0 || conAnualidad) {
+    const anticipo = t.once.subtotalCents !== 0 && c.depositPct < 100;
+    const partes = [t.once.subtotalCents === 0 ? '' : anticipo ? `un anticipo del ${fmtPct(c.depositPct)} % del pago único` : 'el pago único', conAnualidad ? 'la primera anualidad' : ''].filter(Boolean);
+    resumen.push(`Al aceptar se ${partes.length > 1 ? 'facturan' : 'factura'} ${partes.join(' y ')}: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}.${anticipo ? ' El resto se factura al terminar.' : ''}`);
   }
   const hayCuotas = !!(t.monthly.subtotalCents || t.yearly.subtotalCents);
   if (c.recurringStart === 'on_payment' && !startsOnAccept(c, q.number) && hasSomethingToStart(c)) {
@@ -1563,10 +1712,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
   }
   const blocks: { rotulo: string; texto: string }[] = [];
-  if (c.intro.trim()) blocks.push({ rotulo: 'DESCRIPCIÓN', texto: c.intro });
-  if (resumen.length) blocks.push({ rotulo: 'RESUMEN', texto: resumen.join('\n') });
-  if (c.terms.trim()) blocks.push({ rotulo: 'CONDICIONES', texto: c.terms });
-  blocks.push({ rotulo: 'IMPORTANTE', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
+  if (c.intro.trim()) blocks.push({ rotulo: 'Descripción', texto: c.intro });
+  if (resumen.length) blocks.push({ rotulo: 'Resumen', texto: resumen.join('\n') });
+  if (c.terms.trim()) blocks.push({ rotulo: 'Condiciones', texto: c.terms });
+  blocks.push({ rotulo: 'Importante', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
   const headerLines = [
     ...(q.version > 0 ? [`Versión ${q.status === 'accepted' ? acceptanceOf(q)?.version ?? q.version : q.version}`] : []),
     ...(q.sent_at ? [`Fecha: ${fmtFecha(q.sent_at)}`] : []),
@@ -1597,10 +1746,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     paymentMethod: null,
     bank: { iban: '', bic: '', bankName: '' },
     footer: profile.footer,
-    title: borrador ? 'BORRADOR DE PRESUPUESTO' : 'PRESUPUESTO',
+    title: borrador ? 'Borrador de presupuesto' : 'Presupuesto',
     headerLines,
-    clientHeading: 'PRESUPUESTO PARA',
-    periodHeading: c.contactName ? 'CONTACTO' : ' ',
+    clientHeading: 'Presupuesto para',
+    periodHeading: c.contactName ? 'Contacto' : ' ',
     periodText: c.contactName || '',
     totalLabel: principal.label,
     extraBlocks: blocks,
@@ -1645,8 +1794,12 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
   return { name, taxId: taxId.slice(0, 40), companyName, address: address.slice(0, 400), country };
 }
 
-/** Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto). */
-function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string): InvoiceRow {
+/**
+ * Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto).
+ * `operacion`: día en que se hizo el trabajo. Al aceptar aún no se ha hecho nada (null):
+ * cuenta el día en que se emite, no el del borrador, que puede ser de otro año.
+ */
+function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string, operacion: number | null): InvoiceRow {
   const profile = getBillingProfile();
   const t = computeTotals(raw, totalsOpts());
   const at = Date.now();
@@ -1657,7 +1810,7 @@ function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], not
     workspace_id: ws.id,
     period_start: inicio,
     period_end: inicio,
-    operation_date: at,
+    operation_date: operacion,
     status: 'draft',
     currency: q.currency,
     subtotal_cents: t.subtotal,
@@ -1711,7 +1864,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       ? prod
       : createProduct({
           name: l.label.slice(0, 120),
-          category: 'custom',
+          // Se cobra distinto, pero sigue siendo el mismo servicio del catálogo.
+          category: prod?.category ?? 'custom',
           billing_model: 'subscription',
           price_cents: l.unitCents,
           currency: moneda,
@@ -1724,6 +1878,11 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
           // Archivado: es de este cliente y no se ofrece para contrataciones nuevas.
           archived: 1,
         });
+    // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
+    if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
+    if (product !== prod && prod?.service_group) updateProduct(product.id, { service_group: prod.service_group });
+    // Y sigue dando los mismos buzones: si no, quien paga un precio pactado no podría crearlos (`buzonescontratados.ts`).
+    if (product !== prod && buzonesPorUnidad(prod) > 0) updateProduct(product.id, { mailboxes: buzonesPorUnidad(prod), extra_mailbox_product_id: prod!.extra_mailbox_product_id ?? null });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,
@@ -1735,8 +1894,9 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       status: 'active',
       anchor_day: ws.billing_day,
       // Con la primera cuota aplazada, la suscripción empieza en esa fecha: el
-      // ciclo no la cobra antes y la anualidad vence cada año ese día.
-      started_at: sumarMeses(ahora, l.firstChargeMonths ?? 0),
+      // ciclo no la cobra antes y la anualidad vence cada año ese día. Igual con
+      // el primer año ya pagado al aceptar.
+      started_at: sumarMeses(ahora, l.firstYearOnAccept ? 12 : l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
   }
@@ -1777,7 +1937,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   // dominios vigentes (`legal.ts`). La aceptación manual del administrador no
   // los da por aceptados: el cliente lo hará en el Área de clientes, y hasta
   // entonces no se activa el correo, la web ni el dominio.
-  let legal: Record<DocumentoLegalId, DocumentoLegal> | null = null;
+  let legal: ReturnType<typeof comprobarVersionesVistas> | null = null;
   if (actor.via !== 'admin') {
     try {
       legal = comprobarVersionesVistas(input.legalVersions);
@@ -1809,6 +1969,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (!v) throw new QuoteError(409, 'quote_changed', 'No se encuentra la versión enviada del presupuesto.');
     const c = safeParse<QuoteContent>(v.content, quoteContent(actual));
     assertSendable(actual, c);
+    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId, actual.workspace_id, actual.id))) {
+      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto ya no está disponible. Recibirás una versión nueva para aceptarla.');
+    }
     const now = Date.now();
 
     // 3. Cuenta.
@@ -1855,21 +2018,26 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       acceptance.legal = registrarAceptacionesLegales(
         workspaceId,
         legal,
-        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id },
+        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id, casilla: input.legalText },
         now,
       );
+      // Solo si acepta el propio cliente: la administración no puede darse por informada en su nombre.
+      if (input.offersNotice) {
+        acceptance.offersNotice = input.offersNotice;
+        anotarInformado(workspaceId, now);
+      }
     }
 
-    // 4. Cobro del pago único.
-    const onceLines = onceInvoiceLines(c.lines, c.discountPct);
-    if (settings.onAccept !== 'none' && onceLines.length > 0) {
-      const raw = depositInvoiceLines(onceLines, c.depositPct, actual.number);
+    // 4. Cobro del pago único y de las primeras anualidades, en una factura.
+    if (settings.onAccept !== 'none') {
+      const raw = acceptInvoiceLines(c.lines, c.discountPct, c.depositPct, actual.number);
       if (raw.length > 0) {
         const inv = createQuoteInvoice(
           actual,
           getWorkspace(workspaceId)!,
           raw,
           c.depositPct >= 100 ? `Presupuesto ${actual.number} (versión ${actual.version}).` : `Anticipo del ${fmtPct(c.depositPct)} % del presupuesto ${actual.number} (versión ${actual.version}).`,
+          null,
         );
         invoiceId = inv.id;
         addEvent(actual.id, 'deposit_invoice', 'sistema', c.depositPct >= 100 ? 'Borrador de la factura del pago único' : 'Borrador de la factura de anticipo', actual.version);
@@ -1886,6 +2054,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       actual.id,
     );
     addEvent(actual.id, 'accepted', who, `Aceptado por ${datos.name}`, actual.version);
+    // La factura, la confirmación y el aviso van después: apuntados aquí, un corte no los pierde.
+    apuntarPorConfirmar({ quoteId: actual.id, emitir: !!invoiceId && settings.onAccept === 'issue', propietarioId: ownerCreatedId, avisos: warnings }, now);
 
     // 5. Cuotas y servicios. «Al cobrar» espera al cobro (`startOnPayment`),
     // salvo que no haya nada que cobrar al aceptar.
@@ -1895,83 +2065,119 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   // Servicios: lo local se activa ya; el correo sigue en segundo plano.
   provisionAfterCommit(q.id);
   const accepted = getQuote(q.id)!;
-  // 4 bis. Emisión, fuera de la transacción: si faltan datos fiscales, se queda
-  // en borrador y se avisa. Nunca deshace la aceptación.
-  let emissionWarning: string | null = null;
-  if (invoiceId && settings.onAccept === 'issue') {
-    try {
-      const issued = issueInvoice(invoiceId);
-      if (issued && issued.status !== 'draft') {
-        addEvent(accepted.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
-        if (getBillingAutomation().emailOnIssue) void sendInvoiceEmail(issued).catch(() => undefined);
-      }
-    } catch (err) {
-      emissionWarning = err instanceof Error ? err.message : 'No se ha podido emitir la factura.';
-    }
-  }
+  // 4 bis. Emisión, fuera de la transacción: nunca deshace la aceptación.
+  emitirAlAceptar(accepted);
 
   const accessEmailSent = !!ownerCreatedId && canSendMail() && !!portalPublicUrl();
-  if (ownerCreatedId) void sendPortalWelcome(ownerCreatedId);
-  void afterAccept(accepted, warnings, emissionWarning).catch(() => undefined);
+  void terminarAceptacion(accepted.id).catch(() => undefined);
   auditSystem('quote_accepted', `${accepted.number} · ${who}`, { type: 'quote', id: accepted.id });
   return { quote: accepted, account: { created: !!ownerCreatedId, accessEmailSent } };
 }
 
-/** Correos y avisos tras aceptar (§1.2.6). Nunca lanza. */
-async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: string | null): Promise<void> {
-  try {
-    if (q.request_id) {
-      negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", Date.now(), q.request_id);
+/**
+ * Emite la factura del pago al aceptar, si toca y sigue pendiente. Si faltan
+ * datos fiscales se queda en borrador y se avisa: repetirlo no lo arregla.
+ */
+function emitirAlAceptar(q: QuoteRow): void {
+  const pendiente = porConfirmar(q.id);
+  if (!pendiente?.emitir || !q.deposit_invoice_id) return;
+  const factura = q.deposit_invoice_id;
+  const avisos = safeParse<string[]>(pendiente.avisos, []);
+  let porEnviar: string | null = null;
+  transaction(() => {
+    try {
+      const issued = issueInvoice(factura);
+      if (issued && issued.status !== 'draft') {
+        addEvent(q.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
+        // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
+        if (getBillingAutomation().emailOnIssue) porEnviar = issued.id;
+      }
+    } catch (err) {
+      avisos.push(`La factura ha quedado en borrador: ${err instanceof Error ? err.message : 'No se ha podido emitir la factura.'}`);
     }
-  } catch {
-    /* noop */
+    anotarEmision(q.id, porEnviar, avisos);
+  });
+}
+
+/**
+ * Lo que sigue a la aceptación: factura, confirmación al cliente y aviso a la
+ * administración (§1.2.6). La llama quien acepta, sin esperarla, y la repite la
+ * tarea periódica si algo ha quedado a medias (`confirmaciones.ts`).
+ */
+async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<void> {
+  const q = getQuote(quoteId);
+  if (!q || q.status !== 'accepted') return quitarPorConfirmar(quoteId);
+  emitirAlAceptar(q);
+  const pendiente = porConfirmar(quoteId);
+  if (!pendiente) return;
+  if (q.request_id) {
+    negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", ahora, q.request_id);
   }
+  // Al cliente, un solo correo. Un fallo suyo no deja sin aviso a la administración.
+  // La factura solo si sigue haciendo falta: una persona ha podido enviarla o anularla entre dos intentos.
+  const factura = pendiente.factura_id ? getInvoice(pendiente.factura_id) : undefined;
+  const facturaId = factura && factura.status !== 'void' && !factura.emailed_at ? factura.id : null;
+  const opciones = { facturaId, propietarioId: pendiente.propietario_id };
+  let r: ResultadoConfirmacion;
+  try {
+    r = await enviarConfirmacionAceptacion(q, opciones, pendiente.intentos > 1);
+  } catch (err) {
+    r = { enviada: false, error: err instanceof Error ? err.message : 'error desconocido', opciones };
+    auditSystem('quote_email_failed', `${q.number} (aceptado): ${r.error}`, { type: 'quote', id: q.id });
+  }
+  if (!r.enviada) aplazarConfirmacion(quoteId, r.opciones, ahora);
+  if (!pendiente.admin_avisado) {
+    // El aviso queda apuntado antes de enviarse y desde ahí se repite por su cuenta (`avisosporenviar.ts`). Se marca a la vez: un corte no lo da dos veces.
+    let aviso: Promise<void> | undefined;
+    transaction(() => {
+      aviso = avisarAceptacion(q, safeParse<string[]>(pendiente.avisos, []));
+      anotarAdminAvisado(quoteId);
+    });
+    await aviso;
+  }
+  if (r.enviada) {
+    resolveAlertsByDedupe(claveSinConfirmar(quoteId));
+    return quitarPorConfirmar(quoteId);
+  }
+  const espera = ahora - pendiente.created_at;
+  if (espera >= AVISO_SIN_CONFIRMAR_MS) await avisarSinConfirmar(q, r.error);
+  if (espera >= PLAZO_CONFIRMAR_MS) quitarPorConfirmar(quoteId);
+}
+
+const claveSinConfirmar = (quoteId: string): string => `quote:${quoteId}:confirmation_failed`;
+
+/** El cliente tiene que recibir su confirmación en 24 horas: a las 6 sin conseguirlo, una persona se entera. Una vez. */
+async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
+  const yaAvisado = !!negocioGet("SELECT 1 FROM quote_events WHERE quote_id = ? AND type = 'confirmation_failed' LIMIT 1", q.id);
+  if (yaAvisado) return;
+  addEvent(q.id, 'confirmation_failed', 'sistema', `No se ha podido enviar la confirmación al cliente: ${error}`.slice(0, 2000), null);
+  await notifyAdmin({
+    subject: `Presupuesto ${q.number}: confirmación sin enviar`,
+    heading: `Presupuesto ${q.number}: confirmación sin enviar`,
+    preheader: 'El cliente ha aceptado y no ha recibido la confirmación.',
+    paragraphs: ['El cliente ha aceptado el presupuesto y **no se le ha podido enviar la confirmación**, que tiene que recibir en las 24 horas siguientes.', 'Comprueba su dirección de correo y el servidor de correo. Skyway sigue intentándolo.'],
+    details: [...quienDetails(q.customer_name, q.workspace_id), { label: 'Presupuesto', value: q.number }, { label: 'Motivo', value: error }],
+    action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
+    workspaceId: q.workspace_id,
+    type: 'quote_confirmation_failed',
+    dedupeKey: claveSinConfirmar(q.id),
+  });
+}
+
+/** Repite lo que quedó a medias tras una aceptación. Nunca lanza. */
+async function confirmacionesTick(ahora: number): Promise<void> {
+  try {
+    for (const id of reservarPorConfirmar(ahora)) await terminarAceptacion(id, ahora).catch(() => undefined);
+  } catch {
+    /* aislado */
+  }
+}
+
+/** Alerta y correo a la administración. Nunca lanza. */
+async function avisarAceptacion(q: QuoteRow, avisos: string[]): Promise<void> {
   const c = acceptedContent(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const pago = paymentInstructions(q);
-  const marca = brandName();
-  // Al cliente: resumen e instrucciones de pago.
-  if (canSendMail() && EMAIL_RE.test(c.email)) {
-    const detalles = [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...totalsDetails(t, c.currency, c.depositPct)];
-    const parrafos = [saludo(c.contactName), 'Hemos registrado la aceptación de su presupuesto. Gracias por su confianza.'];
-    const conPago = !!pago && pago.amountCents > 0;
-    if (pago && conPago) {
-      if (pago.iban) {
-        parrafos.push(frasePago(pago.cardPayment));
-        detalles.push(...datosTransferencia(pago));
-      } else {
-        parrafos.push('En breve le enviaremos los datos para realizar el pago.');
-      }
-      // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-      if (awaitsPayment(q)) parrafos.push('Activaremos sus servicios en cuanto recibamos el pago.');
-    }
-    let pdf: Buffer | null = null;
-    try {
-      pdf = await quotePdf(q);
-    } catch {
-      pdf = null;
-    }
-    const url = quotePublicUrl(q);
-    const res = await sendBrandMail({
-      to: c.email,
-      kind: 'quote_accepted',
-      workspaceId: q.workspace_id,
-      formal: true,
-      label: 'Presupuesto',
-      preheader: conPago ? 'Gracias por su confianza. Le indicamos cómo realizar el pago.' : 'Gracias por su confianza. Hemos registrado la aceptación.',
-      subject: `Presupuesto ${q.number} aceptado · ${marca}`,
-      heading: `Presupuesto ${q.number} aceptado`,
-      paragraphs: parrafos,
-      details: detalles,
-      action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
-      footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
-      attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
-    });
-    if (!res.ok) auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });
-  }
-  // Al administrador: alerta y correo.
-  const avisos = [...warnings];
-  if (emissionWarning) avisos.push(`La factura ha quedado en borrador: ${emissionWarning}`);
   if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: envía al cliente los datos de pago.');
   if (awaitsPayment(q)) avisos.push('Los servicios y las cuotas empezarán cuando registres el cobro.');
   const acc = acceptanceOf(q);
@@ -2009,7 +2215,8 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   });
 }
 
-export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: QuoteActor): QuoteRow {
+/** `version`: la que tenía delante quien rechaza. Con otra ya enviada, primero tiene que verla. */
+export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: QuoteActor, version?: number): QuoteRow {
   const motivo = (reason ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, 1000);
   transaction(() => {
     const actual = getQuote(q.id);
@@ -2017,11 +2224,18 @@ export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: Quot
     if (actual.status !== 'sent' && actual.status !== 'changes_requested') {
       throw new QuoteError(409, 'quote_not_open', 'El presupuesto ya no admite cambios de estado.');
     }
+    if (version !== undefined && version !== actual.version) {
+      throw new QuoteError(409, 'quote_changed', 'El presupuesto ha cambiado. Revisa la versión nueva antes de rechazarlo.');
+    }
     const t = Date.now();
     negocioRun("UPDATE quotes SET status = 'rejected', rejected_at = ?, reject_reason = ?, updated_at = ? WHERE id = ?", t, motivo || null, t, actual.id);
     addEvent(actual.id, 'rejected', actorLabel(actor), motivo || null, actual.version);
+    avisarRechazo(getQuote(actual.id)!, motivo);
   });
-  const r = getQuote(q.id)!;
+  return getQuote(q.id)!;
+}
+
+function avisarRechazo(r: QuoteRow, motivo: string): void {
   const c = sentContent(r);
   void notifyAdmin({
     subject: `Presupuesto ${r.number} rechazado`,
@@ -2036,7 +2250,6 @@ export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: Quot
     type: 'quote_rejected',
     dedupeKey: `quote:${r.id}:rejected:${r.rejected_at}`,
   });
-  return r;
 }
 
 const COMMENTS_PER_HOUR = 10;
@@ -2053,6 +2266,9 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
       throw new QuoteError(409, 'quote_not_open', 'El presupuesto ya no admite cambios de estado.');
     }
     if (isExpired(actual)) throw new QuoteError(409, 'quote_expired', 'El presupuesto ha caducado.');
+    // El mismo texto otra vez: un doble clic, o quien no recibió la respuesta y lo envía de nuevo.
+    const ultimo = negocioGet<{ message: string | null; ts: number }>("SELECT message, ts FROM quote_events WHERE quote_id = ? AND type = 'comment' AND version = ? ORDER BY ts DESC, rowid DESC LIMIT 1", actual.id, actual.version);
+    if (ultimo?.message === texto && Date.now() - ultimo.ts < 3_600_000) return;
     const recientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM quote_events WHERE quote_id = ? AND type = 'comment' AND ts >= ?", actual.id, Date.now() - 3_600_000)!.n;
     if (recientes >= COMMENTS_PER_HOUR) {
       throw new QuoteError(429, 'rate_limited', 'Se han enviado demasiados comentarios. Vuelve a intentarlo dentro de una hora.');
@@ -2060,8 +2276,12 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
     const t = Date.now();
     negocioRun("UPDATE quotes SET status = 'changes_requested', updated_at = ? WHERE id = ?", t, actual.id);
     addEvent(actual.id, 'comment', actorLabel(actor), texto, actual.version);
+    avisarCambiosPedidos(getQuote(actual.id)!, texto);
   });
-  const r = getQuote(q.id)!;
+  return getQuote(q.id)!;
+}
+
+function avisarCambiosPedidos(r: QuoteRow, texto: string): void {
   const c = sentContent(r);
   void notifyAdmin({
     subject: `Cambios solicitados en el presupuesto ${r.number}`,
@@ -2077,7 +2297,6 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
     // Con clave propia (por versión): «Pendiente» cierra el aviso al enviar la versión nueva.
     dedupeKey: `quote:${r.id}:changes:${r.version}`,
   });
-  return r;
 }
 
 export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferNotifiedAt: number } {
@@ -2085,12 +2304,21 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_open', 'Solo se puede notificar el pago de un presupuesto aceptado.');
   if (actual.transfer_notified_at) return { transferNotifiedAt: actual.transfer_notified_at };
+  const debido = paymentInstructions(actual);
+  if (!debido || debido.paidAt || debido.amountCents <= 0) throw new QuoteError(409, 'quote_not_open', 'Este presupuesto no tiene ningún pago pendiente.');
   const t = Date.now();
-  if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
-    return { transferNotifiedAt: getQuote(q.id)!.transfer_notified_at ?? t };
-  }
-  addEvent(actual.id, 'transfer_notified', actorLabel(actor), null, null);
-  const pago = paymentInstructions(getQuote(q.id)!);
+  return transaction(() => {
+    if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
+      return { transferNotifiedAt: getQuote(q.id)!.transfer_notified_at ?? t };
+    }
+    addEvent(actual.id, 'transfer_notified', actorLabel(actor), null, null);
+    avisarTransferencia(getQuote(q.id)!);
+    return { transferNotifiedAt: t };
+  });
+}
+
+function avisarTransferencia(actual: QuoteRow): void {
+  const pago = paymentInstructions(actual);
   void notifyAdmin({
     subject: `Transferencia notificada · presupuesto ${actual.number}`,
     heading: 'El cliente indica que ha realizado la transferencia',
@@ -2108,7 +2336,6 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
     type: 'quote_transfer_notified',
     dedupeKey: `quote:${actual.id}:transfer`,
   });
-  return { transferNotifiedAt: t };
 }
 
 // ---------------------------------------------------------------------------
@@ -2127,6 +2354,14 @@ export function adminAcceptQuote(q: QuoteRow, body: { name?: string; note?: stri
   const r = acceptQuote(q, { version: q.version, name: name.length >= 2 ? name : 'Administrador', taxId: q.tax_id, address: q.address, country: q.country, acceptTerms: true }, { via: 'admin', ip, ua: '', userId });
   if (body.note?.trim()) addEvent(q.id, 'note', u ? `admin:${u.email}` : 'admin', body.note.trim().slice(0, 2000), null);
   return r;
+}
+
+/** Queda por facturar la segunda parte de un pago dividido (`createBalanceInvoice`). */
+export function segundoPagoPendiente(q: QuoteRow): boolean {
+  const c = acceptedContent(q);
+  if (c.depositPct >= 100 || onceInvoiceLines(c.lines, c.discountPct).length === 0) return false;
+  const factura = q.balance_invoice_id ? getInvoice(q.balance_invoice_id) : undefined;
+  return !factura || factura.status === 'void';
 }
 
 /** Borrador de la factura del resto: líneas completas menos el anticipo facturado. Idempotente. */
@@ -2157,13 +2392,14 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
           kind: 'custom',
           qty: 1,
           // Se resta el IMPORTE ya calculado de cada línea (como la reversa de una rectificativa).
+          // Lleva también las primeras anualidades, que van arriba enteras y se anulan.
           unitCents: -(l.amountCents ?? roundCents(l.qty * l.unitCents)),
           taxRate: l.taxRate,
           irpfRate: l.irpfRate,
         }))
       : [];
     const ws = getWorkspace(actual.workspace_id!)!;
-    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`);
+    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`, Date.now());
     negocioRun('UPDATE quotes SET balance_invoice_id = ?, updated_at = ? WHERE id = ?', inv.id, Date.now(), actual.id);
     addEvent(actual.id, 'balance_invoice', actor, 'Borrador de la factura del resto', null);
     invoiceId = inv.id;
@@ -2241,16 +2477,64 @@ function startOnPayment(quoteId: string, actor: string): boolean {
  * presupuesto queda cobrado y, con «al cobrar», empiezan sus servicios.
  */
 function onInvoicePaid(invoiceId: string): void {
+  // Va dentro de la transacción del cobro (`performEmission`): se guardan juntos.
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
   if (!q) return;
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', getInvoice(invoiceId)?.paid_at ?? t, t, q.id) === 1) {
     addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
+    presupuestoCobrado(q.id);
   }
   startOnPayment(q.id, 'sistema');
 }
 
 alCobrarFactura(onInvoicePaid);
+
+/**
+ * La factura del pago al aceptar se emite cuando el presupuesto ya está cobrado
+ * (el cliente pagó con el número del presupuesto): nace cobrada. Si quedara
+ * pendiente, se le volvería a pedir y acabaría en impago.
+ */
+function onInvoiceIssued(invoiceId: string): void {
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND paid_at IS NOT NULL LIMIT 1", invoiceId);
+  const inv = getInvoice(invoiceId);
+  if (!q || !inv || inv.status !== 'issued') return;
+  const c = acceptedContent(q);
+  const cobrado = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents;
+  if (cobrado === inv.total_cents) {
+    markIssuedInvoicePaid(inv.id, 'bank_transfer', q.paid_at!);
+    return;
+  }
+  // El borrador se cambió después de cobrar: alguien tiene que ver la diferencia.
+  fireAlert({
+    severity: 'critical',
+    type: 'quote_paid_invoice_mismatch',
+    title: `Factura distinta de lo cobrado: ${inv.number ?? inv.id}`,
+    message: `El presupuesto ${q.number} consta cobrado por ${fmtEur(cobrado, q.currency)} y su factura se ha emitido por ${fmtEur(inv.total_cents, inv.currency)}.`,
+    explanation: 'La factura no se ha marcado como cobrada. Comprueba el ingreso y rectifica la factura o registra el cobro manualmente.',
+    dedupeKey: `quote:${q.id}:invoice_mismatch`,
+  });
+}
+
+alEmitirFactura(onInvoiceIssued);
+
+/**
+ * Con la factura del presupuesto anulada, o compensada entera por su rectificativa,
+ * no hay ninguna que recoja el dinero: marcarlo como cobrado iniciaría los servicios
+ * y dejaría el ingreso fuera de la contabilidad sin que nadie lo viera. La factura
+ * suelta ya lo rechaza (`PATCH /api/invoices/:id`). Un presupuesto sin factura es
+ * otra cosa: los ajustes permiten no crearla.
+ */
+function exigirFacturaCobrable(q: QuoteRow): void {
+  const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  if (inv?.status === 'void') {
+    const servicios = awaitsPayment(q) ? ' Después, inicia los servicios desde el presupuesto.' : '';
+    throw new QuoteError(409, 'invoice_void', `La factura de este presupuesto está anulada y el cobro no constaría en la contabilidad. Crea una factura nueva en la cuenta del cliente y registra en ella el cobro.${servicios}`);
+  }
+  if (inv?.status === 'issued' && inv.total_cents > 0 && pendienteDeFactura(inv) === 0) {
+    throw new QuoteError(409, 'nothing_due', 'La factura de este presupuesto no tiene importe pendiente: una rectificativa la compensa por completo. Si el cliente pagó antes de la rectificación, registra el cobro en la propia factura e indica el importe.');
+  }
+}
 
 /**
  * Registra el cobro del pago al aceptar (y marca la factura como pagada si está
@@ -2261,18 +2545,24 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_accepted', 'El presupuesto todavía no está aceptado.');
-  if (!actual.paid_at) {
-    // El presupuesto se marca ANTES que la factura: el aviso de «factura
-    // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
-    const t = Date.now();
-    // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
-    if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
-      addEvent(actual.id, 'paid', actor, null, null);
+  // De una vez: con el presupuesto cobrado y su factura pendiente, repetirlo no la
+  // cobraría y el cliente recibiría avisos de impago de algo que ha pagado.
+  transaction(() => {
+    if (!actual.paid_at) {
+      exigirFacturaCobrable(actual);
+      // El presupuesto se marca ANTES que la factura: el aviso de «factura
+      // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
+      const t = Date.now();
+      // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
+      if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
+        addEvent(actual.id, 'paid', actor, null, null);
+        presupuestoCobrado(actual.id);
+      }
+      if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
     }
-    if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
-  }
-  // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
-  startOnPayment(actual.id, actor);
+    // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
+    startOnPayment(actual.id, actor);
+  });
   return getQuote(q.id)!;
 }
 
@@ -2315,17 +2605,16 @@ async function paymentRemindersTick(now: number): Promise<void> {
         to: c.email,
         kind: 'quote_payment_reminder',
         workspaceId: q.workspace_id,
-        formal: true,
         label: 'Pago',
         preheader: `Queda pendiente el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
         subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
         heading: `Pago pendiente del presupuesto ${q.number}`,
         paragraphs: [
-          saludo(c.contactName),
-          'Su presupuesto está aceptado y **queda pendiente el pago**.',
+          saludo(c.contactName || c.customerName),
+          'Tu presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
-          ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
-          `Si ya ha realizado la transferencia, no es necesario que haga nada más${url ? '; también puede notificárnoslo desde la página del presupuesto' : ''}.`,
+          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto recibamos el pago.'] : []),
+          `Si ya has realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puedes notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],
         action: url ? { label: 'Ver el presupuesto', url } : undefined,
@@ -2384,6 +2673,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   startPaidQuotesTick();
   // Activaciones pendientes (el correo que esperaba su reintento). Nunca lanza.
   await runProvisionJobs({ now });
+  // Antes que los recordatorios: nadie recibe el del pago sin su confirmación.
+  await confirmacionesTick(now);
   await paymentRemindersTick(now);
   try {
     const settings = getQuoteSettings();
@@ -2406,21 +2697,20 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         to: q.email,
         kind: 'quote_reminder',
         workspaceId: q.workspace_id,
-        formal: true,
         label: 'Presupuesto',
-        preheader: `Su presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
+        preheader: `Tu presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
-          saludo(c.contactName),
-          'Le recordamos que su presupuesto caduca pronto. Si desea seguir adelante, puede aceptarlo o solicitar cambios en línea antes de esa fecha.',
+          saludo(c.contactName || c.customerName),
+          'Te recordamos que tu presupuesto caduca pronto. Si quieres seguir adelante, puedes aceptarlo o solicitar cambios en línea antes de esa fecha.',
         ],
         details: [
           { label: 'Concepto', value: c.title },
           { label: 'Válido hasta', value: q.valid_until != null ? fechaCorreo(q.valid_until) : '' },
         ],
         action: { label: 'Revisar y aceptar el presupuesto', url },
-        footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
+        footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
       });
       addEvent(q.id, 'reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, q.version);
     }

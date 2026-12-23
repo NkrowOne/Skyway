@@ -171,7 +171,7 @@ export default function PlansPage() {
                   {p.is_default && <Star size={12} className="text-warn" fill="currentColor" />}
                 </h3>
                 <p className="mt-0.5 text-sm text-sub tnum">
-                  {p.price_cents === 0 ? 'Gratis' : `${fmtMoney(p.price_cents, p.currency)}`}
+                  {p.price_cents === 0 ? 'Sin coste' : `${fmtMoney(p.price_cents, p.currency)}`}
                   <span className="text-subtle">/{p.interval === 'yearly' ? 'año' : 'mes'}</span>
                 </p>
               </div>
@@ -235,7 +235,7 @@ export default function PlansPage() {
               hint={
                 draft.consumption_mode === 'cerrado'
                   ? 'Cerrado: la cuenta no consume más de su cuota y no se factura uso.'
-                  : 'Ampliable: la cuenta puede pasar de la cuota hasta el techo, y lo consumido por encima se factura.'
+                  : 'Ampliable: la cuenta puede pasar de la cuota hasta el tope, y el consumo por encima se factura.'
               }
             >
               <select className="input" value={draft.consumption_mode} onChange={(e) => setDraft({ ...draft, consumption_mode: e.target.value as 'cerrado' | 'ampliable' })}>
@@ -246,14 +246,14 @@ export default function PlansPage() {
             {draft.consumption_mode === 'ampliable' && (
               <>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Techo de CPU (núcleos)" hint="Vacío: la cuota">
+                  <Field label="Tope de CPU (núcleos)" hint="Vacío: la cuota">
                     <input className="input tnum" type="number" inputMode="decimal" min={0.1} step="0.5" value={draft.cpu_ceiling} onChange={(e) => setDraft({ ...draft, cpu_ceiling: e.target.value })} />
                   </Field>
-                  <Field label="Techo de RAM (MB)" hint="Vacío: la cuota">
+                  <Field label="Tope de RAM (MB)" hint="Vacío: la cuota">
                     <input className="input tnum" type="number" inputMode="numeric" min={128} step={256} value={draft.memory_ceiling_mb} onChange={(e) => setDraft({ ...draft, memory_ceiling_mb: e.target.value })} />
                   </Field>
                 </div>
-                <Field label="Productos que cobran el exceso" hint="Las cuentas del plan quedan suscritas a ellos. Sin el de una dimensión, su techo no puede pasar de la cuota." group>
+                <Field label="Productos que cobran el exceso" hint="Las cuentas del plan quedan suscritas a ellos. Sin el de una dimensión, su tope no puede pasar de la cuota." group>
                   {deExceso.length === 0 ? (
                     <p className="rounded-lg border border-dashed border-line bg-bg px-3 py-2 text-xs text-subtle">
                       No hay productos de exceso en el catálogo. Crea uno «Por uso» con el medidor «Exceso de CPU» o «Exceso de RAM» y su precio.

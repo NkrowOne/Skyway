@@ -213,7 +213,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
     const viejo = createDeployment(web.id, 'manual');
     updateDeployment(viejo.id, { status: 'success', image_tag: 'skyway/web-acme-web:aaaa1111', commit_sha: 'a'.repeat(40) });
     const bueno = createDeployment(web.id, 'webhook');
-    updateDeployment(bueno.id, { status: 'success', image_tag: 'skyway/web-acme-web:bbbb2222', commit_sha: 'b'.repeat(40) });
+    updateDeployment(bueno.id, { status: 'success', image_tag: 'skyway/web-acme-web:bbbb2222', commit_sha: 'b'.repeat(40), repo_config: '{"healthcheckPath":"/salud"}' });
     desplegado = bueno.id;
     const fallido = createDeployment(web.id, 'manual');
     updateDeployment(fallido.id, { status: 'failed', image_tag: 'skyway/web-acme-web:cccc3333', commit_sha: 'c'.repeat(40) });
@@ -298,6 +298,8 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
         extension: 'sql.gz',
       },
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: null,
     });
     expect(servicio(docs)).toMatchObject({
@@ -318,6 +320,8 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-cache-data'],
       volcado: null,
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: null,
     });
     // Repositorio: réplicas, volumen persistente y el despliegue que corre.
@@ -333,6 +337,9 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-web-data'],
       volcado: null,
       despliegue: { id: desplegado, imagen: 'skyway/web-acme-web:bbbb2222', commit: 'b'.repeat(40) },
+      puerto: 3000,
+      // La que declara su repositorio, con la que comprueba Skyway al desplegar.
+      salud: '/salud',
       imagen: null,
     });
     expect(servicio(worker)).toMatchObject({ contenedores: ['skyway-web-acme-worker'], volumenes: [], despliegue: null, imagen: null });
@@ -349,6 +356,8 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-ficheros-html', 'skyway-web-acme-ficheros-conf'],
       volcado: null,
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: 'nginx:1.27',
     });
   });

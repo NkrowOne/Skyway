@@ -1,5 +1,5 @@
 import { auditSystem } from './audit';
-import { getProject, getService, insertAlert, resolveAllOpenServiceAlerts, resolveOpenServiceAlerts } from './db';
+import { getProject, getService, insertAlert, resolveAllOpenServiceAlerts, resolveOpenServiceAlerts, trasGuardar } from './db';
 import { OutgoingAlert, dispatchToChannelsDetailed } from './notify';
 import { AlertSeverity } from './types';
 
@@ -25,11 +25,14 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
  */
 function enviarACanales(alerta: OutgoingAlert): void {
   const contexto = `«${alerta.title}»${alerta.project ? ` · ${alerta.project}` : ''}`;
-  dispatchToChannelsDetailed(alerta)
-    .then((fallos) => {
-      for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);
-    })
-    .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
+  // Fuera de la transacción de quien avisa: si se deshace, no ha pasado nada que contar.
+  trasGuardar(() => {
+    dispatchToChannelsDetailed(alerta)
+      .then((fallos) => {
+        for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);
+      })
+      .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
+  });
 }
 
 /**
@@ -64,8 +67,15 @@ export interface FireAlertInput {
   dedupe?: boolean;
   /** Clave de dedupe explícita para alertas sin servicio (p. ej. de sistema). */
   dedupeKey?: string;
+  /**
+   * Un problema que va y viene es una sola alerta: si vuelve antes de este
+   * tiempo se reabre la anterior y no se envía otra vez a los canales.
+   */
+  repetirTrasMs?: number;
   /** No enviar a canales externos (solo campana in-app). */
   quiet?: boolean;
+  /** Enviarla también con el servidor en espera (`espera.ts`). */
+  aunEnEspera?: boolean;
   /**
    * Despliegue correcto al que volvía el despliegue fallido o interrumpido: la
    * alerta ofrece «Volver a esta versión» en vez de «Desplegar» (la cabeza).
@@ -73,13 +83,13 @@ export interface FireAlertInput {
   rollbackTo?: string | null;
 }
 
-/** Crea una alerta (con dedupe) y la envía a los canales configurados. */
-export function fireAlert(input: FireAlertInput): void {
+/** Crea una alerta (con dedupe) y la envía a los canales configurados. Devuelve si es nueva. */
+export function fireAlert(input: FireAlertInput): boolean {
   const service = input.serviceId ? getService(input.serviceId) : undefined;
   const projectId = input.projectId ?? service?.project_id ?? null;
   const project = projectId ? getProject(projectId) : undefined;
 
-  if (service && (service.config as any).alertsMuted) return;
+  if (service && (service.config as any).alertsMuted) return false;
 
   const dedupeKey =
     input.dedupeKey ?? (input.dedupe && input.serviceId ? `${input.serviceId}:${input.type}` : null);
@@ -93,8 +103,9 @@ export function fireAlert(input: FireAlertInput): void {
     explanation: input.explanation ?? null,
     dedupe_key: dedupeKey,
     rollback_to: input.rollbackTo ?? null,
+    repeat_after_ms: input.repetirTrasMs,
   });
-  if (!row) return; // ya había una alerta abierta idéntica
+  if (!row) return false; // ya había una abierta idéntica, o se ha reabierto la anterior
 
   if (!input.quiet) {
     enviarACanales({
@@ -104,8 +115,15 @@ export function fireAlert(input: FireAlertInput): void {
       explanation: input.explanation,
       project: project?.name ?? null,
       service: service?.name ?? null,
+      aunEnEspera: input.aunEnEspera,
     });
   }
+  return true;
+}
+
+/** Dice en los canales que ha terminado un problema grave que no es de un servicio. */
+export function avisarResuelto(titulo: string): void {
+  enviarACanales({ severity: 'info', title: `Resuelto: ${titulo}`, message: 'La incidencia ya está resuelta.' });
 }
 
 /** Crea una alerta ligada a una CUENTA de cliente (facturación, uso, morosidad). */

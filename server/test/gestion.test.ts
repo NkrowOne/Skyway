@@ -6,6 +6,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { config } from '../src/config';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken, requireSession } from '../src/auth';
 import {
@@ -45,7 +46,7 @@ import {
   reiniciarLimiteGestion,
 } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
-import { getBillingProfile } from '../src/company';
+import { getBillingProfile, setBillingProfile } from '../src/company';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -392,6 +393,8 @@ describe('lista cerrada', () => {
       ['GET', '/api/mailway/config'],
       ['POST', '/api/mail/mailway/connect', {}],
       ['POST', '/api/billing/smtp/test', { host: 'malo.test' }],
+      ['PUT', '/api/ai/interna', { clave: 'intrusa' }],
+      ['POST', '/api/conexiones/comprobar', {}],
       // Lo irreversible y lo de otras credenciales.
       ['DELETE', `/api/workspaces/${ws.id}`],
       ['GET', '/api/portal/ping'],
@@ -449,6 +452,8 @@ describe('lista cerrada', () => {
       // Crear claves de IA es crear una credencial.
       expect(ruta).not.toBe('POST /api/workspaces/:id/keys');
     }
+    // Los datos de un número de visitante, solo con la sesión de un administrador.
+    expect([...RUTAS_GESTION].filter((r) => r.includes('/visitors/'))).toEqual([]);
     expect(RUTAS_GESTION.has('DELETE /api/workspaces/:id')).toBe(false);
     expect(RUTAS_GESTION.has('PUT /api/ai/gateway/config')).toBe(false);
   });
@@ -506,6 +511,7 @@ describe('lo que la clave no puede cambiar dentro de una ruta permitida', () => 
       { stripeSecretKey: '' },
       { stripeWebhookSecret: 'whsec_intruso' },
       { stripePublishableKey: 'pk_live_intruso' },
+      { stripeTestAccounts: ['wsp_intruso'] },
       { smtpHost: 'smtp.malo.test' },
       { smtpHost: '' },
       { smtpPort: 2525 },
@@ -718,7 +724,7 @@ describe('rutas propias del panel', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.json).toEqual({
       ok: true,
-      version: '0.49.0',
+      version: config.version,
       brand: 'Nubimio',
       user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
       urls: { skyway: 'https://skyway.nubimio.test', mailway: null },
@@ -743,14 +749,20 @@ describe('rutas propias del panel', () => {
     expect(r.json).toEqual({
       accounts: { total: listWorkspaces().length, suspended: 1 },
       quotes: { draft: 1, sent: 0, accepted: 0, awaitingPaymentCents: 0 },
-      invoices: { draft: 1, issuedUnpaid: { count: 3, cents: 30_000 }, overdue: { count: 1, cents: 20_000 }, paidThisMonthCents: 30_000 },
+      invoices: { draft: 1, issuedUnpaid: { count: 3, cents: 30_000 }, overdue: { count: 1, cents: 20_000 }, toRefund: { count: 0, cents: 0 }, paidThisMonthCents: 30_000 },
       requests: { new: 0 },
       currency: 'EUR',
     });
+    // El cuadro de mando solo va si se pide: el menú pide el resumen en cada página.
+    const { cuadro, ...igual } = (await call('GET', '/api/gestion/resumen?cuadro=1', gestion())).json;
+    expect(igual).toEqual(r.json);
+    expect(Object.keys(cuadro).sort()).toEqual(['altas', 'captacion', 'copias', 'dinero', 'renovaciones', 'servicios']);
+    expect(cuadro.dinero.cobradoAnioCents).toBe(30_000);
     const conta = await call('GET', '/api/accounting/summary', gestion());
     expect(conta.status).toBe(200);
     expect(r.json.invoices.issuedUnpaid.cents).toBe(conta.json.totals.pending);
     expect(r.json.invoices.overdue.cents).toBe(conta.json.totals.overdue);
+    expect(r.json.invoices.toRefund.cents).toBe(conta.json.totals.refund);
     expect(r.json.invoices.paidThisMonthCents).toBe(conta.json.totals.monthPaid);
     expect(r.json.invoices.draft).toBe(conta.json.totals.draftCount);
     updateWorkspace(ws.id, { status: 'active' });
@@ -832,6 +844,15 @@ describe('rutas propias del panel', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const cuenta = r.json.accounts.find((a: Json) => a.workspaceId === ws.id);
     expect(cuenta).toMatchObject({ workspaceName: 'Cliente Gestión', status: 'active' });
+    // Sin plan contratado sale el predeterminado, y se dice que no lo está: el panel no lo da por vendido.
+    expect(cuenta.plan).toMatchObject({ contracted: false });
+    updateWorkspace(ws.id, { plan_id: cuenta.plan.id });
+    try {
+      const conPlan = await call('GET', '/api/gestion/alojamiento', gestion());
+      expect(conPlan.json.accounts.find((a: Json) => a.workspaceId === ws.id).plan).toEqual({ ...cuenta.plan, contracted: true });
+    } finally {
+      updateWorkspace(ws.id, { plan_id: null });
+    }
     expect(cuenta.usage).toMatchObject({ projects: 1, services: 1 });
     expect(Object.keys(cuenta.quota).sort()).toEqual(['cpuCores', 'diskMb', 'maxMembers', 'maxProjects', 'maxServices', 'memoryMb']);
     expect(cuenta.projects).toHaveLength(1);
@@ -847,7 +868,7 @@ describe('rutas propias del panel', () => {
 
   it('ninguna de las cuatro trae secretos: variables, tokens, claves ni cadenas de conexión', async () => {
     const secretos = [VARIABLE, 'CLAVE_SECRETA', 'DATABASE_URL', 'postgres://', WEBHOOK, 'webhookSecret', 'tienda-privada', 'repoUrl', STRIPE, SMTP_PASS, MAILWAY_TOKEN, clave, hashGestion(clave), skyToken, process.env.JWT_SECRET!];
-    for (const url of ['/api/gestion/ping', '/api/gestion/resumen', '/api/gestion/correo', '/api/gestion/alojamiento']) {
+    for (const url of ['/api/gestion/ping', '/api/gestion/resumen?cuadro=1', '/api/gestion/correo', '/api/gestion/alojamiento']) {
       const r = await call('GET', url, gestion());
       expect(r.status, url).toBe(200);
       for (const secreto of secretos) expect(r.raw.includes(secreto), `${url} trae ${secreto}`).toBe(false);
@@ -886,5 +907,35 @@ describe('límites por clave', () => {
     expect((await call('GET', '/api/projects', headers)).status).toBe(429);
     // El límite es de cada clave.
     expect((await call('GET', '/api/modules', gestion())).status).toBe(200);
+  });
+});
+
+describe('desde dónde actúa quien usa el panel', () => {
+  beforeAll(() => setBillingProfile({ ...getBillingProfile(), companyName: 'Titular de Ejemplo', taxId: '12345678Z', address: 'Calle de Ejemplo 1, 28001 Madrid' }));
+
+  const borrador = async (cabeceras: Record<string, string>) => {
+    const cuenta = createWorkspaceRow('Cuenta con documento');
+    updateWorkspace(cuenta.id, { billing_tax_id: '12345678Z', billing_address: 'Calle Mayor 1, 28001 Madrid' });
+    const r = await call('POST', '/api/documentos/generar', cabeceras, {
+      workspaceId: cuenta.id,
+      tipo: 'permiso_web',
+      nombre: 'Ana García Núñez',
+      nif: '12345678Z',
+      calidad: 'Titular, en su propio nombre',
+      campos: { del_negocio: 'del negocio', imagenes: 'imágenes de su web' },
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json.documento.eventos[0].ip;
+  };
+  const dicha = { 'x-gestion-client-ip': '203.0.113.9', 'x-gestion-client-ua': 'Navegador' };
+
+  it('con la clave de gestión, el documento guarda la IP de la persona; sin ella o mal escrita, la de la petición', async () => {
+    expect(await borrador({ ...gestion(), ...dicha })).toBe('203.0.113.9');
+    expect(await borrador(gestion())).toBe('127.0.0.1');
+    expect(await borrador({ ...gestion(), 'x-gestion-client-ip': 'no-es-una-ip' })).toBe('127.0.0.1');
+  });
+
+  it('nadie más puede decir otra IP', async () => {
+    expect(await borrador({ ...conSesion(adminCookie), ...dicha })).toBe('127.0.0.1');
   });
 });

@@ -183,6 +183,16 @@ describe('detectRuntimeIssues', () => {
     expect(out).not.toContain('abcdefghijklmnop');
   });
 
+  it('maskSecrets conoce todas las claves de Skyway y de Mailway', () => {
+    for (const prefijo of ['skai', 'sky', 'ska', 'skg', 'sgs', 'skp', 'skc', 'ske', 'skw', 'mwt', 'mw']) {
+      expect(maskSecrets(`usando ${prefijo}_AbCdEf0123456789`), prefijo).toBe(`usando ${prefijo}_•••`);
+    }
+  });
+
+  it('maskSecrets tapa las claves de Google y los testigos de sesión', () => {
+    expect(maskSecrets(`usando AIza${'x'.repeat(35)} y eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.firma-del-testigo`)).toBe('usando AIza••• y eyJ•••');
+  });
+
   it('no devuelve más de cinco hallazgos', () => {
     const logs = [
       'X is not defined',

@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, currentUser, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { rechazarProyectoCortado } from '../cortado';
 import { dnsAutomaticoAdmin } from '../cloudflaredns';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
 import { markManualAction } from '../monitor';
@@ -136,6 +137,8 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(projectId);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
+    // Una pila se despliega por etapas y espera a cada una: con la cuenta cortada no puede empezar.
+    if (rechazarProyectoCortado(reply, projectId)) return reply;
 
     const body = createSchema.parse(req.body);
     const stack = getStack(body.stack);
@@ -293,6 +296,8 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(projectId);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
+    // Una pila se despliega por etapas y espera a cada una: con la cuenta cortada no puede empezar.
+    if (rechazarProyectoCortado(reply, projectId)) return reply;
 
     const body = templateSchema.parse(req.body);
     const code = parseTemplateCode(body.template);

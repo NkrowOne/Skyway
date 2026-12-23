@@ -378,6 +378,9 @@ una lista cerrada de órdenes, que el panel deja en un fichero y ejecuta el host
 | `reiniciar` | `skyway` | Reinicia el contenedor del panel y lo comprueba (las webs no se tocan) |
 | `reiniciar` | `traefik` | Reinicia Traefik (unos segundos sin webs) y lo comprueba |
 | `reiniciar` | `mailway` | Para y arranca la pila de correo (alrededor de un minuto) y la comprueba |
+| `activar` | `parches` | `skyway parches on`: parches de seguridad de Debian o Ubuntu cada día. No toca las actualizaciones de Skyway ni de Mailway, y repetirla conserva la hora. Desactivarlos solo es posible en el servidor (`sudo skyway parches off`) |
+| `activar` | `traslado` | `mailway traslado on` y su comprobación: permite traer el correo de otro proveedor desde «Mi buzón». **Lo ven todos los titulares** en cuanto termina |
+| `desactivar` | `traslado` | `mailway traslado off` y su comprobación: retira sus contenedores y su secreto |
 
 Se instalan **desactivadas**. Se activan una vez en el servidor con `sudo skyway
 ordenes on` (`off` las retira y `estado` muestra las últimas).
@@ -411,6 +414,12 @@ y 6 por hora. Una orden que el servidor no atiende en 15 minutos caduca, y
 ninguna se cruza con una copia, una restauración o una actualización programada.
 Una orden `fallida` no se repite sin leer antes su `detalle`; el registro
 completo está en `sudo journalctl -u skyway-ordenes`.
+
+El traslado necesita una versión de Mailway que ya lo incluya (con una anterior,
+la orden termina como `fallida` sin cambiar nada). Aplica la configuración como
+una actualización, con el código que ya hay en el servidor y sin copia previa:
+antes de activarlo se pide una copia. Si «activar» queda como `fallida`, el
+traslado puede estar activo a medias: se pide «desactivar».
 
 ### CLI rápida: el comando `skyway`
 

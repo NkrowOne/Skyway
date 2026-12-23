@@ -1,4 +1,5 @@
 import { listAllInvoices } from './db';
+import { diaMadrid } from './fechamadrid';
 import { InvoiceRow } from './types';
 
 /**
@@ -41,7 +42,7 @@ export function libroRegistroCsv(rows: FacturaDelLibro[]): string {
   // Libro registro de facturas emitidas: nº, tipo, NIF del receptor, base, IVA,
   // IRPF y total, según lo que la AEAT espera para la contabilidad.
   const header = ['numero', 'tipo', 'cliente', 'nif_cliente', 'estado', 'fecha_expedicion', 'periodo_inicio', 'periodo_fin', 'base_imponible', 'iva', 'irpf', 'total', 'moneda', 'metodo_pago', 'pagada'];
-  const iso = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const iso = (ms: number | null) => (ms ? diaMadrid(ms) : '');
   const money = (c: number) => (c / 100).toFixed(2);
   const lines = [header.join(',')];
   for (const i of rows) {

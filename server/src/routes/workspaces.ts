@@ -4,6 +4,8 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago';
+import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { resolverGestion } from '../gestionauth';
 import {
   countWorkspaceMembers,
@@ -26,6 +28,8 @@ import {
   listWorkspaceUsers,
   listWorkspaces,
   recordPlanChange,
+  serviciosContratados,
+  ServicioContratado,
   setProjectWorkspace,
   setUserProjects,
   transaction,
@@ -38,7 +42,10 @@ import {
   workspaceUsageRange,
   workspaceUsageSeries,
 } from '../db';
+import { MAX_NOMBRE_CUENTA } from '../clientaccounts';
+import { finParaCliente } from '../fincontrato';
 import { registrarFinContrato } from '../legal';
+import { exigirCuentaViva } from '../cuentasuprimida';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot } from '../docker/sampler';
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
@@ -51,7 +58,8 @@ import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
-import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags, parseTags } from '../workspacetags';
+import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags } from '../workspacetags';
+import { ETIQUETA_SIN_OFERTAS, anotarSinOfertas, estadoOfertas, etiquetasDeCuenta, llevaEtiquetaDeOfertas, retirarSinOfertas, sinEtiquetaDeOfertas, sinOfertasDesde } from '../ofertas';
 
 const HOUR_MS = 3_600_000;
 
@@ -59,7 +67,7 @@ const HOUR_MS = 3_600_000;
 const nullableInt = (min: number, max: number) => z.coerce.number().int().min(min).max(max).nullable();
 
 const createWorkspaceSchema = z.object({
-  name: z.string().trim().min(1, 'Nombre requerido').max(80),
+  name: z.string().trim().min(1, 'Nombre requerido').max(MAX_NOMBRE_CUENTA),
   planId: z.string().trim().nullable().optional(),
   billingEmail: z.string().email().nullable().optional(),
   billingDay: z.coerce.number().int().min(1).max(28).optional(),
@@ -67,7 +75,7 @@ const createWorkspaceSchema = z.object({
 });
 
 const patchWorkspaceSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
+  name: z.string().trim().min(1).max(MAX_NOMBRE_CUENTA).optional(),
   planId: z.string().trim().nullable().optional(),
   cpuCores: z.coerce.number().min(0.1).max(256).nullable().optional(),
   memoryMb: nullableInt(128, 1024 * 1024).optional(),
@@ -102,9 +110,19 @@ const patchWorkspaceSchema = z.object({
   // Clasificación del operador: la lista entera sustituye a la anterior ([] las quita).
   tags: z
     .array(z.string().trim().min(1).max(MAX_TAG_LENGTH, `Cada etiqueta admite ${MAX_TAG_LENGTH} caracteres como máximo.`))
-    .max(MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
+    // «sin ofertas» viaja en la lista que lee el panel, pero no cuenta (`ofertas.ts`).
+    .max(MAX_TAGS + 1)
+    .refine((t) => sinEtiquetaDeOfertas(t).length <= MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
     .optional(),
 });
+
+/** Cambio de ofertas a petición del cliente: `request` dice cuándo y cómo lo pidió. */
+const ofertasSchema = z
+  .object({
+    rejected: z.boolean(),
+    request: z.string().trim().min(5, 'Indica la fecha y la vía de la petición.').max(200, 'La petición admite 200 caracteres como máximo.'),
+  })
+  .strict();
 
 /** Lo que cambia el consumo de la cuenta (para la vista previa del reparto). */
 const consumoSchema = patchWorkspaceSchema.pick({
@@ -145,18 +163,20 @@ function planBlocker(planId: string): string | null {
  * las etiquetas, la exención de morosidad y el servidor asignado son del
  * operador y el propietario no debe verlos.
  */
-function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
+function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean, contratado: ServicioContratado[] = serviciosContratados(ws.id).get(ws.id) ?? []) {
   const summary = workspaceQuotaSummary(ws);
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
   const interno = esAdmin
-    ? { notes: ws.notes, tags: parseTags(ws.tags), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null }
+    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, overdue_notice_issue: avisoSinRecibir(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
     : {};
   return {
     id: ws.id,
     name: ws.name,
     slug: ws.slug,
     status: ws.status,
+    /** Fin del contrato: el que ya ha retirado los servicios o el que tiene fecha. La misma forma que ve el cliente. */
+    contract_end: finParaCliente(ws.id),
     plan_id: ws.plan_id,
     billing_email: ws.billing_email,
     billing_tax_id: ws.billing_tax_id,
@@ -176,6 +196,8 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
     dunning_stage: ws.dunning_stage ?? 0,
     ...interno,
     created_at: ws.created_at,
+    /** Servicios con una cuota sin cancelar: lo que tiene contratado, tenga o no plan de alojamiento. */
+    contracted: contratado,
     ...summary,
   };
 }
@@ -225,7 +247,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   // Lista: admin ve todos; propietario ve el suyo; miembro no gestiona workspaces.
   app.get('/api/workspaces', async (req) => {
     const user = currentUser(req)!;
-    if (user.role === 'admin') return { workspaces: listWorkspaces().map((w) => publicWorkspace(w, true)) };
+    if (user.role === 'admin') {
+      const contratados = serviciosContratados();
+      return { workspaces: listWorkspaces().map((w) => publicWorkspace(w, true, contratados.get(w.id) ?? [])) };
+    }
     if (user.role === 'owner' && user.workspace_id) {
       const ws = getWorkspace(user.workspace_id);
       return { workspaces: ws ? [publicWorkspace(ws, false)] : [] };
@@ -304,6 +329,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       if (errorNif) return reply.code(400).send({ error: errorNif, code: 'invalid_tax_id' });
     }
 
+    // Añadir «sin ofertas» a mano anota el rechazo del cliente (Atención lo hace el
+    // día que lo pide). Quitarla de la lista no lo retira.
+    const rechazaOfertas = !!body.tags && llevaEtiquetaDeOfertas(body.tags) && sinOfertasDesde(ws) === null;
+
     const fields: Record<string, unknown> = {};
     // Instante único para el cambio de plan: el `plan_since` de la cuenta y el
     // corte del historial por tramos tienen que caer en el MISMO milisegundo, o el
@@ -332,11 +361,12 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.billingDay !== undefined) fields.billing_day = body.billingDay;
     if (body.discountPct !== undefined) fields.discount_pct = body.discountPct;
     if (body.dunningExempt !== undefined) fields.dunning_exempt = body.dunningExempt ? 1 : 0;
+    const finExencion = body.dunningExempt === false && !!ws.dunning_exempt;
     if (body.notes !== undefined) fields.notes = body.notes;
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
     if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
-    if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(body.tags));
+    if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(sinEtiquetaDeOfertas(body.tags)));
 
     if (body.consumptionMode !== undefined) fields.consumption_mode = body.consumptionMode;
     if (body.cpuCeiling !== undefined) fields.cpu_ceiling = body.cpuCeiling;
@@ -375,6 +405,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     let conLimiteNuevo: string[] = [];
     transaction(() => {
       updateWorkspace(id, fields);
+      if (finExencion) aplazarCorte(id, ahora);
+      if (rechazaOfertas) anotarSinOfertas(id, ahora);
       if (cambiaPlan) recordPlanChange(id, (body.planId || null) as string | null, ahora);
       if (consumo.suscribir) suscribirExcesoDelPlan(getWorkspace(id)!, consumo.plan, ahora);
       if (reparto) conLimiteNuevo = escribirReparto(reparto);
@@ -394,11 +426,27 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       const despues = body.planId ? getPlan(body.planId)?.name ?? body.planId : 'sin plan';
       audit(req, 'workspace_plan_changed', { type: 'workspace', id, detail: `${antes} → ${despues}` });
     }
+    if (rechazaOfertas) {
+      audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `Sin ofertas · etiqueta «${ETIQUETA_SIN_OFERTAS}»` });
+    }
     if (body.status === 'suspended') {
       audit(req, 'workspace_suspended', { type: 'workspace', id, detail: ws.name });
     } else {
       audit(req, 'workspace_updated', { type: 'workspace', id, detail: ws.name });
     }
+    // El descuento, la cuota y el plan de la cuenta también deciden lo que paga.
+    const planDe = (planId: string | null) => (planId ? getPlan(planId) : undefined);
+    const cuenta = getWorkspace(id)!;
+    const [planAntes, planDespues] = [planDe(ws.plan_id), planDe(cuenta.plan_id)];
+    anotarRebaja(
+      req,
+      `Cuenta «${ws.name}»`,
+      [
+        ...rebajaDeCuenta(ws, cuenta, planDespues),
+        ...(cambiaPlan && planAntes ? (planDespues ? rebajaDeCambioDePlan(planAntes, { ...planDespues, archived: 0 }) : [`plan «${planAntes.name}» → sin plan`]) : []),
+      ],
+      { type: 'workspace', id },
+    );
     // El cliente de correo de la cuenta en Mailway lleva su nombre. En segundo
     // plano y sin deshacer nada: si Mailway falla, se registra y el nombre se
     // alinea la próxima vez que se abra el correo de uno de sus proyectos.
@@ -414,6 +462,33 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       // Solo si el cambio ha puesto o movido el tope: lo que se ha repartido.
       ...(reparto ? { reparto, aplicados: aplicacion.aplicados, pendientes: aplicacion.pendientes } : {}),
     };
+  });
+
+  // Ofertas de otros servicios: la administración anota lo que el cliente ha
+  // pedido por otra vía. Con sesión del navegador: es la única forma de retirar
+  // un rechazo, y un agente o una clave no pueden decidirlo.
+  app.put('/api/workspaces/:id/offers', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    const body = ofertasSchema.parse(req.body);
+    exigirCuentaViva(id);
+    if (body.rejected) anotarSinOfertas(id);
+    else retirarSinOfertas(id);
+    audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `${body.rejected ? 'Sin ofertas' : 'Ofertas permitidas'} · ${body.request}` });
+    return { offers: estadoOfertas(getWorkspace(id)!) };
+  });
+
+  // El aviso de impago volvió sin entregar y la suspensión espera: una persona
+  // confirma que el cliente está avisado por otra vía, y el plazo cuenta desde ahora.
+  // Solo con la sesión del navegador: ningún agente puede poner fecha a un corte.
+  app.post('/api/workspaces/:id/overdue-notice/confirm', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!confirmarAvisado(id, Date.now())) return reply.code(409).send({ error: 'No hay ningún aviso de impago pendiente de confirmar.', code: 'nothing_to_confirm' });
+    audit(req, 'overdue_notice_confirmed', { type: 'workspace', id, detail: ws.name });
+    return { workspace: publicWorkspace(getWorkspace(id)!, true) };
   });
 
   // Vista previa del reparto: qué límite recibiría cada servicio si la cuenta
@@ -465,10 +540,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     // Los proyectos quedan sin asignar; sus sub-usuarios se eliminan (perderían su ámbito).
     const members = listWorkspaceUsers(id);
     transaction(() => {
+      // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones. Antes
+      // de borrarla: si es un cliente que volvió, el fin anterior no cuenta.
+      registrarFinContrato(id);
       for (const m of members) deleteUser(m.id);
       deleteWorkspace(id); // desasigna proyectos y borra el workspace
-      // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones.
-      registrarFinContrato(id);
     });
     audit(req, 'workspace_deleted', { type: 'workspace', id, detail: `${ws.name} (${members.length} usuarios)` });
     // Su cliente de correo en Mailway deja de ser el de una cuenta que ya no

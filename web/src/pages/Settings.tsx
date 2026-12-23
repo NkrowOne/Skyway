@@ -1,21 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocation } from 'react-router-dom';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
+import RegistrosContenedores from '../components/RegistrosContenedores';
+import ClavesAgentes from '../components/ClavesAgentes';
 import CloudflareSettings from '../components/CloudflareSettings';
+import ResenasGoogleSettings from '../components/ResenasGoogleSettings';
 import DominiosSettings from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
 import GithubAppPanel from '../components/GithubAppPanel';
 import CorreoSaliente from '../components/CorreoSaliente';
 import MailwaySettings from '../components/MailwaySettings';
 import OrphanData from '../components/OrphanData';
+import { useAncla } from '../components/useAncla';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
+import type { Conexion } from '../conexiones';
 import { DockerUsage, GithubConnector, SystemInfo } from '../types';
-import { cx, fmtBytes, fmtDateTime, timeAgo } from '../utils';
+import { cx, fmtBytes, fmtDateTime, fmtNum, timeAgo } from '../utils';
 
 interface SystemBackup {
   file: string;
@@ -30,12 +35,14 @@ interface Settings {
   serverIpv6: string | null;
   hasGithubToken: boolean;
   hasTelegramToken: boolean;
+  hasGithubIssuesToken: boolean;
   alertCpuPercent: string | null;
   alertMemPercent: string | null;
   alertSustainMinutes: string | null;
   alertWebhookUrl: string | null;
   alertDiscordUrl: string | null;
   alertTelegramChat: string | null;
+  alertGithubRepo: string | null;
   keepImages: string | null;
 }
 
@@ -127,31 +134,6 @@ function StatTile({ label, value, sub }: { label: string; value: string; sub: st
 }
 
 /**
- * Lleva la vista a la sección enlazada (`/settings#github`). Hace falta hacerlo
- * a mano: en una SPA el navegador intenta saltar al ancla antes de que React
- * haya pintado nada, no encuentra el elemento y se queda arriba. Esta página es
- * larga y es justo donde la gente decía no encontrar la conexión de GitHub.
- *
- * El salto va DENTRO del efecto, no en un frame posterior: quien llega aquí
- * viene de github.com con `?github=…#github`, y el aviso de vuelta limpia la
- * query en este mismo ciclo llevándose el fragmento por delante. Un salto
- * diferido se cancelaba al reiniciarse el efecto sin hash, así que nunca
- * ocurría justo en el único caso para el que existe.
- */
-function useHashScroll(): void {
-  const { hash } = useLocation();
-  // Una vez por destino: la URL cambia bajo los pies y no hay que repetirlo.
-  const jumped = useRef<string | null>(null);
-  useEffect(() => {
-    if (!hash || jumped.current === hash) return;
-    const target = document.getElementById(hash.slice(1));
-    if (!target) return; // la sección aún no existe: no se fuerza nada
-    jumped.current = hash;
-    target.scrollIntoView({ block: 'start' });
-  }, [hash]);
-}
-
-/**
  * El correo del panel solo activa las etiquetas HTTPS: los certificados los pide
  * Traefik con el de su .env. Si ese es de ejemplo, Let's Encrypt no emite nada y
  * Skyway deja de redirigir a HTTPS mientras tanto: hay que decirlo aquí, que es
@@ -199,7 +181,7 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
   // Vuelta de github.com tras crear la App o instalarla: se avisa y se limpia la URL.
   useGithubReturnNotice();
-  useHashScroll();
+  useAncla();
   const [rootDomain, setRootDomain] = useState('');
   const [letsencryptEmail, setLetsencryptEmail] = useState('');
   const [serverIp, setServerIp] = useState('');
@@ -212,6 +194,8 @@ export default function SettingsPage() {
   const [discordUrl, setDiscordUrl] = useState('');
   const [telegramToken, setTelegramToken] = useState('');
   const [telegramChat, setTelegramChat] = useState('');
+  const [githubRepo, setGithubRepo] = useState('');
+  const [githubIssuesToken, setGithubIssuesToken] = useState('');
   const [testing, setTesting] = useState(false);
   const [githubTesting, setGithubTesting] = useState(false);
   const [githubTest, setGithubTest] = useState<
@@ -249,7 +233,8 @@ export default function SettingsPage() {
   const dockerUsage = useQuery({
     queryKey: ['dockerUsage'],
     queryFn: () => api.get<DockerUsage>('/system/docker-usage'),
-    enabled: !!system.data?.docker,
+    // Sin esperar a `system`: solo se deja de pedir si dice que no hay Docker.
+    enabled: system.data?.docker !== false,
     staleTime: 60_000,
     retry: false,
   });
@@ -301,7 +286,7 @@ export default function SettingsPage() {
     if (!settings.data) return;
     const s = settings.data.settings;
     const prev = prevServerRef.current;
-    const sync = (key: Exclude<keyof Settings, 'hasGithubToken' | 'hasTelegramToken'>, set: (v: string) => void) => {
+    const sync = (key: Exclude<keyof Settings, 'hasGithubToken' | 'hasTelegramToken' | 'hasGithubIssuesToken'>, set: (v: string) => void) => {
       if (!prev || prev[key] !== s[key]) set(s[key] || '');
     };
     sync('rootDomain', setRootDomain);
@@ -314,6 +299,7 @@ export default function SettingsPage() {
     sync('alertWebhookUrl', setWebhookUrl);
     sync('alertDiscordUrl', setDiscordUrl);
     sync('alertTelegramChat', setTelegramChat);
+    sync('alertGithubRepo', setGithubRepo);
     sync('keepImages', setKeepImages);
     prevServerRef.current = s;
   }, [settings.data]);
@@ -332,13 +318,17 @@ export default function SettingsPage() {
         alertWebhookUrl: webhookUrl,
         alertDiscordUrl: discordUrl,
         alertTelegramChat: telegramChat,
+        alertGithubRepo: githubRepo,
+        ...(githubIssuesToken ? { alertGithubIssuesToken: githubIssuesToken } : {}),
         ...(githubToken ? { githubToken } : {}),
         ...(telegramToken ? { alertTelegramToken: telegramToken } : {}),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['conexiones'] });
       setGithubToken('');
       setTelegramToken('');
+      setGithubIssuesToken('');
       flashSaved();
       toast('Ajustes guardados', 'ok');
     },
@@ -360,6 +350,8 @@ export default function SettingsPage() {
       github: !!githubToken,
       alerts:
         !!telegramToken ||
+        !!githubIssuesToken ||
+        githubRepo !== (s.alertGithubRepo || '') ||
         cpuPct !== (s.alertCpuPercent || '') ||
         memPct !== (s.alertMemPercent || '') ||
         sustainMin !== (s.alertSustainMinutes || '') ||
@@ -367,7 +359,7 @@ export default function SettingsPage() {
         discordUrl !== (s.alertDiscordUrl || '') ||
         telegramChat !== (s.alertTelegramChat || ''),
     };
-  }, [settings.data, githubToken, telegramToken, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
+  }, [settings.data, githubToken, telegramToken, githubIssuesToken, githubRepo, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
   const dirty = pending.domains || pending.github || pending.alerts;
 
   const discardSettings = () => {
@@ -383,14 +375,22 @@ export default function SettingsPage() {
     setWebhookUrl(s.alertWebhookUrl || '');
     setDiscordUrl(s.alertDiscordUrl || '');
     setTelegramChat(s.alertTelegramChat || '');
+    setGithubRepo(s.alertGithubRepo || '');
     setGithubToken('');
     setTelegramToken('');
+    setGithubIssuesToken('');
   };
+
+  // Guardado no es lo mismo que válido: si funciona, lo sabe «Conexiones». Sin la App, su fila es la de GitHub.
+  const conexiones = useQuery({ queryKey: ['conexiones'], queryFn: () => api.get<{ conexiones: Conexion[] }>('/conexiones') });
+  const delToken = conexiones.data?.conexiones.find((c) => c.id === 'github_token') ?? conexiones.data?.conexiones.find((c) => c.id === 'github');
+  const falloDelToken = settings.data?.settings.hasGithubToken && delToken?.estado === 'error' ? delToken.detalle : null;
 
   const removeGithub = useMutation({
     mutationFn: () => api.del('/settings/github'),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['conexiones'] });
       setGithubToken('');
       setGithubTest(null);
       toast('Token de GitHub eliminado', 'ok');
@@ -455,7 +455,12 @@ export default function SettingsPage() {
     <div className="mx-auto flex max-w-[780px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Ajustes</h1>
-        <p className="mt-1.5 text-sm text-sub">Configuración global del servidor: dominios, integraciones, alertas y mantenimiento</p>
+        <p className="mt-1.5 text-sm text-sub">
+          Dominios, claves, avisos y mantenimiento del servidor.{' '}
+          <Link to="/connections" className="tap font-medium text-acc-soft hover:underline">
+            Estado de las conexiones
+          </Link>
+        </p>
       </div>
 
       {settings.isLoading && (
@@ -478,6 +483,7 @@ export default function SettingsPage() {
 
       {settingsReady && (
         <SettingsSection
+          id="dominios-tls"
           icon={<Globe size={15} />}
           iconClass="text-info"
           title="Dominios y TLS"
@@ -498,7 +504,7 @@ export default function SettingsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
                 label="Correo electrónico para Let's Encrypt"
-                hint="Activa HTTPS y la redirección a HTTPS en cada dominio. Traefik solicita los certificados con el correo LETSENCRYPT_EMAIL del .env del servidor o, si está vacío, con secure@nubimio.com."
+                hint="Activa HTTPS en los dominios."
               >
                 <input
                   className="input"
@@ -529,7 +535,7 @@ export default function SettingsPage() {
               </Field>
               <Field
                 label="IPv6 pública del servidor (opcional)"
-                hint="Solo si Traefik la atiende. Sin ella, un registro AAAA en un dominio se trata como del hosting anterior: los visitantes con IPv6 y Let's Encrypt llegarían allí."
+                hint="Solo si Traefik la atiende. Sin ella, un registro AAAA se considera del hosting anterior."
               >
                 <input
                   className="input font-mono text-xs"
@@ -551,9 +557,19 @@ export default function SettingsPage() {
         icon={<Cloud size={15} />}
         iconClass="text-warn"
         title="Cloudflare (DNS automático)"
-        description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios —también en proyectos de clientes— se configuran automáticamente en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
+        description="Configuración automática del DNS de los dominios nuevos, sin modificar los registros existentes."
       >
         <CloudflareSettings />
+      </SettingsSection>
+
+      <SettingsSection
+        id="resenas-google"
+        icon={<Star size={15} />}
+        iconClass="text-warn"
+        title="Reseñas de Google"
+        description="Clave de Google Maps de cada web que muestra sus reseñas."
+      >
+        <ResenasGoogleSettings />
       </SettingsSection>
 
       {/* Compra de dominios tras el cobro y buzón de respuestas: sus propios botones. */}
@@ -562,7 +578,7 @@ export default function SettingsPage() {
         icon={<Globe size={15} />}
         iconClass="text-acc-soft"
         title="Dominios"
-        description="Compra automática del dominio del cliente cuando ha pagado: los .com en Cloudflare y los .es en Dondominio, siempre a nombre del cliente y con el tope que pongas. Cada bloque se guarda con su propio botón."
+        description="Compra de los dominios ya pagados, a nombre del cliente: los .com en Cloudflare y los .es en Dondominio."
       >
         <DominiosSettings />
       </SettingsSection>
@@ -584,7 +600,7 @@ export default function SettingsPage() {
         icon={<Mail size={15} />}
         iconClass="text-acc-soft"
         title="Correo (Mailway)"
-        description="Conexión con el servicio de correo Mailway. Desde cada proyecto se pueden crear dominios de correo y buzones, y conectarlos a los servicios mediante variables SMTP o de API. Esta sección se guarda con su propio botón."
+        description="Dominios y buzones de los clientes."
       >
         <MailwaySettings />
       </SettingsSection>
@@ -593,8 +609,8 @@ export default function SettingsPage() {
         id="correo"
         icon={<Mail size={15} />}
         iconClass="text-acc-soft"
-        title="Correo a clientes"
-        description="Canal de envío de los presupuestos, las facturas, las bienvenidas y los avisos a tus clientes. Los cambios se aplican al momento."
+        title="Correo saliente"
+        description="Envío de los presupuestos, las facturas, los accesos y los avisos a los clientes."
       >
         <CorreoSaliente />
       </SettingsSection>
@@ -602,19 +618,19 @@ export default function SettingsPage() {
       {settingsReady && (
         <>
           <SettingsSection
+            id="github-token"
             icon={<KeyRound size={15} />}
             iconClass="text-subtle"
             title="Token global de GitHub"
             description={
               <>
-                Alternativa a la App: un token de acceso personal (permiso <span className="font-mono">repo</span>) que se
-                utiliza cuando el servicio no tiene ninguna conexión propia. Caduca y accede a todo lo que ve esa cuenta.
+                Alternativa a la App: un token personal con permiso <span className="font-mono">repo</span>. Caduca.
               </>
             }
-            aside={settings.data?.settings.hasGithubToken ? <OkPill label="Conectado" /> : undefined}
+            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill label="Conectado" /> : undefined}
             pending={pending.github}
           >
-            <Field label="Token de GitHub" hint="Se utiliza para clonar y para los webhooks de despliegue automático de cada servicio">
+            <Field label="Token de GitHub" hint={falloDelToken ? <span className="text-err">{falloDelToken}</span> : 'Lo utilizan los servicios sin conexión propia.'}>
               <input
                 className="input font-mono text-xs"
                 type="password"
@@ -681,8 +697,7 @@ export default function SettingsPage() {
             <div className="mt-5 border-t border-line pt-4">
               <h3 className="text-xs font-semibold">Cuentas de GitHub de los clientes</h3>
               <p className="mt-1 text-xs text-subtle">
-                Cuentas que los clientes han conectado a sus proyectos. Sus servicios clonan con ellas en lugar de con el
-                token global.
+                Conectadas por los clientes a sus proyectos. Sus servicios las utilizan en lugar del token global.
               </p>
               {connectors.isLoading ? (
                 <Skeleton className="mt-3 h-12 w-full rounded-lg" />
@@ -712,7 +727,7 @@ export default function SettingsPage() {
                         </p>
                         <p className="mt-px truncate text-xs text-subtle">
                           conectado por {c.created_by} · {timeAgo(c.created_at)}
-                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin uso'}
                         </p>
                       </div>
                       <button
@@ -741,10 +756,11 @@ export default function SettingsPage() {
           />
 
           <SettingsSection
+            id="avisos"
             icon={<BellRing size={15} />}
             iconClass="text-warn"
-            title="Alertas y notificaciones"
-            description="Notificaciones externas de servicios no disponibles, bucles de reinicio y consumo sostenido de CPU/RAM"
+            title="Canal de avisos"
+            description="Avisos fuera del panel: caídas, reinicios y consumo alto."
             pending={pending.alerts}
           >
             {/* Tres columnas a 360px dejaban los campos en ~90px, sin sitio para el rótulo. */}
@@ -792,6 +808,31 @@ export default function SettingsPage() {
                   />
                 </Field>
               </div>
+              {/* Encargos a Programación: cada aviso crítico o de atención abre una
+                  incidencia con su arreglo propuesto. Plegado si no está configurado. */}
+              <details className="group animate-details" open={!!githubRepo}>
+                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
+                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
+                  Incidencias de GitHub
+                </summary>
+                <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Repositorio privado" hint="Cada aviso abre una incidencia.">
+                    <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
+                  </Field>
+                  <Field
+                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill label="configurada" />}</>}
+                    hint={settings.data?.settings.hasGithubIssuesToken ? undefined : 'De grano fino, solo para ese repositorio, con Issues de lectura y escritura y con caducidad'}
+                  >
+                    <input
+                      className="input font-mono text-xs"
+                      type="password"
+                      placeholder={settings.data?.settings.hasGithubIssuesToken ? '••••••••  (escribe para reemplazar)' : 'github_pat_…'}
+                      value={githubIssuesToken}
+                      onChange={(e) => setGithubIssuesToken(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              </details>
               {/* Abierto si ya hay uno configurado: plegar un campo con valor lo escondería. */}
               <details className="group animate-details" open={!!webhookUrl}>
                 <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
@@ -817,7 +858,7 @@ export default function SettingsPage() {
       {system.isLoading && <Skeleton className="h-40 w-full rounded-xl" />}
 
       {system.isError && !system.data && (
-        <SettingsSection icon={<Cpu size={15} />} iconClass="text-acc-soft" title="Sistema" description="Estado del host y uso de disco de Docker">
+        <SettingsSection icon={<Cpu size={15} />} iconClass="text-acc-soft" title="Sistema" description="Estado del servidor y uso del disco">
           <ErrorState
             compact
             title="No se ha podido leer el estado del sistema"
@@ -833,7 +874,7 @@ export default function SettingsPage() {
           icon={<Cpu size={15} />}
           iconClass="text-acc-soft"
           title="Sistema"
-          description="Estado del host y uso de disco de Docker"
+          description="Estado del servidor y uso del disco"
           aside={
             <div className="flex flex-col items-end gap-1.5">
               <div className="flex flex-wrap gap-2">
@@ -853,7 +894,7 @@ export default function SettingsPage() {
           }
         >
           <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2.5">
-            <StatTile label="CPU" value={`${sys.host.cpus} núcleos`} sub={`carga ${sys.host.load[0]}`} />
+            <StatTile label="CPU" value={`${sys.host.cpus} núcleos`} sub={`carga ${fmtNum(sys.host.load[0])}`} />
             <StatTile label="Memoria" value={`${fmtBytes(sys.host.freeMem)} libres`} sub={`de ${fmtBytes(sys.host.totalMem)}`} />
             <StatTile
               label="Disco"
@@ -867,7 +908,7 @@ export default function SettingsPage() {
           <div className="mt-3 flex flex-wrap items-end gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3">
             <Field
               label="Versiones conservadas por servicio"
-              hint={`Imágenes de las últimas versiones correctas que se guardan para volver a ellas sin compilar (de 1 a 50; por defecto, ${settings.data?.defaults?.keepImages ?? 5}). Cada una ocupa disco.`}
+              hint={`Para volver a una versión anterior sin compilar. De 1 a 50; por defecto, ${settings.data?.defaults?.keepImages ?? 5}. Cada una ocupa disco.`}
             >
               <input
                 className="input tnum w-28"
@@ -927,13 +968,36 @@ export default function SettingsPage() {
         title="Aislamiento de red"
         description={
           <>
-            Cada proyecto publica sus servicios con dominio por una red propia que solo comparte con Traefik: el contenedor
-            de un cliente no alcanza los de otro proyecto, el panel ni Mailway. Los servicios desplegados antes de esta
-            versión siguen en la red compartida hasta su siguiente despliegue; desde aquí se pueden migrar todos sin compilar.
+            Cada proyecto usa su propia red: sus contenedores no alcanzan los de otro proyecto, el panel ni Mailway.
           </>
         }
       >
         <AislamientoRed />
+      </SettingsSection>
+
+      <SettingsSection
+        id="registros-contenedores"
+        icon={<ScrollText size={15} />}
+        iconClass="text-acc-soft"
+        title="Registros de los contenedores"
+        description={
+          <>
+            Plazo de los registros de las webs y del panel, que llevan la IP de las visitas. Los de Mailway no se modifican:
+            la ley obliga a guardarlos 12 meses.
+          </>
+        }
+      >
+        <RegistrosContenedores />
+      </SettingsSection>
+
+      <SettingsSection
+        id="agentes"
+        icon={<KeyRound size={15} />}
+        iconClass="text-acc-soft"
+        title="Clave de los agentes"
+        description="Acceso de los agentes de IA que operan la plataforma. No abre bases de datos, archivos, variables, documentos ni mensajes, y de un cliente solo muestra códigos, estados, fechas e importes."
+      >
+        <ClavesAgentes />
       </SettingsSection>
 
       <SettingsSection
@@ -943,10 +1007,8 @@ export default function SettingsPage() {
         title="Datos sin proyecto"
         description={
           <>
-            Volúmenes de Docker y copias de seguridad que dejaron proyectos o servicios ya eliminados. Solo se listan los
-            volúmenes con el formato de nombres de Skyway, sin etiquetas, que no declara ningún servicio y que no utiliza
-            ningún contenedor, aunque esté detenido; nunca los del propio Skyway, Traefik, Mailway u otros programas. Si
-            vas a restaurar una copia del panel que incluya esos proyectos, no los elimines.
+            Volúmenes y copias que dejaron proyectos o servicios ya eliminados. No los elimines si vas a restaurar una copia
+            del panel que los incluya.
           </>
         }
       >
@@ -954,14 +1016,14 @@ export default function SettingsPage() {
       </SettingsSection>
 
       <SettingsSection
+        id="copias-panel"
         icon={<DatabaseBackup size={15} />}
         iconClass="text-ok"
         title="Copias de seguridad del panel"
         description={
           <>
-            Copia diaria (~04:00) de la base de datos del panel: usuarios, proyectos, servicios y variables. Se conservan{' '}
-            {sysBackups.data?.retention ?? 7}. Las copias de las bases de datos de cada proyecto se gestionan por separado, en la
-            pestaña «Backups» del servicio.
+            Copia diaria de usuarios, proyectos, servicios y variables. Se conservan las {sysBackups.data?.retention ?? 7}{' '}
+            últimas y la última de cada uno de los 7 días anteriores.
           </>
         }
         aside={
@@ -992,9 +1054,14 @@ export default function SettingsPage() {
                 key={b.file}
                 className="flex items-center gap-3 border-b border-line/60 bg-bg px-3.5 py-2 text-xs last:border-b-0"
               >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-sub">{b.file}</span>
-                <span className="tnum shrink-0 text-xs text-subtle">{fmtDateTime(b.createdAt)}</span>
-                <span className="tnum w-16 shrink-0 text-right text-xs text-subtle">{fmtBytes(b.size)}</span>
+                {/* En el móvil el nombre lleva su propia línea: junto a la fecha y al tamaño solo se leía su primera letra. */}
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+                  <span className="min-w-0 truncate font-mono text-sub sm:flex-1">{b.file}</span>
+                  <span className="tnum flex shrink-0 gap-3 text-subtle">
+                    <span>{fmtDateTime(b.createdAt)}</span>
+                    <span className="sm:w-16 sm:text-right">{fmtBytes(b.size)}</span>
+                  </span>
+                </div>
                 <a
                   href={`/api/system/backups/${encodeURIComponent(b.file)}/download`}
                   className="rounded-md p-1 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
@@ -1021,7 +1088,7 @@ export default function SettingsPage() {
         <details className="group animate-details mt-2">
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
             <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-            Cómo restaurar
+            Restauración de una copia
           </summary>
           <p className="details-body mt-1.5 text-xs leading-relaxed text-subtle">
             Para restaurar el panel, sustituye <span className="font-mono">/data/skyway.db</span> por la copia y reinicia el servicio.
@@ -1037,7 +1104,7 @@ export default function SettingsPage() {
         icon={<CloudUpload size={15} />}
         iconClass="text-info"
         title="Copias externas"
-        description="Copia cifrada de Skyway, de sus proyectos y de Mailway en un almacenamiento S3 fuera del servidor, cada noche. Permite restaurar todo o por partes, eligiendo la fecha, aunque el servidor no funcione."
+        description="Copia cifrada de Skyway, de los proyectos y de Mailway, cada noche y fuera del servidor."
       >
         <CopiasExternas />
       </SettingsSection>
@@ -1053,9 +1120,11 @@ export default function SettingsPage() {
 
       {/* Barra de guardado: solo con ajustes cargados (sin ellos no hay nada que guardar).
           El relleno inferior suma el safe-area a mano: `.safe-b` pisaba el `py-3` y
-          en iPhone la barra quedaba pegada al gesto del sistema. */}
+          en iPhone la barra quedaba pegada al gesto del sistema. Los márgenes negativos
+          son los del contenedor: la barra ocupa el ancho entero y, al llegar al final,
+          no deja un vacío debajo. */}
       {settingsReady && (
-        <div className="sticky bottom-0 mt-1 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg">
+        <div className="sticky bottom-0 -mx-4 -mb-7 mt-1 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg sm:-mx-6 sm:-mb-10 sm:px-6">
           {dirty ? (
             <span className="flex items-center gap-1.5 text-xs text-warn">
               <span className="pulse-soft h-1.5 w-1.5 rounded-full bg-current" />

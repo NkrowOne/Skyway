@@ -68,7 +68,8 @@ import {
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
-import { aniversario, facturaDeRenovacion, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
+import { aniversario } from '../src/cuotaanual';
+import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -85,7 +86,17 @@ const dd = {
   ordenes: [] as { orden: string; params: Record<string, string> }[],
   caducidad: new Map<string, string>(),
   alRenovar: 'ok' as 'ok' | 'error' | 'red',
+  /** Dominios que aún no están en plazo de renovación. */
+  fueraDePlazo: new Set<string>(),
+  alPreguntar: 'ok' as 'ok' | 'red',
+  ns: new Map<string, string[]>(),
+  /** Dondominio no aplica los servidores de nombres que se le mandan. */
+  ignorarNs: false,
 };
+/** Servidores de nombres de cada zona en el doble de Cloudflare. */
+const zonasCf = new Map<string, string[]>();
+/** Doble del registrador de Cloudflare: las órdenes de encender o apagar la renovación automática. */
+const cfRegistro = { ordenes: [] as boolean[], rechaza: false };
 
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -94,16 +105,40 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     const orden = url.pathname.replace(/^\/|\/$/g, '');
     dd.ordenes.push({ orden, params });
     const ok = (responseData: unknown) => new Response(JSON.stringify({ success: true, errorCode: 0, responseData }), { status: 200 });
-    if (orden === 'domain/update') return ok({ name: params.domain });
-    if (orden === 'domain/getinfo') return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '' });
+    if (orden === 'domain/update') {
+      if (params.updateType === 'nameservers' && !dd.ignorarNs) dd.ns.set(params.domain, params.nameservers.split(','));
+      return ok({ name: params.domain });
+    }
+    if (orden === 'domain/getinfo' && params.infoType === 'nameservers') {
+      return ok({ name: params.domain, nameservers: (dd.ns.get(params.domain) ?? []).map((name, i) => ({ order: i + 1, name })) });
+    }
+    if (orden === 'domain/getinfo') {
+      if (dd.alPreguntar === 'red') throw new TypeError('fetch failed');
+      return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '', renewable: !dd.fueraDePlazo.has(params.domain) });
+    }
     if (orden === 'domain/renew') {
       if (dd.alRenovar === 'red') throw new TypeError('fetch failed');
       if (dd.alRenovar === 'error') return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'No renovable' }), { status: 200 });
+      // Como la API real: la caducidad que se manda tiene que ser la vigente.
+      const actual = dd.caducidad.get(params.domain)?.replace(/-/g, '');
+      if (actual && actual !== params.curExpDate) return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'curExpDate' }), { status: 200 });
       const nueva = `${Number(params.curExpDate.slice(0, 4)) + 1}-${params.curExpDate.slice(4, 6)}-${params.curExpDate.slice(6, 8)}`;
       dd.caducidad.set(params.domain, nueva);
       return ok({ domains: [{ name: params.domain, tsExpir: nueva }] });
     }
     return new Response(JSON.stringify({ success: false, errorCode: 9999, errorCodeMsg: 'orden' }), { status: 200 });
+  }
+  if (url.host === 'api.cloudflare.com' && url.pathname.includes('/registrar/registrations/')) {
+    if (init.method === 'PATCH') {
+      if (cfRegistro.rechaza) return new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'Método de pago rechazado' }] }), { status: 400 });
+      cfRegistro.ordenes.push((JSON.parse(String(init.body)) as { auto_renew: boolean }).auto_renew);
+    }
+    return new Response(JSON.stringify({ success: true, errors: [], result: { state: 'succeeded' } }), { status: 200 });
+  }
+  if (url.host === 'api.cloudflare.com' && url.pathname.endsWith('/zones')) {
+    const nombre = url.searchParams.get('name') ?? '';
+    const ns = zonasCf.get(nombre);
+    return new Response(JSON.stringify({ success: true, errors: [], result: ns ? [{ id: `zona-${nombre}`, name: nombre, name_servers: ns }] : [] }), { status: 200 });
   }
   return fakeFetch(input, init);
 }
@@ -204,7 +239,7 @@ describe('recordatorio de la renovación anual', () => {
     expect(negocioAll('SELECT * FROM recordatorios_renovacion WHERE workspace_id = ?', ws.id)).toHaveLength(0);
   });
 
-  it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de usted y con el importe', async () => {
+  it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de tú y con el importe', async () => {
     const r = await call('PUT', '/api/billing/automation', { emailOnRenewal: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const ahora = Date.now();
@@ -228,8 +263,8 @@ describe('recordatorio de la renovación anual', () => {
     expect(texto).toMatch(/30,00\s€ \+ IVA/);
     expect(texto).toMatch(/Importe con IVA: 36,30\s€/);
     expect(texto).toContain('panaderiaruiz.es');
-    expect(texto).toContain('Recibirá la factura');
-    expect(texto).not.toMatch(/\brecibirás\b|\bpuedes\b/i);
+    expect(texto).toContain('Recibirás la factura');
+    expect(texto).not.toMatch(/\bpuede pagarl?a?\b|\busted\b|\bsus\b/i);
 
     // En la última semana, el de 7 días; y tampoco se repite.
     await recordatoriosRenovacionTick(vence - 5 * DAY);
@@ -260,6 +295,34 @@ describe('recordatorio de la renovación anual', () => {
   });
 });
 
+describe('primera cuota aplazada (Pack Arranque: a los 12 meses)', () => {
+  it('la primera renovación también se recuerda, y su factura cobrada renueva el dominio', () => {
+    const ahora = Date.now();
+    const { ws, producto } = cuentaConCuota('Aplazada', ahora + 25 * DAY);
+    const vence = aniversario(ahora + 25 * DAY, 0);
+    // Contratada hace casi un año, con el primer cargo a los 12 meses.
+    negocioRun('UPDATE workspace_subscriptions SET created_at = ?, started_at = ? WHERE workspace_id = ?', ahora - 340 * DAY, vence, ws.id);
+    expect(proximasRenovaciones(ahora, ws.id).map((r) => r.venceMs)).toEqual([vence]);
+    const f = createInvoice({
+      workspace_id: ws.id,
+      period_start: vence - 10 * DAY,
+      period_end: vence + 20 * DAY,
+      status: 'paid',
+      currency: 'EUR',
+      subtotal_cents: 3000,
+      tax_cents: 630,
+      tax_rate: 21,
+      total_cents: 3630,
+      lines: JSON.stringify([{ label: `${producto} (anual)`, kind: 'subscription', qty: 1, unitCents: 3000, amountCents: 3000 }]),
+      issued_at: vence + 20 * DAY,
+    });
+    expect(facturaDeRenovacion(ws.id, 'aplazada.es', vence + 3 * DAY)).toBe(f.id);
+    // La primera anualidad de una cuota que empieza al contratar no es una renovación.
+    negocioRun('UPDATE workspace_subscriptions SET created_at = started_at WHERE workspace_id = ?', ws.id);
+    expect(facturaDeRenovacion(ws.id, 'aplazada.es', vence + 3 * DAY)).toBeNull();
+  });
+});
+
 describe('vencimiento por impago: web y correo', () => {
   function cuentaConWeb(nombre: string) {
     const ws = createWorkspaceRow(nombre, { billing_email: `${nombre.toLowerCase().replace(/\W/g, '')}@cliente.test` });
@@ -285,6 +348,16 @@ describe('vencimiento por impago: web y correo', () => {
       issued_at: Date.now() - 40 * DAY,
       due_at: Date.now() - 20 * DAY,
     });
+    // El aviso previo ya se envió y su plazo ha pasado: es lo que permite suspender.
+    negocioRun('UPDATE workspaces SET dunning_stage = 1 WHERE id = ?', ws.id);
+    negocioRun(
+      'INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en, enviado_en, limite_en) VALUES (?, 1, ?, ?, ?, ?)',
+      ws.id,
+      factura.id,
+      Date.now() - 19 * DAY,
+      Date.now() - 19 * DAY,
+      Date.now() - 6 * DAY,
+    );
     return { ws, web, api, base, aMano, cliente, factura };
   }
 
@@ -454,6 +527,45 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(listAudit({ limit: 500 }).some((a) => a.action === 'domain_renewed' && (a.detail ?? '').includes('cobrado.es'))).toBe(true);
   });
 
+  it('si la caducidad guardada es calculada, renueva con la real del registrador', async () => {
+    const expira = Date.UTC(2027, 1, 10, 9, 30);
+    const { factura } = dominioConCuota('calculada.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('calculada.es', '2027-02-11');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('calculada.es').map((o) => o.params.curExpDate)).toEqual(['20270211']);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'calculada.es'")?.expira_at).toBe(Date.UTC(2028, 1, 11));
+    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'calculada.es'")?.estado).toBe('hecha');
+  });
+
+  it('si ya se renovó a mano en el registrador, no paga otro año', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('amano.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('amano.es', '2028-02-10');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('amano.es')).toHaveLength(0);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'amano.es'")?.expira_at).toBe(Date.UTC(2028, 1, 10));
+  });
+
+  it('fuera de plazo o sin respuesta espera; cerca de caducar lo pide igualmente', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('espera.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('espera.es', '2027-02-10');
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 60 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.fueraDePlazo.delete('espera.es');
+    dd.alPreguntar = 'red';
+    await renovacionesDominioTick(expira - 40 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.alPreguntar = 'ok';
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 14 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(1);
+  });
+
   it('un corte de red al renovar no repite la orden: pregunta al registrador', async () => {
     const ahora = Date.now();
     const expira = Date.UTC(2027, 1, 10);
@@ -471,14 +583,89 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'corte.es'")?.expira_at).toBe(Date.UTC(2028, 1, 10));
   });
 
-  it('Cloudflare: no se apaga ni se renueva por la API; cobrado, el año queda cubierto', async () => {
+  it('servidores de nombres: corrige los de Dondominio si no son los de la zona de Cloudflare, y avisa si no se aplican', async () => {
+    const ahora = Date.now();
+    // Recién comprado: la comprobación solo vale los primeros días.
+    const comprado = (dominio: string, haceDias = 0) => {
+      dominioConCuota(dominio, 'dondominio', ahora + 200 * DAY);
+      negocioRun('UPDATE registros_dominio SET created_at = ? WHERE dominio = ?', ahora - haceDias * DAY, dominio);
+    };
+    const cf = ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
+    // Bien desde la compra: solo se comprueba una vez.
+    comprado('bien-ns.es');
+    zonasCf.set('bien-ns.es', cf);
+    dd.ns.set('bien-ns.es', ['BOB.ns.cloudflare.com.', 'ana.ns.cloudflare.com']);
+    await renovacionesDominioTick(ahora);
+    expect(negocioGet<{ ns_comprobado_at: number }>("SELECT ns_comprobado_at FROM registros_dominio WHERE dominio = 'bien-ns.es'")?.ns_comprobado_at).toBe(ahora);
+    expect(dd.ordenes.some((o) => o.orden === 'domain/update' && o.params.domain === 'bien-ns.es' && o.params.updateType === 'nameservers')).toBe(false);
+
+    // Con los de Dondominio: se ponen los de Cloudflare y se confirma en el ciclo siguiente.
+    comprado('mal-ns.es');
+    zonasCf.set('mal-ns.es', cf);
+    dd.ns.set('mal-ns.es', ['dns1.dondominio.com', 'dns2.dondominio.com']);
+    await renovacionesDominioTick(ahora);
+    expect(dd.ns.get('mal-ns.es')).toEqual(cf);
+    expect(negocioGet<{ ns_comprobado_at: number | null }>("SELECT ns_comprobado_at FROM registros_dominio WHERE dominio = 'mal-ns.es'")?.ns_comprobado_at).toBeNull();
+    await renovacionesDominioTick(ahora + 1);
+    expect(negocioGet<{ ns_comprobado_at: number }>("SELECT ns_comprobado_at FROM registros_dominio WHERE dominio = 'mal-ns.es'")?.ns_comprobado_at).toBe(ahora + 1);
+
+    // Dondominio no los aplica: tres intentos, un aviso y se para.
+    comprado('terco-ns.es');
+    zonasCf.set('terco-ns.es', cf);
+    dd.ignorarNs = true;
+    try {
+      for (let i = 0; i < 5; i++) await renovacionesDominioTick(ahora + i);
+    } finally {
+      dd.ignorarNs = false;
+    }
+    const puestas = dd.ordenes.filter((o) => o.orden === 'domain/update' && o.params.domain === 'terco-ns.es' && o.params.updateType === 'nameservers');
+    expect(puestas).toHaveLength(3);
+    expect(listAudit({ limit: 50, action: 'domain_nameservers_fixed' }).filter((a) => a.detail?.startsWith('terco-ns.es: '))).toHaveLength(3);
+    // La auditoría dice los de antes y los de después.
+    expect(listAudit({ limit: 50, action: 'domain_nameservers_fixed' }).map((a) => a.detail)).toContain(
+      'mal-ns.es: dns1.dondominio.com, dns2.dondominio.com → ana.ns.cloudflare.com, bob.ns.cloudflare.com',
+    );
+
+    // El cliente los cambia después a propósito: ni el ya comprobado ni uno antiguo se pisan.
+    const propios = ['ns1.otro.example', 'ns2.otro.example'];
+    dd.ns.set('bien-ns.es', propios);
+    comprado('antiguo-ns.es', 10);
+    zonasCf.set('antiguo-ns.es', cf);
+    dd.ns.set('antiguo-ns.es', propios);
+    await renovacionesDominioTick(ahora + 2);
+    expect(dd.ns.get('bien-ns.es')).toEqual(propios);
+    expect(dd.ns.get('antiguo-ns.es')).toEqual(propios);
+
+    // Un nombre que no es un host (con una coma colada) no se envía.
+    comprado('raro-ns.es');
+    zonasCf.set('raro-ns.es', ['ana.ns.cloudflare.com,ns.malo.example', 'bob.ns.cloudflare.com']);
+    dd.ns.set('raro-ns.es', ['dns1.dondominio.com']);
+    await renovacionesDominioTick(ahora + 3);
+    expect(dd.ns.get('raro-ns.es')).toEqual(['dns1.dondominio.com']);
+    // Sigue pendiente (se reintenta dentro del plazo): se quita para no ensuciar las demás pruebas.
+    negocioRun("DELETE FROM registros_dominio WHERE dominio = 'raro-ns.es'");
+  });
+
+  it('Cloudflare: la renovación automática solo se enciende al cobrar, y si no la acepta se avisa', async () => {
     const ahora = Date.now();
     const expira = ahora + 30 * DAY;
-    const { factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const { ws, factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const estado = () => negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado;
+    await renovacionesDominioTick(ahora);
+    expect(cfRegistro.ordenes).toEqual([false]);
     updateInvoice(factura.id, { status: 'paid', paid_at: ahora });
     await renovacionesDominioTick(ahora);
+    await renovacionesDominioTick(ahora + 1);
+    expect(cfRegistro.ordenes).toEqual([false, true]);
+    expect(estado()).toBe('automatica');
     expect(dd.ordenes).toEqual([]);
-    expect(negocioGet<{ renovacion_auto: string }>("SELECT renovacion_auto FROM registros_dominio WHERE dominio = 'nube.com'")?.renovacion_auto).toBe('activa');
-    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado).toBe('automatica');
+    // La caducidad no avanza hasta que Cloudflare la confirma.
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'nube.com'")?.expira_at).toBe(expira);
+
+    negocioRun("DELETE FROM renovaciones_dominio WHERE dominio = 'nube.com'");
+    cfRegistro.rechaza = true;
+    await renovacionesDominioTick(ahora + 2);
+    expect(estado()).toBe('fallida');
+    expect(listWorkspaceAlerts(ws.id).some((a) => a.title.includes('No se ha podido renovar el dominio: nube.com'))).toBe(true);
   });
 });

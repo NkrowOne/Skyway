@@ -1,0 +1,264 @@
+/**
+ * Cuota anual del dominio (condiciones de Legal, 22-12-2026).
+ *
+ * El dominio tiene su propia cuota y sus propias reglas, distintas de las demás
+ * cuotas anuales:
+ * - Su factura es independiente y sale 30 días antes del aniversario. El ciclo mensual la
+ *   cobraría al cerrar el mes, cuando el dominio ya puede haber caducado.
+ * - Su impago no suspende la web ni el correo: el dominio deja de
+ *   renovarse. Lo aplica `billingauto.ts` con `esFacturaSoloDeDominio`.
+ *
+ * Aquí está lo que comparten la facturación y las renovaciones: qué cuota paga
+ * qué dominio y el borrador de la factura. La línea lleva `annualFee`, así que
+ * el ciclo mensual no vuelve a cobrarla (`cuotaanual.ts`).
+ */
+import { getBillingProfile } from './company';
+import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
+import { parseProvision } from './provision';
+import { LineDraft, applyAccountDiscount, computeTotals, legalMention } from './routes/billing';
+import type { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
+import { safeParse } from './util';
+
+const DAY = 86_400_000;
+
+/** Días antes del aniversario en que sale la factura: vence antes de que caduque el dominio. */
+export const FACTURA_DOMINIO_DIAS = 30;
+
+export interface CuotaDominio {
+  id: string;
+  workspace_id: string;
+  status: 'active' | 'paused' | 'cancelled';
+  qty: number;
+  currency: string;
+  started_at: number;
+  created_at: number;
+  /** Precio pactado; null = el de tarifa, con el descuento de la cuenta. */
+  unit_cents: number | null;
+  price_cents: number;
+  producto: string;
+  tax_rate: number;
+  tax_exempt: number;
+  irpf_rate: number | null;
+  /** Terminación que cubre; null = cualquiera. */
+  extension: string | null;
+}
+
+/** Cuotas anuales de dominio, de una cuenta o de todas, de la más antigua a la más reciente. */
+export function cuotasDeDominio(workspaceId?: string): CuotaDominio[] {
+  return negocioAll<CuotaDominio & { provision: string }>(
+    `SELECT s.id, s.workspace_id, s.status, s.qty, s.currency, s.started_at, s.created_at, s.unit_cents,
+            p.price_cents, p.name AS producto, p.tax_rate, p.tax_exempt, p.irpf_rate, p.provision
+       FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+      WHERE s.interval = 'yearly' AND json_extract(p.provision, '$.kind') = 'domain'${workspaceId ? ' AND s.workspace_id = ?' : ''}
+      ORDER BY s.workspace_id, s.created_at, s.rowid`,
+    ...(workspaceId ? [workspaceId] : []),
+  ).map(({ provision, ...c }) => {
+    const p = parseProvision(provision);
+    return { ...c, extension: p.kind === 'domain' ? p.extension ?? null : null };
+  });
+}
+
+/** Incluida en un plan: la línea va a 0 € y el dominio lo paga la cuota del plan. */
+export const estaIncluida = (c: Pick<CuotaDominio, 'unit_cents' | 'price_cents'>): boolean => (c.unit_cents ?? c.price_cents) === 0;
+
+export const terminacion = (dominio: string): string => dominio.toLowerCase().split('.').pop() ?? '';
+
+/** ¿Nombra ese texto el dominio, entero? «casa.es» no nombra «sa.es». */
+export function nombraDominio(texto: string, dominio: string): boolean {
+  return texto
+    .toLowerCase()
+    .split(/[\s:;,()«»"]+/)
+    .some((p) => p.replace(/\.$/, '') === dominio.toLowerCase());
+}
+
+interface DominioComprado {
+  dominio: string;
+  expira_at: number | null;
+}
+
+/** Dominios comprados para la cuenta, sin los que ya se dieron por caducados. */
+function dominiosComprados(workspaceId: string): DominioComprado[] {
+  return negocioAll<DominioComprado>(
+    `SELECT d.dominio, d.expira_at FROM registros_dominio d
+      WHERE d.workspace_id = ? AND d.estado = 'hecho'
+        AND NOT EXISTS (SELECT 1 FROM renovaciones_dominio r WHERE r.dominio = d.dominio AND r.expira_at = d.expira_at AND r.estado = 'caducado')
+      ORDER BY d.created_at, d.rowid`,
+    workspaceId,
+  );
+}
+
+/**
+ * Qué dominio paga cada cuota activa de la cuenta. No se guarda ese vínculo: se
+ * deduce por la terminación y el orden de contratación, y solo cuando los
+ * números cuadran. Si no cuadran no se supone nada, y la cuota queda sin nombre.
+ */
+export function dominiosPorCuota(workspaceId: string): Map<string, DominioComprado> {
+  const out = new Map<string, DominioComprado>();
+  const cuotas = cuotasDeDominio(workspaceId).filter((c) => c.status !== 'cancelled');
+  const dominios = dominiosComprados(workspaceId);
+  for (const ext of new Set(cuotas.map((c) => c.extension))) {
+    const suyas = cuotas.filter((c) => c.extension === ext);
+    // Una cuota para cualquier terminación solo se empareja si no hay otras con las que confundirla.
+    if (ext === null && suyas.length !== cuotas.length) continue;
+    const candidatos = ext === null ? dominios : dominios.filter((d) => terminacion(d.dominio) === ext);
+    if (candidatos.length !== suyas.length || suyas.some((c) => c.qty !== 1)) continue;
+    suyas.forEach((c, i) => out.set(c.id, candidatos[i]));
+  }
+  return out;
+}
+
+/** Cuota activa que paga ese dominio, o null si no se sabe cuál es. */
+export function cuotaDelDominio(workspaceId: string, dominio: string): CuotaDominio | null {
+  for (const [subId, d] of dominiosPorCuota(workspaceId)) {
+    if (d.dominio === dominio) return cuotasDeDominio(workspaceId).find((c) => c.id === subId) ?? null;
+  }
+  return null;
+}
+
+/** Próximo aniversario de la cuota que es una renovación. */
+export function proximaRenovacionDominio(c: Pick<CuotaDominio, 'started_at' | 'created_at'>, nowMs: number): number | null {
+  for (let k: number = primeraRenovacion(c); k < 200; k++) {
+    const a = aniversario(c.started_at, k);
+    if (a > nowMs) return a;
+  }
+  return null;
+}
+
+/** Hasta cuántos días antes de su anualidad puede caducar un dominio que ella paga (se compró antes de contratar). */
+const CADUCA_ANTES_DIAS = 31;
+
+/**
+ * Anualidad de la cuota que paga la renovación del dominio que caduca en
+ * `expiraMs`. El dominio se registra el día en que el cliente elige el nombre,
+ * después de contratar, así que su caducidad cae entre un aniversario y el
+ * siguiente: la paga el anterior, aunque ya haya pasado. Buscar solo la próxima
+ * facturaba un año de más a quien tardó en elegir.
+ *
+ * Cada anualidad paga una sola caducidad: si ya renovó el dominio, le toca a la siguiente.
+ */
+export function anualidadDeCaducidad(c: Pick<CuotaDominio, 'id' | 'started_at' | 'created_at'>, dominio: string, expiraMs: number): number | null {
+  const gastadas = negocioAll<{ lines: string }>(
+    // Medio año separa una caducidad de otra; una corrección de horas del registrador es la misma.
+    `SELECT f.lines FROM renovaciones_dominio r JOIN workspace_invoices f ON f.id = r.factura_id WHERE r.dominio = ? AND r.expira_at < ?`,
+    dominio,
+    expiraMs - 180 * DAY,
+  ).flatMap((f) => lineasDe(f).filter((l) => l.annualFee?.subscriptionId === c.id).map((l) => l.annualFee!.dueAt));
+  for (let k: number = primeraRenovacion(c); k < 200; k++) {
+    const a = aniversario(c.started_at, k);
+    // Más atrás que esto, ese aniversario pagó la caducidad del año anterior.
+    if (aniversario(a, 1) <= expiraMs + CADUCA_ANTES_DIAS * DAY || gastadas.some((g) => mismaAnualidad(g, a))) continue;
+    return a;
+  }
+  return null;
+}
+
+/**
+ * ¿Termina el contrato antes de que caduque el dominio? Entonces no se factura
+ * otro año y su titular recibe los avisos de caducidad. Si caduca antes, se
+ * renueva como siempre: la web y el correo lo necesitan hasta el último día.
+ */
+export const terminaAntesDeCaducar = (workspaceId: string, expiraMs: number): boolean =>
+  !!negocioGet('SELECT 1 FROM contratos_fin_previsto WHERE workspace_id = ? AND fin_at < ?', workspaceId, expiraMs);
+
+type LineaConCuota = Pick<InvoiceLine, 'label' | 'kind' | 'annualFee'>;
+
+const lineasDe = (inv: { lines: string }): LineaConCuota[] => {
+  const l = safeParse<LineaConCuota[]>(inv.lines, []);
+  return Array.isArray(l) ? l : [];
+};
+
+/** Factura que solo cobra cuotas de dominio (y su descuento). Si lleva algo más, sigue las reglas de lo demás. */
+export function esFacturaSoloDeDominio(inv: { lines: string }): boolean {
+  const lineas = lineasDe(inv).filter((l) => l.kind !== 'discount');
+  return lineas.length > 0 && lineas.every((l) => l.annualFee?.domain === true);
+}
+
+/**
+ * ¿Ha tenido ya esa anualidad alguna factura, aunque esté anulada? Una anulada
+ * es una decisión de la administración: volver a emitirla cada diez minutos la
+ * desharía.
+ */
+function yaTuvoFactura(facturas: LineaConCuota[][], subId: string, dueAt: number): boolean {
+  return facturas.some((ls) => ls.some((l) => l.annualFee?.subscriptionId === subId && mismaAnualidad(l.annualFee.dueAt, dueAt)));
+}
+
+/**
+ * Borrador con las cuotas de dominio de la cuenta que se renuevan en los
+ * próximos 30 días y aún no tienen factura; null si no hay ninguna. Una factura
+ * por moneda: lo que quede en otra sale en el ciclo siguiente.
+ */
+export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio[], nowMs: number): InvoiceRow | null {
+  const dominios = dominiosPorCuota(ws.id);
+  const facturas = negocioAll<{ lines: string }>('SELECT lines FROM workspace_invoices WHERE workspace_id = ?', ws.id).map(lineasDe);
+  const lineas: LineDraft[] = [];
+  let moneda = '';
+  for (const c of cuotas) {
+    if (c.status !== 'active' || estaIncluida(c)) continue;
+    const d = dominios.get(c.id);
+    const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
+    const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
+    if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;
+    // Manda lo primero que llegue: el aniversario o la caducidad que da el registrador.
+    const limite = caduca ? Math.min(vence, caduca) : vence;
+    if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;
+    moneda ||= c.currency.toUpperCase();
+    if (c.currency.toUpperCase() !== moneda) continue;
+    lineas.push({
+      label: `${c.producto}${d ? `: ${d.dominio}` : ''} (anual)`.slice(0, 120),
+      kind: 'subscription',
+      qty: c.qty,
+      unitCents: c.unit_cents ?? c.price_cents,
+      taxRate: c.tax_exempt ? 0 : c.tax_rate,
+      irpfRate: c.irpf_rate || 0,
+      annualFee: { subscriptionId: c.id, dueAt: vence, domain: true },
+      discountable: c.unit_cents === null,
+    });
+  }
+  if (lineas.length === 0) return null;
+  const profile = getBillingProfile();
+  applyAccountDiscount(lineas, ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0, profile.defaultIrpfRate);
+  const t = computeTotals(lineas, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
+  // Sin periodo propio y nunca en el ancla de la cuenta: el ciclo mensual lo daría por facturado.
+  const inicio = nowMs === ws.last_billed_period_end ? nowMs + 1 : nowMs;
+  return createInvoice({
+    workspace_id: ws.id,
+    period_start: inicio,
+    period_end: inicio,
+    // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
+    operation_date: null,
+    status: 'draft',
+    currency: moneda,
+    subtotal_cents: t.subtotal,
+    tax_cents: t.tax,
+    tax_rate: profile.vatRate,
+    tax_breakdown: JSON.stringify(t.taxBreakdown),
+    vat_regime: 'general',
+    legal_mentions: legalMention('general'),
+    irpf_rate: t.irpfRate,
+    irpf_cents: t.irpf,
+    total_cents: t.total,
+    lines: JSON.stringify(t.lines),
+    plan_name: null,
+  });
+}
+
+/** Factura que cobra esa anualidad (sin las anuladas), o null. */
+export function facturaDeAnualidad(workspaceId: string, subId: string, dueAt: number): { id: string; status: InvoiceRow['status'] } | null {
+  const facturas = negocioAll<{ id: string; status: InvoiceRow['status']; lines: string }>(
+    "SELECT id, status, lines FROM workspace_invoices WHERE workspace_id = ? AND status <> 'void' AND total_cents > 0 ORDER BY created_at DESC",
+    workspaceId,
+  );
+  const f = facturas.find((x) => yaTuvoFactura([lineasDe(x)], subId, dueAt));
+  return f ? { id: f.id, status: f.status } : null;
+}
+
+/** Cuentas a las que se les puede facturar la renovación de un dominio. */
+export function cuentasConDominio(): { ws: WorkspaceRow; cuotas: CuotaDominio[] }[] {
+  const porCuenta = new Map<string, CuotaDominio[]>();
+  for (const c of cuotasDeDominio()) porCuenta.set(c.workspace_id, [...(porCuenta.get(c.workspace_id) ?? []), c]);
+  return [...porCuenta].flatMap(([id, cuotas]) => {
+    const ws = getWorkspace(id);
+    return ws && ws.status === 'active' && (ws.dunning_stage ?? 0) < 3 ? [{ ws, cuotas }] : [];
+  });
+}

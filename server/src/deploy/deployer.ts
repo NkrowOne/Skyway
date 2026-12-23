@@ -13,6 +13,7 @@ import {
   getEnv,
   getProject,
   getService,
+  lastSuccessfulDeployment,
   lastSuccessfulImage,
   reusableBuild,
   reusableStaticBuild,
@@ -26,6 +27,8 @@ import {
   getSetting,
   takeInterruptedDeployments,
 } from '../db';
+import { limpiarCacheCompilacion } from '../cachecompilacion';
+import { corteDeServicio, marcarTratados, type MotivoCorte, RETENIDO_POR_CORTE, retenidosDeCuenta, TEXTOS_CORTE } from '../cortado';
 import {
   AUTODEPLOY_ALERT_TYPE,
   ESTRATEGIA_ALERT_TYPE,
@@ -285,6 +288,30 @@ export async function cancelServiceDeployments(serviceIds: string[], graceMs = 1
   return vivos();
 }
 
+/**
+ * Deja un despliegue retenido por el corte de la cuenta: no se ejecuta, se ve
+ * en el historial con su motivo y `desplegarRetenidos` lo lanza al levantarlo.
+ */
+function retener(deploymentId: string, motivo: MotivoCorte): void {
+  updateDeployment(deploymentId, { status: 'canceled', error: TEXTOS_CORTE[motivo].retenido, finished_at: now(), interrupted: RETENIDO_POR_CORTE });
+  emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
+  publishFeed(deploymentId);
+}
+
+/**
+ * El corte va a parar un servicio: su despliegue en marcha se corta y queda
+ * retenido, como los que lleguen después (los que están en cola se retienen
+ * solos al tocarles el turno). Devuelve `false` si sigue vivo al vencer el
+ * plazo: pararlo entonces no serviría, porque volvería a crear el contenedor.
+ */
+export async function retenerDespliegueEnMarcha(serviceId: string, motivo: MotivoCorte, graceMs = 30_000): Promise<boolean> {
+  const vivos = () => activeDeploymentIdsForServices([serviceId]).filter((id) => activeJobs.has(id));
+  for (const id of vivos()) abortJob(activeJobs.get(id)!, TEXTOS_CORTE[motivo].retenido);
+  const deadline = Date.now() + graceMs;
+  while (vivos().length > 0 && Date.now() < deadline) await sleep(100);
+  return vivos().length === 0;
+}
+
 interface DeployContext {
   deployment: DeploymentRow;
   log: (line: string) => void;
@@ -373,10 +400,20 @@ export function triggerDeploy(
   trigger: string,
   opts: { imageTag?: string; forceBuild?: boolean; targetCommit?: string } = {},
 ): DeploymentRow {
+  // Cuenta cortada (impago o fin del contrato): se comprueba antes de crear la fila, para que la parada
+  // del servicio no se borre. Vale para todos los orígenes (el botón, GitHub,
+  // la consulta periódica, la API, una web subida, las variables de correo).
+  const servicio = getService(serviceId);
+  const retenido = servicio ? corteDeServicio(servicio) : null;
   const deployment = createDeployment(serviceId, trigger, opts.imageTag ?? null, {
     forceBuild: opts.forceBuild,
     targetCommit: opts.targetCommit ?? null,
+    conservarParada: !!retenido,
   });
+  if (retenido) {
+    retener(deployment.id, retenido);
+    return getDeployment(deployment.id) ?? deployment;
+  }
   // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
   // esperar a que haya un hueco de build libre.
   if (deletingServices.has(serviceId)) {
@@ -409,16 +446,19 @@ export async function awaitDeployment(
   }
 }
 
+/** Vuelve a crear lo que había porque el contenedor (o su red) ya no está en Docker. */
+const TRIGGER_SIN_CONTENEDOR = 'sin-contenedor';
+
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde']);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
  * que tome otras variables (el usuario o la credencial de correo) u otra red
- * de borde (`aislamientored.ts`): no son una vuelta atrás y el registro no
+ * de borde (`aislamientored.ts`), o porque su contenedor ya no existe: no son una vuelta atrás y el registro no
  * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde']);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -490,6 +530,53 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
   return { retried, alerted };
 }
 
+/**
+ * Al levantar el corte: lo que llegó mientras duraba se despliega una vez por
+ * servicio. Si algo de lo retenido traía código nuevo, se construye; si todo
+ * era la misma versión con otras variables, se repite el último tal cual.
+ *
+ * `sinContenedor`: servicios que no se han podido arrancar porque su contenedor
+ * o su red ya no existen (alguien limpió Docker durante el corte). Primero se
+ * recrea la versión que había, con su imagen o, si tampoco está, con su commit:
+ * la cabeza de la rama puede traer cambios que nadie ha publicado.
+ */
+export async function desplegarRetenidos(workspaceId: string, sinContenedor: string[] = []): Promise<number> {
+  const recrear: { serviceId: string; opts: { imageTag?: string; targetCommit?: string } }[] = [];
+  for (const serviceId of sinContenedor) {
+    const service = getService(serviceId);
+    const ultimo = lastSuccessfulDeployment(serviceId);
+    if (!service || !ultimo?.image_tag) continue; // nunca se desplegó: no hay nada que recrear
+    const propia = service.type === 'git' || esWebSubida(service);
+    if (propia && (await imageExists(ultimo.image_tag))) recrear.push({ serviceId, opts: { imageTag: ultimo.image_tag } });
+    else recrear.push({ serviceId, opts: { targetCommit: (service.type === 'git' && ultimo.commit_sha) || undefined } });
+  }
+  // Se leen antes de recrear nada: uno retenido solo vale si es el último del servicio.
+  const retenidos = retenidosDeCuenta(workspaceId);
+  let lanzados = 0;
+  for (const { serviceId, opts } of recrear) {
+    markManualAction(serviceId);
+    triggerDeploy(serviceId, TRIGGER_SIN_CONTENEDOR, opts);
+    lanzados += 1;
+  }
+  for (const { serviceId, filas, vigente } of retenidos) {
+    if (vigente) {
+      const conImagen = (f: (typeof filas)[number]) => !!f.image_tag && CON_IMAGEN_AL_REINTENTAR.has(f.trigger);
+      const conCodigo = filas.filter((f) => !conImagen(f));
+      const candidatas = conCodigo.length > 0 ? conCodigo : filas;
+      const manda = candidatas[candidatas.length - 1];
+      markManualAction(serviceId); // el intercambio no es una caída
+      triggerDeploy(serviceId, manda.trigger, {
+        imageTag: conImagen(manda) ? manda.image_tag! : undefined,
+        forceBuild: filas.some((f) => f.force_build === 1),
+        targetCommit: manda.target_commit ?? undefined,
+      });
+      lanzados += 1;
+    }
+    marcarTratados(filas);
+  }
+  return lanzados;
+}
+
 async function runDeployment(deploymentId: string): Promise<void> {
   if (shuttingDown) return;
   const deployment = getDeployment(deploymentId);
@@ -501,6 +588,9 @@ async function runDeployment(deploymentId: string): Promise<void> {
     return;
   }
   const service = getService(deployment.service_id);
+  // El corte llegó mientras esperaba en la cola.
+  const corte = service ? corteDeServicio(service) : null;
+  if (corte) return retener(deploymentId, corte);
   const project = service ? getProject(service.project_id) : undefined;
   const log = makeLogger(deploymentId);
   const job: ActiveJob = { canceled: false, procs: new Set(), onCancel: new Set() };
@@ -618,6 +708,10 @@ async function runDeployment(deploymentId: string): Promise<void> {
     emitDeploy(deploymentId, { type: 'done', status: 'success' });
     publishFeed(deploymentId);
 
+    // Lo que esta compilación ha reutilizado acaba de renovar su fecha: es el
+    // momento de quitar la caché que ya no usa nadie. Sin esperarla.
+    if ((service.type === 'git' || esWebSubida(service)) && !deployment.image_tag) void limpiarCacheCompilacion();
+
     // Un despliegue correcto resuelve todas las alertas abiertas previas del servicio (caídas, fallos de deploy, memoria, etc.).
     // Menos la del sondeo del auto-deploy: un despliegue correcto (una vuelta
     // atrás, uno manual) no dice que la rama vuelva a poder leerse, y cerrarla
@@ -637,6 +731,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
         finished_at: now(),
         // Cortado por el apagado: el siguiente arranque avisa y lo reintenta.
         ...(reason === SHUTDOWN_REASON ? { interrupted: 1 } : {}),
+        // Cortado con la cuenta: se lanza otra vez al levantar el corte.
+        ...(Object.values(TEXTOS_CORTE).some((t) => t.retenido === reason) ? { interrupted: RETENIDO_POR_CORTE } : {}),
       });
       emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
       publishFeed(deploymentId);
@@ -834,7 +930,7 @@ async function assertPostgresVolumeCompatible(
   if (rootMajor === null && nestedMajor === null && newLayoutMajors.length === 0) return;
 
   const migra =
-    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio (su volumen se elimina con él), vuelve a crearlo y restaura la copia. Para empezar de cero es suficiente con eliminar el servicio y volver a crearlo.';
+    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio (su volumen se elimina con él), vuelve a crearlo y restaura la copia. Para partir de una base de datos vacía, es suficiente con eliminar el servicio y volver a crearlo.';
 
   if (rootMajor !== null) {
     if (target >= 18) {
@@ -852,7 +948,7 @@ async function assertPostgresVolumeCompatible(
 
   if (nestedMajor !== null) {
     throw new Error(
-      `El volumen ${volume} contiene los datos de PostgreSQL ${nestedMajor} en el subdirectorio data/ (los escribió un Postgres <18 montado en la ruta de 18+, un estado que esta versión de Skyway ya no produce). Con el servicio detenido, muévelos a la raíz del volumen: docker run --rm -v ${volume}:/v busybox sh -c 'mv /v/data/* /v/ && rmdir /v/data' y utiliza la versión «${nestedMajor}-alpine»; o elimina el servicio con su volumen para empezar de cero.`,
+      `El volumen ${volume} contiene los datos de PostgreSQL ${nestedMajor} en el subdirectorio data/ (los escribió un Postgres <18 montado en la ruta de 18+, un estado que esta versión de Skyway ya no produce). Con el servicio detenido, muévelos a la raíz del volumen: docker run --rm -v ${volume}:/v busybox sh -c 'mv /v/data/* /v/ && rmdir /v/data' y utiliza la versión «${nestedMajor}-alpine»; o elimina el servicio con su volumen para partir de una base de datos vacía.`,
     );
   }
 
@@ -1428,7 +1524,7 @@ async function runPreDeploy(
  *    guarda en los ajustes: a partir de ahí ya es una decisión, no una
  *    suposición, y no se vuelve a tomar sola.
  */
-async function resolveGitPort(
+export async function resolveGitPort(
   service: ServiceRow,
   cfg: GitConfig,
   image: string,
@@ -1445,13 +1541,23 @@ async function resolveGitPort(
   const nadieLoEligio = cfg.portAuto === true;
   if (nadieLoEligio && nuncaDesplegoBien && expuestos.length === 1) {
     const detectado = expuestos[0];
+    // Releyendo la fila: `cfg` es de antes del build, que dura minutos, y
+    // guardarla entera borraría el dominio o el ajuste añadido mientras tanto.
+    const fresh = getService(service.id);
+    if (!fresh || fresh.type !== 'git') return configurado;
+    const actual = fresh.config as GitConfig;
+    if (actual.portAuto !== true) {
+      // Alguien lo ha elegido durante el build: manda su elección.
+      log(`Puerto interno ${actual.port || 3000}: se ha cambiado en Ajustes durante la compilación y se respeta.`);
+      return actual.port || 3000;
+    }
     log(
       `Puerto interno detectado a partir del EXPOSE de la imagen: ${detectado} (el valor por defecto era ${configurado}, ` +
         'sin selección explícita). Se guarda en Ajustes del servicio; modifícalo si la aplicación escucha en otro puerto.',
     );
     // Se persiste para que el panel, las etiquetas de Traefik y los despliegues
     // siguientes cuenten todos lo mismo, y para que esto deje de decidirse solo.
-    updateService(service.id, service.name, { ...cfg, port: detectado, portAuto: undefined });
+    updateService(fresh.id, fresh.name, { ...actual, port: detectado, portAuto: undefined });
     return detectado;
   }
 
@@ -2070,7 +2176,7 @@ function recordNeeds(service: ServiceRow, cfg: GitConfig, workDir: string, log: 
   if (sinCubrir.length > 0) {
     log(
       `⚠ Faltan variables para esas dependencias: ${sinCubrir.join(', ')}. En la pestaña Variables hay propuestas para ` +
-        'conectarlas en un clic (o crear la base que falte); se aplican al redesplegar.',
+        'conectarlas (o crear la base que falte); se aplican al redesplegar.',
     );
   }
   if (advice.missing.length > 0) {

@@ -1,3 +1,5 @@
+import { Project } from './types';
+
 export class ApiError extends Error {
   status: number;
   /** Código estable del error, si el servidor lo envía (p. ej. `image_purged`). */
@@ -6,12 +8,15 @@ export class ApiError extends Error {
   retryAfter?: number;
   /** Errores por campo de una validación (`400 validation`), si el servidor los envía. */
   errors?: Record<string, string>;
-  constructor(status: number, message: string, code?: string, retryAfter?: number, errors?: Record<string, string>) {
+  /** El cuerpo entero, para los errores que llevan algo que enseñar además del mensaje. */
+  cuerpo?: unknown;
+  constructor(status: number, message: string, code?: string, retryAfter?: number, errors?: Record<string, string>, cuerpo?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
     this.errors = errors;
+    this.cuerpo = cuerpo;
   }
 }
 
@@ -59,6 +64,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       typeof body?.code === 'string' ? body.code : undefined,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
       body?.errors && typeof body.errors === 'object' ? (body.errors as Record<string, string>) : undefined,
+      body ?? undefined,
     );
   }
   return body as T;
@@ -74,6 +80,12 @@ export const api = {
   del: <T>(path: string, body?: unknown) =>
     request<T>(path, body === undefined ? { method: 'DELETE' } : { method: 'DELETE', body: JSON.stringify(body) }),
 };
+
+/**
+ * Lista de proyectos del panel, sin la configuración completa de cada servicio.
+ * Todas las pantallas comparten la clave `['projects']`, así que la piden igual.
+ */
+export const listarProyectos = () => api.get<{ projects: Project[] }>('/projects?resumen=1');
 
 /** Abre un EventSource contra la API (cookies incluidas por same-origin). */
 export function openStream(path: string): EventSource {

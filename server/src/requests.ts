@@ -3,10 +3,12 @@
  * el Área de clientes. Llegan de gente anónima a través del portal, así que
  * todo se acota aquí (tamaños, `meta`, idempotencia por `externalId`) y el aviso
  * al administrador por correo se agrupa: como mucho uno cada dos minutos. La
- * alerta del panel sale siempre, una por solicitud.
+ * alerta del panel sale siempre, una por solicitud. El correo que no sale se
+ * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
-import { auditSystem } from './audit';
-import { adminNotifyEmail, canSendMail, notifyAdmin, sendBrandMail } from './brandmail';
+import { pedirAcuse } from './acusesolicitud';
+import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { notifyAdmin } from './brandmail';
 import { skywayPublicUrl } from './sso';
 import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
@@ -56,6 +58,7 @@ interface RequestDbRow {
   notes: string;
   created_at: number;
   updated_at: number;
+  aviso_at: number | null;
 }
 
 const KINDS: readonly RequestKind[] = ['quote', 'change', 'support', 'other'];
@@ -273,6 +276,7 @@ export function createRequest(input: {
     throw err;
   }
   avisarSolicitudNueva(id);
+  if (input.source === 'web_form') pedirAcuse(id);
   return { id, created: true };
 }
 
@@ -287,6 +291,8 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
   if (patch.notes !== undefined) fields.notes = texto(patch.notes).slice(0, REQUEST_LIMITS.notes);
   const keys = Object.keys(fields);
   if (keys.length > 0) {
+    // Quien la cambia ya la ha visto: un correo atrasado no le diría nada.
+    if (actual.aviso_at === null) fields.aviso_at = Date.now();
     fields.updated_at = Date.now();
     const all = Object.keys(fields);
     negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
@@ -324,8 +330,10 @@ const KIND_LABEL: Record<RequestKind, string> = { quote: 'presupuesto', change: 
 
 /** Intervalo mínimo entre dos correos de «solicitudes nuevas». */
 export const REQUEST_MAIL_INTERVAL_MS = 2 * 60_000;
+/** Solicitudes por correo: con más, el resto sale en el siguiente. */
+const POR_CORREO = 100;
 let ultimoCorreo = 0;
-let pendientes: string[] = [];
+let enviando = false;
 let temporizador: NodeJS.Timeout | null = null;
 
 function avisarSolicitudNueva(requestId: string): void {
@@ -343,33 +351,46 @@ function avisarSolicitudNueva(requestId: string): void {
     dedupeKey: `request:${r.id}`,
     skipEmail: true,
   });
-  if (!canSendMail() || !adminNotifyEmail()) return;
-  pendientes.push(requestId);
+  programarResumen();
+}
+
+function programarResumen(): void {
   if (temporizador) return;
-  const espera = Math.max(0, ultimoCorreo + REQUEST_MAIL_INTERVAL_MS - Date.now());
   temporizador = setTimeout(() => {
     temporizador = null;
     void enviarResumen();
-  }, espera);
+  }, Math.max(0, ultimoCorreo + REQUEST_MAIL_INTERVAL_MS - Date.now()));
   temporizador.unref();
 }
 
-async function enviarResumen(): Promise<void> {
-  const ids = pendientes;
-  pendientes = [];
-  if (ids.length === 0) return;
-  ultimoCorreo = Date.now();
-  const filas = ids.map(getRequest).filter((r): r is RequestRow => !!r);
-  if (filas.length === 0) return;
-  const to = adminNotifyEmail();
-  if (!to) return;
+/** Lo que un correo caído o un reinicio dejaron sin avisar. La llama el planificador; nunca lanza. */
+export async function solicitudesTick(ahora = Date.now()): Promise<void> {
+  if (!temporizador && tocaAvisar('solicitudes', ahora)) await enviarResumen(ahora);
+}
+
+async function enviarResumen(ahora = Date.now()): Promise<void> {
+  // La que entre mientras se envía sigue sin marcar: sale al terminar.
+  if (enviando) return;
+  enviando = true;
+  try {
+    const filas = negocioAll<RequestDbRow>('SELECT * FROM requests WHERE aviso_at IS NULL ORDER BY created_at ASC, rowid ASC LIMIT ?', POR_CORREO).map(view);
+    if (filas.length === 0) return avisoResuelto('solicitudes');
+    ultimoCorreo = Date.now();
+    if (!(await enviarCorreo(filas, ahora))) return;
+    negocioRun(`UPDATE requests SET aviso_at = ? WHERE id IN (${filas.map(() => '?').join(',')})`, Date.now(), ...filas.map((r) => r.id));
+    if (negocioGet('SELECT 1 AS n FROM requests WHERE aviso_at IS NULL LIMIT 1')) programarResumen();
+  } catch (err) {
+    console.warn(`[solicitudes] no se ha podido preparar el aviso: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    enviando = false;
+  }
+}
+
+function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
   const una = filas.length === 1 ? filas[0] : null;
   const panel = skywayPublicUrl();
-  const res = await sendBrandMail({
-    to,
-    kind: 'admin_notice',
+  const correo = {
     workspaceId: una?.workspaceId ?? null,
-    internal: true,
     label: 'Solicitud',
     preheader: una
       ? `${una.company || una.name} ha enviado una solicitud. Puedes contestar respondiendo a este correo.`
@@ -398,16 +419,18 @@ async function enviarResumen(): Promise<void> {
       : undefined,
     footnote: una ? 'Para contestar, responde a este correo: la respuesta le llega al cliente.' : undefined,
     replyTo: una?.email,
+  };
+  return avisarSeguro({
+    familia: 'solicitudes',
+    ids: filas.map((r) => r.id),
+    correo,
+    sinCorreo: {
+      titulo: una ? 'Hay una solicitud nueva' : `Hay ${filas.length} solicitudes nuevas`,
+      mensaje: `${una ? 'Está pendiente' : 'Están pendientes'} de respuesta en «Solicitudes».`,
+    },
+    accionFallo: 'request_email_failed',
+    ahora,
   });
-  if (!res.ok) auditSystem('request_email_failed', res.error);
-  // Lo que haya llegado mientras se enviaba sale en el siguiente turno.
-  if (pendientes.length > 0 && !temporizador) {
-    temporizador = setTimeout(() => {
-      temporizador = null;
-      void enviarResumen();
-    }, REQUEST_MAIL_INTERVAL_MS);
-    temporizador.unref();
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -454,7 +477,6 @@ export function encodeRequestItems(items: RequestItem[]): string[] {
 /** Solo para pruebas: reinicia el agrupado de correos. */
 export function _resetRequestMailThrottle(): void {
   ultimoCorreo = 0;
-  pendientes = [];
   if (temporizador) clearTimeout(temporizador);
   temporizador = null;
 }

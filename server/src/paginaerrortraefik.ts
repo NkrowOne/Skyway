@@ -22,7 +22,10 @@
  *    las etiquetas (la longitud de su regla), de las redirecciones y de la
  *    prepublicación (1), así que solo atienden lo que no atiende nadie.
  *      - Los nombres que son de un servicio de Skyway (parado, sin desplegar o
- *        entre dos versiones) responden 503 «Servicio no disponible».
+ *        entre dos versiones) responden 503 «Servicio no disponible». También
+ *        los del propio panel y los de Mailway: mientras se actualizan, Traefik
+ *        se queda sin su ruta unos segundos, y un 404 le diría a quien los
+ *        llama (la web de Nubimio, la captación) que lo que pide no existe.
  *      - Cualquier otro nombre, y la IP del servidor, 404 «Web no encontrada».
  *    Su servicio es `noop@internal`, que responde 418 sin mirar la petición; el
  *    middleware `errors` lo cambia por la página y por el código que toca.
@@ -185,7 +188,7 @@ function middlewareDe(codigo: number, ruta: string): MiddlewareDeErrores {
 }
 
 export interface DatosDeErrores {
-  /** Los nombres que tienen los servicios de Skyway (`listAssignedDomains`). */
+  /** Los nombres que alguien sirve aquí: los de los servicios, los del panel y los de Mailway (`hostsConWeb`). */
   hosts: readonly string[];
   /** Con TLS, las rutas se publican también en `websecure`. */
   tls: boolean;

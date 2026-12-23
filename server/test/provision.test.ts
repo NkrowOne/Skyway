@@ -272,7 +272,7 @@ describe('presupuesto: instantánea y activación', () => {
 
   it('el correo con Mailway caído se reintenta y acaba en failed con aviso; el reintento manual lo arregla', async () => {
     mw.down = true;
-    const qq = await presupuesto({ workspaceId: wsB.id, email: 'b@cuenta-b.test', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    const qq = await presupuesto({ workspaceId: wsB.id, email: 'b@cuenta-b.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
     acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
     await runProvisionJobs();
     let job = jobsDe(qq.id)[0];
@@ -311,6 +311,32 @@ describe('presupuesto: instantánea y activación', () => {
     expect(mw.clients.some((c) => c.externalRef === `skyway:workspace:${wsB.id}`)).toBe(true);
   });
 
+  it.each([
+    ['con la página de error de Skyway', '/api/public/error/sin-web'],
+    ['con el texto de Traefik', null],
+  ])('el correo pagado mientras se publica Mailway: un 404 (%s) no es un fallo, se repite', async (cual, pagina) => {
+    const ws = createWorkspaceRow(`Cuenta ${cual}`, { billing_email: 'c@cuenta-c.test' });
+    const qq = await presupuesto({ workspaceId: ws.id, email: 'c@cuenta-c.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    // En la dirección pública contesta Traefik. Su respuesta es la que da de verdad la ruta de la página de error.
+    const deTraefik = async (_url: unknown, init?: RequestInit) => {
+      if (!pagina) return new Response('404 page not found\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      const r = await app.inject({ method: 'GET', url: pagina, headers: { accept: new Headers(init?.headers).get('accept') ?? '*/*' } });
+      return new Response(r.body, { status: r.statusCode, headers: { 'content-type': String(r.headers['content-type']) } });
+    };
+    vi.stubGlobal('fetch', vi.fn(deTraefik));
+    try {
+      acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
+      await runProvisionJobs();
+      expect(jobsDe(qq.id)[0]).toMatchObject({ status: 'pending', attempts: 1, last_error: expect.stringContaining('Mailway no responde') });
+      expect(listWorkspaceAlerts(ws.id).filter((a) => a.type === 'quote_provision_failed')).toEqual([]);
+    } finally {
+      vi.stubGlobal('fetch', vi.fn(fakeFetch));
+    }
+    await runProvisionJobs({ now: Date.now() + 7 * 3_600_000 });
+    expect(jobsDe(qq.id)[0].status).toBe('done');
+    expect(mw.clients.filter((c) => c.externalRef === `skyway:workspace:${ws.id}`)).toHaveLength(1);
+  });
+
   it('con inicio manual no se activa nada hasta «Activar»; un presupuesto sin cuotas también se activa', async () => {
     const qq = await presupuesto({
       workspaceId: wsA.id,
@@ -331,7 +357,7 @@ describe('presupuesto: instantánea y activación', () => {
 
   it('cancelar un trabajo pendiente', async () => {
     mw.down = true;
-    const qq = await presupuesto({ workspaceId: wsA.id, email: 'a@cuenta-a.test', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    const qq = await presupuesto({ workspaceId: wsA.id, email: 'a@cuenta-a.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
     acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
     await runProvisionJobs();
     const job = jobsDe(qq.id)[0];

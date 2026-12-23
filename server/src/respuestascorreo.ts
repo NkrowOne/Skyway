@@ -149,7 +149,13 @@ async function sesion(c: { sessionUrl: string; usuario: string; clave: string })
   return { apiUrl: api.toString(), accountId };
 }
 
-async function llamar(c: { sessionUrl: string; usuario: string; clave: string }, metodos: unknown[]): Promise<any[]> {
+export interface CredencialesJmap {
+  sessionUrl: string;
+  usuario: string;
+  clave: string;
+}
+
+export async function llamarJmap(c: CredencialesJmap, metodos: unknown[]): Promise<any[]> {
   const s = await sesion(c);
   const conCuenta = (metodos as [string, Record<string, unknown>, string][]).map(([n, args, tag]) => [n, { accountId: s.accountId, ...args }, tag]);
   const r = await pedir(s.apiUrl, c, { using: USING, methodCalls: conCuenta });
@@ -167,16 +173,40 @@ export interface Respuesta {
   recibidaAt: number;
   /** El servidor que lo recibió validó al remitente (DMARC, o DKIM y SPF). */
   autenticado: boolean;
+  /** `sin_resultado`: no lleva ninguna comprobación, como lo que nace en el propio servidor. */
+  remitente: 'comprobado' | 'sin_resultado' | 'fallido';
+}
+
+/** Lo que se lee de un correo. Lo escribe cualquiera y puede venir en muchas partes: sin tope, uno solo pararía el proceso. */
+const MAX_CUERPO = 200_000;
+
+/**
+ * Cambia por `por` cada trozo desde `abre` hasta `cierre`, de una pasada: una
+ * expresión con «lo que sea hasta el cierre» recorre el resto del correo desde
+ * cada apertura que se queda sin cerrar.
+ */
+function sustituirTrozos(html: string, abre: RegExp, cierre: string, por: string): string {
+  const minus = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  let out = '';
+  let desde = 0;
+  for (const m of minus.matchAll(abre)) {
+    if (m.index < desde) continue;
+    const fin = minus.indexOf(cierre, m.index + m[0].length);
+    if (fin < 0) break;
+    out += html.slice(desde, m.index) + por;
+    desde = fin + cierre.length;
+  }
+  return out + html.slice(desde);
 }
 
 /** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
 export function textoDeHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '\n')
+  let t = sustituirTrozos(html, /<script/g, '</script>', '');
+  t = sustituirTrozos(t, /<style/g, '</style>', '');
+  t = sustituirTrozos(t, /<blockquote/g, '</blockquote>', '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n');
+  return sustituirTrozos(t, /<[^>]/g, '>', '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -194,7 +224,8 @@ export function quitarCita(texto: string): string {
   const lineas = texto.replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
   for (const l of lineas) {
-    const t = l.trim();
+    // Los espacios, de uno en uno: miles seguidos detrás de «escribió» se recorrerían desde cada uno.
+    const t = l.trim().replace(/\s+/g, ' ');
     if (t.startsWith('>')) break;
     if (/^(el|on)\b.*\b(escribi[oó]|wrote)\s*:?\s*$/i.test(t)) break;
     if (/^-{2,}\s*(mensaje original|original message)/i.test(t)) break;
@@ -204,14 +235,63 @@ export function quitarCita(texto: string): string {
   return out.join('\n').trim();
 }
 
+/** La dirección de quien firma un correo («De»), en minúsculas; vacía si no la trae. */
+export const direccionDe = (e: any): string => (Array.isArray(e?.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '');
+
+/**
+ * Un `Email` de JMAP como respuesta: texto sin la cita y si el servidor validó al
+ * remitente. `sessionUrl` es la del buzón: su host es el nombre con el que nuestro
+ * servidor firma lo que comprueba.
+ */
+export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
+  const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
+  const valoresDe = (ps: unknown[]) => ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string');
+  const lista = (ps: unknown) => (Array.isArray(ps) ? ps : []);
+  // En un correo que solo es HTML, `textBody` trae esa misma parte (RFC 8621): no es texto plano.
+  const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
+  const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
+  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoDeHtml(html.slice(0, MAX_CUERPO)));
+  const de = direccionDe(e);
+  const t = Date.parse(e.receivedAt);
+  // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
+  // recibió comprobó DMARC (o DKIM y SPF) del remitente. Ese servidor pone la
+  // suya encima de todas; las de debajo venían en el correo y las puede haber
+  // escrito quien lo envió. Además tiene que llevar el nombre de nuestro servidor
+  // (RFC 8601): si un día dejara de poner la suya, la primera sería ajena.
+  const cabeceras = e['header:Authentication-Results:asText:all'];
+  const resultados = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
+  const servidor = resultados.split(';', 1)[0].trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '');
+  const nuestro = servidor !== '' && servidor === new URL(sessionUrl).hostname;
+  // DKIM y SPF pueden ser correctos y de otro dominio: si DMARC dice que no coinciden con el remitente, no vale.
+  const autenticado =
+    nuestro && (/\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados) && !/\bdmarc=fail\b/i.test(resultados)));
+  const remitente = autenticado ? 'comprobado' : Array.isArray(cabeceras) && cabeceras.length > 0 ? 'fallido' : 'sin_resultado';
+  return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado, remitente };
+}
+
+/**
+ * ¿Comprobó nuestro servidor que lo envió ese dominio? Solo DMARC, y leyendo la
+ * cabecera por partes: el resto del texto (la dirección del sobre, un comentario)
+ * lo escribe quien envía y podría decir «dmarc=pass».
+ */
+export function dmarcCorrecto(cabeceras: unknown, sessionUrl: string, dominio: string): boolean {
+  const primera = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
+  const [quien, ...partes] = primera.replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '').split(';');
+  if (!dominio || quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return false;
+  const dmarc = partes.map((p) => p.trim()).filter((p) => /^dmarc\s*=/i.test(p));
+  if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass\b/i.test(dmarc[0])) return false;
+  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc[0])?.[1].toLowerCase().split('@').pop();
+  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
+}
+
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */
 export async function leerRespuestas(): Promise<Respuesta[]> {
   const c = credenciales();
   if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
-  const r = await llamar(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']]);
+  const r = await llamarJmap(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']]);
   const inbox = r.find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
   if (typeof inbox !== 'string') throw new RespuestasError('No se encuentra el buzón de entrada.');
-  const r2 = await llamar(c, [
+  const r2 = await llamarJmap(c, [
     ['Email/query', { filter: { inMailbox: inbox, notKeyword: '$seen' }, sort: [{ property: 'receivedAt', isAscending: true }], limit: POR_PASADA }, 'q'],
     [
       'Email/get',
@@ -227,27 +307,14 @@ export async function leerRespuestas(): Promise<Respuesta[]> {
   ]);
   const lista = r2.find((m) => m[0] === 'Email/get')?.[1]?.list;
   if (!Array.isArray(lista)) return [];
-  return lista.map((e: any): Respuesta => {
-    const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
-    const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
-    const plano = partes(e.textBody).join('\n');
-    const html = plano.trim() ? '' : partes(e.htmlBody).join('\n');
-    const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
-    const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
-    const t = Date.parse(e.receivedAt);
-    // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
-    // recibió comprobó DMARC (o DKIM y SPF) del remitente.
-    const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
-    const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
-    return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
-  });
+  return lista.map((e) => respuestaDeJmap(e, c.sessionUrl));
 }
 
 /** Marca el correo como leído (`$seen`): no se vuelve a procesar. */
 export async function marcarProcesada(id: string): Promise<void> {
   const c = credenciales();
   if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
-  const r = await llamar(c, [['Email/set', { update: { [id]: { 'keywords/$seen': true } } }, 's']]);
+  const r = await llamarJmap(c, [['Email/set', { update: { [id]: { 'keywords/$seen': true } } }, 's']]);
   const res = r.find((m) => m[0] === 'Email/set')?.[1];
   if (res?.notUpdated?.[id]) throw new RespuestasError('El servidor de correo no ha marcado la respuesta como leída.');
 }
@@ -256,7 +323,8 @@ export async function marcarProcesada(id: string): Promise<void> {
 // Qué ha elegido el cliente
 // ---------------------------------------------------------------------------
 
-const DOMINIO_EN_TEXTO = /(^|[^a-z0-9@.-])((?:www\.)?[a-z0-9áéíóúüñ-]+(?:\.[a-z0-9-]+)*\.(?:es|com))(?![a-z0-9.-])/gi;
+// El borde lleva las mismas letras que el nombre: sin las tildes, miles de «á» seguidas se recorrerían desde cada una.
+const DOMINIO_EN_TEXTO = /(^|[^a-z0-9áéíóúüñ@.-])((?:www\.)?[a-z0-9áéíóúüñ-]+(?:\.[a-z0-9-]+)*\.(?:es|com))(?![a-z0-9.-])/gi;
 
 /**
  * La elección del cliente en su respuesta, o null si no queda clara. Vale:

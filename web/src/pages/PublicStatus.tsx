@@ -7,12 +7,12 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui';
 import { Marca } from '../components/Marca';
 import { useMediaQuery } from '../hooks';
 import { PublicServiceState, PublicStatus } from '../types';
-import { cx } from '../utils';
+import { cx, fmtPct } from '../utils';
 
 const STATE_META: Record<PublicServiceState, { label: string; cls: string; dot: string }> = {
   operational: { label: 'Operativo', cls: 'text-ok', dot: 'bg-ok' },
   degraded: { label: 'Rendimiento degradado', cls: 'text-warn', dot: 'bg-warn' },
-  down: { label: 'Caído', cls: 'text-err', dot: 'bg-err' },
+  down: { label: 'Interrumpido', cls: 'text-err', dot: 'bg-err' },
   unknown: { label: 'Desconocido', cls: 'text-subtle', dot: 'bg-line' },
 };
 
@@ -62,9 +62,7 @@ function fmtStampCorto(ts: number): string {
   return STAMP_FMT.format(new Date(ts));
 }
 
-function fmtPct(pct: number | null): string {
-  return pct === null ? '—' : `${pct.toFixed(pct >= 99.995 ? 0 : 2)}%`;
-}
+const disponibilidad = (pct: number | null): string => (pct === null ? '—' : fmtPct(pct, 2));
 
 /** Por debajo de este ancho se enseñan solo los últimos 30 días. */
 const MOVIL_QUERY = '(max-width: 639px)';
@@ -87,7 +85,7 @@ function UptimeBars({ days }: { days: { date: number; pct: number | null }[] }) 
     return () => window.removeEventListener('pointerdown', fuera);
   }, [tip]);
 
-  const texto = (d: { date: number; pct: number | null }) => `${fmtDay(d.date)}: ${d.pct === null ? 'sin datos' : fmtPct(d.pct)}`;
+  const texto = (d: { date: number; pct: number | null }) => `${fmtDay(d.date)}: ${d.pct === null ? 'sin datos' : disponibilidad(d.pct)}`;
 
   return (
     <div className="relative">
@@ -219,7 +217,7 @@ export default function PublicStatusPage() {
     <div className="min-h-full overflow-y-auto bg-bg">
       <div className="page-in mx-auto w-full max-w-[760px] px-4 py-10 sm:px-6 sm:py-14">
         <header className="mb-7">
-          <h1 className="text-2xl font-semibold leading-8">{data.project.name}</h1>
+          <h1 className="min-w-0 text-2xl font-semibold leading-8">{data.project.name}</h1>
           {data.project.client && <p className="mt-1 text-sm text-sub">{data.project.client}</p>}
         </header>
 
@@ -273,9 +271,9 @@ export default function PublicStatusPage() {
                 <div className="mt-2 flex items-center justify-between gap-2 text-micro text-subtle">
                   <span className="shrink-0">últimos {movil ? 30 : 90} días</span>
                   <span className="tnum">
-                    24 h: <span className="text-sub">{fmtPct(s.uptime24h)}</span>, 7 d:{' '}
-                    <span className="text-sub">{fmtPct(s.uptime7d)}</span>, 90 d:{' '}
-                    <span className="text-sub">{fmtPct(s.uptime90d)}</span>
+                    24 h: <span className="text-sub">{disponibilidad(s.uptime24h)}</span>, 7 d:{' '}
+                    <span className="text-sub">{disponibilidad(s.uptime7d)}</span>, 90 d:{' '}
+                    <span className="text-sub">{disponibilidad(s.uptime90d)}</span>
                   </span>
                 </div>
               </div>

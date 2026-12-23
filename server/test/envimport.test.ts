@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { resolveAllServiceAlerts } from '../src/alerts';
 import { buildApp } from '../src/app';
 import { closeDb, createProject, createService, getEnv, getService, initDb, listAlerts, setEnv, setProjectVars } from '../src/db';
 import { getRepoFile, listRepoDir } from '../src/github/client';
@@ -253,6 +254,7 @@ describe('planEnvImport', () => {
 describe('importRepoEnv (checkout en disco)', () => {
   let workDir = '';
   let serviceId = '';
+  const avisos = () => listAlerts().filter((a) => a.type === 'env_imported' && a.service_id === serviceId);
 
   beforeAll(() => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skyway-envimport-'));
@@ -327,7 +329,9 @@ describe('importRepoEnv (checkout en disco)', () => {
     const alert = listAlerts({ openOnly: true }).find((a) => a.type === 'env_imported' && a.service_id === serviceId);
     expect(alert).toBeDefined();
     expect(alert!.severity).toBe('warning');
-    expect(alert!.message).not.toContain('supersecreto');
+    expect(alert!.message).toBe('Se han importado 3 variables de apps/api/.env (SHARED_FROM_ROOT, SMTP_HOST, SMTP_PASS). Pendientes de valor: API_KEY.');
+    // Como hace un despliegue correcto al terminar.
+    resolveAllServiceAlerts(serviceId);
   });
 
   it('en la segunda pasada no vuelve a proponer nada, pero la pendiente sigue pendiente', () => {
@@ -345,6 +349,17 @@ describe('importRepoEnv (checkout en disco)', () => {
       ['SMTP_PASS', 'handled'],
     ]);
     expect(lines.some((l) => l.includes('1 pendiente de valor (API_KEY)'))).toBe(true);
+    // Cada despliegue lee otra vez el fichero: lo que ya se dijo no abre otra alerta.
+    expect(avisos()).toHaveLength(1);
+  });
+
+  it('una pendiente nueva sí avisa, y sin decir que se ha importado algo', () => {
+    fs.appendFileSync(path.join(workDir, '.env.example'), 'OTRA_CLAVE=\n');
+    importRepoEnv({ service: getService(serviceId)!, workDir, contextDir: path.join(workDir, 'apps/api'), log: () => undefined });
+    const [ultima, ...antes] = avisos();
+    expect(antes).toHaveLength(1);
+    expect(ultima.message).toBe('API_KEY y OTRA_CLAVE.');
+    expect(ultima.explanation).not.toContain('importadas');
   });
 
   it('sin ficheros candidatos devuelve null y no escribe nada', () => {

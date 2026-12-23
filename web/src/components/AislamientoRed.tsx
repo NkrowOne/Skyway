@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Network, X } from 'lucide-react';
-import { api } from '../api';
-import { Project } from '../types';
+import { api, listarProyectos } from '../api';
 import { Button, Chip, ConfirmModal, ErrorState, Skeleton, Toggle, useToast } from './ui';
 
 interface ServicioPublicado {
@@ -79,7 +78,7 @@ export default function AislamientoRed() {
   });
   const proyectos = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
 
@@ -157,7 +156,7 @@ export default function AislamientoRed() {
             title: 'Desactivar el aislamiento de red',
             message:
               'Los próximos despliegues publicarán los servicios en la red compartida, donde los contenedores de un proyecto alcanzan ' +
-              'los puertos de los contenedores de otros proyectos y el panel sin pasar por Traefik. Lo que ya está desplegado no cambia ' +
+              'los puertos de los contenedores de otros proyectos y el panel sin pasar por Traefik. Los servicios ya desplegados no cambian ' +
               'hasta que se vuelva a desplegar.',
             label: 'Desactivar',
             variant: 'danger',

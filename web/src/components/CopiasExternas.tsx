@@ -7,6 +7,13 @@ import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput,
 
 // ---------- lo que devuelve /system/copias-externas ----------
 
+interface UltimaHoraria {
+  id: string | null;
+  fin: string | null;
+  resultado: string | null;
+  detalle: string | null;
+}
+
 interface UltimaCopia {
   id: string | null;
   inicio: string | null;
@@ -35,14 +42,23 @@ interface EstadoCopias {
   retencion: { diarias: number | null; semanales: number | null; mensuales: number | null } | null;
   /** Hay un vigilante externo configurado; su URL no sale del servidor. */
   avisoExterno: boolean | null;
+  /** Los buzones eliminados se borran también de los ficheros del motor. Ausente con un servidor anterior. */
+  borradoCorreo?: boolean | null;
   /** El servidor ya guarda la contraseña de las copias: no se puede cambiar desde el panel. */
   contrasenaGuardada: boolean | null;
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
+  /** Ausentes con un servidor sin las copias de cada hora. */
+  ultimaHoraria?: UltimaHoraria | null;
+  ultimaHorariaCorreo?: UltimaHoraria | null;
+  /** Las programadas se omiten: está en espera u otro servidor atiende su panel. */
+  sinCopias?: { desde: string | null; motivo: string | null } | null;
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
+  /** Ausente con un servidor anterior al ensayo. */
+  ultimoEnsayo?: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
   facturasAnuales?: { subidos: number[]; pendientes: number[]; fallidos: number[]; detalle: string | null; fecha: string | null } | null;
   ultimaPeticion: { id: string | null; accion: string | null; resultado: string | null; detalle: string | null; fecha: string | null } | null;
   actualizado: string | null;
@@ -144,16 +160,26 @@ const MOTIVO: Record<string, string> = {
   manual: 'Manual',
   panel: 'Desde el panel',
   'antes-de-actualizar': 'Antes de actualizar',
+  horaria: 'Cada hora',
+  mudanza: 'Para una mudanza',
+};
+
+/** Lo que lleva una copia parcial. La completa no está: su resumen ya dice si va con correo. */
+const ALCANCE: Record<string, string> = {
+  skyway: 'Skyway',
+  correo: 'correo',
 };
 
 const ACCION: Record<string, string> = {
   copia: 'Copia',
+  horaria: 'Copia de cada hora',
   comprobar: 'Comprobación',
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
   mantenimiento: 'Mantenimiento',
   configurar: 'Configuración del destino',
   ajustes: 'Cambio de ajustes',
+  ensayo: 'Ensayo de restauración',
 };
 
 const PROVEEDOR: Record<Proveedor, string> = {
@@ -239,6 +265,7 @@ function resultadoDe(resultado: string | null): { texto: string; tono: Tone } {
   return RESULTADO[resultado] ?? { texto: resultado, tono: 'neutral' };
 }
 
+const esHoraria = (e: Ejecucion) => e.motivo === 'horaria';
 const motivoDe = (motivo: string | null) => (motivo ? (MOTIVO[motivo] ?? motivo) : null);
 const accionDe = (accion: string | null) => (accion ? (ACCION[accion] ?? accion) : 'Operación');
 
@@ -297,6 +324,21 @@ function Dato({ etiqueta, valor, detalle }: { etiqueta: string; valor: React.Rea
   );
 }
 
+function LineaHoraria({ etiqueta, ultima }: { etiqueta: string; ultima?: UltimaHoraria | null }) {
+  if (!ultima?.fin) return null;
+  const correcta = ultima.resultado === 'correcta';
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+      <span>
+        {etiqueta}: {fmtFecha(ultima.fin)}
+        {ultima.detalle && correcta ? `, ${ultima.detalle}` : ''}
+      </span>
+      {ultima.resultado && <ChipResultado resultado={ultima.resultado} />}
+      {ultima.detalle && !correcta && <span className="basis-full break-words text-sub">{ultima.detalle}</span>}
+    </div>
+  );
+}
+
 function ChipResultado({ resultado }: { resultado: string | null }) {
   const r = resultadoDe(resultado);
   return (
@@ -338,12 +380,12 @@ const OPCIONES_DESTINO: { clave: Proveedor; titulo: string; descripcion: string 
   {
     clave: 'drive',
     titulo: 'Google Drive',
-    descripcion: 'Para empezar: económico y con el espacio de tu cuenta. Sin bloqueo contra borrados: protégelo con el archivo de Drive (docs/COPIAS.md §1.6).',
+    descripcion: 'Opción económica, con el espacio de tu cuenta. No bloquea la eliminación de las copias: protégelas con el archivo de Drive (docs/COPIAS.md §1.6).',
   },
   {
     clave: 'backblaze',
     titulo: 'Backblaze B2',
-    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días. Pasado ese plazo, el servidor puede borrar las copias.',
+    descripcion: 'Opción recomendada: almacenamiento S3 que impide eliminar las copias durante 30 días. Pasado ese plazo, el servidor puede eliminarlas.',
   },
   {
     clave: 'otro',
@@ -458,7 +500,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   return (
     <form className="flex flex-col gap-3.5 rounded-lg border border-line bg-bg px-3.5 py-3.5" onSubmit={enviarFormulario} autoComplete="off">
       <fieldset className="min-w-0">
-        <legend className="mb-1.5 text-xs font-medium text-sub">Dónde se guardan las copias</legend>
+        <legend className="mb-1.5 text-xs font-medium text-sub">Destino de las copias</legend>
         <div className="grid gap-2 sm:grid-cols-3">
           {OPCIONES_DESTINO.map((o) => (
             <label
@@ -546,8 +588,8 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           {proveedor === 'backblaze' ? (
             <p className="text-xs leading-5 text-sub">
               Indica la clave maestra de tu cuenta de Backblaze (en «Application Keys», la «Master Application Key»). Solo se utiliza
-              para preparar el bucket con bloqueo contra borrados y crear una clave limitada para este servidor; la clave maestra no
-              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze para que la que escribes aquí deje de valer.
+              para preparar el bucket con bloqueo contra eliminación y crear una clave limitada para este servidor; la clave maestra no
+              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze: así la que escribes aquí deja de ser válida.
             </p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -624,7 +666,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
 
       <div className="rounded-md border border-line p-3 text-xs leading-5 text-sub">
         <p>
-          Las claves viajan cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
+          Las claves se envían cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
           que muestra <code className="font-mono">sudo skyway copias huella</code> en el servidor. Si no coincide, no las envíes.
         </p>
         <code className="mt-2 block break-all rounded-md border border-line bg-term px-2.5 py-1 font-mono text-xs leading-5 text-txt">
@@ -673,7 +715,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
   const [avisoUrl, setAvisoUrl] = useState('');
 
   const enviar = useMutation({
-    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true }) =>
+    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true; borradoCorreo?: boolean }) =>
       api.post<{ ok: boolean }>('/system/copias-externas/ajustes', cuerpo),
     onSuccess: () => {
       setAvisoUrl('');
@@ -695,6 +737,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
   const sinCambios = !cambiaHora && !cambiaRetencion && !url;
   const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
   const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
+  const cambiandoBorrado = enviar.isPending && enviar.variables?.borradoCorreo !== undefined;
 
   const guardar = (e: React.FormEvent) => {
     e.preventDefault();
@@ -752,7 +795,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
           )}
         </div>
         <p className="text-xs leading-5 text-subtle">
-          Un servicio como healthchecks.io avisa por su cuenta si el servidor deja de enviar la señal de cada copia, también cuando el
+          Un servicio externo, como healthchecks.io, envía un aviso si el servidor deja de enviar la señal de cada copia, también cuando el
           propio servidor no responde. La URL se envía cifrada y no se muestra de nuevo.
         </p>
         <input
@@ -766,12 +809,40 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         />
       </div>
 
+      {typeof estado?.borradoCorreo === 'boolean' && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-sub">Borrado completo del correo eliminado</span>
+            <Chip size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} dot>
+              {estado.borradoCorreo ? 'Activado' : 'Desactivado'}
+            </Chip>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => enviar.mutate({ borradoCorreo: !estado.borradoCorreo })}
+              loading={cambiandoBorrado}
+              disabled={ocupada !== null || enviar.isPending}
+              title={ocupada ?? undefined}
+              aria-label={`${estado.borradoCorreo ? 'Desactivar' : 'Activar'} el borrado completo del correo eliminado`}
+            >
+              {estado.borradoCorreo ? 'Desactivar' : 'Activar'}
+            </Button>
+          </div>
+          <p className="text-xs leading-5 text-subtle">
+            Los buzones eliminados se borran también de los ficheros del servicio de correo. El borrado se hace después de la copia
+            diaria, como máximo una vez por semana, y detiene el correo unos minutos. Los certificados de supresión esperan a que
+            termine este borrado.
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           size="sm"
           variant="secondary"
-          loading={enviar.isPending && !quitando}
+          loading={enviar.isPending && !quitando && !cambiandoBorrado}
           disabled={sinCambios || ocupada !== null || enviar.isPending}
           title={ocupada ?? (sinCambios ? 'No hay cambios que guardar' : undefined)}
         >
@@ -943,7 +1014,7 @@ function KitActual({
         <FileArchive size={16} aria-hidden className="shrink-0 text-ok" />
         {/* Con un ancho mínimo, en el móvil los botones pasan debajo en vez de estrujar el texto. */}
         <div className="min-w-[13rem] flex-1">
-          <p className="text-sm font-semibold">Kit listo para descargar</p>
+          <p className="text-sm font-semibold">Kit preparado para descargar</p>
           <p className="mt-0.5 break-words font-mono text-xs text-sub">{kit.fichero}</p>
           <p className="tnum mt-0.5 text-xs text-subtle">
             {[
@@ -996,13 +1067,17 @@ function FilaEjecucion({
 }) {
   const e = ejecucion;
   const completa = !e.alcance || e.alcance === 'todo';
-  const conSkyway = completa || e.alcance === 'skyway';
+  // La de cada hora no lleva el código ni las imágenes que necesita un kit.
+  const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
+  const conCorreo = e.correo === true && !esHoraria(e);
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
+  const parte = ALCANCE[e.alcance ?? ''];
   const resumen = [
-    motivoDe(e.motivo),
+    // Las copias parciales dicen de qué son: hay dos cada hora y solo se distinguen por eso.
+    [motivoDe(e.motivo), parte].filter(Boolean).join(', '),
     e.tamano !== null ? fmtBytes(e.tamano) : null,
     e.proyectos.length > 0 ? plural(e.proyectos.length, 'proyecto', 'proyectos') : null,
-    e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
+    parte ? null : e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1056,7 +1131,7 @@ function FilaEjecucion({
         <div className="flex flex-col gap-3 border-t border-line/60 bg-surface px-3.5 py-3 text-xs">
           <p className="tnum text-subtle">{detalle}</p>
 
-          {(conSkyway || e.correo === true) && (
+          {(conSkyway || conCorreo) && (
             <div>
               <p className="font-medium text-sub">Kit de una parte</p>
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -1072,7 +1147,7 @@ function FilaEjecucion({
                     Preparar kit de Skyway
                   </Button>
                 )}
-                {e.correo === true && (
+                {conCorreo && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1094,6 +1169,7 @@ function FilaEjecucion({
               Ejecuta la orden en la terminal del servidor; pide confirmación antes de sustituir los datos actuales.
             </p>
             {completa && <Orden orden={`sudo skyway copias restaurar todo --ejecucion ${e.id}`} />}
+            {e.alcance === 'skyway' && <Orden orden={`sudo skyway copias restaurar skyway --ejecucion ${e.id}`} />}
             {e.correo === true && <Orden orden={`sudo skyway copias restaurar correo --ejecucion ${e.id}`} />}
             {e.proyectos.length > 0 && (
               <p className="mt-1.5 text-subtle">Para restaurar un solo proyecto, utiliza la orden de su apartado en «Proyectos».</p>
@@ -1154,6 +1230,7 @@ function ListaEjecuciones({
 }) {
   const [abierta, setAbierta] = useState<string | null>(null);
   const [todas, setTodas] = useState(false);
+  const [verHorarias, setVerHorarias] = useState(false);
 
   if (ejecuciones === null) {
     return (
@@ -1171,27 +1248,40 @@ function ListaEjecuciones({
       </p>
     );
   }
-  const visibles = todas ? ejecuciones : ejecuciones.slice(0, EJECUCIONES_VISIBLES);
+  // Las de cada hora van aparte: son tantas que esconderían las diarias.
+  const horarias = ejecuciones.filter(esHoraria);
+  const principales = ejecuciones.filter((e) => !esHoraria(e));
+  const filas = (lista: Ejecucion[]) => (
+    <div className="overflow-hidden rounded-lg border border-line">
+      {lista.map((e) => (
+        <FilaEjecucion
+          key={e.id}
+          ejecucion={e}
+          abierta={abierta === e.id}
+          onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
+          pedir={pedir}
+          cargando={cargando}
+          bloqueo={bloqueo}
+        />
+      ))}
+    </div>
+  );
   return (
     <div>
-      <div className="overflow-hidden rounded-lg border border-line">
-        {visibles.map((e) => (
-          <FilaEjecucion
-            key={e.id}
-            ejecucion={e}
-            abierta={abierta === e.id}
-            onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
-            pedir={pedir}
-            cargando={cargando}
-            bloqueo={bloqueo}
-          />
-        ))}
+      {principales.length > 0 && filas(todas ? principales : principales.slice(0, EJECUCIONES_VISIBLES))}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {principales.length > EJECUCIONES_VISIBLES && (
+          <Button variant="ghost" size="sm" onClick={() => setTodas((t) => !t)}>
+            {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${principales.length})`}
+          </Button>
+        )}
+        {horarias.length > 0 && (
+          <Button variant="ghost" size="sm" aria-expanded={verHorarias} onClick={() => setVerHorarias((v) => !v)}>
+            {verHorarias ? 'Ocultar las de cada hora' : `Mostrar las de cada hora (${horarias.length})`}
+          </Button>
+        )}
       </div>
-      {ejecuciones.length > EJECUCIONES_VISIBLES && (
-        <Button variant="ghost" size="sm" className="mt-1.5" onClick={() => setTodas((t) => !t)}>
-          {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${ejecuciones.length})`}
-        </Button>
-      )}
+      {verHorarias && horarias.length > 0 && <div className="mt-1.5">{filas(horarias)}</div>}
     </div>
   );
 }
@@ -1270,6 +1360,15 @@ export default function CopiasExternas() {
 
   const ultima = estado.ultima;
   const proxima = programacion?.activa ? fmtFecha(programacion.proxima) : null;
+  const proximaCopia = (() => {
+    if (estado.sinCopias) return { valor: 'En pausa', detalle: 'Consulta el motivo en el aviso de esta página.' };
+    if (desactivada) return { valor: 'Sin programar', detalle: 'Copia diaria desactivada' };
+    if (!programacion?.activa) return { valor: 'Sin datos', detalle: 'El servidor no indica la programación.' };
+    return {
+      valor: proxima ?? 'Programada',
+      detalle: programacion.hora ? `Cada día a las ${programacion.hora}` : 'Copia diaria activada',
+    };
+  })();
   const programada = proxima ? `el ${proxima}` : programacion?.activa && programacion.hora ? `a las ${programacion.hora}` : null;
   const finCorrecta = instante(estado.ultimaCorrecta?.fin);
   const destino = estado.destino;
@@ -1297,6 +1396,7 @@ export default function CopiasExternas() {
   const detalleUltima = ultima && ultima.resultado !== 'correcta' && ultima.resultado !== 'con-avisos' ? ultima.detalle : null;
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
+  const ensayo = estado.ultimoEnsayo;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1337,6 +1437,13 @@ export default function CopiasExternas() {
         </Aviso>
       )}
 
+      {estado.sinCopias && (
+        <Aviso tono="warn">
+          {estado.sinCopias.motivo ?? 'Este servidor no hace copias ahora.'}
+          {fmtFecha(estado.sinCopias.desde) ? ` Desde: ${fmtFecha(estado.sinCopias.desde)}.` : ''}
+        </Aviso>
+      )}
+
       <Actividad datos={datos} />
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1350,25 +1457,16 @@ export default function CopiasExternas() {
           valor={fmtFecha(estado.ultimaCorrecta?.fin) ?? 'Ninguna'}
           detalle={finCorrecta !== null ? timeAgo(finCorrecta) : 'Todavía no hay ninguna copia correcta.'}
         />
-        <Dato
-          etiqueta="Próxima copia"
-          valor={programacion?.activa ? (proxima ?? 'Programada') : desactivada ? 'Sin programar' : 'Sin datos'}
-          detalle={
-            programacion?.activa
-              ? programacion.hora
-                ? `Cada día a las ${programacion.hora}`
-                : 'Copia diaria activada'
-              : desactivada
-                ? 'Copia diaria desactivada'
-                : 'El servidor no indica la programación.'
-          }
-        />
+        <Dato etiqueta="Próxima copia" {...proximaCopia} />
         <Dato
           etiqueta="Última comprobación"
           valor={fmtFecha(comprobacion?.fecha) ?? 'Ninguna'}
           detalle={comprobacion?.resultado ? <ChipResultado resultado={comprobacion.resultado} /> : 'Todavía no se han comprobado.'}
         />
       </div>
+
+      <LineaHoraria etiqueta="Copia de Skyway de cada hora" ultima={estado.ultimaHoraria} />
+      <LineaHoraria etiqueta="Copia del correo de cada hora" ultima={estado.ultimaHorariaCorreo} />
 
       {prueba?.fecha && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
@@ -1380,6 +1478,14 @@ export default function CopiasExternas() {
           {prueba.resultado && prueba.resultado !== 'correcta' && prueba.detalle && (
             <span className="basis-full break-words text-sub">{prueba.detalle}</span>
           )}
+        </div>
+      )}
+
+      {ensayo?.fecha && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+          <span>Último ensayo de restauración: {fmtFecha(ensayo.fecha)}</span>
+          {ensayo.resultado && <ChipResultado resultado={ensayo.resultado} />}
+          {ensayo.detalle && <span className="basis-full break-words text-sub">{ensayo.detalle}</span>}
         </div>
       )}
 

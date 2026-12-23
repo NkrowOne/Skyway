@@ -1,16 +1,22 @@
 import fs from 'fs';
 import path from 'path';
-import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
+import Fastify, { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
+import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
-import { COOKIE_NAME } from './auth';
+import { COOKIE_NAME, currentUser } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
+import { admitirEnvio, anotarEnvio } from './enviosgestion';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
+import { claveAgentes } from './agentesauth';
+import { anotarTokenAdministrador } from './agentesrelevo';
+import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
-import { authRoutes } from './routes/auth';
+import { authRoutes, estadoDeSesion } from './routes/auth';
+import { admiteSesionInicial, paginaConSesion } from './sesioninicial';
 import { connectorRoutes } from './routes/connectors';
 import { githubRoutes } from './routes/github';
 import { workspaceRoutes } from './routes/workspaces';
@@ -22,6 +28,7 @@ import { productRoutes } from './routes/products';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
 import { aiGatewayRoutes } from './routes/aigateway';
+import { asistenteRoutes } from './routes/asistente';
 import { projectRoutes } from './routes/projects';
 import { projectAiRoutes } from './routes/projectai';
 import { serviceRoutes } from './routes/services';
@@ -29,6 +36,7 @@ import { stackRoutes } from './routes/stacks';
 import { deploymentRoutes } from './routes/deployments';
 import { streamRoutes } from './routes/streams';
 import { systemRoutes } from './routes/system';
+import { registrosRoutes } from './routes/registros';
 import { webhookRoutes } from './routes/webhooks';
 import { securityRoutes } from './routes/security';
 import { alertRoutes } from './routes/alerts';
@@ -60,6 +68,7 @@ import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
+import { recomendacionesRoutes } from './routes/recomendaciones';
 import { altaWebRoutes } from './routes/altaweb';
 import { registerRegistradorRoutes } from './routes/registrador';
 import { requestRoutes } from './routes/requests';
@@ -67,19 +76,36 @@ import { onboardingRoutes } from './routes/onboarding';
 import { timelineRoutes } from './routes/timeline';
 import { serverRoutes } from './routes/servers';
 import { portalActividadRoutes } from './routes/portalactividad';
+import { analiticaRoutes } from './routes/analitica';
+import { portalResenasRoutes, resenasAdminRoutes, resenasPublicasRoutes } from './routes/resenasgoogle';
+import { portalVisitasRoutes, visitasRoutes } from './routes/visitas';
+import { exportacionesRoutes } from './routes/exportaciones';
+import { supresionRoutes } from './routes/supresion';
 import { launchRoutes } from './routes/launch';
 import { portalServiciosRoutes } from './routes/portalservicios';
+import { conexionesRoutes } from './routes/conexiones';
 import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { envioComercialRoutes } from './routes/enviocomercial';
+import { correoAgentesRoutes } from './routes/correoagentes';
+import { agentesRoutes } from './routes/agentes';
+import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
+import { documentosRoutes } from './routes/documentos';
+import { registrosProteccionRoutes } from './routes/registrosproteccion';
+import { gastosRoutes } from './routes/gastos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
+import { admitidaEnEspera, enEspera, RECHAZO_EN_ESPERA, REINTENTAR_EN_S } from './espera';
+import { esperaRoutes } from './routes/espera';
 // Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
 import './tope';
+// Se apunta a los cobros: aviso a la administración y confirmación al cliente.
+import './pagorecibido';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
@@ -256,6 +282,28 @@ export function buildApp(): FastifyInstance {
     return reply;
   });
 
+  // Clave de encargos (`ske_`, ver `encargoswebauth.ts`): la de los agentes que
+  // construyen webs a medida, con su lista cerrada aplicada aquí.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveEncargos.de(req) === null) return;
+    const key = claveEncargos.admitir(req, reply);
+    if (!key) return reply;
+    req.encargos = key;
+  });
+
+  // Clave de los agentes (`ska_`, ver `agentesauth.ts`): la de las sesiones de IA
+  // que operan la plataforma, con su lista cerrada aplicada aquí. El actor va
+  // puesto para que la auditoría la nombre en cualquier función compartida.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveAgentes.de(req) === null) return;
+    const key = claveAgentes.admitir(req, reply);
+    if (!key) return reply;
+    req.agente = key;
+    req.authActor = claveAgentes.actor(key);
+  });
+  // Qué rutas usa todavía un token de administrador: lo que falta por pasar a la clave.
+  app.addHook('onResponse', async (req) => anotarTokenAdministrador(req));
+
   // Clave del WhatsApp (`skw_`, ver `whatsappauth.ts`): la del bot, con su
   // lista cerrada aplicada aquí, antes que cualquier ruta.
   app.addHook('onRequest', async (req, reply) => {
@@ -303,6 +351,20 @@ export function buildApp(): FastifyInstance {
     });
   });
 
+  // Servidor en espera (`espera.ts`): se consulta, pero no se cambia nada del
+  // negocio. Va después de `onRequest` (claves y cookie ya resueltas) y antes de
+  // leer el cuerpo. Una ruta que no existe sigue su camino hasta el 404. No es
+  // asíncrono: lo rechazado no llama a `seguir` y así nunca llega al manejador.
+  app.addHook('preParsing', (req, reply, _cuerpo, seguir) => {
+    const patron = req.routeOptions.url;
+    if (!patron || !enEspera() || admitidaEnEspera(req.method, patron, () => currentUser(req)?.role === 'admin')) {
+      seguir();
+      return;
+    }
+    reply.header('retry-after', String(REINTENTAR_EN_S));
+    void reply.code(503).send(RECHAZO_EN_ESPERA);
+  });
+
   // Tope de elementos del cuerpo (aviso GHSA-mrhx-c7xc-m3w5 de zod 3, ver
   // `topecuerpo.ts`). En preValidation el cuerpo ya está analizado y aún no ha
   // corrido ningún handler ni esquema; registrado en la raíz y antes que las
@@ -315,6 +377,11 @@ export function buildApp(): FastifyInstance {
       return reply.code(400).send({ error: 'La petición incluye demasiados elementos.', code: 'demasiados_elementos' });
     }
   });
+
+  // Un formulario del panel de Nubimio vale una sola vez (`enviosgestion.ts`):
+  // repetirlo da la misma respuesta, no otro cargo ni otro correo al cliente.
+  app.addHook('preValidation', admitirEnvio);
+  app.addHook('onSend', anotarEnvio);
 
   // Fastify 5 tipa el error como `unknown`; lo que llega aquí es lo que lanzan
   // las rutas y el propio Fastify, y se trata igual que antes.
@@ -342,6 +409,8 @@ export function buildApp(): FastifyInstance {
   app.register(planRoutes);
   app.register(billingRoutes);
   app.register(accountingRoutes);
+  // Gastos y facturas recibidas, con su justificante en PDF.
+  app.register(gastosRoutes);
   app.register(qontoRoutes);
   app.register(productRoutes);
   app.register(subscriptionRoutes);
@@ -349,11 +418,15 @@ export function buildApp(): FastifyInstance {
   app.register(aiGatewayRoutes);
   app.register(projectRoutes);
   app.register(projectAiRoutes);
+  // Conversaciones del asistente con IA de las webs de los clientes.
+  app.register(asistenteRoutes);
   app.register(serviceRoutes);
   app.register(stackRoutes);
   app.register(deploymentRoutes);
   app.register(streamRoutes);
   app.register(systemRoutes);
+  app.register(esperaRoutes);
+  app.register(registrosRoutes);
   app.register(webhookRoutes);
   app.register(securityRoutes);
   app.register(alertRoutes);
@@ -393,21 +466,42 @@ export function buildApp(): FastifyInstance {
   app.register(requestRoutes);
   app.register(onboardingRoutes);
   app.register(correoRoutes);
+  app.register(correosPreparadosRoutes);
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
+  app.register(portalVisitasRoutes);
+  app.register(portalResenasRoutes);
+  app.register(resenasPublicasRoutes);
+  app.register(resenasAdminRoutes);
+  app.register(visitasRoutes);
+  app.register(analiticaRoutes);
+  app.register(exportacionesRoutes);
+  app.register(supresionRoutes);
   // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes
   app.register(launchRoutes);
   app.register(portalServiciosRoutes);
   // «Pendiente»: la bandeja del propietario y su resumen diario
   app.register(pendientesRoutes);
+  // «Conexiones»: el estado de lo que Skyway usa de otros servicios
+  app.register(conexionesRoutes);
   // Panel de Nubimio: la web pública lleva el negocio con una clave de gestión
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
+  app.register(envioComercialRoutes);
+  // Los buzones propios de Nubimio, para los agentes que la atienden: sin datos personales ni accesos.
+  app.register(correoAgentesRoutes);
+  app.register(encargosWebRoutes);
+  app.register(agentesRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);
+  // Recomendaciones entre clientes: ajustes y premios.
+  app.register(recomendacionesRoutes);
+  // Documentos y contratos: archivo, envío a la firma y revisión.
+  app.register(documentosRoutes);
+  app.register(registrosProteccionRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
   app.register(copiasExternasRoutes);
@@ -430,6 +524,9 @@ export function buildApp(): FastifyInstance {
     app.register(fastifyStatic, {
       root: config.webDist,
       index: ['index.html'],
+      // Copias en brotli y gzip que deja la compilación (`web/scripts/comprimir.mjs`).
+      // Sin ellas, o si el navegador no las admite, sale el fichero normal.
+      preCompressed: true,
       // Desde @fastify/static 10 recibe el `reply` de Fastify (antes, el flujo
       // de `send`) y se llama después de copiar las cabeceras de `send`: la
       // Cache-Control de aquí sustituye a la suya, como antes.
@@ -444,14 +541,26 @@ export function buildApp(): FastifyInstance {
       },
     });
 
+    // La página del panel, con la sesión de quien la pide (sesioninicial.ts).
+    const paginaDelPanel = (req: FastifyRequest, reply: FastifyReply) => {
+      let html = cachedIndexHtml;
+      try {
+        const sesion = admiteSesionInicial(req.url) ? estadoDeSesion(req) : null;
+        if (sesion?.user) html = paginaConSesion(html, sesion);
+      } catch (err) {
+        // Sin ella la web pregunta a `/api/auth/me`, que dirá qué ocurre.
+        req.log.warn({ err }, 'No se ha podido incluir la sesión en la página');
+      }
+      return reply.type('text/html').header('Cache-Control', 'no-cache, no-store, must-revalidate').send(html);
+    };
+    // La portada, antes que el fichero: el resto de pantallas llegan por el manejador de abajo.
+    app.get('/', paginaDelPanel);
+
     app.setNotFoundHandler((req, reply) => {
       // `/dav/` es WebDAV, no una pantalla del panel: una ruta suya que no
       // exista no puede devolver la SPA.
       if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/dav')) {
-        return reply
-          .type('text/html')
-          .header('Cache-Control', 'no-cache, no-store, must-revalidate')
-          .send(cachedIndexHtml);
+        return paginaDelPanel(req, reply);
       }
       return reply.code(404).send({ error: 'No encontrado' });
     });

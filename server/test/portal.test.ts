@@ -33,6 +33,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
   closeDb,
   createInvoice,
+  createProduct,
   createProject,
   createUser,
   createWorkspaceRow,
@@ -192,6 +193,30 @@ describe('autenticación del portal', () => {
     expect((await call('GET', '/api/portal/ping', {})).headers['cache-control']).toBe('no-store');
   });
 
+  it('la tarifa trae solo los productos activos a precio fijo, y nada interno', async () => {
+    const alta = createProduct({ name: 'Alta de prueba', price_cents: 12000, description: 'Nota interna' });
+    const cuota = createProduct({ name: 'Renovación de prueba', billing_model: 'subscription', interval: 'yearly', price_cents: 3900 });
+    createProduct({ name: 'Inactivo', active: 0 });
+    createProduct({ name: 'Archivado', archived: 1 });
+    createProduct({ name: 'Por consumo', billing_model: 'metered' });
+
+    const r = await call('GET', '/api/portal/tarifa', portal());
+    expect(r.status).toBe(200);
+    expect(r.json.items).toEqual([
+      { slug: alta.slug, name: 'Alta de prueba', priceCents: 12000, currency: 'EUR', interval: 'one_off' },
+      { slug: cuota.slug, name: 'Renovación de prueba', priceCents: 3900, currency: 'EUR', interval: 'yearly' },
+    ]);
+
+    // Un cambio hecho a mano en el catálogo sale en la siguiente lectura, con el mismo identificador.
+    const cambio = await call('PATCH', `/api/products/${cuota.id}`, adminSession(), { name: 'Renovación anual', priceCents: 4500 });
+    expect(cambio.status, JSON.stringify(cambio.json)).toBe(200);
+    const despues = await call('GET', '/api/portal/tarifa', portal());
+    expect(despues.json.items).toContainEqual({ slug: cuota.slug, name: 'Renovación anual', priceCents: 4500, currency: 'EUR', interval: 'yearly' });
+
+    expect((await call('GET', '/api/portal/tarifa', {})).status).toBe(401);
+    expect((await call('GET', '/api/portal/tarifa', adminToken)).status).toBe(401);
+  });
+
   it('la guarda de origen no bloquea al servidor (Bearer sin cookie) y sigue bloqueando al navegador', async () => {
     const r = await call('POST', '/api/portal/access/request', portal({ origin: 'https://www.nubimio.test', 'sec-fetch-site': 'cross-site' }), {
       email: 'nadie@x.test',
@@ -258,6 +283,16 @@ describe('acceso por enlace de correo', () => {
     const otra = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(otra.status).toBe(401);
     expect(otra.json.code).toBe('invalid_token');
+  });
+
+  it('el enlace lleva la sección pedida; una dirección o un valor raro se ignoran', async () => {
+    correo.enviados.length = 0;
+    const con = (next: unknown) => call('POST', '/api/portal/access/request', portal(), { email: 'duena@a.test', next });
+    expect((await con('primeros-pasos')).status).toBe(202);
+    expect((await con('https://otra.test/x?a=1')).status).toBe(202);
+    const [bien, mal] = correo.enviados.map((m) => m.action!.url);
+    expect(bien).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}&ir=primeros-pasos$/);
+    expect(mal).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}$/);
   });
 
   it('un enlace caducado o inventado es invalid_token', async () => {
@@ -366,7 +401,7 @@ describe('resumen, facturas y datos de la cuenta', () => {
     insertAlert({ ...comun, severity: 'warning', type: 'ws_invoice_overdue', workspace_id: wsA.id, title: 'Factura vencida: Cliente A', message: '1 factura vencida por 121,00 €.' });
     // De operación (del proyecto) y de la administración (de la cuenta).
     insertAlert({ ...comun, severity: 'critical', type: 'deploy_failed', project_id: proyecto.id, title: 'Despliegue fallido', message: 'Docker no está disponible: /var/run/docker.sock' });
-    insertAlert({ ...comun, severity: 'warning', type: 'service_down', project_id: proyecto.id, title: 'Servicio caído', message: 'El contenedor skyway-web-1 no responde.' });
+    insertAlert({ ...comun, severity: 'warning', type: 'service_down', project_id: proyecto.id, title: 'Servicio interrumpido', message: 'El contenedor skyway-web-1 no responde.' });
     insertAlert({ ...comun, severity: 'warning', type: 'stripe_pago_factura_anulada', workspace_id: wsA.id, title: 'Cobro sobre una factura anulada', message: 'Stripe ha cobrado la sesión cs_test_1.' });
     insertAlert({ ...comun, severity: 'info', type: 'invoice_auto_issued', workspace_id: wsA.id, title: 'Factura emitida automáticamente', message: 'Revísala antes de enviarla.' });
     insertAlert({ ...comun, severity: 'warning', type: 'ws_cancelled_paid', workspace_id: wsA.id, title: 'Cuenta cancelada regularizada', message: 'Requiere alta manual.' });

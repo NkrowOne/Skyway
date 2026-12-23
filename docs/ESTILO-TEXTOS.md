@@ -22,7 +22,9 @@ El texto dice lo que hace el sistema con la palabra exacta, no con la de andar p
 
 | En lugar de | Se escribe |
 |---|---|
-| «se hace solo», «se cierra sola», «va solo» | «automáticamente», «de forma automática»; o el sustantivo: «cierre automático» |
+| «se hace solo», «se configura sola», «se envía solo», «se cierra sola», «va solo» | el sustantivo: «Configuración automática», «Envío automático»; o «automáticamente», «de forma automática», «sin intervención manual» |
+| «lo hace por ti», «lo hacemos por usted» | «el sistema gestiona el proceso», «nos encargamos de…» |
+| «Un toque y listo», «en un clic» | «Instalación automática», «Configuración en tres pasos» |
 | «a mano», «puesto a mano», «creado a mano» | «manualmente», «configurado manualmente», «manual» |
 | «borrar» (suprimir) | «eliminar». «Borrador» no cambia |
 | «quitar» | «retirar», «eliminar» o «desactivar», según lo que ocurra |
@@ -49,6 +51,30 @@ El texto dice lo que hace el sistema con la palabra exacta, no con la de andar p
 
 - La primera persona del plural solo se admite cuando habla la empresa a su cliente de algo que hace la empresa («Activaremos tus servicios en cuanto recibamos el pago»). Un error del sistema es siempre impersonal.
 - No se nombra la herramienta que hay detrás cuando no aporta nada al lector. Los productos que el usuario tiene que reconocer (Mailway, Cloudflare, Stripe…) sí se nombran.
+
+## Menos «se», «lo» y «para que»
+
+Decisión de Eduardo (22-12-2026). Cada frase lleva un sujeto claro y un verbo directo, o un sustantivo. Solo se
+mantienen «se», «lo» y «para que» cuando la alternativa es menos clara o menos natural (por ejemplo, el error
+impersonal «No se ha podido…»).
+
+| En lugar de | Se escribe |
+|---|---|
+| «La app se configura sola» | «Configuración automática» |
+| «La factura se envía automáticamente al emitirla» | «Envío automático de facturas» o «El sistema envía la factura» |
+| «Al aceptar el presupuesto, se abona el 50 % del alta» | «Al aceptar el presupuesto, abonas el 50 % del alta» |
+| «¿Cómo se realiza el pago?» | «¿Cuáles son las formas de pago?» |
+| «Lo que pidió», «Lo que incluye el plan», «Lo que ve el cliente» (títulos) | «Petición del cliente», «Servicios incluidos», «Contenido visible para el cliente» |
+| «Quién acepta», «Qué hace cada botón», «Cuándo y dónde», «De dónde venían» (títulos) | «Persona que acepta», «Función de cada botón», «Fechas y lugares», «Origen de las visitas» |
+| «Lo pendiente», «lo facturado y lo cobrado» | «Asuntos pendientes», «Importes facturado y cobrado» |
+| «El dominio lo utiliza otro proyecto» | «Otro proyecto utiliza el dominio» |
+| «Las cuentas que lo tienen lo conservan» | «Las cuentas con este producto lo conservan» |
+| «El enlace solo se puede usar una vez» | «El enlace es de un solo uso» |
+| «Se lo envía Acme» (pie de un correo) | «Enviado por Acme» |
+| «Le escribimos para que pueda confirmarlo» | «Confirme los datos en este enlace» |
+
+La prueba `server/test/muletillas.test.ts` falla si un texto de la interfaz, de un correo o de un aviso lleva una de las expresiones más
+repetidas. Al añadir una expresión, se añade en los tres repositorios.
 
 ## Lo innecesario
 

@@ -203,8 +203,8 @@ export default function GithubAppPanel() {
             <ModuleLogo kind="github" size={18} />
           </span>
           <div className="min-w-0">
-            <p className="flex items-center gap-1.5 truncate text-sm font-medium">
-              {app.name}
+            <p className="flex items-center gap-1.5 text-sm font-medium">
+              <span className="min-w-0 truncate">{app.name}</span>
               <Chip size="sm" tone="ok" icon={<CheckCircle2 size={9} aria-hidden />}>
                 activa
               </Chip>
@@ -250,7 +250,7 @@ export default function GithubAppPanel() {
             {list.map((inst) => (
               <div key={inst.id} className="flex items-center gap-3 border-b border-line/60 bg-bg px-3.5 py-2 text-xs last:border-b-0 max-sm:gap-1.5">
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-1.5 truncate">
+                  <p className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium">@{inst.accountLogin}</span>
                     <span className="text-subtle">{inst.accountType === 'Organization' ? 'organización' : 'cuenta'}</span>
                     {inst.projectName ? (
@@ -267,7 +267,7 @@ export default function GithubAppPanel() {
                   <p className="mt-px truncate text-xs text-subtle">
                     {inst.repoSelection === 'all' ? 'todos los repositorios' : 'repositorios seleccionados'} · conectada por {inst.createdBy} ·{' '}
                     {timeAgo(inst.createdAt)}
-                    {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin usar'}
+                    {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin uso'}
                   </p>
                 </div>
                 {inst.manageUrl && (

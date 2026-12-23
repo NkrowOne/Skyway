@@ -31,7 +31,7 @@ function origen(url: string): string {
 
 const ESTADO: Record<EstadoServidor, { tone: 'ok' | 'err' | 'neutral'; label: string }> = {
   ok: { tone: 'ok', label: 'Correcto' },
-  down: { tone: 'err', label: 'Caído' },
+  down: { tone: 'err', label: 'Sin respuesta' },
   unknown: { tone: 'neutral', label: 'Sin comprobar' },
 };
 
@@ -69,7 +69,6 @@ export default function RedPage() {
   return (
     <div className="mx-auto max-w-[960px] space-y-6 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Plataforma"
         title="Red de servidores"
         description="Actualmente todo está alojado en este servidor. Si añades otros, aquí podrás consultar su estado y cada cuenta indicará dónde está alojada. Mover una cuenta de un servidor a otro sigue siendo un paso manual."
         actions={

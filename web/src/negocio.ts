@@ -7,6 +7,7 @@
  * para que las pantallas de negocio no toquen el fichero de tipos de todo el
  * panel.
  */
+import type { Columna } from './orden';
 import { MILLARES_SIEMPRE, type Tone } from './utils';
 
 // ---------- Presupuestos ----------
@@ -44,7 +45,7 @@ export interface QuoteTotals {
   once: QuoteBucket;
   monthly: QuoteBucket;
   yearly: QuoteBucket;
-  dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number };
+  dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
 }
 
 export interface QuoteInput {
@@ -96,6 +97,13 @@ export interface QuoteSummary {
   updatedAt: number;
 }
 
+/** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
+export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
+  { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
+];
+
 export interface QuoteAdmin extends QuoteSummary {
   contactName: string;
   phone: string;
@@ -111,8 +119,10 @@ export interface QuoteAdmin extends QuoteSummary {
   depositPct: number;
   recurringStart: RecurringStart;
   planId: string | null;
+  /** Descuento por recomendación, sin IVA: ya restado en `totals`. */
+  descuentoRecomendacionCents?: number;
   totals: QuoteTotals;
-  acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number };
+  acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number; offersNotice?: string | null };
   rejectReason: string | null;
   depositInvoiceId: string | null;
   balanceInvoiceId: string | null;
@@ -177,16 +187,36 @@ export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
   defaultTerms: string;
+  mailOnlyTerms: string;
+  mailDomainTerms: string;
+  mailTransferTerms: string;
+  domainTerms: string;
+  transferTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /** Inicio de cuotas y servicios de los presupuestos nuevos. */
   defaultStart?: RecurringStart;
   /** Días tras aceptar para recordar el pago pendiente (0 = no recordar). */
   paymentReminderDays?: number;
+  cancelUnpaidDays?: number;
   notifyEmail: string;
   /** Prepara al momento el presupuesto de las ampliaciones que pide el cliente. */
   autoQuoteUpgrades?: boolean;
+  /** Confirma por correo a quien rellena el formulario de la web que su solicitud ha llegado. */
+  acuseSolicitudes?: boolean;
 }
+
+type ClaveCondiciones = 'defaultTerms' | 'mailOnlyTerms' | 'mailDomainTerms' | 'mailTransferTerms' | 'domainTerms' | 'transferTerms';
+
+/** Las condiciones de cada tipo de presupuesto, para elegirlas en el editor. */
+export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
+  { clave: 'defaultTerms', label: 'Web' },
+  { clave: 'mailOnlyTerms', label: 'Solo correo' },
+  { clave: 'mailDomainTerms', label: 'Solo correo, con dominio nuevo' },
+  { clave: 'mailTransferTerms', label: 'Solo correo, con traslado de dominio' },
+  { clave: 'domainTerms', label: 'Dominio nuevo' },
+  { clave: 'transferTerms', label: 'Traslado de dominio' },
+];
 
 // ---------- Solicitudes ----------
 
@@ -300,9 +330,21 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
   sent: 'info',
   changes_requested: 'warn',
   accepted: 'ok',
-  rejected: 'err',
-  expired: 'warn',
+  // Cerrados: no hay nada que atender, así que no llaman la atención en la lista.
+  rejected: 'neutral',
+  expired: 'neutral',
   cancelled: 'neutral',
+};
+
+/** Los mismos estados como filtro de la lista. */
+export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
+  draft: 'Borradores',
+  sent: 'Enviados',
+  changes_requested: 'Cambios pedidos',
+  accepted: 'Aceptados',
+  rejected: 'Rechazados',
+  expired: 'Caducados',
+  cancelled: 'Cancelados',
 };
 
 /** Orden de los filtros de la lista: el del recorrido de un presupuesto. */
@@ -323,6 +365,9 @@ export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
   done: 'Resuelta',
   archived: 'Archivada',
 };
+
+/** Los mismos estados como filtro de la lista. */
+export const REQUEST_STATUS_PLURAL: Record<RequestStatus, string> = { new: 'Nuevas', in_progress: 'En curso', done: 'Resueltas', archived: 'Archivadas' };
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
   new: 'info',
@@ -345,9 +390,9 @@ const META_LABEL: Record<string, string> = {
   plan: 'Plan',
   extras: 'Extras',
   web: 'Web actual',
-  respuesta: 'Cómo prefiere la respuesta',
+  respuesta: 'Respuesta preferida',
   sector: 'Sector',
-  origen: 'Cómo nos conoció',
+  origen: 'Origen del contacto',
   empleados: 'Tamaño de la empresa',
 };
 
@@ -467,7 +512,7 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   updated: 'Presupuesto modificado',
   sent: 'Enviado al cliente',
   resent: 'Reenviado al cliente',
-  viewed: 'El cliente lo ha visto',
+  viewed: 'Visto por el cliente',
   comment: 'El cliente ha solicitado cambios',
   changes_requested: 'El cliente ha solicitado cambios',
   accepted: 'Aceptado',
@@ -479,6 +524,7 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   reminder_sent: 'Recordatorio enviado al cliente',
   payment_reminder: 'Recordatorio de pago enviado al cliente',
   start_failed: 'Cobro registrado, servicios sin iniciar',
+  confirmation_failed: 'Confirmación al cliente sin enviar',
   paid: 'Cobro registrado',
   transfer_notice: 'El cliente notifica que ha realizado la transferencia',
   transfer_notified: 'El cliente notifica que ha realizado la transferencia',

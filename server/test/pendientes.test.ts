@@ -22,12 +22,13 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { setGeminiApiKey, setGlobalBillingMode } from '../src/aigateway';
+import { guardarTopeTotal } from '../src/topeia';
 import { buildApp } from '../src/app';
 import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -363,7 +364,7 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `presupuesto:${cambios.id}:cambios`)).toMatchObject({ tipo: 'presupuesto_cambios', gravedad: 'atencion', enlace: `/quotes/${cambios.id}` });
     expect(el(b, `presupuesto:${caduca.id}:caduca`)).toMatchObject({ tipo: 'presupuesto_caduca', gravedad: 'atencion' });
     expect(el(b, `presupuesto:${caduca.id}:caduca`).titulo).toContain('Caduca en 2 días');
-    expect(el(b, `presupuesto:${caduca.id}:caduca`).detalle).toContain('todavía no lo ha abierto');
+    expect(el(b, `presupuesto:${caduca.id}:caduca`).detalle).toContain('todavía no ha abierto el presupuesto');
     expect(el(b, `presupuesto:${borrador.id}:borrador`)).toMatchObject({ tipo: 'presupuesto_borrador', gravedad: 'info' });
     // Ni el enviado con margen ni el borrador de hoy son algo pendiente.
     expect(ids(b).filter((i) => i.includes(lejos.id) || i.includes(reciente.id))).toEqual([]);
@@ -469,6 +470,34 @@ describe('elementos de la bandeja', () => {
     expect(ids(b).filter((i) => i.includes(q.id))).toEqual([]);
   });
 
+  it('un traslado de dominio pagado se avisa hasta que el dominio está en la cuenta', async () => {
+    const quote = (unitCents: number, ext: string) => createQuote({ customerName: 'Cliente SL', title: 'Traslado', workspaceId: ws.id, lines: [{ label: `Traslado del dominio .${ext}`, qty: 1, unitCents, period: 'once' }] }, 'pruebas');
+    const aceptar = (id: string, pagado: number | null) => negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ?, paid_at = ? WHERE id = ?", Date.now() - DIA, pagado, id);
+    const com = quote(2000, 'com');
+    aceptar(com.id, null);
+    // Sin pagar, solo se reclama el cobro.
+    expect(ids(await bandeja())).not.toContain(`traslado:${com.id}`);
+    aceptar(com.id, Date.now() - HORA);
+    // Un .es no se paga hasta que caduque: basta con que esté aceptado.
+    const es = quote(0, 'es');
+    aceptar(es.id, null);
+    const b = await bandeja();
+    expect(el(b, `traslado:${com.id}`)).toMatchObject({ tipo: 'traslado_dominio', grupo: 'servicios', omitible: true, cuenta: { id: ws.id } });
+    expect(el(b, `traslado:${com.id}`).detalle).toContain('Pagado');
+    expect(el(b, `traslado:${es.id}`).detalle).toContain('Aceptado');
+    // Cada dominio añadido resuelve su traslado, no los demás.
+    const incorporar = (dominio: string) =>
+      negocioRun(
+        "INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, expira_at, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 'EUR', ?, ?, ?)",
+        `reg_${dominio}`, dominio, ws.id, Date.now() + 400 * DIA, Date.now(), Date.now(),
+      );
+    const traslados = async () => ids(await bandeja()).filter((i) => i.startsWith('traslado:'));
+    incorporar('trasladado.com');
+    expect(await traslados()).toEqual([`traslado:${es.id}`]);
+    incorporar('trasladado.es');
+    expect(await traslados()).toEqual([]);
+  });
+
   it('activaciones fallidas y atascadas', async () => {
     const fallida = trabajo('failed', Date.now() - 2 * HORA, 'Mailway ha rechazado el plan de correo.');
     const atascada = trabajo('pending', Date.now() - 2 * HORA, 'Mailway no responde.');
@@ -519,7 +548,7 @@ describe('elementos de la bandeja', () => {
     negocioRun('UPDATE workspaces SET dunning_stage = 3 WHERE id = ?', ws.id);
     b = await bandeja();
     expect(el(b, `cortada:${ws.id}`)).toMatchObject({ gravedad: 'atencion' });
-    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no se reactiva automáticamente');
+    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no se reactivan automáticamente');
     expect(ids(b)).not.toContain(`factura:${avisada}:avisada`);
   });
 
@@ -590,6 +619,15 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `ia:tope:${ws.id}`).titulo).toContain('90 %');
     expect(el(b, `ia:tope:${ws.id}`).detalle).toContain('90,00');
     expect(JSON.stringify(b)).not.toContain('12,34');
+    expect(deTipo(b, 'ia_tope_total')).toEqual([]);
+
+    // Tope total del operador: primero el aviso y, al alcanzarlo, urgente. Nunca el importe.
+    guardarTopeTotal(1_500);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'atencion', titulo: 'IA al 82 % del tope total' });
+    guardarTopeTotal(1_234);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'urgente' });
+    expect(JSON.stringify(await bandeja())).not.toContain('12,34');
+    guardarTopeTotal(5_000);
 
     // 100 €: el servicio del cliente está parado.
     uso(10_000 * 1e6, 1_234 * 1e6);
@@ -623,7 +661,7 @@ describe('elementos de la bandeja', () => {
     // Ni lo informativo ni lo que ya sale por sus datos se repite aquí.
     insertAlert({ severity: 'info', type: 'invoice_auto_issued', title: 'Factura emitida', message: 'FRA-1', workspace_id: ws.id });
     insertAlert({ severity: 'warning', type: 'ws_invoice_overdue', title: 'Factura vencida', message: 'FRA-2', workspace_id: ws.id });
-    insertAlert({ severity: 'critical', type: 'server_down', title: 'Servidor caído', message: 'Madrid 2' });
+    insertAlert({ severity: 'critical', type: 'server_down', title: 'Servidor sin respuesta', message: 'Madrid 2' });
     disco = { total: 1000, free: 110 };
 
     let b = await bandeja();
@@ -639,6 +677,30 @@ describe('elementos de la bandeja', () => {
     expect(el(b, 'disco:srv_local')).toMatchObject({ gravedad: 'urgente' });
     disco = { total: 1000, free: 500 };
     expect(ids(await bandeja())).not.toContain('disco:srv_local');
+  });
+
+  it('cada alerta va en su fila, con el enlace al sitio donde se arregla', async () => {
+    limpiar();
+    const proyecto = createProject('Tienda', 'tienda');
+    const servicio = createService(proyecto.id, 'web', 'web', 'image', {} as never);
+    insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'web se ha detenido', message: 'Código de salida 1' });
+    insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
+    insertAlert({ severity: 'warning', type: 'ia_interna', title: 'La IA interna está detenida', message: 'Anthropic ha rechazado la clave.' });
+    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no es válida o no tiene permiso.' });
+    insertAlert({ severity: 'warning', type: 'algo_nuevo', title: 'Aviso sin sitio propio', message: 'Detalle.' });
+
+    const b = await bandeja();
+    const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
+    expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
+    expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
+    expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
+    expect(fila('Aviso sin sitio propio').enlace).toBe('/alerts');
+
+    // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
+    insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    limpiar();
   });
 
   it('cada elemento trae lo que promete y nada que no deba salir', async () => {
@@ -692,11 +754,11 @@ describe('resumen diario', () => {
     expect(msg.subject).toBe('Resumen diario: 2 asuntos pendientes, 1 urgente');
     const texto = String(msg.text);
     expect(texto).toContain('Hay 2 asuntos pendientes en el panel: 1 urgente y 1 que requiere atención.');
-    expect(texto).toContain('Urgente: Activación fallida: Correo profesional · Cuenta A');
-    expect(texto).toContain('Atención: Solicitud sin contestar: Ruiz Asesores');
+    expect(texto).toContain('Servicios: 1 urgente');
+    expect(texto).toContain('Clientes y ventas: 1 que requiere atención');
     expect(texto).toContain('Abrir el panel: https://panel.nubimio.test');
-    // Lo urgente va antes que lo que solo requiere atención.
-    expect(texto.indexOf('Activación fallida')).toBeLessThan(texto.indexOf('Solicitud sin contestar'));
+    // Ni un nombre ni un asunto escrito por un cliente: solo cifras.
+    for (const ajeno of ['Ruiz Asesores', 'Cuenta A']) expect(texto).not.toContain(ajeno);
     expect(texto).not.toContain(IBAN);
     expect(solicitud.id).toBeTruthy();
 
@@ -767,12 +829,12 @@ describe('resumen diario', () => {
     expect(await enviarResumenDiario(a('2026-03-17', 9))).toMatchObject({ enviado: true });
   });
 
-  it('lleva como mucho 10 asuntos y dice que hay más', async () => {
+  it('con muchos asuntos da la cifra, sin enumerarlos', async () => {
     for (let i = 0; i < 13; i++) createRequest({ kind: 'quote', source: 'web_form', name: `Cliente ${i}`, email: `c${i}@cliente.test`, message: 'Hola' });
     expect(await enviarResumenDiario(a('2026-03-18', 9))).toEqual({ enviado: true, asuntos: 13 });
     const texto = String(resumenes()[0].msg.text);
-    expect(texto.match(/Atención: Solicitud sin contestar/g)).toHaveLength(10);
-    expect(texto).toContain('Estos son los 10 más urgentes. El resto está en el panel.');
+    expect(texto).toContain('Clientes y ventas: 13 que requieren atención');
+    expect(texto).not.toContain('Cliente 1');
   });
 
   it('«Enviar ahora» lo manda sin gastar el envío del día', async () => {
@@ -908,7 +970,8 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     r = await call('POST', `/api/quotes/${id}/paid`, admin, {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(await cerrar()).toBe(2);
-    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([]);
+    // Queda el trabajo pagado: lo cierra quien lo entrega.
+    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([`quote:${id}:trabajo`]);
   });
 
   it('el aviso de «cambios pedidos» se cierra al dejar de estar pendiente el presupuesto', async () => {
