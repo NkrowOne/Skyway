@@ -19,6 +19,7 @@ vi.mock('../src/mailer', async (importOriginal) => ({
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
+import { deshacerFin, terminarContrato } from '../src/fincontrato';
 import { alCambiarCantidad, buzonesContratados, buzonesContratadosTick, cuentasConBuzonesPorRevisar, ofertaBuzonAdicional, olvidarRevisionContratados } from '../src/buzonescontratados';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { olvidarCorreoCuenta } from '../src/cuentacorreo';
@@ -631,6 +632,22 @@ describe('cuentas por revisar', () => {
     expect(de(plan)).toEqual([expect.objectContaining({ tipo: 'plan_correo_insuficiente', gravedad: 'urgente' })]);
     expect(de(bien)).toEqual([]);
     expect(buzones(exceso)).toBe(4);
+  });
+
+  it('con el contrato terminado no se pide acordar nada, y si se anula el fin vuelve a salir', async () => {
+    const c = cuentaConCorreo(4);
+    cuota(c, prod.soloCorreo, 2);
+    await revisar();
+    const porRevisar = () => cuentasConBuzonesPorRevisar(100).some((x) => x.id === c.ws.id);
+    expect(porRevisar()).toBe(true);
+    await terminarContrato(c.ws.id);
+    await revisar();
+    expect(porRevisar()).toBe(false);
+    expect(buzones(c)).toBe(4);
+    await deshacerFin(c.ws.id);
+    await revisar();
+    expect(buzonesContratados(c.ws.id)).toBe(2);
+    expect(porRevisar()).toBe(true);
   });
 });
 

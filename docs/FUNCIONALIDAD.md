@@ -3675,7 +3675,7 @@ otra persona y claves de IA) para quien no es administrador.
     Área lo ofrece solo a esa cuenta y hasta lo que admite su plan, y su cuota
     empieza siempre al cobrar. Para regalar un buzón se le añade esa misma cuota a 0 €.
   - Nunca se elimina ni se suspende un buzón, y no cambia ningún cobro. Los creados
-    de más y los contratados que no caben en el plan salen en «Pendiente».
+    de más y los contratados que no caben en el plan salen en «Pendiente», salvo con el contrato terminado.
 - **Equipo**: lista de personas y proyectos de la cuenta; alta de un miembro por
   correo y proyectos asignados (con contraseña aleatoria que nadie conoce y una
   invitación por correo, `inviteSent`), cambio de proyectos y baja. Respeta el

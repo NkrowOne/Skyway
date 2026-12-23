@@ -23,6 +23,7 @@
 import { auditSystem } from './audit';
 import { aniversario, primeraRenovacion, unidadesCobradas } from './cuotaanual';
 import { buzonesPorUnidad, getMailwayLink, getProduct, listWorkspaceProjects, negocioAll, negocioGet, negocioRun } from './db';
+import { finDeContrato } from './legal';
 import { MailwayPlan, acceptedClientRefs, getInfo, mailwayConfigured, workspaceExternalRef } from './mailway';
 import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin, setClientContratados } from './mailwayplanes';
 import { ProductRow, SubscriptionRow } from './types';
@@ -302,13 +303,17 @@ export interface CuentaPorRevisar {
   planMax: number | null;
 }
 
-/** Cuentas con más buzones creados que contratados, o con más contratados de los que admite su plan de correo. */
+/**
+ * Cuentas con más buzones creados que contratados, o con más contratados de los que admite su plan de correo.
+ * Con el contrato terminado no hay nada que acordar con el cliente: sus cuotas están canceladas y su correo, retirado.
+ */
 export function cuentasConBuzonesPorRevisar(limite: number): CuentaPorRevisar[] {
   return negocioAll<CuentaPorRevisar>(
     `SELECT w.id, w.name AS nombre, b.contratados, COALESCE(b.creados, 0) AS creados, b.plan_max AS planMax
        FROM buzones_cuenta b JOIN workspaces w ON w.id = b.workspace_id
       WHERE b.creados > b.contratados OR b.contratados > b.plan_max
-      ORDER BY w.name LIMIT ?`,
-    limite,
-  );
+      ORDER BY w.name`,
+  )
+    .filter((c) => finDeContrato(c.id) === null)
+    .slice(0, limite);
 }
