@@ -406,6 +406,7 @@ en verde:
 | Plazo de impago cumplido con un pago por confirmar | no suspende; avisa |
 | Cobro con un enlace antiguo | concilia por el id de factura |
 | Cobro sobre factura anulada | no resucita; se audita y alerta |
+| Reclamación de tarjeta perdida o transferencia devuelta | la factura vuelve a estar pendiente siete días, con su número; el aviso repetido de Stripe no la paga |
 | Alta el día 16 de un mes de 31 | cuota prorrateada 16/31, no completa |
 | Cambio de Pro a Básico el día 25 de un mes de 31 | dos líneas: 24/31 de Pro + 7/31 de Básico = 79,68 € |
 | Tres tramos de plan en el mismo ciclo | tres líneas; la suma nunca supera el mes del plan más caro |

@@ -3,7 +3,8 @@
 # suspende se apunta antes en el disco: si muere de golpe (kill -9, falta de
 # memoria), nadie más sabría que está así por ella. Lo reanuda systemd en cuanto
 # acaba la copia, bien o mal («skyway copias reanudar», el ExecStopPost de las
-# unidades) y, si no hubiera podido, la copia siguiente.
+# unidades), o al volver el servidor si se apagó a mitad y, si no hubiera podido,
+# la copia siguiente.
 #
 # Lo carga copias.sh con «source»: usa sus funciones y variables.
 
@@ -98,8 +99,12 @@ congelado() { local g; g="$(grupo_de "$1")" && grupo_congelado "$g"; }
 
 # ---------- lo apuntado ----------
 
-# apuntar_suspendidos <pausa|parado> <contenedor>…
-apuntar_suspendidos() { printf "$1 %s\n" "${@:2}" >> "$ESTADO_DIR/suspendidos"; }
+# apuntar_suspendidos <pausa|parado> <contenedor>…: antes de tocarlos, y en el disco
+# de verdad (un corte de corriente se llevaría lo que siga en memoria).
+apuntar_suspendidos() {
+  printf "$1 %s\n" "${@:2}" >> "$ESTADO_DIR/suspendidos"
+  sync "$ESTADO_DIR/suspendidos" "$ESTADO_DIR" 2>/dev/null || true
+}
 
 sigue_suspendido() {
   case "$1" in
@@ -150,6 +155,9 @@ reanudar_olvidados() {
   [[ -s "$ESTADO_DIR/suspendidos" ]] || return 0
   while read -r tipo c; do
     if [[ "$tipo" == parado ]]; then
+      # Si se estaba rehaciendo su almacén (borrado-correo.sh), antes se detiene:
+      # los dos a la vez sobre el mismo volumen podrían perder correo.
+      docker rm -f mailway-almacen >/dev/null 2>&1 || true
       mantenimiento_mailway quitar
       # La parada pudo quedarse a medias: Docker la termina aunque la copia ya no exista.
       docker stop -t 120 "$c" >/dev/null 2>&1 || true
@@ -176,4 +184,37 @@ cmd_reanudar() {
   localizar_skyway
   localizar_mailway
   reanudar_olvidados
+}
+
+# ---------- al volver el servidor ----------
+
+# Lo que detuvo una copia, Docker no lo arranca tras un corte de corriente: para él,
+# alguien lo paró a propósito. El correo seguiría así hasta la copia siguiente.
+UNIDAD_ARRANQUE='skyway-copias-arranque'
+
+# instalar_unidad_arranque <ExecStart sin la orden>
+instalar_unidad_arranque() {
+  escribir_atomico "$SYSTEMD_DIR/$UNIDAD_ARRANQUE.service" 644 <<EOF
+# Generado por «skyway copias activar» o «preparar»: no lo edites a mano.
+[Unit]
+Description=Reanudar lo que dejó parado una copia al apagarse el servidor
+After=docker.service
+ConditionFileNotEmpty=${ESTADO_DIR//%/%%}/suspendidos
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$1 reanudar --auto
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl enable "$UNIDAD_ARRANQUE.service" >/dev/null 2>&1 || warn "No se ha podido activar la reanudación de los servicios al arrancar el servidor."
+}
+
+quitar_unidad_arranque() {
+  [[ -f "$SYSTEMD_DIR/$UNIDAD_ARRANQUE.service" ]] || return 0
+  systemctl disable "$UNIDAD_ARRANQUE.service" >/dev/null 2>&1 || true
+  rm -f "${SYSTEMD_DIR:?}/${UNIDAD_ARRANQUE:?}.service"
 }

@@ -22,6 +22,9 @@
  * - Mientras dura el corte nada vuelve a poner en marcha la web sin que la
  *   administración la inicie: los despliegues quedan retenidos y el propietario
  *   no puede iniciarla (`cortado.ts`). Al levantarlo se despliega lo retenido.
+ * - Un contrato terminado cierra también la recepción del correo, después: al
+ *   acabar el plazo de descarga o cuando el cliente lo pide por escrito
+ *   (`programarRecepcion`). Mientras tanto, lo que llega se guarda para él.
  * - Las bases de datos no se paran: no sirven nada al público y pararlas solo
  *   arriesga los datos. Tampoco el proyecto de Mailway, aunque sea de la cuenta.
  */
@@ -32,7 +35,7 @@ import { getProject, getService, getWorkspace, listServices, listWorkspaceProjec
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
 import { enOtroServidor } from './enotroservidor';
-import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
+import { MailwayError, getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientReceptionClosed, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
 import { safeParse } from './util';
 
@@ -45,6 +48,9 @@ interface FilaCorte {
   web_hecho: number;
   correo_hecho: number;
   correo_clientes: string;
+  /** Desde cuándo sus buzones rechazan el correo que llega; null, lo reciben. */
+  recepcion_at: number | null;
+  recepcion_hecho: number;
   intentos: number;
   ultimo_error: string | null;
 }
@@ -105,8 +111,9 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, mot
   if (actual) {
     // Al cambiar de objetivo, cada parte vuelve a estar por hacer. La lista de
     // clientes de Mailway suspendidos se conserva: es lo que hay que reactivar.
+    // La recepción no: Mailway la abre al reactivar el cliente.
     negocioRun(
-      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
+      'UPDATE cortes_impago SET objetivo = ?, motivo = ?, web_hecho = 0, correo_hecho = 0, recepcion_at = NULL, recepcion_hecho = 1, intentos = 0, ultimo_error = NULL, updated_at = ? WHERE workspace_id = ?',
       objetivo,
       motivo,
       ahora,
@@ -134,10 +141,32 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte, mot
 export function levantarCorteDeContrato(workspaceId: string): void {
   if (corteDeCuenta(workspaceId) !== 'contrato') return;
   if ((getWorkspace(workspaceId)?.dunning_stage ?? 0) >= 2) {
+    // Por impago no se accede al correo, pero se sigue recibiendo.
+    programarRecepcion(workspaceId, false);
     negocioRun("UPDATE cortes_impago SET motivo = 'impago', updated_at = ? WHERE workspace_id = ?", Date.now(), workspaceId);
     return;
   }
   programarCorte(workspaceId, 'activo', 'contrato');
+}
+
+/** Estado de la recepción de correo de un contrato terminado; null si su corte no es ese o no ha cerrado ningún buzón. */
+export function recepcionDe(workspaceId: string): { cerradaAt: number | null; aplicada: boolean } | null {
+  const f = negocioGet<FilaCorte>("SELECT * FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'suspendido' AND motivo = 'contrato'", workspaceId);
+  if (!f || safeParse<string[]>(f.correo_clientes, []).length === 0) return null;
+  return { cerradaAt: f.recepcion_at, aplicada: f.recepcion_hecho === 1 };
+}
+
+/**
+ * Los buzones de un contrato terminado dejan de recibir correo, o vuelven a
+ * recibirlo. Como el corte: se anota antes de tocar nada y se repite hasta que
+ * Mailway lo tenga. Devuelve si ha cambiado algo.
+ */
+export function programarRecepcion(workspaceId: string, cerrada: boolean, ahora = Date.now()): boolean {
+  const actual = recepcionDe(workspaceId);
+  if (!actual || (actual.cerradaAt !== null) === cerrada) return false;
+  negocioRun('UPDATE cortes_impago SET recepcion_at = ?, recepcion_hecho = 0, intentos = 0, updated_at = ? WHERE workspace_id = ?', cerrada ? ahora : null, ahora, workspaceId);
+  trasGuardar(() => void aplicarCorte(workspaceId).catch(() => undefined));
+  return true;
 }
 
 /**
@@ -196,6 +225,18 @@ async function reactivarCorreo(f: FilaCorte): Promise<void> {
     await setClientSuspended(id, false);
     quedan.splice(quedan.indexOf(id), 1);
     negocioRun('UPDATE cortes_impago SET correo_clientes = ? WHERE workspace_id = ?', JSON.stringify(quedan), f.workspace_id);
+  }
+}
+
+async function aplicarRecepcion(f: FilaCorte): Promise<void> {
+  if (!mailwayConfigured()) throw new Error('Mailway no está configurado: la recepción de correo no se ha cambiado.');
+  for (const id of safeParse<string[]>(f.correo_clientes, [])) {
+    try {
+      await setClientReceptionClosed(id, f.recepcion_at !== null);
+    } catch (err) {
+      // Eliminado en Mailway: sin cliente no hay buzones que cerrar.
+      if (!(err instanceof MailwayError && err.status === 404)) throw err;
+    }
   }
 }
 
@@ -278,6 +319,7 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
   if (enCurso.has(workspaceId)) return;
   enCurso.add(workspaceId);
   const f = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
+  let r: FilaCorte | undefined;
   try {
     if (!f) return;
     const ws = getWorkspace(workspaceId);
@@ -296,6 +338,17 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
         auditSystem(ACCIONES[f.motivo][suspender ? 'correoFuera' : 'correoDentro'], ws.name, { type: 'workspace', id: workspaceId });
       } catch (err) {
         errores.push(`correo: ${errorTexto(err)}`);
+      }
+    }
+    // Después del acceso: solo se cierra la recepción de un cliente ya suspendido.
+    r = suspender ? negocioGet<FilaCorte>("SELECT * FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'suspendido' AND correo_hecho = 1 AND recepcion_hecho = 0", workspaceId) : undefined;
+    if (r) {
+      try {
+        await aplicarRecepcion(r);
+        const hecho = negocioRun('UPDATE cortes_impago SET recepcion_hecho = 1 WHERE workspace_id = ? AND recepcion_at IS ?', workspaceId, r.recepcion_at);
+        if (hecho > 0) auditSystem(r.recepcion_at === null ? 'contrato_recepcion_abierta' : 'contrato_recepcion_cerrada', ws.name, { type: 'workspace', id: workspaceId });
+      } catch (err) {
+        errores.push(`recepción de correo: ${errorTexto(err)}`);
       }
     }
     if (!f.web_hecho) {
@@ -334,8 +387,9 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
       return;
     }
     const final = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
-    if (final && final.objetivo === f.objetivo && final.web_hecho && final.correo_hecho) {
+    if (final && final.objetivo === f.objetivo && final.web_hecho && final.correo_hecho && final.recepcion_hecho) {
       resolveAlertsByDedupe(dedupe);
+      if (final.ultimo_error !== null) negocioRun('UPDATE cortes_impago SET intentos = 0, ultimo_error = NULL WHERE workspace_id = ?', workspaceId);
       // Reactivada del todo: la fila ya no hace falta (la de los servicios se vació al arrancarlos).
       if (final.objetivo === 'activo' && safeParse<string[]>(final.correo_clientes, []).length === 0) {
         negocioRun("DELETE FROM cortes_impago WHERE workspace_id = ? AND objetivo = 'activo'", workspaceId);
@@ -348,8 +402,9 @@ export async function aplicarCorte(workspaceId: string): Promise<void> {
   }
   // Lo contrario se ha pedido mientras trabajaba (deshacer el fin del contrato
   // recién puesto, un pago): se hace ya, sin esperar al ciclo siguiente.
-  const ahora = negocioGet<{ objetivo: ObjetivoCorte }>('SELECT objetivo FROM cortes_impago WHERE workspace_id = ?', workspaceId);
-  if (f && ahora && ahora.objetivo !== f.objetivo) await aplicarCorte(workspaceId);
+  const ahora = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
+  const otraRecepcion = !!ahora && ahora.correo_hecho === 1 && ahora.recepcion_hecho === 0 && ahora.recepcion_at !== r?.recepcion_at;
+  if (f && ahora && (ahora.objetivo !== f.objetivo || otraRecepcion)) await aplicarCorte(workspaceId);
 }
 
 /** Ciclo de 10 minutos: retoma cada corte o reactivación pendiente. Nunca lanza. */
@@ -357,7 +412,7 @@ export async function cortesImpagoTick(): Promise<void> {
   let pendientes: { workspace_id: string }[] = [];
   try {
     levantarAlVolver();
-    pendientes = negocioAll<{ workspace_id: string }>('SELECT workspace_id FROM cortes_impago WHERE web_hecho = 0 OR correo_hecho = 0');
+    pendientes = negocioAll<{ workspace_id: string }>('SELECT workspace_id FROM cortes_impago WHERE web_hecho = 0 OR correo_hecho = 0 OR recepcion_hecho = 0');
   } catch {
     return;
   }

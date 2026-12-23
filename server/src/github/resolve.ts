@@ -45,6 +45,8 @@ export interface GitAuth {
   detail: string | null;
   /** Aviso de una configuración rota (conector borrado, instalación caída). */
   warning: string | null;
+  /** Quién conectó la cuenta de GitHub, si es una conexión del proyecto; null con las globales y sin credencial. */
+  creadaPor: string | null;
 }
 
 /**
@@ -114,6 +116,7 @@ export async function resolveGitAuth(
           source: 'app',
           detail: `Clonando con la GitHub App instalada en @${row.account_login}`,
           warning: row.suspended ? `La instalación de @${row.account_login} está suspendida en GitHub.` : null,
+          creadaPor: row.project_id === null ? null : row.created_by,
         };
       } catch (err: any) {
         return {
@@ -121,6 +124,7 @@ export async function resolveGitAuth(
           source: globalToken ? 'global' : 'none',
           detail: null,
           warning: `No se pudo obtener el token de la GitHub App (${err?.message || err}). Se intenta con el token global.`,
+          creadaPor: null,
         };
       }
     }
@@ -133,6 +137,7 @@ export async function resolveGitAuth(
         fija && fija.project_id === null
           ? 'La conexión de GitHub de este servicio es del administrador y solo se utiliza con un repositorio que haya configurado él: conecta en este proyecto una cuenta de GitHub con acceso al repositorio.'
           : 'La conexión de GitHub de este servicio ya no existe: se utiliza el token global si está configurado.',
+      creadaPor: null,
     };
   }
 
@@ -146,6 +151,7 @@ export async function resolveGitAuth(
         source: 'connector',
         detail: `Clonando con el conector de GitHub «${connector.name}» (@${connector.gh_login})`,
         warning: null,
+        creadaPor: connector.created_by,
       };
     }
     return {
@@ -153,6 +159,7 @@ export async function resolveGitAuth(
       source: globalToken ? 'global' : 'none',
       detail: null,
       warning: 'El conector de GitHub de este servicio ya no existe: se utiliza el token global si está configurado.',
+      creadaPor: null,
     };
   }
 
@@ -165,13 +172,14 @@ export async function resolveGitAuth(
         source: 'app',
         detail: `Clonando con la GitHub App instalada en @${auto.account_login}`,
         warning: null,
+        creadaPor: auto.project_id === null ? null : auto.created_by,
       };
     } catch {
       /* se cae al token global, como cualquier otro fallo de credencial */
     }
   }
 
-  return { token: globalToken, source: globalToken ? 'global' : 'none', detail: null, warning: null };
+  return { token: globalToken, source: globalToken ? 'global' : 'none', detail: null, warning: null, creadaPor: null };
 }
 
 /**

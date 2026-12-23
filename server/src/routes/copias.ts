@@ -22,6 +22,7 @@ import {
   SituacionCopias,
   situacionCopias,
 } from '../copiasexternas';
+import { comprobarAccesoOperador, guardarRepositoriosAdicionales, repositoriosAdicionales, repositoriosSchema } from '../copiasrepositorios';
 import { getProject, getService, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
@@ -294,6 +295,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
             ...e,
             proyectos: e.proyectos.map((p) => ({ ...p, enPanel: enPanel.has(p.id) })),
           })) ?? null,
+        repositorios: repositoriosAdicionales(),
       };
     });
 
@@ -551,6 +553,32 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
       audit(req, 'copias_externas_ajustes', { type: 'system', id: 'copias-externas', detail: detalle });
       reply.code(202);
       return { ok: true, peticion: { id: escrita.id, accion: 'ajustes' } };
+    });
+
+    /**
+     * Repositorios que la copia diaria guarda además de los que se despliegan.
+     * Exige sesión de navegador (condición de Ciberseguridad): decide qué código
+     * de la empresa sale del servidor.
+     */
+    secured.put('/api/system/copias-externas/repositorios', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const parsed = z.object({ repositorios: repositoriosSchema }).strict().safeParse(req.body ?? {});
+      if (!parsed.success) return reply.code(400).send({ error: mensajeValidacion(parsed.error), code: 'repositorios_no_validos' });
+      const { repositorios } = parsed.data;
+      const anteriores = repositoriosAdicionales();
+      const tenia = new Set(anteriores.map((r) => r.toLowerCase()));
+      // Solo los nuevos: con GitHub caído, uno que ya estaba no impide quitar otro.
+      for (const r of repositorios.filter((x) => !tenia.has(x.toLowerCase()))) {
+        const motivo = await comprobarAccesoOperador(r);
+        if (motivo) return reply.code(400).send({ error: `${r}: ${motivo}`, code: 'repositorio_sin_acceso' });
+      }
+      guardarRepositoriosAdicionales(repositorios);
+      const quedan = new Set(repositorios.map((r) => r.toLowerCase()));
+      const detalle = [
+        ...repositorios.filter((r) => !tenia.has(r.toLowerCase())).map((r) => `añadido ${r}`),
+        ...anteriores.filter((r) => !quedan.has(r.toLowerCase())).map((r) => `quitado ${r}`),
+      ].join(' · ');
+      if (detalle) audit(req, 'copias_externas_repositorios', { type: 'system', id: 'copias-externas', detail: detalle });
+      return { ok: true, repositorios };
     });
 
     /**

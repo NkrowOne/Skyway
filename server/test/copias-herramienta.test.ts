@@ -214,7 +214,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
     expect(fetchFalso.mock.calls.length).toBe(llamadas);
 
     const inv = JSON.parse(r.out[0]) as Json;
-    expect(Object.keys(inv)).toEqual(['formato', 'producto', 'version', 'ajustes', 'proyectos']);
+    expect(Object.keys(inv)).toEqual(['formato', 'producto', 'version', 'ajustes', 'proyectos', 'repositorios']);
     expect(inv).toMatchObject({ formato: 1, producto: 'skyway', version: config.version });
     expect(inv.ajustes).toEqual({ serverIp: ANTERIOR, serverIpv6: '2001:db8::7', rootDomain: 'ejemplo.com', cloudflare: true });
 
@@ -253,6 +253,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       puerto: null,
       salud: null,
       imagen: null,
+      repositorio: null,
     });
     expect(servicio(docs)).toMatchObject({
       plantilla: 'mongo',
@@ -275,6 +276,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       puerto: null,
       salud: null,
       imagen: null,
+      repositorio: null,
     });
     // Repositorio: réplicas, volumen persistente y el despliegue que corre.
     expect(servicio(web)).toEqual({
@@ -293,6 +295,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       // La que declara su repositorio, con la que comprueba Skyway al desplegar.
       salud: '/salud',
       imagen: null,
+      repositorio: 'acme/web',
     });
     expect(servicio(worker)).toMatchObject({ contenedores: ['skyway-web-acme-worker'], volumenes: [], despliegue: null, imagen: null });
     // Imagen: la configurada, detenido adrede, con sus réplicas y volúmenes.
@@ -311,6 +314,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       puerto: null,
       salud: null,
       imagen: 'nginx:1.27',
+      repositorio: null,
     });
   });
 

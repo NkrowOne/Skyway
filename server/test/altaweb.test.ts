@@ -97,6 +97,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
 
 import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
+import { vistaCorreoCuenta } from '../src/cuentacorreo';
 import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
 import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -1083,6 +1084,21 @@ describe('«Solo correo»', () => {
     }
     const vista = (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
     expect(vista.registros.find((r: Json) => r.valor === valor).aviso).toContain(`más de un registro ${nombre}`);
+  });
+
+  it('lo que crea el alta se ve en el Área de clientes sin esperar a que caduque lo guardado', async () => {
+    const { email, workspaceId } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    const enSuArea = async () => {
+      const v = await vistaCorreoCuenta(workspaceId, { canManage: true });
+      return v.enabled ? [v.domains.map((d) => d.domain), v.mailboxes.map((b) => b.email)] : null;
+    };
+    expect(await enSuArea()).toEqual([[], []]);
+    const d = 'gestoria-al-momento.es';
+    await conDominio(token, d);
+    expect(await enSuArea()).toEqual([[d], []]);
+    await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['ana'] });
+    expect(await enSuArea()).toEqual([[d], [`ana@${d}`]]);
   });
 
   it('sin dominio propio pide uno nuevo: se compra tras el cobro y el correo queda activo, sin web', async () => {

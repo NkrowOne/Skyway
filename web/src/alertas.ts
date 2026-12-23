@@ -1,11 +1,11 @@
 import type { Alert } from './types';
-import { tipoAlerta } from './utils';
 
 const GRAVEDAD: Record<string, number> = { critical: 0, warning: 1, info: 2 };
 
 export interface GrupoAlertas<A extends Alert = Alert> {
   clave: string;
   type: string;
+  nombre: string | null;
   severity: Alert['severity'];
   alertas: A[];
   /** Lo que distingue cada alerta dentro del grupo («Bar La Plaza»), en el mismo orden. */
@@ -37,7 +37,7 @@ const iguales = <A>(lista: readonly A[], valor: (a: A) => string | null): string
 export function agruparAlertas<A extends Alert>(alertas: readonly A[]): GrupoAlertas<A>[] {
   const grupos = new Map<string, A[]>();
   for (const a of alertas) {
-    const clave = tipoAlerta(a.type) === 'Aviso' ? a.id : `${a.type}:${a.severity}`;
+    const clave = a.nombre ? `${a.type}:${a.severity}` : a.id;
     const grupo = grupos.get(clave);
     if (grupo) grupo.push(a);
     else grupos.set(clave, [a]);
@@ -48,6 +48,7 @@ export function agruparAlertas<A extends Alert>(alertas: readonly A[]): GrupoAle
       return {
         clave,
         type: orden[0].type,
+        nombre: orden[0].nombre ?? null,
         severity: orden[0].severity,
         alertas: orden,
         asuntos: asuntosDe(orden.map((a) => a.title)),

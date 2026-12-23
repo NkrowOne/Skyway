@@ -124,6 +124,8 @@ interface SituacionCopias {
   receptor: boolean;
   /** Huella de la clave pública del servidor, para compararla con «sudo skyway copias huella». */
   huellaClave: string | null;
+  /** Repositorios que la copia diaria guarda además de los que se despliegan. */
+  repositorios: string[];
 }
 
 type Proveedor = 'drive' | 'backblaze' | 'otro';
@@ -851,6 +853,76 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         {ocupada && <span className="text-xs text-subtle">{ocupada}</span>}
       </div>
     </form>
+  );
+}
+
+/** Código de la empresa que no despliega ningún servicio. Se guarda en Skyway: no pasa por el servidor. */
+function OtrosRepositorios({ repositorios }: { repositorios: string[] }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [nuevo, setNuevo] = useState('');
+  const guardar = useMutation({
+    mutationFn: (lista: string[]) => api.put<{ ok: boolean }>('/system/copias-externas/repositorios', { repositorios: lista }),
+    onSuccess: (_r, lista) => {
+      const anade = lista.length > repositorios.length;
+      if (anade) setNuevo('');
+      toast(anade ? 'Repositorio añadido. Se guardará en la próxima copia diaria.' : 'Repositorio retirado de las próximas copias.', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const escrito = nuevo.trim();
+
+  return (
+    <div>
+      <h3 className="mb-1 text-sm font-semibold">Otros repositorios</h3>
+      <p className="mb-2.5 text-xs leading-5 text-subtle">
+        La copia diaria guarda el código de las webs que se despliegan desde GitHub. Añade aquí los repositorios de la empresa que no
+        despliega ningún servicio.
+      </p>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3.5">
+        {repositorios.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {repositorios.map((r) => (
+              <li key={r} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 break-all font-mono text-xs">{r}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0"
+                  disabled={guardar.isPending}
+                  onClick={() => guardar.mutate(repositorios.filter((x) => x !== r))}
+                  aria-label={`Quitar ${r}`}
+                >
+                  Quitar
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (escrito) guardar.mutate([...repositorios, escrito]);
+          }}
+        >
+          <input
+            className="input min-w-0 flex-1 basis-56 font-mono text-xs"
+            value={nuevo}
+            onChange={(e) => setNuevo(e.target.value)}
+            placeholder="propietario/repositorio"
+            aria-label="Repositorio de GitHub que se añade a las copias"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+          <Button type="submit" size="sm" variant="secondary" loading={guardar.isPending} disabled={!escrito}>
+            Añadir
+          </Button>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -1585,6 +1657,8 @@ export default function CopiasExternas() {
           <FormAjustes key={`${programacion?.hora ?? ''}-${estado.retencion?.diarias ?? ''}-${estado.retencion?.semanales ?? ''}-${estado.retencion?.mensuales ?? ''}`} datos={datos} />
         </div>
       )}
+
+      <OtrosRepositorios repositorios={datos.repositorios ?? []} />
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Copias disponibles</h3>

@@ -47,6 +47,7 @@ borrar_correo_eliminado() {
   [[ -f "$MAILWAY_DIR/deploy/.almacen-pendiente" ]] || return 0
 
   mantenimiento_mailway on
+  apuntar_suspendidos parado mailway-mail
   if docker stop -t 120 mailway-mail >/dev/null 2>&1; then
     PARADOS+=(mailway-mail)
     REHACIENDO_ALMACEN=1

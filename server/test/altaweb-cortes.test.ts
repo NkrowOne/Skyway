@@ -117,7 +117,7 @@ import { closeDb, createDeployment, createProject, createService, createUser, in
 import { MAILWAY_SETTING, createDomain, createMailbox, ensureClient, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { generatePortalKey } from '../src/portalauth';
 import { runProvisionJobs } from '../src/provision';
-import { getQuote, quotePublicUrl } from '../src/quotes';
+import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import { MAX_BYTES_SITIO, escribirArchivo, listarSitio } from '../src/sitios';
 import type { ImageConfig } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -640,6 +640,20 @@ describe('lo que hace una persona a la vez', () => {
     const extras = negocioAll<{ id: string }>("SELECT id FROM quotes WHERE workspace_id = ? AND id <> ? AND status <> 'cancelled'", c.ws, getAlta(c.altaId)!.quote_id!);
     expect(extras.map((q) => q.id)).toEqual([getAlta(c.altaId)!.extra_quote_id]);
     expect(correosA(c.email, 'resupuesto').slice(antes).filter((m) => m.subject.startsWith('Tu presupuesto'))).toHaveLength(1);
+  });
+
+  it('«dominio nuevo» con el correo caído: su presupuesto llega cuando vuelve, una sola vez', async () => {
+    const c = await cliente(false);
+    const suyos = () => correosA(c.email, 'resupuesto').filter((m) => m.subject.startsWith('Tu presupuesto')).length;
+    const antes = suyos();
+    smtp.caido = true;
+    expect((await post(`/api/portal/altas/${c.token}/nuevo`, portal, { extension: 'es' })).status).toBe(200);
+    smtp.caido = false;
+    expect(suyos()).toBe(antes);
+    await quotesTick();
+    await quotesTick();
+    expect(suyos()).toBe(antes + 1);
+    expect(getQuote(getAlta(c.altaId)!.extra_quote_id!)).toMatchObject({ status: 'sent', envio_pendiente: 0 });
   });
 
   it('un dominio cobrado que ningún alta espera avisa siempre a la administración', async () => {

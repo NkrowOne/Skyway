@@ -233,6 +233,9 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   contrato_fin_fallido: { cat: 'account', admin: 'Fin del contrato o su aviso pendiente de reintento' },
   contrato_fin_avisado_otra_via: { cat: 'account', admin: 'Cliente avisado del fin del contrato por otra vía' },
   contrato_correo_cerrado: { cat: 'account', admin: 'Acceso al correo cerrado por el fin del contrato', cliente: fijo('Acceso al correo cerrado', 'Tu contrato ha terminado. Los mensajes se conservan durante el plazo de descarga.') },
+  contrato_recepcion_admin: { cat: 'account', admin: 'Recepción de correo cambiada a petición del cliente' },
+  contrato_recepcion_cerrada: { cat: 'account', admin: 'Recepción de correo cerrada', cliente: fijo('Tus buzones ya no reciben correo') },
+  contrato_recepcion_abierta: { cat: 'account', admin: 'Recepción de correo abierta', cliente: fijo('Tus buzones vuelven a recibir correo') },
   contrato_correo_abierto: { cat: 'account', admin: 'Acceso al correo restablecido', cliente: fijo('Acceso al correo restablecido') },
   contrato_pago_recibido: { cat: 'billing', admin: 'Pago recibido con el contrato terminado', cliente: fijo('Pago recibido') },
   supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
@@ -381,6 +384,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
       return { title: 'Factura rectificada', ...(m ? { detail: `Rectifica la factura ${m[1]}.` } : {}) };
     },
   },
+  // Al cliente se lo cuenta el propio cobro (`mapCobroRetirado`).
+  invoice_payment_withdrawn: { cat: 'billing', admin: 'Cobro de una factura retirado por el banco' },
   invoice_emailed: { cat: 'email', admin: 'Factura enviada por correo', cliente: fijo('Factura enviada por correo') },
   invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
   overdue_notice_confirmed: { cat: 'account', admin: 'Confirmado que el cliente conoce el impago' },
@@ -603,6 +608,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   connector_created: 'Conector creado',
   connector_deleted: 'Conector eliminado',
   copias_externas_ajustes: 'Ajustes de las copias externas cambiados',
+  copias_externas_repositorios: 'Otros repositorios de las copias externas cambiados',
   copias_externas_configuracion: 'Destino de las copias externas configurado',
   copias_externas_kit_descargado: 'Kit de copias externas descargado',
   copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
@@ -612,7 +618,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   registros_recorte_desactivado: 'Eliminación de registros antiguos desactivada',
   orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
   contenedores_encendidos: 'Contenedores encendidos tras un reinicio',
-  traefik_encendido: 'Entrada de las webs encendida: estaba parada',
+  traefik_encendido: 'Entrada de las webs encendida de nuevo',
   cuenta_panel: 'Panel de Nubimio abierto con la cuenta',
   data_migration_canceled: 'Migración de datos cancelada',
   data_migration_started: 'Migración de datos iniciada',
@@ -1102,6 +1108,21 @@ function mapFactura(evento: 'issued' | 'paid') {
   };
 }
 
+/** El cobro que tuvo una factura y su retirada: al volver a estar pendiente, la propia factura ya no los recuerda. */
+function mapCobroRetirado(evento: 'paid' | 'withdrawn') {
+  return (f: Fila): Mapeado => {
+    const numero = texto(f.number) || 'sin número';
+    const title = evento === 'paid' ? `Factura ${numero} pagada` : `Pago de la factura ${numero} devuelto por el banco`;
+    const detail = `Importe: ${dinero(num(f.importe_cents), texto(f.currency))}`;
+    return {
+      category: 'billing',
+      link: { type: 'invoice', id: texto(f.invoice_id) },
+      admin: { title, detail, actor: 'sistema' },
+      cliente: { title, detail },
+    };
+  };
+}
+
 const TITULO_SOLICITUD: Record<string, string> = {
   quote: 'Solicitud de presupuesto enviada',
   change: 'Solicitud de cambio enviada',
@@ -1301,6 +1322,21 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
       ts: `i.${columna}`,
       idCol: 'i.id',
       map: mapFactura(evento),
+    });
+  }
+  for (const [evento, columna] of [
+    ['paid', 'cobrado_at'],
+    ['withdrawn', 'retirado_at'],
+  ] as const) {
+    lista.push({
+      prefix: evento === 'paid' ? 'cr-p:' : 'cr-r:',
+      select: 'c.id, c.invoice_id, c.importe_cents, i.number, i.currency',
+      from: 'cobros_retirados c JOIN workspace_invoices i ON i.id = c.invoice_id',
+      where: 'c.workspace_id = ?',
+      params: [workspaceId],
+      ts: `c.${columna}`,
+      idCol: 'c.id',
+      map: mapCobroRetirado(evento),
     });
   }
 

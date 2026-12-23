@@ -14,6 +14,8 @@ on:
       - 'scripts/ordenes/**'
       - 'scripts/parches/**'
       - 'server/src/tools/copias.ts'
+      - 'server/src/copiasrepositorios.ts'
+      - 'server/src/deploy/paqueterepo.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
   pull_request:
@@ -23,6 +25,8 @@ on:
       - 'scripts/ordenes/**'
       - 'scripts/parches/**'
       - 'server/src/tools/copias.ts'
+      - 'server/src/copiasrepositorios.ts'
+      - 'server/src/deploy/paqueterepo.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
   schedule:
@@ -49,10 +53,14 @@ jobs:
           persist-credentials: false
       - name: shellcheck
         run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh
+      - name: Con qué herramientas se restaura cada copia
+        run: sudo bash scripts/copias/prueba-herramientas.sh
       - name: Ensayo de restauración (PostgreSQL y Stalwart de verdad)
         run: sudo bash scripts/copias/prueba-ensayo.sh
       - name: La pausa de las copias no corta ninguna web (Traefik de verdad)
         run: sudo bash scripts/copias/prueba-pausa.sh
+      - name: Lo que paró una copia vuelve tras apagarse el servidor (systemd de verdad)
+        run: sudo bash scripts/copias/prueba-arranque.sh
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh

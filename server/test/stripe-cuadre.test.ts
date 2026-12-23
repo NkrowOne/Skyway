@@ -154,7 +154,7 @@ describe('informe del mes', () => {
     expect(r.statusCode).toBe(200);
     const j: Json = r.json();
     expect(j.cobros).toHaveLength(2);
-    expect(j.totales).toEqual([{ currency: 'EUR', bruto: 17100, comision: 294, neto: 16806, ingresado: 16806, sinCuadrar: 0 }]);
+    expect(j.totales).toEqual([{ currency: 'EUR', bruto: 17100, comision: 294, neto: 16806, ingresado: 16806, sinCuadrar: 0, retirado: 0 }]);
     expect((await app.inject({ method: 'GET', url: '/api/accounting/stripe?year=1999', headers: admin })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: '/api/accounting/stripe?year=2026' })).statusCode).toBe(401);
   });

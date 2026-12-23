@@ -43,6 +43,8 @@ export IMAGEN_AUX=alpine:3.22.2
 source "$DIR/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR/ensayo.sh"
+# shellcheck source=scripts/copias/repositorios.sh
+source "$DIR/repositorios.sh"
 
 terminar() { docker rm -fv ensayo-origen >/dev/null 2>&1 || true; docker rmi -f ensayo-skyway-falso >/dev/null 2>&1 || true; limpiar_ensayo; rm -rf "$TMP"; }
 trap terminar EXIT
@@ -159,6 +161,28 @@ empezar; comprobar "Una web que no está en la copia se dice" falla_con "no tien
 limpiar_ensayo
 comprobar "No queda la imagen del ensayo" bash -c '! docker image inspect "$1" >/dev/null 2>&1' _ "$IMAGEN_WEB_ENSAYO"
 docker image rm ensayo-web-prueba:1 >/dev/null
+
+echo "== Código de una web =="
+# Dos commits: el publicado es el primero; lo que se recupera los lleva todos.
+git init -q -b main "$TMP/codigo"
+git_de_prueba() { git -C "$TMP/codigo" -c user.email=p@p -c user.name=p "$@"; }
+git_de_prueba commit -q --allow-empty -m uno; publicado="$(git_de_prueba rev-parse HEAD)"; git_de_prueba commit -q --allow-empty -m dos
+mkdir -p "$TMP/web-codigo/repositorios/Prueba" "$TMP/web-cortada/repositorios/Prueba"
+git_de_prueba bundle create --quiet "$TMP/web-codigo/repositorios/Prueba/web.bundle" --all
+head -c 150 "$TMP/web-codigo/repositorios/Prueba/web.bundle" > "$TMP/web-cortada/repositorios/Prueba/web.bundle"
+manifiesto_codigo() { # manifiesto_codigo <carpeta> <commit publicado>
+  jq -n --arg s "$1" --arg c "$2" '{elementos: [{tipo: "repositorio", estado: "ok", proyecto: "prj_w", servicio: "svc_otro", repositorio: "Prueba/web", snapshot: $s, ruta: "/repositorios/Prueba/web.bundle"}],
+    skyway: {inventario: {proyectos: [{id: "prj_w", servicios: [{id: "svc_w", repositorio: "prueba/Web", despliegue: {commit: $c}}, {id: "svc_sin", repositorio: null}]}]}}}' > "$MANIFIESTO"
+}
+manifiesto_codigo web-codigo "$publicado"; empezar
+comprobar "El código se recupera, también si lo comparte con otro servicio del proyecto" ensayar_codigo svc_w
+comprobar "con todos sus commits y el publicado" test "$(ultimo)" = "Código de prueba/Web recuperado: 2 commits, con el publicado (${publicado:0:7})."
+manifiesto_codigo web-codigo 1111111111111111111111111111111111111111; empezar
+comprobar "Si le falta el commit publicado, falla" falla_con "le falta el commit publicado (1111111)" ensayar_codigo svc_w
+manifiesto_codigo web-cortada "$publicado"; empezar
+comprobar "Un paquete cortado falla" falla_con "no se ha podido recuperar" ensayar_codigo svc_w
+empezar; comprobar "Una web cuyo código no va en la copia no falla" ensayar_codigo svc_sin
+comprobar "y se dice" test "$(ultimo)" = "La copia no lleva el código de la web svc_sin."
 
 echo "== Documentos =="
 # Hace de Skyway: comprueba con qué ficheros se le llama. Leer un documento de

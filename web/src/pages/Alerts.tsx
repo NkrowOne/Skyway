@@ -10,7 +10,7 @@ import { ResumenDiarioAjuste } from '../components/pendientes/ResumenDiarioAjust
 import { Button, Chip, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { RUTA_SALTO_CORREO } from '../cuentanubimio';
 import { Alert, Me } from '../types';
-import { cx, EMPTY_LIST, fmtDateTime, SEVERITY_LABEL, Severity, timeAgo, tipoAlerta } from '../utils';
+import { cx, EMPTY_LIST, fmtDateTime, SEVERITY_LABEL, Severity, timeAgo } from '../utils';
 
 /** Lo justo de `/settings` para saber si alguna alerta sale del panel. */
 interface AlertChannels {
@@ -125,7 +125,7 @@ const Gravedad = ({ severity }: { severity: Severity }) => <span className={cx('
  * para que la función sea la misma en cada render y el memo sirva de algo.
  */
 const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...acciones }: { alert: Alert; resolving: boolean; reintentando: boolean } & Acciones) {
-  const tipo = tipoAlerta(alert.type);
+  const tipo = alert.nombre ?? 'Aviso';
   return (
     <Marco severity={alert.severity} type={alert.type}>
       <h2 className="break-words text-sm font-semibold leading-5">{alert.title}</h2>
@@ -170,7 +170,7 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
   return (
     <Marco severity={grupo.severity} type={grupo.type}>
       <h2 className="text-sm font-semibold leading-5">
-        {tipoAlerta(grupo.type)} <span className="ml-0.5 font-medium text-subtle tnum">{grupo.alertas.length}</span>
+        {grupo.nombre} <span className="ml-0.5 font-medium text-subtle tnum">{grupo.alertas.length}</span>
       </h2>
       <p className="mt-0.5 text-xs">
         <Gravedad severity={grupo.severity} />
@@ -332,7 +332,7 @@ export default function AlertsPage() {
   const list = current.data?.alerts ?? EMPTY_LIST;
   const activeCount = active.data?.alerts.length ?? 0;
 
-  const encontradas = useMemo(() => list.filter((a: Alert) => coincide([a.title, a.message, tipoAlerta(a.type)], texto)), [list, texto]);
+  const encontradas = useMemo(() => list.filter((a: Alert) => coincide([a.title, a.message, a.nombre], texto)), [list, texto]);
   const visibles = useMemo(() => (gravedad ? encontradas.filter((a) => a.severity === gravedad) : encontradas), [encontradas, gravedad]);
   const grupos = useMemo(() => agruparAlertas(visibles), [visibles]);
   // Con una sola gravedad en la lista, elegirla no cambiaría nada.

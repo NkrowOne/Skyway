@@ -50,10 +50,14 @@ export interface EstadoDatos {
   servicios: { web: boolean; correo: boolean; ia: boolean };
   /** El fin ya ha retirado la web y el correo. */
   retirados: boolean;
+  /** Con el acceso al correo cerrado: desde cuándo sus buzones tampoco reciben (null, siguen recibiendo) y si Mailway ya lo ha aplicado. */
+  recepcion: { cerradaAt: number | null; aplicada: boolean } | null;
   /** El cliente ha recibido el correo del fin (o de su fecha). */
   avisado: boolean;
   /** Hasta qué día tiene pagado el cliente, AAAA-MM-DD. */
   pagadoHasta: string | null;
+  /** Fecha de fin que se propone, AAAA-MM-DD: el final de lo pagado y nunca menos de 30 días. Null, ninguna. */
+  fechaPropuesta: string | null;
   /** A dónde irá el aviso del fin. `buzonPropio`: el correo de la cuenta es uno de los buzones que se cierran. */
   aviso: { correo: string | null; buzonPropio: boolean; elegida: string | null } | null;
   /** Cuotas anuales que vencen desde que se pidió la baja y antes de la última fecha posible. */
@@ -145,7 +149,27 @@ export function textoFin(e: EstadoDatos): string {
   if (e.finContrato === null) return 'El contrato sigue activo.';
   const fin = `Contrato terminado el ${fmtDate(e.finContrato)}.`;
   const servicios = e.retirados ? '' : hayServicios(e) ? ' Los servicios siguen activos.' : '';
-  return e.descargaHasta === null ? `${fin}${servicios}` : `${fin}${servicios} Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.`;
+  const plazo = e.descargaHasta === null ? '' : ` Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.`;
+  return `${fin}${servicios}${plazo}${textoRecepcion(e)}`;
+}
+
+/** Si los buzones de un contrato terminado siguen recibiendo correo. */
+function textoRecepcion({ recepcion: r, descargaHasta }: EstadoDatos): string {
+  if (!r) return '';
+  if (r.cerradaAt === null) return !r.aplicada ? ' La recepción de correo se está abriendo.' : descargaHasta === null ? '' : ' Sus buzones reciben correo hasta esa fecha.';
+  return r.aplicada ? ` Sus buzones no reciben correo desde el ${fmtDate(r.cerradaAt)}.` : ' La recepción de correo se está cerrando.';
+}
+
+/** Qué se puede hacer con la recepción de correo durante el plazo de descarga; después se cierra automáticamente. */
+export function accionRecepcion(e: EstadoDatos, ahora = Date.now()): 'cerrar' | 'abrir' | null {
+  if (!e.recepcion || e.descargaHasta === null || diaMadrid(ahora) > diaMadrid(e.descargaHasta)) return null;
+  return e.recepcion.cerradaAt === null ? 'cerrar' : 'abrir';
+}
+
+/** Qué cambia para el cliente y para quien le escribe: se lee antes de confirmar. */
+export function efectosDeLaRecepcion(accion: 'cerrar' | 'abrir', e: EstadoDatos): string[] {
+  if (accion === 'abrir') return [`Los buzones vuelven a recibir correo hasta el ${fmtDate(e.descargaHasta!)}, para entregarlo al cliente.`, 'Los mensajes rechazados hasta ahora no se recuperan.'];
+  return ['Los buzones rechazan el correo que llegue y las personas que escriban recibirán un aviso de error.', 'Los mensajes ya recibidos se conservan y se entregan al cliente.'];
 }
 
 export const hayServicios = (e: EstadoDatos): boolean => e.servicios.web || e.servicios.correo || e.servicios.ia;
@@ -162,7 +186,16 @@ const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.sl
 /** Ayuda del selector de fecha: con una ya guardada, la que se ve es esa y no la propuesta. */
 export function ayudaDeLaFecha(e: EstadoDatos): string {
   if (e.finPrevisto !== null) return `La fecha guardada es el ${fmtDate(e.finPrevisto)}. Sin fecha, el contrato termina ahora.`;
-  return e.pagadoHasta !== null ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, el contrato termina ahora.' : 'Sin fecha, el contrato termina ahora. Como máximo, dentro de un año.';
+  if (e.fechaPropuesta === null || !hayServicios(e)) return 'Sin fecha, el contrato termina ahora. Como máximo, dentro de un año.';
+  return e.fechaPropuesta === e.pagadoHasta
+    ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, el contrato termina ahora.'
+    : 'La fecha propuesta da al cliente 30 días para el cambio de proveedor. Sin fecha, el contrato termina ahora.';
+}
+
+/** La fecha con la que se abre el selector: la guardada o la propuesta. Vacía, el contrato terminaría en el momento. */
+export function fechaInicial(e: EstadoDatos): string {
+  if (e.finPrevisto !== null) return diaMadrid(e.finPrevisto);
+  return hayServicios(e) ? (e.fechaPropuesta ?? '') : '';
 }
 
 /** Qué se retira, en qué fecha y hasta cuándo se pueden descargar los datos: se lee antes de confirmar. `dia`, AAAA-MM-DD; null, ahora. */
@@ -173,7 +206,7 @@ export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.n
   const cuando = dia === null ? 'ahora' : `al terminar el ${fmtDate(fecha)}`;
   return [
     retira ? `${mayuscula(cuando)}, ${retira}. No se elimina nada.` : `El contrato termina ${cuando}. No se elimina nada.`,
-    ...(correo ? ['Los buzones siguen recibiendo mensajes, para entregarlos al cliente.'] : []),
+    ...(correo ? ['Durante el plazo de descarga, los buzones siguen recibiendo mensajes para entregarlos al cliente. Después los rechazan.'] : []),
     descargaTrasElFin(e, fecha, ahora),
     e.finContrato !== null ? '' : 'Se cancelan el plan y todas las cuotas, y el cliente recibe un correo con estas fechas.',
     ...(e.pagadoHasta !== null && (dia ?? diaMadrid(ahora)) < e.pagadoHasta
@@ -209,10 +242,10 @@ export function efectosDeAnular(e: EstadoDatos): string[] {
   const solo = 'Anula el fin solo si el cliente lo ha pedido o si la fecha se puso por error.';
   if (e.finPrevisto !== null) return [solo, 'El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.', ...e.anualidades.filter((a) => a.venceAt <= Date.now() && !a.dominio).map((a) => `La cuota anual «${a.nombre}», que venció el ${fmtDate(a.venceAt)}, se factura completa.`)];
   const vuelve = [...(e.servicios.web ? ['la web'] : []), ...(e.servicios.correo ? ['el acceso al correo'] : [])];
-  const verbo = vuelve.length > 1 ? 'vuelven' : 'vuelve';
+  const verbo = vuelve.length > 1 ? 'se restablecen' : 'se restablece';
   return [
     solo,
-    'Vuelven el plan y las cuotas que tenía la cuenta. Desde el segundo día, los días sin servicio no se facturan.',
+    'La cuenta recupera su plan y sus cuotas. Desde el segundo día, los días sin servicio no se facturan.',
     ...(!e.retirados || vuelve.length === 0
       ? []
       : [e.impago ? `La cuenta está suspendida por impago: ${enumerar(vuelve)} ${verbo} al registrar el pago.` : `${mayuscula(enumerar(vuelve))} ${verbo} en unos minutos.`]),
