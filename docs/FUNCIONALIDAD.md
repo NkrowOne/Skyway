@@ -4066,8 +4066,12 @@ la Lista Robinson de Adigital (Ley Orgánica 3/2018, art. 23.4).
   ejemplos de la documentación oficial (1.3.1).
 
 **Respuestas a las propuestas** (`captacionrespuestas.ts`). Skyway lee por JMAP
-dos buzones, el de captación y el de soporte, para que ninguna sesión de agente
-tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
+el buzón de captación, el general (uso `soporte`, hola@) y, si se conecta, el de
+clientes (uso `clientes`, soporte@ con sus alias web@ y facturas@), para que ninguna
+sesión de agente tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
+El de clientes se trata como el general. El «Responder a» de las propuestas es un
+alias que entrega también en el general, para leerlas a mano (Eduardo, 23-12-2026):
+esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación. Solo cuenta como copia si ese mismo mensaje (su `Message-ID`) ya se ha leído en captación: el «Para» lo escribe quien envía.
 
 - Se conectan en «Área de clientes» → «Buzones de respuestas», con la sesión del
   navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
@@ -4113,7 +4117,7 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
   sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
-  así queda de baja el negocio al que se escribió. En el buzón de soporte se
+  así queda de baja el negocio al que se escribió. En el general y en el de clientes se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
 - Un «no» a la propuesta (`RECHAZO`: «no, muchas gracias», «ya tenemos quien nos
@@ -4219,8 +4223,8 @@ cualquiera puede escribir una.
 solo estado, en marcha o detenido, para los dos servidores que envían: el principal,
 donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 
-- Quien envía pide permiso para cada negocio. En ese momento se leen los tres
-  buzones, se consultan las listas de bloqueo y se cuentan los topes del día y de
+- Quien envía pide permiso para cada negocio. En ese momento se leen los
+  buzones conectados (el de clientes es opcional; los otros tres, no), se consultan las listas de bloqueo y se cuentan los topes del día y de
   la semana. Lo que no se puede comprobar es un «no», y se recupera al volver a
   contestar: no es una parada y nadie tiene que levantarla.
 - Contar y apuntar el permiso van en la misma transacción. Pedir otra vez el mismo

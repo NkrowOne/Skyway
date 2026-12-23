@@ -241,7 +241,7 @@ describe('las respuestas por correo', () => {
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(1);
     const todo = JSON.stringify(correo.enviados[0]);
-    expect(todo).toContain('soporte');
+    expect(todo).toContain('buzón general');
     for (const privado of ['ana@cliente.test', 'PRIVADO']) expect(todo).not.toContain(privado);
   });
 

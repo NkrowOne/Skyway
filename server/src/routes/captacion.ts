@@ -95,7 +95,7 @@ function avisoSinRevocar(cuales: SinRevocar[]): string {
   return nombres.length ? ` · sin revocar en Mailway: ${nombres.join(' y ')}` : '';
 }
 
-const usoLeidoSchema = z.enum(['captacion', 'soporte', 'envio']);
+const usoLeidoSchema = z.enum(['captacion', 'soporte', 'clientes', 'envio']);
 const correo = z.string().trim().min(3).max(254);
 const dominio = z.string().trim().min(1).max(300);
 const listaCorreos = z.array(correo).max(20).optional();
