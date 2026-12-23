@@ -1390,20 +1390,23 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         dedupeKey: `stripe:descuadre:${sessionId}`,
       });
       break;
-    case 'cobro_duplicado':
+    case 'cobro_duplicado': {
       // La factura ya estaba saldada por otra vía o con otra sesión: este
       // cobro es dinero de más que hay que devolver, no un reenvío.
-      auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId} · ${outcome.detail}`);
+      // Pagada por transferencia, la sesión que guarda la factura es solo un enlace: no hubo un pago anterior en Stripe.
+      const anterior = outcome.invoice.payment_method === 'stripe' && outcome.invoice.stripe_session_id ? ` Pago anterior: ${outcome.invoice.stripe_session_id}.` : '';
+      auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId} · ${outcome.detail}.${anterior}`);
       fireWorkspaceAlert({
         severity: 'critical',
         workspaceId: outcome.invoice.workspace_id,
         type: 'stripe_cobro_duplicado',
         title: 'Posible cobro duplicado en Stripe',
         message: `La factura ${outcome.invoice.number ?? outcome.invoice.id}, que ${outcome.detail}, se ha cobrado otra vez con Stripe.`,
-        explanation: `La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro. ${enStripe}${outcome.invoice.stripe_session_id ? ` Pago anterior: ${outcome.invoice.stripe_session_id}.` : ''}`,
+        explanation: `La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro. ${enStripe}${anterior}`,
         dedupeKey: `stripe:duplicado:${sessionId}`,
       });
       break;
+    }
     case 'sin_factura':
       auditSystem('invoice_paid_huerfano', sessionId);
       fireAlert({
