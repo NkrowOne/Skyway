@@ -2814,7 +2814,8 @@ publicar hasta pulsar «Publicar».
     5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
-    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+    texto las dejan atrás, o cuando la web se vuelve a leer bien; la de una versión
+    nueva sin clientes que avisar, a las 24 horas.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como

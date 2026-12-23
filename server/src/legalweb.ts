@@ -39,6 +39,8 @@ const REPASO_MS = 15 * 60_000;
 const VIGENCIA_MS = 60_000;
 /** Con la web sin leer este tiempo, los clientes no pueden aceptar: se avisa una vez al día. */
 const AVISO_SIN_LEER_MS = 60 * 60_000;
+/** Lo que una alerta que no pide nada sigue a la vista. */
+const NOTICIA_MS = 24 * 3_600_000;
 const MAX_JSON = 100_000;
 const MAX_PAGINA = 1_000_000;
 
@@ -334,13 +336,18 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
 /**
  * Tras una lectura buena solo queda abierto lo que la web dice ahora. Lo de una
  * versión o un texto anteriores y lo de una lectura que falló ya no es verdad.
+ * Una versión nueva sin clientes que avisar no pide nada: a las 24 horas pasa al historial.
  */
 function cerrarSuperados(leidos: Leido[]): void {
   const vigentes = new Set(leidos.flatMap((l) => [claveVersion(l), claveTexto(l)]));
-  const abiertas = negocioAll<{ dedupe_key: string }>(
-    "SELECT dedupe_key FROM alerts WHERE resolved_at IS NULL AND type = 'legal_version' AND dedupe_key LIKE 'legal:%'",
+  const sinNadaQueHacer = new Set(leidos.filter((l) => cuentasConOtraVersion(l.doc.id, l.version) === 0).map(claveVersion));
+  const abiertas = negocioAll<{ dedupe_key: string; ts: number }>(
+    "SELECT dedupe_key, ts FROM alerts WHERE resolved_at IS NULL AND type = 'legal_version' AND dedupe_key LIKE 'legal:%'",
   );
-  for (const { dedupe_key } of abiertas) if (!vigentes.has(dedupe_key)) resolveAlertsByDedupe(dedupe_key);
+  for (const a of abiertas) {
+    const noticia = sinNadaQueHacer.has(a.dedupe_key) && Date.now() - a.ts > NOTICIA_MS;
+    if (noticia || !vigentes.has(a.dedupe_key)) resolveAlertsByDedupe(a.dedupe_key);
+  }
 }
 
 // ---------- sincronizar ----------
