@@ -36,7 +36,7 @@ interface Ajustes {
 interface Respuesta {
   ajustes: Ajustes;
   enMarcha: boolean;
-  productos: { id: string; nombre: string; centimos: number; anual: boolean }[];
+  productos: { id: string; nombre: string; centimos: number; anual: boolean; web: boolean; servicio: string }[];
 }
 
 const ESTADO: Record<Estado, { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }> = {
@@ -69,6 +69,11 @@ export function AjustesRecomendaciones() {
 
   const cambia = !!form && !!q.data && JSON.stringify(form) !== JSON.stringify(q.data.ajustes);
   const lista = q.data?.recomendaciones ?? [];
+  // Una casilla por web, no por precio: incluye su alta y sus cuotas. Lo que ya esté elegido se ve siempre.
+  const webs = new Map<string, string[]>();
+  for (const p of q.data?.productos ?? []) {
+    if (p.web || form?.productosWeb.includes(p.id)) webs.set(p.servicio, [...(webs.get(p.servicio) ?? []), p.id]);
+  }
   return (
     <section id="recomendaciones" className="card scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
@@ -106,18 +111,19 @@ export function AjustesRecomendaciones() {
           <fieldset>
             <legend className="text-sm">Webs que cuentan al contratarlas</legend>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              {q.data.productos.map((p) => (
-                <label key={p.id} className="flex min-w-0 items-center gap-2 text-sm text-sub">
-                  <input
-                    type="checkbox"
-                    checked={form.productosWeb.includes(p.id)}
-                    onChange={(e) => setForm({ ...form, productosWeb: e.target.checked ? [...form.productosWeb, p.id] : form.productosWeb.filter((x) => x !== p.id) })}
-                  />
-                  <span className="min-w-0 break-words">
-                    {p.nombre} · {fmtMoney(p.centimos)}
-                  </span>
-                </label>
-              ))}
+              {[...webs].map(([servicio, ids]) => {
+                const demas = form.productosWeb.filter((id) => !ids.includes(id));
+                return (
+                  <label key={servicio} className="flex min-w-0 items-center gap-2 text-sm text-sub">
+                    <input
+                      type="checkbox"
+                      checked={demas.length < form.productosWeb.length}
+                      onChange={(e) => setForm({ ...form, productosWeb: e.target.checked ? [...demas, ...ids] : demas })}
+                    />
+                    <span className="min-w-0 break-words">{servicio}</span>
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">

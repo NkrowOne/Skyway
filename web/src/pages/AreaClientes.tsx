@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Tr
 import { api } from '../api';
 import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
 import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
+import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
@@ -1247,21 +1248,26 @@ function AjustesPresupuestos() {
           <Field label="Condiciones por defecto">
             <textarea className="input min-h-28" value={d.defaultTerms} onChange={(e) => set({ defaultTerms: e.target.value })} />
           </Field>
-          <Field label="Condiciones de «Solo correo»" hint="Sustituyen a las anteriores en los presupuestos de correo sin web. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
-          </Field>
+          <Plegado titulo="Condiciones de correo y de dominios">
+            <div className="flex flex-col gap-3.5">
+              <p className="text-xs text-subtle">Si dejas una vacía, vuelve el texto de Legal.</p>
+              <Field label="Condiciones de «Solo correo»" hint="En los presupuestos de correo sin web, en lugar de las condiciones por defecto.">
+                <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de «Solo correo» con dominio nuevo">
+                <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene.">
+                <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio.">
+                <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">
+                <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
+              </Field>
+            </div>
+          </Plegado>
           <div className="flex justify-end gap-2">
             {dirty && (
               <Button variant="ghost" onClick={() => setD(aDraft(q.data!))}>

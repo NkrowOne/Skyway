@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronDown, ExternalLink, Trash2, Unplug } from 'lucide
 import { api, listarProyectos } from '../api';
 import { MailPlan, MailwayConfigView, MailwayTestResult } from '../types';
 import { cx, fmtBytes, safeHref, timeAgo } from '../utils';
+import { Pasos } from './ajustes/Seccion';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /**
@@ -165,14 +166,14 @@ export default function MailwaySettings() {
         }
         confirmLabel="Liberar"
       />
-      <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
+      <Pasos puesta={cfg.hasToken} clave="el token">
         <li>
           En Mailway → <span className="font-medium text-txt">Conexiones → Tokens de gestión</span>, crea un token de administrador
           y pégalo aquí.
         </li>
         <li>Indica la URL pública del panel de Mailway o, si lo despliega este servidor, selecciona su servicio.</li>
         <li>Pulsa «Probar conexión» y guarda. El botón «Correo» de cada proyecto quedará disponible.</li>
-      </ol>
+      </Pasos>
 
       <Field
         label="Servicio del panel de Mailway"

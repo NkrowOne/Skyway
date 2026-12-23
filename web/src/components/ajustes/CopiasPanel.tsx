@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, DatabaseBackup, Download, Trash2 } from 'lucide-react';
+import { DatabaseBackup, Download, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { fmtBytes, fmtDateTime } from '../../utils';
 import { Button, ConfirmModal, ErrorState, Skeleton, useToast } from '../ui';
-import { SettingsSection } from './Seccion';
+import { Plegado, SettingsSection } from './Seccion';
 
 interface SystemBackup {
   file: string;
@@ -114,15 +114,11 @@ export default function CopiasPanel() {
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">Se recomienda conservar alguna copia fuera del servidor.</p>
-        <details className="group animate-details mt-2">
-          <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-            <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-            Restauración de una copia
-          </summary>
-          <p className="details-body mt-1.5 text-xs leading-relaxed text-subtle">
+        <Plegado titulo="Restauración de una copia" className="mt-2">
+          <p className="text-xs leading-relaxed text-subtle">
             Para restaurar el panel, sustituye <span className="font-mono">/data/skyway.db</span> por la copia y reinicia el servicio.
           </p>
-        </details>
+        </Plegado>
       </SettingsSection>
       <ConfirmModal
         open={!!backupToDelete}

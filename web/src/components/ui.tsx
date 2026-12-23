@@ -1079,15 +1079,24 @@ export function Tabs({
     if (!c || !el) return;
     // La marca de la pestaña activa es el guion del logo: corto y bajo el
     // principio de la etiqueta, no una raya de lado a lado.
-    const { paddingLeft, paddingRight } = getComputedStyle(el);
-    const izquierda = parseFloat(paddingLeft);
-    setBar({ left: el.offsetLeft + izquierda, width: Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight)) });
+    const colocar = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(el);
+      const izquierda = parseFloat(paddingLeft);
+      const left = el.offsetLeft + izquierda;
+      const width = Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight));
+      setBar((b) => (b?.left === left && b.width === width ? b : { left, width }));
+    };
+    colocar();
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
     // con muchas pestañas), sin arrastrar el scroll de la página.
     const left = el.offsetLeft;
     const right = left + el.offsetWidth;
     if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
     else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth + 12, behavior: 'smooth' });
+    // En la primera visita la fuente llega después de pintar y mueve las pestañas: la marca va detrás.
+    const cambios = new ResizeObserver(colocar);
+    cambios.observe(el);
+    return () => cambios.disconnect();
   }, [active, tabKeys]);
 
   return (

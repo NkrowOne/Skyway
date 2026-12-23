@@ -4,6 +4,7 @@ import { AlertTriangle, ExternalLink, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CloudflareConfigView, CloudflareDnsRecord, CloudflareTestResult } from '../types';
 import { cx, safeHref, timeAgo } from '../utils';
+import { Pasos } from './ajustes/Seccion';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /** Cuántas zonas se enseñan antes de resumir el resto. */
@@ -104,7 +105,7 @@ export default function CloudflareSettings() {
         message="Los dominios que des de alta a partir de ahora ya no se configurarán automáticamente en Cloudflare. Los registros que ya se crearon se conservan."
         confirmLabel="Eliminar token"
       />
-      <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
+      <Pasos puesta={cfg.configured} clave="el token">
         <li>
           Crea en Cloudflare un token de API con los permisos{' '}
           <span className="font-medium text-txt">Zone → Zone → Read</span> y{' '}
@@ -124,7 +125,7 @@ export default function CloudflareSettings() {
           .
         </li>
         <li>Pégalo aquí, pulsa «Probar» y guarda.</li>
-      </ol>
+      </Pasos>
 
       <Field
         label={

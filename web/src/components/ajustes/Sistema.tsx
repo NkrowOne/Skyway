@@ -114,32 +114,33 @@ export default function Sistema() {
       </div>
 
       {/* Cuántas versiones se pueden recuperar sin compilar (botón «Volver a esta versión»). */}
-      <div className="mt-3 flex flex-wrap items-end gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3">
+      <div className="mt-3 rounded-lg border border-line bg-bg px-3.5 py-3">
         <Field
           label="Versiones conservadas por servicio"
           hint={`Para volver a una versión anterior sin compilar. De 1 a 50; por defecto, ${settings.data?.defaults?.keepImages ?? 5}. Cada una ocupa disco.`}
         >
-          <input
-            className="input tnum w-28"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={50}
-            placeholder={String(settings.data?.defaults?.keepImages ?? 5)}
-            value={keepImages}
-            onChange={(e) => setKeepImages(e.target.value)}
-          />
+          <div className="flex items-center gap-2">
+            <input
+              className="input tnum w-28"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={50}
+              placeholder={String(settings.data?.defaults?.keepImages ?? 5)}
+              value={keepImages}
+              onChange={(e) => setKeepImages(e.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => saveKeepImages.mutate()}
+              loading={saveKeepImages.isPending}
+              disabled={keepImages.trim() === (settings.data?.settings.keepImages ?? '')}
+            >
+              Guardar
+            </Button>
+          </div>
         </Field>
-        <Button
-          size="sm"
-          variant="secondary"
-          className="mb-px"
-          onClick={() => saveKeepImages.mutate()}
-          loading={saveKeepImages.isPending}
-          disabled={keepImages.trim() === (settings.data?.settings.keepImages ?? '')}
-        >
-          Guardar
-        </Button>
       </div>
 
       {dockerUsage.data && (

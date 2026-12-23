@@ -1,8 +1,8 @@
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown } from 'lucide-react';
 import { cx } from '../../utils';
 import { Chip } from '../ui';
 
-/* Piezas de la página de «Ajustes»: la tarjeta de una sección, con su ancla, y las etiquetas de su cabecera. */
+/* Piezas de «Ajustes» y «Área de clientes»: la tarjeta de una sección, con su ancla, las etiquetas de su cabecera y lo que va plegado. */
 
 export function OkPill({ label, dot }: { label: string; dot?: boolean }) {
   return (
@@ -73,4 +73,23 @@ export function SettingsSection({
       {children}
     </section>
   );
+}
+
+/** Lo que casi nunca se toca, plegado bajo su título. */
+export function Plegado({ titulo, abierto, className, children }: { titulo: React.ReactNode; abierto?: boolean; className?: string; children: React.ReactNode }) {
+  return (
+    <details className={cx('group animate-details', className)} open={abierto}>
+      <summary className="tap flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
+        <ChevronDown size={12} aria-hidden className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
+        {titulo}
+      </summary>
+      <div className="details-body mt-2">{children}</div>
+    </details>
+  );
+}
+
+/** Los pasos para obtener una clave: a la vista mientras falta; con ella puesta, plegados, porque solo sirven para cambiarla. */
+export function Pasos({ puesta, clave, children }: { puesta: boolean; clave: 'el token' | 'la clave'; children: React.ReactNode }) {
+  const pasos = <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">{children}</ol>;
+  return puesta ? <Plegado titulo={`Pasos para cambiar ${clave}`}>{pasos}</Plegado> : pasos;
 }

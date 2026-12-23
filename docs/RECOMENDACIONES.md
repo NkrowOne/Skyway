@@ -12,7 +12,7 @@ Nubimio. Aquí está cómo se aplican.
 | Regla | Cómo se aplica |
 |---|---|
 | Quién participa | Cuenta activa con la cuota anual elegida en los ajustes (`productoRenovacion`) |
-| Qué recomendación cuenta | El presupuesto lleva uno de los productos elegidos (`productosWeb`) y el código se indicó antes de aceptarlo |
+| Qué recomendación cuenta | El presupuesto lleva uno de los productos elegidos (`productosWeb`; en la pantalla, una casilla por web, con su alta y sus cuotas) y el código se indicó antes de aceptarlo |
 | Cuándo se concede | Con el alta cobrada entera; con anticipo, también el resto |
 | Quien recomienda tiene una factura vencida | Espera, y se concede cuando la paga |
 | No cuentan | La misma cuenta, el mismo NIF o correo, ni un negocio que ya había pagado algo antes |
@@ -75,7 +75,7 @@ la línea va en la factura del resto.
 
 | Método y ruta | Acceso | Qué hace |
 |---|---|---|
-| `GET /api/recomendaciones` | Administrador | Ajustes, si está en marcha, productos y las 200 últimas recomendaciones |
+| `GET /api/recomendaciones` | Administrador | Ajustes, si está en marcha, productos (con `servicio` y si son de una `web`) y las 200 últimas recomendaciones |
 | `PUT /api/recomendaciones/ajustes` | Administrador con sesión del navegador | `{ activo, productosWeb, productoRenovacion, descuentoCents, condiciones }`, parcial. `409 incompleto` si se activa sin sus productos |
 | `GET /api/quotes/:id/recomendacion` | Administrador | La recomendación del presupuesto |
 | `PUT /api/quotes/:id/recomendacion` | Administrador | `{ codigo }` o `{ codigo: null }`, solo antes de aceptar |

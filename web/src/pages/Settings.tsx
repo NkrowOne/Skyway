@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, BellRing, ChevronDown, Cloud, CloudUpload, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, Cloud, CloudUpload, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import CopiasPanel from '../components/ajustes/CopiasPanel';
 import CuentasGithub from '../components/ajustes/CuentasGithub';
 import { PESTANAS_AJUSTES } from '../components/ajustes/pestanas';
 import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
-import { ErrPill, OkPill, SettingsSection } from '../components/ajustes/Seccion';
+import { ErrPill, OkPill, Plegado, SettingsSection } from '../components/ajustes/Seccion';
 import Sistema from '../components/ajustes/Sistema';
 import RegistrosContenedores from '../components/RegistrosContenedores';
 import ClavesAgentes from '../components/ClavesAgentes';
@@ -484,12 +484,8 @@ export default function SettingsPage() {
               </div>
               {/* Encargos a Programación: cada aviso crítico o de atención abre una
                   incidencia con su arreglo propuesto. Plegado si no está configurado. */}
-              <details className="group animate-details" open={!!githubRepo}>
-                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-                  Incidencias de GitHub
-                </summary>
-                <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Plegado titulo="Incidencias de GitHub" abierto={!!githubRepo}>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field label="Repositorio privado" hint="Cada aviso abre una incidencia.">
                     <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
                   </Field>
@@ -506,19 +502,13 @@ export default function SettingsPage() {
                     />
                   </Field>
                 </div>
-              </details>
+              </Plegado>
               {/* Abierto si ya hay uno configurado: plegar un campo con valor lo escondería. */}
-              <details className="group animate-details" open={!!webhookUrl}>
-                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-                  Otro destino (webhook JSON)
-                </summary>
-                <div className="details-body mt-2">
-                  <Field label="URL del webhook (POST JSON)" hint="Para n8n, Zapier o un endpoint propio">
-                    <input className="input font-mono text-xs" placeholder="https://…" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
-                  </Field>
-                </div>
-              </details>
+              <Plegado titulo="Otro destino (webhook JSON)" abierto={!!webhookUrl}>
+                <Field label="URL del webhook (POST JSON)" hint="Para n8n, Zapier o un endpoint propio">
+                  <input className="input font-mono text-xs" placeholder="https://…" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
+                </Field>
+              </Plegado>
             </div>
             <div className="mt-3.5 flex justify-end">
               <Button variant="secondary" size="sm" onClick={testChannels} loading={testing}>
