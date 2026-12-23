@@ -9,7 +9,7 @@ import { buildApp } from '../src/app';
 import * as avisoseguro from '../src/avisoseguro';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
+import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, textoAviso, vistaSegura } from '../src/captacionrespuestas';
 import {
   closeDb,
   createProduct,
@@ -580,6 +580,28 @@ describe('un «no» lo corta todo y solo se sigue con interés', () => {
     expect(bajaLeidaPorIa(ajena.f, ajena.c)).toBe(false);
     expect(filaRespuesta(ajena.f.id)).toMatchObject({ slug: null, atendida_at: null });
     negocioRun("DELETE FROM captacion_respuestas WHERE uso = 'soporte'");
+  });
+
+  it('una baja que dice algo más la lee la IA: si solo era una baja, se cierra sin repetirla; si es una queja, detiene los correos', async () => {
+    const detiene = (id: string) => negocioAll("SELECT 1 FROM envio_comercial_paradas WHERE causa = 'queja' AND clave = ?", `queja:captacion:${filaRespuesta(id)!.jmap_id}`).length === 1;
+    // Las pendientes de otras pruebas se leen también en esta pasada.
+    const bajas = (slug: string) => listAudit({ limit: 200 }).filter((a) => a.action === 'captacion_baja' && a.target_id === slug).length;
+    leida('baja');
+    const simple = await llega({ slug: 'baja-larga', texto: 'No me escribáis más. Ya lo lleva mi cuñada.' });
+    expect(await segura(simple)).toMatchObject({ tipo: 'baja', categoria: 'baja', atendidaAt: expect.any(Number) });
+    expect(bajas('baja-larga')).toBe(1);
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuesta:captacion:baja-larga')).toBe(false);
+    expect(detiene(simple)).toBe(false);
+
+    leida('queja');
+    const queja = await llega({ slug: 'baja-enfado', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+    expect(await segura(queja)).toMatchObject({ tipo: 'baja', categoria: 'queja', atendidaAt: null });
+    expect(borradorDe(queja)).toBeNull();
+    expect(bajas('baja-enfado')).toBe(1);
+    expect(getCaptacionOportunidad('baja-enfado')).toMatchObject({ no_contactar: 1 });
+    expect(detiene(queja)).toBe(true);
+    expect(textoAviso(filaRespuesta(queja)!)).toEqual({ titulo: 'Negocio baja-enfado ha enviado una queja', mensaje: expect.stringContaining('La baja ya está registrada.') });
+    negocioRun('DELETE FROM envio_comercial_paradas');
   });
 
   it('sin un interés claro no se prepara ningún texto', async () => {

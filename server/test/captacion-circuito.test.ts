@@ -390,7 +390,7 @@ describe('buzones de captación y soporte', () => {
     llega({ de: 'hola@vacaciones.es', buzon: SOPORTE, asunto: 'baja', texto: 'Quiero la baja de un buzón' });
     const r = await pendientes();
     expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({ uso: 'soporte', tipo: 'soporte', slug: null });
+    expect(r[0]).toMatchObject({ uso: 'soporte', tipo: 'soporte', slug: 'vacaciones' });
     expect(getCaptacionOportunidad('vacaciones')).toMatchObject({ no_contactar: 0, respondio_at: null });
     await call('POST', `/api/captacion/respuestas/${r[0].id}/atendida`, con(claveLee), {});
   });

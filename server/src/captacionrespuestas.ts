@@ -45,6 +45,7 @@ import {
   setSetting,
   transaction,
 } from './db';
+import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
@@ -559,6 +560,24 @@ function esFirma(lineas: readonly string[]): boolean {
   return true;
 }
 
+/** Lo que acompaña a una baja sin decir nada más, además de `ACOMPANA`: la despedida, de qué lista y la firma del móvil. */
+const CORTESIA =
+  /^(?:(?:un |muchos )?(?:cordial )?(?:saludos?|abrazos?)(?: cordial(?:es)?)?|(?:muy )?atentamente|enviado (?:desde|con) .{1,40}|de (?:vuestr[ao]s?|sus?|la|las|tu|est[ao]s?) (?:listas?|base de datos|envios|boletin)(?: de (?:correos?|distribucion|envios?|contactos?))?)$/;
+const esCortesia = (f: string): boolean => ACOMPANA.test(f) || CORTESIA.test(f);
+
+/**
+ * ¿Dice algo más que la baja? «No me escribáis más. Habéis copiado mi web» es una baja y una queja: la
+ * baja se registra igual, y además la lee la IA o una persona. Lo que no se reconoce cuenta como algo más.
+ */
+export function diceAlgoMas(texto: string): boolean {
+  return enFrases(sinPie(texto)).some((f) => {
+    if (RECHAZO.test(f) || NO_A_ESTE_CORREO.test(f) || esCortesia(f)) return false;
+    const baja = PIDE_BAJA.map((r) => r.exec(f)?.[0]).find((x) => x !== undefined);
+    const resto = baja === undefined ? f : f.slice(baja.length).trim();
+    return resto !== '' && !esCortesia(resto);
+  });
+}
+
 /** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
 export const pideBaja = (asunto: string, texto: string): boolean => pideNoEscribir(asunto, texto) || rechaza(texto);
 
@@ -671,7 +690,7 @@ const QUE_QUIERE: Readonly<Record<string, string>> = {
   queja: 'ha enviado una queja',
 };
 const PREGUNTA_POR_SUS_DATOS = 'pregunta por sus datos';
-const NO_QUIERE_MAS = 'no quiere más mensajes y espera una respuesta';
+const NO_QUIERE_MAS = 'no quiere más mensajes y dice algo más';
 const HA_RESPONDIDO = 'ha respondido a la propuesta';
 /** Todo lo que un aviso dice detrás del nombre de un negocio: con esto se tapa el nombre al leerlo un agente (`correoagentes.ts`). */
 export const TRAS_EL_NOMBRE: readonly string[] = [...Object.values(QUE_QUIERE), PREGUNTA_POR_SUS_DATOS, NO_QUIERE_MAS, HA_RESPONDIDO];
@@ -693,8 +712,10 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
       mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
     };
   }
-  if (f.tipo === 'baja') return { titulo: `${nombre} ${NO_QUIERE_MAS}`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
-  const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
+  const queja = f.categoria === 'queja' || f.ia_motivo === 'legal';
+  if (f.tipo === 'baja') return { titulo: `${nombre} ${queja ? QUE_QUIERE.queja : NO_QUIERE_MAS}`, mensaje: `La baja ya está registrada. El mensaje está ${EN_EL_PANEL}.` };
+  if (queja) return { titulo: `${nombre} ${QUE_QUIERE.queja}`, mensaje: `Todavía no se le ha contestado. El mensaje está ${EN_EL_PANEL}.` };
+  const quiere = QUE_QUIERE[f.categoria ?? ''];
   if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
   return { titulo: `${nombre} ${HA_RESPONDIDO}`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
@@ -783,7 +804,7 @@ function deCasa(c: Correo): boolean {
 }
 
 /** ¿Ya es cliente? Lo que pida sobre su servicio lo lleva una persona, aunque suene a una baja. */
-function esCliente(slug: string | null, de: string): boolean {
+export function esCliente(slug: string | null, de: string): boolean {
   if (slug && getCaptacionOportunidad(slug)?.estado === 'aceptada') return true;
   return listWorkspaces().some((w) => (w.billing_email ?? '').trim().toLowerCase() === de);
 }
@@ -812,6 +833,8 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
 function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
   const nuestra = deCasa(c);
+  // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
+  if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
   if (nuestra && esRemitentePropio(c.de) && apuntarAtendido(uso, c, () => consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt }))) return;
   // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
   if (uso === 'soporte' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
@@ -830,22 +853,23 @@ function tratar(uso: UsoBuzon, c: Correo): void {
         auditSystem('captacion_respondio', 'respuesta por correo', { type: 'captacion_oportunidad', id: slug });
       }
     } else tipo = 'sin_identificar';
-  } else if (de && !c.automatico && pideBaja(c.asunto, c.texto)) {
-    // Quien recibió una propuesta puede pedir la baja al buzón del pie (hola@). Se registra igual;
-    // el mensaje sigue pendiente, porque también puede ser un cliente que pide otra cosa.
+  } else if (de && !c.automatico) {
+    // Quien recibió una propuesta puede escribir también al buzón del pie (hola@): sin saber que es suyo,
+    // una queja no se distinguiría de la consulta de un cliente.
     const suyo = oportunidadDe(de);
-    if (suyo && !esCliente(suyo, de) && esBaja(suyo, c)) {
+    if (suyo && !esCliente(suyo, de)) {
       slug = suyo;
-      bajaPorCorreo(suyo, de, c);
+      // La baja se registra igual; el mensaje sigue pendiente, porque puede pedir otra cosa.
+      if (esBaja(suyo, c)) bajaPorCorreo(suyo, de, c);
     }
   }
   // Se decide al llegar, sin esperar a la IA ni a que tenga clave: el plazo ya corre.
   const deDatos = tipo !== 'automatica' && pideDerechosDeDatos(c);
   const reclama = tipo === 'baja' && !deDatos && RECLAMACION.test(enLlano(c));
   // Una baja o un aviso automático no esperan respuesta: nacen atendidos. Una baja que además pide
-  // algo sobre sus datos, reclama, pregunta o quiere que se le confirme, no; tampoco la de quien no se sabe qué negocio es, porque el negocio al que
-  // se escribió sigue sin estar de baja hasta que una persona lo indica.
-  const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?'));
+  // algo sobre sus datos, reclama, pregunta, quiere que se le confirme o dice algo más, no; tampoco la de quien no se sabe
+  // qué negocio es, porque el negocio al que se escribió sigue sin estar de baja hasta que una persona lo indica.
+  const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?')) || (tipo === 'baja' && diceAlgoMas(c.texto));
   const cerrada = tipo === 'automatica' || (tipo === 'baja' && !espera && slug !== null);
   negocioRun(
     'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -900,12 +924,22 @@ async function cerrarAvisosAnteriores(uso: UsoBuzon): Promise<void> {
   setSetting(claveAnteriores(uso), String(Date.now()));
 }
 
-let lecturaEnCurso = false;
+let lecturaEnCurso: Promise<void> | null = null;
+let lecturaSiguiente: Promise<void> | null = null;
 
-/** Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. */
-export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
-  if (lecturaEnCurso) return;
-  lecturaEnCurso = true;
+/**
+ * Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. Quien la pide mientras
+ * hay otra en marcha espera y lee de nuevo: necesita lo que ha llegado hasta ahora.
+ */
+export function respuestasCaptacionTick(now?: number): Promise<void> {
+  if (!lecturaEnCurso) return (lecturaEnCurso = leerBuzones(now ?? Date.now()).finally(() => (lecturaEnCurso = null)));
+  return (lecturaSiguiente ??= lecturaEnCurso.then(() => {
+    lecturaSiguiente = null;
+    return respuestasCaptacionTick(now);
+  }));
+}
+
+async function leerBuzones(now: number): Promise<void> {
   try {
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
@@ -926,8 +960,6 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
     if (!estadoIaInterna().disponible) await avisarNuevas(now);
   } catch (err) {
     console.warn(`[captación] no se ha podido avisar de las respuestas: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    lecturaEnCurso = false;
   }
 }
 
@@ -1078,8 +1110,11 @@ export function bajaLeidaPorIa(f: FilaRespuesta, c: Correo): boolean {
   const slug = f.slug ?? (de ? oportunidadDe(de) : null);
   // A soporte también escriben clientes con otra dirección: sin un negocio con propuesta, no se toca.
   if (!de || esCliente(slug, de) || enConversacion(slug) || (f.uso === 'soporte' && !slug)) return false;
-  registrarBajaDe(slug, de);
-  auditSystem('captacion_baja', `rechazo leído por la IA${c.autenticado ? '' : ' (remitente sin comprobar)'}`, { type: 'captacion_baja', id: slug ?? '-' });
+  // La que ya se registró al llegar esperaba solo a saber si era una queja.
+  if (f.tipo !== 'baja' || !f.slug) {
+    registrarBajaDe(slug, de);
+    auditSystem('captacion_baja', `rechazo leído por la IA${c.autenticado ? '' : ' (remitente sin comprobar)'}`, { type: 'captacion_baja', id: slug ?? '-' });
+  }
   // Antes de cambiar el negocio: el aviso se cierra con el que tenía.
   if (slug && !pideConfirmacion(c)) atenderRespuesta(f.id);
   negocioRun("UPDATE captacion_respuestas SET slug = ?, tipo = CASE uso WHEN 'captacion' THEN 'baja' ELSE tipo END WHERE id = ?", slug, f.id);

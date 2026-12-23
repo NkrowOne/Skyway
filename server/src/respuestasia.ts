@@ -19,9 +19,10 @@
  *   tenga clave es una elección y no avisa; que deje de funcionar, sí.
  */
 import { z } from 'zod';
-import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
+import { detenerEnvio } from './enviocomercialparadas';
 import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
@@ -155,7 +156,7 @@ Categorías:
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
 - baja: dice que no a la propuesta de cualquier forma («no me interesa», «ya tenemos web», «estamos bien así») o no quiere recibir más mensajes, y no pregunta nada ni muestra interés por otra cosa. Se le deja de escribir para siempre, así que en la duda entre esta y otra, otra. Un cliente que quiere cancelar un servicio no es una baja: es una incidencia.
 - datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
-- queja: expresa malestar con Nubimio.
+- queja: expresa malestar con Nubimio o con haber recibido el correo: se enfada, acusa o amenaza. Va antes que «baja»: quien dice que no y además se queja es una queja.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
 - otro: nada de lo anterior. También quien se lo piensa o lo deja para más adelante sin preguntar nada.
 
@@ -194,7 +195,7 @@ const respuestaIa = z.object({ categoria: z.enum(CATEGORIAS), resumen: z.string(
 function mensajePara(f: FilaRespuesta, c: Correo): string {
   // Sin etiquetas propias dentro: el correo no puede cerrar el bloque.
   const limpio = (t: string) => t.replace(/<\/?\s*correo[^>]*>/gi, ' ');
-  return `Quien escribe: ${f.uso === 'soporte' ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
+  return `Quien escribe: ${f.uso === 'soporte' && !f.slug ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
 
 Precios vigentes:
 ${tarifa(productos())}
@@ -253,7 +254,10 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const { categoria, resumen, borrador } = r.data;
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
-  const seSigue = f.uso === 'soporte' ? categoria !== 'baja' : CON_INTERES.has(categoria);
+  // Antes de apuntarla: si el proceso se corta aquí, se lee otra vez. A soporte también escribe quien ya es cliente: lo suyo no detiene nada.
+  if (categoria === 'queja' && (f.uso === 'captacion' || !esCliente(f.slug, c.de))) detenerEnvio({ causa: 'queja', clave: `queja:${f.uso}:${f.jmap_id}` });
+  const deNegocio = f.uso === 'captacion' || f.slug !== null;
+  const seSigue = deNegocio ? CON_INTERES.has(categoria) : categoria !== 'baja';
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: seSigue ? borrador.trim() : '' });
   if (categoria === 'baja') bajaLeidaPorIa(f, c);
 }

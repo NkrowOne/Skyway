@@ -144,6 +144,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const minutos = negocioRun('DELETE FROM minutos_trabajo WHERE created_at < ?', haceMeses(ahora, meses('minutos')));
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   negocioRun('DELETE FROM captacion_envio WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
+  negocioRun('DELETE FROM envio_comercial_permisos WHERE at < ?', haceMeses(ahora, meses('respuestas')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
   // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
   reanudarContratos(null, corteAceptaciones);

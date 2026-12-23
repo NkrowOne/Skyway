@@ -6302,6 +6302,9 @@ function ensureAltaWebSchema(): void {
  *   lee del buzón cada vez (`captacionrespuestas.ts`).
  * - `captacion_envio`: lo que llega al buzón que envía las propuestas, sobre todo
  *   correos devueltos. Tampoco guarda texto ni direcciones (`captacionrebotes.ts`).
+ * - `envio_comercial_paradas` y `envio_comercial_permisos`: el freno del envío a
+ *   negocios (`enviocomercial.ts`): por qué se detuvo y quién lo reanudó, y a qué
+ *   negocio se ha dado permiso para escribir, desde qué servidor y cuándo.
  */
 function ensureCaptacionSchema(): void {
   db.exec(`
@@ -6355,6 +6358,26 @@ function ensureCaptacionSchema(): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_captacion_envio_recibida ON captacion_envio(recibida_at);
+    CREATE TABLE IF NOT EXISTS envio_comercial_paradas (
+      id TEXT PRIMARY KEY,
+      causa TEXT NOT NULL,
+      clave TEXT NOT NULL UNIQUE,
+      detalle TEXT,
+      conforme TEXT,
+      desde INTEGER NOT NULL,
+      hasta INTEGER,
+      por TEXT NOT NULL,
+      levantada_at INTEGER,
+      levantada_por TEXT,
+      nota TEXT
+    );
+    CREATE TABLE IF NOT EXISTS envio_comercial_permisos (
+      slug TEXT PRIMARY KEY,
+      servidor TEXT NOT NULL,
+      proveedor TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_envio_comercial_permisos_at ON envio_comercial_permisos(at);
     CREATE INDEX IF NOT EXISTS idx_captacion_resp_recibida ON captacion_respuestas(recibida_at);
     CREATE INDEX IF NOT EXISTS idx_quotes_propuesta ON quotes(propuesta_slug) WHERE propuesta_slug IS NOT NULL;
   `);
