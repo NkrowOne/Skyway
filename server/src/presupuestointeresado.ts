@@ -29,7 +29,7 @@ const DIA_MS = 86_400_000;
 const ACTOR = 'sistema (respuesta de un interesado)';
 
 /** El hueco que deja la IA donde va el enlace. */
-const HUECO = /\[[^\]\n]*presupuesto[^\]\n]*\]/gi;
+const HUECO = /\[[^[\]\n]*presupuesto[^[\]\n]*\]/gi;
 export const pidePresupuesto = (texto: string): boolean => texto.search(HUECO) >= 0;
 
 /** Direcciones gratuitas y redes sociales: el negocio no tiene ahí un dominio que se pueda usar. */

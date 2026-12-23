@@ -457,6 +457,10 @@ async function unIntentoMailway(
   if (json.status === 'sent') {
     return { ok: true, messageId: typeof json.messageId === 'string' ? json.messageId : typeof json.id === 'string' ? json.id : null };
   }
+  if (json.status === 'failed' && json.code === 'delivery_unknown') {
+    // Se cortó a mitad: quizá salió. Repetirlo por SMTP podría duplicarlo.
+    return { ok: false, reintentable: false, incierto: true, error: mensaje ?? 'Mailway no ha confirmado que el mensaje haya salido.' };
+  }
   if (json.status === 'failed') {
     return { ok: false, reintentable: false, respaldo: true, error: mensaje ?? 'Mailway no ha podido entregar el mensaje.' };
   }

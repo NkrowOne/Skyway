@@ -31,7 +31,7 @@ import {
 import { estadoIaInterna, gastoInternoCents, guardarIaInterna } from '../src/iainterna';
 import { listarPendientes } from '../src/pendientes';
 import { presupuestosPorSlug } from '../src/captacioncircuito';
-import { tieneDominio } from '../src/presupuestointeresado';
+import { pidePresupuesto, tieneDominio } from '../src/presupuestointeresado';
 import { anularPrimerEnvio, createQuote, deleteQuote, getQuote, listQuoteEvents, quotePublicUrl, registrarEnvio, updateQuote, type QuoteInput } from '../src/quotes';
 import { getRemitente, guardarRemitente } from '../src/remitente';
 import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
@@ -75,6 +75,8 @@ const ia = {
 const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
 /** El estado con el que falla Mailway, o 0. */
 let envioFalla = 0;
+/** Mailway no sabe si ha salido: se cortó a mitad. */
+let envioDudoso = false;
 
 function jmap(url: string, init?: RequestInit): Response {
   if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
@@ -149,6 +151,7 @@ beforeAll(async () => {
       if (url === `${MW_BASE}/v1/send`) {
         const h = new Headers(init?.headers);
         envios.push({ clave: (h.get('authorization') ?? '').slice(7), cuerpo: JSON.parse(String(init?.body)), idempotencia: h.get('idempotency-key') ?? '' });
+        if (envioDudoso) return Response.json({ id: 's1', status: 'failed', code: 'delivery_unknown', error: 'Se ha cortado a mitad.' });
         return envioFalla ? Response.json({ error: 'No disponible' }, { status: envioFalla }) : Response.json({ id: 's1', status: 'sent' });
       }
       return fakeFetch(url, init as never);
@@ -176,6 +179,7 @@ beforeAll(async () => {
 beforeEach(() => {
   Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
   envioFalla = 0;
+  envioDudoso = false;
 });
 afterAll(async () => {
   await app.close();
@@ -777,6 +781,19 @@ describe('lo que enseña el panel', () => {
       expect((await ficha(id)).presupuesto).toBeNull();
       expect((await enviar(id, { texto })).status).toBe(200);
       expect(getQuote(visto.id)).toMatchObject({ status: 'sent', version: 1 });
+    });
+
+    it('si Mailway se cortó a mitad del envío, el presupuesto se queda activo: puede haber llegado', async () => {
+      const id = await llega({ slug: 'cortado', texto: 'Me interesa' });
+      const { borrador: texto, presupuesto: visto } = await ficha(id);
+      envioDudoso = true;
+      expect((await enviar(id, { texto, presupuesto: visto.huella })).json.code).toBe('envio_incierto');
+      expect(getQuote(visto.id)).toMatchObject({ status: 'sent', version: 1 });
+    });
+
+    it('el hueco del enlace se busca sin atascarse con un texto preparado a propósito', () => {
+      expect(pidePresupuesto('[presupuesto'.repeat(20_000))).toBe(false);
+      expect(pidePresupuesto('[enlace del presupuesto]')).toBe(true);
     });
 
     it('si alguien lo ha abierto mientras tanto, no vuelve a borrador', async () => {
