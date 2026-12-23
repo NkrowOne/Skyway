@@ -145,6 +145,9 @@ abrir_mudanza() {
   exigir_root; need jq; need curl; docker_disponible
   tomar_cerrojo
   trap mudanza_al_salir EXIT
+  # Con el cerrojo nadie más trabaja aquí: lo que quede es de una orden que un
+  # corte de corriente dejó a medias, y puede llevar la copia del panel.
+  rm -rf "${PROPIO_ESTADO_DIR:?}"/trabajo/* "${MUDANZA_ESTADO_DIR:?}"/trabajo/*
   localizar_skyway
   [[ "$SKYWAY_EN_MARCHA" == 1 && -n "$VOL_DATOS" ]] || die "Skyway no está en marcha en este servidor."
   docker exec skyway test -f server/dist/tools/mudanza.js 2>/dev/null || die "El Skyway de este servidor es anterior a los traslados: actualízalo («sudo skyway update»)."
@@ -156,20 +159,36 @@ contenedores_en_marcha() {
   for id in $servicios; do docker ps -q --filter "label=skyway.service=$id" 2>/dev/null; done
 }
 
-# detener_servicios <JSON con [{id, nombre, tipo}]>: primero las aplicaciones y
-# después las bases, para que ninguna se quede escribiendo en una base parada.
-# Lo que cuenta es Docker: la parada de una base puede tardar más que la petición.
+# parar_servicios <id>…: imprime los que Skyway no ha querido parar todavía (22 =
+# respuesta de error), porque un despliegue suyo aún no ha terminado. Una petición
+# que vence no es un rechazo: la parada sigue, y lo que cuenta es Docker.
+parar_servicios() {
+  local id codigo
+  for id in "$@"; do
+    codigo=0; api_ POST "/services/$id/stop" >/dev/null 2>&1 || codigo=$?
+    [[ "$codigo" != 22 ]] || printf '%s ' "$id"
+  done
+}
+
+# detener_servicios <JSON con [{id, nombre, tipo, desplegando}]>: primero las
+# aplicaciones y después las bases, para que ninguna se quede escribiendo en una
+# base parada. Solo termina bien si no queda nada que pueda crear un contenedor.
 detener_servicios() {
-  local servicios="$1" grupo ids id i
+  local servicios="$1" grupo ids quedan fin nombre
+  while IFS= read -r nombre; do
+    [[ -z "$nombre" ]] || warn "Se cancela el despliegue en curso de «$nombre»: hazlo después donde quede en marcha."
+  done < <(jq -r '.[] | select(.desplegando) | .nombre' <<< "$servicios")
   crear_token || die "No se ha podido crear un token temporal en Skyway."
   for grupo in '.tipo != "database"' '.tipo == "database"'; do
     ids="$(jq -r ".[] | select($grupo) | .id" <<< "$servicios")"
-    for id in $ids; do api_ POST "/services/$id/stop" >/dev/null 2>&1 || true; done
-    for ((i = 0; i < 90; i++)); do
-      [[ -n "$(contenedores_en_marcha "$ids")" ]] || break
+    quedan="$ids"; fin=$((SECONDS + 180))
+    while :; do
+      # shellcheck disable=SC2086 # una lista de identificadores
+      quedan="$(parar_servicios $quedan)"
+      [[ -n "$quedan$(contenedores_en_marcha "$ids")" ]] || break
+      (( SECONDS < fin )) || { revocar_token; die "$LA_PIEZA tiene servicios que no se han detenido en tres minutos."; }
       sleep 2
     done
-    [[ -z "$(contenedores_en_marcha "$ids")" ]] || { revocar_token; die "$LA_PIEZA tiene servicios que no se han detenido en tres minutos."; }
   done
   revocar_token
 }
@@ -240,6 +259,7 @@ cmd_mudanza_conectar() {
   ultima="$(jq -r "$JQ_EJECUCIONES"' | map(select(.alcance == "todo" and .resultado != "incompleta")) | first | .id // empty' <<< "$INSTANTANEAS")"
   [[ -n "$ultima" ]] || die "Se llega a las copias del otro servidor, pero todavía no hay ninguna completa."
   ok "Conectado con las copias del servidor actual. La última completa es la $ultima."
+  [[ -z "$datos" ]] || warn "Elimina ya $datos: abre todas las copias del otro servidor."
   info "Cuando termines todos los traslados, retira este acceso: sudo skyway mudanza desconectar"
 }
 
@@ -286,7 +306,8 @@ importar_pieza() {
   # La dirección del panel de origen: un proyecto con IA la lleva en sus variables.
   dominio="$(restic_ -- dump "$(instantanea_de '.tipo == "config"')" /elementos/config/skyway/.env 2>/dev/null | sed -n 's/^SKYWAY_DOMAIN=//p' | tail -n 1 | tr -d "\"'" || true)"
   local -a st=()
-  IMPORTADO="$( set +e; docker run --rm --network none --entrypoint node -e DATA_DIR=/data -e "SKYWAY_DOMAIN=$dominio" -v "$TRABAJO/panel:/data" "$IMAGEN_SKYWAY" \
+  # Sin registro: Docker guardaría esta salida, con las claves, en un fichero suyo.
+  IMPORTADO="$( set +e; docker run --rm --log-driver none --network none --entrypoint node -e DATA_DIR=/data -e "SKYWAY_DOMAIN=$dominio" -v "$TRABAJO/panel:/data" "$IMAGEN_SKYWAY" \
       server/dist/tools/mudanza.js exportar --pieza "$PIEZA" | herramienta_mudanza importar; st=("${PIPESTATUS[@]}"); [[ "${st[*]}" == "0 0" ]] )" \
     || { rm -rf "$TRABAJO/panel"; die "No se ha podido traer la configuración de $PIEZA."; }
   rm -rf "$TRABAJO/panel"
@@ -627,7 +648,7 @@ cmd_mudanza_pasar() {
   # 2. Cierre y copia final. Un fallo hasta la copia vuelve a arrancar aquí la pieza.
   local antes t0=$SECONDS panel='' datos
   antes="$(respuestas_de_aqui ${lista[@]+"${lista[@]}"})"
-  guardar_mudanza '{pieza: $p, ip: $ip, ipv6: $v6, desde: $d, cambios: []}' --arg p "$PIEZA" --arg ip "$ip" --arg v6 "$ipv6" --arg d "$(ahora_iso)"
+  guardar_mudanza '{pieza: $p, id: $id, intento: $i, ip: $ip, ipv6: $v6, desde: $d, cambios: []}' --arg p "$PIEZA" --arg id "$PIEZA_ID" --arg i "$INTENTO" --arg ip "$ip" --arg v6 "$ipv6" --arg d "$(ahora_iso)"
   MUDANZA_SI_FALLA=reabrir
   titulo "Detener en este servidor"
   detener_pieza_hacia "$ip"
@@ -728,13 +749,19 @@ como_volver() {
 
 cmd_mudanza_dns() {
   leer_pieza "${1:-}"
+  need git
   abrir_mudanza
+  cargar_config
   local ip; ip="$(leer_mudanza '.ip')"
   [[ -n "$ip" ]] || die "No hay ningún traslado de «$QUIEN» empezado en este servidor."
   confirmar "¿Está ya en marcha en $ip?" || { info "Cancelado."; return 0; }
   cambiar_dns "$ip" "$(leer_mudanza '.ipv6')" || die "Alguna dirección sigue sin cambiarse."
   guardar_mudanza '.terminado = $d' --arg d "$(ahora_iso)"
   ok "Las direcciones apuntan a $ip."
+  # Allí, «recibir» espera este aviso para dar la pieza por suya (y dejar salir el correo).
+  PIEZA_ID="$(leer_mudanza '.id')" INTENTO="$(leer_mudanza '.intento')"
+  ( mensaje_enviar hecho ) || true
+  info "Si en el servidor nuevo la orden «recibir» ya había terminado, allí: sudo skyway mudanza confirmar $QUIEN"
 }
 
 cmd_mudanza_volver() {

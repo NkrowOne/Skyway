@@ -396,7 +396,9 @@ restic_() {
   else
     origen_repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=$REPO_RESTIC")
   fi
-  docker run --rm ${entrada[@]+"${entrada[@]}"} --network host \
+  # Sin registro: Docker guardaría en un fichero suyo lo que restic saca por la
+  # salida (el .env, los certificados, el volcado de una base).
+  docker run --rm --log-driver none ${entrada[@]+"${entrada[@]}"} --network host \
     "${origen_repo[@]}" \
     -e RESTIC_PASSWORD_FILE=/run/skyway-copias/contrasena \
     -e RESTIC_CACHE_DIR=/cache \

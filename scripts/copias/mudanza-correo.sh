@@ -28,6 +28,8 @@ apartar_correo_trasladado() {
   [[ -n "$MAILWAY_DIR" ]] && correo_en_otro_servidor || return 0
   # shellcheck disable=SC2034 # es la de copias.sh
   MAILWAY_DIR=''
+  # La última de aquí ya no se repite: en el panel parecería atrasada.
+  estado_set 'del(.ultimaHorariaCorreo)'
   info "El correo está en $(jq -r '.ip' "$(fichero_salida_correo)"): sus copias se hacen en ese servidor."
 }
 
@@ -97,8 +99,8 @@ comprobar_servidor_de_correo() {
   [[ "$falta" == 0 ]] || confirmar "¿Seguir de todos modos?" || { info "Cancelado."; return 1; }
 }
 
-# restaurar_correo_de_origen <ejecución o vacío> <IP>. En un proceso aparte, con las
-# copias del servidor actual: son las mismas órdenes que usaría una persona.
+# restaurar_correo_de_origen <ejecución o vacío> <IP> [preparar]. En un proceso aparte,
+# con las copias del servidor actual: son las mismas órdenes que usaría una persona.
 restaurar_correo_de_origen() {
   local -a que=()
   [[ -z "$1" ]] || que=(--ejecucion "$1")
@@ -107,7 +109,7 @@ restaurar_correo_de_origen() {
   : > "$(marca_correo)"
   herramienta_mudanza abrir --pieza correo >/dev/null 2>&1 || true
   COPIAS_CERROJO_HEREDADO=1 COPIAS_CONFIG_DIR="$CONFIG_DIR" COPIAS_ESTADO_DIR="$ESTADO_DIR" COPIAS_SIN_PANEL=1 \
-    COPIAS_CORREO_SALIDA=cerrada COPIAS_CORREO_DE_VUELTA="$( [[ -f "$(fichero_salida_correo)" ]] && echo 1 || true )" \
+    COPIAS_CORREO_SALIDA=cerrada COPIAS_CORREO_PREPARAR="${3:-}" COPIAS_CORREO_DE_VUELTA="$( [[ -f "$(fichero_salida_correo)" ]] && echo 1 || true )" \
     bash "$SELF" restaurar correo ${que[@]+"${que[@]}"} --ip "$2" -y
 }
 
@@ -117,7 +119,8 @@ preparar_correo() {
     info "El correo salió de este servidor y sus datos siguen aquí: la copia final trae los cambios."
     return 0
   fi
-  restaurar_correo_de_origen '' "$1" || die "No se ha podido preparar el correo en este servidor."
+  restaurar_correo_de_origen '' "$1" preparar || die "No se ha podido preparar el correo en este servidor."
+  ! en_marcha_contenedor mailway-mail || { detener_correo_recibido; die "La preparación ha dejado el correo en marcha. Se ha detenido aquí; el servidor actual sigue atendiéndolo."; }
   # Parado, y sin que un cambio en el código de Mailway vuelva a arrancar su panel.
   herramienta_mudanza cerrar --pieza correo >/dev/null || die "Skyway no ha podido cerrar el proyecto del correo."
   localizar_mailway

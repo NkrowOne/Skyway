@@ -61,7 +61,7 @@ import {
   workspaceOfProject,
   workspacePlan,
 } from '../quota';
-import { archiveContainerLogs, despliegueEnCurso, limpiarRestosEnCola } from '../deploy/deployer';
+import { archiveContainerLogs, cortarDesplieguesPorTraslado, despliegueEnCurso, limpiarRestosEnCola } from '../deploy/deployer';
 import {
   bibliotecasDeBot,
   comandoParada,
@@ -1774,6 +1774,10 @@ export async function accionManual(
 ): Promise<ResultadoAccion> {
   const { id } = service;
   if (!(await dockerAvailable())) return { estado: 'sin_docker' };
+  // Pasa a otro servidor: un despliegue a medias crearía su contenedor después de la parada.
+  if (action === 'stop' && enOtroServidor(project.id) && !(await cortarDesplieguesPorTraslado(id))) {
+    return { estado: 'fallo', error: 'Tiene un despliegue en curso que no se ha podido detener. Inténtalo de nuevo en unos segundos.' };
+  }
   // El monitor solo perdona una caída durante 3 min tras una acción
   // manual, y una parada con una gracia larga (hasta 600 s, más el comando
   // al parar) puede terminar fuera de esa ventana: se renueva mientras dura

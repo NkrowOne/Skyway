@@ -229,9 +229,16 @@ parte_fallos() {
   igual "Ninguna fila perdida en todos los intentos" 0 "$(perdidas "$A" "$desde")"
 }
 
+compilando() { api "$A" GET "/deployments/$LENTA" | jq -e '.deployment | .status == "building" and (.logs | contains("sleep 900"))' >/dev/null; }
+
 # La última: termina retirando el acceso a las copias del otro servidor.
 parte_traslado() {
-  seccion "Traslado"
+  seccion "Traslado, con una publicación a medio compilar"
+  echo 'RUN sleep 900' >> "$TMP/web/Dockerfile"
+  git -C "$TMP/web" -c user.email=prueba@prueba.test -c user.name=PRUEBA commit -qam 'PRUEBA: compilación larga'
+  git -C "$TMP/web" push -q "$TMP/repos/web.git" main
+  LENTA="$(api "$A" POST "/services/$SVC_WEB/deploy" '{}' | jq -r '.deployment.id')"
+  comprobar "El primero está compilando" esperar 90 compilando
   desde=$(date +%s)
   trasladar "$A" "$D" "$IP_DESPUES"
   if termina pasar && termina recibir; then bien "Las dos órdenes terminan bien"; else tail -n 30 "$TMP/pasar.log" "$TMP/recibir.log" >&2; mal "Las dos órdenes terminan bien"; fi
@@ -244,6 +251,8 @@ parte_traslado() {
   igual "Ninguna fila perdida de las que la web dio por escritas" 0 "$(perdidas "$D" "$desde")"
   igual "Ficheros idénticos (nombres, dueños y permisos)" "$(huella_ficheros "$A")" "$(huella_ficheros "$D")"
   igual "Nada del proyecto en marcha en el primero" '' "$(servicio "$A" "$SVC_BASE")$(servicio "$A" "$SVC_WEB")$(servicio "$A" "$SVC_FIJA")"
+  igual "La publicación a medias se ha cancelado" canceled "$(api "$A" GET "/deployments/$LENTA" | jq -r '.deployment.status')"
+  comprobar "y lo dice" grep -q 'Se cancela el despliegue en curso de «Web»' "$TMP/pasar.log"
   igual "Y allí no se puede arrancar" canceled "$(api "$A" POST "/services/$SVC_WEB/deploy" '{}' | jq -r '.deployment.status')"
   comprobar "El otro proyecto sigue funcionando" con_certificado "$IP_ANTES" "otro.$ZONA"
   printf '  · La web ha dejado de responder %s s\n' "$(corte "$desde")"
@@ -262,6 +271,7 @@ parte_traslado() {
   comprobar "  Lo dice y no lo da por terminado" termina pasar 400 1
   cf POST /rechazar '{"name":"ninguno"}' >/dev/null
   comprobar "  Repetir solo las direcciones" mudanza "$A" dns "$SLUG"
+  comprobar "  El segundo lo da por terminado" termina recibir 60
   igual "  Las dos apuntan al segundo" "$IP_DESPUES $IP_DESPUES" "$(dns_de "web.$ZONA") $(dns_de "fija.$ZONA")"
   comprobar "  La web funciona allí" esperar 30 web_bien
 

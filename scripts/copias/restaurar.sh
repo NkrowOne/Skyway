@@ -223,7 +223,8 @@ restic_() {
     repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=s3:${D[S3_ENDPOINT]}/${D[S3_BUCKET]}/${D[S3_PREFIJO]}")
     s3=(-o "s3.region=${D[S3_REGION]}")
   fi
-  docker run --rm --network host "${repo[@]}" \
+  # Sin registro, como en copias.sh: por la salida pasan ficheros con claves.
+  docker run --rm --log-driver none --network host "${repo[@]}" \
     -e RESTIC_PASSWORD_FILE=/run/contrasena -v "$CONFIG_DIR/contrasena:/run/contrasena:ro" \
     ${dopts[@]+"${dopts[@]}"} "$IMAGEN_RESTIC" ${s3[@]+"${s3[@]}"} "$@"
 }

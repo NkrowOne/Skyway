@@ -23,10 +23,13 @@
 import { z } from 'zod';
 import { AJUSTES_SECRETOS, AjusteSecreto, guardarSecreto, leerSecreto } from './ajustessecretos';
 import { auditSystem } from './audit';
+import { getPortalSettings } from './brandmail';
 import { config } from './config';
 import {
+  activeDeploymentIdsForServices,
   createProject,
   createService,
+  findServiceIdByDomain,
   getDeployment,
   getEnv,
   getOpenDomainMigration,
@@ -64,6 +67,7 @@ import { applyProjectAiEnv } from './projectai';
 import { skywayPublicUrl } from './sso';
 import type { GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow } from './types';
 import { now } from './util';
+import { mideVisitas } from './visitasregla';
 
 /** Un motivo por el que el proyecto no se puede exportar, importar o abrir. */
 export class ErrorTraslado extends Error {}
@@ -265,6 +269,20 @@ export function avisosDeTraslado(project: ProjectRow): string[] {
   const conResenas = negocioAll<{ name: string }>('SELECT s.name FROM resenas_google r JOIN services s ON s.id = r.service_id WHERE s.project_id = ?', project.id);
   for (const { name } of conResenas) {
     avisos.push(`«${name}» muestra las reseñas de Google, que dependen de este panel: en el otro servidor dejarán de verse hasta que se elija allí la ficha del negocio.`);
+  }
+  // Los agentes trabajan con la clave del Skyway principal, que solo llega a lo que tiene él.
+  const servicios = listServices(project.id);
+  const { publicUrl } = getPortalSettings();
+  const web = publicUrl ? findServiceIdByDomain(new URL(publicUrl).hostname) : undefined;
+  if (servicios.some((s) => s.id === web)) {
+    avisos.push('Es la web de Nubimio: los agentes no podrán publicar en ella los vídeos de redes. Es mejor dejarla en este servidor.');
+  }
+  if (servicios.some((s) => s.slug.startsWith('maqueta-'))) {
+    avisos.push('Contiene las webs de muestra: los agentes no podrán publicarlas ni actualizarlas. Es mejor dejarlas en este servidor.');
+  }
+  const conVisitas = servicios.filter(mideVisitas).map((s) => `«${s.name}»`);
+  if (conVisitas.length) {
+    avisos.push(`Las visitas de ${new Intl.ListFormat('es').format(conVisitas)} se contarán en el otro servidor y dejarán de verse en el panel de Nubimio.`);
   }
   return avisos;
 }
@@ -472,20 +490,28 @@ export interface ServicioDelProyecto {
   id: string;
   nombre: string;
   tipo: ServiceRow['type'];
+  /** Tenía un despliegue sin terminar, que se corta con la parada. */
+  desplegando?: true;
 }
 
 const deServicio = (s: ServiceRow): ServicioDelProyecto => ({ id: s.id, nombre: s.name, tipo: s.type });
 
 /**
  * Cierra el proyecto en este servidor porque pasa a atenderlo otro. Devuelve los
- * servicios que hay que detener. Repetirlo no pierde cuáles estaban en marcha.
+ * servicios que hay que detener, también los que solo tienen un despliegue sin
+ * terminar. Repetirlo no pierde cuáles estaban en marcha.
  */
 export function cerrarProyecto(project: ProjectRow, servidor: string | null): ServicioDelProyecto[] {
   const previa = enOtroServidor(project.id);
-  const activos = listServices(project.id).filter((s) => !s.stopped_at || previa?.enMarcha.includes(s.id));
+  const servicios = listServices(project.id);
+  const activos = servicios.filter((s) => !s.stopped_at || previa?.enMarcha.includes(s.id));
   marcarEnOtroServidor(project.id, { servidor, desde: previa?.desde ?? now(), enMarcha: activos.map((s) => s.id) });
   if (!previa) auditSystem('project_moved_out', `${project.name}${servidor ? ` → ${servidor}` : ''}`, { type: 'project', id: project.id });
-  return activos.map(deServicio);
+  // Con la marca ya puesta: uno que llegue ahora nace anulado.
+  return servicios.flatMap((s) => {
+    const desplegando = activeDeploymentIdsForServices([s.id]).length > 0;
+    return desplegando || activos.includes(s) ? [{ ...deServicio(s), ...(desplegando && { desplegando }) }] : [];
+  });
 }
 
 /** El proyecto pasa a atenderse aquí. Devuelve los servicios que estaban en marcha cuando se cerró. */

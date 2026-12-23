@@ -16,10 +16,15 @@ import path from 'path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitConfig, ImageConfig, ServiceConfig } from '../src/types';
 
-const m = vi.hoisted(() => ({ heads: {} as Record<string, string> }));
+/** `espera`: mientras no se resuelve, un despliegue de repositorio no termina de descargar el código. */
+const m = vi.hoisted(() => ({ heads: {} as Record<string, string>, espera: null as Promise<void> | null }));
 vi.mock('../src/deploy/builder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/deploy/builder')>()),
   remoteHeadSha: vi.fn(async (repoUrl: string) => m.heads[repoUrl] ?? null),
+  cloneRepo: vi.fn(async () => {
+    await m.espera;
+    throw new Error('Sin red en las pruebas');
+  }),
 }));
 vi.mock('../src/docker/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/docker/client')>()),
@@ -105,6 +110,7 @@ const llevar = async (desde: Servidor, hacia: Servidor, slug = 'tienda') => {
 
 beforeEach(() => {
   m.heads = {};
+  m.espera = null;
 });
 afterAll(() => {
   for (const db of abiertos) db.closeDb();
@@ -347,16 +353,58 @@ describe('la herramienta', () => {
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:tienda'])).code).toBe(0);
   });
 
+  it('al cerrarlo no queda ningún despliegue que arranque algo después', async () => {
+    const { a, web } = await origen();
+    const estado = (id: string) => a.db.getDeployment(id);
+    let soltar = () => {};
+    m.espera = new Promise<void>((r) => { soltar = r; });
+    const enCurso = a.deployer.triggerDeploy(web.id, 'manual').id;
+    const enCola = a.deployer.triggerDeploy(web.id, 'manual').id;
+    await vi.waitFor(() => expect(estado(enCurso)).toMatchObject({ status: 'building', error: null }));
+    // Detenido mientras se desplegaba: también hay que cortarlo.
+    a.db.setServiceStopped(web.id, true);
+
+    const { res } = await a.mudanza(['cerrar', '--pieza', 'proyecto:tienda', '--servidor', '10.0.0.2']);
+    expect(res.servicios.find((s: { id: string }) => s.id === web.id)).toMatchObject({ desplegando: true });
+    expect(a.marca.enOtroServidor(res.proyecto.id)?.enMarcha).not.toContain(web.id);
+    // Mientras no termina, la parada se rechaza y el traslado no sigue.
+    expect(await a.deployer.cortarDesplieguesPorTraslado(web.id, 20)).toBe(false);
+    expect(estado(enCola)).toMatchObject({ status: 'canceled', error: a.marca.MOTIVO_EN_OTRO_SERVIDOR });
+    soltar();
+    expect(await a.deployer.cortarDesplieguesPorTraslado(web.id, 5_000)).toBe(true);
+    expect(estado(enCurso)).toMatchObject({ status: 'canceled', error: a.marca.MOTIVO_EN_OTRO_SERVIDOR });
+  });
+
+  it('uno en cola no empieza si el proyecto se cierra antes de su turno', async () => {
+    const { a, web } = await origen();
+    let soltar = () => {};
+    m.espera = new Promise<void>((r) => { soltar = r; });
+    const enCurso = a.deployer.triggerDeploy(web.id, 'manual').id;
+    const enCola = a.deployer.triggerDeploy(web.id, 'manual').id;
+    await vi.waitFor(() => expect(a.db.getDeployment(enCurso)?.status).toBe('building'));
+    await a.mudanza(['cerrar', '--pieza', 'proyecto:tienda']);
+    soltar();
+    await vi.waitFor(() => expect(a.db.getDeployment(enCola)).toMatchObject({ status: 'canceled', error: a.marca.MOTIVO_EN_OTRO_SERVIDOR }), 5_000);
+  });
+
   it('avisa de lo que el proyecto comparte con otros y no traslada el del correo', async () => {
     const { a, bd, web } = await origen();
     const otro = a.db.createProject('Informes', 'informes');
     a.db.setServiceShares(bd.id, [otro.id]);
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:tienda'])).res).toMatchObject({
-      cliente: false, avisos: ['«Base» está compartido con el proyecto «Informes», que dejará de llegar a él por la red interna.'],
+      cliente: false, avisos: [
+        '«Base» está compartido con el proyecto «Informes», que dejará de llegar a él por la red interna.',
+        'Las visitas de «Web», «Folleto» y «Antiguo» se contarán en el otro servidor y dejarán de verse en el panel de Nubimio.',
+      ],
     });
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:informes'])).res.avisos[0]).toContain('Utiliza «Base», del proyecto «Tienda»');
     a.db.negocioRun("INSERT INTO resenas_google (service_id, place_id, elegida_at) VALUES (?, 'ficha', 1)", web.id);
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:tienda'])).res.avisos[1]).toContain('«Web» muestra las reseñas de Google');
+    // Lo que los agentes y el panel de Nubimio solo encuentran en el Skyway principal.
+    a.db.setSetting('portal', JSON.stringify({ publicUrl: 'https://tienda.es' }));
+    a.db.createService(otro.id, 'Taller', 'maqueta-taller', 'image', { image: 'nginx', domains: [] } as never);
+    expect((await a.mudanza(['avisos', '--pieza', 'proyecto:tienda'])).res.avisos[2]).toContain('Es la web de Nubimio');
+    expect((await a.mudanza(['avisos', '--pieza', 'proyecto:informes'])).res.avisos[1]).toContain('Contiene las webs de muestra');
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:nada'])).err).toContain('No existe ningún proyecto «nada»');
 
     const correo = a.db.createProject('Mailway', 'mailway');

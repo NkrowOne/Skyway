@@ -75,9 +75,13 @@ despedida_por_partes() {
 # vez. El día del cambio se repite la orden con «--arrancar», ya con la última
 # copia. La copia final de una mudanza se hace con el correo parado: arranca sin
 # pedirlo.
+# Con COPIAS_CORREO_PREPARAR (mudanza-correo.sh) es siempre una preparación: tras un
+# traslado cortado, la última copia es la final de aquel intento, y el correo ha
+# vuelto a su servidor.
 # shellcheck disable=SC2034 # la cambia cmd_restaurar (copias.sh)
 ARRANCAR_CORREO=0
 correo_en_marcha_al_acabar() {
+  [[ -z "${COPIAS_CORREO_PREPARAR:-}" ]] || return 1
   [[ "$ARRANCAR_CORREO" == 1 ]] || jq -e '.motivo == "mudanza"' "$MANIFIESTO" >/dev/null
 }
 

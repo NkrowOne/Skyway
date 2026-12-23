@@ -37,6 +37,10 @@ En el servidor nuevo, para una pieza:
 3. Acceso a las copias del servidor actual. En el actual, `sudo skyway copias datos-recuperacion`; en
    el nuevo, `sudo skyway mudanza conectar`, que pide esas líneas. Se guardan aparte
    (`/etc/skyway-copias-origen`, solo para root) y se retiran con `sudo skyway mudanza desconectar`.
+   Si se pasan en un fichero (`--datos`), se elimina al terminar.
+
+**Esos datos abren las copias de todos los clientes, no solo las de la pieza que se mueve.** `conectar`
+solo se usa en servidores que administra Nubimio, nunca en el de otra persona ni en el de envío.
 
 En el actual, una copia externa completa reciente (Ajustes → Copias externas).
 
@@ -58,7 +62,8 @@ sudo skyway mudanza pasar mi-web --a 203.0.113.20 --ipv6 2001:db8::20
 
 `pasar` enseña las direcciones que va a cambiar y pregunta antes de detener nada. Después:
 
-1. Detiene el proyecto en el servidor actual y hace la copia final.
+1. Detiene el proyecto en el servidor actual y hace la copia final. Un despliegue que estuviera en
+   curso se cancela: se repite después donde quede en marcha.
 2. El nuevo la baja, arranca las bases y luego las webs, con la misma versión que estaba en marcha.
 3. El actual compara lo que responde cada dirección en los dos. Si no es lo mismo, el proyecto se queda
    donde estaba.
@@ -174,6 +179,11 @@ El orden recomendado, de menos a más molestia ([MULTISERVIDOR.md](MULTISERVIDOR
 3. **Webs nuevas**, dadas de alta directamente en el segundo Skyway.
 
 La web de un cliente se mueve solo si hace falta, y sabiendo que sale de su Área de clientes.
+
+Dos proyectos propios se quedan siempre en el Skyway principal, porque los agentes trabajan con su
+clave y solo llegan a lo que tiene él: **la web de Nubimio** (los vídeos de redes) y **«Maquetas»**
+(las webs de muestra). El panel de Nubimio también lee solo las visitas y la analítica del principal:
+las de una web trasladada dejan de verse en él. La orden lo avisa antes de empezar.
 
 Un solo Skyway lleva el negocio. El segundo no tiene cuentas de clientes, ni claves de cobro, ni
 factura.

@@ -300,17 +300,37 @@ function retener(deploymentId: string, motivo: MotivoCorte): void {
 }
 
 /**
- * El corte va a parar un servicio: su despliegue en marcha se corta y queda
- * retenido, como los que lleguen después (los que están en cola se retienen
- * solos al tocarles el turno). Devuelve `false` si sigue vivo al vencer el
- * plazo: pararlo entonces no serviría, porque volvería a crear el contenedor.
+ * Corta el despliegue en marcha de un servicio que se va a parar. Devuelve
+ * `false` si sigue vivo al vencer el plazo: pararlo entonces no serviría, porque
+ * volvería a crear el contenedor.
  */
-export async function retenerDespliegueEnMarcha(serviceId: string, motivo: MotivoCorte, graceMs = 30_000): Promise<boolean> {
+async function cortarDespliegueEnMarcha(serviceId: string, motivo: string, graceMs: number): Promise<boolean> {
   const vivos = () => activeDeploymentIdsForServices([serviceId]).filter((id) => activeJobs.has(id));
-  for (const id of vivos()) abortJob(activeJobs.get(id)!, TEXTOS_CORTE[motivo].retenido);
+  for (const id of vivos()) abortJob(activeJobs.get(id)!, motivo);
   const deadline = Date.now() + graceMs;
   while (vivos().length > 0 && Date.now() < deadline) await sleep(100);
   return vivos().length === 0;
+}
+
+/**
+ * El corte de la cuenta va a parar un servicio: su despliegue en marcha queda
+ * retenido, como los que lleguen después (los que están en cola se retienen
+ * solos al tocarles el turno).
+ */
+export const retenerDespliegueEnMarcha = (serviceId: string, motivo: MotivoCorte, graceMs = 30_000): Promise<boolean> =>
+  cortarDespliegueEnMarcha(serviceId, TEXTOS_CORTE[motivo].retenido, graceMs);
+
+/**
+ * El proyecto pasa a otro servidor: aquí no puede quedar nada que cree un
+ * contenedor después de la parada. Lo que está en cola se anula y lo que está en
+ * marcha se corta. El plazo cabe en el de la petición de `mudanza.sh`.
+ */
+export async function cortarDesplieguesPorTraslado(serviceId: string, graceMs = 20_000): Promise<boolean> {
+  for (const id of activeDeploymentIdsForServices([serviceId])) {
+    const enCola = activeJobs.has(id) ? undefined : getDeployment(id);
+    if (enCola?.status === 'queued') anularSinEjecutar(enCola, MOTIVO_EN_OTRO_SERVIDOR);
+  }
+  return cortarDespliegueEnMarcha(serviceId, MOTIVO_EN_OTRO_SERVIDOR, graceMs);
 }
 
 interface DeployContext {
@@ -588,13 +608,17 @@ async function runDeployment(deploymentId: string): Promise<void> {
   if (shuttingDown) return;
   const deployment = getDeployment(deploymentId);
   if (!deployment || deployment.status !== 'queued') return;
-  if (deletingServices.has(deployment.service_id)) {
-    updateDeployment(deploymentId, { status: 'canceled', error: DELETING_REASON, finished_at: now() });
-    emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
-    publishFeed(deploymentId);
+  const service = getService(deployment.service_id);
+  /** Lo que puede pasarle al servicio mientras espera en la cola o construye, y deja sin sentido su contenedor. */
+  const yaNoToca = (): string | null => {
+    if (deletingServices.has(deployment.service_id)) return DELETING_REASON;
+    return service && enOtroServidor(service.project_id) ? MOTIVO_EN_OTRO_SERVIDOR : null;
+  };
+  const anulado = yaNoToca();
+  if (anulado) {
+    anularSinEjecutar(deployment, anulado);
     return;
   }
-  const service = getService(deployment.service_id);
   // El corte llegó mientras esperaba en la cola.
   const corte = service ? corteDeServicio(service) : null;
   if (corte) return retener(deploymentId, corte);
@@ -610,11 +634,13 @@ async function runDeployment(deploymentId: string): Promise<void> {
   };
 
   const checkCanceled = () => {
-    // También si el servicio ha empezado a eliminarse mientras construía:
-    // crear ahora el contenedor dejaría uno (y su volumen) sin servicio.
-    if (!job.canceled && deletingServices.has(deployment.service_id)) {
+    // También si, mientras construía, el servicio ha empezado a eliminarse (el
+    // contenedor quedaría sin servicio, con su volumen) o el proyecto ha pasado a
+    // otro servidor (quedaría en marcha en los dos).
+    const motivo = job.canceled ? null : yaNoToca();
+    if (motivo) {
       job.canceled = true;
-      job.cancelReason = DELETING_REASON;
+      job.cancelReason = motivo;
     }
     if (job.canceled) throw new CanceledError();
   };
