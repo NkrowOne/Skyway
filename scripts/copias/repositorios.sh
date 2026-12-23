@@ -14,13 +14,16 @@
 # Un elemento por repositorio y proyecto (dos servicios del mismo proyecto
 # suelen salir del mismo) y los que ha añadido la administración. Los usa
 # plan_copia, con sus variables y funciones de jq. Los segundos, solo en la copia
-# completa: la que se hace antes de actualizar no espera a GitHub.
+# completa: la que se hace antes de actualizar no espera a GitHub. La final de un
+# traslado, tampoco: ya está todo detenido, y el código no hace falta para arrancar.
 # shellcheck disable=SC2016,SC2034 # lo expande jq; lo usa copias.sh
 JQ_REPOSITORIOS='
+  if $motivo == "mudanza" then empty else
   ( $proyectos[] | . as $p | select(incluye_proyecto($p.id))
     | [.servicios[] | select((.repositorio // "") != "")] | unique_by(.repositorio | ascii_downcase)[]
     | {tipo: "repositorio", proyecto: $p.id, servicio: .id, repositorio: .repositorio} ),
-  ( if $alcance == "todo" then ($sky.repositorios // [])[] | {tipo: "repositorio", origen: "sistema", repositorio: .} else empty end )'
+  ( if $alcance == "todo" then ($sky.repositorios // [])[] | {tipo: "repositorio", origen: "sistema", repositorio: .} else empty end )
+  end'
 
 RE_REPOSITORIO='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$'
 

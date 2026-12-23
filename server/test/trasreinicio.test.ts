@@ -47,7 +47,8 @@ vi.mock('../src/docker/client', () => {
 });
 
 import { carpetaCopias } from '../src/copiasexternas';
-import { closeDb, createProject, createService, initDb, listAlerts, setServiceStopped } from '../src/db';
+import { closeDb, createProject, createService, initDb, listAlerts, setServiceStopped, setSetting } from '../src/db';
+import { marcarEnOtroServidor, quitarEnOtroServidor } from '../src/enotroservidor';
 import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { MARGEN_TRAEFIK_MS, encenderLoQueFalta, repasarTraefik } from '../src/trasreinicio';
 
@@ -116,6 +117,33 @@ describe('tras un reinicio', () => {
       'skyway-eliminada': { estado: 'exited', fin: a(-1), etiquetas: { 'skyway.service': 'svc_no_existe' } },
     });
     expect((await encenderLoQueFalta()).encendidos).toEqual(['skyway-normal']);
+  });
+
+  it('lo que se está trasladando a otro servidor sigue parado, también el correo', async () => {
+    const web = createProject('Trasladada', 'trasladada');
+    const base = createService(web.id, 'Base', 'base', 'image', { image: 'nginx' } as never);
+    const correo = createProject('Mailway', 'mailway');
+    const panel = createService(correo.id, 'Panel', 'panel', 'image', { image: 'nginx' } as never);
+    setSetting('mailway.serviceId', panel.id);
+    const caido = () => {
+      docker.hay.clear();
+      poner({
+        skyway: { estado: 'running', fin: a(0) },
+        'mailway-mail': { estado: 'exited', fin: a(-20) },
+        'skyway-otra': { estado: 'exited', fin: a(-1) },
+        'skyway-trasladada-base': { estado: 'exited', fin: a(-20), etiquetas: { 'skyway.service': base.id } },
+      });
+    };
+    const marca = { servidor: '203.0.113.9', desde: PARADA, enMarcha: [] };
+    caido();
+    marcarEnOtroServidor(web.id, marca);
+    marcarEnOtroServidor(correo.id, marca);
+    expect((await encenderLoQueFalta()).encendidos).toEqual(['skyway-otra']);
+    caido();
+    quitarEnOtroServidor(web.id);
+    quitarEnOtroServidor(correo.id);
+    expect((await encenderLoQueFalta()).encendidos).toEqual(['mailway-mail', 'skyway-otra', 'skyway-trasladada-base']);
+    setSetting('mailway.serviceId', null);
   });
 
   it('tras una actualización (contenedor nuevo) no enciende nada', async () => {

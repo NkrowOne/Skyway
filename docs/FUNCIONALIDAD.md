@@ -112,6 +112,7 @@ server/src/
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
                         y da a cada producto el servicio que dice su nombre (§7.2.2)
+  minutoscuenta.ts      minutos de cambios y soporte incluidos, gastados y por cobrar de cada cuenta
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
@@ -319,6 +320,8 @@ server/src/
     aviso.ts            enviar un texto por los canales de alertas, como «Enviar notificación de prueba»; la usa `skyway update --auto`
     copias.ts           inventario para las copias externas y cambio de IP tras restaurar en otro servidor (`repuntar`);
                         la usa `scripts/copias/copias.sh`
+    mudanza.ts          traslado a otro servidor por piezas (docs/MUDANZA.md); la usa `scripts/copias/mudanza.sh`
+    direcciones.ts      las direcciones del servidor anterior y del nuevo, para `copias.ts` y `mudanza.ts`
     argumentos.ts       opciones `--clave valor`, mensajes de error y E/S comunes (inyectable en las pruebas)
 
 web/src/
@@ -4411,7 +4414,23 @@ Pruebas: `server/test/encargosweb.test.ts`.
 
 **Minutos de trabajo** (`minutostrabajo.ts`, tabla `minutos_trabajo`): una sola
 tabla para construcción, cambios y soporte, con la cuenta y el encargo o la
-solicitud. Hoy solo escriben en ella los encargos.
+solicitud. Escriben en ella los encargos y la ficha de la cuenta.
+
+**Minutos en la ficha** (`minutoscuenta.ts`, `routes/minutos.ts`, «Resumen y
+cuota» de la cuenta, solo administración): minutos de cambios y soporte
+incluidos, gastados y por cobrar de los últimos 12 meses (mes natural de
+Madrid, sin acumular).
+
+- Los incluidos salen de `change_minutes` de cada cuota contratada, desde su
+  alta. Un pago único con 60 minutos es la tarifa de la hora de cambios; el
+  catálogo solo admite uno a la venta.
+- Un fallo nuestro (`fallo`) y una duda por correo (`duda`) se anotan, pero no
+  gastan minutos ni se cobran. La construcción va en su presupuesto y no sale.
+- El exceso se cobra por tramos de 30 minutos. El cargo (`minutos_cargos`) lo
+  crea una persona, que confirma que el cliente conocía el precio
+  (`precioAvisado`); repetirlo solo cobra los tramos que falten, y un cargo
+  eliminado vuelve a quedar por cobrar. Sin tarifa no hay importe ni cargo.
+- Un bono de horas no se descuenta de forma automática.
 
 #### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
 
@@ -5389,6 +5408,10 @@ y el servicio del original.
 | POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
+| GET | `/workspaces/:id/minutos` | admin | minutos de cambios y soporte por mes (`incluidos`, `gastados`, `sinCobro`, `deMas`, `tramosPorCobrar`), precio del tramo y anotaciones |
+| POST | `/workspaces/:id/minutos` | admin | anota minutos (`{concepto: cambio\|soporte, minutos, referencia, quien?, motivo?: fallo\|duda, detalle?, dia?}`); repetir la `referencia` no suma dos veces |
+| DELETE | `/workspaces/:id/minutos/:apunte` | admin | elimina una anotación; `409 minutes_charged` si su mes tiene un cargo |
+| POST | `/workspaces/:id/minutos/cargo` | admin | pasa a un cargo pendiente los tramos por cobrar de un mes (`{mes, precioAvisado: true}`) |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |
 | DELETE | `/charges/:chargeId` | admin | cancela un cargo puntual pendiente |
 | POST | `/usage` | +access | ingesta idempotente de consumo IA/lógico (`{idempotencyKey, subjectType, subjectId, meter, quantity, ts?}`); exige acceso al workspace del sujeto |
@@ -6675,7 +6698,7 @@ opción desconocida o repetida es un error.
   actor `sistema` y el correo del dueño, nunca el valor.
   `token.js revocar --id <tok_…>` lo borra y audita `token_deleted`; si ya no
   existe, también termina con código 0 (`{"ok":true,"revoked":false}`).
-- `mailway.js conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL>]`:
+- `mailway.js conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL>] [--cuenta no|si]`:
   lee el token de gestión `mwt_…` de la **entrada estándar** (un argumento
   quedaría en el historial y en `ps`: cualquier argumento con `mwt_` o la opción
   `--token` se rechaza antes de leer nada, y desde un terminal no se espera).
@@ -6690,6 +6713,11 @@ opción desconocida o repetida es un error.
   panel en marcha es otro proceso: lee la configuración de la base en cada
   petición y vuelve a pedir el token de Traefik en la siguiente lectura del
   puente; lo que tuviera en caché de la instancia anterior caduca en 5 minutos.
+  `--cuenta no` es para el Skyway que solo cuida el servidor de correo: con dos
+  Skyway conectados al mismo Mailway, la cuenta Nubimio la lleva uno. Se guarda
+  en `mailway.cuenta` y se conserva al volver a emparejar, al cambiar el token o
+  la dirección en el panel, al desconectar y al restaurar; solo `--cuenta si` la
+  devuelve.
 - `aviso.js --nivel <info|error> --mensaje <texto> [--titulo <texto>]`: envía
   el texto por los canales de alertas configurados (Discord, Telegram,
   webhook) con `dispatchToChannelsDetailed`, lo mismo que «Enviar notificación
@@ -6719,18 +6747,48 @@ opción desconocida o repetida es un error.
 - `copias.js repositorio <svc_… | propietario/repositorio>`: el repositorio entero
   como paquete de git, por la salida estándar (docs/COPIAS.md §2.4). Solo con la
   conexión de GitHub del operador; código 3 si no se guarda a propósito.
-- `copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]`:
-  tras restaurar en otro servidor, cambia `serverIp` si era la anterior y, con
-  el token de Ajustes → Cloudflare, el destino (solo el contenido: proxy, TTL y
-  comentario se conservan) de los registros A que apuntaban exactamente a la IP
-  anterior en todas las zonas que ve el token, y la IP anotada de los creados
-  por el DNS automático. Sin `--aplicar si`, simula. Salida
-  `{ok, aplicado, serverIp: {antes, despues, cambia}, cloudflare: {configurado, error, registros: [{zona, nombre, proxied, estado: pendiente|cambiado|error, error?}]}}`.
+- `copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--ipv6-anterior <IPv6>] [--ipv6-nueva <IPv6>|ninguna] [--nombres ninguno] [--aplicar si]`:
+  tras restaurar en otro servidor, cambia `serverIp` (y `serverIpv6`, con
+  `--ipv6-nueva`) si era la anterior y, con el token de Ajustes → Cloudflare, el
+  destino (solo el contenido: proxy, TTL y comentario se conservan) de los
+  registros A y AAAA que apuntaban exactamente al servidor anterior en todas las
+  zonas que ve el token, y la IP anotada de los creados por el DNS automático.
+  `--nombres ninguno` cambia solo Ajustes. Sin `--aplicar si`, simula. Salida
+  `{ok, aplicado, serverIp: {antes, despues, cambia}, serverIpv6?, cloudflare: {configurado, error, registros: [{zona, nombre, tipo, accion: cambiar|eliminar, proxied, estado: pendiente|cambiado|error, error?}]}, aMano: [{nombre, motivo}], cambio}`.
   Rechaza IP iguales, con ceros a la izquierda o reservadas; sin token de
-  Cloudflare o con la IP de Ajustes distinta, avisa (`Aviso:`) y termina con 0;
-  un fallo de alguna zona da código 1 y no impide cambiar las demás. Repetirla
-  no vuelve a tocar lo que ya apunta a la IP nueva. Audita
-  `server_ip_repointed` (actor `sistema`) al aplicar.
+  Cloudflare, con la IP de Ajustes distinta, con AAAA que se quedarían en el
+  servidor anterior o con la IP escrita en un TXT, avisa (`Aviso:`) y termina con
+  0; un fallo de alguna zona da código 1 y no impide cambiar las demás. Repetirla
+  no vuelve a tocar lo que ya apunta a la dirección nueva. Audita
+  `server_ip_repointed` (actor `sistema`) al aplicar. `cambio` es la referencia
+  con la que se deshace (siguiente punto).
+- `mudanza.js nombres --pieza <pieza>`, `mudanza.js dns --pieza <pieza> --ip-nueva <IPv4> [--ip-anterior <IPv4>] [--ipv6-nueva <IPv6>|ninguna] [--aplicar si]`
+  y `mudanza.js deshacer --cambio <referencia>`: el DNS de un traslado por
+  piezas (`dnsservidor.ts`, [MUDANZA.md](MUDANZA.md)). La pieza es `todo`,
+  `correo`, `skyway` (todo menos el correo) o `proyecto:<slug>`. Un nombre
+  cubierto por un comodín que comparte con otros recibe su propio registro; un
+  CNAME sigue a su destino; lo que no se puede cambiar sale en `aMano` con su
+  motivo. Con una zona sin leer no aplica nada. Lo que había se guarda antes de
+  aplicar en `<datos>/dns/dns_….json`; `deshacer` lo devuelve, sin pisar lo que
+  alguien haya cambiado después. Audita `server_dns_moved` y
+  `server_dns_restored`. Una vez al día el planificador guarda además todas las
+  zonas en `<datos>/dns/zonas/<fecha>/` (14 días), y así van en las copias
+  externas.
+- `mudanza.js exportar --pieza proyecto:<slug> | mudanza.js importar`: el proyecto,
+  de la base de la copia a la de este servidor, con sus identificadores
+  (`trasladoproyecto.ts`). La salida de `exportar` lleva secretos: se niega a
+  escribir en una pantalla. No exporta un proyecto con un cambio de dominio sin
+  terminar. `cerrar --pieza … [--servidor <IPv4>]` y `abrir --pieza …` ponen y
+  quitan la marca de «en otro servidor» (`enotroservidor.ts`); `avisos` dice lo que
+  el proyecto deja atrás; `certificados` une los de una pieza en `acme.json`
+  (`trasladocertificados.ts`); `puertos --nombre <servidor de correo> [--ip <IPv4>]`
+  dice qué contestan los del correo (`puertoscorreo.ts`), para comparar los dos
+  servidores.
+- `mudanza.js conexiones`: pregunta ahora a cada servicio conectado (§6.10.1) y dice
+  si contesta y si funcionaba la última vez. No guarda el resultado ni avisa: sirve
+  en un servidor en espera, que comparte los canales de aviso con el anterior.
+  `mudanza.js canales` da los canales de aviso de ese panel, sin sus datos: el del
+  servidor de correo necesita el suyo.
 
 `token.js` y `mailway.js` las usa el instalador de Mailway (modo junto a
 Skyway) para emparejar los paneles sin pasos manuales: crea un token de Skyway
@@ -7015,7 +7073,9 @@ el servidor volvió sin él: ninguna web respondió durante más de dos horas.
   del propio Skyway. Los que se pararon a la vez (hasta tres minutos antes) y tienen la política `always` o
   `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni lo que
   se detiene más de un minuto después de volver Skyway (por ejemplo, el motor en `mailway migrar-motor`),
-  ni un servicio que alguien detuvo en el panel o por impago (`services.stopped_at`).
+  ni un servicio que alguien detuvo en el panel o por impago (`services.stopped_at`), ni lo que se está
+  trasladando a otro servidor (`enotroservidor.ts`, [MUDANZA.md](MUDANZA.md)): con un corte durante la
+  copia final, estaría en marcha en los dos.
 - **Cada 20 segundos** mira Traefik. Si lleva parado más de 45, lo enciende. Para mantenerlo parado
   hay que detener antes Skyway: `docker stop skyway` y después `docker stop skyway-traefik`.
 - **No enciende nada** con el servidor en espera (§9.3) ni con una restauración a medias. Con una copia

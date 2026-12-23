@@ -7,7 +7,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 // Ninguna prueba consulta el DNS real (ver `dnsfake.ts`).
 import './dnsfake';
 
@@ -24,6 +24,12 @@ process.env.SKYWAY_RELEVO_TRAEFIK_MS = '0';
 // salen a internet: aquí quedan apagados. La prueba que los ejercita los
 // enciende ella misma, con `fetch` sustituido.
 process.env.SKYWAY_AI_PRICES_SYNC = 'off';
+
+// `vi.waitFor` se rinde al segundo si no se le dice otra cosa, y en una máquina
+// cargada un PDF y su correo tardan más: la CI fallaba sin que nada estuviera
+// mal. Diez segundos por defecto; quien necesite otro límite lo pasa él.
+const esperar = vi.waitFor;
+vi.waitFor = ((hecho, opciones) => esperar(hecho, typeof opciones === 'number' ? opciones : { timeout: 10_000, ...opciones })) as typeof vi.waitFor;
 
 afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });

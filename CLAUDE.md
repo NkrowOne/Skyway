@@ -132,6 +132,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Pasar piezas a otro servidor** (`scripts/copias/mudanza*.sh`, `tools/mudanza.ts`,
+  [docs/MUDANZA.md](docs/MUDANZA.md)): una pieza nunca está en marcha en los dos
+  sitios; en la duda queda detenida y se dice cómo seguir. Un dato nuevo de un proyecto
+  se añade a `trasladoproyecto.ts` (su prueba falla si una tabla no está clasificada).
+  Si tocas esos ficheros, pasa `sudo bash scripts/copias/prueba-mudanza.sh`.
 - **Código de las webs en las copias** (`copiasrepositorios.ts`, `docs/COPIAS.md` §2.4):
   solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
   cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la

@@ -8,8 +8,9 @@
  *
  *   docker exec skyway node server/dist/tools/copias.js inventario
  *     → stdout: {"formato":1,"producto":"skyway","version":"…","ajustes":{…},"proyectos":[…]}
- *   docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]
- *     → stdout: {"ok":true,"aplicado":false,"serverIp":{…},"cloudflare":{…}}
+ *   docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4>
+ *       [--ipv6-anterior <IPv6>] [--ipv6-nueva <IPv6>|ninguna] [--nombres ninguno] [--aplicar si]
+ *     → stdout: {"ok":true,"aplicado":false,"serverIp":{…},"cloudflare":{…},"aMano":[…],"cambio":null}
  *   docker run … node server/dist/tools/copias.js supresiones <ruta de un skyway.db>
  *     → stdout: [{…fila de la tabla supresiones…}, …]
  *   docker run … -e DATA_DIR=/data … node server/dist/tools/copias.js base <fichero de salida>
@@ -30,12 +31,13 @@
  * socket.
  *
  * `repuntar` cambia la IP del servidor de Ajustes si era la anterior y, con el
- * token de Ajustes → Cloudflare, el destino de los registros A que apuntaban
- * exactamente a la IP anterior en todas las zonas que ve el token: solo el
- * destino (el proxy, el TTL y el comentario se conservan). Sin `--aplicar si`
- * solo simula y lista lo que cambiaría. Se puede repetir: lo que ya apunta a la
- * IP nueva no se vuelve a tocar. Lo aplicado queda en la auditoría con el
- * actor «sistema».
+ * token de Ajustes → Cloudflare, el destino de todos los registros que llevaban
+ * al servidor anterior (`dnsservidor.ts`: los A y, con `--ipv6-nueva`, los AAAA).
+ * Sin `--aplicar si` solo simula y lista lo que cambiaría. Se puede repetir: lo
+ * que ya apunta a la dirección nueva no se vuelve a tocar. `--nombres ninguno`
+ * cambia solo Ajustes. Trasladar una pieza y deshacer un cambio es de
+ * `tools/mudanza.ts`; `cambio` es la referencia con la que se deshace. Lo
+ * aplicado queda en la auditoría con el actor «sistema».
  *
  * `supresiones` lee las filas de la tabla `supresiones` de OTRA base (la que
  * había antes de restaurar o la de la copia más reciente), en solo lectura y
@@ -68,8 +70,7 @@ import path from 'path';
 import { z } from 'zod';
 import { auditSystem } from '../audit';
 import { plantillaCopia } from '../backups';
-import { CfRegistro, CfZona, CloudflareClient, CloudflareError, ERRORES_GLOBALES } from '../cloudflare';
-import { cloudflareConfigurado, tokenCloudflareGuardado } from '../cloudflareconfig';
+import { cloudflareConfigurado } from '../cloudflareconfig';
 import { config } from '../config';
 import {
   empaquetarAdicional,
@@ -84,18 +85,20 @@ import {
   lastSuccessfulDeployment,
   listProjects,
   listServicesForProjects,
-  repuntarRegistroCloudflare,
   setSetting,
 } from '../db';
+import { aplicarPlan, planDns, PlanDns } from '../dnsservidor';
 import { configuredReplicas, replicaName, serviceVolumeNames } from '../docker/containers';
 import { comprobarDocumento } from '../documentos';
+import { mismaIpv6 } from '../domains';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceRow, ServiceType } from '../types';
 import { ENTRADA_SALIDA_PROCESO, EntradaSalida, ErrorHerramienta, leerOpciones, mensajeDeError } from './argumentos';
+import { direccionesDe, direccionesShape, falloDe, ipsDistintas, OPCIONES_DIRECCIONES } from './direcciones';
 
 const USO = [
   'Uso:',
   '  copias inventario',
-  '  copias repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]',
+  '  copias repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--ipv6-nueva <IPv6>|ninguna] [--nombres ninguno] [--aplicar si]',
   '  copias supresiones <ruta de skyway.db>',
   '  copias documento <referencia>',
   '  copias base <fichero de salida>',
@@ -222,159 +225,92 @@ function inventario(argv: readonly string[], io: EntradaSalida): number {
 
 /* -------------------------------- Repuntar -------------------------------- */
 
-/**
- * Direcciones que no pueden ser las de un servidor en el DNS: 0.0.0.0/8,
- * 127.0.0.0/8 y de 224.0.0.0 en adelante (multidifusión, reservadas y la de
- * difusión). Una errata aquí cambiaría todos los registros A de todas las
- * zonas, así que se rechaza antes de tocar nada.
- */
-function esDireccionDeServidor(ip: string): boolean {
-  const primero = Number(ip.split('.')[0]);
-  return primero !== 0 && primero !== 127 && primero < 224;
-}
-
-/**
- * IPv4 en su forma canónica (sin ceros a la izquierda): es como la guardan
- * Ajustes y Cloudflare, y la comparación con el destino de cada registro es
- * exacta.
- */
-const ipv4 = (opcion: string, falta: string) =>
-  z
-    .string({ required_error: falta })
-    .trim()
-    .ip({ version: 'v4', message: `La IP de --${opcion} no es una dirección IPv4 válida (por ejemplo, 203.0.113.10).` })
-    .refine(
-      esDireccionDeServidor,
-      `La IP de --${opcion} no es la de un servidor: las direcciones 0.x.x.x, 127.x.x.x y a partir de 224.0.0.0 no se publican en el DNS.`,
-    );
-
 const repuntarSchema = z
   .object({
-    'ip-anterior': ipv4('ip-anterior', 'Indica la IP anterior del servidor con --ip-anterior.'),
-    'ip-nueva': ipv4('ip-nueva', 'Indica la IP nueva del servidor con --ip-nueva.'),
+    ...direccionesShape,
+    nombres: z
+      .literal('ninguno', { errorMap: () => ({ message: 'La opción --nombres solo admite «ninguno», que cambia la IP de Ajustes sin tocar el DNS.' }) })
+      .optional(),
     aplicar: z
       .literal('si', { errorMap: () => ({ message: 'La opción --aplicar solo admite «si». Sin ella, la orden solo simula los cambios.' }) })
       .optional(),
   })
-  .refine((o) => o['ip-anterior'] !== o['ip-nueva'], 'La IP nueva es la misma que la anterior: no hay nada que cambiar.');
+  .refine(...ipsDistintas);
 
-type EstadoRegistro = 'pendiente' | 'cambiado' | 'error';
-
-interface RegistroRepuntado {
-  zona: string;
-  nombre: string;
-  proxied: boolean;
-  estado: EstadoRegistro;
-  error?: string;
-}
-
-interface CloudflareRepuntado {
-  configurado: boolean;
-  /** Lo que no se ha podido consultar (las zonas, o los registros de alguna): la lista puede estar incompleta. */
-  error: string | null;
-  registros: RegistroRepuntado[];
-}
-
-const esErrorGlobal = (err: unknown) => err instanceof CloudflareError && ERRORES_GLOBALES.has(err.code);
-
-const mensajeCloudflare = (err: unknown) => (err instanceof CloudflareError ? err.message : mensajeDeError(err));
-
-/**
- * Registros A con la IP anterior en todas las zonas que ve el token y, al
- * aplicar, su cambio de destino. Una zona que no se puede leer no impide
- * cambiar las demás (cada cambio es correcto por sí solo y la orden se puede
- * repetir); un fallo del token o de la conexión sí corta: con el siguiente
- * pasaría lo mismo.
- */
-async function repuntarCloudflare(anterior: string, nueva: string, aplicar: boolean): Promise<CloudflareRepuntado> {
-  const token = tokenCloudflareGuardado();
-  if (!token) return { configurado: false, error: null, registros: [] };
-  const cliente = new CloudflareClient(token);
-
-  const errores: string[] = [];
-  let zonas: CfZona[] = [];
-  try {
-    zonas = (await cliente.listZones()).sort((a, b) => a.name.localeCompare(b.name));
-  } catch (err) {
-    errores.push(`No se han podido consultar las zonas: ${mensajeCloudflare(err)}`);
-  }
-  const encontrados: { zona: CfZona; registro: CfRegistro }[] = [];
-  for (const [i, zona] of zonas.entries()) {
-    try {
-      const registros = await cliente.listRecords(zona.id, { type: 'A' });
-      const conLaAnterior = registros.filter((r) => r.type === 'A' && r.content.trim() === anterior);
-      for (const registro of conLaAnterior.sort((a, b) => a.name.localeCompare(b.name))) encontrados.push({ zona, registro });
-    } catch (err) {
-      const restantes = zonas.length - i - 1;
-      const corta = esErrorGlobal(err) && restantes > 0;
-      errores.push(
-        `No se han podido leer los registros de la zona ${zona.name}: ${mensajeCloudflare(err)}` +
-          (corta ? ` No se han revisado las ${restantes} zona(s) siguientes.` : ''),
-      );
-      if (corta) break;
-    }
-  }
-
-  const registros: RegistroRepuntado[] = [];
-  let corte: string | null = null;
-  for (const { zona, registro } of encontrados) {
-    const entrada: RegistroRepuntado = { zona: zona.name, nombre: registro.name, proxied: registro.proxied, estado: 'pendiente' };
-    if (aplicar && corte) {
-      entrada.estado = 'error';
-      entrada.error = corte;
-    } else if (aplicar) {
-      try {
-        const cambiado = await cliente.cambiarContenido(zona.id, registro.id, nueva);
-        repuntarRegistroCloudflare(zona.id, registro.id, anterior, nueva);
-        entrada.estado = 'cambiado';
-        entrada.proxied = cambiado.proxied;
-      } catch (err) {
-        entrada.estado = 'error';
-        entrada.error = mensajeCloudflare(err);
-        if (esErrorGlobal(err)) corte = entrada.error;
-      }
-    }
-    registros.push(entrada);
-  }
-  return { configurado: true, error: errores.length > 0 ? errores.join(' ') : null, registros };
+/** Un ajuste con la dirección del servidor: solo cambia si era la anterior. Otra distinta la ha puesto alguien a propósito. */
+function cambiarAjuste(clave: 'serverIp' | 'serverIpv6', nueva: string | null, esLaAnterior: (v: string) => boolean, aplicar: boolean) {
+  const antes = ajuste(clave);
+  const cambia = antes !== null && esLaAnterior(antes);
+  if (cambia && aplicar) setSetting(clave, nueva);
+  return { antes, despues: cambia ? nueva : antes, cambia };
 }
 
 async function repuntar(argv: readonly string[], io: EntradaSalida): Promise<number> {
-  const opts = repuntarSchema.parse(leerOpciones(argv, ['ip-anterior', 'ip-nueva', 'aplicar']));
-  const anterior = opts['ip-anterior'];
-  const nueva = opts['ip-nueva'];
+  const opts = repuntarSchema.parse(leerOpciones(argv, [...OPCIONES_DIRECCIONES, 'nombres', 'aplicar']));
+  const d = direccionesDe(opts, ajuste('serverIpv6'));
   const aplicar = opts.aplicar === 'si';
+  const sinDns = opts.nombres === 'ninguno';
   const avisos: string[] = [];
 
-  // Solo si era la anterior: vacía, la IP se detecta sola y en el servidor
-  // nuevo ya saldrá la nueva; otra distinta la ha puesto alguien a propósito.
-  const antes = ajuste('serverIp');
-  const cambia = antes === anterior;
-  if (cambia && aplicar) setSetting('serverIp', nueva);
-  if (antes && !cambia && antes !== nueva) avisos.push(`La IP del servidor de Ajustes (${antes}) no es la anterior: se mantiene.`);
+  // Vacía, la IP se detecta sola y en el servidor nuevo ya saldrá la nueva.
+  const serverIp = cambiarAjuste('serverIp', d.ipNueva, (v) => v === d.ipAnterior, aplicar);
+  if (serverIp.antes && !serverIp.cambia && serverIp.antes !== d.ipNueva) {
+    avisos.push(`La IP del servidor de Ajustes (${serverIp.antes}) no es la anterior: se mantiene.`);
+  }
+  const serverIpv6 =
+    d.ipv6Nueva === null
+      ? null
+      : cambiarAjuste('serverIpv6', d.ipv6Nueva === 'ninguna' ? null : d.ipv6Nueva, (v) => !!d.ipv6Anterior && mismaIpv6(v, d.ipv6Anterior), aplicar);
 
-  const cloudflare = await repuntarCloudflare(anterior, nueva, aplicar);
-  if (!cloudflare.configurado) {
+  const plan: PlanDns = sinDns ? { configurado: cloudflareConfigurado(), error: null, cambios: [], aMano: [], avisos: [] } : await planDns('todo', d);
+  const cambio = aplicar ? await aplicarPlan('todo', d, plan) : null;
+  avisos.push(...plan.avisos);
+  if (!plan.configurado && !sinDns) {
     avisos.push(
       'No hay ningún token de Cloudflare configurado (Ajustes → Cloudflare): los registros DNS que apuntan a la IP anterior se cambian en su proveedor.',
     );
+  } else if (plan.aMano.length > 0) {
+    avisos.push(`Se cambian en su proveedor de DNS, porque su zona no está en la cuenta de Cloudflare conectada: ${plan.aMano.map((x) => x.nombre).join(', ')}.`);
   }
-  const fallidos = cloudflare.registros.filter((r) => r.estado === 'error');
-  const ok = !cloudflare.error && fallidos.length === 0;
+  const fallidos = plan.cambios.filter((r) => r.estado === 'error');
+  const ok = !plan.error && fallidos.length === 0;
 
-  if (aplicar && (cambia || cloudflare.registros.length > 0)) {
-    const partes = [`${anterior} → ${nueva}`, cambia ? 'IP del servidor de Ajustes cambiada' : 'IP del servidor de Ajustes sin cambios'];
-    if (cloudflare.registros.length > 0) {
-      const cambiados = cloudflare.registros.length - fallidos.length;
-      partes.push(`${cambiados} registro(s) A cambiado(s) en Cloudflare${fallidos.length > 0 ? `, ${fallidos.length} con error` : ''}`);
+  const cambiaAjustes = serverIp.cambia || !!serverIpv6?.cambia;
+  if (aplicar && (cambiaAjustes || plan.cambios.length > 0)) {
+    const partes = [`${d.ipAnterior} → ${d.ipNueva}`, cambiaAjustes ? 'IP del servidor de Ajustes cambiada' : 'IP del servidor de Ajustes sin cambios'];
+    if (plan.cambios.length > 0) {
+      const cambiados = plan.cambios.length - fallidos.length;
+      partes.push(`${cambiados} registro(s) cambiado(s) en Cloudflare${fallidos.length > 0 ? `, ${fallidos.length} con error` : ''}`);
     }
     auditSystem('server_ip_repointed', `${partes.join(' · ')}, desde la terminal del servidor`.slice(0, 500), { type: 'system', id: 'server_ip' });
   }
 
-  io.out(JSON.stringify({ ok, aplicado: aplicar, serverIp: { antes, despues: cambia ? nueva : antes, cambia }, cloudflare }));
+  io.out(
+    JSON.stringify({
+      ok,
+      aplicado: aplicar,
+      serverIp,
+      ...(serverIpv6 ? { serverIpv6 } : {}),
+      cloudflare: {
+        configurado: plan.configurado,
+        error: plan.error,
+        registros: plan.cambios.map((c) => ({
+          zona: c.zona,
+          nombre: c.nombre,
+          tipo: c.tipo,
+          accion: c.accion,
+          proxied: c.proxied,
+          estado: c.estado,
+          ...(c.error ? { error: c.error } : {}),
+        })),
+      },
+      aMano: plan.aMano,
+      cambio,
+    }),
+  );
   for (const aviso of avisos) io.err(`Aviso: ${aviso}`);
-  if (cloudflare.error) io.err(`Cloudflare: ${cloudflare.error}`);
-  for (const r of fallidos) io.err(`Cloudflare: No se ha podido cambiar el registro A de ${r.nombre} (zona ${r.zona}): ${r.error}`);
+  if (plan.error) io.err(`Cloudflare: ${plan.error}`);
+  for (const c of fallidos) io.err(`Cloudflare: ${falloDe(c)}`);
   return ok ? 0 : 1;
 }
 

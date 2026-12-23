@@ -41,6 +41,9 @@ const SETTING = {
   htmlUrl: 'githubAppHtmlUrl',
 } as const;
 
+/** Las claves de Ajustes con las credenciales de la App; la primera dice si hay una. */
+export const AJUSTES_GITHUB_APP: string[] = Object.values(SETTING);
+
 /** Credenciales de la App, o null si aún no se ha creado/enlazado ninguna. */
 export function githubAppConfig(): GithubAppConfig | null {
   const appId = getSetting(SETTING.appId);

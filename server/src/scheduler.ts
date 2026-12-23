@@ -24,6 +24,7 @@ import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
+import { enOtroServidor } from './enotroservidor';
 import { siActivo } from './esperavigia';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
@@ -44,6 +45,7 @@ import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
+import { copiaZonasTick } from './dnsservidor';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
 import { vigilarDominiosTick } from './vigiladominios';
@@ -172,6 +174,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void paqueteFacturasTick(nowDate);
   // Caché de compilación de Docker: repaso diario. Sin esperarlo y nunca lanza.
   void cacheCompilacionTick(nowDate.getTime(), (msg) => log.warn(msg));
+  // Copia diaria del DNS, para que vaya en las copias externas. Sin esperarla y nunca lanza.
+  void copiaZonasTick((msg) => log.warn(msg));
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
@@ -242,6 +246,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const projects = listProjects();
   const servicesByProject = listServicesForProjects(projects.map((p) => p.id));
   for (const project of projects) {
+    // En otro servidor, aquí la base está parada: el volcado fallaría cada día.
+    if (enOtroServidor(project.id)) continue;
     for (const service of servicesByProject.get(project.id) ?? []) {
       if (service.type !== 'database' || !backupSupported(service)) continue;
       const cfg = service.config as DatabaseConfig;

@@ -1822,15 +1822,20 @@ export function setSetting(key: string, value: string | null): void {
 }
 
 // ---------- projects ----------
+/** Identificador y fecha de creación de una fila que ya existía en otro servidor. */
+export type Identidad = { id: string; created_at: number };
+
 export function createProject(
   name: string,
   slug: string,
   client: string | null = null,
   workspaceId: string | null = null,
+  /** Solo al traer un proyecto de otro servidor (`trasladoproyecto.ts`): conserva los suyos. */
+  identidad: Identidad = { id: id('prj'), created_at: now() },
 ): ProjectRow {
   exigirCuentaViva(workspaceId);
   const row: ProjectRow = {
-    id: id('prj'), name, slug, client, workspace_id: workspaceId, created_at: now(),
+    ...identidad, name, slug, client, workspace_id: workspaceId,
     status_token: null, status_enabled: 0, status_notice: null,
   };
   stmt('INSERT INTO projects (id, name, slug, client, workspace_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -2121,11 +2126,13 @@ export function createService(
   slug: string,
   type: ServiceType,
   cfg: ServiceConfig,
+  /** Como en `createProject`: los volúmenes, las imágenes y el historial llevan el id del servicio. */
+  identidad: Identidad = { id: id('svc'), created_at: now() },
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
   // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
   if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
-  const row = { id: id('svc'), project_id: projectId, name, slug, type, config: cfg, created_at: now() };
+  const row = { ...identidad, project_id: projectId, name, slug, type, config: cfg };
   stmt(
     'INSERT INTO services (id, project_id, name, slug, type, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(row.id, row.project_id, row.name, row.slug, row.type, JSON.stringify(cfg), row.created_at);
@@ -4862,6 +4869,8 @@ const PRODUCT_COLUMNS = new Set([
   'service_group',
   // Buzones que da cada unidad y el producto con el que se contrata uno más.
   'mailboxes', 'extra_mailbox_product_id',
+  // Minutos de cambios que incluye (`minutoscuenta.ts`).
+  'change_minutes',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -6144,6 +6153,8 @@ function ensureProvisionSchema(): void {
   ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
   ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('catalog_products', 'first_charge_months', 'INTEGER NOT NULL DEFAULT 0');
+  // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
+  ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (

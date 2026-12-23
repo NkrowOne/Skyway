@@ -82,6 +82,9 @@ export function rebajaDeProducto(antes: ProductRow, despues: ProductRow, tramosA
   if ((despues.first_charge_months ?? 0) > (antes.first_charge_months ?? 0)) {
     partes.push(`primera cuota ${antes.first_charge_months ?? 0} → ${despues.first_charge_months} meses`);
   }
+  if ((despues.change_minutes ?? 0) > (antes.change_minutes ?? 0)) {
+    partes.push(`minutos de cambios ${antes.change_minutes ?? 0} → ${despues.change_minutes}`);
+  }
   // Con otro medidor, o sin ninguno, el consumo de antes deja de cobrarse.
   if ((antes.meter ?? null) !== (despues.meter ?? null)) partes.push(`medidor ${medidor(antes.meter)} → ${medidor(despues.meter)}`);
   if (antes.active && !despues.active) partes.push('activo → retirado de la venta');

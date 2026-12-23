@@ -39,6 +39,8 @@ PROGRAMADAS=(skyway-auto-update.service mailway-auto-update.service skyway-copia
 ESTADO_DIR="${ORDENES_ESTADO_DIR:-/var/lib/skyway-ordenes}"
 SYSTEMD_DIR="${ORDENES_SYSTEMD_DIR:-/etc/systemd/system}"
 CERROJO_COPIAS="${ORDENES_CERROJO_COPIAS:-/var/lib/skyway-copias/cerrojo}"
+# Con este fichero, el correo está en otro servidor (scripts/copias/mudanza-correo.sh).
+CORREO_FUERA="$(dirname "$CERROJO_COPIAS")/mudanza-correo.json"
 SKYWAY="${ORDENES_SKYWAY:-$RAIZ/scripts/skyway}"
 MAILWAY="${ORDENES_MAILWAY:-/usr/local/bin/mailway}"
 MARCA_ON="$ESTADO_DIR/activadas"
@@ -280,6 +282,9 @@ atender_una() {
     rechazo="Se ha alcanzado el máximo de $MAX_POR_HORA órdenes por hora."
   elif (( $(segundos_desde_la_ultima) < PAUSA_S )); then
     rechazo="Tienen que pasar $((PAUSA_S / 60)) minutos desde la orden anterior."
+  elif [[ "$pieza" =~ ^(mailway|traslado)$ && -f "$CORREO_FUERA" ]]; then
+    # Un reinicio arrancaría aquí los buzones de antes del traslado.
+    rechazo="El correo está en otro servidor ($(jq -r '.ip // "sin dirección"' "$CORREO_FUERA" 2>/dev/null)): la orden se da en el panel de aquel."
   else
     comprobar_ocupado "$accion:$pieza"
     rechazo="$OCUPADO"

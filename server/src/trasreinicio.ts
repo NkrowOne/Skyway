@@ -26,7 +26,9 @@ import { leerEstadoCopias, operacionEnCurso } from './copiasexternas';
 import { getService, resolveAlertsByDedupe } from './db';
 import { dockerAvailable, dockerQuery } from './docker/client';
 import { startContainer } from './docker/containers';
+import { enOtroServidor } from './enotroservidor';
 import { enEspera } from './espera';
+import { correoEnOtroServidor } from './mailway';
 import { TRAEFIK_CONTAINER } from './redesborde';
 
 /** Un apagado para los contenedores a la vez, pero cada uno tarda lo suyo (el motor de correo, hasta 2 minutos). */
@@ -89,14 +91,15 @@ function operacionDeCopias(ahora = Date.now()): 'restauracion' | 'copia' | null 
   return (instante(enCurso.inicio ?? undefined) ?? ahora) > arranqueDelServidor ? 'copia' : null;
 }
 
-/** ¿Es algo que Skyway retira o arranca por su cuenta (copias de un despliegue, sondas) o que una persona paró? */
+/** ¿Es algo que Skyway retira o arranca por su cuenta (copias de un despliegue, sondas), que una persona paró o que atiende otro servidor? */
 function deOtroCamino(c: Docker.ContainerInfo): boolean {
   const nombre = (c.Names[0] ?? '').replace(/^\//, '');
   if (/--(?:next|prev)$/.test(nombre) || c.Labels?.['skyway.probe'] === 'true') return true;
   const id = c.Labels?.['skyway.service'];
-  if (!id) return false;
+  // Trasladado a otro servidor hace un momento (un corte durante la copia final): aquí no vuelve.
+  if (!id) return nombre.startsWith('mailway-') && correoEnOtroServidor();
   const servicio = getService(id);
-  return !servicio || servicio.stopped_at != null;
+  return !servicio || servicio.stopped_at != null || enOtroServidor(servicio.project_id) !== null;
 }
 
 export interface Encendidos {

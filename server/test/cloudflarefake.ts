@@ -14,8 +14,9 @@
  * responde 405 a cualquier PUT, y a un PATCH que no sea exactamente
  * `{ proxied: false }` o `{ proxied: true }` sobre un registro concreto (los
  * únicos cambios que hace Skyway, con «Desactivar proxy en Cloudflare» y
- * «Activar proxy en Cloudflare»). DELETE solo existe sobre un registro
- * concreto (la limpieza de Ajustes → Cloudflare). El lote
+ * «Activar proxy en Cloudflare»). Con `admiteDestino` admite además un PATCH de
+ * exactamente `{ content }`: el traslado de servidor (`dnsservidor.ts`). DELETE
+ * solo existe sobre un registro concreto. El lote
  * (`/dns_records/batch`, reemplazo y restauración del registro de una web) es
  * atómico como el real: borrados y después altas, y si una operación falla no
  * se aplica ninguna. Sin `patches` ni `puts`.
@@ -67,6 +68,12 @@ export const cf = {
   hang: false,
   /** Si es true, el siguiente POST crea el registro y la conexión se corta antes de la respuesta. */
   cortarTrasCrear: false,
+  /** Admite cambiar el destino de un registro (solo lo hace el traslado de servidor). */
+  admiteDestino: false,
+  /** Registros cuyo cambio de destino rechaza Cloudflare. */
+  rechazados: new Set<string>(),
+  /** Zonas que el token ve en el listado, pero sin permiso de DNS. */
+  sinPermisoDns: new Set<string>(),
   seq: 0,
 };
 
@@ -78,6 +85,9 @@ export function reiniciarCloudflare(): void {
   cf.calls = [];
   cf.hang = false;
   cf.cortarTrasCrear = false;
+  cf.admiteDestino = false;
+  cf.rechazados.clear();
+  cf.sinPermisoDns.clear();
   cf.seq = 0;
 }
 
@@ -167,9 +177,15 @@ export async function cloudflareFetch(url: URL, init: RequestInit = {}): Promise
     const lista = query.name ? visibles.filter((z) => z.name === query.name) : visibles;
     return pagina(lista.map(aZonaApi), query);
   }
+  if ((m = path.match(/^\/zones\/([^/]+)\/dns_records\/export$/)) && method === 'GET') {
+    const z = visibles.find((x) => x.id === m![1]);
+    if (!z || cf.sinPermisoDns.has(z.id)) return fallo(403, 10000, 'Authentication error');
+    const lineas = cf.records.filter((r) => r.zoneId === z.id).map((r) => `${r.name}.\t${r.ttl}\tIN\t${r.type}\t${r.content}`);
+    return new Response([`;; Domain:     ${z.name}.`, ...lineas, ''].join('\n'), { status: 200, headers: { 'content-type': 'text/plain' } });
+  }
   if ((m = path.match(/^\/zones\/([^/]+)\/dns_records$/))) {
     const z = visibles.find((x) => x.id === m![1]);
-    if (!z) return fallo(403, 10000, 'Authentication error');
+    if (!z || (method === 'GET' && cf.sinPermisoDns.has(z.id))) return fallo(403, 10000, 'Authentication error');
     if (method === 'GET') {
       const lista = cf.records.filter(
         (r) => r.zoneId === z.id && (!query.name || r.name === query.name) && (!query.type || r.type === query.type),
@@ -244,6 +260,12 @@ export async function cloudflareFetch(url: URL, init: RequestInit = {}): Promise
     const cuerpo = JSON.stringify(body);
     if (method === 'PATCH' && (cuerpo === JSON.stringify({ proxied: false }) || cuerpo === JSON.stringify({ proxied: true }))) {
       r.proxied = (body as { proxied: boolean }).proxied;
+      return sobre(200, r);
+    }
+    const destino = (body as { content?: unknown } | undefined)?.content;
+    if (method === 'PATCH' && cf.admiteDestino && typeof destino === 'string' && cuerpo === JSON.stringify({ content: destino })) {
+      if (cf.rechazados.has(r.id)) return fallo(400, 1004, 'DNS Validation Error');
+      r.content = destino;
       return sobre(200, r);
     }
   }

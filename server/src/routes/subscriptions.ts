@@ -5,6 +5,7 @@ import { audit } from '../audit';
 import { anotarRebaja, bajoCatalogo, importe, rebajaDeSuscripcion } from '../avisoprecios';
 import { alCambiarCantidad } from '../buzonescontratados';
 import { programarBuzonesContratados } from '../cuentacorreo';
+import { guardarMesesTerminados } from '../minutoscuenta';
 import { bajaDeExcesoBloqueada } from '../tope';
 import {
   PRIMERA_CUOTA_MESES_MAX,
@@ -42,7 +43,7 @@ function deQuien(sub: SubscriptionRow, product: ProductRow | undefined): string 
  * del plan por defecto para abortar después con «divisas mezcladas». Una factura
  * tiene una sola moneda: contratar en otra sumaría céntimos sin conversión.
  */
-function workspaceCurrency(ws: WorkspaceRow): string {
+export function workspaceCurrency(ws: WorkspaceRow): string {
   const plan = ws.plan_id ? getPlan(ws.plan_id) : undefined;
   return (plan?.currency ?? getBillingProfile().currency).toUpperCase();
 }
@@ -213,6 +214,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       fields.paused_by = body.status === 'active' ? null : 'manual';
       if (body.status === 'cancelled') fields.cancelled_at = Date.now();
     }
+    if (body.qty !== undefined) guardarMesesTerminados(sub.workspace_id);
     updateSubscription(subId, fields);
     programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_updated', { type: 'workspace', id: sub.workspace_id, detail: body.status ?? 'edición' });
@@ -228,6 +230,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     if (!sub) return reply.code(404).send({ error: 'Cuota no encontrada' });
     const bloqueo = bajaDeExcesoBloqueada(sub);
     if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
+    guardarMesesTerminados(sub.workspace_id);
     deleteSubscription(subId);
     programarBuzonesContratados(sub.workspace_id);
     audit(req, 'subscription_deleted', { type: 'workspace', id: sub.workspace_id });

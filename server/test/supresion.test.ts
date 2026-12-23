@@ -45,6 +45,7 @@ import {
   createUser,
   createWorkspaceRow,
   getActiveGestionKeyByHash,
+  getProject,
   getSubscription,
   getUserByEmail,
   getWorkspace,
@@ -60,6 +61,7 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
+import { marcarEnOtroServidor } from '../src/enotroservidor';
 import { RUTAS_GESTION, crearSesionGestion, hashGestion } from '../src/gestionauth';
 import { textoConformidad } from '../src/conformidadweb';
 import { getQuote } from '../src/quotes';
@@ -687,6 +689,15 @@ describe('Mailway: solo él puede decir que no hay correo', () => {
       negocioRun('UPDATE supresiones SET intento_at = NULL WHERE workspace_id = ?', ws.id);
     }
     expect(listWorkspaceUsers(ws.id)).toHaveLength(1);
+  });
+
+  it('con su web en otro servidor no se da por hecha, y dice cuál es', async () => {
+    const ws = cuenta('Trasladada', { factura: 'paid', correo: false });
+    const p = createProject('Web trasladada', 'web-trasladada', null, ws.id);
+    marcarEnOtroServidor(p.id, { servidor: '203.0.113.9', desde: Date.now(), enMarcha: [] });
+    const r = await terminarYSuprimir(ws);
+    expect(r.json.supresion).toMatchObject({ estado: 'pendiente', motivo: 'El proyecto «Web trasladada» está en otro servidor: elimínalo allí y después aquí.' });
+    expect(getProject(p.id)).toBeDefined();
   });
 
   it('sin la conexión configurada, una cuenta con un proyecto vinculado espera', async () => {

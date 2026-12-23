@@ -12,7 +12,7 @@ import { guardarSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { setSmtpSettings } from '../src/company';
-import { type Conexion, comprobarConexiones, conexionesTick, listarConexiones } from '../src/conexiones';
+import { type Conexion, comprobarConexiones, conexionesTick, listarConexiones, revisarConexiones } from '../src/conexiones';
 import { closeDb, createProduct, createUser, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
 import { guardarIaInterna } from '../src/iainterna';
 import { listarPendientes } from '../src/pendientes';
@@ -171,6 +171,21 @@ describe('comprobar', () => {
     expect(preguntas()).toBe(1);
     await conexionesTick(ahora + 7 * HORA);
     expect(preguntas()).toBe(2);
+  });
+
+  it('la revisión de un traslado dice qué ha dejado de funcionar, sin guardar ni avisar', async () => {
+    setAnthropicApiKey(CLAVES.anthropic);
+    setGeminiApiKey(CLAVES.gemini);
+    await comprobarConexiones();
+    const guardado = listarConexiones();
+    responde.set('anthropic', 401);
+    const revision = await revisarConexiones();
+    expect(revision.find((c) => c.id === 'ia_anthropic')).toEqual({ id: 'ia_anthropic', nombre: 'Anthropic', funcionaba: true, error: expect.stringContaining('no es válida') });
+    expect(revision.find((c) => c.id === 'ia_gemini')).toMatchObject({ funcionaba: true, error: null });
+    expect(revision.find((c) => c.id === 'stripe')).toBeUndefined();
+    expect(JSON.stringify(revision)).not.toContain(CLAVES.anthropic);
+    expect(listarConexiones()).toEqual(guardado);
+    expect(alertas()).toEqual([]);
   });
 
   it('quitar la clave cierra su aviso', async () => {

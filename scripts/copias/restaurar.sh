@@ -17,6 +17,8 @@
 # Opciones: --ejecucion ID | --fecha AAAA-MM-DD (por defecto, la última copia
 # completa, con el panel y el correo de las copias de cada hora posteriores;
 # --solo-completa las deja fuera), --ip <IPv4 de este servidor>, -y (sin preguntas).
+# Para pasar un servidor en uso a este (docs/MUDANZA.md): --preparar baja los datos
+# días antes, sin arrancar nada; --ipv6 <dirección o «ninguna»>, los registros AAAA.
 #
 # Este fichero es pequeño a propósito y no cambia de una versión a otra: solo
 # prepara lo mínimo (Docker, la conexión con las copias), saca de la copia
@@ -50,9 +52,11 @@ POSTERIORES=si
 PARTE=''
 ARRANCAR=0
 FORZAR=0
+PREPARAR=0
+IPV6=''
 
 ayuda() {
-  sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -65,7 +69,9 @@ while [[ $# -gt 0 ]]; do
     --sin-correo|--solo-correo) [[ -z "$PARTE" ]] || die "Elige «--sin-correo» o «--solo-correo», no las dos."; PARTE="${1#--}";;
     --arrancar) ARRANCAR=1;;
     --forzar) FORZAR=1;;
+    --preparar) PREPARAR=1;;
     --ip) IP="${2:-}"; shift;;
+    --ipv6) IPV6="${2:-}"; shift;;
     -y|--yes) ASUMIR_SI=1;;
     -h|--help|--ayuda) ayuda; exit 0;;
     *) die "Opción desconocida: $1 (prueba --ayuda)";;
@@ -74,6 +80,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$ARRANCAR" == 0 || "$PARTE" == solo-correo ]] || die "«--arrancar» solo se usa con «--solo-correo»."
+[[ "$PREPARAR$IPV6" == 0 || -z "$PARTE" ]] || die "«--preparar» y «--ipv6» son para restaurar el servidor entero."
 [[ "$FORZAR" == 0 || "$PARTE" == solo-correo ]] || die "«--forzar» solo se usa con «--solo-correo»."
 # Por partes, el otro servidor sigue usando su carpeta de copias. Los datos para
 # leerla van aparte y se borran al acabar: si se quedaran como los de este, los
@@ -217,7 +224,8 @@ restic_() {
     repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=s3:${D[S3_ENDPOINT]}/${D[S3_BUCKET]}/${D[S3_PREFIJO]}")
     s3=(-o "s3.region=${D[S3_REGION]}")
   fi
-  docker run --rm --network host "${repo[@]}" \
+  # Sin registro, como en copias.sh: por la salida pasan ficheros con claves.
+  docker run --rm --log-driver none --network host "${repo[@]}" \
     -e RESTIC_PASSWORD_FILE=/run/contrasena -v "$CONFIG_DIR/contrasena:/run/contrasena:ro" \
     ${dopts[@]+"${dopts[@]}"} "$IMAGEN_RESTIC" ${s3[@]+"${s3[@]}"} "$@"
 }
@@ -336,6 +344,9 @@ if [[ "$PARTE" == solo-correo ]]; then
 else
   opciones=(restaurar todo --ejecucion "$EJECUCION")
   [[ "$PARTE" == sin-correo ]] && opciones+=(--sin-correo)
+  if [[ "$PREPARAR$IPV6" != 0 ]] && ! grep -q -- '--preparar) SOLO' "$arranque/copias/copias.sh"; then die "La copia $EJECUCION es de una versión que no admite «--preparar» ni «--ipv6»."; fi
+  [[ "$PREPARAR" == 1 ]] && opciones+=(--preparar)
+  [[ -n "$IPV6" ]] && opciones+=(--ipv6 "$IPV6")
 fi
 [[ -n "$IP" ]] && opciones+=(--ip "$IP")
 # Unir las copias posteriores, si las herramientas de esa copia saben hacerlo.
