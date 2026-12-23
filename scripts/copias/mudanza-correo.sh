@@ -23,6 +23,15 @@ en_marcha_contenedor() { [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/de
 fichero_salida_correo() { printf '%s/mudanza-correo.json' "$PROPIO_ESTADO_DIR"; }
 correo_en_otro_servidor() { jq -e '.terminado' "$(fichero_salida_correo)" >/dev/null 2>&1; }
 
+# Con qué nombre está conectado este Skyway con el correo. Se anota al entregarlo:
+# solo lo tiene el de un servidor de correo aparte (nombre_propio_del_emparejado, en
+# por-partes.sh); el que lleva los clientes, ninguno.
+nombre_del_emparejado() {
+  [[ "$PIEZA" != correo ]] || sed -nE "s/^MAILWAY_EMPAREJADO_NOMBRE=[\"']?([^\"']*)[\"']?$/\1/p" "$MAILWAY_DIR/deploy/.env" | tail -n 1
+}
+# El correo vuelve al Skyway que lleva los clientes: salió de aquí, y sin nombre propio.
+correo_de_vuelta() { jq -e '(.emparejado // "") == ""' "$(fichero_salida_correo)" >/dev/null 2>&1; }
+
 # Aquí queda parado el correo de antes: copiarlo lo pondría por delante del que está en uso.
 apartar_correo_trasladado() {
   [[ -n "$MAILWAY_DIR" ]] && correo_en_otro_servidor || return 0
@@ -109,7 +118,7 @@ restaurar_correo_de_origen() {
   : > "$(marca_correo)"
   herramienta_mudanza abrir --pieza correo >/dev/null 2>&1 || true
   COPIAS_CERROJO_HEREDADO=1 COPIAS_CONFIG_DIR="$CONFIG_DIR" COPIAS_ESTADO_DIR="$ESTADO_DIR" COPIAS_SIN_PANEL=1 \
-    COPIAS_CORREO_SALIDA=cerrada COPIAS_CORREO_PREPARAR="${3:-}" COPIAS_CORREO_DE_VUELTA="$( [[ -f "$(fichero_salida_correo)" ]] && echo 1 || true )" \
+    COPIAS_CORREO_SALIDA=cerrada COPIAS_CORREO_PREPARAR="${3:-}" COPIAS_CORREO_DE_VUELTA="$(correo_de_vuelta && echo 1 || true)" \
     bash "$SELF" restaurar correo ${que[@]+"${que[@]}"} --ip "$2" -y
 }
 

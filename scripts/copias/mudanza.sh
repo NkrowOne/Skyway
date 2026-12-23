@@ -644,7 +644,7 @@ cmd_mudanza_pasar() {
   # 2. Cierre y copia final. Un fallo hasta la copia vuelve a arrancar aquí la pieza.
   local antes t0=$SECONDS panel='' datos
   antes="$(respuestas_de_referencia ${lista[@]+"${lista[@]}"})"
-  guardar_mudanza '{pieza: $p, id: $id, intento: $i, ip: $ip, ipv6: $v6, desde: $d, cambios: []}' --arg p "$PIEZA" --arg id "$PIEZA_ID" --arg i "$INTENTO" --arg ip "$ip" --arg v6 "$ipv6" --arg d "$(ahora_iso)"
+  guardar_mudanza '{pieza: $p, id: $id, intento: $i, ip: $ip, ipv6: $v6, desde: $d, cambios: [], emparejado: $n}' --arg n "$(nombre_del_emparejado)" --arg p "$PIEZA" --arg id "$PIEZA_ID" --arg i "$INTENTO" --arg ip "$ip" --arg v6 "$ipv6" --arg d "$(ahora_iso)"
   MUDANZA_SI_FALLA=reabrir
   titulo "Detener en este servidor"
   detener_pieza_hacia "$ip"
