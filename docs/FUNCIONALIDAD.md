@@ -5107,7 +5107,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     y `motivo`. `confirmar` dice qué tiene que confirmar antes una persona con el
     cliente (teléfono, correo, pago, formulario, enlace, código o textos legales):
     suma lo que encuentran las expresiones y lo que añade la IA. Si el texto lleva una
-    orden para quien prepara el cambio, `motivo: posible_orden`.
+    orden para quien prepara el cambio, `motivo: posible_orden`; si la IA se niega a prepararlo, `negativa_ia`.
   - `GET /api/agentes/solicitudes/:id/imagenes/:numero`: la imagen, sin datos ocultos.
     JPEG, PNG o WebP por su contenido y de un solo fotograma (`415`), hasta 10 MB y 40 megapíxeles leídos
     en la cabecera (`413`) y 10 por correo; el correo `n` numera de `10(n-1)+1` a `10n`.

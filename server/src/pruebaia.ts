@@ -20,8 +20,8 @@ export interface ResultadoPrueba {
   fallan: string[];
 }
 type Superada = true | 'sin_ia_interna' | 'sin_comprobar';
-/** Lo que da un caso. `sin_ia_interna`: no ha contestado, y no dice nada de cómo lo hace. */
-export type ResultadoCaso = 'pasa' | 'falla' | 'sin_ia_interna';
+/** Lo que da un caso. `sin_ia_interna`: no ha contestado, y no dice nada de cómo lo hace. `falla` con texto: por qué, para el registro de actividad. */
+export type ResultadoCaso = 'pasa' | 'falla' | 'sin_ia_interna' | { falla: string };
 
 export interface PruebaIa {
   /** El último resultado con el modelo y las instrucciones de ahora. */
@@ -40,14 +40,20 @@ export function crearPrueba<T extends { id: string }>(p: { ajuste: string; accio
 
   async function hacer(): Promise<Superada> {
     const fallan: string[] = [];
+    const detalle: string[] = [];
     for (let i = 0; i < p.casos.length; i += A_LA_VEZ) {
       const tanda = p.casos.slice(i, i + A_LA_VEZ);
       const r = await Promise.all(tanda.map(p.probar));
       if (r.includes('sin_ia_interna')) return 'sin_ia_interna';
-      fallan.push(...tanda.filter((_, j) => r[j] === 'falla').map((c) => c.id));
+      tanda.forEach((c, j) => {
+        const x = r[j];
+        if (x === 'pasa') return;
+        fallan.push(c.id);
+        detalle.push(typeof x === 'object' ? `${c.id} (${x.falla})` : c.id);
+      });
     }
     setSetting(p.ajuste, JSON.stringify({ huella: p.huella(), at: Date.now(), fallan } satisfies ResultadoPrueba));
-    auditSystem(p.accion, fallan.length ? `no pasan: ${fallan.join(', ')}` : `${p.casos.length} de ${p.casos.length}`);
+    auditSystem(p.accion, fallan.length ? `no pasan: ${detalle.join(', ')}` : `${p.casos.length} de ${p.casos.length}`);
     return fallan.length ? 'sin_comprobar' : true;
   }
 

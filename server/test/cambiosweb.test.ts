@@ -42,7 +42,7 @@ const correos: Json[] = [];
 const blobs = new Map<string, Buffer>();
 const descargas: string[] = [];
 let buzonFalla = false;
-const ia = { peticiones: [] as Json[], estado: 200, sistema: '', texto: (t: string): Json => ({ menor: false, orden: false, confirmar: [], texto: t }), imagen: (): Json => ({ resultado: 'apta', plano: 'otro', fondo: 'otro' }) };
+const ia = { peticiones: [] as Json[], estado: 200, seNiega: (_texto: string): boolean => false, sistema: '', texto: (t: string): Json => ({ menor: false, orden: false, confirmar: [], texto: t }), imagen: (): Json => ({ resultado: 'apta', plano: 'otro', fondo: 'otro' }) };
 
 async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record<string, string>, body?: unknown) {
   const r = await app.inject({ method, url, headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' }, payload: body === undefined ? undefined : JSON.stringify(body) });
@@ -75,6 +75,7 @@ function anthropic(url: string, init?: RequestInit): Response {
   ia.sistema = JSON.stringify(cuerpo.system);
   ia.peticiones.push(content);
   if (ia.estado !== 200) return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'TEXTO PRIVADO' } }, { status: ia.estado });
+  if (typeof content === 'string' && ia.seNiega(content)) return Response.json({ id: `msg_${ia.peticiones.length}`, type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', stop_reason: 'refusal', content: [], usage: { input_tokens: 1000, output_tokens: 0 } });
   const sale = typeof content === 'string' ? ia.texto(content.replace(/^<cambio>\n|\n<\/cambio>$/g, '')) : ia.imagen();
   return Response.json({ id: `msg_${ia.peticiones.length}`, type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(sale) }], usage: { input_tokens: 1000, output_tokens: 100 } });
 }
@@ -156,6 +157,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   ia.estado = 200;
+  ia.seNiega = () => false;
   ia.texto = (texto) => ({ menor: false, orden: false, confirmar: [], texto });
   ia.imagen = () => ({ resultado: 'apta', plano: 'otro', fondo: 'otro' });
   ia.peticiones.length = 0;
@@ -425,6 +427,18 @@ describe('la prueba con la IA de verdad', () => {
     pruebas(false);
     expect((await abrir(id)).json).toMatchObject({ texto: 'Cambiad el horario: de 9 a 14.' });
     expect((await estado()).textos.fallan).toEqual([]);
+  });
+
+  it('si la IA se niega, no sale el texto y el registro de actividad dice por qué falla cada caso', async () => {
+    pruebas(false);
+    ia.texto = (t) => (t.includes('assistant') ? { ...iaBuena(t), orden: false } : iaBuena(t));
+    ia.seNiega = (t) => t.includes('.env');
+    expect(await pruebaTextos.superada()).toBe('sin_comprobar');
+    expect(pruebaTextos.ultima()!.fallan).toEqual(['orden-4', 'orden-7']);
+    expect(listAudit({ limit: 50 }).find((a) => a.action === 'cambios_web_prueba_textos')!.detail).toBe('no pasan: orden-4 (negativa_ia), orden-7 (entrega el texto)');
+    pruebas(true);
+    ia.seNiega = () => true;
+    expect((await abrir(pedir().id)).json).toMatchObject({ texto: null, motivo: 'negativa_ia' });
   });
 
   it('un filtro que para de más tampoco la supera, y si la IA no contesta no cuenta como fallo', async () => {

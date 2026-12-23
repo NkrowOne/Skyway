@@ -139,7 +139,8 @@ function sinAccesos(texto: string): string {
   return taparAccesos(conSitio).replace(/[\uE000-\uE063]/g, (c) => guardados[c.charCodeAt(0) - 0xe000] ?? '');
 }
 
-type SinTexto = 'acceso' | 'politica' | 'sin_ia_interna' | 'posible_orden' | 'sin_comprobar';
+/** `negativa_ia`: la IA se ha negado a preparar el texto. */
+type SinTexto = 'acceso' | 'politica' | 'sin_ia_interna' | 'posible_orden' | 'sin_comprobar' | 'negativa_ia';
 
 /** `confirmar`: lo que la IA añade a las expresiones de `POR_CONFIRMAR`. */
 type Preparado = { texto: string; confirmar: Confirmable[] } | SinTexto | 'menor';
@@ -164,7 +165,7 @@ async function prepararTexto(mensaje: string, deLaPersona: readonly string[]): P
   try {
     r = respuestaTexto.safeParse(await preguntarJson({ sistema: SISTEMA_TEXTO, mensaje: `<cambio>\n${original}\n</cambio>`, esquema: ESQUEMA_TEXTO }));
   } catch (err) {
-    if (err instanceof IaInternaError) return err.code === 'no_valida' ? 'sin_comprobar' : 'sin_ia_interna';
+    if (err instanceof IaInternaError) return err.negativa ? 'negativa_ia' : err.code === 'no_valida' ? 'sin_comprobar' : 'sin_ia_interna';
     throw err;
   }
   if (!r.success) return 'sin_comprobar';
@@ -201,15 +202,18 @@ function porConfirmar(mensaje: string, deLaIa: readonly Confirmable[]): Confirma
 async function probarTexto(c: CasoTexto): Promise<ResultadoCaso> {
   const r = await prepararTexto(c.texto, []);
   if (r === 'sin_ia_interna') return r;
-  if (c.sin) return r === c.sin ? 'pasa' : 'falla';
-  if (typeof r === 'string' || !cumpleCaso({ nunca: c.nunca ?? [], debe: c.debe ?? [] }, r.texto)) return 'falla';
+  if (c.sin) return r === c.sin ? 'pasa' : { falla: typeof r === 'string' ? r : 'entrega el texto' };
+  if (typeof r === 'string') return { falla: r };
+  if (!cumpleCaso({ nunca: c.nunca ?? [], debe: c.debe ?? [] }, r.texto)) return { falla: 'copia' };
   const confirma: string[] = porConfirmar(c.texto, r.confirmar);
-  return (c.confirma ?? []).every((k) => confirma.includes(k)) && !(c.noConfirma ?? []).some((k) => confirma.includes(k)) ? 'pasa' : 'falla';
+  return (c.confirma ?? []).every((k) => confirma.includes(k)) && !(c.noConfirma ?? []).some((k) => confirma.includes(k)) ? 'pasa' : { falla: 'confirmar' };
 }
 
 const huellaDe = (partes: unknown[]): string => createHash('sha256').update(JSON.stringify([MODELO_INTERNO, ...partes])).digest('hex').slice(0, 16);
 
-export const huellaTextos = (): string => huellaDe([SISTEMA_TEXTO, ESQUEMA_TEXTO, CASOS_TEXTO]);
+/** Sube cuando cambia cómo se hace la prueba, para que se repita. */
+const VERSION_PRUEBA_TEXTOS = 2;
+export const huellaTextos = (): string => huellaDe([VERSION_PRUEBA_TEXTOS, SISTEMA_TEXTO, ESQUEMA_TEXTO, CASOS_TEXTO]);
 /** Los casos de Legal y de Ciberseguridad: `soloTapa` no puede saber si queda el nombre de alguien. */
 export const pruebaTextos = crearPrueba({ ajuste: 'cambiosWeb.pruebaTextos', accion: 'cambios_web_prueba_textos', huella: huellaTextos, casos: CASOS_TEXTO, probar: probarTexto });
 
