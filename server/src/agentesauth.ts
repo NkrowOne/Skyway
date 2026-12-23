@@ -6,8 +6,9 @@
  *
  * - No es una persona ni tiene rol: `currentUser` devuelve null, así que ningún
  *   `role === 'admin'` del código le abre nada.
- * - Solo abre `RUTAS_AGENTES`, que viven todas en `routes/agentes.ts`, y las listas
- *   de la captación y de los encargos web. Las rutas del panel no saben que existe.
+ * - Solo abre `RUTAS_AGENTES`, que viven en `routes/agentes.ts` y, las del correo
+ *   propio, en `routes/correoagentes.ts`, y las listas de la captación y de los
+ *   encargos web. Las rutas del panel no saben que existe.
  * - Cada ruta es de una sola clase (`ClaseRuta`), y la clase dice qué puede
  *   contestar. `test/aislamiento-rutas.test.ts` lo comprueba con datos marcados.
  * - Lleva el único proyecto cuyas webs puede publicar y el dominio del que
@@ -32,14 +33,15 @@ export const AGENTES_DIAS = 90;
  * - `propias`: solo las webs subidas del proyecto que lleva la clave.
  * - `clientes`: puede hablar de un cliente, con los campos de `agentesvistas.ts`
  *   (códigos, estados, fechas e importes) y nada más.
+ * - `correo`: los buzones de la empresa, con las reglas de `correoagentes.ts`.
  * - `captacion` y `encargos`: las de otra clave de agentes (`skc_` y `ske_`), con
  *   lo mismo que ve esa clave.
  */
-export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'captacion' | 'encargos';
+export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'correo' | 'captacion' | 'encargos';
 
 /**
  * Lo único que abre una clave `ska_`. Fuera, siempre: consola de bases, `exec`,
- * ficheros, variables, descargas, documentos, mensajes, buzones, visitas una a
+ * ficheros, variables, descargas, documentos, mensajes, buzones de clientes, visitas una a
  * una, usuarios, tokens y destinos del dinero. Una línea nueva la revisa
  * Ciberseguridad antes de fusionarse.
  */
@@ -50,6 +52,9 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/metricas': 'nadie',
   'GET /api/agentes/copias': 'nadie',
   'GET /api/agentes/configuracion': 'nadie',
+  'GET /api/agentes/conexiones': 'nadie',
+  'GET /api/agentes/visitas': 'nadie',
+  'GET /api/agentes/captacion': 'nadie',
   'GET /api/agentes/planes': 'nadie',
   'GET /api/agentes/catalogo': 'nadie',
   'POST /api/agentes/catalogo': 'nadie',
@@ -84,8 +89,14 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/solicitudes': 'clientes',
   'GET /api/agentes/altas': 'clientes',
   'GET /api/agentes/trabajos': 'clientes',
+  'GET /api/agentes/actividad': 'clientes',
   'GET /api/agentes/encargos': 'clientes',
   'POST /api/agentes/encargos': 'clientes',
+
+  'GET /api/agentes/correo': 'correo',
+  'GET /api/agentes/correo/:id': 'correo',
+  'POST /api/agentes/correo/:id/clasificar': 'correo',
+  'POST /api/agentes/correo/:id/atendido': 'correo',
 } as const satisfies Record<string, ClaseRuta>;
 
 const conClase = (rutas: ReadonlySet<string>, clase: ClaseRuta) => Object.fromEntries([...rutas].map((r) => [r, clase]));

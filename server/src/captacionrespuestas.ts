@@ -26,6 +26,7 @@
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { anotarDevuelto } from './correosdevueltos';
 import { CABECERA_AVISO, CorreoCrudo, consumirAvisoPropio, esAvisoAnterior, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
 import { normalizarCorreo, registrarBaja } from './captacionbajas';
@@ -47,7 +48,7 @@ import {
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
-import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -206,6 +207,12 @@ export interface Correo {
   remitente: Respuesta['remitente'];
   automatico: boolean;
   adjuntos: boolean;
+  /** Cuántos archivos lleva, sin contar las imágenes que van dentro del texto. */
+  numAdjuntos: number;
+  /** El nombre que lleva el remitente. */
+  nombreDe: string;
+  /** El servidor comprobó que lo envió el dominio que dice (DMARC). Más estricto que `autenticado`. */
+  dominioComprobado: boolean;
   messageId: string | null;
   references: string[];
   /** A quién va dirigido («Para» y «Cc»). */
@@ -247,6 +254,7 @@ function crudoDeJmap(e: any): CorreoCrudo {
     asunto: typeof e.subject === 'string' ? e.subject : '',
     texto: texto(e.textBody, 'text/plain'),
     html: texto(e.htmlBody, 'text/html'),
+    cortado: [...partes(e.textBody), ...partes(e.htmlBody)].some((p) => valor(p)?.isTruncated === true),
     integro:
       cuerpo.every((p) => typeof valor(p)?.value === 'string' && !valor(p).isTruncated && !valor(p).isEncodingProblem) &&
       Array.isArray(e.attachments) &&
@@ -280,6 +288,9 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     // «Fuera de la oficina» y devoluciones: no es el negocio contestando.
     automatico: esAutomatico(e, base.de, base.asunto),
     adjuntos: e.hasAttachment === true,
+    numAdjuntos: Array.isArray(e.attachments) ? e.attachments.filter((p: any) => !(typeof p?.cid === 'string' && /^image\//.test(p?.type ?? ''))).length : e.hasAttachment === true ? 1 : 0,
+    nombreDe: Array.isArray(e.from) && typeof e.from[0]?.name === 'string' ? e.from[0].name.slice(0, 200) : '',
+    dominioComprobado: Array.isArray(e.from) && e.from.length === 1 && dmarcCorrecto(e['header:Authentication-Results:asText:all'], sessionUrl, dominioDe(base.de)),
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
     crudo: crudoDeJmap(e),
@@ -344,7 +355,7 @@ export function oportunidadDe(remitente: string): string | null {
 /** Lo que puede seguir a «no me escriban» sin cambiar lo que pide: nada que lo limite («… al correo antiguo»). */
 const COLA = '(?: mas)?(?: (?:correos?|mensajes?|publicidad|propaganda|spam|e-?mails?|propuestas|cosas|nada))?(?: (?:mas|de este tipo))?(?: (?:suyos?|vuestros?|tuyos?|de ustedes|de vosotros))?(?: (?:por favor|gracias|un saludo))*$';
 const RUEGO = '(?:(?:rogamos|ruego|pido|pedimos|solicito|les? ruego|les? pido|(?:(?:les?|os|te) )?agradec(?:eria|eriamos|emos)|(?:(?:les?|os|te) )?agradezco)(?: que)? )?';
-const VERBO_CONTACTO = '(?:escrib(?:a|an|as|ais|ir|iera|ieran)|envi(?:e|en|es|eis|ar|ara|aran)|mand(?:e|en|es|eis|ar|ara|aran)|contact(?:e|en|es|eis|ar|ara|aran)|llam(?:e|en|es|eis|ar|ara|aran))';
+const VERBO_CONTACTO = '(?:escrib(?:a|an|as|ais|ir|iera|ieran)|envi(?:e|en|es|eis|ar|ara|aran)|mand(?:e|en|es|eis|ar|ara|aran)|contact(?:e|en|es|eis|ar|ara|aran)|llam(?:e|en|es|eis|ar|ara|aran)|molest(?:e|en|es|eis|ar|ara|aran))';
 
 /** Darse de baja de un servicio que se tiene contratado no es pedir que no se le escriba. */
 const DE_UN_SERVICIO = '(?! (?:de |del )?(?:(?:un|una|el|la|mi|nuestro|nuestra|ese|este) )?(?:buzon|cuenta|servicio|dominio|web|plan|contrato|alias|temporada|precio))';
@@ -370,7 +381,9 @@ const PIDE_BAJA: readonly RegExp[] = [
   `^${RUEGO}(?:quit(?:a|e|ad|en)|sa(?:ca|cad|que|quen)|borr(?:a|e|ad|en)|elimin(?:a|e|ad|en)) (?:mi|nuestr[oa]|este|esta) (?:direccion(?: de (?:correo|e-?mail))?|correo|e-?mail|contacto) de (?:vuestr[ao]s?|su|sus|la|las|tu) (?:listas?|base de datos|envios)(?: (?:por favor|gracias))*$`,
   `^(?:deja|dejad|deje|dejen) de molestar(?:me|nos)?${COLA}`,
   `^no (?:quiero|queremos) saber nada(?: mas)?(?: de (?:esto|vosotros|ustedes))?(?: no (?:me|nos) ${VERBO_CONTACTO}(?: mas)?)?$`,
-  '^(?:quit|sac|borr|elimin|suprim)(?:a|e|ad|en)?(?:me|nos) de (?:vuestr[ao]s?|su|sus|la|las|tu) (?:listas?|base de datos|envios)\\b',
+  '^(?:quit|sac|saqu|borr|elimin|suprim)(?:a|e|ad|en)?(?:me|nos) de (?:vuestr[ao]s?|su|sus|la|las|tu|est[ao]s?) (?:listas?|base de datos|envios)\\b',
+  // «Borradme» a secas pide además que se supriman sus datos: se da de baja y la lee una persona (`DERECHOS`).
+  '^(?:(?:borr|elimin|olvid)(?:a|e|ad|en)(?:me|nos)|olvida(?:os|te) de (?:mi|nosotr[oa]s)|no insist(?:a|an|as|ais)(?: mas)?)(?: (?:por favor|gracias))*$',
   '^(?:borr|elimin|suprim)\\w* (?:todos )?(?:mis|nuestros|los) datos\\b',
 ].map((x) => new RegExp(x));
 
@@ -383,6 +396,37 @@ const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme|irme|irnos)|envi(?:ar
 /** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
 const RECHAZO =
   /^(?:(?:no )?gracias |ya (?:tengo|tenemos)(?: una?)? (?:web|pagina(?: web)?) )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu|ninguna) (?:propuesta|oferta|web|pagina(?: web)?))?(?: (?:en absoluto|para nada|nada))?|no (?:estoy|estamos) interesad[oa]s?|no (?:necesito|necesitamos) nada|no gracias|paso gracias|not interested)(?: gracias(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes)))?| thanks| thank you)?$/;
+const GRACIAS = '(?:(?:muchas |muchisimas |mil |moltes |moitas )?(?:gracias|gracies|grazas)|eskerrik asko|thanks|thank you)';
+const WEB = '(?:web|pagina(?: web)?|sitio web)';
+/**
+ * Otras formas de decir que no, casi siempre corteses. Son frases enteras, y al ser más abiertas que
+ * `RECHAZO` solo valen si en lo demás que escribe no hay nada que pueda ser interés (`PUEDE_INTERESAR`).
+ * Fuera a propósito, porque los lee la IA o una persona: «de momento no», que no es rotundo; «no lo
+ * vemos», que puede ser un enlace que no se abre; «no queremos cambiar nada», que puede ser un sí; y
+ * «esto es spam» o «no he pedido esto», que son una queja y hay que saber que ha llegado.
+ */
+const RECHAZO_CORTES = new RegExp(
+  `^(?:(?:${GRACIAS}|lo siento|lo sentimos|pero) )*(?:${[
+    `no ${GRACIAS}`,
+    `nada ${GRACIAS}`,
+    `(?:${GRACIAS}|lo siento|lo sentimos) (?:pero )?no`,
+    'no no(?: no)*(?: y no)?|que no|va a ser que no|mejor no',
+    `no (?:me|nos) hacen? falta(?: nada| (?:la |una |otra |ninguna )?${WEB})?`,
+    `no (?:necesito|necesitamos|quiero|queremos) (?:nada|(?:la |una |otra |ninguna |vuestra |su |tu )?(?:${WEB}|propuesta|oferta)|cambiar de ${WEB})`,
+    `ya (?:tengo|tenemos) quien (?:me|nos) (?:lleva|hace|gestiona) (?:la|nuestra|mi) ${WEB}`,
+    `(?:estoy|estamos) content[oa]s con (?:la|nuestra|mi) (?:${WEB}(?: actual| que (?:tengo|tenemos))?|actual|que (?:tengo|tenemos))`,
+    'no es para (?:mi|nosotr[oa]s)',
+    '(?:lo (?:he|hemos) (?:hablado|pensado|valorado) y )?(?:no (?:voy|vamos) a|(?:he|hemos) decidido no) (?:seguir(?: adelante)?|hacerlo|contratar(?:lo|la|os)?)',
+    '(?:declin|rechaz)(?:o|amos) (?:la|su|vuestra|tu) (?:oferta|propuesta)',
+    "no (?:ens |m')interessa|non (?:me|nos) interesa|ez zai(?:gu|t) interesatzen",
+  ].join('|')})(?: (?:${GRACIAS}(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes|tiempo)|todo))?|lo siento|un saludo|saludos))*$`,
+);
+/** Lo que puede ser interés en cualquier parte del mensaje: con esto, un «no» cortés lo lee la IA o una persona. */
+const PUEDE_INTERESAR =
+  /\?|\b(?:si|pero|aunque|sin embargo|solo|solamente|salvo|excepto|mejor|precio|presupuesto|cuant[oa]s?|(?:me|nos) interesa|gust\w*|encant\w*|perfect\w*|adelante|espera\w*|quiero|queremos|quisier\w*|querria\w*|necesit\w*|llam\w*|hablamos|mandad\w*|enviad\w*|contad\w*|escribid\w*|es para|(?:os|le|les|te) paso)\b/;
+/** Lo que se mira alrededor de un «no» cortés: más allá van la firma y los avisos legales. */
+const FRASES_ALREDEDOR = 6;
+
 /** Con algo de esto detrás, el «no» no es rotundo: lo lee una persona. */
 const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me interesa|nos interesa|mas adelante)\b/;
 
@@ -440,7 +484,10 @@ function pideNoEscribir(asunto: string, texto: string): boolean {
 function rechaza(texto: string): boolean {
   const frases = primerasFrases(texto);
   if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
-  return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).filter((x) => !sobreLaBaja(x)).join(' . ')));
+  if (frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).filter((x) => !sobreLaBaja(x)).join(' . ')))) return true;
+  if (!frases.some((f) => RECHAZO_CORTES.test(f))) return false;
+  const esUnNo = (f: string) => RECHAZO.test(f) || RECHAZO_CORTES.test(f) || PIDE_BAJA.some((r) => r.test(f)) || sobreLaBaja(f);
+  return !enFrases(texto).slice(0, FRASES_ALREDEDOR).some((f) => !esUnNo(f) && PUEDE_INTERESAR.test(f));
 }
 
 /** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
@@ -554,6 +601,11 @@ const QUE_QUIERE: Readonly<Record<string, string>> = {
   incidencia: 'necesita ayuda',
   queja: 'ha enviado una queja',
 };
+const PREGUNTA_POR_SUS_DATOS = 'pregunta por sus datos';
+const NO_QUIERE_MAS = 'no quiere más mensajes y espera una respuesta';
+const HA_RESPONDIDO = 'ha respondido a la propuesta';
+/** Todo lo que un aviso dice detrás del nombre de un negocio: con esto se tapa el nombre al leerlo un agente (`correoagentes.ts`). */
+export const TRAS_EL_NOMBRE: readonly string[] = [...Object.values(QUE_QUIERE), PREGUNTA_POR_SUS_DATOS, NO_QUIERE_MAS, HA_RESPONDIDO];
 const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
 
 /** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
@@ -561,7 +613,7 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
   if (f.ia_motivo === 'datos') {
     return {
-      titulo: nombre ? `${nombre} pregunta por sus datos` : 'Un mensaje pregunta por sus datos personales',
+      titulo: nombre ? `${nombre} ${PREGUNTA_POR_SUS_DATOS}` : 'Un mensaje pregunta por sus datos personales',
       mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
     };
   }
@@ -572,10 +624,10 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
       mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
     };
   }
-  if (f.tipo === 'baja') return { titulo: `${nombre} no quiere más mensajes y espera una respuesta`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
+  if (f.tipo === 'baja') return { titulo: `${nombre} ${NO_QUIERE_MAS}`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
   const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
   if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
-  return { titulo: `${nombre} ha respondido a la propuesta`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
+  return { titulo: `${nombre} ${HA_RESPONDIDO}`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
@@ -691,7 +743,9 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
 function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
   const nuestra = deCasa(c);
-  if (nuestra && esRemitentePropio(c.de) && apuntarAvisoPropio(uso, c)) return;
+  if (nuestra && esRemitentePropio(c.de) && apuntarAtendido(uso, c, () => consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt }))) return;
+  // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
+  if (uso === 'soporte' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
   const de = normalizarCorreo(c.de);
@@ -743,10 +797,10 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   if (!cerrada) avisar({ uso, slug });
 }
 
-/** Un aviso interno de Skyway nace atendido: sin alerta, sin mirar si pide datos y sin IA. */
-function apuntarAvisoPropio(uso: UsoBuzon, c: Correo): boolean {
+/** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */
+function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean): boolean {
   return transaction(() => {
-    if (!consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt })) return false;
+    if (!reconocer()) return false;
     const ahora = Date.now();
     negocioRun(
       "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?)",

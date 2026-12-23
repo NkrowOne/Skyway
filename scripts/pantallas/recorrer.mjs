@@ -37,6 +37,11 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
         for (const ancho of ANCHOS) {
           await pagina.setViewportSize({ width: ancho, height: 900 });
           await pintada();
+          // Donde se desplaza `main`, el documento mide lo que la pantalla. Un texto oculto colocado fuera lo alarga.
+          const seVa = await pagina.evaluate(() => {
+            const principal = document.querySelector('main');
+            return Boolean(principal) && /auto|scroll/.test(getComputedStyle(principal).overflowY) && document.documentElement.scrollHeight > innerHeight + 1;
+          });
           // El panel se desplaza dentro de `main` y de los cajones, no en la página: lo que queda por debajo
           // no se ve y no se revisaría. Se abre la ventana hasta que cabe todo.
           const oculto = await pagina.evaluate(() => Math.max(0, ...[...document.querySelectorAll('body *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY)).map((el) => el.scrollHeight - el.clientHeight)));
@@ -45,6 +50,7 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
             await pintada();
           }
           const vistos = await pagina.evaluate(defectos);
+          if (seVa) vistos.push('el documento es más alto que la pantalla: al llegar al final, el panel entero se desplaza');
           for (const d of vistos) {
             const sitios = fallos.get(d) ?? new Map();
             sitios.set(donde, [...(sitios.get(donde) ?? []), ancho]);

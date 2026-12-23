@@ -20,11 +20,11 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
 import { dunningTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
-import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioRun, updateInvoice } from '../src/db';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioGet, negocioRun, updateInvoice } from '../src/db';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -34,6 +34,7 @@ type Json = any;
 const DAY = 86_400_000;
 let app: FastifyInstance;
 let headers: Record<string, string>;
+let sesion: Record<string, string>;
 
 async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
   const r = await app.inject({
@@ -84,6 +85,12 @@ async function asentar(): Promise<void> {
 }
 
 const avisosA = (email: string) => smtp.enviados.filter((e) => e.msg.to === email);
+const ciclo = async (ms: number): Promise<void> => {
+  dunningTick(ms);
+  dunningTick(ms);
+  await asentar();
+};
+const dia = (ms: number) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' });
 
 beforeAll(async () => {
   initDb();
@@ -91,6 +98,7 @@ beforeAll(async () => {
   const token = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
   headers = { authorization: `Bearer ${token}` };
+  sesion = { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' };
   app = buildApp();
   await app.ready();
   let r = await call('PUT', '/api/billing/profile', {
@@ -236,12 +244,6 @@ describe('aviso de impago al cliente', () => {
 
   describe('segundo aviso, 7 días antes de la suspensión', () => {
     const recordatorios = (email: string) => avisosA(email).filter((e) => String(e.msg.subject).startsWith('Recordatorio'));
-    const ciclo = async (ms: number) => {
-      dunningTick(ms);
-      dunningTick(ms);
-      await asentar();
-    };
-    const dia = (ms: number) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' });
 
     it('sale el día 7, una vez y con la fecha del primero', async () => {
       const t0 = Date.now();
@@ -347,6 +349,93 @@ describe('aviso de impago al cliente', () => {
       await ciclo(quitada + 7 * DAY);
       expect(getWorkspace(ws)?.dunning_stage).toBe(2);
       expect(recordatorios('pagos@discute.test')).toHaveLength(1);
+    });
+  });
+
+  describe('aviso devuelto por el correo del cliente', () => {
+    /** Lo que hace `correosdevueltos.ts` al leer la devolución del último aviso. */
+    const devolver = (ws: string): number =>
+      negocioRun(
+        "UPDATE mail_log SET status = 'failed', devuelto_at = ? WHERE id = (SELECT id FROM mail_log WHERE workspace_id = ? AND kind = 'invoice_overdue' ORDER BY rowid DESC LIMIT 1)",
+        Date.now(),
+        ws,
+      );
+    const abierta = (ws: string) => listWorkspaceAlerts(ws, true).find((a) => a.type === 'overdue_held');
+    const ficha = async (ws: string): Promise<boolean> => (await call('GET', `/api/workspaces/${ws}`)).json.workspace.overdue_notice_returned;
+    const confirmar = async (ws: string, h: Record<string, string>): Promise<number> =>
+      (await app.inject({ method: 'POST', url: `/api/workspaces/${ws}/overdue-notice/confirm`, headers: h })).statusCode;
+
+    it('la suspensión espera, no insiste a la misma dirección y sale a la nueva con 7 días', async () => {
+      const ws = await cuenta('Devuelto', 'pagos@devuelto.test');
+      await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      expect(await ficha(ws)).toBe(false);
+      expect(devolver(ws)).toBe(1);
+      expect(await ficha(ws)).toBe(true);
+      // Ni el segundo aviso ni el primero vuelven a una dirección que no recibe.
+      await ciclo(t0 + 8 * DAY);
+      await ciclo(t0 + 20 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+      expect(avisosA('pagos@devuelto.test')).toHaveLength(1);
+      expect(abierta(ws)?.explanation).toContain('ha devuelto el aviso');
+
+      expect((await call('PATCH', `/api/workspaces/${ws}`, { billingEmail: 'nuevo@devuelto.test' })).status).toBe(200);
+      await ciclo(t0 + 21 * DAY);
+      expect(avisosA('nuevo@devuelto.test')).toHaveLength(1);
+      expect(String(avisosA('nuevo@devuelto.test')[0].msg.text)).toContain(`Suspensión prevista: ${dia(t0 + 28 * DAY)}`);
+      expect(await ficha(ws)).toBe(false);
+      await ciclo(t0 + 28 * DAY - 1);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+      await ciclo(t0 + 28 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(abierta(ws)).toBeUndefined();
+    });
+
+    it('si el aviso nuevo no sale, sigue esperando y lo reintenta', async () => {
+      const ws = await cuenta('Devuelto y caído', 'pagos@devcaido.test');
+      await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      devolver(ws);
+      expect((await call('PATCH', `/api/workspaces/${ws}`, { billingEmail: 'nuevo@devcaido.test' })).status).toBe(200);
+      smtp.fallar = true;
+      await ciclo(t0 + 15 * DAY);
+      smtp.fallar = false;
+      await ciclo(t0 + 15 * DAY + 1000);
+      expect(avisosA('nuevo@devcaido.test')).toHaveLength(0);
+      expect(await ficha(ws)).toBe(true);
+      await ciclo(t0 + 16 * DAY);
+      expect(avisosA('nuevo@devcaido.test')).toHaveLength(1);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    });
+
+    it('el fin del contrato también espera, y una persona lo confirma con 30 días por delante', async () => {
+      const ws = await cuenta('Devuelto suspendida', 'pagos@devsusp.test');
+      await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      await ciclo(t0 + 14 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(avisosA('pagos@devsusp.test').length).toBeGreaterThan(1);
+      devolver(ws);
+      await ciclo(t0 + 60 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+
+      // La fecha comunicada ya se ha cumplido: sin el margen, el contrato terminaría al confirmar.
+      negocioRun('UPDATE avisos_impago SET limite_en = ? WHERE workspace_id = ? AND etapa = 2', t0 - DAY, ws);
+      // Ningún token pone fecha a un corte: solo la sesión del navegador.
+      expect(await confirmar(ws, headers)).toBe(403);
+      const ahora = Date.now();
+      expect(await confirmar(ws, sesion)).toBe(200);
+      expect(await ficha(ws)).toBe(false);
+      expect(await confirmar(ws, sesion)).toBe(409);
+      const fila = negocioGet<{ limite_en: number }>('SELECT limite_en FROM avisos_impago WHERE workspace_id = ? AND etapa = 2', ws)!;
+      expect(fila.limite_en).toBeGreaterThanOrEqual(ahora + 30 * DAY);
+      await ciclo(fila.limite_en - 1);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      await ciclo(t0 + 44 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(3);
     });
   });
 

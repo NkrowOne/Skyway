@@ -36,6 +36,8 @@ export interface CorreoCrudo {
   asunto: string;
   texto: string;
   html: string;
+  /** El servidor no lo ha dado entero. */
+  cortado: boolean;
   /** Todo lo que lleva se ha podido leer, y no tiene más adjuntos que las imágenes de la marca. */
   integro: boolean;
 }
@@ -78,6 +80,23 @@ export function consumirAvisoPropio(c: CorreoCrudo & { recibidaAt: number }): bo
       h,
       h,
     ) === 1
+  );
+}
+
+/**
+ * ¿Es un aviso que envió Skyway, sin cambios? No lo gasta: vale para uno que ya se
+ * apuntó al llegar. Pasados `CONSERVACION_MS` ya no se puede saber, y es que no.
+ */
+export function esAvisoEnviado(c: CorreoCrudo & { recibidaAt: number }): boolean {
+  if (!c.integro || !/^[0-9a-f]{32}$/.test(c.aviso)) return false;
+  const h = huella(c.asunto, c.texto, c.html);
+  return !!negocioGet(
+    'SELECT 1 AS n FROM avisos_propios WHERE id = ? AND created_at BETWEEN ? AND ? AND (huella = ? OR huella_sin_imagenes = ?)',
+    c.aviso,
+    c.recibidaAt - VALIDEZ_MS,
+    c.recibidaAt + 600_000,
+    h,
+    h,
   );
 }
 

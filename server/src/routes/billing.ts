@@ -33,6 +33,7 @@ import {
   planContractedSince,
   reopenChargesForInvoice,
   reopenChargesNotIn,
+  resolveAlertsByDedupe,
   transaction,
   trasGuardar,
   updateInvoice,
@@ -575,35 +576,83 @@ export async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
 /** Facturas que se están enviando ahora mismo. */
 const enviandoFactura = new Set<string>();
 
+/** Un día de intentos: cubre un corte largo de Mailway y no pasa de lo que dura su clave de idempotencia. */
+const INTENTOS_ENVIO = 28;
+/** A los veinte minutos ya no es un reinicio: se avisa a la administración, y se sigue intentando. */
+const INTENTO_QUE_AVISA = 3;
+/** Una hora en cada pasada del planificador (10 minutos); después, cada hora. */
+const esperaTrasIntento = (intento: number): number => (intento < 6 ? 0 : HOUR_MS);
+
 /**
  * Anota que la factura recién emitida se envía al cliente y la envía en segundo
  * plano: la emisión ya está hecha y un correo lento no hace esperar a nadie. Se
- * llama en la transacción que la emite; si Skyway se reinicia antes de enviarla,
- * sale con `enviarFacturasPendientes`.
+ * llama en la transacción que la emite; si Skyway se reinicia antes de enviarla o
+ * el correo no responde, sale con `enviarFacturasPendientes`.
  */
 export function programarEnvioFactura(invoiceId: string): void {
-  negocioRun('UPDATE workspace_invoices SET envio_pendiente = 1 WHERE id = ?', invoiceId);
+  // La confirmación de su pago ya lleva la factura: con ella pendiente, sería el mismo PDF dos veces.
+  negocioRun("UPDATE workspace_invoices SET envio_pendiente = 1, envio_motivo = 'factura', envio_intento_at = 0 WHERE id = ? AND NOT (envio_pendiente > 0 AND envio_motivo = 'pago')", invoiceId);
   trasGuardar(() => void enviarFacturaProgramada(invoiceId).catch(() => undefined));
 }
 
-/** Un solo intento: si falla, `sendInvoiceEmail` avisa y la reenvía una persona. */
+/** Igual, para la confirmación del pago. Sustituye a la factura que no hubiera salido todavía. */
+export function programarConfirmacionPago(invoiceId: string): void {
+  negocioRun("UPDATE workspace_invoices SET envio_pendiente = 1, envio_motivo = 'pago', envio_intento_at = 0 WHERE id = ?", invoiceId);
+  trasGuardar(() => void enviarFacturaProgramada(invoiceId).catch(() => undefined));
+}
+
+interface EnvioPendiente {
+  /** Número del intento que toca; 0, nada que enviar. */
+  envio_pendiente: number;
+  envio_motivo: 'factura' | 'pago';
+}
+
 async function enviarFacturaProgramada(invoiceId: string): Promise<void> {
   if (enviandoFactura.has(invoiceId)) return;
   enviandoFactura.add(invoiceId);
   try {
     const inv = getInvoice(invoiceId);
-    if (inv && inv.status !== 'void' && !inv.emailed_at) {
-      await sendInvoiceEmail(inv).catch((err: unknown) => auditSystem('invoice_email_failed', `${inv.number ?? inv.id}: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`));
+    const envio = negocioGet<EnvioPendiente>('SELECT envio_pendiente, envio_motivo FROM workspace_invoices WHERE id = ?', invoiceId);
+    if (!inv || !envio || envio.envio_pendiente === 0) return;
+    const pago = envio.envio_motivo === 'pago';
+    const intento = envio.envio_pendiente;
+    let siguiente = 0;
+    if (pago ? inv.status === 'paid' : inv.status !== 'void' && !inv.emailed_at) {
+      const r = await sendInvoiceEmail(inv, { pago, callado: intento < INTENTO_QUE_AVISA });
+      if (!r.ok && !r.definitivo && intento < INTENTOS_ENVIO) siguiente = intento + 1;
     }
-    negocioRun('UPDATE workspace_invoices SET envio_pendiente = 0 WHERE id = ?', invoiceId);
+    // Con el motivo: si se ha cobrado mientras salía la factura, la confirmación sigue pendiente.
+    negocioRun(
+      'UPDATE workspace_invoices SET envio_pendiente = ?, envio_intento_at = ? WHERE id = ? AND envio_motivo = ?',
+      siguiente,
+      siguiente > 0 ? Date.now() + esperaTrasIntento(intento) : 0,
+      invoiceId,
+      envio.envio_motivo,
+    );
   } finally {
     enviandoFactura.delete(invoiceId);
   }
 }
 
-/** Envía las facturas que un reinicio dejó emitidas y sin enviar. */
-export async function enviarFacturasPendientes(): Promise<void> {
-  for (const f of negocioAll<{ id: string }>('SELECT id FROM workspace_invoices WHERE envio_pendiente = 1 ORDER BY issued_at')) await enviarFacturaProgramada(f.id);
+/** Envía lo que un reinicio o un corte del correo dejaron sin enviar, cuando le toca. */
+export async function enviarFacturasPendientes(ahora = Date.now()): Promise<void> {
+  for (const f of negocioAll<{ id: string }>('SELECT id FROM workspace_invoices WHERE envio_pendiente > 0 AND envio_intento_at <= ? ORDER BY issued_at', ahora)) await enviarFacturaProgramada(f.id);
+}
+
+const FORMA_DE_PAGO: Partial<Record<NonNullable<InvoiceRow['payment_method']>, string>> = {
+  bank_transfer: 'Transferencia',
+  stripe: 'Tarjeta',
+  card: 'Tarjeta',
+  cash: 'Efectivo',
+};
+
+interface EnvioFactura {
+  /** Lo pide una persona, que ve el resultado en pantalla. */
+  manual?: boolean;
+  /** Es la confirmación de su pago, con la factura adjunta. */
+  pago?: boolean;
+  /** Se va a repetir enseguida: un fallo todavía no se cuenta a nadie. */
+  callado?: boolean;
 }
 
 /**
@@ -611,7 +660,7 @@ export async function enviarFacturasPendientes(): Promise<void> {
  * del correo NUNCA debe tumbar la emisión, que ya es un hecho legal consumado; se
  * audita y se alerta para que el operador la reenvíe a mano.
  */
-export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
+export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {}): Promise<{ ok: true } | { ok: false; error: string; definitivo?: boolean }> {
   const ws = getWorkspace(inv.workspace_id);
   const destino = ws?.billing_email?.trim();
   const numero = inv.number ?? inv.id;
@@ -621,23 +670,25 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
    * resultado (`void sendInvoiceEmail`), una cuenta sin email de facturación
    * dejaba la factura sin enviar y sin ninguna traza.
    */
-  const fallo = (detalle: string): { ok: false; error: string } => {
+  const claveAlerta = `invoice:${inv.id}:email_failed`;
+  const fallo = (detalle: string, definitivo = false): { ok: false; error: string; definitivo?: boolean } => {
+    if (opts.callado && !definitivo) return { ok: false, error: detalle };
     auditSystem('invoice_email_failed', `${numero} → ${destino ?? 'sin destinatario'}: ${detalle.slice(0, 200)}`);
     if (!opts.manual) {
       fireWorkspaceAlert({
         severity: 'warning',
         workspaceId: inv.workspace_id,
         type: 'invoice_email_failed',
-        title: `No se pudo enviar la factura ${numero}`,
+        title: opts.pago ? `No se pudo confirmar al cliente el pago de la factura ${numero}` : `No se pudo enviar la factura ${numero}`,
         message: detalle.slice(0, 300),
-        explanation: 'La factura está emitida y es válida; solo ha fallado el envío. Reenvíala desde la ficha de la cuenta.',
-        dedupeKey: `invoice:${inv.id}:email_failed`,
+        explanation: `${opts.pago ? 'El cobro está registrado' : 'La factura está emitida y es válida'}; solo ha fallado el envío. ${definitivo ? 'Corrígelo y reenvía' : 'El envío se repite durante un día. Si no sale, reenvía'} la factura desde la ficha de la cuenta.`,
+        dedupeKey: claveAlerta,
       });
     }
-    return { ok: false, error: detalle };
+    return { ok: false, error: detalle, definitivo };
   };
-  if (!mailReady()) return fallo('Falta configurar el correo saliente.');
-  if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
+  if (!mailReady()) return fallo('Falta configurar el correo saliente.', true);
+  if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`, true);
   const profile = getBillingProfile();
   const dinero = (cents: number) => enMoneda(cents, inv.currency);
   const importe = dinero(inv.total_cents);
@@ -648,20 +699,25 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id);
   const transferencia = aPagar && !!profile.iban;
   const rectificativa = inv.invoice_type === 'rectificativa';
+  const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
+  // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
+  const corregida = !!opts.pago && !!negocioGet("SELECT 1 FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status IN ('issued', 'paid') LIMIT 1", inv.id);
+  const forma = opts.pago && inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
+  const facturas = opts.pago && portalPublicUrl() ? `${portalPublicUrl()}/clientes/facturas` : '';
   try {
     // Sin el NIF ni la razón social en el cuerpo (van en el PDF adjunto); el titular de la cuenta, solo junto al IBAN.
     const r = await sendBrandMail({
       to: destino,
-      kind: 'invoice',
+      kind: opts.pago ? 'invoice_paid' : 'invoice',
       workspaceId: inv.workspace_id,
       replyTo: profile.email || undefined,
-      subject: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero} · ${brandName()}`,
-      label: 'Factura',
-      preheader: rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
-      heading: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`,
+      subject: `${opts.pago ? `Pago recibido: factura ${numero}` : titulo} · ${brandName()}`,
+      label: opts.pago ? 'Pago' : 'Factura',
+      preheader: opts.pago ? `Hemos recibido el pago de la factura ${numero}.` : rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
+      heading: opts.pago ? 'Hemos recibido tu pago' : titulo,
       paragraphs: [
         saludoCorreo(ws?.contact_name || ws?.name),
-        'Te adjuntamos la factura en PDF.',
+        opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
         tarjeta && transferencia
           ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
           : tarjeta
@@ -672,7 +728,9 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
       ],
       details: [
         { label: 'Factura nº', value: numero },
-        { label: 'Importe', value: importe },
+        ...(corregida ? [] : [{ label: 'Importe', value: importe }]),
+        ...(opts.pago && inv.paid_at ? [{ label: 'Fecha del pago', value: fechaCorreo(inv.paid_at) }] : []),
+        ...(forma ? [{ label: 'Forma de pago', value: forma }] : []),
         ...(aPagar && pendiente !== inv.total_cents ? [{ label: 'Pendiente de pago', value: dinero(pendiente) }] : []),
         ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
         ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
@@ -681,15 +739,16 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
         ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
       ],
-      action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : undefined,
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
-      idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,
+      idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${opts.pago ? 'pago' : (inv.number ?? '')}`,
     });
     if (!r.ok) return fallo(r.error);
     markInvoiceEmailed(inv.id);
-    auditSystem('invoice_emailed', `${numero} → ${destino}`);
+    resolveAlertsByDedupe(claveAlerta);
+    auditSystem('invoice_emailed', `${numero} → ${destino}${opts.pago ? ' (confirmación del pago)' : ''}`);
     return { ok: true };
   } catch (err: any) {
     // En el envío manual el operador ya ve el error en pantalla; en el automático
@@ -2047,7 +2106,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       if (err instanceof BillingError) return reply.code(400).send({ error: err.message });
       throw err;
     }
-    if (!inv) return reply.code(400).send({ error: 'No hay nada que facturar en este ciclo (sin plan, suscripciones ni cargos).' });
+    if (!inv) return reply.code(400).send({ error: 'No hay nada que facturar en este ciclo (sin plan, cuotas ni pagos únicos).' });
     audit(req, 'invoice_generated', { type: 'invoice', id: inv.id, detail: `${ws.name} · ${inv.currency} ${(inv.total_cents / 100).toFixed(2)}` });
     reply.code(201);
     return { invoice: publicInvoice(inv) };

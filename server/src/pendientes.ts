@@ -115,6 +115,8 @@ const DIAS_AVISO_CADUCIDAD = 3;
 const MIN_ACTIVACION_ATASCADA = 30;
 /** Ventana en la que un fallo de envío sigue siendo algo que revisar. */
 const DIAS_CORREO_FALLIDO = 7;
+/** Un correo devuelto se enseña mientras se conoce su asunto (`DIAS_ASUNTO`, en plazos.ts). */
+const DIAS_CORREO_DEVUELTO = 30;
 /** El ciclo de facturación se reintenta cada 10 minutos: un error más antiguo ya se resolvió. */
 const MIN_ERROR_CICLO = 30;
 const DISCO_ATENCION = 85;
@@ -769,7 +771,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
     let detalle: string;
     if (debe > 0) {
       detalle = cancelada
-        ? `Debe ${importe(debe, s!.moneda)}. Las claves y las suscripciones se han dado de baja: reclama el pago o anula las facturas.`
+        ? `Debe ${importe(debe, s!.moneda)}. Las claves y las cuotas se han dado de baja: reclama el pago o anula las facturas.`
         : `Debe ${importe(debe, s!.moneda)}. La cuenta se reactivará automáticamente cuando se registre el pago.`;
     } else {
       // Pagar no devuelve lo que la cancelación dio de baja: hay que darlo de alta otra vez.
@@ -870,15 +872,15 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
 
 function recogerCorreo(ahora: number): Borrador[] {
   const resumen = negocioGet<{ n: number; ultimo: number | null }>(
-    "SELECT COUNT(*) AS n, MAX(ts) AS ultimo FROM mail_log WHERE status = 'failed' AND ts > ?",
+    "SELECT COUNT(*) AS n, MAX(ts) AS ultimo FROM mail_log WHERE status = 'failed' AND devuelto_at IS NULL AND ts > ?",
     ahora - DIAS_CORREO_FALLIDO * DIA,
   );
   if (!resumen || resumen.n === 0 || resumen.ultimo == null) return [];
   const ultimoFallo = negocioGet<{ to_addr: string; subject: string; error: string | null }>(
-    "SELECT to_addr, subject, error FROM mail_log WHERE status = 'failed' ORDER BY ts DESC LIMIT 1",
+    "SELECT to_addr, subject, error FROM mail_log WHERE status = 'failed' AND devuelto_at IS NULL ORDER BY ts DESC LIMIT 1",
   );
-  const ultimoEnvio = negocioGet<{ status: string }>('SELECT status FROM mail_log ORDER BY ts DESC LIMIT 1');
-  // Si lo último que se intentó también falló, el correo está parado ahora mismo.
+  // Si lo último que se intentó también falló, el correo está parado ahora mismo. Uno devuelto sí salió.
+  const ultimoEnvio = negocioGet<{ status: string }>("SELECT CASE WHEN devuelto_at IS NULL THEN status ELSE 'sent' END AS status FROM mail_log ORDER BY ts DESC LIMIT 1");
   const parado = ultimoEnvio?.status === 'failed';
   return [
     {
@@ -899,6 +901,40 @@ function recogerCorreo(ahora: number): Borrador[] {
       omitible: true,
     },
   ];
+}
+
+/** Correos que han vuelto sin entregar, uno por destinatario. Se quita al revisarlo o cuando el mismo aviso sale a otra dirección de la cuenta. */
+function recogerDevueltos(ahora: number): Borrador[] {
+  // Con un solo MAX, SQLite toma las demás columnas de la fila del último devuelto: no añadas otro.
+  const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; n: number }>(
+    `SELECT m.id, m.workspace_id, w.name AS cuenta, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
+            SUM(a.correo_id IS NOT NULL) AS espera,
+            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_supresion', 'alta_web')) AS urgente
+       FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
+       LEFT JOIN avisos_impago a ON a.correo_id = m.id AND a.workspace_id = m.workspace_id AND a.etapa = w.dunning_stage AND a.limite_en IS NOT NULL
+      WHERE m.devuelto_at > ? AND m.to_addr <> ''
+        AND NOT EXISTS (SELECT 1 FROM mail_log o WHERE o.workspace_id = m.workspace_id AND o.kind = m.kind AND o.ts > m.ts AND o.status = 'sent' AND lower(o.to_addr) <> lower(m.to_addr))
+      GROUP BY m.workspace_id, lower(m.to_addr) ORDER BY devuelto_at DESC LIMIT ?`,
+    ahora - DIAS_CORREO_DEVUELTO * DIA,
+    LIMITE,
+  );
+  return filas.map((f): Borrador => {
+    const cual = f.subject ? `«${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    return {
+      // El del último envío devuelto: uno nuevo vuelve a traerlo aunque el anterior esté revisado.
+      id: `correo:devuelto:${f.id}`,
+      tipo: 'correo_devuelto',
+      grupo: 'correo',
+      gravedad: f.urgente ? 'urgente' : 'atencion',
+      titulo: f.cuenta ? `Correo devuelto: ${f.cuenta}` : 'Correo devuelto',
+      detalle: `${cual} no ha llegado al destinatario${f.n > 1 ? `, ni ${plural(f.n - 1, 'otro anterior', 'otros anteriores')}` : ''}. Contacta por otra vía y corrige la dirección de correo.${f.espera ? ' El corte por impago espera mientras tanto.' : ''}`,
+      cuenta: f.workspace_id && f.cuenta ? { id: f.workspace_id, nombre: f.cuenta } : null,
+      enlace: f.workspace_id && f.cuenta ? `/workspaces/${f.workspace_id}` : '/settings#correo',
+      accion: f.workspace_id && f.cuenta ? 'Abrir la cuenta' : 'Ver los envíos',
+      desde: f.devuelto_at,
+      omitible: true,
+    };
+  });
 }
 
 /** Certificados de supresión: los que esperan a que se active el envío y los que ya obligan a contestar al cliente. */
@@ -1586,6 +1622,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
+  const devueltos = seguro('correos devueltos', [] as Borrador[], () => recogerDevueltos(ahora));
   const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
   const contratos = seguro('contratos terminados', [] as Borrador[], () => recogerContratosTerminados(ahora));
   const ia = seguro('IA', vacio, () => recogerIa());
@@ -1600,7 +1637,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

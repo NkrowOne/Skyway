@@ -155,7 +155,7 @@ const SEGMENTOS: Record<string, string> = {
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
-  'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'buzones', 'textos', 'registros-proteccion', 'error',
+  'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
   'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote',
 ]);
 
@@ -448,6 +448,8 @@ const TEXTOS_DE_AGENTES: Record<string, RegExp> = {
   // Las últimas líneas de la orden `skyway` o `mailway` en el host.
   'GET /api/agentes/ordenes': /beta7-salida/g,
   'GET /api/agentes/despliegues/:id/registro': /(alfa7|beta7)-deployment(s|_logs)-logs/g,
+  // El resumen, que `resumenSeguro` comprueba antes de guardarlo (`correoagentes.ts`).
+  'GET /api/agentes/correo': /(alfa7|beta7)-captacion_respuestas-resumen/g,
 };
 
 /**
@@ -465,6 +467,8 @@ const CAMPOS_DE_CLIENTES = new Set([
   'encargo', 'tipos', 'titulo', 'rasgos', 'etapa', 'bloqueo', 'equipo', 'reservadoHasta', 'repositorio', 'urlPrueba', 'actualizado', 'entregado',
   'controlesExigidos', 'controlesPendientes', 'controles', 'conformidad', 'aprobacion', 'publicable', 'pasos', 'minutos', 'agente', 'persona',
   'devoluciones', 'eventos', 'actor', 'detalle',
+  // La actividad: el nombre de la acción y del tipo de destino, que escribe el código, y la clase de quien la hizo.
+  'actividad', 'accion', 'autor', 'destino',
 ]);
 
 function camposDe(x: unknown, campos = new Set<string>()): Set<string> {

@@ -200,7 +200,7 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
       const p = getProduct(s.product_id);
       return {
         id: s.id,
-        name: p?.name ?? 'Suscripción',
+        name: p?.name ?? 'Cuota',
         serviceGroup: p?.service_group ?? null,
         category: p?.category ?? 'custom',
         unit: p?.unit ?? '',

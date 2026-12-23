@@ -357,6 +357,8 @@ export interface Workspace {
   ai_suspended: number;
   /** Cuenta exenta del corte automático por impago. */
   dunning_exempt?: number;
+  /** El aviso de impago ha vuelto sin entregar y el paso siguiente espera (solo para la administración). */
+  overdue_notice_returned?: boolean;
   /** Etapa de morosidad: 0 al día · 1 vencida · 2 suspendida · 3 cancelada. */
   dunning_stage: number;
   created_at: number;
@@ -652,6 +654,8 @@ export interface BillingAutomation {
   emailOnOverdue: boolean;
   /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
   emailOnRenewal: boolean;
+  /** Confirmar al cliente cada pago recibido, con su factura. */
+  emailOnPaid: boolean;
   emailOnMailboxFull: boolean;
 }
 
