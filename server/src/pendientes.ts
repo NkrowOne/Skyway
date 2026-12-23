@@ -37,6 +37,7 @@ import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { paradaIaInterna } from './iainterna';
 import { mailwayConfigured } from './mailway';
+import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
@@ -208,7 +209,7 @@ interface ContenidoAceptado {
  * llevar cambios posteriores sin enviar. Sin versión (presupuestos antiguos)
  * vale la fila, que en un aceptado ya no se edita.
  */
-function contenidoAceptado(f: FilaAceptado): { lines: QuoteLine[]; discountPct: number; depositPct: number; planId: string | null } {
+function contenidoAceptado(f: Pick<FilaAceptado, 'v_content' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id'>): { lines: QuoteLine[]; discountPct: number; depositPct: number; planId: string | null } {
   const v = safeParse<ContenidoAceptado | null>(f.v_content, null);
   const lines = Array.isArray(v?.lines) ? v.lines : safeParse<QuoteLine[]>(f.lines, []);
   return {
@@ -332,6 +333,64 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     lleno: filas.length >= 300 || cobros.length > LIMITE || servicios.length > LIMITE,
     facturasYaVistas,
   };
+}
+
+/**
+ * Traslados de dominio pagados (o aceptados, si no hay nada que pagar) que nadie
+ * ha hecho todavía. El traslado es manual: sin este aviso, el cliente pagaría y
+ * seguiría con su proveedor. Se resuelve al añadir a su cuenta el dominio ya
+ * trasladado (`dominiotrasladado.ts`).
+ */
+function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<Pick<FilaAceptado, 'id' | 'number' | 'customer_name' | 'workspace_id' | 'ws_name' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id' | 'accepted_at' | 'paid_at' | 'inv_status' | 'v_content'>>(
+    `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct, q.plan_id, q.accepted_at, q.paid_at,
+            i.status AS inv_status, v.content AS v_content
+       FROM quotes q
+       LEFT JOIN workspaces w ON w.id = q.workspace_id
+       LEFT JOIN workspace_invoices i ON i.id = q.deposit_invoice_id
+       LEFT JOIN quote_versions v ON v.quote_id = q.id
+        AND v.version = CASE WHEN json_valid(q.acceptance) THEN json_extract(q.acceptance, '$.version') END
+      WHERE q.status = 'accepted' AND COALESCE(v.content, q.lines) LIKE ?
+      ORDER BY q.accepted_at DESC
+      LIMIT 300`,
+    `%${LINEA_TRASLADO}%`,
+  );
+  if (filas.length === 0) return { items: [], lleno: false };
+  const hechos = negocioAll<{ workspace_id: string; dominio: string; created_at: number }>(
+    "SELECT workspace_id, dominio, created_at FROM registros_dominio WHERE alta_id IS NULL AND estado = 'hecho' AND workspace_id IS NOT NULL ORDER BY created_at",
+  );
+  // Del más antiguo al más reciente: cada dominio añadido resuelve un solo traslado, el de su terminación.
+  const items = filas.reverse().flatMap((f): Borrador[] => {
+    const c = contenidoAceptado(f);
+    let faltan = 0;
+    for (const l of c.lines.filter((x) => x.label.startsWith(LINEA_TRASLADO))) {
+      const ext = /\.(es|com)\b/i.exec(l.label)?.[1].toLowerCase();
+      for (let i = 0; i < l.qty; i++) {
+        const suyo = hechos.findIndex((h) => h.workspace_id === f.workspace_id && h.created_at >= (f.accepted_at ?? 0) && (!ext || h.dominio.endsWith(`.${ext}`)));
+        if (suyo >= 0) hechos.splice(suyo, 1);
+        else faltan++;
+      }
+    }
+    const cobrado = f.paid_at != null || f.inv_status === 'paid' || c.lines.every((l) => l.unitCents === 0);
+    if (!cobrado || faltan === 0) return [];
+    const desde = f.paid_at ?? f.accepted_at ?? ahora;
+    return [
+      {
+        id: `traslado:${f.id}`,
+        tipo: 'traslado_dominio',
+        grupo: 'servicios',
+        gravedad: 'atencion',
+        titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
+        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Pide al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        cuenta: cuentaDe(f.workspace_id, f.ws_name),
+        enlace: `/quotes/${f.id}`,
+        accion: 'Abrir el presupuesto',
+        desde,
+        omitible: true,
+      },
+    ];
+  });
+  return { items: items.slice(0, LIMITE), lleno: filas.length >= 300 || items.length > LIMITE };
 }
 
 // ---------------------------------------------------------------------------
@@ -1492,6 +1551,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   };
 
   const aceptados = seguro('presupuestos aceptados', { ...vacio, facturasYaVistas: new Set<string>() }, () => recogerAceptados(ahora));
+  const traslados = seguro('traslados de dominio', vacio, () => recogerTraslados(ahora));
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
@@ -1512,7 +1572,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
@@ -1533,7 +1593,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

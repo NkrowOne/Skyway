@@ -470,6 +470,34 @@ describe('elementos de la bandeja', () => {
     expect(ids(b).filter((i) => i.includes(q.id))).toEqual([]);
   });
 
+  it('un traslado de dominio pagado se avisa hasta que el dominio está en la cuenta', async () => {
+    const quote = (unitCents: number, ext: string) => createQuote({ customerName: 'Cliente SL', title: 'Traslado', workspaceId: ws.id, lines: [{ label: `Traslado del dominio .${ext}`, qty: 1, unitCents, period: 'once' }] }, 'pruebas');
+    const aceptar = (id: string, pagado: number | null) => negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ?, paid_at = ? WHERE id = ?", Date.now() - DIA, pagado, id);
+    const com = quote(2000, 'com');
+    aceptar(com.id, null);
+    // Sin pagar, solo se reclama el cobro.
+    expect(ids(await bandeja())).not.toContain(`traslado:${com.id}`);
+    aceptar(com.id, Date.now() - HORA);
+    // Un .es no se paga hasta que caduque: basta con que esté aceptado.
+    const es = quote(0, 'es');
+    aceptar(es.id, null);
+    const b = await bandeja();
+    expect(el(b, `traslado:${com.id}`)).toMatchObject({ tipo: 'traslado_dominio', grupo: 'servicios', omitible: true, cuenta: { id: ws.id } });
+    expect(el(b, `traslado:${com.id}`).detalle).toContain('Pagado');
+    expect(el(b, `traslado:${es.id}`).detalle).toContain('Aceptado');
+    // Cada dominio añadido resuelve su traslado, no los demás.
+    const incorporar = (dominio: string) =>
+      negocioRun(
+        "INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, expira_at, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 'EUR', ?, ?, ?)",
+        `reg_${dominio}`, dominio, ws.id, Date.now() + 400 * DIA, Date.now(), Date.now(),
+      );
+    const traslados = async () => ids(await bandeja()).filter((i) => i.startsWith('traslado:'));
+    incorporar('trasladado.com');
+    expect(await traslados()).toEqual([`traslado:${es.id}`]);
+    incorporar('trasladado.es');
+    expect(await traslados()).toEqual([]);
+  });
+
   it('activaciones fallidas y atascadas', async () => {
     const fallida = trabajo('failed', Date.now() - 2 * HORA, 'Mailway ha rechazado el plan de correo.');
     const atascada = trabajo('pending', Date.now() - 2 * HORA, 'Mailway no responde.');

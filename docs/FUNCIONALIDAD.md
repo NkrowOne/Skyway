@@ -3983,8 +3983,8 @@ panel de Nubimio.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio }`. Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
-| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
+| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio, admiteTraslado }` (`admiteTraslado`: la ruta siguiente acepta `dominioTrasladado`). Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
+| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, dominioTrasladado?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
 
 - El presupuesto de una oportunidad es el que lleva su `slug` en
   `quotes.propuesta_slug`: un solo dato, sin copia.
@@ -3995,6 +3995,14 @@ panel de Nubimio.
   `Solo correo Básico: buzón al año` (sin aplazar y con la activación
   `mailboxes`; valen también los nombres anteriores, sin «Básico»), con
   `mailOnlyTerms` o, si lleva dominio nuevo, `mailDomainTerms`.
+- `dominioTrasladado` (con `extension`, solo con «Solo correo»; `400
+  traslado_con_web` o `dominio_dudoso` si no): el cliente traslada a Nubimio el
+  dominio que ya tiene. Lleva `mailTransferTerms` y una línea «Traslado del
+  dominio…» **sin producto**, porque el de dominios compraría uno nuevo: un .com
+  se paga al trasladarlo y un .es, desde que caduque (la nota interna recuerda
+  comprobar la caducidad). Una vez pagado, sale en «Pendiente» como
+  `traslado_dominio` hasta que el dominio se añade a la cuenta
+  (`POST /api/workspaces/:id/dominios-trasladados`).
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
@@ -4421,6 +4429,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     respeta la generación, la emisión y el envío automáticos. La línea nombra el
     dominio y lleva `annualFee` con `domain: true`, así que el ciclo mensual no la
     repite. Una factura anulada no se vuelve a generar.
+  - Cada caducidad la paga una sola anualidad (`anualidadDeCaducidad`), aunque la
+    caducidad y el aniversario de la cuota no coincidan: facturada por la caducidad,
+    el aniversario siguiente no emite otra.
   - Una factura que solo cobra dominios (`esFacturaSoloDeDominio`) no cuenta para
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
