@@ -167,24 +167,26 @@ export default function GithubAppPanel() {
             </span>
           </p>
         )}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div className="mt-4">
           <Field
             label="Organización (opcional)"
             hint="Si se deja vacío, la App se crea en tu cuenta personal. Si indicas un nombre, se crea en esa organización (es necesario ser propietario)."
           >
-            <input
-              className="input"
-              placeholder="mi-organizacion"
-              value={org}
-              onChange={(e) => setOrg(e.target.value)}
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
+            <div className="flex gap-2 max-sm:flex-col">
+              <input
+                className="input min-w-0 sm:flex-1"
+                placeholder="mi-organizacion"
+                value={org}
+                onChange={(e) => setOrg(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <Button className="shrink-0" onClick={() => createApp.create(org)} loading={createApp.pending}>
+                <ModuleLogo kind="github" size={14} /> Crear la App en GitHub
+              </Button>
+            </div>
           </Field>
-          <Button onClick={() => createApp.create(org)} loading={createApp.pending}>
-            <ModuleLogo kind="github" size={14} /> Crear la App en GitHub
-          </Button>
         </div>
         <p className="mt-3 flex items-start gap-1.5 text-xs text-subtle">
           <Zap size={12} className="mt-px shrink-0 text-acc-soft" />
