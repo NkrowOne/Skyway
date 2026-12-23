@@ -411,6 +411,19 @@ describe('buzones de captación y soporte', () => {
     expect((await call('GET', '/api/captacion-admin/buzones', admin())).json.buzones[0].error).toMatch(/503/);
   });
 
+  it('una pregunta sobre la propia baja o sobre sus datos no suaviza el «no»; cualquier otra, sí', () => {
+    for (const t of [
+      'No me interesa. ¿Me confirmáis que ya no me vais a escribir?', 'No, gracias. ¿De dónde habéis sacado mi correo?', 'No me interesa, ¿quién os ha dado mi correo?',
+      'No estamos interesados. ¿Me borráis de la lista?', 'No, gracias. ¿Podéis dejar de escribirme?', 'No me interesa. ¿Me dais de baja, por favor?',
+      'No me interesa. ¿Me lo confirmáis?', 'No nos interesa. ¿Podéis quitarnos de la lista?', 'No, gracias. ¿No me vais a escribir más, verdad?', 'No me escribáis más, ¿vale?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
+    for (const t of [
+      'No me interesa. ¿Cuánto cuesta el correo?', 'No me interesa, ¿hacéis tarjetas?', 'No, gracias. ¿Me confirmáis el precio del correo?', 'No me interesa la web. ¿Me confirmáis si hacéis tarjetas?',
+      'No, gracias. ¿De dónde habéis sacado mi correo? ¿Y cuánto cuesta el dominio?', 'No me interesa. ¿Me podéis dar de baja el dominio que tengo con vosotros?',
+      'No me escribáis a este correo, ¿podéis escribirme al otro?', 'No vuelvan a escribir a este correo, ¿pueden enviarme la propuesta al de la oficina?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
+  });
+
   it('distingue una baja de lo que no lo es', () => {
     for (const t of ['Baja', 'baja.', 'Por favor, quiero darme de baja', 'Hola, no me escriban más', 'No quiero recibir más correos', 'Dennos de baja, gracias']) expect(pideBaja('Re: Su web', t), t).toBe(true);
     for (const t of ['Me interesa', 'No quiero darme de baja', '¿Puedo darme de baja cuando quiera?', 'No me queda claro el precio', 'La baja de precio me interesa', 'No nos viene bien hoy, llámenos mañana']) {

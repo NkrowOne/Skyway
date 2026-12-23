@@ -529,6 +529,7 @@ describe('un «no» lo corta todo y solo se sigue con interés', () => {
       ['pregunta-no', 'No me escribáis más. ¿Quién sois?', null],
       ['reclama', 'Dejad de escribirme.\n\nSi seguís, os denuncio.', 'legal'],
       ['confirma-ia', 'Estamos bien así, confirmad que lo habéis anotado.', null],
+      ['confirma-pregunta-ia', 'Estamos bien así. ¿Me confirmáis que no vais a escribir más?', null],
     ] as const) {
       const id = await llega({ slug, texto });
       expect(await segura(id), texto).toMatchObject({ tipo: 'baja', motivo, atendidaAt: null });
