@@ -29,6 +29,7 @@ import { startMonitor, stopMonitor } from './monitor';
 import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
 import { cuentaTick } from './cuentanubimio';
+import { cuandoActivo, detenerVigilanciaEspera, iniciarVigilanciaEspera } from './esperavigia';
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
@@ -83,7 +84,7 @@ async function main(): Promise<void> {
   startServerWatch({ warn: (msg) => app.log.warn(msg) });
   // Cuenta Nubimio: al arrancar, Mailway vuelve a saber adónde lleva su botón
   // de acceso (el planificador lo repasa después). Nunca lanza.
-  void cuentaTick();
+  cuandoActivo(cuentaTick);
   // El correo real de Traefik decide si hay TLS (tls.ts): se lee ya, antes de
   // que el panel o un despliegue lo pregunten.
   void refreshTraefikAcme();
@@ -154,6 +155,9 @@ async function main(): Promise<void> {
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(`Skyway listo en http://localhost:${config.port}`);
+  // Solo trabaja el servidor que atiende el nombre del panel. Se pregunta ya, con
+  // el panel atendiendo, y después cada pocos minutos.
+  iniciarVigilanciaEspera((msg) => app.log.warn(msg));
 
   void revisarIntegridad(app);
   // Registros de despliegues de versiones anteriores, a su tabla y sin prisa.
@@ -164,9 +168,11 @@ async function main(): Promise<void> {
   // Vínculos de correo de antes de compartir un cliente por cuenta: se pasan
   // al de su cuenta en segundo plano, sin retrasar el arranque. Lo que falle
   // se registra y se reintenta al abrir el correo del proyecto.
-  void migrarVinculosACuentas((msg) => app.log.warn(msg)).catch((err: unknown) => {
-    app.log.warn({ err }, 'Migración de los clientes de correo por cuenta');
-  });
+  cuandoActivo(() =>
+    migrarVinculosACuentas((msg) => app.log.warn(msg)).catch((err: unknown) => {
+      app.log.warn({ err }, 'Migración de los clientes de correo por cuenta');
+    }),
+  );
 }
 
 /**
@@ -252,6 +258,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   detenerTraslado();
   stopAutoDeploy();
   stopServerWatch();
+  detenerVigilanciaEspera();
   detenerVigilanciaRedes();
   // Los streams SSE no terminan solos: se cierran antes de que `app.close()`
   // se ponga a esperarlos.

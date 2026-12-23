@@ -1,5 +1,6 @@
 import { leerSecreto } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
+import { enEspera } from './espera';
 import { probarClave } from './probarclave';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { AlertSeverity } from './types';
@@ -16,6 +17,8 @@ export interface OutgoingAlert {
    * por ella: solo comprueba que la clave puede leer las incidencias del repo.
    */
   prueba?: boolean;
+  /** Sale también con el servidor en espera: el aviso de que ha pasado a ese estado. */
+  aunEnEspera?: boolean;
 }
 
 /** Canal que falló y el motivo (sin URLs ni tokens: solo estado HTTP o código de red). */
@@ -167,6 +170,8 @@ function describeError(err: unknown): string {
  * con 6 s de timeout cada uno retenían al llamante hasta 18 s.
  */
 export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<ChannelFailure[]> {
+  // En espera, los canales son los del servidor que trabaja: aquí quedan solo en el panel.
+  if (enEspera() && !alert.aunEnEspera) return [];
   const context = [alert.project, alert.service].filter(Boolean).join(' / ');
   const text = `${SEVERITY_EMOJI[alert.severity]} [Skyway] ${alert.title}${context ? ` — ${context}` : ''}\n${alert.message}${alert.explanation ? `\n\n${alert.explanation}` : ''}`;
 

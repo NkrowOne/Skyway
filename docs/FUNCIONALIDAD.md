@@ -196,6 +196,9 @@ server/src/
                         las contraseñas de aplicación invalidadas por Mailway (`mailwayrenovacion.ts`) + aviso
                         de copias externas atrasadas o fallidas (`copiasexternas.ts`) + paquete anual de
                         facturas (`paquetefacturas.ts`)
+  espera.ts             servidor en espera: la marca y las rutas que se admiten mientras está puesta (§9.3)
+  esperavigia.ts        qué servidor atiende el nombre del panel; `siActivo` y `cuandoActivo`, por donde pasa
+                        todo trabajo programado que sale del servidor (§9.3)
   autodeploy.ts         bucle ~1 min: sondea la cabeza de la rama (API con ETag, o git ls-remote) y despliega si cambió;
                         línea base y última comprobación persistidas (`autodeploy_state`)
   tls.ts                TLS efectivo: ajuste del panel + correo de Let's Encrypt REAL de Traefik (docker inspect);
@@ -5774,7 +5777,9 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/services/:id/backups/:file/download` | +access | descarga un backup |
 | POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`) |
 | DELETE | `/services/:id/backups/:file` | +access | borra un backup |
-| GET | `/health` | público | estado + versión |
+| GET | `/health` | público | `{ok, version, instancia, enEspera}`: `instancia` cambia en cada arranque y dice qué servidor contesta (§9.3) |
+| GET | `/espera` | admin | servidor en espera (§9.3): `{espera: {motivo, desde, copia} \| null, dominio, atiende: {quien: 'este'\|'otro'\|'desconocido'\|'sin_nombre'}, impedimento}` |
+| POST | `/espera/activar` | admin + session | `{sinComprobar?}`: el servidor empieza a cobrar, facturar y enviar correos. 409 `otro_servidor` si el nombre del panel lo atiende otro, o `sin_comprobar` si no se ha podido saber y no se envía `sinComprobar`. Audita `servidor_activado` |
 | GET | `/system` | auth | versión, docker, nixpacks, host, disco (`dataDir` solo para admin) |
 | GET | `/system/docker-usage` | admin | uso de Docker (imágenes/volúmenes/caché), del mismo `df` cacheado 60 s que Monitor |
 | POST | `/system/prune` | admin | libera imágenes colgantes y caché de build |
@@ -6370,6 +6375,10 @@ sudo bash scripts/copias/restaurar.sh            # en un servidor nuevo, sin nad
 docker exec skyway node server/dist/tools/copias.js inventario
 docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior 1.2.3.4 --ip-nueva 5.6.7.8 [--aplicar si]
 
+# Servidor en espera (detalle en §9.3): consultarlo y, si no se puede entrar en el panel, activarlo:
+docker exec skyway node server/dist/tools/espera.js estado
+docker exec skyway node server/dist/tools/espera.js activar [--sin-comprobar si]
+
 # Restaurar la BD del panel desde un snapshot (proceso manual a propósito):
 docker compose stop skyway
 docker run --rm -v skyway_skyway-data:/data alpine \
@@ -6674,3 +6683,37 @@ sudo skyway ordenes off
 
 Una orden nueva se añade en `ORDENES` (`server/src/ordenes.ts`) y en `orden_de`
 (`ordenes.sh`); `server/test/ordenes.test.ts` falla si no coinciden.
+
+### 9.3 Servidor en espera
+
+Con dos copias de Skyway en marcha a la vez, las dos emitirían la misma factura, renovarían el
+mismo dominio y escribirían al mismo cliente. Ocurre al restaurar una copia en otro servidor con el
+primero todavía en marcha, y cuando el servidor anterior vuelve después de una avería. Por eso solo
+trabaja uno: **el que atiende el nombre público del panel** (`SKYWAY_DOMAIN`).
+
+Un servidor en espera enseña el panel y sigue sirviendo las webs, las bases y el correo. No cobra, no
+factura, no renueva, no despliega por un commit nuevo y no envía correos ni avisos. La API contesta
+`503 en_espera` (con `Retry-After`, así que Stripe repite su aviso) a todo cambio que no sea entrar en
+el panel o, para un administrador, el trabajo técnico de comprobar la restauración: servicios,
+despliegues, ajustes del servidor, copias y conexiones. La lista está en `espera.ts` y es cerrada: una
+ruta nueva queda fuera.
+
+**Cuándo entra en espera:**
+
+- Al restaurar en un servidor nuevo: `restaurar.sh` deja la marca `en-espera.json` en la carpeta de
+  datos antes de arrancar Skyway (`tools/espera.js poner --motivo restauracion --copia <ejecución>`).
+- Al cerrar un servidor para mudarlo (`--motivo mudanza`). La marca viaja en la copia final.
+- Cuando otro servidor atiende el nombre del panel. Skyway pregunta por `https://<panel>/api/health`
+  al arrancar y cada cuatro minutos, y compara `instancia` con la suya, que cambia en cada arranque. Si
+  contesta otro Skyway tres veces seguidas, pasa a espera y lo avisa por los canales de alertas. Si no
+  contesta nadie, o contesta otro programa (también Mailway), sigue trabajando, salvo en los cinco minutos siguientes a un arranque.
+
+**Cómo sale:** una persona lo activa con el botón de la barra del panel, con su sesión del navegador. Un
+token no puede. El orden es siempre el mismo: primero el DNS del panel, después activar. Mientras el
+nombre lo atienda otro servidor, no se activa (409). Volver al servidor anterior es lo mismo en sentido
+contrario: se devuelve el DNS, se activa allí y el otro pasa a espera. Si no se puede entrar en el
+panel, `tools/espera.js activar` hace la misma comprobación desde la terminal; ningún programa la usa.
+
+**Al añadir un trabajo programado** que hable con clientes, bancos, registradores, GitHub o Mailway: va
+detrás de `siActivo` (los que se repiten) o de `cuandoActivo` (los del arranque). La prueba
+`server/test/espera.test.ts` falla si aparece un temporizador sin clasificar.

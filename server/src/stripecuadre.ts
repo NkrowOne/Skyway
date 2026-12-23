@@ -27,6 +27,7 @@ import {
   stripeCobrosSinCuadre,
   trasGuardar,
 } from './db';
+import { siActivo } from './esperavigia';
 import { STRIPE_API_VERSION } from './stripe';
 
 const STRIPE_API = 'https://api.stripe.com/v1';
@@ -124,7 +125,7 @@ export async function repasarCuadreStripe(): Promise<number> {
 }
 
 export function iniciarRepasoCuadreStripe(): void {
-  setInterval(() => void repasarCuadreStripe().catch(() => undefined), REPASO_MS).unref();
+  setInterval(() => void siActivo(repasarCuadreStripe).catch(() => undefined), REPASO_MS).unref();
 }
 
 /**

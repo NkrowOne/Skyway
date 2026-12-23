@@ -1400,6 +1400,8 @@ export interface SystemInfo {
     uptime: number;
   };
   disk: { total: number; free: number } | null;
+  /** Restaurado o sustituido por otro: enseña el panel, pero no cobra ni escribe a nadie hasta que se active. */
+  espera?: { motivo: 'restauracion' | 'mudanza' | 'otro_servidor'; desde: number; copia: string | null } | null;
   /** Directorio de datos del host: solo llega a los administradores. */
   dataDir?: string;
 }
