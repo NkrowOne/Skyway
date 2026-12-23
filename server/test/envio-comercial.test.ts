@@ -331,7 +331,7 @@ describe('pedir permiso', () => {
     vi.setSystemTime(MARTES + DIA);
     for (let i = 6; i <= 10; i++) expect((await permiso(`bar-${i}`)).status).toBe(200);
     vi.setSystemTime(MARTES + 2 * DIA);
-    expect((await permiso('bar-11')).json.error).toContain('10 esta semana de 10');
+    expect((await permiso('bar-11')).json.error).toContain('10 de 10 esta semana');
     vi.setSystemTime(MARTES + 7 * DIA);
     expect((await permiso('bar-11')).status).toBe(200);
   });
