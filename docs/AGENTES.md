@@ -74,9 +74,9 @@ quién son:
   nunca la de una cuenta con contrato), el recuento de todas las visitas y, de quien acepta las
   cookies, la analítica completa. No salen la provincia, el país, el navegador, el idioma, la
   pantalla, las horas, los recorridos ni ninguna visita suelta: con pocas visitas señalan a una
-  persona. El nombre de un botón o de una campaña lo manda el navegador de quien entra: si no tiene
-  la forma de un nombre, sale «…». Con `contando: false`, Traefik no escribe el registro y los ceros
-  no significan nada.
+  persona. El nombre de un botón o de una campaña y la dirección de una página los manda el
+  navegador de quien entra: si no tienen su forma, sale «…». Con `contando: false`, Traefik no
+  escribe el registro y los ceros no significan nada.
 - `GET /api/agentes/captacion`: cuántos negocios hay en cada paso y en cada estado, y cuántas bajas.
 - `GET /api/agentes/conexiones`: qué servicios externos hay conectados y si funcionan (`conexiones.ts`),
   sin el detalle, que puede llevar el nombre de una cuenta o el error de un proveedor. Comprobarlos y
