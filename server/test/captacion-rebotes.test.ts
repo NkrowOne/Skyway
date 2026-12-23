@@ -297,7 +297,7 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
     vuelve();
     await respuestasCaptacionTick();
     const [q] = await pendientes();
-    expect(q.detalle).toMatch(/«Segundo aviso».*ni 1 otro anterior/);
+    expect(q.detalle).toMatch(/«Segundo aviso».* no ha llegado al destinatario\. Tampoco ha llegado otro anterior\. Contacta/);
     sale('ml_c', 'Segundo aviso', 0, { kind: 'invoice_overdue', a: 'nuevo@cliente.example' });
     expect(await pendientes()).toEqual([]);
   });

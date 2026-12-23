@@ -938,6 +938,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
   );
   return filas.map((f): Borrador => {
     const cual = f.subject ? `«${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    const tampoco = f.n === 1 ? '' : f.n === 2 ? ' Tampoco ha llegado otro anterior.' : ` Tampoco han llegado otros ${f.n - 1} anteriores.`;
     return {
       // El del último envío devuelto: uno nuevo vuelve a traerlo aunque el anterior esté revisado.
       id: `correo:devuelto:${f.id}`,
@@ -945,7 +946,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
       grupo: 'correo',
       gravedad: f.urgente ? 'urgente' : 'atencion',
       titulo: f.cuenta ? `Correo devuelto: ${f.cuenta}` : 'Correo devuelto',
-      detalle: `${cual} no ha llegado al destinatario${f.n > 1 ? `, ni ${plural(f.n - 1, 'otro anterior', 'otros anteriores')}` : ''}. Contacta por otra vía y corrige la dirección de correo.${f.espera ? ' El corte por impago espera mientras tanto.' : ''}`,
+      detalle: `${cual} no ha llegado al destinatario.${tampoco} Contacta por otra vía y corrige la dirección de correo.${f.espera ? ' El corte por impago espera mientras tanto.' : ''}`,
       cuenta: f.workspace_id && f.cuenta ? { id: f.workspace_id, nombre: f.cuenta } : null,
       enlace: f.workspace_id && f.cuenta ? `/workspaces/${f.workspace_id}` : '/settings#correo',
       accion: f.workspace_id && f.cuenta ? 'Abrir la cuenta' : 'Ver los envíos',
