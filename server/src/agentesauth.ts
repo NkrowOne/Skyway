@@ -20,7 +20,7 @@
 import { RUTAS_CAPTACION } from './captacionauth';
 import { claveCerrada, ClaveGuardada, nuevoSecreto } from './clavecerrada';
 import { negocioAll, negocioGet, negocioRun } from './db';
-import { type PermisoEncargos, RUTAS_ENCARGOS } from './encargoswebauth';
+import { RUTAS_ENCARGOS } from './encargoswebauth';
 import { id as newId } from './util';
 
 const PREFIJO = 'ska_';
@@ -86,6 +86,8 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/solicitudes': 'clientes',
   'GET /api/agentes/altas': 'clientes',
   'GET /api/agentes/trabajos': 'clientes',
+  'GET /api/agentes/encargos': 'clientes',
+  'POST /api/agentes/encargos': 'clientes',
 
   'GET /api/agentes/correo': 'correo',
   'GET /api/agentes/correo/:id': 'correo',
@@ -107,12 +109,6 @@ export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
   ...conClase(RUTAS_CAPTACION, 'captacion'),
   ...conClase(RUTAS_ENCARGOS, 'encargos'),
 };
-
-/**
- * Lo que puede en un encargo. Faltan los controles `ciberseguridad` y `legal`: con
- * una sola clave para todos, quien construye podría anotar su propia revisión.
- */
-export const PERMISOS_DE_AGENTES: readonly PermisoEncargos[] = ['construir', 'pruebas', 'diseno', 'calidad', 'publicada'];
 
 /**
  * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`

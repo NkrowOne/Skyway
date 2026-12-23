@@ -23,6 +23,7 @@ import {
   vistaDespliegue,
   vistaFactura,
   vistaPresupuesto,
+  vistaPresupuestoSinEncargo,
   vistaServicio,
   vistaSolicitud,
   vistaTrabajo,
@@ -62,6 +63,8 @@ import {
 import { claveWebSubida, triggerDeploy } from '../deploy/deployer';
 import { limpiarParaIA, secretosDelServicio } from '../deploy/explicacionia';
 import { hostDisk } from '../disk';
+import { abrirEncargo, presupuestosSinEncargo } from '../encargosagentes';
+import { EncargoError, fichaEncargo, RASGOS_ENCARGO, TIPOS_ENCARGO } from '../encargosweb';
 import { MAX_UPLOAD_BYTES } from '../files';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot, runtimeIn } from '../docker/sampler';
@@ -179,6 +182,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     // palabra del original: puede llevar un dominio, una ruta o un nombre.
     scope.setErrorHandler((err: FastifyError, req, reply) => {
       if (err instanceof z.ZodError) return reply.code(400).send({ error: err.issues.map((i) => i.message).join('; '), code: 'validation' });
+      if (err instanceof EncargoError) return reply.code(err.status).send({ error: err.message, code: err.code });
       const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
       req.log[status === 500 ? 'error' : 'warn']({ err }, 'Fallo en una petición de los agentes');
       return reply.code(status).send({ error: 'No se ha podido completar la operación.', code: 'agentes_error' });
@@ -530,6 +534,25 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     scope.get('/api/agentes/solicitudes', async () => ({ solicitudes: listRequests().map(vistaSolicitud) }));
     scope.get('/api/agentes/altas', async (req) => ({ altas: listAltas({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaAlta) }));
     scope.get('/api/agentes/trabajos', async (req) => ({ trabajos: listProvisionJobs({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaTrabajo) }));
+
+    // El resto de un encargo, en `routes/encargosweb.ts`: aquí solo su alta, que allí es de administración.
+    scope.get('/api/agentes/encargos', async () => ({
+      presupuestos: presupuestosSinEncargo().map((x) => vistaPresupuestoSinEncargo(x.presupuesto, x.tipos)),
+    }));
+
+    scope.post('/api/agentes/encargos', async (req, reply) => {
+      const datos = z
+        .object({
+          quoteId: z.string().trim().min(1).max(60),
+          tipo: z.enum(TIPOS_ENCARGO),
+          rasgos: z.array(z.enum(RASGOS_ENCARGO)).max(RASGOS_ENCARGO.length),
+        })
+        .strict()
+        .parse(req.body);
+      const e = abrirEncargo(datos, { nombre: claveAgentes.actor(req.agente!), admin: false });
+      audit(req, 'encargo_web_creado', { type: 'encargo_web', id: e.id, detail: e.titulo });
+      return reply.code(201).send({ encargo: fichaEncargo(e, false) });
+    });
 
     // El cuerpo es el archivo, sea del tipo que sea: sin analizadores (como en `routes/sitios.ts`).
     scope.register(async (subidas) => {

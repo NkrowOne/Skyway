@@ -28,12 +28,16 @@ import {
 import { getBillingAutomation } from './billingsettings';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
+import { vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
+import { enlaceDeConexion, vendeIa } from './conexiones';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
+import { paradaIaInterna } from './iainterna';
 import { mailwayConfigured } from './mailway';
+import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
@@ -205,7 +209,7 @@ interface ContenidoAceptado {
  * llevar cambios posteriores sin enviar. Sin versión (presupuestos antiguos)
  * vale la fila, que en un aceptado ya no se edita.
  */
-function contenidoAceptado(f: FilaAceptado): { lines: QuoteLine[]; discountPct: number; depositPct: number; planId: string | null } {
+function contenidoAceptado(f: Pick<FilaAceptado, 'v_content' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id'>): { lines: QuoteLine[]; discountPct: number; depositPct: number; planId: string | null } {
   const v = safeParse<ContenidoAceptado | null>(f.v_content, null);
   const lines = Array.isArray(v?.lines) ? v.lines : safeParse<QuoteLine[]>(f.lines, []);
   return {
@@ -329,6 +333,64 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     lleno: filas.length >= 300 || cobros.length > LIMITE || servicios.length > LIMITE,
     facturasYaVistas,
   };
+}
+
+/**
+ * Traslados de dominio pagados (o aceptados, si no hay nada que pagar) que nadie
+ * ha hecho todavía. El traslado es manual: sin este aviso, el cliente pagaría y
+ * seguiría con su proveedor. Se resuelve al añadir a su cuenta el dominio ya
+ * trasladado (`dominiotrasladado.ts`).
+ */
+function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<Pick<FilaAceptado, 'id' | 'number' | 'customer_name' | 'workspace_id' | 'ws_name' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id' | 'accepted_at' | 'paid_at' | 'inv_status' | 'v_content'>>(
+    `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct, q.plan_id, q.accepted_at, q.paid_at,
+            i.status AS inv_status, v.content AS v_content
+       FROM quotes q
+       LEFT JOIN workspaces w ON w.id = q.workspace_id
+       LEFT JOIN workspace_invoices i ON i.id = q.deposit_invoice_id
+       LEFT JOIN quote_versions v ON v.quote_id = q.id
+        AND v.version = CASE WHEN json_valid(q.acceptance) THEN json_extract(q.acceptance, '$.version') END
+      WHERE q.status = 'accepted' AND COALESCE(v.content, q.lines) LIKE ?
+      ORDER BY q.accepted_at DESC
+      LIMIT 300`,
+    `%${LINEA_TRASLADO}%`,
+  );
+  if (filas.length === 0) return { items: [], lleno: false };
+  const hechos = negocioAll<{ workspace_id: string; dominio: string; created_at: number }>(
+    "SELECT workspace_id, dominio, created_at FROM registros_dominio WHERE alta_id IS NULL AND estado = 'hecho' AND workspace_id IS NOT NULL ORDER BY created_at",
+  );
+  // Del más antiguo al más reciente: cada dominio añadido resuelve un solo traslado, el de su terminación.
+  const items = filas.reverse().flatMap((f): Borrador[] => {
+    const c = contenidoAceptado(f);
+    let faltan = 0;
+    for (const l of c.lines.filter((x) => x.label.startsWith(LINEA_TRASLADO))) {
+      const ext = /\.(es|com)\b/i.exec(l.label)?.[1].toLowerCase();
+      for (let i = 0; i < l.qty; i++) {
+        const suyo = hechos.findIndex((h) => h.workspace_id === f.workspace_id && h.created_at >= (f.accepted_at ?? 0) && (!ext || h.dominio.endsWith(`.${ext}`)));
+        if (suyo >= 0) hechos.splice(suyo, 1);
+        else faltan++;
+      }
+    }
+    const cobrado = f.paid_at != null || f.inv_status === 'paid' || c.lines.every((l) => l.unitCents === 0);
+    if (!cobrado || faltan === 0) return [];
+    const desde = f.paid_at ?? f.accepted_at ?? ahora;
+    return [
+      {
+        id: `traslado:${f.id}`,
+        tipo: 'traslado_dominio',
+        grupo: 'servicios',
+        gravedad: 'atencion',
+        titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
+        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Pide al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        cuenta: cuentaDe(f.workspace_id, f.ws_name),
+        enlace: `/quotes/${f.id}`,
+        accion: 'Abrir el presupuesto',
+        desde,
+        omitible: true,
+      },
+    ];
+  });
+  return { items: items.slice(0, LIMITE), lleno: filas.length >= 300 || items.length > LIMITE };
 }
 
 // ---------------------------------------------------------------------------
@@ -889,8 +951,8 @@ function avisoTopeTotal(): Borrador[] {
       gravedad: alcanzado ? 'urgente' : 'atencion',
       titulo: alcanzado ? 'Tope total de IA alcanzado' : `IA al ${Math.min(pct, 99)} % del tope total`,
       detalle: alcanzado
-        ? 'Las peticiones de IA de todas las cuentas se rechazan hasta que se amplíe el tope o empiece el mes siguiente.'
-        : 'Al llegar al tope, las peticiones de IA de todas las cuentas se rechazan.',
+        ? 'Se rechazan las peticiones de todas las cuentas hasta el mes siguiente.'
+        : 'Al alcanzarlo se rechazan las peticiones de todas las cuentas.',
       cuenta: null,
       enlace: '/accounting?tab=ia#proveedores',
       accion: 'Revisar el tope',
@@ -944,8 +1006,8 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       gravedad: agotado ? 'urgente' : 'atencion',
       titulo: agotado ? `Tope de IA alcanzado: ${c.name}` : `IA al ${pct} % del tope: ${c.name}`,
       detalle: agotado
-        ? `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Sus peticiones se rechazan hasta que se amplíe el tope o empiece el ciclo siguiente.`
-        : `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Al llegar al tope sus peticiones se rechazan.`,
+        ? `${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Sus peticiones se rechazan.`
+        : `${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo.`,
       cuenta: { id: c.id, nombre: c.name },
       enlace: `/workspaces/${c.id}?tab=facturacion`,
       accion: 'Revisar el tope',
@@ -962,7 +1024,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       grupo: 'ia',
       gravedad: 'info',
       titulo: `${plural(sinTope.length, 'cuenta con IA sin tope de gasto', 'cuentas con IA sin tope de gasto')}`,
-      detalle: `${lista(sinTope.map((c) => c.name))}. Sin tope, un error del cliente o una clave filtrada pueden generar un consumo excesivo en el mes.`,
+      detalle: `${lista(sinTope.map((c) => c.name))}.`,
       cuenta: sinTope.length === 1 ? { id: sinTope[0].id, nombre: sinTope[0].name } : null,
       enlace: sinTope.length === 1 ? `/workspaces/${sinTope[0].id}?tab=facturacion` : '/accounting?tab=ia#proveedores',
       accion: sinTope.length === 1 ? 'Establecer un tope' : 'Establecer un tope por defecto',
@@ -992,7 +1054,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       grupo: 'ia',
       gravedad: 'atencion',
       titulo: `${plural(sinPrecio.length, 'modelo de IA sin precio', 'modelos de IA sin precio')}`,
-      detalle: `${lista(sinPrecio, 4)}. Las peticiones a un modelo sin precio se rechazan para no servirlo sin poder cobrarlo.`,
+      detalle: `${lista(sinPrecio, 4)}. Sus peticiones se rechazan.`,
       cuenta: null,
       enlace: '/accounting?tab=ia#margen',
       accion: 'Revisar los precios',
@@ -1018,8 +1080,9 @@ export function fijarLectorDiscoParaPruebas(lector: LectorDisco | null): void {
 function alertaYaCubierta(type: string): boolean {
   return (
     type === 'server_down' ||
-    // El disco del servidor ya sale por sus datos (`disco:srv_local`).
+    // El disco del servidor ya sale por sus datos (`disco:srv_local`), y el tope de la IA por los suyos (`ia:tope_total`).
     type === 'host_disk' ||
+    type === 'ia_tope_total' ||
     type === 'negocio' ||
     type === 'invoice_email_failed' ||
     type === 'invoice_auto_issued' ||
@@ -1027,16 +1090,80 @@ function alertaYaCubierta(type: string): boolean {
   );
 }
 
-const FAMILIAS: { casa: (type: string) => boolean; clave: string; uno: string; varios: string }[] = [
-  { casa: (t) => t === 'backup_failed' || t === 'system_backup_failed', clave: 'copias', uno: 'copia de seguridad fallida', varios: 'copias de seguridad fallidas' },
-  { casa: (t) => t === 'db_integrity', clave: 'base', uno: 'aviso de integridad de la base de datos', varios: 'avisos de integridad de la base de datos' },
-  { casa: (t) => t === 'secret_unreadable', clave: 'claves', uno: 'aviso de claves de Ajustes que no se pueden leer', varios: 'avisos de claves de Ajustes que no se pueden leer' },
-  { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', uno: 'servicio interrumpido', varios: 'servicios interrumpidos' },
-  { casa: (t) => t === 'disk_quota' || t === 'disk_quota_soon', clave: 'cuota', uno: 'servicio sin espacio en disco', varios: 'servicios sin espacio en disco' },
-  { casa: (t) => /^deploy_|^autodeploy_/.test(t), clave: 'despliegues', uno: 'despliegue con fallos', varios: 'despliegues con fallos' },
-  { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', uno: 'cobro de Stripe por revisar', varios: 'cobros de Stripe por revisar' },
-  { casa: (t) => t.startsWith('mail_'), clave: 'correo_servicios', uno: 'aviso del correo de los servicios', varios: 'avisos del correo de los servicios' },
+/** Alertas que se repiten en muchos servicios a la vez: con más de una, van en una sola fila. */
+const FAMILIAS: { casa: (type: string) => boolean; clave: string; varios: string }[] = [
+  { casa: (t) => t === 'backup_failed' || t === 'system_backup_failed', clave: 'copias', varios: 'copias de seguridad fallidas' },
+  { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', varios: 'servicios interrumpidos' },
+  { casa: (t) => t === 'disk_quota' || t === 'disk_quota_soon', clave: 'cuota', varios: 'servicios sin espacio en disco' },
+  { casa: (t) => /^deploy_|^autodeploy_/.test(t), clave: 'despliegues', varios: 'despliegues con fallos' },
+  { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', varios: 'cobros de Stripe por revisar' },
 ];
+
+interface AlertaAbierta {
+  id: string;
+  type: string;
+  severity: string;
+  title: string;
+  message: string;
+  dedupe_key: string | null;
+  service_id: string | null;
+  project_id: string | null;
+  ts: number;
+}
+
+/** Dónde se arregla una alerta: el ajuste o el servicio. Sin un sitio propio, la lista de alertas, que trae su explicación. */
+function destinoDeAlerta(a: AlertaAbierta): string {
+  if (a.service_id && a.project_id) return `/projects/${a.project_id}?s=${a.service_id}`;
+  if (a.type === 'conexion') return enlaceDeConexion(a.dedupe_key) ?? '/connections';
+  if (a.type.startsWith('copias_externas_')) return '/settings#copias-externas';
+  return DESTINOS[a.type] ?? '/alerts';
+}
+
+const DESTINOS: Record<string, string> = {
+  ia_interna: '/accounting?tab=ia#ia-interna',
+  secret_unreadable: '/connections',
+  dondominio_saldo: '/settings#dominios',
+  system_backup_failed: '/settings#copias-panel',
+  captacion_buzon_sin_leer: '/client-area#buzones',
+  legal_emisor: '/client-area#documentos-legales',
+  qonto_lectura_fallida: '/accounting?tab=ajustes#qonto',
+  cpu_high: '/monitor',
+  mem_high: '/monitor',
+};
+
+/** Cada alerta en su fila, con lo que pasa y el sitio donde se arregla. */
+function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
+  const abiertas = negocioAll<AlertaAbierta>(
+    `SELECT a.id, a.type, a.severity, a.title, a.message, a.dedupe_key, a.service_id, s.project_id, a.ts
+       FROM alerts a LEFT JOIN services s ON s.id = a.service_id
+      WHERE a.resolved_at IS NULL AND a.severity IN ('critical', 'warning')
+      ORDER BY CASE a.severity WHEN 'critical' THEN 0 ELSE 1 END, a.ts ASC
+      LIMIT 200`,
+  );
+  const grupos = new Map<string, AlertaAbierta[]>();
+  for (const a of abiertas) {
+    if (alertaYaCubierta(a.type)) continue;
+    const clave = FAMILIAS.find((f) => f.casa(a.type))?.clave ?? a.id;
+    grupos.set(clave, [...(grupos.get(clave) ?? []), a]);
+  }
+  const items = [...grupos].map(([clave, alertas]): Borrador => {
+    const [primera] = alertas;
+    const familia = alertas.length > 1 ? FAMILIAS.find((f) => f.clave === clave) : undefined;
+    return {
+      id: familia ? `alertas:${clave}` : `alerta:${primera.id}`,
+      tipo: 'alertas_abiertas',
+      grupo: 'plataforma',
+      gravedad: alertas.some((a) => a.severity === 'critical') ? 'urgente' : 'atencion',
+      titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),
+      detalle: familia ? lista(alertas.map((a) => recorta(a.title, 60))) : recorta(primera.message, 160),
+      cuenta: null,
+      enlace: familia ? '/alerts' : destinoDeAlerta(primera),
+      accion: 'Revisar',
+      desde: Math.min(...alertas.map((a) => a.ts)),
+    };
+  });
+  return { items: items.slice(0, LIMITE), lleno: abiertas.length >= 200 || items.length > LIMITE };
+}
 
 async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; lleno: boolean }> {
   const items: Borrador[] = [];
@@ -1080,7 +1207,7 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
       grupo: 'plataforma',
       gravedad: d.pct >= DISCO_URGENTE ? 'urgente' : 'atencion',
       titulo: `Disco al ${d.pct} %: ${d.nombre}`,
-      detalle: `Quedan ${libre} libres. Con el disco lleno fallan los despliegues, las copias y las bases de datos: libera espacio o amplía el disco.`,
+      detalle: `Quedan ${libre} libres. Con el disco lleno fallan los despliegues y las copias.`,
       cuenta: null,
       enlace: d.local ? '/monitor' : '/network',
       accion: d.local ? 'Abrir el monitor' : 'Abrir los servidores',
@@ -1095,49 +1222,16 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
       grupo: 'plataforma',
       gravedad: 'urgente',
       titulo: 'No se pueden emitir certificados',
-      detalle: "Let's Encrypt rechaza el correo con el que se inició Traefik: los dominios nuevos no tendrán HTTPS hasta que se corrija.",
+      detalle: "Let's Encrypt rechaza el correo de contacto: los dominios nuevos se quedan sin HTTPS.",
       cuenta: null,
-      enlace: '/settings',
-      accion: 'Abrir los ajustes',
+      enlace: '/settings#dominios-tls',
+      accion: 'Corregir',
       desde: null,
     });
   }
 
-  // El resto de alertas críticas o de aviso que siguen abiertas, por familias:
-  // la bandeja dice que las hay y lleva a Alertas, que es donde se resuelven.
-  const abiertas = negocioAll<{ type: string; severity: string; n: number; desde: number; titulo: string }>(
-    `SELECT type, severity, COUNT(*) AS n, MIN(ts) AS desde, MAX(title) AS titulo
-       FROM alerts
-      WHERE resolved_at IS NULL AND severity IN ('critical', 'warning')
-      GROUP BY type, severity
-      LIMIT 200`,
-  );
-  const familias = new Map<string, { uno: string; varios: string; n: number; critica: boolean; desde: number; titulo: string }>();
-  for (const a of abiertas) {
-    if (alertaYaCubierta(a.type)) continue;
-    const fam = FAMILIAS.find((f) => f.casa(a.type)) ?? { clave: 'otras', uno: 'alerta abierta', varios: 'alertas abiertas' };
-    const f = familias.get(fam.clave) ?? { uno: fam.uno, varios: fam.varios, n: 0, critica: false, desde: a.desde, titulo: a.titulo };
-    familias.set(fam.clave, f);
-    f.n += a.n;
-    f.critica ||= a.severity === 'critical';
-    f.desde = Math.min(f.desde, a.desde);
-  }
-  for (const [clave, f] of familias) {
-    const texto = plural(f.n, f.uno, f.varios);
-    items.push({
-      id: `alertas:${clave}`,
-      tipo: 'alertas_abiertas',
-      grupo: 'plataforma',
-      gravedad: f.critica ? 'urgente' : 'atencion',
-      titulo: texto.charAt(0).toUpperCase() + texto.slice(1),
-      detalle: f.n === 1 ? recorta(f.titulo, 160) : `Entre ellas: ${recorta(f.titulo, 140)}.`,
-      cuenta: null,
-      enlace: '/alerts',
-      accion: 'Abrir las alertas',
-      desde: f.desde,
-    });
-  }
-  return { items, lleno: abiertas.length >= 200 };
+  const alertas = recogerAlertas();
+  return { items: [...items, ...alertas.items], lleno: alertas.lleno };
 }
 
 // ---------------------------------------------------------------------------
@@ -1280,32 +1374,32 @@ function recogerPuestaEnMarcha(): Borrador[] {
 
   const perfil = getBillingProfile();
   if (!perfil.companyName.trim() || !perfil.taxId.trim() || !perfil.address.trim()) {
-    paso('fiscal', 'configuracion', 'Completar los datos fiscales', 'Sin nombre, NIF y domicilio no se pueden emitir facturas.', '/accounting?tab=ajustes#empresa', 'Completar los datos', false);
+    paso('fiscal', 'configuracion', 'Faltan los datos fiscales', 'Sin ellos no se pueden emitir facturas.', '/accounting?tab=ajustes#empresa', 'Completar', false);
   }
   if (!perfil.iban.trim()) {
-    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden indicar al cliente la cuenta para la transferencia.', '/accounting?tab=ajustes#banco', 'Añadir el IBAN');
+    paso('iban', 'configuracion', 'Falta el IBAN', 'Es la cuenta para las transferencias en presupuestos y facturas.', '/accounting?tab=ajustes#banco', 'Añadir');
   }
 
   const correoListo = mailReady();
   if (!correoListo) {
-    paso('correo', 'configuracion', 'Configurar el correo saliente', 'Sin correo saliente no se envían los presupuestos, los accesos de los clientes ni los avisos.', '/settings#correo', 'Abrir el correo saliente', false);
+    paso('correo', 'configuracion', 'Falta el correo saliente', 'Sin él no se envían presupuestos, accesos ni avisos.', '/settings#correo', 'Configurar', false);
   } else if (getMailTransport() === 'mailway' && !(getFallbackSmtp() && smtpConfigured())) {
-    paso('correo_respaldo', 'configuracion', 'Añadir un SMTP de respaldo', 'Todo el correo se envía por Mailway: si deja de responder, no hay una vía de envío alternativa.', '/settings#correo', 'Abrir el correo saliente');
+    paso('correo_respaldo', 'automatizacion', 'Añadir un correo de respaldo', 'Se usa si Mailway deja de responder.', '/settings#correo', 'Configurar');
   }
   if (!adminNotifyEmail()) {
-    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se muestran en el panel.', '/accounting?tab=ajustes#empresa', 'Añadir el correo');
+    paso('aviso_correo', 'configuracion', 'Falta tu correo para los avisos', 'Recibe los avisos y el resumen diario.', '/accounting?tab=ajustes#empresa', 'Añadir');
   }
 
   const portal = getPortalSettings();
   if (!skywayPublicUrl()) {
-    paso('panel_url', 'configuracion', 'Indicar la dirección pública del panel', 'Los correos de aviso no pueden enlazar al panel y los clientes no pueden acceder a él desde su área.', '/client-area#portal', 'Abrir el Área de clientes');
+    paso('panel_url', 'configuracion', 'Falta la dirección pública del panel', 'La necesitan los enlaces de los correos y del Área de clientes.', '/client-area#portal', 'Añadir');
   }
   if (!portal.publicUrl) {
-    paso('portal_url', 'configuracion', 'Indicar la dirección del Área de clientes', 'Sin ella, los correos al cliente no incluyen el enlace a su presupuesto ni a su área.', '/client-area#portal', 'Abrir el Área de clientes');
+    paso('portal_url', 'configuracion', 'Falta la dirección del Área de clientes', 'La necesitan los enlaces de los correos a los clientes.', '/client-area#portal', 'Añadir');
   }
   const claves = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM portal_keys WHERE revoked_at IS NULL')?.n ?? 0;
   if (claves === 0) {
-    paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para mostrar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
+    paso('portal_clave', 'configuracion', 'Falta la clave del Área de clientes', 'La web la necesita para mostrar los datos de cada cliente.', '/client-area#claves', 'Crear');
   }
 
   // Sin la versión y la dirección del contrato de encargo y de las condiciones de
@@ -1315,10 +1409,10 @@ function recogerPuestaEnMarcha(): Borrador[] {
     paso(
       'documentos_legales',
       'configuracion',
-      'Faltan los documentos legales: los clientes no pueden aceptar presupuestos',
-      'Indica la versión y la dirección del contrato de encargo y de las condiciones de dominios. Hasta entonces no se acepta ningún presupuesto.',
+      'Faltan los documentos legales',
+      'Sin ellos, los clientes no pueden aceptar presupuestos.',
       '/client-area#documentos-legales',
-      'Abrir los documentos',
+      'Completar',
       false,
     );
   }
@@ -1328,7 +1422,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
     'SELECT name, category, billing_model, provision, price_cents FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
   );
   if (productos.length === 0) {
-    paso('catalogo', 'configuracion', 'Crear los productos del catálogo', 'Con el catálogo, los presupuestos se elaboran a partir de productos y cada uno activa sus servicios al contratarse.', '/catalog', 'Abrir el catálogo');
+    paso('catalogo', 'configuracion', 'El catálogo está vacío', 'Los presupuestos se preparan con sus productos.', '/catalog', 'Crear productos');
   } else {
     const sinCondicion = preciosFueraDeCondiciones(
       productos.map((p) => {
@@ -1342,10 +1436,10 @@ function recogerPuestaEnMarcha(): Borrador[] {
       paso(
         'precios_condiciones',
         'configuracion',
-        'Un precio del catálogo no coincide con las condiciones',
-        `Las condiciones del presupuesto no indican el precio actual de ${sinCondicion.map((n) => `«${n}»`).join(', ')}. Corrige el texto o el precio antes de enviar otro presupuesto.`,
+        'Un precio no coincide con las condiciones',
+        `Las condiciones del presupuesto no indican el precio actual de ${sinCondicion.map((n) => `«${n}»`).join(', ')}.`,
         '/client-area#presupuestos',
-        'Abrir las condiciones',
+        'Corregir',
         false,
       );
     }
@@ -1357,42 +1451,45 @@ function recogerPuestaEnMarcha(): Borrador[] {
         'catalogo_activacion',
         'automatizacion',
         `${plural(sinActivar.length, 'producto no activa nada', 'productos no activan nada')} al contratarse`,
-        `${lista(sinActivar.map((p) => p.name))}. Rellena «Al contratarlo» para que el plan, los recursos o la IA se activen automáticamente al aceptarse el presupuesto.`,
+        `${lista(sinActivar.map((p) => p.name))}: falta «Al contratarlo».`,
         '/catalog',
-        'Abrir el catálogo',
+        'Completar',
       );
     }
   }
-  const usaIa = productos.some((p) => p.category === 'ia') || !!negocioGet<{ uno: number }>('SELECT 1 AS uno FROM workspaces WHERE ai_enabled = 1 LIMIT 1');
-  if (usaIa && !anyProviderConfigured()) {
-    paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting?tab=ia#gateway', 'Añadir la clave', false);
+  if (!anyProviderConfigured() && vendeIa()) {
+    paso('ia_claves', 'configuracion', 'Falta una clave para la IA de los clientes', 'Sin ella se rechazan todas sus peticiones.', '/accounting?tab=ia#gateway', 'Añadir', false);
   }
   if (!mailwayConfigured()) {
-    paso('mailway', 'configuracion', 'Conectar Mailway', 'Sin Mailway, los buzones y los planes de correo de un presupuesto no se pueden activar automáticamente.', '/settings#mailway', 'Conectar Mailway');
+    paso('mailway', 'configuracion', 'Falta conectar Mailway', 'Sin él no se crean los buzones ni los planes de correo.', '/settings#mailway', 'Conectar');
   }
   if (channelsConfigured().length === 0) {
-    paso('canales', 'configuracion', 'Conectar un canal de alertas', 'Con Discord, Telegram o un webhook, una caída o una copia fallida se notifican al momento, sin necesidad de abrir el panel.', '/settings', 'Abrir los ajustes');
+    paso('canales', 'configuracion', 'Falta un canal de avisos', 'Una caída o una copia fallida se notifican al momento.', '/settings#avisos', 'Conectar');
+  }
+  // Solo si hay correos que leer: sin buzones conectados no tiene nada que hacer.
+  if (paradaIaInterna()?.code === 'sin_clave' && vistaBuzones().some((b) => b.buzon)) {
+    paso('ia_interna', 'automatizacion', 'Falta la clave de la IA interna', 'Resume las respuestas de los clientes y prepara un borrador.', '/accounting?tab=ia#ia-interna', 'Añadir');
   }
 
   // Lo que hoy se hace a mano y puede ir solo.
   const auto = getBillingAutomation();
   if (!auto.autoIssue) {
-    paso('auto_emitir', 'automatizacion', 'Emitir automáticamente las facturas del ciclo', 'Cada mes se genera el borrador, que queda pendiente de emisión manual. Con la emisión automática, la factura se emite numerada el día de facturación.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+    paso('auto_emitir', 'automatizacion', 'Emitir las facturas automáticamente', 'Ahora quedan en borrador cada mes.', '/accounting?tab=ajustes#automatizacion', 'Activar');
   } else if (!auto.emailOnIssue && correoListo) {
-    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten automáticamente, pero el cliente no las recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Ahora el cliente no la recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Activar');
   }
   if (!auto.emailOnOverdue && correoListo) {
-    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente por correo si no paga', 'Cuando una factura vence, solo se te notifica a ti. Con el aviso, el cliente recibe un correo al vencer, al suspenderse el servicio y al cancelarse.', '/accounting?tab=ajustes#impago', 'Abrir vencimiento e impago');
+    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente si no paga', 'Ahora solo recibes tú el aviso.', '/accounting?tab=ajustes#impago', 'Activar');
   }
   const presupuestos = getQuoteSettings();
   if (presupuestos.onAccept === 'draft') {
-    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptarse un presupuesto', 'Actualmente queda en borrador. Si se emite al aceptarse, el cliente recibe su factura con los datos de pago sin intervención manual.', '/client-area', 'Abrir los ajustes de presupuestos');
+    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptar un presupuesto', 'Ahora queda en borrador.', '/client-area#presupuestos', 'Activar');
   }
   if (!presupuestos.autoQuoteUpgrades) {
-    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar automáticamente las ampliaciones', 'Cuando un cliente solicita una ampliación desde su área, la petición espera en Solicitudes. Se puede preparar y enviar el presupuesto sin intervención.', '/client-area', 'Abrir los ajustes de presupuestos');
+    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area#presupuestos', 'Activar');
   }
   if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
-    paso('autoservicio', 'automatizacion', 'Activar el autoservicio del Área de clientes', 'Los clientes no pueden gestionar por su cuenta sus buzones, sus claves de IA ni su equipo: cada cambio requiere tu intervención.', '/client-area#autoservicio', 'Abrir el autoservicio');
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, sus claves de IA y su equipo.', '/client-area#autoservicio', 'Activar');
   }
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.
@@ -1454,6 +1551,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   };
 
   const aceptados = seguro('presupuestos aceptados', { ...vacio, facturasYaVistas: new Set<string>() }, () => recogerAceptados(ahora));
+  const traslados = seguro('traslados de dominio', vacio, () => recogerTraslados(ahora));
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
@@ -1474,7 +1572,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
@@ -1495,7 +1593,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

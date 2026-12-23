@@ -268,6 +268,9 @@ describe('ciclo de vida y aceptación', () => {
     const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
     let fila = getQuote(q.id)!;
     for (let i = 0; i < 10; i++) fila = commentQuote(fila, `Comentario número ${i}`, cliente);
+    // Un doble clic: el mismo texto otra vez no es otro comentario ni gasta el límite.
+    fila = commentQuote(fila, 'Comentario número 9', cliente);
+    expect(negocioAll("SELECT 1 FROM quote_events WHERE quote_id = ? AND type = 'comment'", fila.id)).toHaveLength(10);
     expect(fila.status).toBe('changes_requested');
     let code = '';
     try {

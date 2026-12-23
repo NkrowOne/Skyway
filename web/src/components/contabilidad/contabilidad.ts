@@ -95,13 +95,13 @@ export const SECCIONES_AJUSTES = [
   { id: 'stripe', label: 'Cobro con tarjeta' },
   { id: 'automatizacion', label: 'Facturación automática' },
   { id: 'impago', label: 'Vencimiento e impago' },
-  { id: 'correo', label: 'Correo saliente' },
+  { id: 'correo', label: 'Servidor SMTP' },
 ] as const;
 
 /** Secciones de «IA». */
 export const SECCIONES_IA = [
-  { id: 'gateway', label: 'Gateway de IA' },
-  { id: 'ia-interna', label: 'IA de uso interno' },
+  { id: 'gateway', label: 'IA de los clientes' },
+  { id: 'ia-interna', label: 'IA interna' },
   { id: 'margen', label: 'Beneficio por modelo' },
   { id: 'proveedores', label: 'Proveedores y cobro' },
 ] as const;
@@ -109,8 +109,8 @@ export const SECCIONES_IA = [
 /**
  * Ancla → pestaña y sección. Además de los ids reales se aceptan los nombres
  * con los que el resto del panel cita estas secciones («Contabilidad → Correo
- * saliente», «Contabilidad → Gateway de IA»), para que un enlace escrito a mano
- * o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
+ * saliente») y los anteriores («Gateway de IA»), para que un enlace escrito a
+ * mano o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
  */
 const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   empresa: { tab: 'ajustes', id: 'empresa' },
@@ -125,6 +125,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   iban: { tab: 'ajustes', id: 'banco' },
   transferencia: { tab: 'ajustes', id: 'banco' },
   stripe: { tab: 'ajustes', id: 'stripe' },
+  qonto: { tab: 'ajustes', id: 'qonto' },
   automatizacion: { tab: 'ajustes', id: 'automatizacion' },
   impago: { tab: 'ajustes', id: 'impago' },
   vencimiento: { tab: 'ajustes', id: 'impago' },
@@ -134,6 +135,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   gateway: { tab: 'ia', id: 'gateway' },
   'gateway-ia': { tab: 'ia', id: 'gateway' },
   'gateway-de-ia': { tab: 'ia', id: 'gateway' },
+  'ia-interna': { tab: 'ia', id: 'ia-interna' },
   margen: { tab: 'ia', id: 'margen' },
   modelos: { tab: 'ia', id: 'margen' },
   proveedores: { tab: 'ia', id: 'proveedores' },
@@ -400,9 +402,9 @@ export function paraHacer(datos: {
     tareas.push({
       key: 'correo',
       tone: 'warn',
-      titulo: 'El correo saliente no está configurado',
-      detalle: 'Sin él no se pueden enviar a los clientes las facturas, los presupuestos ni los enlaces de acceso.',
-      accion: 'Configurar correo',
+      titulo: 'Falta el correo saliente',
+      detalle: 'Sin él no se envían facturas, presupuestos ni accesos.',
+      accion: 'Configurar',
       to: porMailway ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' }),
     });
   }

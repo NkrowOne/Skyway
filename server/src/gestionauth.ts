@@ -296,6 +296,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/whatsapp/conversaciones/:id',
   'POST /api/whatsapp/conversaciones/:id/responder',
   'POST /api/whatsapp/conversaciones/:id/cerrar',
+  // Estado de las conexiones: nombres y si funcionan, nunca una clave. Cambiarlas exige la sesión de Skyway.
+  'GET /api/conexiones',
   'GET /api/pendientes',
   'POST /api/pendientes/omitir',
   'GET /api/pendientes/resumen',

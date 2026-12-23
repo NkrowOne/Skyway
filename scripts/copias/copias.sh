@@ -2121,7 +2121,8 @@ reponer_fichero() {
   if [[ -f "$destino" ]] && cmp -s "$origen" "$destino"; then return 0; fi
   sello="$(date -u +%Y%m%d-%H%M%S)"
   if [[ -f "$destino" ]]; then cp -p "$destino" "$destino.antes-de-restaurar-$sello"; fi
-  mkdir -p "$(dirname "$destino")"
+  # Si la carpeta tampoco está, solo para root: lo que se repone son secretos y registros.
+  ( umask 077; mkdir -p "$(dirname "$destino")" )
   cp -p "$origen" "$destino"
   info "  $destino repuesto desde la copia${C_DIM}$( [[ -f "$destino.antes-de-restaurar-$sello" ]] && echo " (el anterior queda en $destino.antes-de-restaurar-$sello)")${C_RESET}"
 }
@@ -2130,6 +2131,25 @@ restaurar_config_skyway() {
   extraer_config
   local f
   for f in .env docker-compose.override.yml; do reponer_fichero "$CONFIG_RESTAURADA/skyway/$f" "$SKYWAY_DIR/$f"; done
+}
+
+# Su deploy/.env y los demás ficheros con estado que Mailway declara en su
+# inventario, cada uno en su sitio dentro de $MAILWAY_DIR (que puede ser otra
+# carpeta que la de la copia).
+restaurar_config_mailway() {
+  extraer_config
+  local env_mw raiz f
+  env_mw="$(jq -r '.mailway.env // empty' "$MANIFIESTO")"
+  if [[ -n "$env_mw" ]]; then reponer_fichero "$CONFIG_RESTAURADA/mailway/$(basename "$env_mw")" "$MAILWAY_DIR/deploy/$(basename "$env_mw")"; fi
+  raiz="$(jq -r '.mailway | .raiz // .ruta // empty' "$MANIFIESTO")"
+  while IFS= read -r f; do
+    [[ -n "$f" && "$f" != "$env_mw" ]] || continue
+    if [[ -z "$raiz" || "$f" != "$raiz"/* || "$f" == */../* ]]; then
+      warn "  $f estaba fuera de la carpeta de Mailway y no se repone: «skyway copias extraer <carpeta> --ejecucion $EJECUCION --elemento /elementos/config» lo saca de la copia."
+      continue
+    fi
+    reponer_fichero "$CONFIG_RESTAURADA/mailway/$(basename "$f")" "$MAILWAY_DIR/${f#"$raiz"/}"
+  done < <(jq -r '.mailway.ficheros[]? // empty' "$MANIFIESTO")
 }
 
 restaurar_correo() {
@@ -2156,10 +2176,7 @@ restaurar_correo() {
     while IFS= read -r c; do [[ -n "$c" ]] && panel+=("$c"); done < <(contenedores_de_volumen "$v")
   done
   parar_para_restaurar ${panel[@]+"${panel[@]}"}
-  extraer_config
-  local env_mw
-  env_mw="$(jq -r '.mailway.env // empty' "$MANIFIESTO")"
-  if [[ -n "$env_mw" ]]; then reponer_fichero "$CONFIG_RESTAURADA/mailway/$(basename "$env_mw")" "$MAILWAY_DIR/deploy/$(basename "$env_mw")"; fi
+  restaurar_config_mailway
   for v in ${vols[@]+"${vols[@]}"}; do restaurar_volumen_de_manifiesto "$v"; done
   arrancar_parados
   local codigo_arranque=0
@@ -2327,11 +2344,25 @@ aplicar_parche_local() {
   fi
 }
 
+# Con otro servidor web (Apache, nginx) en el 80 o el 443, Traefik no arranca.
+# Se comprueba antes de bajar la copia, y no con todo ya restaurado.
+exigir_puertos_web() {
+  command -v ss >/dev/null 2>&1 || return 0
+  # Un Traefik de una restauración que se cortó: es el que va a sustituirse.
+  if docker inspect skyway-traefik >/dev/null 2>&1; then return 0; fi
+  local ocupados programas
+  ocupados="$(ss -Hltnp '( sport = :80 or sport = :443 )' 2>/dev/null || true)"
+  [[ -n "$ocupados" ]] || return 0
+  programas="$(grep -oE '\(\("[^"]+"' <<< "$ocupados" | tr -d '("' | sort -u | paste -sd ' ' || true)"
+  die "Skyway necesita los puertos 80 y 443, y ya los usa otro programa${programas:+ ($programas)}. Detenlo y repite la restauración: no se ha cambiado nada."
+}
+
 restaurar_todo() {
   local sin_dns="$1" sin_redesplegar="$2" ip_nueva="$3"
   need git; need curl
   local nuevo=1
   docker inspect skyway >/dev/null 2>&1 && nuevo=0
+  if [[ "$nuevo" == 1 ]]; then exigir_puertos_web; fi
   titulo "Restaurar TODO"
   info "$(resumen_copia)"
   jq -r '"Proyectos: \([(.skyway.inventario.proyectos // [])[] | .nombre] | join(", "))", "Correo: \(if .mailway then "sí" else "no" end)"' "$MANIFIESTO" >&2
@@ -2382,8 +2413,7 @@ restaurar_todo() {
     reponer_repo Mailway "$dmw" "$(jq -r '.mailway.git.commit // empty' "$MANIFIESTO")" "$(jq -r '.mailway.git.rama // empty' "$MANIFIESTO")" \
       "$(jq -r '.mailway.git.origen // empty' "$MANIFIESTO")" "$TRABAJO/codigo/mailway.bundle"
     MAILWAY_DIR="$dmw"
-    local env_mw; env_mw="$(jq -r '.mailway.env // empty' "$MANIFIESTO")"
-    [[ -n "$env_mw" ]] && reponer_fichero "$CONFIG_RESTAURADA/mailway/$(basename "$env_mw")" "$MAILWAY_DIR/deploy/$(basename "$env_mw")"
+    restaurar_config_mailway
     [[ "$nuevo" == 1 ]] && aplicar_parche_local "$CONFIG_RESTAURADA/mailway/cambios-locales.patch" "$MAILWAY_DIR"
   fi
   # Las copias siguen configuradas igual en el servidor restaurado (hora,

@@ -9,7 +9,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdminSinGestion, requireSession } from '../auth';
-import { CATEGORIAS, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, listarMensajes } from '../correoagentes';
+import { CATEGORIAS, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, pruebaCopia, listarMensajes } from '../correoagentes';
 import { RespuestasError } from '../respuestascorreo';
 
 const conId = z.object({ id: z.string().regex(/^crp_[0-9a-f]{1,40}$/) });
@@ -72,7 +72,7 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
       return cambiar(req, id, atendido ? 'atendido' : 'pendiente otra vez', () => atenderMensaje(filaDe(id), atendido));
     });
 
-    api.get('/api/correo-agentes', async () => ({ activa: lecturaActiva() }));
+    api.get('/api/correo-agentes', async () => estado());
 
     // Desactivarla puede hacerlo cualquier administrador; volver a activarla, solo una persona con su sesión.
     api.put('/api/correo-agentes', async (req: FastifyRequest, reply: FastifyReply) => {
@@ -83,10 +83,16 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
       }
       guardarLecturaActiva(activa);
       audit(req, activa ? 'correo_agentes_activado' : 'correo_agentes_desactivado');
-      return { activa: lecturaActiva() };
+      return estado();
     });
   });
 }
+
+/** `prueba`: la de la IA que prepara las copias, con los mensajes inventados por Legal. */
+const estado = () => {
+  const p = pruebaCopia();
+  return { activa: lecturaActiva(), prueba: p && { at: p.at, fallan: p.fallan } };
+};
 
 const apuntar = (req: FastifyRequest, accion: string, id: string, detail: string) => audit(req, accion, { type: 'captacion_respuesta', id, detail });
 

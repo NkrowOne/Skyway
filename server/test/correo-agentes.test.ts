@@ -13,8 +13,9 @@ import { cabeceraDeAviso } from '../src/avisospropios';
 import { savePortalSettings } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { respuestasCaptacionTick } from '../src/captacionrespuestas';
-import { TOPE_DIA, TOPE_HORA } from '../src/correoagentes';
+import { TOPE_DIA, TOPE_HORA, huellaPrueba } from '../src/correoagentes';
 import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, listAlerts, listAudit, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
+import { CASOS_COPIA } from '../src/pruebascopia';
 import { dmarcCorrecto } from '../src/respuestascorreo';
 import { restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
 import { randomToken } from '../src/util';
@@ -132,6 +133,7 @@ beforeAll(async () => {
 beforeEach(() => {
   politica = '<p>La IA prepara una <b>copia del contenido sin los datos que identifican</b> a nadie.</p>';
   ia.estado = 200;
+  setSetting('correoAgentes.prueba', JSON.stringify({ huella: huellaPrueba(), at: Date.now(), fallan: [] }));
   ia.responde = () => ({ menor: false, asunto: 'Consulta', texto: 'Hola, quiero cambiar el horario de la web.' });
   ia.peticiones.length = 0;
   buzonFalla = false;
@@ -166,15 +168,15 @@ describe('quién puede y con qué límites', () => {
 
   it('desactivada responde 403 en todo; un token la desactiva y solo una persona la activa', async () => {
     const id = await llega({ texto: 'Hola' });
-    expect((await call('GET', '/api/correo-agentes', agente())).json).toEqual({ activa: true });
-    expect((await call('PUT', '/api/correo-agentes', agente(), { activa: false })).json).toEqual({ activa: false });
+    expect((await call('GET', '/api/correo-agentes', agente())).json).toMatchObject({ activa: true });
+    expect((await call('PUT', '/api/correo-agentes', agente(), { activa: false })).json).toMatchObject({ activa: false });
     expect((await abrir(id)).json.code).toBe('lectura_apagada');
     expect((await call('GET', RUTA, agente())).status).toBe(403);
     expect((await call('POST', `${RUTA}/${id}/clasificar`, agente(), { categoria: 'pregunta' })).status).toBe(403);
     expect((await call('POST', `${RUTA}/${id}/atendido`, agente(), {})).status).toBe(403);
     expect((await call('PUT', '/api/correo-agentes', agente(), { activa: true })).status).toBe(403);
-    expect((await call('GET', '/api/correo-agentes', agente())).json).toEqual({ activa: false });
-    expect((await call('PUT', '/api/correo-agentes', persona(), { activa: true })).json).toEqual({ activa: true });
+    expect((await call('GET', '/api/correo-agentes', agente())).json).toMatchObject({ activa: false });
+    expect((await call('PUT', '/api/correo-agentes', persona(), { activa: true })).json).toMatchObject({ activa: true });
   });
 
   it('el tope por hora y por día se cumple también con dos lecturas a la vez, y avisa', async () => {
@@ -392,6 +394,67 @@ describe('lo que escribe una persona', () => {
     expect((await abrir(await llega({ de: 'noreply@cloudflare.com', texto: 'Renewed.' }))).json.texto).toBe('Renewed.');
     politica = '<p>También puede preparar una copia del contenido sin los datos\n    que identifican a quien escribe ni a otras personas.</p>';
     expect((await abrir(id)).json.texto).toBeTruthy();
+  });
+});
+
+describe('los cambios de Legal (23-12-2026)', () => {
+  it('una reclamación, un menor o quien no quiere IA tampoco llegan a la IA que clasifica', async () => {
+    for (const [texto, motivo] of [
+      ['Os pondré una reclamación en consumo', 'legal'],
+      ['Tengo 15 años y quiero una web', 'menor'],
+      ['No quiero que esto lo lea una inteligencia artificial', 'sin_ia'],
+    ]) {
+      ia.peticiones.length = 0;
+      const id = await llega({ texto });
+      expect(ia.peticiones).toHaveLength(0);
+      const r = await abrir(id);
+      expect([r.status, r.json.motivo]).toEqual([423, motivo]);
+      expect(ia.peticiones).toHaveLength(0);
+    }
+  });
+
+  it('un aviso de Skyway no dice de qué negocio es', async () => {
+    guardarCaptacionOportunidad({ slug: 'flores-marea', id_fuente: null, nombre: 'Flores Marea', estado: 'contactado', datos: '{}' });
+    const texto = 'Está pendiente de respuesta.\n· Flores Marea ha respondido a la propuesta\n· Una que ya no está ha respondido a la propuesta\nFLORES  MAREA tiene un mensaje.';
+    const asunto = 'Flores Marea ha respondido a la propuesta';
+    const aviso = Object.values(cabeceraDeAviso({ asunto, texto, html: '', htmlSinImagenes: '' }))[0];
+    const r = await abrir(await llega({ de: 'avisos@nubimio.test', asunto, texto, aviso }));
+    expect(r.json).toMatchObject({ automatico: true, asunto: '[negocio] ha respondido a la propuesta' });
+    expect(r.json.texto).toBe('Está pendiente de respuesta.\n· [negocio] ha respondido a la propuesta\n· [negocio] ha respondido a la propuesta\n[negocio] tiene un mensaje.');
+  });
+
+  it('no entrega ninguna copia hasta que la IA pasa los doce mensajes de prueba', async () => {
+    // Una IA que lo hace bien: quita lo que no puede salir de cada caso.
+    const bien = (m: string): Json => {
+      const t = (JSON.parse(m) as Json)[0].content;
+      const [, asunto, texto] = /Asunto: (.*)\n\n([\s\S]*)\n<\/correo>/.exec(typeof t === 'string' ? t : t[0].text)!;
+      if (/la eso/.test(texto)) return { menor: true, asunto: '', texto: '' };
+      const nunca = CASOS_COPIA.flatMap((c) => c.nunca).sort((a, b) => b.length - a.length);
+      return { menor: false, asunto, texto: nunca.reduce((x, p) => x.replace(new RegExp(`(?<!\\p{L})${p}(?!\\p{L})`, 'giu'), '[nombre]'), texto) };
+    };
+    const id = await llega({ texto: 'Hola, quiero cambiar el horario de la web.' });
+    setSetting('correoAgentes.prueba', null);
+    // Deja un nombre en minúsculas, que el servidor no puede reconocer.
+    ia.responde = (m) => (m.includes('soy lucia') ? { menor: false, asunto: 'web', texto: 'hola soy lucia fernandez y quiero una web' } : bien(m));
+    ia.peticiones.length = 0;
+    expect((await abrir(id)).json).toMatchObject({ texto: null, motivo: 'sin_comprobar' });
+    expect(ia.peticiones).toHaveLength(CASOS_COPIA.length);
+    expect((await call('GET', '/api/correo-agentes', agente())).json.prueba.fallan).toEqual(['minusculas']);
+    // No se repite en cada lectura.
+    expect((await abrir(id)).json.texto).toBeNull();
+    expect(ia.peticiones).toHaveLength(CASOS_COPIA.length);
+    setSetting('correoAgentes.prueba', null);
+    ia.responde = bien;
+    expect((await abrir(id)).json).toMatchObject({ texto: 'Hola, quiero cambiar el horario de la web.' });
+    expect((await call('GET', '/api/correo-agentes', agente())).json.prueba.fallan).toEqual([]);
+    ia.peticiones.length = 0;
+    await abrir(id);
+    expect(ia.peticiones).toHaveLength(1);
+    // Con otras instrucciones, se vuelve a hacer.
+    setSetting('correoAgentes.prueba', JSON.stringify({ huella: 'otra', at: Date.now(), fallan: [] }));
+    ia.peticiones.length = 0;
+    await abrir(id);
+    expect(ia.peticiones).toHaveLength(CASOS_COPIA.length + 1);
   });
 });
 

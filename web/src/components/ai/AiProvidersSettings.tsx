@@ -34,7 +34,7 @@ const intOrNull = (v: string) => {
  * Ajustes de IA de Contabilidad del cobro por modelo: modo de cobro general,
  * valores por defecto de las cuentas, betas permitidas y la tabla de precios
  * por modelo de todos los proveedores. Las claves de los proveedores están en
- * «Gateway de IA» y los modelos nuevos se permiten en «Modelos disponibles».
+ * «IA de los clientes» y los modelos nuevos se permiten en «Modelos disponibles».
  */
 export function AiProvidersSettings() {
   return (

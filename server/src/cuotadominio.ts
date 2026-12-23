@@ -125,6 +125,34 @@ export function proximaRenovacionDominio(c: Pick<CuotaDominio, 'started_at' | 'c
   return null;
 }
 
+/** Hasta cuántos días antes de su anualidad puede caducar un dominio que ella paga (se compró antes de contratar). */
+const CADUCA_ANTES_DIAS = 31;
+
+/**
+ * Anualidad de la cuota que paga la renovación del dominio que caduca en
+ * `expiraMs`. El dominio se registra el día en que el cliente elige el nombre,
+ * después de contratar, así que su caducidad cae entre un aniversario y el
+ * siguiente: la paga el anterior, aunque ya haya pasado. Buscar solo la próxima
+ * facturaba un año de más a quien tardó en elegir.
+ *
+ * Cada anualidad paga una sola caducidad: si ya renovó el dominio, le toca a la siguiente.
+ */
+export function anualidadDeCaducidad(c: Pick<CuotaDominio, 'id' | 'started_at' | 'created_at'>, dominio: string, expiraMs: number): number | null {
+  const gastadas = negocioAll<{ lines: string }>(
+    // Medio año separa una caducidad de otra; una corrección de horas del registrador es la misma.
+    `SELECT f.lines FROM renovaciones_dominio r JOIN workspace_invoices f ON f.id = r.factura_id WHERE r.dominio = ? AND r.expira_at < ?`,
+    dominio,
+    expiraMs - 180 * DAY,
+  ).flatMap((f) => lineasDe(f).filter((l) => l.annualFee?.subscriptionId === c.id).map((l) => l.annualFee!.dueAt));
+  for (let k: number = primeraRenovacion(c); k < 200; k++) {
+    const a = aniversario(c.started_at, k);
+    // Más atrás que esto, ese aniversario pagó la caducidad del año anterior.
+    if (aniversario(a, 1) <= expiraMs + CADUCA_ANTES_DIAS * DAY || gastadas.some((g) => mismaAnualidad(g, a))) continue;
+    return a;
+  }
+  return null;
+}
+
 type LineaConCuota = Pick<InvoiceLine, 'label' | 'kind' | 'annualFee'>;
 
 const lineasDe = (inv: { lines: string }): LineaConCuota[] => {
@@ -159,11 +187,12 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   let moneda = '';
   for (const c of cuotas) {
     if (c.status !== 'active' || estaIncluida(c)) continue;
-    const vence = proximaRenovacionDominio(c, nowMs);
-    if (vence === null) continue;
     const d = dominios.get(c.id);
+    const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
+    const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
+    if (vence === null) continue;
     // Manda lo primero que llegue: el aniversario o la caducidad que da el registrador.
-    const limite = d?.expira_at && d.expira_at > nowMs ? Math.min(vence, d.expira_at) : vence;
+    const limite = caduca ? Math.min(vence, caduca) : vence;
     if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;
     moneda ||= c.currency.toUpperCase();
     if (c.currency.toUpperCase() !== moneda) continue;

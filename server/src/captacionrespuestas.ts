@@ -387,7 +387,7 @@ const PIDE_BAJA: readonly RegExp[] = [
 const NO_A_ESTE_CORREO = new RegExp(
   `^${RUEGO}no (?:me |nos )?(?:vuelvan?|vuelvas|volvais|volver) a (?:escribir|enviar|mandar|contactar)(?:me|nos)?(?: nada)? a (?:este|esta) (?:correo|direccion)(?: (?:por favor|gracias))*$`,
 );
-const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme)|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
+const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme|irme|irnos)|envi(?:arme|arnos)|al otr[oa]|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
 
 /** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
 const RECHAZO =
@@ -399,12 +399,14 @@ const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me 
  * Las primeras frases de lo que escribe, sin saludos ni tildes. Solo las primeras: más abajo van la
  * firma y los avisos legales, que hablan de bajas y de eliminar el mensaje sin que nadie lo pida.
  */
-function primerasFrases(texto: string): string[] {
+const primerasFrases = (texto: string): string[] => enFrases(texto).slice(0, 3);
+
+function enFrases(texto: string): string[] {
   return texto
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .split(/[.!;:\n]+|(?<=\?)/)
+    .split(/[.!;:\n¿]+|(?<=\?)/)
     .map((f) =>
       f
         .replace(/[,¡¿"«»]/g, ' ')
@@ -412,9 +414,24 @@ function primerasFrases(texto: string): string[] {
         .trim()
         .replace(/^(?:(?:hola|buenas tardes|buenas noches|buenas|buenos dias|por favor|asi que) ?)+/, ''),
     )
-    .filter((f) => f && !/^(?:saludos|estimad\w+(?: \w+){0,3}|apreciad\w+(?: \w+){0,3}|senor(?:es)?)$/.test(f))
-    .slice(0, 3);
+    .filter((f) => f && !/^(?:saludos|estimad\w+(?: \w+){0,3}|apreciad\w+(?: \w+){0,3}|senor(?:es)?)$/.test(f));
 }
+
+/** Preguntas que acompañan a un «no» sin suavizarlo: si se le confirma, si se deja de escribirle, si se le borra. */
+const SOBRE_LA_BAJA = new RegExp(
+  [
+    '^(?:me |nos )?(?:lo )?(?:(?:podeis|podrias?|podriais|puedes?|pueden) )?confirm\\w*(?: (?:lo|por favor|gracias))*\\?$',
+    '\\bconfirm\\w*\\b.*\\b(?:baja|escrib\\w*|recib\\w*|envi\\w*|mand\\w*|contact\\w*|borr\\w*|elimin\\w*|lista|datos|anotad\\w*)\\b',
+    '\\b(?:dej|par|ces)\\w* de (?:escrib|envi|mand|contact|llam|molest)\\w*',
+    '\\bno (?:me |nos )?(?:va\\w* a |volv\\w* a |vuelv\\w* a )?(?:escrib|envi|mand|contact|llam|molest)\\w*',
+    '\\bde baja\\b' + DE_UN_SERVICIO,
+    '\\b(?:(?:me|nos) (?:(?:podeis|puedes?|pueden) )?(?:quit|sac)\\w*|(?:quit|sac)\\w*(?:me|nos)) de\\b',
+  ].join('|'),
+);
+
+/** ¿La frase solo habla de la baja o de sus datos? Con una pregunta sobre otra cosa, el «no» no es rotundo. */
+const sobreLaBaja = (f: string): boolean =>
+  !/\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto cuesta|interesa)\b/.test(f) && (SOBRE_LA_BAJA.test(f) || DERECHOS.test(f) || PREGUNTA_ORIGEN.test(f));
 
 /**
  * ¿Pide que no se le escriba? Solo lo inequívoco: el asunto «baja» (lo pone el
@@ -432,7 +449,7 @@ function pideNoEscribir(asunto: string, texto: string): boolean {
 function rechaza(texto: string): boolean {
   const frases = primerasFrases(texto);
   if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
-  return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).join(' . ')));
+  return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).filter((x) => !sobreLaBaja(x)).join(' . ')));
 }
 
 /** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
@@ -884,6 +901,7 @@ export function asignarNegocio(respuestaId: string, slug: string): FilaRespuesta
 
 /** Con esto el «no» no es rotundo: pregunta algo o le interesa otra cosa. Lo lee una persona. */
 const NO_ES_ROTUNDO = /\?|(?<!\bno )\b(?:me|nos) interesa|\bmas adelante\b/;
+const noEsRotundo = (c: Correo): boolean => NO_ES_ROTUNDO.test(enFrases(`${c.asunto}\n${c.texto}`).filter((f) => !sobreLaBaja(f)).join(' . '));
 
 /**
  * La IA ha leído un «no» que `pideBaja` no reconoce: se corta igual, sin esperar a una persona
@@ -893,7 +911,7 @@ const NO_ES_ROTUNDO = /\?|(?<!\bno )\b(?:me|nos) interesa|\bmas adelante\b/;
  */
 export function bajaLeidaPorIa(f: FilaRespuesta, c: Correo): boolean {
   // Mientras respondía la IA ha podido atenderla una persona: manda lo que haya decidido.
-  if (filaRespuesta(f.id)?.atendida_at !== null || NO_ES_ROTUNDO.test(enLlano(c))) return false;
+  if (filaRespuesta(f.id)?.atendida_at !== null || noEsRotundo(c)) return false;
   const de = normalizarCorreo(c.de);
   const slug = f.slug ?? (de ? oportunidadDe(de) : null);
   // A soporte también escriben clientes con otra dirección: sin un negocio con propuesta, no se toca.
