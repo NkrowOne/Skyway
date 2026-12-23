@@ -20,7 +20,7 @@ const DEDUPE = `system:${ESCUDO_ALERT_TYPE}`;
 
 /** Qué significa cada salida de `escudo/sonda.sh`, salvo 0 (protege). */
 const MOTIVOS: Record<number, string> = {
-  3: 'Está apagado o reducido con SKYWAY_ESCUDO en el .env del servidor.',
+  3: 'Traefik ha arrancado sin CrowdSec: por SKYWAY_ESCUDO en el .env o porque algo ha fallado al arrancar («docker logs skyway-traefik»).',
   4: 'CrowdSec no responde a Traefik.',
   5: 'CrowdSec responde, pero no corta un ataque de prueba.',
 };

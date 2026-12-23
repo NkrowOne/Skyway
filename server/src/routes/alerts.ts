@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { destinoDeAlerta } from '../alertasdestino';
+import { nombreDeAlerta } from '../alertasnombre';
 import { canAccessProject, currentUser, requireAuth } from '../auth';
 import {
   countUnreadAlerts,
@@ -42,7 +43,7 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.query);
     return {
-      alerts: listAlerts({ limit: query.limit, openOnly: query.open === 'true', projectIds }).map((a) => ({ ...a, enlace: destinoDeAlerta(a) })),
+      alerts: listAlerts({ limit: query.limit, openOnly: query.open === 'true', projectIds }).map((a) => ({ ...a, nombre: nombreDeAlerta(a.type), enlace: destinoDeAlerta(a) })),
       unread: countUnreadAlerts(projectIds),
     };
   });

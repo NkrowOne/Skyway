@@ -110,12 +110,12 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
           <p className="mt-0.5 text-xs text-subtle tnum">{usoCorreo(correo.usage.mailboxes, correo.limits.maxMailboxes)}</p>
         </div>
         {puede && (
-          <Button size="sm" onClick={() => setCreando(true)} disabled={lleno || correo.domains.length === 0} title={lleno ? 'No quedan buzones por crear' : undefined}>
+          <Button size="sm" onClick={() => setCreando(true)} disabled={lleno || correo.domains.length === 0} title={lleno ? 'No quedan buzones disponibles' : undefined}>
             <Plus size={13} /> Crear buzón
           </Button>
         )}
       </div>
-      {puede && lleno && <p className="border-b border-line px-4 py-2 text-xs text-subtle">No quedan buzones por crear. Para añadir otro, contrata un buzón adicional o cambia el plan de correo.</p>}
+      {puede && lleno && <p className="border-b border-line px-4 py-2 text-xs text-subtle">No quedan buzones disponibles. Para añadir otro, contrata un buzón adicional o cambia el plan de correo.</p>}
 
       {buzones.length === 0 ? (
         <EmptyState

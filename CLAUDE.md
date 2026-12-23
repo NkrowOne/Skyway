@@ -67,6 +67,7 @@ npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos 
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-pausa.sh  # que la pausa de las copias no corta ninguna web (un minuto)
+sudo bash scripts/copias/prueba-arranque.sh # el correo vuelve si el servidor se apaga a mitad de una copia (reinicia Docker; pide systemd)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
 sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
@@ -134,8 +135,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Escudo de las webs** ([docs/ESCUDO.md](docs/ESCUDO.md)): las webs van sin
   el proxy de Cloudflare (los bloqueos de LaLiga lo tumban) y las protegen un
   tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
-  aplica a todo el 443 y falla abierto: un nombre mal puesto deja sin servicio
-  todas las webs. Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
+  aplica a todo el 443: nada de lo que falle en él puede cerrar la entrada
+  de las webs (`escudo/arranque-traefik.sh`). Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
+- **Código de las webs en las copias** (`copiasrepositorios.ts`, `docs/COPIAS.md` §2.4):
+  solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
+  cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
+  orden, un mensaje de error ni el registro.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).

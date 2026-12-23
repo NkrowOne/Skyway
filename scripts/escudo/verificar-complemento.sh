@@ -18,7 +18,7 @@ tmp="$(mktemp -d)"
 trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
 export GOMODCACHE="$tmp/cache"
 origen="$(cd "$tmp" && go mod download -json "$modulo@$version" | sed -n 's/^\t"Dir": "\(.*\)",*$/\1/p')"
-cp -r "$origen" "$tmp/original"
+cp -R "$origen" "$tmp/original"
 chmod -R u+w "$tmp/original"
 (cd "$tmp/original" && rm -rf vendor && go mod vendor)
 

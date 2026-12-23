@@ -147,7 +147,7 @@ services:
       # delante de todo lo que entra por HTTPS, porque las webs van directas a
       # este servidor, sin el proxy de Cloudflare. Si CrowdSec se para, las webs
       # siguen. SKYWAY_ESCUDO admite «escudo» (por defecto), «escudo-tope» (sin
-      # CrowdSec) y «escudo-apagado»; con otro valor, Traefik no serviría nada.
+      # CrowdSec) y «escudo-apagado»; otro valor cuenta como «escudo-tope».
       # El complemento va en el repositorio y no se descarga al arrancar: si esa
       # descarga fallara, Traefik se quedaría sin él y con todas las webs caídas.
       - --providers.file.directory=/escudo/traefik

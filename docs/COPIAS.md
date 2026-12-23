@@ -204,8 +204,9 @@ En los dos casos, a continuación:
 `activar` instala un temporizador de systemd (`skyway-copias.timer`, con hasta
 10 minutos de margen aleatorio y que recupera la ejecución perdida si el
 servidor estaba apagado) y la unidad que atiende las peticiones del panel
-(`skyway-copias-peticiones.path`). `desactivar` los retira; las copias del
-bucket se conservan.
+(`skyway-copias-peticiones.path`), además de la que reanuda los servicios si el
+servidor se apagó a mitad de una copia (`skyway-copias-arranque`, §2.3).
+`desactivar` los retira; las copias del bucket se conservan.
 
 ### 1.4 Avisos
 
@@ -343,6 +344,7 @@ y qué instantánea es cada elemento.
 | Volumen `medicion` | `/volumenes/<nombre>` | Analítica completa de las webs: solo `medicion.db`. `recorridos.db` queda **fuera**: al restaurar volverían los recorridos de quien retiró su permiso ([ANALITICA.md](ANALITICA.md)). Por lo mismo, al arrancar con una copia restaurada se dan por retirados todos los permisos. `zonas.bin` y `estado.json` se rehacen |
 | Volcados | `/volcados/<svc_id>/volcado.sql.gz` | Volcado SQL de cada base PostgreSQL, MySQL o MongoDB en marcha (las mismas órdenes que la copia de su pestaña Backups) |
 | Imágenes | `/imagenes/<svc_id>/imagen.tar` | La imagen que corre en cada servicio de repositorio: al restaurar se vuelve a ella **sin GitHub** y sin compilar |
+| Código de las webs | `/repositorios/<propietario>/<repositorio>.bundle` | El repositorio entero de cada web (ramas, etiquetas e historia), y los añadidos en el panel. Solo en la copia diaria (§2.4) |
 | Manifiesto | `/elementos/manifiesto/manifiesto.json` | Versiones, inventario de Skyway y de Mailway, y cada elemento con su instantánea |
 
 ### 2.1 Coherencia: dos pasadas
@@ -414,6 +416,9 @@ del correo, 1 min 12 s y 11 MB, con 0,4 s de pausa.
   cuanto acaba, incluso si el proceso muere de golpe: lo hace systemd con `skyway
   copias reanudar` (`reanudar.sh`) o, si no, la copia siguiente. En ese caso, o si uno
   no se puede reanudar, avisa por los canales del panel.
+- **Si el servidor se apaga a mitad de una copia**, Docker no vuelve a arrancar lo que
+  ella tenía parado (el motor de correo, en la diaria). Lo arranca al volver la unidad
+  `skyway-copias-arranque`, que solo se ejecuta si quedó algo apuntado.
 - **Se restauran igual:** `sudo skyway copias restaurar skyway` y `… correo` usan
   la más reciente, sea diaria o de cada hora. Las copias locales de las bases
   (`backups/`), que la de Skyway no lleva, se conservan en el servidor.
@@ -429,6 +434,36 @@ del correo, 1 min 12 s y 11 MB, con 0,4 s de pausa.
   copia pedida desde el panel esperan a que terminen.
 - Copia inmediata: `sudo skyway copias horaria`. Para desactivarlas o volver a
   activarlas: `sudo skyway copias horaria off` y `… on`.
+
+### 2.4 El código de las webs
+
+La imagen de una web permite volver a ponerla en marcha, pero no cambiarla. Si se
+pierde el repositorio o la cuenta de GitHub, hace falta el código: la copia diaria
+guarda cada repositorio entero en un paquete de git (`git bundle`).
+
+- **Qué entra:** los repositorios de GitHub con los que se despliegan los servicios y
+  los que se añaden en Ajustes → Copias externas → «Otros repositorios» (código de la
+  empresa que no despliega ningún servicio).
+- **Con qué conexión:** solo la del operador (la aplicación de GitHub, el token del
+  servidor o un conector que creó la administración). Un repositorio que se descarga con
+  la cuenta de GitHub que conectó un cliente, o que puso el cliente, **no se guarda**:
+  la copia lo anota como omitido, con el motivo (`skyway copias ver <copia>`).
+- **Cómo:** el panel lo descarga dentro de su contenedor y lo entrega directamente a la
+  copia (`tools/copias.ts repositorio`). La credencial no aparece en la orden, en el
+  registro ni en el paquete, y el código no se queda en el servidor. Antes de descargar se
+  comprueban el tamaño (2 GB como máximo) y que queden 5 GB libres.
+- **Si uno falla,** la copia de los datos termina bien, con un aviso.
+- **Un proyecto excluido** no guarda su código, y «retirar» lo borra también (§8.1).
+
+Para recuperar uno:
+
+```bash
+sudo skyway copias extraer /root/codigo --elemento /repositorios/NkrowOne/Nubimio
+git clone /root/codigo/repositorios/NkrowOne/Nubimio.bundle nubimio
+```
+
+No cubre lo que GitHub guarda fuera de git: incidencias, peticiones de cambios, secretos
+de Actions y ficheros grandes con LFS.
 
 ## 3. Restaurar
 
@@ -547,6 +582,10 @@ bases y los ficheros de las webs.
   eliminado después no vuelve.
 - Una parcial de otra versión que no lleve su código (las de cada hora anteriores a
   #376) no se usa, y se dice.
+- Si la completa es de una versión que no sabe unirlas, `restaurar.sh` usa las
+  herramientas de la última copia de cada hora. Pasa cuando el servidor se actualiza
+  entre una y otra. Si esa copia no las trae, prueba con las dos anteriores; si
+  ninguna sirve, avisa y pregunta antes de restaurar solo la completa.
 - Con `--ejecucion` o `--fecha` se restaura justo esa copia, sin unir nada.
   `--solo-completa` hace lo mismo con la última.
 
@@ -655,7 +694,8 @@ muestra la última copia (fecha, resultado, duración, tamaño nuevo y avisos),
 la última correcta, la próxima, la última comprobación y lo que está en
 curso; permite «Hacer copia ahora», «Comprobar copias» y preparar, descargar
 o borrar un kit (de todo, solo de Skyway, solo del correo o de un proyecto); y
-enseña, por cada copia, las órdenes para restaurarla.
+enseña, por cada copia, las órdenes para restaurarla. En «Otros repositorios» se
+añade el código que no despliega ningún servicio (§2.4).
 
 El panel **nunca ejecuta nada en el servidor**: lee el estado que escribe el
 script en `<datos de Skyway>/copias/` y deja peticiones en
@@ -736,8 +776,8 @@ sudo skyway copias proyectos-excluidos retirar prj_…   # borra lo ya copiado (
 sudo skyway copias proyectos-excluidos incluir prj_…   # vuelve a entrar
 ```
 
-Quedan fuera sus volúmenes, los volcados de sus bases, las imágenes de sus webs
-y las copias locales de sus bases, que viven en la carpeta de datos del panel.
+Quedan fuera sus volúmenes, los volcados de sus bases, las imágenes y el código de
+sus webs y las copias locales de sus bases, que viven en la carpeta de datos del panel.
 Con el bloqueo del bucket, lo retirado desaparece del todo unos 31 días después.
 La exclusión se conserva al restaurar en otro servidor, y también si el
 proyecto se borra de Skyway y queda algún volumen suyo: sus servicios y
@@ -787,6 +827,8 @@ Copias externas.
   comprobación. Arranca sin sus variables, sin su base y sin sus ficheros: una
   web que no responde sin ellos da el ensayo por fallido. Que la web lea sus
   datos lo comprueba la restauración completa (§8.3).
+- Si la copia lleva el código de esa web (§2.4), lo recupera como repositorio y
+  comprueba que incluye el commit publicado.
 - Usa siempre un proyecto, un buzón, una web y un documento **propios**, nunca los de un
   cliente.
 - El resultado incluye la duración y lo que ha tardado en bajar el correo: sirve
@@ -993,7 +1035,8 @@ cómo se hace: `docs/SEGURIDAD.md` de su repositorio, «Borrado real».
   esa noche con él parado.
 - Un fallo no convierte en fallida la copia: el correo sigue igual, se avisa y se
   repite en la siguiente.
-- Si la copia se corta, la reconstrucción se detiene antes de arrancar el motor.
+- Si la copia se corta o el servidor se apaga, la reconstrucción se detiene antes de
+  arrancar el motor.
 - Apagado de fábrica y sin copiar a un servidor restaurado. Se activa en Ajustes →
   Copias externas o con `sudo skyway copias borrado-correo on`, y solo con el visto
   bueno de Legal.
@@ -1085,6 +1128,8 @@ en el minuto 20.
 
 - `scripts/copias/copias.sh`: el orquestador (bash; Docker, jq, git, curl).
 - `scripts/copias/restaurar.sh`: arranque en limpio, mínimo y estable.
+- `scripts/copias/repositorios.sh`: el código de las webs (§2.4). Qué repositorios y con qué
+  conexión, en `server/src/copiasrepositorios.ts`; la descarga, en `server/src/deploy/paqueterepo.ts`.
 - `scripts/copias/kit/`: plantillas del kit (`descodificar.*`, `LEEME.txt`).
 - `server/src/tools/copias.ts`: `inventario` (proyectos, servicios,
   volúmenes, órdenes de volcado, despliegue en marcha) y `repuntar` (cambio
@@ -1105,6 +1150,8 @@ en el minuto 20.
 - `scripts/copias/prueba-pausa.sh`: que la pausa no deja sin servicio la web de un
   contenedor con comprobación de salud (Traefik de verdad y una petición cada
   décima), que lo detiene de verdad y que una copia cortada lo reanuda.
+- `scripts/copias/prueba-herramientas.sh`: con las herramientas de qué copia
+  restaura `restaurar.sh` en cada caso. Sin Docker, unos segundos.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.

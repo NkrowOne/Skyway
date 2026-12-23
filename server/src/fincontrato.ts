@@ -13,6 +13,9 @@
  *    No se borra nada. Empiezan los 30 días para descargar los datos, y el
  *    cliente recibe un correo que lo explica, en una dirección que no sea uno de
  *    los buzones que se cierran.
+ *    Los buzones, cerrados, siguen recibiendo esos 30 días: lo que llega se entrega
+ *    al cliente. Después, o antes si lo pide por escrito, rechazan el correo y
+ *    quien escribe recibe el error (`cerrarRecepciones`).
  * 3. **Se puede deshacer** (`deshacerFin`) mientras no se haya pedido la
  *    supresión: vuelven las cuotas, la web y el correo.
  *
@@ -23,7 +26,7 @@ import { auditSystem } from './audit';
 import { repetirAvisoConFecha } from './avisosimpago';
 import { portalPublicUrl, sendBrandMail } from './brandmail';
 import { mailReady } from './correo';
-import { levantarCorteDeContrato, programarCorte } from './corteimpago';
+import { levantarCorteDeContrato, programarCorte, programarRecepcion, recepcionDe } from './corteimpago';
 import { corteDeCuenta } from './cortado';
 import { DIAS_TRASLADO, aniversario, primeraRenovacion } from './cuotaanual';
 import { facturaDeAnualidad } from './cuotadominio';
@@ -69,10 +72,10 @@ export const finPrevisto = (workspaceId: string): FilaPrevisto | undefined =>
   negocioGet<FilaPrevisto>('SELECT * FROM contratos_fin_previsto WHERE workspace_id = ?', workspaceId);
 
 /** El fin del contrato para quien lo mira desde fuera (el Área de clientes): el que ya ha llegado o el que tiene fecha. */
-export function finParaCliente(workspaceId: string): { at: number; ended: boolean; downloadUntil: number } | null {
+export function finParaCliente(workspaceId: string): { at: number; ended: boolean; downloadUntil: number; mailClosedAt?: number | null } | null {
   const at = finDeContrato(workspaceId);
   // Terminado antes de existir el corte, sus servicios siguen en marcha hasta que alguien lo revise: no se le dice lo contrario.
-  if (at !== null) return corteDeCuenta(workspaceId) === 'contrato' ? { at, ended: true, downloadUntil: finDeDescarga(workspaceId)! } : null;
+  if (at !== null) return corteDeCuenta(workspaceId) === 'contrato' ? { at, ended: true, downloadUntil: finDeDescarga(workspaceId)!, mailClosedAt: recepcionDe(workspaceId)?.cerradaAt ?? null } : null;
   const previsto = finPrevisto(workspaceId)?.fin_at;
   return previsto === undefined ? null : { at: previsto, ended: false, downloadUntil: previsto + DIAS_DESCARGA * DIA_MS };
 }
@@ -164,6 +167,18 @@ export function pagadoHasta(workspaceId: string, ahora = Date.now()): string | n
   return finales.length > 0 ? diaMadrid(Math.max(...finales) - DIA_MS / 2) : null;
 }
 
+/**
+ * La fecha que se propone para el fin: el final de lo que ya ha pagado y, si
+ * faltan menos de 30 días, 30 días después de la solicitud, sin cobrar otro año
+ * (Legal, 23-12-2026). Con la cuenta suspendida por impago no se propone ninguna.
+ */
+export function fechaPropuesta(workspaceId: string, ahora = Date.now()): string | null {
+  if ((getWorkspace(workspaceId)?.dunning_stage ?? 0) >= 2) return null;
+  const minima = diaMadrid(ahora + DIAS_TRASLADO * DIA_MS);
+  const pagado = pagadoHasta(workspaceId, ahora);
+  return pagado !== null && pagado > minima ? pagado : minima;
+}
+
 function ultimoVencimiento(s: SubscriptionRow, ahora: number): number | null {
   let ultimo: number | null = null;
   for (let k = 0; k < 200; k++) {
@@ -226,7 +241,7 @@ export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada:
     `Hasta el ${fechaEs(d.hasta)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
     ...(correo
       ? [
-          'La copia no incluye los mensajes de tus buzones. Para conservarlos, responde a este correo antes de esa fecha: los trasladaremos a tu nuevo proveedor o te los entregaremos en un archivo, sin coste. Los mensajes que lleguen hasta esa fecha también se guardan y te los entregaremos. Quien te escriba no recibirá ningún aviso: comunica tu nueva dirección a tus contactos.',
+          'La copia no incluye los mensajes de tus buzones. Para conservarlos, responde a este correo antes de esa fecha: los trasladaremos a tu nuevo proveedor o te los entregaremos en un archivo, sin coste. Los mensajes que lleguen hasta esa fecha también se guardan y te los entregaremos. Las personas que te escriban no recibirán ningún aviso: comunica tu nueva dirección a tus contactos.',
         ]
       : []),
     DOMINIOS,
@@ -237,7 +252,8 @@ export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada:
 /** Qué ocurre con una cuota anual que vence antes del fin: el cliente lo sabe antes de usar esos días. */
 function textoAnualidad(a: Ampliacion): string {
   const base = `Tu cuota anual de «${a.nombre}» vence el ${fechaEs(a.venceAt)}. No te cobraremos otro año${a.dias > 0 ? ` ni los ${DIAS_TRASLADO} días siguientes` : ''}.`;
-  return a.dias > 0 ? `${base} Los ${a.dias === 1 ? 'demás (1 día)' : `${a.dias} días restantes`} hasta la fecha de fin tienen un coste de ${importeEs(a.cents)} + IVA.` : base;
+  if (a.dias === 0) return base;
+  return `${base} ${a.dias === 1 ? 'El día restante hasta la fecha de fin tiene' : `Los ${a.dias} días restantes hasta la fecha de fin tienen`} un coste de ${importeEs(a.cents)} + IVA.`;
 }
 
 const importeEs = (cents: number): string => `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)}\u00a0€`;
@@ -397,7 +413,7 @@ async function resolverAviso(ws: WorkspaceRow, aviso: AvisoAlCliente): Promise<s
   const { correo, buzonPropio } = await direccionDeAviso(ws);
   if (correo === null && !aviso.via?.trim()) {
     const motivo = buzonPropio ? 'El cliente no podría leer el aviso, porque su correo se cierra con el contrato.' : 'La cuenta no tiene ningún correo para avisar al cliente.';
-    throw new ErrorSupresion(`${motivo} Indica otra dirección o anota la vía por la que se le ha avisado.`, 409, 'notice_address_needed');
+    throw new ErrorSupresion(`${motivo} Indica otra dirección o anota el medio y la fecha del aviso.`, 409, 'notice_address_needed');
   }
   return buzonPropio ? correo : null;
 }
@@ -646,6 +662,7 @@ export async function finesDeContratoTick(ahora = Date.now()): Promise<void> {
         fallo(p.workspace_id, err);
       }
     }
+    cerrarRecepciones(ahora);
     for (const ws of terminados) await avisarYAnotar(ws).catch((err) => fallo(ws.id, err));
     // En valor absoluto: si el reloj del servidor se corrige hacia atrás, no se quedan sin repetir.
     if (Math.abs(ahora - ultimoReintento) < REINTENTO_AVISO_MS) return;
@@ -666,6 +683,36 @@ export async function finesDeContratoTick(ahora = Date.now()): Promise<void> {
   } catch (err) {
     auditSystem('contrato_fin_fallido', (err instanceof Error ? err.message : String(err)).slice(0, 200));
   }
+}
+
+/**
+ * Acabado el último día del plazo de descarga, los buzones dejan de recibir
+ * correo: nadie va a entregar ya lo que llegue (Legal, 23-12-2026). Si el
+ * cliente no ha recibido el aviso del fin, su plazo no ha empezado y espera.
+ */
+function cerrarRecepciones(ahora: number): void {
+  const abiertas = negocioAll<{ workspace_id: string }>(
+    `SELECT c.workspace_id FROM cortes_impago c JOIN contratos_fin f ON f.workspace_id = c.workspace_id
+      WHERE c.objetivo = 'suspendido' AND c.motivo = 'contrato' AND c.correo_hecho = 1 AND c.recepcion_at IS NULL AND f.aviso_at IS NOT NULL`,
+  );
+  for (const { workspace_id: id } of abiertas) {
+    const hasta = finDeDescarga(id);
+    if (hasta !== null && diaMadrid(ahora) > diaMadrid(hasta)) programarRecepcion(id, true, ahora);
+  }
+}
+
+/** Cierra o vuelve a abrir la recepción de correo durante el plazo de descarga, porque el cliente lo ha pedido por escrito. */
+export function cambiarRecepcion(workspaceId: string, cerrada: boolean, ahora = Date.now()): { cerradaAt: number | null; aplicada: boolean } {
+  cuentaViva(workspaceId);
+  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está pedida.', 409, 'deletion_requested');
+  if (finDeContrato(workspaceId) === null || recepcionDe(workspaceId) === null) {
+    throw new ErrorSupresion('Solo se puede cambiar con el contrato terminado y el acceso al correo cerrado.', 409, 'mail_not_closed');
+  }
+  if (!cerrada && diaMadrid(ahora) > diaMadrid(finDeDescarga(workspaceId)!)) {
+    throw new ErrorSupresion('El plazo de descarga ha terminado: los buzones ya no pueden volver a recibir correo.', 409, 'download_ended');
+  }
+  programarRecepcion(workspaceId, cerrada, ahora);
+  return recepcionDe(workspaceId)!;
 }
 
 export interface ContratoPorRevisar {

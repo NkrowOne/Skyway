@@ -162,13 +162,30 @@ for modo in escudo-tope escudo-apagado; do
   espera_codigo 'la sonda del panel lo detecta' 3 "$(sonda)"
 done
 
+# Un fichero dañado no puede dejar las webs sin entrada: Traefik arranca sin el
+# complemento, con el tope de visitas, y la sonda del panel avisa.
+degradado() { # <qué> <texto del registro>: la web carga, sin CrowdSec y con el tope
+  if hasta 30 200 203.0.113.22 "$POR_CLOUDFLARE/"; then echo '  ✓ la web carga'; else echo '  ✗ la web no carga' >&2; fallos=$((fallos + 1)); fi
+  dc logs --no-log-prefix traefik > "$tmp/registros" 2>&1
+  if grep -q "$2" "$tmp/registros"; then echo '  ✓ el registro dice por qué'; else echo '  ✗ el registro no dice por qué' >&2; fallos=$((fallos + 1)); fi
+  espera_codigo 'la sonda del panel lo detecta' 3 "$(sonda)"
+  orden="$(dc exec -T traefik sh -c "tr '\0' ' ' < /proc/1/cmdline")"
+  if [[ -z "$orden" || "$orden" == *localPlugins* ]]; then echo '  ✗ se ha cargado el complemento' >&2; fallos=$((fallos + 1)); else echo '  ✓ el complemento no se carga'; fi
+  vistos="$(rafaga "$DIRECTO")"
+  if [[ "$vistos" == *' 429'* ]]; then echo "  ✓ $1: el tope sigue puesto"; else echo "  ✗ $1: sin tope de visitas: $vistos" >&2; fallos=$((fallos + 1)); fi
+}
+
 echo 'Un complemento manipulado'
-cp -r escudo/bouncer "$tmp/bouncer"
+cp -R escudo/bouncer "$tmp/bouncer"
 version="$(ls "$tmp/bouncer")"
 echo '// cambiado' >> "$(find "$tmp/bouncer" -name bouncer.go)"
-salida="$(docker run --rm -v "$PWD/escudo/arranque-traefik.sh:/escudo/arranque-traefik.sh:ro" -v "$tmp/bouncer/$version:/plugins-local/src:ro" \
-  --entrypoint /bin/sh "$(dc config --images traefik)" /escudo/arranque-traefik.sh version 2>&1)" && arranca=sí || arranca=no
-if [[ "$arranca" == no && "$salida" == *'no coinciden con SHA256SUMS'* ]]; then echo '  ✓ Traefik no arranca con él'; else echo "  ✗ Traefik ha arrancado: $salida" >&2; fallos=$((fallos + 1)); fi
+printf 'services:\n  traefik:\n    volumes:\n      - "%s:/plugins-local/src:ro"\n' "$tmp/bouncer/$version" > "$tmp/manipulado.yml"
+docker compose -p "$proyecto" "${ficheros[@]}" -f "$tmp/manipulado.yml" up -d --no-deps traefik >/dev/null 2>&1
+degradado 'complemento manipulado' 'no coinciden con SHA256SUMS'
+
+echo 'Un modo que no existe'
+SKYWAY_ESCUDO=escudo-mal-escrito dc up -d --no-deps traefik >/dev/null 2>&1
+degradado 'modo mal escrito' 'escudo-mal-escrito no existe'
 
 if (( fallos > 0 )); then echo "✗ $fallos comprobaciones han fallado" >&2; exit 1; fi
 echo '✓ El escudo funciona'

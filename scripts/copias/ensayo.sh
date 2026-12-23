@@ -324,7 +324,7 @@ cmd_ensayo() {
   SECONDS=0
   if [[ -n "$proyecto" ]]; then ensayar_proyecto "$proyecto" || resultado=fallida; fi
   if [[ -n "$buzon" ]]; then ensayar_buzon "$buzon" || resultado=fallida; fi
-  if [[ -n "$web" ]]; then ensayar_web "$web" || resultado=fallida; fi
+  if [[ -n "$web" ]]; then { ensayar_web "$web" && ensayar_codigo "$web"; } || resultado=fallida; fi
   if [[ -n "$documento" ]]; then ensayar_documento "$documento" || resultado=fallida; fi
   local detalle="Copia $ejecucion. ${ENSAYO_DETALLE[*]} Duración: $SECONDS s."
   limpiar_ensayo

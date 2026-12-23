@@ -38,8 +38,10 @@ servicio se añade ahí.
   arrancar.
 - **El complemento de Traefik va en el repositorio** (`escudo/bouncer/<versión>`).
   Si Traefik lo descargara al arrancar y la descarga fallara, se quedaría sin el
-  middleware y sin servir ninguna web. Al arrancar, Traefik comprueba sus sumas
-  (`SHA256SUMS`) y **no arranca si no coinciden**; la CI comprueba además que es el
+  middleware y sin servir ninguna web. Al arrancar se comprueban sus sumas
+  (`SHA256SUMS`): si no coinciden, **no se carga**, y Traefik arranca solo con el tope
+  de visitas (un fichero dañado no puede cerrar la entrada de todas las webs). La alerta
+  lo avisa. Lo mismo si no se puede guardar la clave. La CI comprueba además que es el
   original publicado (`scripts/escudo/verificar-complemento.sh`).
 - **La clave entre Traefik y CrowdSec** la genera el servidor en el primer arranque
   (`escudo/arranque-traefik.sh`), en el volumen `escudo-clave`, que solo montan los
@@ -74,7 +76,8 @@ docker exec skyway-crowdsec cscli metrics show appsec       # peticiones miradas
 
 **Quitar el escudo** (si estorba a una web y hay prisa): en `.env`,
 `SKYWAY_ESCUDO=escudo-tope` (sin CrowdSec) o `SKYWAY_ESCUDO=escudo-apagado`, y
-`docker compose up -d traefik`. Con cualquier otro valor, Traefik no sirve nada.
+`docker compose up -d traefik`. Un valor mal escrito cuenta como
+`escudo-tope`.
 
 **Ataque que el servidor no aguanta**: en Ajustes del servicio → Dominios, detalle
 del dominio, «Activar proxy en Cloudflare»; al terminar, «Desactivar proxy en

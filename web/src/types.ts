@@ -1228,6 +1228,8 @@ export interface Alert {
   rollback_to?: string | null;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
+  /** El tipo en palabras; null en uno sin nombre. */
+  nombre?: string | null;
 }
 
 export interface AuditEntry {

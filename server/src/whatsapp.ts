@@ -26,6 +26,7 @@ import { auditSystem } from './audit';
 import { saludoCorreo, sendBrandMail } from './brandmail';
 import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
+import { cobrosRetiradosDe } from './cobroretirado';
 import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import {
   CODIGO_CLIENTE_RE,
@@ -762,10 +763,11 @@ function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
   const faltan = Math.max(1, creados - contratados + 1);
   // Sin un buzón adicional a la venta para esta cuenta, o con los que admite su plan, lo resuelve una persona.
   if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, pídelo en el Área de clientes, en «Ayuda».';
-  const precio = `${euros(oferta.product.price_cents)} al año${oferta.product.tax_exempt ? '' : ', más IVA'}`;
+  const precio = `${euros(oferta.product.price_cents)} al año`;
+  const iva = oferta.product.tax_exempt ? '' : ', más IVA';
   return faltan === 1
-    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}: puedes pedirlo en el Área de clientes, en «Correo».`
-    : `Tienes más buzones que los contratados. Para crear otro hay que contratar ${faltan}, a ${precio} cada uno: puedes pedirlos en el Área de clientes, en «Correo».`;
+    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}${iva}: puedes pedirlo en el Área de clientes, en «Correo».`
+    : `Tienes más buzones que los contratados. Para crear otro, contrata ${faltan} más por ${precio} cada uno${iva}. Puedes pedirlos en el Área de clientes, en «Correo».`;
 }
 
 /** Propone una acción: la guarda con un id de un solo uso y devuelve el resumen. */
@@ -1262,7 +1264,8 @@ export function escucharPagosWhatsapp(): void {
     if (!inv) return;
     const ws = getWorkspace(inv.workspace_id);
     avisarAdminWhatsapp({
-      clave: `pago:${inv.id}`,
+      // Un cobro que el banco devolvió y se vuelve a pagar es otro pago.
+      clave: `pago:${inv.id}${cobrosRetiradosDe(inv.id).length || ''}`,
       texto: `Pago recibido: factura ${inv.number ?? inv.id} de ${ws ? `${ws.client_code} ${ws.name}` : 'una cuenta'}, ${euros(inv.total_cents)}.`,
     });
   });
