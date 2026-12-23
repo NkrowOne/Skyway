@@ -502,7 +502,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, mailTransferTerms: publico, domainTerms: publico, transferTerms: publico }));
   setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
   setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
-  const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
+  const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimaHorariaCorreo: { resultado: 'correcta', detalle: m }, sinCopias: { desde: m, motivo: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
   const orden = { id: '1', accion: 'reiniciar', pieza: 'skyway', motivo: m, solicitadoPor: m, detalle: `${AJENO}-salida`, resultado: 'correcta' };
   for (const [carpeta, contenido] of [['copias', estado], ['ordenes', { formato: 1, activas: true, enCurso: orden, historial: [orden] }]] as const) {
     fs.mkdirSync(path.join(config.dataDir, carpeta), { recursive: true });

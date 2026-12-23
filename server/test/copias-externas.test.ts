@@ -1074,6 +1074,22 @@ describe('configuración del destino y ajustes', () => {
     expect(e.avisoExterno).toBeNull();
     expect(e.contrasenaGuardada).toBeNull();
   });
+
+  it('las copias de cada hora, de Skyway y del correo, se leen por separado', async () => {
+    const skyway = { id: '20261013-092000', fin: iso(Date.now() - H), resultado: 'correcta', detalle: '1,2 MB nuevos, en 9 s' };
+    const correo = { id: '20261013-092010', fin: iso(Date.now() - H), resultado: 'fallida', detalle: 'No queda espacio' };
+    preparar(estadoEjemplo({ ultimaHoraria: skyway, ultimaHorariaCorreo: { ...correo, fallosSeguidos: 1 } }));
+    const { estado } = (await call('GET', RUTA, admin())).json;
+    expect(estado.ultimaHoraria).toEqual(skyway);
+    expect(estado.ultimaHorariaCorreo).toEqual(correo);
+    expect(estado.sinCopias).toBeNull();
+  });
+
+  it('en un servidor en espera, dice desde cuándo y por qué no hace copias', async () => {
+    const sinCopias = { desde: iso(Date.now() - H), motivo: 'Este servidor está en espera: no se hacen copias.' };
+    preparar(estadoEjemplo({ sinCopias }));
+    expect((await call('GET', RUTA, admin())).json.estado.sinCopias).toEqual(sinCopias);
+  });
 });
 
 describe('avisos de copias atrasadas o fallidas', () => {

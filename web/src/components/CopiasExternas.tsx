@@ -7,6 +7,13 @@ import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput,
 
 // ---------- lo que devuelve /system/copias-externas ----------
 
+interface UltimaHoraria {
+  id: string | null;
+  fin: string | null;
+  resultado: string | null;
+  detalle: string | null;
+}
+
 interface UltimaCopia {
   id: string | null;
   inicio: string | null;
@@ -42,8 +49,11 @@ interface EstadoCopias {
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
-  /** Ausente con un servidor sin la copia de cada hora. */
-  ultimaHoraria?: { id: string | null; fin: string | null; resultado: string | null; detalle: string | null } | null;
+  /** Ausentes con un servidor sin las copias de cada hora. */
+  ultimaHoraria?: UltimaHoraria | null;
+  ultimaHorariaCorreo?: UltimaHoraria | null;
+  /** Las programadas se omiten: está en espera u otro servidor atiende su panel. */
+  sinCopias?: { desde: string | null; motivo: string | null } | null;
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
@@ -151,11 +161,12 @@ const MOTIVO: Record<string, string> = {
   panel: 'Desde el panel',
   'antes-de-actualizar': 'Antes de actualizar',
   horaria: 'Cada hora',
+  mudanza: 'Para una mudanza',
 };
 
 const ACCION: Record<string, string> = {
   copia: 'Copia',
-  horaria: 'Copia de Skyway de cada hora',
+  horaria: 'Copia de cada hora',
   comprobar: 'Comprobación',
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
@@ -303,6 +314,21 @@ function Dato({ etiqueta, valor, detalle }: { etiqueta: string; valor: React.Rea
       <p className="text-xs text-subtle">{etiqueta}</p>
       <p className="tnum mt-0.5 truncate text-sm font-semibold">{valor}</p>
       {detalle && <div className="mt-1 text-xs text-sub">{detalle}</div>}
+    </div>
+  );
+}
+
+function LineaHoraria({ etiqueta, ultima }: { etiqueta: string; ultima?: UltimaHoraria | null }) {
+  if (!ultima?.fin) return null;
+  const correcta = ultima.resultado === 'correcta';
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+      <span>
+        {etiqueta}: {fmtFecha(ultima.fin)}
+        {ultima.detalle && correcta ? `, ${ultima.detalle}` : ''}
+      </span>
+      {ultima.resultado && <ChipResultado resultado={ultima.resultado} />}
+      {ultima.detalle && !correcta && <span className="basis-full break-words text-sub">{ultima.detalle}</span>}
     </div>
   );
 }
@@ -1037,6 +1063,7 @@ function FilaEjecucion({
   const completa = !e.alcance || e.alcance === 'todo';
   // La de cada hora no lleva el código ni las imágenes que necesita un kit.
   const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
+  const conCorreo = e.correo === true && !esHoraria(e);
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
   const resumen = [
     motivoDe(e.motivo),
@@ -1096,7 +1123,7 @@ function FilaEjecucion({
         <div className="flex flex-col gap-3 border-t border-line/60 bg-surface px-3.5 py-3 text-xs">
           <p className="tnum text-subtle">{detalle}</p>
 
-          {(conSkyway || e.correo === true) && (
+          {(conSkyway || conCorreo) && (
             <div>
               <p className="font-medium text-sub">Kit de una parte</p>
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -1112,7 +1139,7 @@ function FilaEjecucion({
                     Preparar kit de Skyway
                   </Button>
                 )}
-                {e.correo === true && (
+                {conCorreo && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1352,7 +1379,6 @@ export default function CopiasExternas() {
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
   const ensayo = estado.ultimoEnsayo;
-  const horaria = estado.ultimaHoraria;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1393,6 +1419,13 @@ export default function CopiasExternas() {
         </Aviso>
       )}
 
+      {estado.sinCopias && (
+        <Aviso tono="warn">
+          {estado.sinCopias.motivo ?? 'Este servidor no hace copias ahora.'}
+          {fmtFecha(estado.sinCopias.desde) ? ` Desde: ${fmtFecha(estado.sinCopias.desde)}.` : ''}
+        </Aviso>
+      )}
+
       <Actividad datos={datos} />
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1426,16 +1459,8 @@ export default function CopiasExternas() {
         />
       </div>
 
-      {horaria?.fin && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
-          <span>
-            Copia de Skyway de cada hora: {fmtFecha(horaria.fin)}
-            {horaria.detalle && horaria.resultado === 'correcta' ? `, ${horaria.detalle}` : ''}
-          </span>
-          {horaria.resultado && <ChipResultado resultado={horaria.resultado} />}
-          {horaria.detalle && horaria.resultado !== 'correcta' && <span className="basis-full break-words text-sub">{horaria.detalle}</span>}
-        </div>
-      )}
+      <LineaHoraria etiqueta="Copia de Skyway de cada hora" ultima={estado.ultimaHoraria} />
+      <LineaHoraria etiqueta="Copia del correo de cada hora" ultima={estado.ultimaHorariaCorreo} />
 
       {prueba?.fecha && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
