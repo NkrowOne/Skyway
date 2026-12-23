@@ -4430,7 +4430,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, buzones que no
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que
+  vuelve sin entregar (el que falló y salió después no cuenta), buzones que no
   cuadran con los contratados (§6.6), IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se

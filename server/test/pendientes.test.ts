@@ -118,11 +118,13 @@ function factura(o: { status: string; total: number; ws?: string; issuedAt?: num
   return id;
 }
 
-function correo(status: 'sent' | 'failed', ts: number, error: string | null = null): void {
+function correo(status: 'sent' | 'failed', ts: number, error: string | null = null, asunto = 'Tu presupuesto', tipo = 'quote'): void {
   negocioRun(
-    "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES (?, ?, NULL, 'quote', 'cliente@cliente.test', 'Tu presupuesto', 'smtp', ?, ?)",
+    "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES (?, ?, NULL, ?, 'cliente@cliente.test', ?, 'smtp', ?, ?)",
     uid('mail'),
     ts,
+    tipo,
+    asunto,
     status,
     error,
   );
@@ -575,8 +577,8 @@ describe('elementos de la bandeja', () => {
     expect(item.detalle).toContain('1 envío fallido');
     expect(item.detalle).toContain('Authentication failed');
 
-    // Un envío posterior correcto: el correo funciona, pero aquello no llegó.
-    correo('sent', ahora - HORA);
+    // Sale otro: el correo funciona, pero aquel no llegó.
+    correo('sent', ahora - HORA, null, 'Tu factura');
     b = await bandeja();
     item = deTipo(b, 'correo_fallido')[0];
     expect(item).toMatchObject({ gravedad: 'atencion', titulo: '1 correo sin entregar' });
@@ -588,6 +590,32 @@ describe('elementos de la bandeja', () => {
     item = deTipo(await bandeja(), 'correo_fallido')[0];
     expect(item).toMatchObject({ gravedad: 'urgente', omitido: false });
     expect(item.detalle).toContain('2 envíos fallidos');
+
+    // Enviado otra vez, ya lo tienen.
+    correo('sent', ahora - 30_000);
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+  });
+
+  it('los avisos internos que salen después, varios en uno, no son correos sin entregar', async () => {
+    const hace = (minutos: number) => Date.now() - minutos * 60_000;
+    for (const minutos of [60, 50, 40]) correo('failed', hace(minutos), 'Connection timeout', 'No se pueden leer los documentos legales de la web', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')[0]).toMatchObject({ gravedad: 'urgente' });
+    correo('sent', hace(30), null, '3 avisos que no se pudieron enviar', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+
+    // Uno de un cliente que falla no se da por entregado porque salga un aviso interno.
+    correo('failed', hace(20), 'Connection timeout');
+    correo('sent', hace(15), null, 'Resumen diario', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')[0]).toMatchObject({ gravedad: 'atencion', titulo: '1 correo sin entregar' });
+
+    // Dados por revisados los dos, que salga el aviso no devuelve el otro a la lista.
+    correo('failed', hace(10), 'Connection timeout', 'Resumen diario', 'admin_notice');
+    const item = deTipo(await bandeja(), 'correo_fallido')[0];
+    expect(item.detalle).toContain('2 envíos fallidos');
+    await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true });
+    correo('sent', hace(5), null, 'Resumen diario', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+    expect(deTipo(await bandeja('?omitidos=1'), 'correo_fallido')).toMatchObject([{ omitido: true, titulo: '1 correo sin entregar' }]);
   });
 
   it('IA: cerca del tope, en el tope, sin tope y modelos sin precio, siempre a precio de venta', async () => {
@@ -905,13 +933,13 @@ describe('alertas que se abren y se cierran solas', () => {
     const hace = (minutos: number) => Date.now() - minutos * 60_000;
     const pasada = async () => sincronizarAlertas(await listarPendientes());
 
-    correo('failed', hace(60), 'Connection timeout');
+    correo('failed', hace(60), 'Connection timeout', 'Tu factura');
     expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
     expect(abiertas()).toMatchObject([{ type: 'pendiente_correo_fallido', severity: 'critical' }]);
     expect(mensajes() - antes).toBe(1);
 
     for (const minutos of [50, 30, 10]) {
-      // Uno sale: quedan los que no se entregaron, a la vista y sin otro mensaje.
+      // Uno sale: queda la factura que no se entregó, a la vista y sin otro mensaje.
       correo('sent', hace(minutos));
       await pasada();
       expect(abiertas()).toMatchObject([{ severity: 'warning' }]);
