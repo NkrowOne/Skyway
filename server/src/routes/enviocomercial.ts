@@ -65,16 +65,19 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
       }
     });
 
-    // La abre también el panel de Nubimio: detener no exige más que saber que algo va mal.
-    api.post('/api/captacion/envio/detener', async (req, reply) => {
+    // La abre también el panel de Nubimio: detener no exige más que saber que algo va mal. Con límite, porque cada
+    // llamada deja una parada y una alerta.
+    api.post('/api/captacion/envio/detener', { preHandler: rateLimit({ max: 10, windowMs: 60_000 }) }, async (req, reply) => {
       const b = z.object({ causa: z.enum(CAUSAS_MANUALES), detalle: z.string().trim().max(MAX_NOTA).optional(), confirmado: z.boolean().optional() }).strict().safeParse(req.body ?? {});
       if (!b.success) return reply.code(400).send({ error: 'Elige el motivo.', code: 'validation' });
-      // Cierra el servidor principal para siempre: un clic de más no puede bastar.
-      if (b.data.causa === 'netcup' && !b.data.confirmado) return reply.code(409).send({ error: 'Un aviso del proveedor del servidor principal lo cierra para siempre a los correos a negocios. Confírmalo.', code: 'confirmar' });
-      const quien = currentUser(req) ? 'persona' : 'clave';
-      detenerEnvio({ causa: b.data.causa, clave: `manual:${newId('ecp')}`, detalle: b.data.detalle || undefined, por: quien });
-      anotarCaptacion(req, 'envio_comercial_detenido', { type: 'envio_comercial', id: b.data.causa });
-      return { ok: true };
+      // Cerrar el servidor principal para siempre es de una persona con su sesión, y un clic de más no puede bastar.
+      // Una clave detiene los dos servidores con el mismo aviso, y el cierre queda por confirmar.
+      const persona = req.authMethod === 'cookie' || req.authMethod === 'gestion';
+      const causa = b.data.causa === 'netcup' && !persona ? 'proveedor' : b.data.causa;
+      if (causa === 'netcup' && !b.data.confirmado) return reply.code(409).send({ error: 'Un aviso del proveedor del servidor principal lo cierra para siempre a los correos a negocios. Confírmalo.', code: 'confirmar' });
+      detenerEnvio({ causa, clave: `manual:${newId('ecp')}`, detalle: b.data.detalle || undefined, por: persona ? 'persona' : 'clave' });
+      anotarCaptacion(req, 'envio_comercial_detenido', { type: 'envio_comercial', id: causa });
+      return { ok: true, causa };
     });
   });
 

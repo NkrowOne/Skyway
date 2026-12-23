@@ -22,7 +22,7 @@ export type Conforme = 'legal' | 'ciberseguridad';
 export const QUE_HA_PASADO: Readonly<Record<Causa, string>> = {
   queja: 'Un negocio se ha quejado de un correo.',
   netcup: 'El proveedor del servidor principal ha enviado un aviso.',
-  proveedor: 'Ha llegado un aviso sobre uno de los servidores que envían.',
+  proveedor: 'Ha llegado un aviso sobre uno de los servidores que envían. Si es de netcup, hay que indicarlo antes de reanudar.',
   lista: 'Una dirección de envío está en una lista de bloqueo.',
   reputacion: 'Un servidor ha rechazado un correo por la reputación del remitente.',
   devueltos: 'Han vuelto dos de los últimos cuarenta correos.',
@@ -162,14 +162,29 @@ export const vistaParada = (p: FilaParada, persona: boolean): VistaParada => ({
 
 const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** Donde acaba lo que escribe la persona: su aviso legal nombra a la Agencia y las denuncias sin quejarse de nada. */
-const PIE =
-  /^\W*(aviso (legal|de confidencialidad|importante)|confidencial|clausula|este (mensaje|correo|e-?mail)|la informacion (contenida|incluida)|en cumplimiento|de (conformidad|acuerdo) con|conforme a lo|(politica de )?(proteccion de datos|privacidad)|informacion basica|(le|les|te|os) informamos|responsable( del tratamiento)?:|antes de imprimir|this (message|e-?mail)|disclaimer)/;
+/**
+ * El aviso legal del pie nombra a la Agencia y las denuncias sin quejarse de nada: ahí acaba lo que
+ * escribe la persona. Un título («Aviso legal») lo es siempre; una frase («En cumplimiento de…»),
+ * solo si sigue lo propio de un aviso. Ante la duda no es el pie: una parada de más se levanta y
+ * una queja que no se ve sigue enviando.
+ */
+const TITULO_PIE = /^\W*(aviso (legal|de confidencialidad|importante)|clausula|(politica de )?(proteccion de datos|privacidad)|informacion basica|responsable( del tratamiento)?:|antes de imprimir|disclaimer)/;
+const FRASE_PIE =
+  /^\W*(confidencial|este (mensaje|correo|e-?mail)( electronico)?,? (y (sus|cualquier|los|todos)|incluid|es (confidencial|privado)|contiene|puede contener|pudiera contener|(va|esta|ha sido) (dirigido|enviado)|se dirige|tiene caracter)|la informacion (contenida|incluida)|en cumplimiento|de (conformidad|acuerdo) con|conforme a lo|(le|les|te|os) informamos|this (message|e-?mail) (and|is|may|contains|was))/;
+const PROPIO_DEL_PIE = /confidencial|destinatari|adjunt|tratamiento|datos personales|reglamento|\brgpd\b|\bgdpr\b|2016\/679|3\/2018|finalidad|responsable|por error|difusion|privacidad|proteccion de datos|confidential|recipient|attachment/;
+/** La persona nos habla a nosotros. */
+const DIRIGIDO = /\b(voy|vamos) a\b|\b(he|hemos) (puesto|presentado|interpuesto|denunciado)\b|\bdenunciar(e|emos)\b|\bexij(o|a|an)\b|\bexigimos\b|\b(dej(ad|en|eis)|parad|paren) de\b|\bspam\b/;
+const SALUDO = /^\W*(hola|buen(os|as)|estimad|muy (senor|buen)|apreciad|a quien|re:|\w+[:,]\W*$)/;
 
 /** El asunto y lo que ha escrito la persona, sin tildes ni pie. */
 function loEscrito(c: Pick<Correo, 'asunto' | 'texto'>): string {
   const lineas = sinTildes(c.texto).split('\n');
-  const pie = lineas.findIndex((l) => PIE.test(l));
+  const primera = lineas.findIndex((l) => /\w/.test(l) && !SALUDO.test(l));
+  const pie = lineas.findIndex((l, i) => {
+    if (DIRIGIDO.test(l)) return false;
+    // Lo primero que dice, después del saludo, es suyo aunque empiece como un aviso.
+    return TITULO_PIE.test(l) || (i !== primera && FRASE_PIE.test(l) && PROPIO_DEL_PIE.test(`${l} ${lineas[i + 1] ?? ''}`));
+  });
   return `${sinTildes(c.asunto)}. ${(pie < 0 ? lineas : lineas.slice(0, pie)).join(' ')}`.replace(/\s+/g, ' ');
 }
 
@@ -180,7 +195,7 @@ const LEGAL = /\b(aepd|agencia (espanola )?de proteccion de datos|lssi|abogad\w*
  * deseados también detiene: es la señal que busca la prueba de llegada.
  */
 const MOLESTIA =
-  /\b(spam|correos? (basura|no (deseados?|solicitados?))|acos(o|ar|ando)|reclamacion|ilegal(es)?|(dej(ad|en|a) de|no) molest(ar|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email))\b/;
+  /\b(spam|correos? (basura|no (deseados?|solicitados?))|acos(o|ar|ando)|reclamacion|ilegal(es)?|((dej(ad|en|eis|e|a)|parad|paren) de|no( me| nos)?) molest(ar(me|nos)?|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email))\b/;
 /** El informe de abuso que envía un proveedor cuando alguien marca el correo como no deseado (RFC 5965). */
 const INFORME_ABUSO = /feedback[- ]type:|\babuse (report|complaint)\b|complaint about (your )?(message|e-?mail)|email feedback report/;
 /** El proveedor del servidor principal, cuando habla de abuso o de un bloqueo; no sus facturas ni sus mantenimientos. */

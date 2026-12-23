@@ -231,6 +231,11 @@ describe('qué correo es una queja', () => {
     'Nunca he autorizado que me escribáis',
     'Me habéis escrito sin mi consentimiento.',
     'Llegó a la carpeta de correo no deseado.',
+    'Este correo es spam. Dejad de escribirme.',
+    'Buenos días:\n\nEste mensaje no lo he pedido, es spam.',
+    'En cumplimiento de la ley, exijo que dejéis de enviarme spam',
+    'Hola.\nGracias por escribir.\nDe acuerdo con la normativa, exijo que dejéis de molestarme.\nAviso legal: datos personales.',
+    'No me interesa.\n\nEste correo y el de la semana pasada son spam.',
   ])('%s', (texto) => expect(es(texto)).toEqual({ conforme: null }));
 
   // Todo Skyway espera mientras se lee un correo: 400 KB de lo mismo tienen que leerse al instante.
@@ -241,7 +246,18 @@ describe('qué correo es una queja', () => {
     expect(performance.now() - antes).toBeLessThan(1_000);
   });
 
-  it.each(['Voy a poner una denuncia', 'Os denunciaré ante la AEPD.', 'Lo he pasado a mi abogado', 'Tomaré acciones legales'])('la ve antes Legal: %s', (texto) => expect(es(texto)).toEqual({ conforme: 'legal' }));
+  it.each([
+    'Voy a poner una denuncia',
+    'Os denunciaré ante la AEPD.',
+    'Lo he pasado a mi abogado',
+    'Tomaré acciones legales',
+    'Este correo es ilegal y voy a denunciaros a la AEPD',
+    'Conforme a la LSSI, os voy a denunciar',
+    'Te informamos de que hemos puesto una denuncia',
+    'De acuerdo con la LSSI, necesitáis mi permiso',
+    'No, gracias.\n\nLes informamos de que hemos presentado una denuncia por el tratamiento de nuestros datos personales.',
+    'No, gracias.\nAviso legal: voy a denunciar.',
+  ])('la ve antes Legal: %s', (texto) => expect(es(texto)).toEqual({ conforme: 'legal' }));
 
   it.each([
     'Me interesa, ¿cuánto cuesta el dominio?',
@@ -251,6 +267,9 @@ describe('qué correo es una queja', () => {
     'Perfecto, llamadme.\n\nAviso legal: puede presentar una reclamación ante la Agencia Española de Protección de Datos.',
     'Gracias.\n\nEste mensaje es confidencial. Si lo ha recibido por error, queda prohibida su difusión sin autorización; se podrán emprender acciones legales.',
     'Adelante.\n\nEn cumplimiento del RGPD le informamos de que puede denunciar ante la AEPD (www.aepd.es).',
+    'Adelante.\n\nEste correo electrónico y sus adjuntos son confidenciales. Su uso sin autorización es ilegal.',
+    'Sí, contadme más.\nBar Uno\n\nLe informamos de que sus datos personales\nse tratan según el Reglamento 2016/679 y puede reclamar ante la AEPD.',
+    'Vale.\n\nThis e-mail and any attachments are confidential. Unauthorised use may lead to denuncia.',
   ])('no lo es: %s', (texto) => expect(es(texto)).toBeNull());
 
   it('una respuesta automática no, un informe de abuso sí; y de un cliente, solo el informe', () => {
@@ -530,6 +549,15 @@ describe('detener y reanudar', () => {
     expect((await permiso('bar-1', 'nuevo')).status).toBe(200);
   });
 
+  it('una clave detiene por netcup, pero cerrar el principal para siempre es de una persona', async () => {
+    const r = await call('POST', '/api/captacion/envio/detener', conClave(), { causa: 'netcup', confirmado: true });
+    expect(r.json).toEqual({ ok: true, causa: 'proveedor' });
+    const e = await estado();
+    expect(e.detenido).toBe(true);
+    expect(e.principalCerrado).toBe(false);
+    expect((await reanudar(await vivas())).json.code).toBe('falta_conformidad');
+  });
+
   it('un correo de netcup que habla de abuso detiene los dos; sus facturas, no', async () => {
     llega('soporte@nubimio.test', { de: 'billing@netcup.de', asunto: 'Ihre Rechnung / Your invoice', texto: 'Invoice 1234' });
     expect((await estado()).detenido).toBe(false);
@@ -624,4 +652,12 @@ describe('la tarea periódica', () => {
     await reanudar(await vivas(), ['ciberseguridad']);
     expect(codigos(await permiso('bar-1'))).toContain('detenido');
   });
+});
+
+// Al final: el límite se cuenta por dirección y las demás pruebas detienen desde la misma.
+it('detener tiene un límite de peticiones: cada una deja una parada y una alerta', async () => {
+  vi.setSystemTime(MARTES + 90 * DIA);
+  const r: number[] = [];
+  for (let i = 0; i < 12; i++) r.push((await call('POST', '/api/captacion/envio/detener', conClave(), { causa: 'otra' })).status);
+  expect(r).toEqual([...Array(10).fill(200), 429, 429]);
 });

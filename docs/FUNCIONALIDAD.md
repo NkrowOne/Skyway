@@ -4016,9 +4016,9 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 
 | Lo que ocurre | Qué se detiene | Quién lo reanuda |
 |---|---|---|
-| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
-| Aviso de netcup, el proveedor del servidor principal: lo apunta quien lo ha leído (`causa: 'netcup'`, con `confirmado`) | Todo. **El principal queda cerrado para siempre** a los correos a negocios (Legal) | Solo el servidor aparte: una persona, con la conformidad de Legal. No hay ninguna ruta que abra el principal |
-| Un correo de netcup que habla de abuso o de bloqueo, o un aviso sobre el servidor aparte | Todo | Una persona, con la conformidad de Legal |
+| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo; ante la duda, no es el pie) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
+| Aviso de netcup, el proveedor del servidor principal: lo apunta una persona con su sesión (`causa: 'netcup'`, con `confirmado`) | Todo. **El principal queda cerrado para siempre** a los correos a negocios (Legal) | Solo el servidor aparte: una persona, con la conformidad de Legal. No hay ninguna ruta que abra el principal |
+| Un correo de netcup que habla de abuso o de bloqueo, el mismo aviso apuntado por una clave, o uno sobre el servidor aparte | Todo | Una persona, con la conformidad de Legal |
 | Una dirección o el dominio en una lista; un rechazo por reputación; una prueba en correo no deseado; retrasos en dos días de catorce | Todo | Una persona, con la conformidad de Ciberseguridad |
 | Dos devueltos de los últimos cuarenta | Siete días, y un paso menos durante cuatro semanas | Automático |
 | Un devuelto o un retraso | El resto del día; con un retraso, la mitad la semana siguiente | Automático |
@@ -4027,7 +4027,7 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 |---|---|
 | `GET /api/captacion/envio?comprobar=1` | El estado, las paradas, las listas y, por servidor, si puede enviar, por qué no y cuántos quedan. `comprobar=1` lee y consulta ahora. Sin lo que ha escrito una persona. |
 | `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
-| `POST /api/captacion/envio/detener` | `{ causa, detalle?, confirmado? }`; `netcup` sin confirmar, `409 confirmar`. La clave de captación, la de los agentes o el panel de Nubimio. |
+| `POST /api/captacion/envio/detener` | `{ causa, detalle?, confirmado? }`; `netcup` sin confirmar, `409 confirmar`; desde una clave, se apunta como `proveedor` y el cierre definitivo lo confirma una persona. Devuelve la `causa` apuntada. La clave de captación, la de los agentes o el panel de Nubimio; 10 por minuto. |
 | `GET /api/captacion-admin/envio` | Lo mismo que la primera, sin comprobar y completo. |
 | `POST /api/captacion-admin/envio/reanudar` | Solo una persona con su sesión: `{ paradas, nota, conformes }`. Levanta las que ha visto; si entretanto llega otra, `409 parada_nueva`. Las que tienen fecha no se acortan. |
 | `PUT /api/captacion-admin/envio/servidor-nuevo` | Administrador: `{ ip }` del servidor aparte. Con `null`, ese servidor no envía. |
