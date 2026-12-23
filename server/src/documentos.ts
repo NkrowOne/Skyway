@@ -384,6 +384,8 @@ export interface FilaDocumento {
   firmante: string;
   fecha: number;
   url: string | null;
+  /** Cuándo se retiró la autorización: sigue «firmado», pero ya no vale para lo que autorizaba. */
+  finUso: number | null;
 }
 
 /**
@@ -394,13 +396,13 @@ export interface FilaDocumento {
 const FILAS = `
   SELECT 'documento' AS clase, d.id, d.referencia, d.workspace_id, COALESCE(w.name, d.cliente) AS cliente, d.tercero, d.vence, d.tipo, d.titulo, d.version, d.estado,
          COALESCE((SELECT f.nombre FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'), '') AS firmante,
-         COALESCE(CAST(strftime('%s', d.fecha_documento) AS INTEGER) * 1000, d.firmado_at, d.updated_at) AS fecha, NULL AS url,
+         COALESCE(CAST(strftime('%s', d.fecha_documento) AS INTEGER) * 1000, d.firmado_at, d.updated_at) AS fecha, NULL AS url, d.fin_uso_at AS finUso,
          d.notas || ' ' || COALESCE((SELECT f.nif FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'), '') || ' ' || COALESCE(w.billing_tax_id, '') AS mas
     FROM documentos d LEFT JOIN workspaces w ON w.id = d.workspace_id
   UNION ALL
   SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), '', NULL, a.documento,
          CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} WHEN '${DOCUMENTO_CONFORMIDAD}' THEN 'Conformidad con la web' ELSE a.documento END,
-         a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
+         a.version, 'firmado', a.nombre, a.at, a.url, NULL, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 
 export function buscarDocumentos(f: FiltroDocumentos): {
@@ -451,7 +453,7 @@ export function buscarDocumentos(f: FiltroDocumentos): {
   const orden = f.orden ?? 'fecha';
   const sentido = f.sentido ?? (orden === 'fecha' ? 'desc' : 'asc');
   const filas = negocioAll<FilaDocumento>(
-    `SELECT clase, id, referencia, workspace_id, cliente, tercero, vence, tipo, titulo, version, estado, firmante, fecha, url FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
+    `SELECT clase, id, referencia, workspace_id, cliente, tercero, vence, tipo, titulo, version, estado, firmante, fecha, url, finUso FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
       ORDER BY ${ordenSql(COLUMNA_ORDEN[orden], sentido)}, fecha DESC, id LIMIT ? OFFSET ?`,
     ...valores,
     porPagina,

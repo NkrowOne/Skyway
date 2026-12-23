@@ -139,6 +139,7 @@ Nubimio no se borran solos.
 La autorización para mostrar la web (`plazoDesdeUso`), cinco años desde que el cliente la retira o deja de
 usarse, no desde el fin del contrato (Legal, 22-12-2026). Se anota con `PATCH /api/documentos/:id`
 `{ finUso: true }`, y la supresión lo anota sin intervención manual. Sin firmar no se conserva.
+El documento sigue «firmado»: la lista (`GET /api/documentos`) devuelve también `finUso` para no enseñarlo como vigente.
 
 Al suprimir los datos de un cliente se queda lo firmado, lo que tiene una reclamación abierta y, de los
 archivados, solo los tipos con `prueba` (`contrato` o `pago`) en `TIPOS_DOCUMENTO`. Un tipo nuevo que pruebe algo
