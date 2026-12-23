@@ -1361,7 +1361,7 @@ export default function CopiasExternas() {
   const ultima = estado.ultima;
   const proxima = programacion?.activa ? fmtFecha(programacion.proxima) : null;
   const proximaCopia = (() => {
-    if (estado.sinCopias) return { valor: 'En pausa', detalle: 'El motivo está en el aviso de esta página.' };
+    if (estado.sinCopias) return { valor: 'En pausa', detalle: 'Consulta el motivo en el aviso de esta página.' };
     if (desactivada) return { valor: 'Sin programar', detalle: 'Copia diaria desactivada' };
     if (!programacion?.activa) return { valor: 'Sin datos', detalle: 'El servidor no indica la programación.' };
     return {
