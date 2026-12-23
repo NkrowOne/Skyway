@@ -192,6 +192,13 @@ describe('configuración de nginx', () => {
     for (const n of ['/index.html', '/estilos.css', '/app.js', '/']) expect(cache(n), n).toContain('max-age=0, must-revalidate');
   });
 
+  it('con contraseña, ninguna caché compartida guarda nada', () => {
+    const conf = confServidor({ ...base, opciones: { ...opcionesWeb({}), auth: { user: 'ana', hash: 'x' } } });
+    expect(conf).toContain('"private, max-age=600, stale-while-revalidate=86400"');
+    expect(conf).toContain('"private, max-age=31536000, immutable"');
+    expect(conf).not.toContain('Cache-Control "public');
+  });
+
   it('por defecto: URLs sin extensión, ocultos fuera y la sonda de Skyway', () => {
     const conf = confServidor(base);
     expect(conf).toContain('listen ${PORT};');
@@ -265,7 +272,7 @@ describe('configuración de nginx', () => {
     expect([...PAGINAS_DE_ERROR.keys()]).toEqual([401, 404, 405, 500]);
     for (const [codigo, html] of PAGINAS_DE_ERROR) expect(html).toBe(paginaDeError(fichaDe(codigo)));
     // Cambiar lo que se genera obliga a reconstruir las webs: la huella lleva la versión del generador.
-    expect(JSON.parse(huellaOpciones({}))[0]).toBe(3);
+    expect(JSON.parse(huellaOpciones({}))[0]).toBe(4);
   });
 });
 

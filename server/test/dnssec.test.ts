@@ -143,6 +143,32 @@ describe('activar', () => {
     expect(ordenes.filter((o) => o.startsWith('firma'))).toHaveLength(2);
   });
 
+  it('el segundo dominio de un registrador espera a que el primero esté activo', async () => {
+    const uno = dominio('dondominio');
+    dominio('dondominio');
+    await pasar(0);
+    await pasar(6 * HORA);
+    expect(ordenes.filter((o) => o.startsWith('firma'))).toHaveLength(1);
+    zonas.get(uno.nombre)!.estado = 'active';
+    await pasar(HORA);
+    expect(estadoDe(uno).estado).toBe('activo');
+    await pasar(HORA);
+    expect(ordenes.filter((o) => o.startsWith('firma'))).toHaveLength(2);
+  });
+
+  it('el primer día se comprueba cada hora, y después cada día', async () => {
+    const d = dominio('cloudflare');
+    await pasar(0);
+    zonas.get(d.nombre)!.estado = 'active';
+    await pasar(HORA);
+    const mirado = () => negocioGet<{ t: number }>('SELECT dnssec_at AS t FROM registros_dominio WHERE id = ?', d.id)!.t;
+    await pasar(HORA);
+    expect(mirado()).toBe(ahora);
+    await pasar(DAY);
+    await pasar(HORA);
+    expect(mirado()).toBe(ahora - HORA);
+  });
+
   it('con el DNS en otro sitio no se firma, y si se cambió después se retira el DS', async () => {
     const d = dominio('dondominio');
     ns.set(d.nombre, ['ns1.otro.example', 'ns2.otro.example']);

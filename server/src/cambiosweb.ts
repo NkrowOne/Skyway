@@ -39,7 +39,6 @@ const MAX_PIXELES = 40_000_000;
 /** Lo que admite la API de Anthropic en una imagen, ya en base64. */
 const MAX_BASE64_IA = 10_000_000;
 const MAX_LADO_IA = 8_000;
-const DIAS_GUARDADO = 90;
 
 // ---------- qué petición ----------
 
@@ -409,12 +408,4 @@ async function entregarImagen(solicitudId: string, numero: number, uso: FilaResp
     throw new LecturaError(423, 'imagen_reservada', texto, { motivo: vista.resultado, numero, ...medidas, ...(vista.descripcion ? { descripcion: vista.descripcion } : {}) });
   }
   return limpia;
-}
-
-/** Lo que se vio de cada imagen se borra 90 días después de cerrar su petición (Legal). */
-export function purgarImagenesDeCambios(ahora = Date.now()): number {
-  return negocioRun(
-    `DELETE FROM cambio_imagenes WHERE NOT EXISTS (SELECT 1 FROM requests r WHERE r.id = solicitud_id AND (r.status IN ('new', 'in_progress') OR r.updated_at >= ?))`,
-    ahora - DIAS_GUARDADO * 86_400_000,
-  );
 }

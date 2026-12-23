@@ -2575,7 +2575,7 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
   aunque Skyway no esté, y una web ya publicada las estrena en su siguiente
   publicación.
 - Lo oculto responde 404 aunque estuviera en la imagen (`.well-known` no).
-- Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
+- Caché (en una web con contraseña, `private` en lugar de `public`): todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
   publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
   recursos con huella en el nombre (`app-3f9a1c2b.js`), que van con un año e
   `immutable`, y las imágenes y letras sin huella: diez minutos y, durante un
@@ -4797,7 +4797,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     Cloudflare basta con la zona; en Dondominio, Skyway publica y retira el DS
     (`domain/dnsseccreate`, `domain/dnssecdelete`), siempre con la zona firmada al
     menos una hora antes. Los que ya existían se activan de uno en uno, con una hora
-    entre ellos. Después se comprueba que el dominio se valida: si no, se retira, se
+    entre ellos, y el segundo de cada registrador espera a que el primero esté
+    activo. Se miran cada hora el primer día y después cada día. Tras activarlo se comprueba que el dominio se valida: si no, se retira, se
     avisa y no se activa ninguno más en una semana. Se retira también al pedir el
     código de traslado y cuando la cuenta se queda sin servicios, porque con él
     puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del

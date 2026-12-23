@@ -56,3 +56,12 @@ export function anotarFotografias(solicitudId: string, n: number): void {
   const workspaceId = n > 0 ? cuentaDeclarada(solicitudId) : null;
   if (workspaceId) apuntar({ workspaceId, solicitudId, texto: `Fotografías recibidas por correo: ${n}.`, ficheros: n, canal: 'correo', numero: '' });
 }
+
+const DIAS_GUARDADO = 90;
+/** Lo que se vio de cada imagen se borra 90 días después de cerrar su petición (Legal). */
+export function purgarImagenesDeCambios(ahora = Date.now()): number {
+  return negocioRun(
+    `DELETE FROM cambio_imagenes WHERE NOT EXISTS (SELECT 1 FROM requests r WHERE r.id = solicitud_id AND (r.status IN ('new', 'in_progress') OR r.updated_at >= ?))`,
+    ahora - DIAS_GUARDADO * 86_400_000,
+  );
+}
