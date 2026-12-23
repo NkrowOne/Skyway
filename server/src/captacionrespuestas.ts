@@ -759,8 +759,6 @@ function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespue
 
 /** Si la IA no ha podido leer un mensaje en este tiempo, se avisa sin decir qué quiere. */
 const SIN_LEER_IA_MS = 60 * 60_000;
-/** El alias entrega en los dos buzones a la vez: lo que se separa más de esto son dos mensajes. */
-const MISMA_ENTREGA_MS = 30_000;
 
 /**
  * Un correo con todo lo que ha llegado y no se ha avisado, antes de contestar a
@@ -770,23 +768,16 @@ const MISMA_ENTREGA_MS = 30_000;
  *
  * Lo que ya está en el buzón general no se avisa: allí lo lee una persona y el
  * aviso le llegaría repetido, junto al propio mensaje (Eduardo, 23-12-2026). Vale
- * también para la respuesta a una propuesta cuya copia ha llegado al general. Se
- * mira que la copia esté, no a quién iba dirigida: si el alias deja de entregarla,
- * el aviso sale.
+ * también para lo de captación que ha llegado a los dos (`leerBuzones`).
  */
 export async function avisarNuevas(ahora: number): Promise<void> {
   const iaLee = estadoIaInterna().disponible;
   const filas = negocioAll<FilaRespuesta>(
-    `SELECT * FROM captacion_respuestas AS r
+    `SELECT * FROM captacion_respuestas
       WHERE uso <> 'soporte' AND aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
-        AND NOT (uso = 'captacion' AND EXISTS (
-          SELECT 1 FROM captacion_respuestas AS k
-           WHERE k.uso = 'soporte' AND k.ia_motivo = 'copia' AND k.recibida_at BETWEEN r.recibida_at - ? AND r.recibida_at + ?))
       ORDER BY recibida_at ASC LIMIT ?`,
     iaLee ? 1 : 0,
     ahora - SIN_LEER_IA_MS,
-    MISMA_ENTREGA_MS,
-    MISMA_ENTREGA_MS,
     POR_AVISO,
   );
   if (filas.length === 0) return avisoResuelto('respuestas');
@@ -876,13 +867,16 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
 /**
  * La copia, en el buzón general, de lo que un negocio contesta a su propuesta. El «Responder a» de las propuestas
  * es un alias del dominio de captación con dos destinos, el buzón de captación y el general, para que se pueda leer
- * también a mano. Allí ya se trata: contarlo otra vez daría dos avisos y dos respuestas pendientes. Si el de
- * captación no se lee, o el mensaje va dirigido además al dominio del buzón general, no se da por copia.
+ * también a mano. Allí ya se trata: contarlo otra vez daría dos avisos y dos respuestas pendientes.
+ *
+ * El «Para» lo escribe quien envía, y al general llega también lo de otras direcciones de ese dominio (abuse@,
+ * postmaster@): solo es copia lo que ya se ha leído en captación (`leidos`, sus Message-ID). Sin esa prueba, o si va
+ * dirigido además al dominio del buzón general, se trata como cualquier otro: mejor dos veces que ninguna.
  */
-function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo): boolean {
+function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlyMap<string, string>): boolean {
   const captacion = ajuste('captacion');
   const general = ajuste('soporte');
-  if (uso !== 'soporte' || !captacion || captacion.error || !general) return false;
+  if (uso !== 'soporte' || !captacion || captacion.error || !general || !c.messageId || !leidos.has(c.messageId)) return false;
   const [suyo, nuestro] = [dominioDe(captacion.buzon), dominioDe(general.buzon)];
   if (suyo === nuestro) return false;
   const dominios = c.para.map(dominioDe);
@@ -890,9 +884,9 @@ function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo): boolean {
 }
 
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo): void {
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
-  if (esCopiaDeCaptacion(uso, c) && apuntarAtendido(uso, c, () => true, 'copia')) return;
+  if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
   if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
@@ -955,12 +949,12 @@ function tratar(uso: UsoBuzon, c: Correo): void {
 }
 
 /** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */
-function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean, motivo: 'copia' | null = null): boolean {
+function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean): boolean {
   return transaction(() => {
     if (!reconocer()) return false;
     const ahora = Date.now();
     negocioRun(
-      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at, ia_motivo) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?, ?)",
+      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?)",
       newId('crp'),
       uso,
       c.id,
@@ -968,7 +962,6 @@ function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean, mot
       ahora,
       ahora,
       ahora,
-      motivo,
     );
     return true;
   });
@@ -1006,13 +999,24 @@ export function respuestasCaptacionTick(now?: number): Promise<void> {
 
 async function leerBuzones(now: number): Promise<void> {
   try {
+    // Captación va la primera en `USOS_BUZON`: al llegar al general ya se sabe qué ha entrado allí.
+    const enCaptacion = new Map<string, string>();
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
       if (!a) continue;
       try {
         await cerrarAvisosAnteriores(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
-        for (const c of correos) tratar(uso, c);
+        for (const c of correos) {
+          tratar(uso, c, enCaptacion);
+          if (!c.messageId) continue;
+          if (uso === 'captacion') enCaptacion.set(c.messageId, c.id);
+          // El mismo mensaje está en el general, donde lo lee una persona: no se avisa de él. Se comprueba que haya
+          // llegado, no a quién iba dirigido: si el alias deja de entregarlo allí, el aviso sale.
+          if (uso === 'soporte' && enCaptacion.has(c.messageId)) {
+            negocioRun("UPDATE captacion_respuestas SET aviso_at = ? WHERE uso = 'captacion' AND jmap_id = ? AND aviso_at IS NULL", Date.now(), enCaptacion.get(c.messageId));
+          }
+        }
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));
       } catch (err) {

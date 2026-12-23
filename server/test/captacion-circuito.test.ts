@@ -46,6 +46,7 @@ import {
   updateProduct,
   updateWorkspace,
 } from '../src/db';
+import { paradasVivas } from '../src/enviocomercialparadas';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { getQuote } from '../src/quotes';
 import { randomToken } from '../src/util';
@@ -84,6 +85,8 @@ interface CorreoFalso {
   auto?: string;
   dmarc?: boolean;
   para?: string[];
+  /** El mismo mensaje en dos buzones lleva el mismo. */
+  mensaje?: string;
 }
 const jmap = { correos: [] as CorreoFalso[], metodos: [] as string[], caido: false };
 
@@ -114,7 +117,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
-        messageId: [`${c.id}@cliente.es`],
+        messageId: [`${c.mensaje ?? c.id}@cliente.es`],
         references: ['propuesta@web.nubimio.test'],
         hasAttachment: false,
         textBody: [{ partId: '1' }],
@@ -710,13 +713,17 @@ describe('cierre', () => {
     oportunidad('copia', 'presentada', {}, DIA);
     const suyas = async () => (await pendientes()).filter((x) => x.slug === 'copia').map((x) => x.uso).sort();
     const para = ['propuestas@web.nubimio.test'];
-    llega({ de: 'hola@copia.es', buzon: 'respuestas@web.nubimio.test', para });
-    llega({ de: 'hola@copia.es', buzon: SOPORTE, para });
+    llega({ de: 'hola@copia.es', buzon: 'respuestas@web.nubimio.test', para, mensaje: 'copia-1' });
+    llega({ de: 'hola@copia.es', buzon: SOPORTE, para, mensaje: 'copia-1' });
     expect(await suyas()).toEqual(['captacion']);
     // Dirigido también al buzón general, o a él solo: es un mensaje suyo.
     llega({ de: 'hola@copia.es', buzon: SOPORTE, para: [...para, SOPORTE] });
     llega({ de: 'hola@copia.es', buzon: SOPORTE });
     expect(await suyas()).toEqual(['captacion', 'soporte', 'soporte']);
+    // Con ese dominio en el «Para», pero sin que haya llegado a captación: una queja a abuse@ no se da por atendida.
+    llega({ de: 'abuse@proveedor.example', buzon: SOPORTE, para: ['abuse@web.nubimio.test'], asunto: 'Abuse report', texto: 'Feedback-Type: abuse' });
+    expect((await pendientes()).filter((x) => x.uso === 'soporte' && x.slug === null)).toHaveLength(1);
+    expect(paradasVivas(Date.now()).map((p) => p.causa)).toContain('queja');
     // Sin poder leer el de captación, nada se da por copia.
     await call('DELETE', '/api/captacion-admin/buzones/captacion', admin());
     llega({ de: 'hola@copia.es', buzon: SOPORTE, para });

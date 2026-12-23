@@ -4045,7 +4045,7 @@ clientes (uso `clientes`, soporte@ con sus alias web@ y facturas@), para que nin
 sesión de agente tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 El de clientes se trata como el general. El «Responder a» de las propuestas es un
 alias que entrega también en el general, para leerlas a mano (Eduardo, 23-12-2026):
-esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación.
+esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación. Solo cuenta como copia si ese mismo mensaje (su `Message-ID`) ya se ha leído en captación: el «Para» lo escribe quien envía.
 
 - Se conectan en «Área de clientes» → «Buzones de respuestas», con la sesión del
   navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
@@ -4059,9 +4059,9 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
 - Cada mensaje que espera respuesta avisa por correo a la administración antes de
   que se le conteste (Eduardo, 22-12-2026), salvo los que ya están en el buzón
   general: allí los lee una persona y el aviso le llegaría repetido (Eduardo,
-  23-12-2026). Tampoco se avisa de la respuesta a una propuesta cuya copia ha
-  llegado al general (`ia_motivo = 'copia'`, con la misma hora de entrega); si la
-  copia no llega, sí. Todos quedan en la campana y en «Pendiente».
+  23-12-2026). Tampoco se avisa de una respuesta de captación si ese mismo mensaje
+  (su `Message-ID`) ha llegado también al general; si no ha llegado, sí. Todos
+  quedan en la campana y en «Pendiente».
 - El aviso sale cuando la IA lo ha leído y dice qué quiere («Panadería PRUEBA pide
   información»), sin el texto, el resumen ni la dirección. Con la IA sin configurar
   o tras una hora sin poder leerlo, sale igual y dice solo que ha respondido. Un

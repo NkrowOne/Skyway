@@ -247,19 +247,27 @@ describe('las respuestas por correo', () => {
     for (const privado of ['ana@cliente.test', 'PRIVADO']) expect(todo).not.toContain(privado);
   });
 
-  it('lo que ya está en el buzón general no se avisa: ni lo suyo ni la respuesta a una propuesta cuya copia ha llegado', async () => {
-    const [suya, directa] = [{ to: [{ email: 'propuestas@web.nubimio.test' }] }, { to: [{ email: 'respuestas@web.nubimio.test' }] }];
-    conectar('captacion', 'respuestas@web.nubimio.test');
-    conectar('soporte', 'hola@nubimio.test');
-    const at = Date.now() - 600_000;
-    buzon.push({ id: 'g1', de: 'ana@cliente.test', en: 'soporte', at, jmap: { to: [{ email: 'hola@nubimio.test' }] } });
-    buzon.push({ id: 'c1', de: 'uno@negocio.test', en: 'captacion', at: at + 60_000, jmap: suya }, { id: 'g2', de: 'uno@negocio.test', en: 'soporte', at: at + 61_000, jmap: suya });
+  it('lo que ya está en el buzón general no se avisa: ni lo suyo ni lo de captación que también ha llegado allí', async () => {
+    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) => buzon.push({ id, en, de, at, jmap: { to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
+    const [HOLA, ALIAS, DIRECTA] = ['hola@nubimio.test', 'propuestas@web.nubimio.test', 'respuestas@web.nubimio.test'];
+    const esperan = () => negocioAll<{ jmap_id: string }>('SELECT jmap_id FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at').map((f) => f.jmap_id);
+    conectar('captacion', DIRECTA);
+    conectar('soporte', HOLA);
+    const at = Date.now() - 60_000;
+    correoDe('g1', 'soporte', 'ana@cliente.test', at, HOLA);
+    correoDe('c1', 'captacion', 'uno@negocio.test', at + 1000, ALIAS, 'uno');
+    correoDe('g2', 'soporte', 'uno@negocio.test', at + 1000, ALIAS, 'uno');
+    // Llegó mientras se leían los buzones: el general, en esta pasada, y el de captación, en la siguiente.
+    correoDe('g3', 'soporte', 'dos@negocio.test', at + 2000, ALIAS, 'dos');
+    await respuestasCaptacionTick();
+    correoDe('c3', 'captacion', 'dos@negocio.test', at + 2000, ALIAS, 'dos');
     await respuestasCaptacionTick();
     await respuestasCaptacionTick(Date.now() + 2 * HORA);
     expect(correo.enviados).toHaveLength(0);
-    expect(negocioAll<{ jmap_id: string }>('SELECT jmap_id FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at').map((f) => f.jmap_id)).toEqual(['g1', 'c1']);
-    // Directa al buzón de captación, o por el alias sin que haya llegado la copia: sí.
-    buzon.push({ id: 'c2', de: 'dos@negocio.test', en: 'captacion', at: at + 200_000, jmap: directa }, { id: 'c3', de: 'tres@negocio.test', en: 'captacion', at: at + 300_000, jmap: suya });
+    expect(esperan().sort()).toEqual(['c1', 'c3', 'g1', 'g3']);
+    // Directa al buzón de captación, o por el alias sin que haya llegado al general: se avisa.
+    correoDe('c4', 'captacion', 'tres@negocio.test', at + 3000, DIRECTA);
+    correoDe('c5', 'captacion', 'cuatro@negocio.test', at + 4000, ALIAS);
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(1);
     expect(correo.enviados[0].subject).toContain('2 mensajes nuevos');
