@@ -100,6 +100,7 @@ import {
   mailwayCurrentHosts,
   mailwayPreviousHosts,
   mailwayReservedHosts,
+  mailwayWebHosts,
   ownClientKey,
   previousClientKey,
   releaseMailwayPreviousHost,
@@ -1307,6 +1308,14 @@ async function imagenEnMarcha(service: ServiceRow): Promise<string | undefined> 
   }
 }
 
+/**
+ * Los nombres que alguien sirve en este servidor: si ahora no contesta nadie,
+ * es una parada (503) y no una web que no existe (404).
+ */
+function hostsConWeb(): string[] {
+  return [...listAssignedDomains(), ...panelDomains(), ...mailwayWebHosts()];
+}
+
 export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Configuración dinámica para el proveedor HTTP de Traefik (ver
@@ -1340,7 +1349,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     const relevos = configuracionDeRelevos();
     // Y las rutas de último recurso: la página de error de los dominios que
     // ahora no sirve nadie (paginaerrortraefik.ts).
-    const errores = configuracionDeErrores({ hosts: listAssignedDomains(), tls: tlsEnabled() });
+    const errores = configuracionDeErrores({ hosts: hostsConWeb(), tls: tlsEnabled() });
     const mezclada = mezclarConfiguracion(
       deMailway,
       configuracionTraefikSkyway(),

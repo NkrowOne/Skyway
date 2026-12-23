@@ -446,7 +446,7 @@ caído). A quien no pide HTML se le responde el título en JSON
 | Qué pasa | Qué se ve | Quién lo pone |
 | --- | --- | --- |
 | El contenedor no contesta (caído, arrancando, puerto equivocado) | 502 «Error de conexión» o 504 «Tiempo de espera agotado» | las etiquetas del servicio |
-| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido) | 503 «Servicio no disponible» | el proveedor HTTP |
+| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido), o del panel o de Mailway mientras se actualizan | 503 «Servicio no disponible» | el proveedor HTTP |
 | El dominio no es de ningún servicio (también la IP del servidor) | 404 «Web no encontrada» | el proveedor HTTP |
 | Una web estática: dirección que no existe, contraseña, método no admitido, fallo de nginx | 404, 401, 405 y 500 | la imagen de la web (§5.8) |
 
@@ -462,8 +462,9 @@ caído). A quien no pide HTML se le responde el título en JSON
   proveedor HTTP no deja a ningún servicio sin router. No retiene las
   respuestas (SSE, descargas) ni estorba a los WebSocket.
 - **Rutas de último recurso** (`configuracionDeErrores`, en el proveedor
-  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, en
-  reglas de 40 nombres, prioridad −1) y `skyway-error-sin-web`
+  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, los
+  del panel y los de Mailway, en reglas de 40 nombres, prioridad −1) y
+  `skyway-error-sin-web`
   (``PathPrefix(`/`)``, prioridad −2), hacia `noop@internal` (que responde 418)
   con un middleware `errors` que convierte ese 418 en 503 o en 404
   (`statusRewrites`). Quedan por debajo de todo lo demás: etiquetas,
@@ -498,6 +499,11 @@ caído). A quien no pide HTML se le responde el título en JSON
   copia el middleware como los demás (`…@docker`).
 - **Si Skyway no responde**: las webs se siguen sirviendo igual; el error sale
   con su código y el texto de Traefik.
+- **Mientras se actualiza el propio Skyway** (o Mailway), su dominio responde
+  503, nunca 404: la web de Nubimio, la captación y el bot de WhatsApp leen un
+  404 como «eso no existe» y se lo dirían así al cliente. Por el mismo motivo,
+  un 404 de Traefik en la dirección pública de Mailway cuenta para Skyway como
+  «no responde» (`parseResponse`, en `mailway.ts`).
 - La letra (`paginaerrorletra.ts`) es Figtree recortada a los caracteres de
   los textos, con licencia SIL OFL 1.1. Una prueba comprueba que todos los
   textos caben en el recorte: al añadir un texto con un carácter nuevo hay que
@@ -5849,7 +5855,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/import/railway/run` | admin | ejecuta la importación; los dominios propios que ya usa otro servicio (o el panel) se omiten con una nota en el informe. `dnsDomains` (opcional): los dominios que el admin marca en la vista previa para el DNS automático (§7.13); solo esos, y solo si el proyecto importado los sirve, reciben su registro (los demás los eligió quien los puso en Railway, que no exige demostrar la propiedad) y la respuesta añade `dns`. Los que aún apuntan a Railway son conflictos y no se tocan |
 | POST | `/webhooks/github/app` | público (HMAC de la App) | webhook **único** de la GitHub App: reparte cada push entre los servicios que apuntan a ese repo y esa rama y cuyo proyecto tenga conectada esa instalación; también sincroniza altas, bajas y suspensiones de instalaciones |
 | POST | `/webhooks/github/:serviceId` | público (HMAC) | auto-deploy por servicio en push (firma verificada); respeta `autoDeploy` y deduplica como el de la App: commit ya desplegado o en curso, o un despliegue vivo que aún no ha clonado → `ignored`; complementa al sondeo interno de `autodeploy.ts` |
-| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro (`checkout.session.completed` y `checkout.session.async_payment_succeeded`, con la misma conciliación que el enlace de pago, `conciliarCobroStripe`); firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente. `completed` sin cobrar marca la factura con el cobro en curso y `async_payment_failed` quita la marca. `charge.refunded`, `charge.dispute.created`, `payment_intent.partially_funded` y `cash_balance.funds_available` solo avisan (alerta crítica `stripe_…`, sin tocar la factura; `stripeavisos.ts`). Las peticiones a Stripe fijan `Stripe-Version` (`STRIPE_API_VERSION`, en `stripe.ts`): crea el endpoint con esa misma versión y esos eventos |
+| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro (`checkout.session.completed` y `checkout.session.async_payment_succeeded`, con la misma conciliación que el enlace de pago, `conciliarCobroStripe`); firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente. `completed` sin cobrar marca la factura con el cobro en curso y `async_payment_failed` quita la marca. `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `payment_intent.partially_funded` y `cash_balance.funds_available` solo avisan (alerta crítica `stripe_…`, sin tocar la factura; `stripeavisos.ts`). La de una reclamación dice de qué factura y cuenta es (por el cargo apuntado en `stripe_cobros`) y hasta cuándo se responde; al cerrarse se resuelve y, si se ha perdido, sale otra. Las peticiones a Stripe fijan `Stripe-Version` (`STRIPE_API_VERSION`, en `stripe.ts`): crea el endpoint con esa misma versión y esos eventos |
 | POST | `/webhooks/qonto` | público (firma Qonto) | aviso de Qonto (`v1/transactions`); comprueba `X-Qonto-Signature` con el secreto guardado (401 si no cuadra, 400 sin aviso activo) y solo programa una lectura de los ingresos por la API (§6.13); el cuerpo no se usa como dato |
 
 ### 7.11 Ayuda y asistente

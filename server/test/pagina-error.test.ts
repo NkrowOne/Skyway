@@ -28,6 +28,7 @@ import {
   paginaDeError,
   tituloDe,
 } from '../src/paginaerror';
+import { rememberContainerHosts } from '../src/mailway';
 import { LETRA_BYTES, LETRA_CARACTERES, LETRA_WOFF2_BASE64 } from '../src/paginaerrorletra';
 import {
   PRIORIDAD_PARADA,
@@ -662,6 +663,37 @@ describe('rutas de último recurso', () => {
     // Sin páginas de error y sin nada más, la respuesta vacía de siempre.
     expect(mezclarConfiguracion({}, propia)).toEqual({});
     expect(mezclarConfiguracion({}, propia, {}, undefined, SIN_ERRORES)).toEqual({});
+  });
+
+  it('mientras se actualizan el panel o Mailway, sus nombres responden 503: nunca 404, que se leería como «eso no existe»', async () => {
+    const entorno = { SKYWAY_DOMAIN: process.env.SKYWAY_DOMAIN, SKYWAY_DOMAIN_EXTRA: process.env.SKYWAY_DOMAIN_EXTRA };
+    process.env.SKYWAY_DOMAIN = 'panel.operador.es';
+    process.env.SKYWAY_DOMAIN_EXTRA = 'panel.anterior.es';
+    setSetting('mailway.baseUrl', 'https://correo.operador.es');
+    rememberContainerHosts(['webmail.operador.es', 'mail.operador.es']);
+    try {
+      const { http } = JSON.parse((await app.inject({ method: 'GET', url: '/api/traefik/mailway' })).body);
+      // La misma elección que haría Traefik cuando nadie más sirve el nombre: la ruta y, de ella, la página y el código.
+      const contesta = async (host: string) => {
+        const [, ruta] = Object.entries<any>(http.routers)
+          .filter(([, r]) => r.service === 'noop@internal' && r.entryPoints.includes('websecure') && (r.rule === 'PathPrefix(`/`)' || r.rule.split(' || ').includes(`Host(\`${host}\`)`)))
+          .sort(([, a], [, b]) => b.priority - a.priority)[0];
+        const { errors } = http.middlewares[ruta.middlewares[0]];
+        const pagina = await app.inject({ method: 'GET', url: errors.query, headers: { accept: 'application/json' } });
+        return [errors.statusRewrites['418'], pagina.json()];
+      };
+      for (const host of ['panel.operador.es', 'panel.anterior.es', 'correo.operador.es', 'webmail.operador.es', 'mail.operador.es', 'www.dominio.es']) {
+        expect(await contesta(host), host).toEqual([503, { error: 'Servicio no disponible' }]);
+      }
+      expect(await contesta('ajeno.es')).toEqual([404, { error: 'Web no encontrada' }]);
+    } finally {
+      for (const [k, v] of Object.entries(entorno)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      setSetting('mailway.baseUrl', null);
+      rememberContainerHosts([]);
+    }
   });
 
   it('GET /api/traefik/mailway las publica con los dominios de los servicios', async () => {
