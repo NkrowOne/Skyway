@@ -44,6 +44,7 @@ import {
   updateService,
 } from '../db';
 import { autoDeployStatus } from '../autodeploy';
+import { enOtroServidor, MOTIVO_EN_OTRO_SERVIDOR } from '../enotroservidor';
 import { FULL_SHA_RE } from '../deploy/builder';
 import { nombreVolumenLibre } from '../deploy/arreglos';
 import { githubAppConfigured } from '../github/app';
@@ -1823,6 +1824,9 @@ export async function actuarSobreCopias(
   log: { info: (linea: string) => void; warn: (err: unknown, linea: string) => void },
 ): Promise<ResultadoCopias> {
   const id = service.id;
+  if (action !== 'stop' && enOtroServidor(project.id)) {
+    return { tocadas: 0, fallo: new Error(MOTIVO_EN_OTRO_SERVIDOR), forced: [], initOnRedeploy: false };
+  }
   const registro = (l: string) => log.info(`«${service.name}»: ${l}`);
   if (!despliegueEnCurso(id)) {
     try {

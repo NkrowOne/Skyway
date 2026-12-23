@@ -483,6 +483,9 @@ cliente a mano, con las supresiones hechas (tabla `supresiones`) delante.
 
 ## 4. Servidor nuevo: restaurar.sh
 
+Para pasar a otro servidor mientras el actual funciona, entero o por piezas, ver
+[MUDANZA.md](MUDANZA.md): se detiene antes de la última copia y no se pierde nada.
+
 Con el servidor perdido, en uno nuevo (Ubuntu o Debian, con el DNS aún
 apuntando al anterior o no, da igual):
 
@@ -491,6 +494,8 @@ curl -fsSLO https://raw.githubusercontent.com/NkrowOne/Skyway/main/scripts/copia
 sudo bash restaurar.sh                       # pide los datos de recuperación
 sudo bash restaurar.sh --datos datos.txt     # o los lee de un fichero (el formato de «datos-recuperacion»)
 sudo bash restaurar.sh --kit kit-….zip       # o desde un kit (§5)
+sudo bash restaurar.sh --ipv6 2001:db8::20   # cambia también los registros AAAA («--ipv6 ninguna» los elimina)
+sudo bash restaurar.sh --preparar            # solo baja la copia y construye Skyway: no arranca nada
 ```
 
 Cuando pregunta el endpoint, propone el de Backblaze B2 en la UE
@@ -560,14 +565,16 @@ harían los cobros, las renovaciones y los correos. Dos protecciones, por si pas
   correo no cambia: los MX de los clientes siguen valiendo.
 - Los dominios cuyo DNS no está en la cuenta de Cloudflare conectada:
   registro A a la IP nueva.
-- Los registros AAAA (IPv6) que apuntaban al servidor anterior: la restauración
-  solo cambia los A.
+- Los registros AAAA (IPv6) que apuntaban al servidor anterior, si no se ha
+  indicado `--ipv6`: sin esa opción, la restauración solo cambia los A y lo avisa.
 - El puerto 25 de salida en el proveedor nuevo (`mailway comprobar`).
 
 ### 4.3 Por partes: repartir en dos servidores
 
-Para sacar el correo a otra máquina, o para volver antes con lo más urgente
-(`por-partes.sh`, desde #376):
+Con el servidor actual en marcha, el correo o un proyecto se pasan con
+`skyway mudanza` ([MUDANZA.md](MUDANZA.md)), que coordina los dos servidores y sabe
+volver atrás. Lo de este apartado es para cuando **el otro servidor ya no existe** y
+hay que volver antes con lo más urgente (`por-partes.sh`, desde #376):
 
 ```bash
 sudo bash restaurar.sh --sin-correo     # Skyway, sus proyectos y sus webs, en un servidor vacío
@@ -1092,6 +1099,8 @@ en el minuto 20.
   ejecuta como root, igual que las copias (`sudo bash
   scripts/copias/prueba-real.sh`), y la ejecuta la CI
   (`.github/workflows/copias.yml`).
+- `scripts/copias/mudanza*.sh` y sus pruebas (`prueba-mudanza.sh` y
+  `prueba-mudanza-correo.sh`): [MUDANZA.md](MUDANZA.md), §8.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.

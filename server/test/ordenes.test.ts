@@ -359,6 +359,19 @@ describe('ordenes.sh en el host', () => {
     expect(ultimo()).toMatchObject({ resultado: 'rechazada', detalle: expect.stringContaining('máximo') });
   });
 
+  it('con el correo en otro servidor, no lo arranca aquí', () => {
+    fs.writeFileSync(en('mudanza-correo.json'), '{"ip":"192.0.2.7","terminado":"2026-12-23T03:00:00Z"}');
+    for (const orden of [{ accion: 'reiniciar', pieza: 'mailway' }, { accion: 'actualizar', pieza: 'mailway' }, { accion: 'activar', pieza: 'traslado' }]) {
+      dejar(orden);
+      ordenes('atender');
+      expect(estadoPanel().historial[0]).toMatchObject({ resultado: 'rechazada', detalle: expect.stringContaining('192.0.2.7') });
+    }
+    expect(piezas()).toEqual([]);
+    dejar({ accion: 'reiniciar', pieza: 'traefik' });
+    ordenes('atender');
+    expect(piezas()).toHaveLength(1);
+  });
+
   it('el traslado solo consta como correcto si su comprobación también lo es', () => {
     const conFallo = (orden: string) =>
       fs.writeFileSync(

@@ -29,7 +29,7 @@ import { channelsConfigured, probarCanales } from './notify';
 import { ClaveRechazada, probarClave } from './probarclave';
 import { parseProvision } from './provision';
 import { credencialesQonto, leerOrganizacion, qontoConectado } from './qonto';
-import { SECRETO, probarRegistroCloudflare, saldoDondominio, vistaAjustesRegistrador } from './registrador';
+import { SECRETO, probarDondominio, probarRegistroCloudflare, saldoDondominio, vistaAjustesRegistrador } from './registrador';
 import { vistaAjustesRespuestas } from './respuestascorreo';
 import { STRIPE_API, cabeceras } from './stripe';
 import { safeParse } from './util';
@@ -76,6 +76,8 @@ interface Ficha {
   /** null: sin configurar. */
   leer: () => Lectura | null;
   prueba?: Prueba;
+  /** De las que se comprueban en otro módulo: cómo preguntar sin guardar ni avisar. */
+  preguntar?: () => Promise<unknown>;
 }
 
 interface Prueba {
@@ -257,6 +259,7 @@ const FICHAS: readonly Ficha[] = [
       const euros = saldo && new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(saldo.cents / 100);
       return { detalle: euros && `Saldo: ${euros}`, problema: saldoError, comprobadaEn: saldo?.leidoAt };
     },
+    preguntar: probarDondominio,
   },
   {
     id: 'github',
@@ -417,6 +420,11 @@ export function listarConexiones(): Conexion[] {
 /** Dónde se arregla una alerta de este módulo, por su clave (`conexion:<id>`). */
 export const enlaceDeConexion = (dedupe: string | null): string | null => FICHAS.find((f) => claveAviso(f.id) === dedupe)?.enlace ?? null;
 
+function motivoDe(e: unknown, prueba?: Prueba): string {
+  const motivo = esRechazo(e) ? (prueba?.siRechaza ?? 'La clave no es válida o no tiene permiso.') : (e instanceof Error && e.message) || 'El servicio no ha respondido.';
+  return motivo.slice(0, MAX_TEXTO);
+}
+
 async function comprobar(f: Ficha, prueba: Prueba, ahora: number): Promise<void> {
   const antes = huella(prueba.ajustes);
   let error: string | null = null;
@@ -425,7 +433,7 @@ async function comprobar(f: Ficha, prueba: Prueba, ahora: number): Promise<void>
     await prueba.hacer();
   } catch (e) {
     rechazada = esRechazo(e);
-    error = (rechazada ? (prueba.siRechaza ?? 'La clave no es válida o no tiene permiso.') : (e instanceof Error && e.message) || 'El servicio no ha respondido.').slice(0, MAX_TEXTO);
+    error = motivoDe(e, prueba);
   }
   // Leer y escribir va seguido, sin esperas en medio: las que acaban a la vez no se pisan.
   setSetting(AJUSTE, JSON.stringify({ ...comprobaciones(), [f.id]: { huella: antes, at: ahora, error } satisfies Comprobacion }));
@@ -448,6 +456,32 @@ function comprobarLas(toca: (f: Ficha) => boolean, ahora: number): Promise<void>
 /** Las vuelve a comprobar todas ahora. El saldo de Dondominio también, que lleva su propio registro. */
 export async function comprobarConexiones(ahora = Date.now()): Promise<void> {
   await Promise.all([comprobarLas(siempre, ahora), saldoDondominio()]);
+}
+
+export interface RevisionConexion {
+  id: string;
+  nombre: string;
+  /** Si funcionaba la última vez que se comprobó. */
+  funcionaba: boolean;
+  /** Por qué no funciona ahora; null si contesta bien. */
+  error: string | null;
+}
+
+/**
+ * Pregunta ahora a cada servicio configurado, sin guardar el resultado ni avisar.
+ * Es la comprobación de un traslado: el servidor nuevo tiene otra IP, puede estar
+ * en espera y comparte los canales de aviso con el anterior.
+ */
+export async function revisarConexiones(): Promise<RevisionConexion[]> {
+  const antes = new Map(listarConexiones().map((c) => [c.id, c.estado]));
+  const revisar = async (f: Ficha): Promise<RevisionConexion | null> => {
+    const preguntar = f.preguntar ?? f.prueba?.hacer;
+    if (!preguntar || !leer(f)) return null;
+    const estado = antes.get(f.id);
+    const error = await preguntar().then(() => null, (e: unknown) => motivoDe(e, f.prueba));
+    return { id: f.id, nombre: f.nombre, funcionaba: estado === 'conectada' || estado === 'pruebas', error };
+  };
+  return (await Promise.all(FICHAS.map(revisar))).filter((r) => r !== null);
 }
 
 /** Pasada del planificador: solo las que tocan. Nunca lanza. */

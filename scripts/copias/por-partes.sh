@@ -142,6 +142,9 @@ nombres_del_correo() { sed -nE "s/^(MAIL|WEBMAIL|PANEL)_HOSTNAME=[\"']?([^\"']+)
 # (una actualización, por ejemplo) se conecte sin él.
 nombre_propio_del_emparejado() {
   local forzar="$1" env="$MAILWAY_DIR/deploy/.env" antiguos=''
+  # El correo vuelve al servidor de los clientes (mudanza-correo.sh): la copia trae
+  # el nombre del otro, y aquí el token es el de siempre.
+  if [[ -n "${COPIAS_CORREO_DE_VUELTA:-}" ]]; then sed -i '/^MAILWAY_EMPAREJADO_NOMBRE=/d' "$env"; return 0; fi
   grep -q MAILWAY_EMPAREJADO_NOMBRE "$MAILWAY_DIR/deploy/instalar.sh" || antiguos='Mailway en la copia'
   docker exec skyway grep -q -- '--cuenta' server/dist/tools/mailway.js 2>/dev/null || antiguos+="${antiguos:+ y }Skyway en este servidor"
   if [[ -n "$antiguos" && "$forzar" != 1 ]]; then
@@ -215,7 +218,8 @@ restaurar_correo_aqui() {
   if [[ -z "$ip" ]]; then ip="$(ip_publica || true)"; fi
   if [[ -n "$ip" ]]; then con_ip=(--ip "$ip"); fi
   # Abrirla también al arrancar: una preparación cortada de golpe pudo dejarla cerrada.
-  if correo_en_marcha_al_acabar; then abrir_salida_de_correo; else cerrar_salida_de_correo; fi
+  # En una mudanza la abre después mudanza-correo.sh, con las direcciones ya cambiadas.
+  if correo_en_marcha_al_acabar && [[ "${COPIAS_CORREO_SALIDA:-}" != cerrada ]]; then abrir_salida_de_correo; else cerrar_salida_de_correo; fi
   if MAILWAY_PROYECTO="$proyecto" bash "$MAILWAY_DIR/deploy/copias.sh" reaplicar ${con_ip[@]+"${con_ip[@]}"}; then
     # El instalador deja el despliegue del panel en manos de Skyway: si falla, acaba bien.
     [[ -n "$(docker ps -q --filter "volume=$vol_panel")" ]] \
@@ -225,6 +229,7 @@ restaurar_correo_aqui() {
       abrir_salida_de_correo
     else
       rm -f "$(marca_correo)"
+      SALIDA_CERRADA=0
     fi
   else
     die "Mailway no ha terminado de instalarse (el motivo está arriba). Los datos ya están: repite la misma orden."

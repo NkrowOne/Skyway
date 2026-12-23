@@ -329,6 +329,16 @@ describe('Skyway se da a conocer a Mailway', () => {
     expect(llamadas).toHaveLength(0);
   });
 
+  it('no se presenta si la cuenta la lleva otro Skyway: el del servidor de correo no le quita el puesto', async () => {
+    olvidarCuentaConectada();
+    setSetting(SKYWAY_URL_SETTING, 'https://servidor-de-correo.test');
+    setSetting('mailway.cuenta', 'no');
+    const antes = llamadas.length;
+    expect(await conectarCuentaEnMailway()).toBe('no-aplica');
+    expect(llamadas.length).toBe(antes);
+    setSetting('mailway.cuenta', null);
+  });
+
   it('guarda su origen y su nombre una vez, y no vuelve a escribir si no cambia', async () => {
     // Sin dirección del panel todavía no hay nada que presentar.
     olvidarCuentaConectada();

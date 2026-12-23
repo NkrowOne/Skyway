@@ -40,6 +40,7 @@ import {
 import { anotarParadaForzada } from './avisoestrategia';
 import { diagnose } from './diagnose';
 import { dominioPrincipal } from '../dominioprincipal';
+import { enOtroServidor, MOTIVO_EN_OTRO_SERVIDOR } from '../enotroservidor';
 import { emitDeploy, emitDeployFeed, toDeployFeedItem } from '../events';
 import { docker, dockerAvailable, dockerQuery } from '../docker/client';
 import {
@@ -394,6 +395,14 @@ function tailChars(text: string, max: number): string {
   return `[… recortado …]\n${text.slice(nl >= 0 ? nl + 1 : cut)}`;
 }
 
+/** Deja el despliegue recién creado sin ejecutar, con su motivo en el historial. */
+function anularSinEjecutar(deployment: DeploymentRow, motivo: string): DeploymentRow {
+  updateDeployment(deployment.id, { status: 'canceled', error: motivo, finished_at: now() });
+  emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
+  publishFeed(deployment.id);
+  return getDeployment(deployment.id) ?? deployment;
+}
+
 /** Crea un despliegue y lo encola. Devuelve la fila inmediatamente. */
 export function triggerDeploy(
   serviceId: string,
@@ -405,23 +414,21 @@ export function triggerDeploy(
   // la consulta periódica, la API, una web subida, las variables de correo).
   const servicio = getService(serviceId);
   const retenido = servicio ? corteDeServicio(servicio) : null;
+  // Trasladado a otro servidor (o recién llegado y sin activar): igual, venga de donde venga.
+  const fuera = !!servicio && enOtroServidor(servicio.project_id) !== null;
   const deployment = createDeployment(serviceId, trigger, opts.imageTag ?? null, {
     forceBuild: opts.forceBuild,
     targetCommit: opts.targetCommit ?? null,
-    conservarParada: !!retenido,
+    conservarParada: !!retenido || fuera,
   });
+  if (fuera) return anularSinEjecutar(deployment, MOTIVO_EN_OTRO_SERVIDOR);
   if (retenido) {
     retener(deployment.id, retenido);
     return getDeployment(deployment.id) ?? deployment;
   }
   // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
   // esperar a que haya un hueco de build libre.
-  if (deletingServices.has(serviceId)) {
-    updateDeployment(deployment.id, { status: 'canceled', error: DELETING_REASON, finished_at: now() });
-    emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
-    publishFeed(deployment.id);
-    return getDeployment(deployment.id) ?? deployment;
-  }
+  if (deletingServices.has(serviceId)) return anularSinEjecutar(deployment, DELETING_REASON);
   publishFeed(deployment.id);
   void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
   return deployment;

@@ -448,6 +448,51 @@ describe('herramienta mailway: conectar con el token de la entrada estándar', (
       mw.down = false;
     }
   });
+
+  describe('--cuenta no: la cuenta Nubimio la lleva otro Skyway', () => {
+    const cuenta = () => getSetting('mailway.cuenta');
+    const argv = () => ['conectar', '--servicio', panel.slug, '--proyecto', 'correo', '--url', MW_BASE];
+
+    beforeEach(async () => {
+      olvidarMailway();
+      setSetting('mailway.cuenta', null);
+      expect((await conectar([...argv(), '--cuenta', 'no'], `${MW_TOKEN}\n`)).code).toBe(0);
+      expect(cuenta()).toBe('no');
+    });
+    afterEach(() => {
+      setSetting('mailway.cuenta', null);
+      mw.calls.length = 0;
+    });
+
+    it('se conserva al volver a emparejar, y solo --cuenta si se la devuelve', async () => {
+      expect((await conectar(argv(), `${MW_TOKEN}\n`)).code).toBe(0);
+      expect(cuenta()).toBe('no');
+      expect((await conectar([...argv(), '--cuenta', 'si'], `${MW_TOKEN}\n`)).code).toBe(0);
+      expect(cuenta()).toBeNull();
+    });
+
+    it('se conserva al cambiar el token o la dirección en el panel, y al desconectar y conectar de nuevo', async () => {
+      const cambiar = (payload: Json) => app.inject({ method: 'PUT', url: '/api/mailway/config', headers: admin(), payload });
+      expect((await cambiar({ token: `${MW_TOKEN.slice(0, -4)}otro` })).statusCode).toBe(200);
+      expect(cuenta()).toBe('no');
+      expect((await cambiar({ baseUrl: 'https://otra-direccion.example.com' })).statusCode).toBe(200);
+      expect(cuenta()).toBe('no');
+      const fuera = await app.inject({ method: 'POST', url: '/api/mailway/disconnect', headers: admin(), payload: {} });
+      expect(fuera.statusCode).toBe(200);
+      expect((await conectar(argv(), `${MW_TOKEN}\n`)).code).toBe(0);
+      expect(cuenta()).toBe('no');
+    });
+
+    it('una opción que no conoce se rechaza antes de leer el token y de guardar nada', async () => {
+      olvidarMailway();
+      for (const [opcion, valor] of [['--cuentas', 'no'], ['--cuenta', 'quizá']]) {
+        const r = await conectar([...argv(), opcion, valor], `${MW_TOKEN}\n`);
+        expect(r.code).toBe(1);
+        expect(r.leerEntrada).not.toHaveBeenCalled();
+      }
+      expect(leerSecreto('mailway.token')).toBeNull();
+    });
+  });
 });
 
 // ======================= aviso.js =======================

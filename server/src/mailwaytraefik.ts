@@ -38,6 +38,7 @@ import {
   getInfo,
   getTraefikConfig,
   listAllWhitelabelDomains,
+  correoEnOtroServidor,
   mailwayConfigured,
   mailwayProject,
   rememberContainerHosts,
@@ -344,6 +345,8 @@ export interface BridgeStatus {
 interface BridgeState extends BridgeStatus {
   config: TraefikDynamicConfig;
   fetchedAt: number;
+  /** La última vez, el correo estaba en otro servidor. */
+  fuera?: boolean;
 }
 
 /**
@@ -352,6 +355,8 @@ interface BridgeState extends BridgeStatus {
  * 15 s: las peticiones de en medio comparten la última lectura.
  */
 const MIN_INTERVAL_MS = 13_000;
+/** Con el correo en otro servidor solo hacen falta los nombres reservados, y se piden por internet. */
+const INTERVALO_FUERA_MS = 5 * 60_000;
 /** Un mismo aviso en el registro, como mucho cada 10 minutos. */
 const WARN_EVERY_MS = 10 * 60_000;
 
@@ -550,10 +555,20 @@ export async function mailwayTraefikConfig(log?: Logger): Promise<TraefikDynamic
     };
     return config;
   }
-  if (state && Date.now() - state.fetchedAt < MIN_INTERVAL_MS) return state.config;
+  const fuera = correoEnOtroServidor();
+  // Al cambiar de servidor no se espera: mandar aquí a quien ya se ha ido, o al revés, es dejarlo sin correo web.
+  if (state && !!state.fuera === fuera && Date.now() - state.fetchedAt < (fuera ? INTERVALO_FUERA_MS : MIN_INTERVAL_MS)) return state.config;
   if (inflight) return inflight;
 
   inflight = (async () => {
+    if (fuera) {
+      // Las publica el Traefik de aquel servidor. Aquí llevarían a contenedores
+      // parados y pedirían certificados de nombres que ya no apuntan a este. Los
+      // nombres de los clientes se siguen leyendo: nadie más los puede usar.
+      await refreshWhitelabelHosts(log);
+      state = { config: {}, fuera, fetchedAt: Date.now(), syncedAt: state?.syncedAt ?? null, routers: 0, dropped: [], error: null };
+      return state.config;
+    }
     const opts = bridgeOptions();
     // En paralelo y con plazo corto: no retrasa la respuesta a Traefik.
     const nombres = refreshWhitelabelHosts(log);

@@ -1004,6 +1004,17 @@ function euros(cents: number): string {
   return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)} €`;
 }
 
+/** Pregunta a Dondominio sin guardar nada ni avisar: lanza el motivo si no contesta bien (la IP sin autorizar, la clave…). */
+export async function probarDondominio(): Promise<void> {
+  const dd = credDondominio();
+  if (!dd) return;
+  try {
+    await saldoDd(dd);
+  } catch (e) {
+    throw new Error((e instanceof Error ? e.message : 'Dondominio no ha respondido.').split(dd.clave).join('***'));
+  }
+}
+
 /**
  * Consulta el saldo de Dondominio y avisa a la administración si está por
  * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a

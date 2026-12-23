@@ -62,6 +62,12 @@ source "$DIR_COPIAS/certificados.sh"
 source "$DIR_COPIAS/por-partes.sh"
 # shellcheck source=scripts/copias/borrado-correo.sh
 source "$DIR_COPIAS/borrado-correo.sh"
+# shellcheck source=scripts/copias/mudanza.sh
+source "$DIR_COPIAS/mudanza.sh"
+# shellcheck source=scripts/copias/mudanza-correo.sh
+source "$DIR_COPIAS/mudanza-correo.sh"
+# shellcheck source=scripts/copias/mudanza-servidor.sh
+source "$DIR_COPIAS/mudanza-servidor.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -78,6 +84,9 @@ IMAGEN_RCLONE="${COPIAS_IMAGEN_RCLONE:-rclone/rclone:1.76.1}"
 # Las variables COPIAS_* de rutas existen para las pruebas; en un servidor no se definen.
 CONFIG_DIR="${COPIAS_CONFIG_DIR:-/etc/skyway-copias}"
 ESTADO_DIR="${COPIAS_ESTADO_DIR:-/var/lib/skyway-copias}"
+# Las de este servidor, también mientras una mudanza lee las copias de otro (mudanza.sh).
+# shellcheck disable=SC2034
+PROPIO_CONFIG_DIR="$CONFIG_DIR" PROPIO_ESTADO_DIR="$ESTADO_DIR"
 SYSTEMD_DIR="${COPIAS_SYSTEMD_DIR:-/etc/systemd/system}"
 VOLUMEN_CACHE="${COPIAS_VOLUMEN_CACHE:-skyway-copias-cache}"
 VOLUMEN_RCLONE="${COPIAS_VOLUMEN_RCLONE:-skyway-copias-rclone}"
@@ -937,7 +946,11 @@ inventario_mailway() {
   local salida
   salida="$(bash "$MAILWAY_DIR/deploy/copias.sh" inventario 2>/dev/null)" || salida=''
   if [[ -n "$salida" ]] && jq -e '.formato == 1 and .producto == "mailway" and (.volumenes | type == "array")' >/dev/null 2>&1 <<< "$salida"; then
-    printf '%s' "$salida"
+    # Los webmail de cada cliente los sabe Skyway, que publica sus rutas: con ellos,
+    # restaurar el correo en otro servidor trae también sus certificados.
+    local nombres
+    nombres="$(docker exec skyway node server/dist/tools/mudanza.js nombres --pieza correo 2>/dev/null | jq -c '.nombres' 2>/dev/null || true)"
+    jq -c --argjson n "${nombres:-[]}" '.nombres = ((.nombres // []) + $n | unique)' <<< "$salida"
   else
     warn "No se ha podido leer el inventario de Mailway («bash $MAILWAY_DIR/deploy/copias.sh inventario»): sus volúmenes se copian como volúmenes sin regla."
   fi
@@ -1358,6 +1371,7 @@ cmd_copia() {
   localizar_mailway
   reanudar_olvidados
   exigir_servidor_activo "$motivo" || return 0
+  apartar_correo_trasladado
   estado_base
   exigir_conexion "$( [[ "$AUTO" == 1 ]] && echo 5 || echo 1 )"
 
@@ -1892,6 +1906,8 @@ cmd_restaurar() {
       --sin-dns) sin_dns=1;;
       --sin-redesplegar) sin_redesplegar=1;;
       --ip) ip="${2:-}"; shift;;
+      --ipv6) IPV6_NUEVA="${2:-}"; shift;;
+      --preparar) SOLO_PREPARAR=1;;
       --con-config) con_config=1;;
       --forzar) forzar=1;;
       --con-posteriores) posteriores=si;;
@@ -1916,6 +1932,11 @@ cmd_restaurar() {
     [[ -z "$MAILWAY_DIR" ]] || die "Este servidor ya tiene Mailway: «--sin-correo» es para uno nuevo. Aquí, restaura cada parte («restaurar skyway» o «restaurar proyecto»)."
   fi
   [[ "$ARRANCAR_CORREO" == 0 || "$modo" == correo ]] || die "«--arrancar» solo se usa con «restaurar correo»."
+  [[ -z "$IPV6_NUEVA" || "$modo" == todo ]] || die "«--ipv6» solo se usa con «restaurar todo»."
+  if [[ "$SOLO_PREPARAR" == 1 ]]; then
+    [[ "$modo" == todo ]] || die "«--preparar» solo se usa con «restaurar todo»."
+    ! docker inspect skyway >/dev/null 2>&1 || die "«--preparar» es para un servidor vacío, y este ya tiene Skyway."
+  fi
   case "$modo" in
     todo)
       elegir_ejecucion todo "$id" "$fecha" "$interactivo"
@@ -2568,6 +2589,13 @@ restaurar_todo() {
   paso "5/7 Arrancando Skyway"
   local dc='docker compose'
   ( cd "$SKYWAY_DIR" && $dc build ) || die "No se ha podido construir Skyway («cd $SKYWAY_DIR && docker compose build»)."
+  if [[ "$SOLO_PREPARAR" == 1 ]]; then
+    fin_en_curso
+    ok "Preparado con la copia $EJECUCION. No hay nada en marcha aquí y las direcciones no han cambiado."
+    info "El día del cambio, en el servidor actual: sudo skyway mudanza cerrar-servidor"
+    info "Y después aquí, la misma orden sin «--preparar»: solo baja lo que haya cambiado."
+    return 0
+  fi
   if [[ -n "$vol_panel" ]]; then
     # La imagen recién construida (o la de compose) lee las supresiones antes de arrancar el panel.
     local img_compose
@@ -2615,6 +2643,7 @@ restaurar_todo() {
   else
     info "Restaurado desde un kit: configura las copias de este servidor con «sudo skyway copias configurar»."
   fi
+  if [[ -n "$ip_nueva" && "$ip_ant" != "$ip_nueva" ]]; then revisar_conexiones || true; fi
   pasos_manuales "$ip_ant" "$ip_nueva"
 }
 
@@ -2633,8 +2662,10 @@ fusionar_config_copias() {
 
 cambiar_ip() {
   local ant="$1" nueva="$2" sim
+  local -a v6=()
+  [[ -z "$IPV6_NUEVA" ]] || v6=(--ipv6-nueva "$IPV6_NUEVA")
   info "  La copia es de la IP $ant y este servidor tiene la $nueva."
-  sim="$(docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior "$ant" --ip-nueva "$nueva" 2>/dev/null)" || sim=''
+  sim="$(docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior "$ant" --ip-nueva "$nueva" ${v6[@]+"${v6[@]}"} 2>/dev/null)" || sim=''
   if [[ -z "$sim" ]]; then
     warn "  No se ha podido consultar el DNS desde Skyway: cambia la IP en Ajustes y en tu proveedor de DNS."
     return 0
@@ -2642,7 +2673,7 @@ cambiar_ip() {
   jq -r '"  · IP del servidor en Ajustes: \(.serverIp.antes // "—") → \(.serverIp.despues // "—")",
          (if .cloudflare.configurado then (.cloudflare.registros[] | "  · Cloudflare: \(.nombre) → '"$nueva"'\(if .proxied then " (con proxy)" else "" end)") else "  · Cloudflare no está conectado en Skyway: cambia el DNS a mano." end)' <<< "$sim" >&2
   if confirmar "¿Aplicar estos cambios de IP y DNS?"; then
-    docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior "$ant" --ip-nueva "$nueva" --aplicar si >/dev/null \
+    docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior "$ant" --ip-nueva "$nueva" ${v6[@]+"${v6[@]}"} --aplicar si >/dev/null \
       && ok "  IP y DNS actualizados." || warn "  Algún cambio de DNS ha fallado: revísalo en Ajustes → Cloudflare."
   fi
 }
@@ -2653,6 +2684,9 @@ pasos_manuales() {
   titulo "Pendiente a mano"
   info "  · DNS inverso (PTR) de $nueva con el nombre del servidor de correo, en el panel de tu proveedor del servidor."
   info "  · Los dominios cuyo DNS no esté en la cuenta de Cloudflare conectada: registro A → $nueva."
+  if [[ -z "$IPV6_NUEVA" && -n "$(jq -r '.skyway.inventario.ajustes.serverIpv6 // empty' "$MANIFIESTO")" ]]; then
+    info "  · Los registros AAAA (IPv6) siguen en el servidor anterior: cámbialos en Cloudflare o repite con «--ipv6 <dirección>» («--ipv6 ninguna» los retira)."
+  fi
   info "  · Comprueba el puerto 25 de salida en el proveedor nuevo («mailway comprobar»)."
 }
 
@@ -4221,6 +4255,7 @@ main() {
     reanudar) cmd_reanudar;;
     borrado-correo) cmd_borrado_correo "$@";;
     ensayo) cmd_ensayo "$@";;
+    mudanza) cmd_mudanza "$@";;
     mantenimiento) cmd_mantenimiento;;
     proyectos-excluidos) cmd_proyectos_excluidos "$@";;
     datos-recuperacion) cmd_datos_recuperacion;;
