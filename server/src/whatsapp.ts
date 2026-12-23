@@ -18,6 +18,8 @@
  *   devuelve ni cambia datos fiscales.
  * - Antes de cada llamada a Mailway, la pertenencia (`cuentacorreo.ts`).
  * - Los secretos se comparan en tiempo constante y nunca se registran.
+ * - Meta no admite números de cuenta ni documentos de identidad: ni IBAN ni PDF
+ *   por el chat, y los que escribe un cliente se retiran (`whatsappprivacidad.ts`).
  */
 import crypto from 'crypto';
 import { z } from 'zod';
@@ -50,13 +52,14 @@ import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl
 import { createRequest, getRequest, portalRequestSummaries } from './requests';
 import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
-import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
+import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
 import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
-import { servicioOfrecido } from './whatsappservicios';
+import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './whatsappprivacidad';
+import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
-import { conceptoTransferencia, id as newId, titularCuenta, verifyPassword } from './util';
+import { id as newId, verifyPassword } from './util';
 import {
   Boton,
   avisarAdminWhatsapp,
@@ -135,11 +138,11 @@ export function normalizarCodigoCliente(texto: string): string | null {
 
 // ---------- intentos y bloqueos ----------
 
-function registrarIntento(tipo: string, clave: string, ahora = Date.now()): void {
+export function registrarIntento(tipo: string, clave: string, ahora = Date.now()): void {
   negocioRun('INSERT INTO whatsapp_intentos (id, clave, tipo, created_at) VALUES (?, ?, ?, ?)', newId('wit'), clave, tipo, ahora);
 }
 
-function contarIntentos(tipo: string, clave: string, desde: number): number {
+export function contarIntentos(tipo: string, clave: string, desde: number): number {
   return negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_intentos WHERE tipo = ? AND clave = ? AND created_at >= ?', tipo, clave, desde)!.n;
 }
 
@@ -463,7 +466,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   if (!duplicado) {
     primeraVez = nueva || conv.estado === 'cerrada';
     if (conv.estado === 'cerrada') negocioRun("UPDATE whatsapp_conversations SET estado = 'bot', motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
-    const texto = e.tipo === 'boton' || e.tipo === 'lista' ? (e.texto ?? e.botonId ?? '') : textoSinPin(e.waId, e.texto ?? '');
+    const texto = e.tipo === 'boton' || e.tipo === 'lista' ? (e.texto ?? e.botonId ?? '') : retirarDatos(textoSinPin(e.waId, e.texto ?? ''));
     anotarMensaje({ conversation_id: conv.id, wa_id: e.waId, direccion: 'in', autor: 'cliente', tipo: e.tipo, texto, wamid: e.wamid, cita_wamid: e.citaWamid ?? null }, ahora);
   }
   const actual = getConversacion(conv.id)!;
@@ -478,11 +481,12 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
 /** Constancia de lo que el bot ha enviado por su cuenta. */
 export function registrarSalidaDelBot(m: { waId: string; wamid?: string; tipo: string; texto: string }, ahora = Date.now()): void {
   const { conv } = asegurarConversacion(m.waId, ahora);
-  anotarMensaje({ conversation_id: conv.id, wa_id: m.waId, direccion: 'out', autor: 'bot', tipo: m.tipo, texto: m.texto, wamid: m.wamid ?? null, cita_wamid: null }, ahora);
+  anotarMensaje({ conversation_id: conv.id, wa_id: m.waId, direccion: 'out', autor: 'bot', tipo: m.tipo, texto: retirarDatos(m.texto), wamid: m.wamid ?? null, cita_wamid: null }, ahora);
 }
 
 /** El cliente pide una persona: la conversación pasa a `persona` y se avisa a Eduardo. */
-export function derivar(waId: string, motivo: string, ahora = Date.now()): void {
+export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()): void {
+  const motivo = retirarDatos(motivoRecibido);
   const { conv } = asegurarConversacion(waId, ahora);
   negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", motivo.slice(0, 500), ahora, ahora, conv.id);
   anotarMensaje({ conversation_id: conv.id, wa_id: waId, direccion: 'out', autor: 'sistema', tipo: 'derivacion', texto: `Derivada a una persona: ${motivo.slice(0, 500)}`, wamid: null, cita_wamid: null }, ahora);
@@ -643,7 +647,6 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
 
 export const TIPOS_ACCION = [
   'enlace_pago',
-  'transferencia',
   'elegir_dominio',
   'dominio_propio',
   'crear_buzon',
@@ -698,7 +701,6 @@ const textoCambio = z
 
 export const PARAMS_ACCION = {
   enlace_pago: z.object({ facturaId: idCorto }).strict(),
-  transferencia: z.object({ facturaId: idCorto }).strict(),
   elegir_dominio: z.object({ altaId: idCorto, dominio: dominioTexto }).strict(),
   dominio_propio: z.object({ altaId: idCorto, dominio: dominioTexto }).strict(),
   crear_buzon: z.object({ dominio: dominioTexto, usuario: parteLocal, nombre: nombreVisible.optional() }).strict(),
@@ -739,6 +741,7 @@ function altaDeCuenta(ws: WorkspaceRow, altaId: string): AltaRow {
 
 /** Correo de la cuenta en Mailway, con los recursos comprobados contra ella. Sin correo: `no_encontrado`. */
 async function correoDeLaCuenta(ws: WorkspaceRow) {
+  if (!admiteBuzones(ws.id)) throw new WhatsappError(409, 'correo_en_area', 'Los buzones se gestionan en tu Área de clientes, en «Correo».');
   let v;
   try {
     v = await vistaCorreoCuenta(ws.id, { canManage: true });
@@ -764,10 +767,6 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'enlace_pago': {
       const inv = facturaPagable(ws, String(params.facturaId));
       return `¿Te envío el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
-    }
-    case 'transferencia': {
-      const inv = facturaPagable(ws, String(params.facturaId));
-      return `¿Te envío los datos para pagar por transferencia ${textoFactura(inv)}?`;
     }
     case 'elegir_dominio': {
       const a = altaDeCuenta(ws, String(params.altaId));
@@ -818,7 +817,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
-      return `¿Envío este cambio al equipo de Nubimio?\n«${recortado(String(params.texto), 600)}»\nSi tiene un coste adicional, recibirás antes el presupuesto.`;
+      return `¿Envío este cambio al equipo de Nubimio?\n«${recortado(String(params.texto), 600)}»\n${String(params.texto).includes(DATO_RETIRADO) ? 'Por seguridad, he retirado un número de cuenta, de tarjeta o de documento de identidad.\n' : ''}Si tiene un coste adicional, recibirás antes el presupuesto.`;
     }
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
@@ -873,14 +872,16 @@ export async function proponerAccion(waId: string, tipo: TipoAccion, params: unk
     avisarAdminWhatsapp({ clave: `tope_acciones:${Math.floor(ahora / DIA)}`, texto: `Se ha alcanzado el tope diario de ${tope} acciones del WhatsApp.` });
     throw new WhatsappError(429, 'tope_acciones', 'Se ha alcanzado el máximo de acciones de hoy.');
   }
-  const resumen = await prepararAccion(ws, tipo, parsed.data as Record<string, unknown>);
+  const datos: Record<string, unknown> = { ...parsed.data };
+  if (tipo === 'cambio_web') datos.texto = retirarDatos(String(datos.texto)).slice(0, 2000);
+  const resumen = await prepararAccion(ws, tipo, datos);
   const id = crypto.randomBytes(16).toString('base64url');
   negocioRun(
     `INSERT INTO whatsapp_acciones (id, tipo, params, workspace_id, wa_id, resumen, expires_at, used_at, resultado, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
     id,
     tipo,
-    JSON.stringify(parsed.data),
+    JSON.stringify(datos),
     ws.id,
     waId,
     resumen,
@@ -932,42 +933,21 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
 async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknown>): Promise<ResultadoAccion> {
   const { tipo } = a;
   switch (tipo) {
-    case 'enlace_pago':
-    case 'transferencia': {
+    case 'enlace_pago': {
       const inv = facturaPagable(ws, String(p.facturaId));
-      const perfil = getBillingProfile();
-      if (tipo === 'transferencia' && perfil.iban) {
-        const titular = titularCuenta(perfil);
-        return {
-          resultado: 'hecho',
-          texto: [
-            `Estos son los datos para pagar por transferencia ${textoFactura(inv)}:`,
-            `IBAN: ${perfil.iban}${perfil.bic ? ` (BIC ${perfil.bic})` : ''}`,
-            titular ? `Titular: ${titular}` : '',
-            `Importe: ${euros(pendienteDeFactura(inv))}`,
-            `Concepto: ${conceptoTransferencia(inv.number ?? '')}`,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        };
-      }
-      if (tipo === 'transferencia' && !transferenciaStripeDisponible()) {
-        return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo darte los datos de la transferencia. Una persona del equipo te los enviará.' };
-      }
       const urls = urlsDeVuelta(undefined, vueltaFacturasAreaClientes());
       if (!urls) return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo generar el enlace de pago. Una persona del equipo te lo enviará.' };
-      // Con la transferencia de Stripe, la sesión ofrece también la transferencia (sus datos los da Stripe).
       const r = await enlaceStripeFactura(inv, {
         ...urls,
         emitirBorrador: false,
-        soloTarjeta: tipo === 'enlace_pago',
+        soloTarjeta: true,
         alRegistrar: (accion, detail) =>
           auditSystem(accion === 'caducado' ? 'whatsapp_enlace_pago_caducado' : 'whatsapp_enlace_pago', `${inv.number ?? inv.id} · ${detail}`, { type: 'invoice', id: inv.id }),
       });
       if (!r.ok) return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo generar el enlace de pago. Una persona del equipo te lo enviará.' };
       return {
         resultado: 'hecho',
-        texto: tipo === 'enlace_pago' ? `Aquí tienes el enlace para pagar con tarjeta ${textoFactura(inv)}:` : `Aquí tienes el enlace para pagar por transferencia ${textoFactura(inv)}:`,
+        texto: `Aquí tienes el enlace para pagar con tarjeta ${textoFactura(inv)}:`,
         url: r.url,
         boton: 'Pagar ahora',
       };
@@ -1337,16 +1317,21 @@ export function diaMadrid(ms: number): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
 }
 
-export type UsoIa = { permitido: true } | { permitido: false; motivo: 'no_verificado' | 'numero' | 'global' };
+/** `texto`: el mensaje sin los datos que no van a la IA. `persona`: lo contesta una persona (`motivoReservado`). */
+export type UsoIa = { permitido: true; texto: string } | { permitido: false; motivo: 'no_verificado' | 'numero' | 'global' | 'persona' };
 
 /**
  * Un uso de la IA para un número verificado, si quedan: por número y día
  * (`topeIaPorNumero`) y entre todos (`topeIaDiario`). Persistente: el bot
  * pregunta antes de cada llamada y, si no, sigue con el menú sin IA. Con el
- * tope global agotado, un aviso a la administración al día.
+ * tope global agotado, un aviso a la administración al día. Lo reservado, en
+ * este mensaje o en los del historial, no llega a la IA ni gasta un uso.
  */
-export function usarIa(waId: string, ahora = Date.now()): UsoIa {
-  if (!cuentaDeNumero(waId)) return { permitido: false, motivo: 'no_verificado' };
+export function usarIa(waId: string, mensaje: { wamid: string; texto: string }, ahora = Date.now()): UsoIa {
+  const ws = cuentaDeNumero(waId);
+  if (!ws) return { permitido: false, motivo: 'no_verificado' };
+  const delCliente = historialDe(waId, mensaje.wamid, ahora).filter((m) => m.escrito).map((m) => m.texto);
+  if ([mensaje.texto, ...delCliente].some((t) => motivoReservado(t, ws))) return { permitido: false, motivo: 'persona' };
   const a = leerAjustesWhatsapp();
   const dia = diaMadrid(ahora);
   const delNumero = negocioGet<{ n: number }>('SELECT n FROM whatsapp_ia_usos WHERE dia = ? AND wa_id = ?', dia, waId)?.n ?? 0;
@@ -1357,7 +1342,7 @@ export function usarIa(waId: string, ahora = Date.now()): UsoIa {
     return { permitido: false, motivo: 'global' };
   }
   negocioRun('INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES (?, ?, 1) ON CONFLICT(dia, wa_id) DO UPDATE SET n = n + 1', dia, waId);
-  return { permitido: true };
+  return { permitido: true, texto: retirarDatos(mensaje.texto) };
 }
 
 // ---------- tareas periódicas ----------

@@ -519,6 +519,8 @@ describe('buzón adicional', () => {
     await revisar();
     const waId = `346000009${String(n).padStart(2, '0')}`;
     negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, 'telefono', ?, 1)", `wan_${n}`, c.ws.id, waId, Date.now());
+    // Por WhatsApp, los buzones exigen el contrato de encargo 1.3.
+    negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '1.3', 'https://nubimio.test/c', ?, 'client_link')", `ac_${n}`, c.ws.id, Date.now());
     const d = mw.domains.find((x) => x.id === c.domainId)!.domain;
     olvidarCorreoCuenta();
     const pedirBuzon = () => proponerAccion(waId, 'crear_buzon', { dominio: d, usuario: 'ana' });

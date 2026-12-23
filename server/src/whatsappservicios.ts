@@ -1,6 +1,6 @@
 /**
  * Lo que el bot de WhatsApp consulta y ofrece además de la ficha: los servicios
- * que se pueden pedir, los PDF de la cuenta, las visitas de sus webs y los
+ * que se pueden pedir, las facturas y presupuestos de la cuenta, las visitas de sus webs y los
  * últimos mensajes de la conversación.
  *
  * - Todo recibe la cuenta ya resuelta por el número verificado
@@ -10,14 +10,17 @@
  * - Lo que no es de la cuenta devuelve null, y quien llama responde
  *   `no_encontrado` sin decir por qué.
  */
+import { portalPublicUrl } from './brandmail';
 import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
 import { getInvoice, listProducts, listSubscriptions, listWorkspaceProjects, negocioAll, negocioGet } from './db';
-import { getPortalQuoteForWorkspace, quotePdf, quotePublicUrl } from './quotes';
-import { invoiceFilename, invoicePdf } from './routes/billing';
+import { getPortalQuoteForWorkspace, quotePublicUrl, reenviarPresupuesto } from './quotes';
+import { sendInvoiceEmail } from './routes/billing';
 import { accountCurrency, quotableProduct } from './routes/launch';
 import { ProductRow, WorkspaceRow } from './types';
 import { detalleDeWeb, registroDeVisitasActivo, websQueMiden } from './visitas';
+import { WhatsappError, contarIntentos, correoEnmascarado, registrarIntento } from './whatsapp';
+import { motivoReservado, retirarDatos } from './whatsappprivacidad';
 
 const DIA = 86_400_000;
 
@@ -137,33 +140,45 @@ export function servicioOfrecido(ws: WorkspaceRow, clave: string): ServicioConPr
   return serviciosPara(ws).find((s) => s.clave === clave) ?? null;
 }
 
-// ---------- documentos en PDF ----------
+// ---------- facturas y presupuestos ----------
+
+/** Correos con un documento que una cuenta puede pedir por WhatsApp en un día. */
+export const DOCUMENTOS_POR_CUENTA_Y_DIA = 10;
 
 export interface DocumentoChat {
-  nombre: string;
-  /** PDF en base64. */
-  contenido: string;
   texto: string;
-  /** Página del presupuesto, donde se acepta. */
   url?: string;
+  /** Título del botón que abre `url` (20 caracteres como mucho). */
+  boton?: string;
 }
 
-/** Una factura emitida o un presupuesto enviado de la cuenta; null si no es suyo o no existe para el cliente. */
-export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'presupuesto', id: string): Promise<DocumentoChat | null> {
-  if (tipo === 'factura') {
-    const inv = getInvoice(id);
-    if (!inv || inv.workspace_id !== ws.id || inv.status === 'draft') return null;
-    return { nombre: invoiceFilename(inv), contenido: (await invoicePdf(inv)).toString('base64'), texto: `Factura ${inv.number ?? ''}`.trim() };
+/**
+ * Una factura emitida o un presupuesto enviado de la cuenta: su página o el PDF
+ * por correo. Nunca el PDF en el chat: lleva el NIF y el IBAN completos, y la
+ * norma de Meta no los admite (Legal, 23-12-2026). El correo va siempre a la
+ * dirección de la cuenta o del presupuesto, nunca a una escrita en el chat.
+ */
+export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'presupuesto', id: string, como: 'correo' | 'enlace'): Promise<DocumentoChat | null> {
+  const inv = tipo === 'factura' ? getInvoice(id) : undefined;
+  const q = tipo === 'presupuesto' ? getPortalQuoteForWorkspace(ws.id, id) : undefined;
+  if (inv ? inv.workspace_id !== ws.id || inv.status === 'draft' : !q) return null;
+  const nombre = inv ? `la factura ${inv.number ?? ''}`.trim() : `el presupuesto ${q!.number}`;
+  if (como === 'enlace') {
+    const base = portalPublicUrl();
+    const url = inv ? (base ? `${base}/clientes/facturas` : null) : quotePublicUrl(q!);
+    if (!url) throw new WhatsappError(409, 'sin_enlace', 'Perdona, ahora no puedo abrir esa página. Una persona del equipo puede ayudarte.');
+    if (inv) return { texto: `Puedes ver ${nombre} en tu Área de clientes, en «Facturas»:`, url, boton: 'Ver factura' };
+    return { texto: q!.status === 'sent' ? `Aquí puedes revisar ${nombre} con calma y aceptarlo:` : `Aquí puedes ver ${nombre}:`, url, boton: 'Ver presupuesto' };
   }
-  const q = getPortalQuoteForWorkspace(ws.id, id);
-  if (!q) return null;
-  const url = quotePublicUrl(q);
-  return {
-    nombre: `presupuesto-${q.number.replace(/[^A-Za-z0-9._-]/g, '-')}.pdf`,
-    contenido: (await quotePdf(q)).toString('base64'),
-    texto: `Presupuesto ${q.number}`,
-    ...(url ? { url } : {}),
-  };
+  const destino = (inv ? ws.billing_email : q!.email)?.trim();
+  if (!destino) throw new WhatsappError(409, 'sin_correo', 'Tu cuenta no tiene un correo al que enviar el documento. Una persona del equipo puede ayudarte.');
+  if (contarIntentos('documento', ws.id, Date.now() - DIA) >= DOCUMENTOS_POR_CUENTA_Y_DIA) {
+    throw new WhatsappError(409, 'tope_documentos', 'Hoy ya te he enviado varios documentos por correo. Puedes verlos todos en tu Área de clientes.');
+  }
+  registrarIntento('documento', ws.id);
+  const r = inv ? await sendInvoiceEmail(inv, { manual: true }) : await reenviarPresupuesto(q!);
+  if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Perdona, ahora no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
+  return { texto: `¡Hecho! Te he enviado ${nombre} en PDF a ${correoEnmascarado(destino)}.` };
 }
 
 // ---------- visitas ----------
@@ -204,12 +219,14 @@ const SOLO_CIFRAS = /^\D{0,6}\d(?:[\s-]?\d){3,11}\D{0,3}$/;
  * Los últimos mensajes de la conversación, para que la IA entienda «sí, esa».
  * Solo los de las últimas 24 horas y posteriores a la vinculación del número:
  * lo que se dijo antes de verificarse, o con el número en otra cuenta, no sale.
+ * Tampoco lo reservado que escribió una persona del equipo. `escrito`: lo escribió
+ * el cliente, no es el título de un botón.
  */
-export function historialDe(waId: string, wamid: string, ahora = Date.now()): { autor: 'cliente' | 'bot' | 'persona'; texto: string }[] {
+export function historialDe(waId: string, wamid: string, ahora = Date.now()): { autor: 'cliente' | 'bot' | 'persona'; texto: string; escrito: boolean }[] {
   const numero = negocioGet<{ verified_at: number }>('SELECT verified_at FROM whatsapp_numbers WHERE wa_id = ?', waId);
   if (!numero) return [];
-  return negocioAll<{ autor: 'cliente' | 'bot' | 'persona'; texto: string }>(
-    `SELECT autor, texto FROM whatsapp_messages
+  return negocioAll<{ autor: 'cliente' | 'bot' | 'persona'; tipo: string; texto: string }>(
+    `SELECT autor, tipo, texto FROM whatsapp_messages
       WHERE wa_id = ? AND created_at >= ? AND autor IN ('cliente', 'bot', 'persona') AND texto <> '' AND (wamid IS NULL OR wamid <> ?)
       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
     waId,
@@ -218,6 +235,6 @@ export function historialDe(waId: string, wamid: string, ahora = Date.now()): { 
     MAX_HISTORIAL,
   )
     .reverse()
-    .filter((m) => !SOLO_CIFRAS.test(m.texto))
-    .map((m) => ({ autor: m.autor, texto: m.texto.slice(0, MAX_TEXTO_HISTORIAL) }));
+    .filter((m) => !SOLO_CIFRAS.test(m.texto) && !(m.autor === 'persona' && motivoReservado(m.texto, undefined)))
+    .map((m) => ({ autor: m.autor, texto: retirarDatos(m.texto).slice(0, MAX_TEXTO_HISTORIAL), escrito: m.autor === 'cliente' && m.tipo === 'texto' }));
 }

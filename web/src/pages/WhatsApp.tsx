@@ -556,7 +556,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           <Field label="Tope diario de respuestas con IA por número" hint="Para cada cliente. Con 0, sin IA.">
             <input className="input" inputMode="numeric" value={f.topeIaPorNumero} onChange={(e) => set('topeIaPorNumero', e.target.value)} />
           </Field>
-          <Field label="Tope diario de acciones" hint="Pagos, transferencias, buzones y dominios propuestos por el bot.">
+          <Field label="Tope diario de acciones" hint="Pagos, solicitudes, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />
           </Field>
           <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">

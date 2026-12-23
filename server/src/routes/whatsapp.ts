@@ -52,6 +52,7 @@ import {
   vistaNumero,
 } from '../whatsapp';
 import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } from '../whatsappservicios';
+import { admiteBuzones } from '../whatsappprivacidad';
 import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
@@ -316,7 +317,8 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       if (!ws) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
-      return ficha;
+      // Los buzones son datos de los empleados del cliente: por aquí, solo con el contrato que lo recoge.
+      return admiteBuzones(ws.id) ? ficha : { ...ficha, correo: null, correoEnArea: true };
     });
 
     /** La cuenta del número verificado; sin ella, `no_verificado`. */
@@ -330,7 +332,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const b = parse(z.object(conPrueba).strict(), req.body);
       probar(b);
       cuentaDe(b.waId);
-      return { mensajes: historialDe(b.waId, b.wamid) };
+      return { mensajes: historialDe(b.waId, b.wamid).map(({ autor, texto }) => ({ autor, texto })) };
     });
 
     // También para quien no es cliente: sin cuenta, los servicios para empezar, con los precios públicos.
@@ -347,21 +349,21 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/documento', async (req) => {
-      const b = parse(z.object({ ...conPrueba, tipo: z.enum(['factura', 'presupuesto']), id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, 'El identificador no es válido.') }).strict(), req.body);
-      // Un PDF por mensaje del cliente.
+      const b = parse(z.object({ ...conPrueba, tipo: z.enum(['factura', 'presupuesto']), como: z.enum(['correo', 'enlace']), id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, 'El identificador no es válido.') }).strict(), req.body);
+      // Un documento por mensaje del cliente.
       probar(b, 'documento');
-      const doc = await documentoDeCuenta(cuentaDe(b.waId), b.tipo, b.id);
+      const doc = await documentoDeCuenta(cuentaDe(b.waId), b.tipo, b.id, b.como);
       if (!doc) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
-      anotar(req, 'whatsapp_documento', { type: b.tipo === 'factura' ? 'invoice' : 'quote', id: b.id });
+      anotar(req, 'whatsapp_documento', { type: b.tipo === 'factura' ? 'invoice' : 'quote', id: b.id, detail: b.como });
       return doc;
     });
 
     bot.post('/api/whatsapp/bot/ia', async (req) => {
       const b = parse(z.object(conPrueba).strict(), req.body);
       // Una respuesta con IA por mensaje de texto del cliente.
-      probar(b, 'ia', esTexto);
-      const r = usarIa(b.waId);
-      if (!r.permitido) anotar(req, 'whatsapp_tope_ia', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: r.motivo });
+      const m = probar(b, 'ia', esTexto);
+      const r = usarIa(b.waId, { wamid: b.wamid, texto: m.texto });
+      if (!r.permitido) anotar(req, r.motivo === 'persona' ? 'whatsapp_ia_persona' : 'whatsapp_tope_ia', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: r.motivo });
       return r;
     });
 

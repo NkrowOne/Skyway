@@ -1618,6 +1618,13 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
   return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
 }
 
+/** El mismo presupuesto, otra vez a su correo (lo pide el cliente por WhatsApp). No cambia su estado ni su versión. */
+export async function reenviarPresupuesto(q: QuoteRow): Promise<{ ok: true } | { ok: false; error: string }> {
+  const r = await emailQuoteToClient(q, quotePublicUrl(q));
+  if (r.ok) addEvent(q.id, 'emailed', 'sistema', `Enviado a ${q.email}, a petición del cliente`, q.version);
+  return r;
+}
+
 async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensaje?: string; clave?: string } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };

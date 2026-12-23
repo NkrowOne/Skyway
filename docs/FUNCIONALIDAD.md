@@ -4933,7 +4933,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   `401 prueba_invalida`, otro mensaje o contenido `403 prueba_no_corresponde`,
   más de 10 minutos `403 prueba_caducada`, reutilizada `409 prueba_usada`.
   La prueba nunca se guarda ni se registra (puede llevar el PIN).
-- Acciones (`enlace_pago`, `transferencia`, `elegir_dominio`,
+- Acciones (`enlace_pago`, `elegir_dominio`,
   `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
   `contratar`, `cambio_web`, `aviso_transferencia`):
   se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
@@ -4971,10 +4971,25 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
   responde a un número sin cuenta: son precios públicos.
-- **PDF** (`documento`): solo facturas emitidas y presupuestos enviados de la
-  cuenta, uno por mensaje del cliente (consume la prueba) y con su apunte en
-  la auditoría. Lo ajeno, un borrador o lo que no existe responde lo mismo
+- **Lo que no pasa por Meta** (Legal, 23-12-2026; `whatsappprivacidad.ts`): su
+  norma no admite documentos de identidad, tarjetas ni cuentas completas. Ni el
+  PDF de una factura o de un presupuesto ni el IBAN salen por el chat: la
+  transferencia se consulta en el Área de clientes. Los números de cuenta, de
+  tarjeta, DNI y NIE que escribe el cliente se sustituyen por «[dato retirado]»
+  antes de guardarlos y antes de la IA.
+- **Facturas y presupuestos** (`documento`): solo facturas emitidas y presupuestos
+  enviados de la cuenta, con un enlace o en PDF al correo de la cuenta (nunca a
+  uno escrito en el chat). Uno por mensaje del cliente (consume la prueba), 10
+  correos por cuenta y día (`409 tope_documentos`) y con su apunte en la
+  auditoría. Lo ajeno, un borrador o lo que no existe responde lo mismo
   (`404 no_encontrado`).
+- **Buzones y alias**: solo con el contrato de encargo 1.3 o posterior aceptado y
+  vigente (`admiteBuzones`). Sin él, la ficha del bot lleva `correo: null` y
+  `correoEnArea: true`, y sus acciones responden `409 correo_en_area`.
+- **Lo que contesta una persona**: `POST /ia` aplica al mensaje y a lo que escribió
+  el cliente en el historial el filtro del correo (`motivoAMano`, con el nombre de
+  la cuenta). Si da un motivo, responde `motivo: 'persona'`, no gasta un uso y el
+  bot deriva la conversación.
 - **Historial** para la IA: los 10 últimos mensajes de las últimas 24 horas y
   posteriores a la vinculación del número, sin los que solo llevan cifras
   (códigos).
@@ -4983,7 +4998,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - Topes de IA (`POST /ia`, antes de cada uso de la IA): por número y día de
   Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
   (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
-  `{ permitido }` (y `motivo`: `numero`, `global` o `no_verificado`); al
+  `{ permitido, texto }` (`texto`, el mensaje que puede leer la IA) o `{ permitido:
+  false, motivo }` (`numero`, `global`, `no_verificado` o `persona`); al
   agotar el global, un aviso a la administración al día.
 - PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
   redactado («pin ······») y Skyway redacta además cualquier texto del número
@@ -5028,8 +5044,8 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
 | `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
 | `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, masVistas }] }`. |
-| `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', id }` → `{ nombre, contenido (PDF en base64), texto, url? }`. |
-| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, motivo? }`. |
+| `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', como: 'correo'\|'enlace', id }` → `{ texto, url?, boton? }`. |
+| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
 | `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
