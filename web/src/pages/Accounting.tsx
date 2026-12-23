@@ -25,7 +25,6 @@ export default function AccountingPage() {
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Contabilidad"
         actions={
           <AccionesSecundarias acciones={[{ texto: 'Exportar CSV', icono: <Download size={15} aria-hidden />, onClick: () => descargar('/api/accounting/export.csv') }]} />
@@ -33,7 +32,7 @@ export default function AccountingPage() {
         className="mb-5"
       />
 
-      <Tabs tabs={[...PESTANAS]} active={tab} onChange={(k) => navigate(rutaContabilidad(k as Pestana))} className="mb-6" />
+      <Tabs enPagina tabs={[...PESTANAS]} active={tab} onChange={(k) => navigate(rutaContabilidad(k as Pestana))} className="mb-6" />
 
       {/* `key`: cada pestaña se monta de nuevo, con su aparición y sus filtros leídos de la URL. */}
       <div key={tab} className="tab-in">

@@ -1168,27 +1168,32 @@ export default function DomainsEditor({
           // Activado en el panel, pero Traefik tiene un correo que Let's Encrypt
           // rechaza: se sirve por HTTP en vez de redirigir a un HTTPS sin
           // certificado válido.
-          <Chip size="sm" tone="err" dot>
-            TLS bloqueado:{' '}
+          <>
+            <Chip size="sm" tone="err" dot>
+              TLS bloqueado
+            </Chip>
             {isAdmin ? (
               <Link to="/settings" className="text-acc-soft hover:underline">
-                el correo de Let's Encrypt del servidor no es válido
+                El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              'el administrador debe corregir el correo de Let\'s Encrypt del servidor'
+              <span>El administrador debe corregir el correo de Let's Encrypt del servidor.</span>
             )}
-          </Chip>
+          </>
         ) : (
-          <Chip size="sm" tone="warn" dot>
-            Sin TLS:{' '}
+          // La explicación va fuera del chip, que no se parte: dentro, a 320 px se salía de la pantalla.
+          <>
+            <Chip size="sm" tone="warn" dot>
+              Sin TLS
+            </Chip>
             {isAdmin ? (
               <Link to="/settings" className="text-acc-soft hover:underline">
                 Ajustes → Let's Encrypt
               </Link>
             ) : (
-              'el administrador debe activar Let\'s Encrypt'
+              <span>El administrador debe activar Let's Encrypt.</span>
             )}
-          </Chip>
+          </>
         )}
         <span>Los dominios se aplican al guardar y volver a desplegar.</span>
       </div>

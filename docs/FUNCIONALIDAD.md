@@ -3890,10 +3890,16 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 - El texto y el remitente no se guardan: se leen del buzón en cada consulta.
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
-- Cada mensaje que espera respuesta avisa por correo a la administración, sin el
-  texto ni la dirección; los de una misma pasada van juntos. `aviso_at` dice
-  cuándo salió, y el que falla se repite (`avisoseguro.ts`). Además, los que
-  siguen sin atender figuran en «Pendiente»; a las 48 horas, como urgentes.
+- Cada mensaje que espera respuesta avisa por correo a la administración antes de
+  que se le conteste (Eduardo, 22-12-2026). El aviso sale cuando la IA lo ha
+  leído y dice qué quiere («Panadería PRUEBA pide información»), sin el texto, el
+  resumen ni la dirección. Con la IA sin configurar o tras una hora sin poder
+  leerlo, sale igual y dice solo que ha respondido. Un «no» y una respuesta
+  automática no avisan. Los de una misma pasada van juntos. `aviso_at` dice
+  cuándo salió, y el que falla se repite (`avisoseguro.ts`).
+- Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
+  urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
+  hasta cinco; los demás van juntos (`respuestas_sin_atender`).
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
@@ -3955,14 +3961,20 @@ sesiones de agente no pueden ver datos personales de los clientes:
   correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
   con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
-  entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
-  sin confirmarlo, a un remitente que no se ha podido comprobar.
+  entre corchetes sin completar, sin la firma, dos veces ni, sin confirmarlo, a un
+  remitente que no se ha podido comprobar. A quien está de baja tampoco, salvo
+  con `excepcionBaja`: la persona confirma que pide una confirmación, pregunta por
+  sus datos, se queja o ha vuelto a escribir (Legal), y queda en la auditoría.
+- Ninguna ruta contesta por su cuenta: el texto es una sugerencia
+  (`respuestaspanel.ts`). A un negocio interesado se le añade el enlace de su
+  presupuesto, si ya está enviado, y firma el titular de «Remitente y dominios».
+  Sin presupuesto queda `[enlace del presupuesto]`, que impide el envío.
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
-| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |

@@ -3,10 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { FileText, Plus } from 'lucide-react';
 import { api } from '../api';
-import { BarraLista, Buscador, FilaFiltros, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
-import { Button, Chip, EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui';
-import { QuoteRow } from '../components/negocio/FilaPresupuesto';
-import { COLUMNAS_PRESUPUESTOS, QUOTE_STATUS_LABEL, QUOTE_STATUS_ORDER, QuoteListResponse, QuoteStatus } from '../negocio';
+import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, OpcionFiltro, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
+import { Button, EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui';
+import { QuoteRow, REJILLA_PRESUPUESTOS } from '../components/negocio/FilaPresupuesto';
+import { COLUMNAS_PRESUPUESTOS, QUOTE_STATUS_ORDER, QUOTE_STATUS_PLURAL, QuoteListResponse, QuoteStatus } from '../negocio';
 import { ordenarPor } from '../orden';
 import { cx } from '../utils';
 
@@ -41,15 +41,20 @@ export default function PresupuestosPage() {
     enabled: !!estado,
     placeholderData: (prev) => prev,
   });
+  // Qué estados tienen algún presupuesto, sin la búsqueda: los vacíos no se ofrecen. Es la misma
+  // consulta con la que se abre la página, así que casi siempre ya está en la caché.
+  const enTotal = useQuery({ queryKey: ['quotes', '', ''], queryFn: () => api.get<QuoteListResponse>('/quotes') });
   const counts = (estado ? todos.data?.counts : lista.data?.counts) ?? {};
-  const total = QUOTE_STATUS_ORDER.reduce((n, s) => n + (counts[s] ?? 0), 0);
+  const opciones: OpcionFiltro<'' | QuoteStatus>[] = [
+    { key: '', label: 'Todos', cuenta: QUOTE_STATUS_ORDER.reduce((n, s) => n + (counts[s] ?? 0), 0) },
+    ...QUOTE_STATUS_ORDER.map((s) => ({ key: s, label: QUOTE_STATUS_PLURAL[s], cuenta: counts[s] ?? 0, cuantas: enTotal.data?.counts[s] ?? 0 })),
+  ];
 
   const quotes = useMemo(() => ordenarPor(lista.data?.quotes ?? [], orden), [lista.data, orden]);
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Presupuestos"
         actions={
           <Button onClick={() => navigate('/quotes/new')}>
@@ -66,20 +71,11 @@ export default function PresupuestosPage() {
         <BarraLista
           className="border-b border-line px-4 py-3"
           filtros={
-            <FilaFiltros etiqueta="Filtrar por estado">
-              <Chip active={estado === ''} onClick={() => setEstado('')}>
-                Todos <span className="tnum text-subtle">{total}</span>
-              </Chip>
-              {QUOTE_STATUS_ORDER.map((s) => (
-                <Chip key={s} active={estado === s} onClick={() => setEstado(s)}>
-                  {QUOTE_STATUS_LABEL[s]} <span className="tnum text-subtle">{counts[s] ?? 0}</span>
-                </Chip>
-              ))}
-            </FilaFiltros>
+            <FiltroUnico etiqueta="Filtrar por estado" valor={estado} onChange={setEstado} opciones={opciones} />
           }
         >
           <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar presupuestos" marcador="Número, cliente o título" />
-          <SelectorOrden orden={orden} onChange={setOrden} />
+          <SelectorOrden orden={orden} onChange={setOrden} conCabecera />
         </BarraLista>
 
         {lista.isError ? (
@@ -121,11 +117,20 @@ export default function PresupuestosPage() {
             />
           )
         ) : (
-          <div className={cx('divide-y divide-line transition-opacity', lista.isFetching && 'opacity-70')}>
-            {quotes.map((q) => (
-              <QuoteRow key={q.id} q={q} />
-            ))}
-          </div>
+          <>
+            <CabeceraLista rejilla={REJILLA_PRESUPUESTOS}>
+              <ColumnaOrden orden={orden} clave="cliente" onChange={setOrden} className="justify-self-start" />
+              <ColumnaOrden orden={orden} clave="fecha" onChange={setOrden} className="justify-self-start" />
+              <span>Estado</span>
+              <span>Válido hasta</span>
+              <ColumnaOrden orden={orden} clave="total" onChange={setOrden} className="justify-self-end" />
+            </CabeceraLista>
+            <div className={cx('divide-y divide-line transition-opacity', lista.isFetching && 'opacity-70')}>
+              {quotes.map((q) => (
+                <QuoteRow key={q.id} q={q} />
+              ))}
+            </div>
+          </>
         )}
       </section>
     </div>

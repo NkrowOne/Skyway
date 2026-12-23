@@ -141,7 +141,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
-  «…». Sin párrafos que expliquen la pantalla.
+  «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
+  primero, el estado normal en gris, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).

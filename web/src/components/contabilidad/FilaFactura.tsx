@@ -3,13 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Check, CreditCard, Download, FileCheck, MoreHorizontal, Send } from 'lucide-react';
 import { Orden } from '../../orden';
 import { cx, fmtDate, fmtMoney } from '../../utils';
-import { ColumnaOrden, descargar } from '../listas';
+import { CabeceraLista, ColumnaOrden, descargar } from '../listas';
 import { Button, Chip, Menu, MenuItem, StatusBadge } from '../ui';
 import { AccionesFactura } from './AccionesFactura';
 import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento } from './contabilidad';
 
 /** Columnas de la lista en escritorio; la cabecera y cada fila usan la misma rejilla. */
-export const REJILLA_FACTURAS = 'lg:grid-cols-[140px_minmax(0,1fr)_176px_112px_150px_68px] lg:gap-x-4';
+const REJILLA_FACTURAS = 'lg:grid-cols-[minmax(0,1fr)_140px_172px_116px_164px_68px] lg:gap-x-4';
 
 /**
  * Cabecera de columnas: solo en escritorio, donde la fila es una rejilla. Con
@@ -20,14 +20,12 @@ export function CabeceraFacturas({ orden, onOrden }: { orden?: Orden<FacturaCont
   const columna = (clave: string, texto: string, className?: string) =>
     orden && onOrden ? <ColumnaOrden orden={orden} clave={clave} onChange={onOrden} className={className} /> : <span className={className}>{texto}</span>;
   return (
-    <div className={cx('hidden border-b border-line px-4 py-2 eyebrow text-subtle lg:grid', REJILLA_FACTURAS)} aria-hidden={orden ? undefined : true}>
-      {columna('fecha', 'Factura', 'justify-self-start')}
+    <CabeceraLista rejilla={REJILLA_FACTURAS}>
       {columna('cliente', 'Cliente', 'justify-self-start')}
+      {columna('fecha', 'Factura', 'justify-self-start')}
       <span>Estado</span>
       {columna('importe', 'Importe', 'justify-self-end')}
-      <span />
-      <span />
-    </div>
+    </CabeceraLista>
   );
 }
 
@@ -35,12 +33,12 @@ export function CabeceraFacturas({ orden, onOrden }: { orden?: Orden<FacturaCont
 function detalleEstado(inv: FacturaContable): string {
   if (inv.status === 'issued') return textoVencimiento(inv);
   if (inv.status === 'paid') {
-    // La etiqueta ya dice «Pagada»: aquí va solo cuándo y cómo.
+    // La etiqueta ya dice «Cobrada»: aquí va solo cuándo y cómo.
     const metodo = inv.payment_method ? METODO_LABEL[inv.payment_method] : null;
     return [inv.paid_at ? fmtDate(inv.paid_at) : null, metodo].filter(Boolean).join(' · ');
   }
-  if (inv.status === 'draft') return 'Pendiente de emitir';
-  return 'No cuenta en los totales';
+  // Un borrador lleva al lado el botón de emitirlo: no hace falta decirlo también aquí.
+  return inv.status === 'void' ? 'No cuenta en los totales' : '';
 }
 
 const BOTON_ICONO = 'press inline-flex rounded-md p-1.5 text-subtle transition-colors duration-[--dur-1] hover:bg-surface2 hover:text-txt disabled:opacity-50 max-sm:p-2.5';
@@ -55,6 +53,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
   const navigate = useNavigate();
   const [menu, setMenu] = useState(false);
   const estado = estadoFactura(inv);
+  const detalle = detalleEstado(inv);
   const cliente = clienteDe(inv);
   // Sin cuenta viva (se eliminó) no hay ficha a la que ir: queda el nombre congelado.
   const cuenta = inv.workspace_name ? `/workspaces/${inv.workspace_id}?tab=facturacion` : null;
@@ -69,22 +68,14 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
   };
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-1 py-2.5 pl-4 pr-2 lg:items-center lg:gap-y-1.5 lg:px-4 lg:py-3', REJILLA_FACTURAS)}>
-      <div className="min-w-0 max-lg:order-4">
-        <p className={cx('truncate text-xs', inv.number ? 'font-mono text-sub' : 'text-subtle')}>
-          {inv.number ?? 'Sin número'}
-          <span className="font-sans text-subtle lg:hidden"> · {inv.status === 'issued' ? detalleEstado(inv) : fmtDate(inv.paid_at ?? fecha)}</span>
-        </p>
-        <p className="text-xs text-subtle max-lg:hidden">{fmtDate(fecha)}</p>
-      </div>
-
+    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-1 py-2.5 pl-4 pr-2 lg:min-h-[60px] lg:items-center lg:px-4 lg:py-2', REJILLA_FACTURAS)}>
       <div className="min-w-0 max-lg:order-1">
         {cuenta ? (
-          <Link to={cuenta} className="block truncate text-sm font-medium text-txt underline-offset-2 hover:underline" title={`Abrir la cuenta de ${cliente}`}>
+          <Link to={cuenta} className="block truncate text-base font-medium text-txt underline-offset-2 hover:underline" title={`Abrir la cuenta de ${cliente}`}>
             {cliente}
           </Link>
         ) : (
-          <p className="truncate text-sm font-medium text-txt">{cliente}</p>
+          <p className="truncate text-base font-medium text-txt">{cliente}</p>
         )}
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-subtle">
           {inv.invoice_type === 'rectificativa' && (
@@ -96,9 +87,20 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
         </p>
       </div>
 
-      <div className="min-w-0 max-lg:order-5 max-lg:justify-self-end">
+      <div className="min-w-0 max-lg:order-4">
+        <p className="truncate text-xs text-sub">
+          <span className={cx('font-mono', !inv.number && 'lg:hidden')}>{inv.number ?? ''}</span>
+          <span className="text-subtle lg:hidden">
+            {inv.number && ' · '}
+            {inv.status === 'issued' ? detalleEstado(inv) : fmtDate(inv.paid_at ?? fecha)}
+          </span>
+        </p>
+        <p className={cx('tnum text-xs max-lg:hidden', inv.number ? 'text-subtle' : 'text-sub')}>{fmtDate(fecha)}</p>
+      </div>
+
+      <div className="flex min-w-0 flex-col items-start max-lg:order-5 max-lg:justify-self-end">
         <StatusBadge tone={ESTADO_TONE[estado]} label={ESTADO_LABEL[estado]} />
-        <p className={cx('mt-0.5 text-xs max-lg:hidden', estado === 'overdue' ? 'text-sub' : 'text-subtle')}>{detalleEstado(inv)}</p>
+        {detalle && <p className={cx('text-xs max-lg:hidden', estado === 'overdue' ? 'text-sub' : 'text-subtle')}>{detalle}</p>}
       </div>
 
       <p className={cx('whitespace-nowrap text-right text-sm font-semibold tnum max-lg:order-2', inv.status === 'void' ? 'text-subtle line-through' : 'text-txt')}>
@@ -113,8 +115,8 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
           </Button>
         )}
         {inv.status === 'issued' && (
-          <Button size="sm" variant="secondary" onClick={() => acciones.marcarPagada(inv)}>
-            Marcar como pagada
+          <Button size="sm" variant="secondary" onClick={() => acciones.marcarCobrada(inv)}>
+            Marcar como cobrada
           </Button>
         )}
       </div>
@@ -143,8 +145,8 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
               </MenuItem>
             )}
             {inv.status === 'issued' && (
-              <MenuItem icon={<Check size={14} />} onClick={elegir(() => acciones.marcarPagada(inv))} className="max-sm:py-2.5 lg:hidden">
-                Marcar como pagada
+              <MenuItem icon={<Check size={14} />} onClick={elegir(() => acciones.marcarCobrada(inv))} className="max-sm:py-2.5 lg:hidden">
+                Marcar como cobrada
               </MenuItem>
             )}
             {emitida && (
