@@ -598,7 +598,7 @@ describe('cierre', () => {
   };
 
   it('con el buzón sin leer o un correo sin identificar no se cierra ninguna', async () => {
-    oportunidad('callado', 'presentada', {}, 31 * DIA);
+    oportunidad('callado', 'presentada', {}, 61 * DIA);
     maqueta('callado');
     jmap.caido = true;
     await respuestasCaptacionTick();
@@ -611,12 +611,12 @@ describe('cierre', () => {
     expect(docker.borrados).toEqual([]);
   });
 
-  it('a los 30 días sin respuesta pasa a rechazada y se retira la maqueta; las demás siguen', async () => {
+  it('a los 60 días sin respuesta pasa a rechazada y se retira la maqueta; las demás siguen', async () => {
     await atenderTodo();
-    oportunidad('reciente', 'presentada', {}, 29 * DIA);
-    oportunidad('contesto', 'presentada', {}, 40 * DIA);
+    oportunidad('reciente', 'presentada', {}, 59 * DIA);
+    oportunidad('contesto', 'presentada', {}, 70 * DIA);
     await call('POST', '/api/captacion/oportunidades/contesto/respondio', con(claveLee), {});
-    oportunidad('con-presupuesto', 'presentada', {}, 40 * DIA);
+    oportunidad('con-presupuesto', 'presentada', {}, 70 * DIA);
     await call('POST', '/api/captacion-admin/oportunidades/con-presupuesto/presupuesto', admin(), {});
     for (const s of ['reciente', 'contesto', 'con-presupuesto']) maqueta(s);
     docker.disponible = false;

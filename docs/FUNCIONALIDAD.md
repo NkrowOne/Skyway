@@ -4039,7 +4039,7 @@ panel de Nubimio.
   (`POST /api/workspaces/:id/dominios-trasladados`).
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
-  copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
+  copiada en la cuenta del cliente. A los 60 días de presentarla sin respuesta ni
   presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
   de captación no se ha leído bien en las últimas 24 horas o hay un correo
   posterior sin identificar, no se cierra ninguna. De baja, en la pasada siguiente:

@@ -60,7 +60,7 @@ export type TipoRespuesta = 'respuesta' | 'baja' | 'automatica' | 'sin_identific
 
 const DIA_MS = 86_400_000;
 /** La primera lectura mira tan atrás como dura una propuesta sin respuesta, y un poco más. */
-const PRIMERA_LECTURA_MS = 60 * DIA_MS;
+const PRIMERA_LECTURA_MS = 90 * DIA_MS;
 /** Lo que se vuelve a mirar por si un correo entró mientras se leía. */
 const SOLAPE_MS = 10 * 60_000;
 /** Sin una lectura buena en este tiempo no se cierra ninguna oportunidad. */
