@@ -31,6 +31,8 @@ import { TRAEFIK_CONTAINER } from './redesborde';
 
 /** Un apagado para los contenedores a la vez, pero cada uno tarda lo suyo (el motor de correo, hasta 2 minutos). */
 export const MARGEN_PARADA_MS = 3 * 60_000;
+/** Lo que se detiene después de esto ya no es del reinicio: lo ha parado alguien (el motor, en `mailway migrar-motor`). */
+const MARGEN_VUELTA_MS = 60_000;
 /** Una actualización o la restauración de los certificados paran Traefik unos segundos. */
 export const MARGEN_TRAEFIK_MS = 45_000;
 const REPASO_TRAEFIK_MS = 20_000;
@@ -62,11 +64,13 @@ async function inspeccionar(nombre: string): Promise<Docker.ContainerInspectInfo
   }
 }
 
-/** Cuándo se paró este Skyway la última vez; null si es un contenedor nuevo (una actualización) o no corre en Docker. */
-async function paradaPropia(): Promise<number | null> {
+/** Cuándo se paró este Skyway y cuándo volvió; null si es un contenedor nuevo (una actualización) o no corre en Docker. */
+async function reinicioPropio(): Promise<{ parada: number; vuelta: number } | null> {
   for (const nombre of [os.hostname(), 'skyway']) {
     const yo = await inspeccionar(nombre);
-    if (yo) return instante(yo.State.FinishedAt);
+    if (!yo) continue;
+    const parada = instante(yo.State.FinishedAt);
+    return parada === null ? null : { parada, vuelta: instante(yo.State.StartedAt) ?? Date.now() };
   }
   return null;
 }
@@ -109,8 +113,8 @@ export interface Encendidos {
 export async function encenderLoQueFalta(): Promise<Encendidos> {
   const r: Encendidos = { encendidos: [], errores: [] };
   try {
-    const parada = await paradaPropia();
-    if (parada === null || enEspera()) return r;
+    const reinicio = await reinicioPropio();
+    if (!reinicio || enEspera()) return r;
     const copias = operacionDeCopias();
     if (copias) return copias === 'copia' ? { ...r, repetir: true } : r;
     const parados = (await dockerQuery.listContainers({ all: true })).filter((c) => PARADO.has(c.State) && !deOtroCamino(c));
@@ -120,7 +124,7 @@ export async function encenderLoQueFalta(): Promise<Encendidos> {
       const c = await inspeccionar(nombre);
       if (!c || !PARADO.has(c.State.Status) || !SIEMPRE_EN_MARCHA.has(c.HostConfig.RestartPolicy?.Name ?? '')) continue;
       const fin = instante(c.State.FinishedAt);
-      if (fin === null || fin < parada - MARGEN_PARADA_MS) continue;
+      if (fin === null || fin < reinicio.parada - MARGEN_PARADA_MS || fin > reinicio.vuelta + MARGEN_VUELTA_MS) continue;
       try {
         await startContainer(nombre);
         r.encendidos.push(nombre);
