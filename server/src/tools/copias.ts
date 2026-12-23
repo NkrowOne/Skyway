@@ -16,6 +16,8 @@
  *     → stdout: {"bytes":…}
  *   docker run … -e DATA_DIR=<carpeta restaurada> … node server/dist/tools/copias.js documento <DOC…>
  *     → stdout: {"referencia":"DOC…","ficheros":[{"clase":"original","bytes":…,"sha256":"…"}]}
+ *   docker exec skyway node server/dist/tools/copias.js repositorio <svc_… | propietario/repositorio>
+ *     → stdout: el paquete de git (binario). Código 3 si ese repositorio no se guarda.
  *
  * `inventario` solo lee la base: cada servicio con sus contenedores (réplicas
  * incluidas), sus volúmenes (`serviceVolumeNames`, la misma lista que mide el
@@ -50,6 +52,11 @@
  * comprueba su huella. Solo da tamaños y huellas, nunca el título ni el
  * contenido. Lo usa el ensayo de restauración (`scripts/copias/ensayo.sh`).
  *
+ * `repositorio` descarga entero el repositorio con el que se despliega un
+ * servicio, o uno de los que ha añadido la administración, y lo saca como paquete
+ * de git (`copiasrepositorios.ts`). Es la única orden que sale a internet además
+ * de `repuntar`. Código 3 y el motivo en stderr si no se guarda a propósito.
+ *
  * La salida nunca lleva secretos: ni variables, ni tokens, ni la configuración
  * de los servicios (secretos de webhook, argumentos de compilación). Código 1 y
  * el motivo en stderr si algo falla; los avisos van a stderr con el prefijo
@@ -64,6 +71,13 @@ import { plantillaCopia } from '../backups';
 import { CfRegistro, CfZona, CloudflareClient, CloudflareError, ERRORES_GLOBALES } from '../cloudflare';
 import { cloudflareConfigurado, tokenCloudflareGuardado } from '../cloudflareconfig';
 import { config } from '../config';
+import {
+  empaquetarAdicional,
+  empaquetarServicio,
+  repositorioDe,
+  RepositorioNoCopiado,
+  repositoriosAdicionales,
+} from '../copiasrepositorios';
 import {
   getSetting,
   initDb,
@@ -85,6 +99,7 @@ const USO = [
   '  copias supresiones <ruta de skyway.db>',
   '  copias documento <referencia>',
   '  copias base <fichero de salida>',
+  '  copias repositorio <svc_… | propietario/repositorio>',
 ].join('\n');
 
 /* ------------------------------- Inventario ------------------------------- */
@@ -111,6 +126,8 @@ export interface ServicioInventario {
   salud: string | null;
   /** Servicio de imagen: la imagen configurada (informativo). */
   imagen: string | null;
+  /** Servicio de repositorio: `propietario/repositorio` en GitHub; null en los demás. */
+  repositorio: string | null;
 }
 
 export interface ProyectoInventario {
@@ -127,6 +144,8 @@ export interface InventarioCopias {
   version: string;
   ajustes: { serverIp: string | null; serverIpv6: string | null; rootDomain: string | null; cloudflare: boolean };
   proyectos: ProyectoInventario[];
+  /** Repositorios que no despliega ningún servicio, añadidos en Ajustes → Copias externas. */
+  repositorios: string[];
 }
 
 function ajuste(clave: string): string | null {
@@ -163,6 +182,7 @@ function servicioInventario(project: ProjectRow, service: ServiceRow): ServicioI
     puerto: git?.port ?? null,
     salud: rutaDeSalud(ultimo?.repo_config ?? null) ?? git?.healthcheckPath ?? null,
     imagen: service.type === 'image' ? (service.config as ImageConfig).image || null : null,
+    repositorio: git ? repositorioDe(git) : null,
   };
 }
 
@@ -190,6 +210,7 @@ export function inventarioCopias(): InventarioCopias {
       cliente: p.client ?? null,
       servicios: (servicios.get(p.id) ?? []).map((s) => servicioInventario(p, s)),
     })),
+    repositorios: repositoriosAdicionales(),
   };
 }
 
@@ -421,6 +442,24 @@ async function documento(argv: readonly string[], io: EntradaSalida): Promise<nu
   return 0;
 }
 
+/* ------------------------------- Repositorio ------------------------------ */
+
+/** Código de salida cuando el repositorio no se guarda a propósito: para la copia no es un fallo. */
+const NO_SE_GUARDA = 3;
+
+async function repositorio(argv: readonly string[], io: EntradaSalida): Promise<number> {
+  const [cual] = argv;
+  if (argv.length !== 1 || !cual || cual.startsWith('-')) throw new ErrorHerramienta(USO);
+  try {
+    await (/^svc_[0-9a-f]{16}$/.test(cual) ? empaquetarServicio(cual) : empaquetarAdicional(cual));
+    return 0;
+  } catch (err) {
+    if (!(err instanceof RepositorioNoCopiado)) throw err;
+    io.err(err.message);
+    return NO_SE_GUARDA;
+  }
+}
+
 /* --------------------------------- Entrada -------------------------------- */
 
 /** Ejecuta la herramienta y devuelve el código de salida. La base de datos ya debe estar abierta. */
@@ -432,6 +471,7 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
     if (orden === 'supresiones') return supresiones(resto, io);
     if (orden === 'documento') return await documento(resto, io);
     if (orden === 'base') return await base(resto, io);
+    if (orden === 'repositorio') return await repositorio(resto, io);
     throw new ErrorHerramienta(USO);
   } catch (err) {
     io.err(mensajeDeError(err));
