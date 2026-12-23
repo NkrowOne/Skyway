@@ -4572,7 +4572,8 @@ seguir: repetir no duplica nada.
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
   Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
   desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
-  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente. Si al pedirlo se ha
+  retirado DNSSEC, la respuesta lleva `dnssecRetirado: true` y quien envía el código avisa de la espera de 48 horas.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente

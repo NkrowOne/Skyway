@@ -1494,11 +1494,24 @@ describe('administración y panel de Nubimio', () => {
     expect(r.raw).not.toContain('AUTH-SECRETO-123');
     const correo = smtp.enviados.slice(antes).find((c) => c.subject.includes('Código de traslado'))!;
     expect(correo.text).toContain('AUTH-SECRETO-123');
+    expect(correo.text).not.toContain('DNSSEC');
+
+    // Con DNSSEC puesto se avisa de la espera, y a quien lo envía a mano también.
+    negocioRun(
+      "INSERT OR IGNORE INTO registros_dominio (id, dominio, registrador, estado, expira_at, created_at, updated_at) VALUES ('dom_dnssec', ?, ?, 'hecho', 1, 1, 1)",
+      hecha.dominio, hecha.registrador,
+    );
+    const conDnssec = () => negocioRun("UPDATE registros_dominio SET dnssec_quiere = 1, dnssec_estado = 'activo' WHERE dominio = ?", hecha.dominio);
+    conDnssec();
+    const previos = smtp.enviados.length;
+    await call('POST', `/api/altas-web/${hecha.id}/codigo-traslado`, admin, {});
+    expect(smtp.enviados.slice(previos).find((c) => c.subject.includes('Código de traslado'))!.text).toContain('Puedes solicitar el traslado cuando quieras.');
+    conDnssec();
 
     reg.codigo = null;
     reg.motivoCodigo = 'manual_cloudflare';
     const manual = await call('POST', `/api/altas-web/${hecha.id}/codigo-traslado`, admin, {});
-    expect(manual.json).toMatchObject({ enviado: false, motivo: 'manual_cloudflare' });
+    expect(manual.json).toMatchObject({ enviado: false, motivo: 'manual_cloudflare', dnssecRetirado: true });
     expect(manual.json.panelUrl).toMatch(/^https:\/\/dash\.cloudflare\.com\//);
   });
 });
