@@ -28,6 +28,7 @@ import {
   Menu,
   MessageCircle,
   Network,
+  Plug,
   Rocket,
   Search,
   Settings,
@@ -52,6 +53,7 @@ import { usePendientes } from './pendientes/tipos';
 const PAGE_LABEL: Record<string, string> = {
   '/security': 'Seguridad',
   '/settings': 'Ajustes',
+  '/connections': 'Conexiones',
   '/alerts': 'Alertas',
   '/help': 'Ayuda',
   '/users': 'Usuarios',
@@ -273,6 +275,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               label: 'Ajustes del servidor',
               keywords: 'ajustes configuracion dominios github telegram',
               to: '/settings',
+            },
+            {
+              key: 'a-connections',
+              group: 'Acciones rápidas' as const,
+              icon: <Plug size={15} className="text-subtle" />,
+              label: 'Conexiones: claves de otros servicios y su estado',
+              keywords: 'conexiones claves api token tokens integraciones anthropic gemini openai stripe qonto mailway cloudflare dondominio github telegram whatsapp ia error',
+              to: '/connections',
             },
             {
               key: 'a-network',
@@ -818,6 +828,7 @@ function MainMenu({
         { to: '/users', icon: <Users2 size={16} />, label: 'Usuarios' },
         { to: '/security', icon: <ShieldCheck size={16} />, label: 'Seguridad' },
         { to: '/network', icon: <Network size={16} />, label: 'Red' },
+        { to: '/connections', icon: <Plug size={16} />, label: 'Conexiones' },
         { to: '/settings', icon: <Settings size={16} />, label: 'Ajustes' },
       ],
     });

@@ -54,6 +54,7 @@ import { crearTablasDeVisitas } from './visitasesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
+import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
@@ -1206,6 +1207,8 @@ export function initDb(): void {
   crearEsquemaAgentes(db);
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
+  // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).
+  crearEsquemaAvisosPorEnviar(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
 

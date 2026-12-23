@@ -163,11 +163,10 @@ export default function CorreoSaliente() {
             <div className="rounded-lg border border-line bg-bg p-3.5">
               {!a.mailway.configured ? (
                 <p className="text-xs leading-5 text-sub">
-                  Mailway no está conectado a Skyway, por lo que no hay ningún remitente disponible.{' '}
+                  Falta conectar Mailway.{' '}
                   <Link to="/settings#mailway" className="font-medium text-acc-soft underline-offset-2 hover:underline">
-                    Configura Mailway en Ajustes
+                    Conectar
                   </Link>
-                  .
                 </p>
               ) : a.mailway.connected ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -203,28 +202,38 @@ export default function CorreoSaliente() {
 
           {a.transport === 'smtp' && !a.smtpConfigured && (
             <p className="text-xs leading-5 text-sub">
-              El SMTP no está configurado. Complétalo en{' '}
-              <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">Contabilidad → Ajustes → «Correo saliente»</Link>{' '}
-              o cambia a Mailway.
+              Falta el servidor SMTP.{' '}
+              <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
+                Configurar
+              </Link>
             </p>
           )}
 
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
-              <p className="mt-0.5 text-xs leading-5 text-subtle">
-                {a.smtpConfigured
-                  ? 'Evita perder un presupuesto o una factura cuando Mailway no responde.'
-                  : 'Disponible cuando haya un SMTP configurado en Contabilidad → «Correo saliente».'}
-              </p>
+          {a.transport === 'mailway' && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
+                <p className="mt-0.5 text-xs leading-5 text-subtle">
+                  {a.smtpConfigured
+                    ? 'Se usa si Mailway no responde.'
+                    : (
+                      <>
+                        Falta el servidor SMTP.{' '}
+                        <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
+                          Configurar
+                        </Link>
+                      </>
+                    )}
+                </p>
+              </div>
+              <Toggle
+                label="Si Mailway falla, enviar por SMTP"
+                checked={a.fallbackSmtp && a.smtpConfigured}
+                disabled={!a.smtpConfigured || guardar.isPending}
+                onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
+              />
             </div>
-            <Toggle
-              label="Si Mailway falla, enviar por SMTP"
-              checked={a.fallbackSmtp && a.smtpConfigured}
-              disabled={!a.smtpConfigured || guardar.isPending}
-              onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
-            />
-          </div>
+          )}
 
           <form
             className="space-y-2"

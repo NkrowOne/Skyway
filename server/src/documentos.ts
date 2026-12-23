@@ -577,7 +577,7 @@ export const esSociedad = (nif: string): boolean => /^[ABCDEFGHJNPQRSUVW]\d/.tes
 export function parteNubimio(): { parte: ParteDocumento; firmante: Firmante } {
   const p = getBillingProfile();
   const faltan = [!p.companyName.trim() && 'el titular', !p.taxId.trim() && 'el NIF', !p.address.trim() && 'el domicilio'].filter(Boolean);
-  if (faltan.length) throw new DocumentoError(409, 'issuer_incomplete', `Faltan datos de Nubimio en Facturación → Datos fiscales: ${faltan.join(', ')}.`);
+  if (faltan.length) throw new DocumentoError(409, 'issuer_incomplete', `Faltan datos fiscales de Nubimio: ${faltan.join(', ')}.`);
   // Hoy el titular es una persona física. Una sociedad firma por medio de su representante.
   const sociedad = esSociedad(p.taxId);
   const calidad: Calidad = sociedad ? 'Representante legal' : 'Titular, en su propio nombre';

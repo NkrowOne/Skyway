@@ -121,6 +121,12 @@ export async function refreshAppInfo(opts: { force?: boolean } = {}): Promise<Gi
   return githubAppConfig();
 }
 
+/** Comprueba que GitHub sigue aceptando la App. Lanza `GithubError` si no. */
+export async function probarGithubApp(): Promise<void> {
+  const cfg = githubAppConfig();
+  if (cfg) await appFetch(cfg, '/app', { timeoutMs: 8_000 });
+}
+
 /**
  * JWT de la App (RS256, ≤10 min de vida). Autentica a la App ante GitHub para
  * las operaciones «de app»: listar instalaciones y emitir tokens de instalación.

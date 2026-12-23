@@ -344,7 +344,12 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     admin.addHook('preHandler', requireAdmin);
     admin.setErrorHandler(negocioErrorHandler);
 
-    admin.get('/api/captacion-admin/embudo', async () => ({ ...embudoCaptacion(), preciosDominio: preciosDominio(listProducts(false)) }));
+    admin.get('/api/captacion-admin/embudo', async () => ({
+      ...embudoCaptacion(),
+      preciosDominio: preciosDominio(listProducts(false)),
+      // El panel solo ofrece el traslado si este Skyway lo admite.
+      admiteTraslado: true,
+    }));
 
     admin.post('/api/captacion-admin/oportunidades/:slug/presupuesto', async (req, reply) => {
       const { slug } = req.params as { slug: string };
@@ -353,6 +358,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           .object({
             oferta: z.enum(['pack', 'correo']).default('pack'),
             dominioNuevo: z.boolean().default(false),
+            dominioTrasladado: z.boolean().optional(),
             extension: z.enum(EXTENSIONES_DOMINIO).optional(),
             buzones: z.number().int().min(1).max(MAX_BUZONES).default(1),
           })

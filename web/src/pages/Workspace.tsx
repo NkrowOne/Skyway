@@ -1868,7 +1868,10 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
 
       {q.data && !q.data.geminiConfigured && !q.data.anthropicConfigured && !q.data.openaiConfigured && (
         <p className="border-b border-line bg-warn/[.08] px-4 py-2 text-xs text-warn">
-          El gateway de IA todavía no tiene la clave de ningún proveedor (en Contabilidad → Gateway de IA). Las claves emitidas no funcionarán hasta que se añada alguna.
+          Falta la clave de un proveedor de IA: las claves emitidas todavía no funcionan.{' '}
+          <Link to="/accounting?tab=ia#gateway" className="font-semibold underline underline-offset-2">
+            Añadir
+          </Link>
         </p>
       )}
 

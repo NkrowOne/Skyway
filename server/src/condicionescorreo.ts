@@ -37,9 +37,20 @@ const CON_DOMINIO: Readonly<Record<string, string>> = {
   '5': `5. Renovación. Los servicios se renuevan cada año: los buzones, por 15 € + IVA cada uno en el plan Básico o por 25 € + IVA cada uno en el plan Negocio, y cada dominio, por 12 € + IVA si es .es o por 20 € + IVA si es .com. Le avisaremos por correo antes de cada renovación. Puede darse de baja en cualquier momento antes de esa fecha, sin permanencia ni penalización. Si una renovación no se paga en la fecha de vencimiento de su factura, le avisaremos por correo. A los 14 días del vencimiento podremos suspender el acceso al correo, y a los 45 días terminará el contrato. Un dominio cuya renovación no se paga puede caducar. Al terminar el contrato, por baja o por falta de pago, tiene al menos 30 días para descargar sus correos y sus datos, sin coste.`,
 };
 
-export const CONDICIONES_CORREO_CON_DOMINIO = CONDICIONES_SOLO_CORREO.split('\n\n')
-  .map((punto) => CON_DOMINIO[punto.split('.', 1)[0]] ?? punto)
-  .join('\n\n');
+/** Y los que cambian cuando el cliente traslada a Nubimio un dominio que ya tiene. La renovación es la misma. */
+const CON_TRASLADO: Readonly<Record<string, string>> = {
+  ...CON_DOMINIO,
+  '2': `2. Correo profesional. El plan que contrata es el que figura en este presupuesto. Plan Básico: alta del servicio, por 49 € + IVA en un único pago, y buzones de 2 GB, por 15 € + IVA cada uno al año; admite un dominio y hasta 5 buzones. Plan Negocio: alta del servicio, por 79 € + IVA en un único pago, y buzones de 5 GB, por 25 € + IVA cada uno al año; admite hasta 3 dominios y 15 buzones. Los buzones se pagan también el primer año. Cada dominio que usted traslada a Nubimio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com, desde la primera renovación que haga Nubimio. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el suyo cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de pagar. No incluye una página web. El traslado de los mensajes de su correo actual solo se incluye si figura en este presupuesto.`,
+  '4': `4. Su dominio. El dominio ya es suyo y seguirá siéndolo. Usted lo traslada a Nubimio con el código de transferencia que le da su proveedor actual. El primer pago corresponde a la primera renovación que haga Nubimio: en los .es, en la fecha de caducidad que ya tenga el dominio, o al trasladarlo si caduca en 30 días o menos; en los .com, al trasladarlo, porque el traslado añade un año. Antes del traslado le confirmaremos el importe y la fecha. Hasta que el traslado termine, la renovación sigue a cargo de su proveedor actual. Nubimio lo configura para el correo. Puede solicitar en cualquier momento su código para llevarlo a otro proveedor. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios.`,
+};
+
+const conPuntos = (cambios: Readonly<Record<string, string>>): string =>
+  CONDICIONES_SOLO_CORREO.split('\n\n')
+    .map((punto) => cambios[punto.split('.', 1)[0]] ?? punto)
+    .join('\n\n');
+
+export const CONDICIONES_CORREO_CON_DOMINIO = conPuntos(CON_DOMINIO);
+export const CONDICIONES_CORREO_CON_TRASLADO = conPuntos(CON_TRASLADO);
 
 /** Un dominio nuevo, o su sobrecoste, para quien ya es cliente. */
 export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com. El precio es el mismo el primer año y en cada renovación. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el que elige cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de pagar. El presupuesto es válido durante el plazo indicado en él.
@@ -60,22 +71,45 @@ export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al
 
 9. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
 
+/** El traslado a Nubimio de un dominio que el cliente ya tiene, sin nada más. */
+export const CONDICIONES_TRASLADO = `1. Precio. El dominio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el suyo cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de aceptar. El presupuesto es válido durante el plazo indicado en él.
+
+2. Primer pago. Corresponde a la primera renovación que haga Nubimio. En los .es, se paga en la fecha de caducidad que ya tenga el dominio, y el traslado no tiene coste. Si caduca en 30 días o menos, se paga antes del traslado, que incluye un año de renovación. En los .com se paga antes del traslado, que añade un año a la fecha de caducidad. Este presupuesto indica el importe y la fecha que corresponden a su dominio.
+
+3. Forma de pago. Puede pagar con tarjeta o por transferencia bancaria, con el enlace de pago que recibirá. Cuando el pago es anterior al traslado, el plazo es de 7 días desde la aceptación. Si no se recibe en 30 días, el pedido se cancela sin ningún coste para usted.
+
+4. Traslado. Usted tiene que figurar como titular del dominio, desbloquearlo en su proveedor actual, facilitarnos el código de transferencia y confirmar el traslado cuando se lo soliciten por correo. Suele completarse en un máximo de 10 días. Un .com no suele poder trasladarse en los 60 días posteriores a su registro o a su último traslado. Hasta que el traslado termine, la renovación sigue a cargo de su proveedor actual. Si el traslado no se completa, le devolvemos el importe que haya pagado por él.
+
+5. Web y correo. El traslado cambia quién gestiona el dominio y no mueve por sí mismo su web ni su correo. Mantenemos la configuración que tenga su dominio, salvo los cambios acordados con usted.
+
+6. Titular. El dominio sigue siendo suyo y figura a su nombre. Puede solicitar en cualquier momento su código de transferencia, sin coste.
+
+7. Renovación y baja. El dominio se renueva cada año. Le avisaremos por correo antes de cada renovación. Puede darse de baja en cualquier momento antes de esa fecha, sin permanencia ni penalización. El dominio sigue siendo suyo hasta que caduque.
+
+8. Falta de pago. Si la renovación no se paga, le avisaremos por correo y el dominio no se renovará. Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Sus demás servicios con Nubimio no cambian.
+
+9. Condiciones aplicables. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios. Sus datos se tratan como se explica en nubimio.com/privacidad.
+
+10. Destinatarios. Esta propuesta se dirige a empresas y profesionales. Al aceptarla, usted declara que contrata para su actividad empresarial o profesional.
+
+11. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
+
 /** Un importe como lo escriben las condiciones: «12 €» o «12,50 €». */
-function comoEnElTexto(cents: number): string {
+export function comoEnElTexto(cents: number): string {
   return `${Math.floor(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''} €`;
 }
 
-type Condiciones = Pick<QuoteSettings, 'defaultTerms' | 'mailOnlyTerms' | 'mailDomainTerms' | 'domainTerms'>;
+type Condiciones = Pick<QuoteSettings, 'defaultTerms' | 'mailOnlyTerms' | 'mailDomainTerms' | 'mailTransferTerms' | 'domainTerms' | 'transferTerms'>;
 
 /** Qué condiciones llevan escrito el precio de cada producto. `mitad`: el texto da el de media hora. */
 const PRECIOS_ESCRITOS: { nombres: readonly string[]; en: (keyof Condiciones)[]; mitad?: true }[] = [
   { nombres: NOMBRES_WEB, en: ['defaultTerms'] },
   { nombres: NOMBRES_RENOVACION, en: ['defaultTerms'] },
   { nombres: ['Espacio adicional de la web, 10 GB al mes'], en: ['defaultTerms'] },
-  { nombres: ['Desarrollo a medida, hora'], en: ['defaultTerms', 'mailOnlyTerms', 'mailDomainTerms'], mitad: true },
-  { nombres: [...NOMBRES_CORREO_ALTA, ...NOMBRES_CORREO_BUZON, ...PRODUCTOS_CORREO_NEGOCIO], en: ['mailOnlyTerms', 'mailDomainTerms'] },
+  { nombres: ['Desarrollo a medida, hora'], en: ['defaultTerms', 'mailOnlyTerms', 'mailDomainTerms', 'mailTransferTerms'], mitad: true },
+  { nombres: [...NOMBRES_CORREO_ALTA, ...NOMBRES_CORREO_BUZON, ...PRODUCTOS_CORREO_NEGOCIO], en: ['mailOnlyTerms', 'mailDomainTerms', 'mailTransferTerms'] },
 ];
-const EN_DOMINIO: (keyof Condiciones)[] = ['domainTerms', 'mailDomainTerms', 'defaultTerms'];
+const EN_DOMINIO: (keyof Condiciones)[] = ['domainTerms', 'transferTerms', 'mailDomainTerms', 'mailTransferTerms', 'defaultTerms'];
 
 /**
  * Productos cuyo precio del catálogo no aparece en las condiciones que acepta el

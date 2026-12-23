@@ -298,6 +298,8 @@ const TIPO_ALERTA: Record<string, string> = {
   copias_externas_fallidas: 'Copia externa fallida',
   db_integrity: 'Base de datos del panel dañada',
   secret_unreadable: 'Claves de Ajustes ilegibles',
+  conexion: 'Clave rechazada',
+  ia_interna: 'IA interna',
   portal_mail_failed: 'Correo a un cliente sin enviar',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',

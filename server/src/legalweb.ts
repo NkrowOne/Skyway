@@ -345,7 +345,7 @@ async function leerYGuardar(): Promise<boolean> {
   try {
     const base = getPortalSettings().publicUrl;
     const docs = getDocumentosLegales();
-    if (!base || docs.some((d) => !d.version || !d.url)) throw new Error('Faltan la dirección de la web o la de algún documento');
+    if (!base || docs.some((d) => !d.version || !d.url)) throw new Error('Falta la dirección de la web o la de algún documento');
     const origen = new URL(base);
     if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
     const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));

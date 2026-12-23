@@ -146,7 +146,7 @@ export async function securityFindings(): Promise<{ findings: SecurityFinding[];
       severity: 'info',
       title: 'Sin canal de notificaciones configurado',
       detail: 'Las alertas (caídas, CPU/RAM, despliegues fallidos) solo se muestran dentro del panel. Si un servicio de una empresa deja de funcionar fuera del horario laboral, no recibirás ningún aviso.',
-      fix: 'Configura Discord, Telegram o un webhook en Ajustes → Alertas y notificaciones, y utiliza el botón de prueba.',
+      fix: 'Configura Discord, Telegram o un webhook en Ajustes → Canal de avisos, y utiliza el botón de prueba.',
     });
   }
 

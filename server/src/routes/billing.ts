@@ -636,7 +636,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
     }
     return { ok: false, error: detalle };
   };
-  if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
+  if (!mailReady()) return fallo('Falta configurar el correo saliente.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
   const dinero = (cents: number) => enMoneda(cents, inv.currency);
