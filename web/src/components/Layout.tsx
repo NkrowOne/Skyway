@@ -48,6 +48,7 @@ import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 import { AvatarNubimio, Marca } from './Marca';
+import ServidorEnEspera from './ServidorEnEspera';
 import { usePendientes } from './pendientes/tipos';
 
 const PAGE_LABEL: Record<string, string> = {
@@ -1142,6 +1143,7 @@ export default function Layout() {
         </div>
       </header>
 
+      {sys?.espera && <ServidorEnEspera espera={sys.espera} isAdmin={isAdmin} />}
       {sys && !sys.docker && (
         <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
           <AlertTriangle size={14} />

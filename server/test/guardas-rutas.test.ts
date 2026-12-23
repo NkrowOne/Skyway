@@ -8,7 +8,7 @@
  * aplicación, así que una nueva se prueba sin añadirla aquí.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
 const visto = vi.hoisted(() => ({ rutas: [] as { m: string; url: string }[], tarde: [] as string[], ejecutadas: 0 }));
 const RESPONDIDA = Symbol('respondida');
@@ -45,6 +45,7 @@ vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: (
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken } from '../src/db';
+import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { hashPassword } from '../src/util';
 
 let app: FastifyInstance;
@@ -63,10 +64,14 @@ afterAll(async () => {
   closeDb();
 });
 
+afterEach(quitarEspera);
+
 it.each([
   ['sin sesión', {} as Record<string, string>, 401],
   ['con el token de un cliente', { authorization: `Bearer ${TOKEN}` }, 403],
+  ['con el servidor en espera', {} as Record<string, string>, 503],
 ])('%s, una petición rechazada no ejecuta su manejador', async (_quien, cabeceras, rechazo) => {
+  if (rechazo === 503) ponerEnEspera('mudanza');
   visto.tarde = [];
   visto.ejecutadas = 0;
   let rechazadas = 0;

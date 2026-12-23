@@ -21,6 +21,7 @@ import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
+import { siActivo } from './esperavigia';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
@@ -262,7 +263,7 @@ export function startScheduler(log: { warn: (msg: string) => void }): void {
     // encima del que aún está en marcha.
     if (tickRunning) return;
     tickRunning = true;
-    tick(log)
+    siActivo(() => tick(log))
       .catch((err) => log.warn(`scheduler: ${err?.message || err}`))
       .finally(() => {
         tickRunning = false;

@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
 import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
-import { COOKIE_NAME } from './auth';
+import { COOKIE_NAME, currentUser } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { admitirEnvio, anotarEnvio } from './enviosgestion';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
@@ -97,6 +97,8 @@ import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
+import { admitidaEnEspera, enEspera, RECHAZO_EN_ESPERA, REINTENTAR_EN_S } from './espera';
+import { esperaRoutes } from './routes/espera';
 // Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
 import './tope';
 import { revisarProxyNoReconocido } from './proxyconfianza';
@@ -344,6 +346,20 @@ export function buildApp(): FastifyInstance {
     });
   });
 
+  // Servidor en espera (`espera.ts`): se consulta, pero no se cambia nada del
+  // negocio. Va después de `onRequest` (claves y cookie ya resueltas) y antes de
+  // leer el cuerpo. Una ruta que no existe sigue su camino hasta el 404. No es
+  // asíncrono: lo rechazado no llama a `seguir` y así nunca llega al manejador.
+  app.addHook('preParsing', (req, reply, _cuerpo, seguir) => {
+    const patron = req.routeOptions.url;
+    if (!patron || !enEspera() || admitidaEnEspera(req.method, patron, () => currentUser(req)?.role === 'admin')) {
+      seguir();
+      return;
+    }
+    reply.header('retry-after', String(REINTENTAR_EN_S));
+    void reply.code(503).send(RECHAZO_EN_ESPERA);
+  });
+
   // Tope de elementos del cuerpo (aviso GHSA-mrhx-c7xc-m3w5 de zod 3, ver
   // `topecuerpo.ts`). En preValidation el cuerpo ya está analizado y aún no ha
   // corrido ningún handler ni esquema; registrado en la raíz y antes que las
@@ -404,6 +420,7 @@ export function buildApp(): FastifyInstance {
   app.register(deploymentRoutes);
   app.register(streamRoutes);
   app.register(systemRoutes);
+  app.register(esperaRoutes);
   app.register(registrosRoutes);
   app.register(webhookRoutes);
   app.register(securityRoutes);

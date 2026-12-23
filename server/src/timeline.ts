@@ -798,6 +798,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   service_start: 'Servicio iniciado',
   service_stop: 'Servicio detenido',
   service_stop_command: 'Orden de parada del servicio modificada',
+  servidor_activado: 'Servidor activado',
+  servidor_en_espera: 'Servidor en espera',
   service_updated: 'Servicio modificado',
   service_analitica: 'Analítica completa de una web cambiada',
   analitica_descargada: 'Visitas de una web descargadas',

@@ -136,6 +136,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   nada en el host, deja una petición. La lista de órdenes está en los dos
   ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
   activa, y la ruta nunca entra en `RUTAS_GESTION`.
+- **Servidor en espera** (`espera.ts`, `esperavigia.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.3): solo trabaja el servidor que
+  atiende el nombre del panel. Todo trabajo programado que cobre, renueve, escriba a
+  alguien o hable con otro servicio va detrás de `siActivo` o `cuandoActivo`. Activar un
+  servidor lo hace una persona con su sesión: nunca un token, una clave ni un script.
 - **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
   `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda

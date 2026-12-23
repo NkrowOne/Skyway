@@ -48,6 +48,7 @@ import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { anioMadrid, diaMadrid, trimestreDe } from '../fechamadrid';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
+import { siActivo } from '../esperavigia';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
 import { diaDeImputacion } from '../librosregistro';
 import { lineaWhatsapp } from '../whatsappavisos';
@@ -1988,7 +1989,7 @@ export async function repasarPagosStripe(): Promise<number> {
 }
 
 export function iniciarRepasoPagosStripe(): void {
-  setInterval(() => void repasarPagosStripe().catch(() => undefined), REPASO_PAGOS_MS).unref();
+  setInterval(() => void siActivo(repasarPagosStripe).catch(() => undefined), REPASO_PAGOS_MS).unref();
 }
 
 export async function billingRoutes(app: FastifyInstance): Promise<void> {
