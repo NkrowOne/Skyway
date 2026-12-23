@@ -53,6 +53,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   negocioRun('DELETE FROM lista_robinson');
+  setSetting('listaRobinson.pedidas', null);
   estado = 200;
   responder = () => ({ found: false, signature: 'firma', sectors: [] });
   guardarCredencialesRobinson(CLAVES);
@@ -159,12 +160,35 @@ describe('POST /api/captacion/lista-robinson', () => {
 
   it('no pasa del tope diario ni pregunta sin claves, pero lo ya consultado sigue valiendo', async () => {
     await consultar(['hola@cafe.es']);
-    for (let i = 1; i < TOPE_DIARIO; i++) negocioRun("INSERT INTO lista_robinson VALUES (?, ?, 0, 'x', ?)", `rob_${i}`, `h${i}`, Date.now());
+    await consultarRobinson(Array.from({ length: 100 }, (_, i) => `a${i}@a.es`));
+    await consultarRobinson(Array.from({ length: TOPE_DIARIO - 101 }, (_, i) => `b${i}@b.es`));
     peticiones.length = 0;
     expect((await consultar(['hola@cafe.es', 'otra@cafe.es'])).json()).toMatchObject({ resultados: [{ inscrito: false }, { inscrito: null }], error: { code: 'tope' } });
     expect((await llamar('DELETE', AJUSTES, { cookie })).statusCode).toBe(200);
     expect((await consultar(['hola@cafe.es', 'otra@cafe.es'])).json()).toMatchObject({ resultados: [{ inscrito: false }, { inscrito: null }], error: { code: 'sin_configurar' } });
     expect(peticiones).toHaveLength(0);
+  });
+
+  it.each([
+    ['no contesta', () => (estado = 0)],
+    ['contesta sin comprobante', () => (responder = () => ({ found: false }))],
+  ])('si el servicio %s, también cuenta para el tope: repetir no gasta sin límite', async (_caso, romper) => {
+    romper();
+    const lote = Array.from({ length: 100 }, (_, i) => `a${i}@a.es`);
+    for (let i = 0; i < 5; i++) await consultarRobinson(lote);
+    expect(peticiones).toHaveLength(TOPE_DIARIO / 100);
+    expect((await consultarRobinson(lote)).error?.code).toBe('tope');
+    // Al día siguiente se puede volver a preguntar.
+    await consultarRobinson(lote, Date.now() + DIA);
+    expect(peticiones).toHaveLength(TOPE_DIARIO / 100 + 1);
+  });
+
+  it('las claves rechazadas no gastan el tope', async () => {
+    estado = 403;
+    const lote = Array.from({ length: 100 }, (_, i) => `a${i}@a.es`);
+    for (let i = 0; i < 3; i++) await consultarRobinson(lote);
+    estado = 200;
+    expect((await consultarRobinson(lote)).error).toBeNull();
   });
 
   it('exige la clave de captación y una lista de direcciones', async () => {

@@ -32,7 +32,7 @@ const DIA_MS = 86_400_000;
 
 /** El plazo de Legal (23-12-2026). El servicio permite un mes. */
 export const DIAS_VALIDEZ = 30;
-/** Direcciones nuevas que se consultan en un día. */
+/** Direcciones que se preguntan al servicio en un día, contesten o no: puede cobrar también lo que no llega. */
 export const TOPE_DIARIO = 200;
 /** Las que admite una petición. */
 export const MAX_DIRECCIONES = 100;
@@ -40,6 +40,8 @@ export const MAX_DIRECCIONES = 100;
 const SECRETOS = ['listaRobinson.claveAcceso', 'listaRobinson.secreto'] as const satisfies readonly AjusteSecreto[];
 /** Cómo fue la última petición: `{ at, error }`. */
 const AJUSTE_ULTIMA = 'listaRobinson.ultima';
+/** Cuántas direcciones se han preguntado hoy: `{ dia, n }`. */
+const AJUSTE_PEDIDAS = 'listaRobinson.pedidas';
 
 export interface CredencialesRobinson {
   claveAcceso: string;
@@ -78,6 +80,12 @@ export function guardarCredencialesRobinson(c: CredencialesRobinson | null): voi
 }
 
 const anotarUltima = (error: CodigoRobinson | null, at = Date.now()): void => setSetting(AJUSTE_ULTIMA, JSON.stringify({ at, error }));
+
+function pedidasHoy(now: number): number {
+  const p = safeParse<{ dia: string; n: number } | null>(getSetting(AJUSTE_PEDIDAS), null);
+  return p?.dia === diaMadrid(now) ? p.n : 0;
+}
+const anotarPedidas = (n: number, now: number): void => setSetting(AJUSTE_PEDIDAS, JSON.stringify({ dia: diaMadrid(now), n: pedidasHoy(now) + n }));
 
 // ---------- la petición ----------
 
@@ -179,11 +187,14 @@ async function consultar(correos: readonly string[], now: number): Promise<Consu
   let nuevas = 0;
   if (pendientes.size > 0) {
     const c = credenciales();
-    const { n } = negocioGet<{ n: number }>('SELECT count(*) AS n FROM lista_robinson WHERE consultada_at > ?', now - DIA_MS)!;
     if (!c) fallo = 'sin_configurar';
-    else if (n + pendientes.size > TOPE_DIARIO) fallo = 'tope';
+    else if (pedidasHoy(now) + pendientes.size > TOPE_DIARIO) fallo = 'tope';
     else {
+      // Antes de preguntar: si no contesta o contesta algo que no se entiende, también cuenta.
+      anotarPedidas(pendientes.size, now);
       const r = await preguntar([...pendientes.keys()], c);
+      // Con las claves rechazadas no hay consulta: al corregirlas se puede seguir.
+      if (r === 'clave_rechazada') anotarPedidas(-pendientes.size, now);
       anotarUltima(typeof r === 'string' ? r : null);
       if (typeof r === 'string') fallo = r;
       else {
