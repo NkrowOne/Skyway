@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeRootDir } from '../../server/src/paths';
-import { avisoRootDir, cx, fmtBytes, fmtCores, fmtDuration, fmtMb, fmtMoney, normalizarRootDir, parseRepoInput, safeHref, stripAnsi, timeAgo } from '../src/utils';
+import { avisoRootDir, cx, fmtBytes, fmtCores, fmtDuration, fmtMb, fmtMoney, fmtNum, fmtPct, normalizarRootDir, parseRepoInput, safeHref, stripAnsi, timeAgo } from '../src/utils';
 import { parseEnvText } from '../src/components/tabs/VariablesTab';
 
 describe('parseRepoInput', () => {
@@ -59,20 +59,28 @@ describe('parseEnvText', () => {
 describe('formateadores', () => {
   it('fmtBytes acota a [0, TB] y no pinta «undefined» con valores menores que 1', () => {
     expect(fmtBytes(0)).toBe('0 B');
-    expect(fmtBytes(0.4)).toBe('0.4 B');
-    expect(fmtBytes(1536)).toBe('1.5 KB');
+    expect(fmtBytes(0.4)).toBe('0,4 B');
+    expect(fmtBytes(1536)).toBe('1,5 KB');
     expect(fmtBytes(1023)).toBe('1023 B');
     expect(fmtBytes(2 ** 50 * 3)).toBe('3072 TB');
-    expect(fmtMb(1024)).toBe('1.0 GB');
+    expect(fmtMb(1024)).toBe('1 GB');
   });
 
   it('fmtDuration y fmtCores', () => {
     expect(fmtDuration(4500)).toBe('5s');
     expect(fmtDuration(125_000)).toBe('2m 5s');
-    expect(fmtCores(100)).toBe('1.0 núcleo');
-    expect(fmtCores(250)).toBe('2.5 núcleos');
-    expect(fmtCores(25)).toBe('0.25 núcleos');
+    expect(fmtCores(100)).toBe('1,0 núcleo');
+    expect(fmtCores(250)).toBe('2,5 núcleos');
+    expect(fmtCores(25)).toBe('0,25 núcleos');
     expect(fmtCores(1250)).toBe('13 núcleos');
+  });
+
+  it('fmtNum y fmtPct escriben con coma y sin decimales de relleno', () => {
+    expect(fmtNum(1.5)).toBe('1,5');
+    expect(fmtNum(2)).toBe('2');
+    expect(fmtNum(2, 1, true)).toBe('2,0');
+    expect(fmtPct(99.94, 1)).toBe('99,9\u00a0%');
+    expect(fmtPct(50)).toBe('50\u00a0%');
   });
 
   it('fmtMoney usa el formato español y no revienta con una divisa desconocida', () => {

@@ -126,7 +126,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
     <Seccion
       id="stripe"
       titulo="Cobro con tarjeta"
-      descripcion="Opcional. Con Stripe conectado, cada factura puede cobrarse con tarjeta mediante un enlace de pago y se marca como pagada al completarse. La transferencia va a la cuenta de «Cobro por transferencia»."
+      descripcion="Opcional. Con Stripe conectado, cada factura puede cobrarse con tarjeta mediante un enlace de pago y se marca como cobrada al completarse. La transferencia va a la cuenta de «Cobro por transferencia»."
       estado={
         s
           ? s.hasSecretKey && s.hasWebhookSecret

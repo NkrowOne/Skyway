@@ -30,7 +30,6 @@ export default function AreaClientesPage() {
   return (
     <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Área de clientes"
         description="Conexión con la web pública, gestiones de los clientes y presupuestos."
         className="mb-6"
