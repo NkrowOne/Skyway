@@ -240,6 +240,6 @@ describe('las claves', () => {
 
   it('si no se pueden descifrar, avisa de que hay que guardarlas de nuevo', () => {
     setSetting('listaRobinson.secreto', 'v1.roto');
-    expect(listarConexiones().find((c) => c.id === 'lista_robinson')).toMatchObject({ estado: 'error', detalle: 'Las claves guardadas no se pueden leer. Guárdalas de nuevo.' });
+    expect(listarConexiones().find((c) => c.id === 'lista_robinson')).toMatchObject({ estado: 'error', detalle: 'No se han podido leer las claves guardadas. Introduce las claves de nuevo.' });
   });
 });

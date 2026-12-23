@@ -258,7 +258,7 @@ export function estadoRobinson(now = Date.now()): EstadoRobinson {
   const configurada = ilegible || credenciales() !== null;
   return {
     configurada,
-    problema: ilegible ? 'Las claves guardadas no se pueden leer. Guárdalas de nuevo.' : configurada && ultima?.error ? TEXTO[ultima.error] : null,
+    problema: ilegible ? 'No se han podido leer las claves guardadas. Introduce las claves de nuevo.' : configurada && ultima?.error ? TEXTO[ultima.error] : null,
     comprobadaEn: ultima?.at ?? null,
     consultas: negocioGet<{ n: number }>('SELECT count(*) AS n FROM lista_robinson WHERE consultada_at > ?', now - DIAS_VALIDEZ * DIA_MS)!.n,
   };

@@ -904,8 +904,8 @@ interface BuzonCaptacion {
 
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
   captacion: { titulo: 'Buzón de captación', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
-  soporte: { titulo: 'Buzón general', texto: 'Los correos de cualquier persona. La copia de las respuestas de los negocios no se cuenta dos veces.' },
-  clientes: { titulo: 'Buzón de clientes', texto: 'Cambios, facturas y soporte, para Atención al cliente. Es opcional.' },
+  soporte: { titulo: 'Buzón general', texto: 'Correos generales de la empresa. Las copias de las respuestas de los negocios no se cuentan dos veces.' },
+  clientes: { titulo: 'Buzón de clientes', texto: 'Correos sobre cambios, facturas y soporte, para Atención al cliente. Es opcional.' },
   envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos. Si llega alguno, el envío de propuestas se detiene ese día.' },
 };
 
@@ -1057,7 +1057,7 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
             ? 'Las respuestas a las propuestas dejarán de leerse y ninguna propuesta se cerrará por falta de respuesta.'
             : b.uso === 'envio'
               ? 'Skyway dejará de detectar los correos devueltos. Antes de cada envío habrá que revisar el buzón manualmente.'
-              : 'Los correos de este buzón dejarán de verse en Skyway. Seguirán en el buzón.'
+              : 'Skyway dejará de mostrar los correos de este buzón. Los mensajes se conservan en el buzón.'
         }
         confirmLabel="Desconectar"
         loading={quitar.isPending}
