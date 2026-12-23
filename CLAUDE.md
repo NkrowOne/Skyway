@@ -144,6 +144,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   atiende el nombre del panel. Todo trabajo programado que cobre, renueve, escriba a
   alguien o hable con otro servicio va detrás de `siActivo` o `cuandoActivo`. Activar un
   servidor lo hace una persona con su sesión: nunca un token, una clave ni un script.
+- **Tras un reinicio** (`trasreinicio.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.4):
+  a un contenedor que deba seguir en marcha nunca se le envía una señal con `docker kill` ni
+  con la API de Docker: queda como parado a propósito y no vuelve al reiniciar. Se envía desde
+  dentro (`execInContainer`). Si tocas el arranque o `docker-compose.yml`, la prueba es
+  `scripts/reinicio/prueba-real.sh` (la CI, en `ci.yml`).
 - **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
   `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda

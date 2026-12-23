@@ -15,8 +15,8 @@
  * - Siempre: si Traefik lleva parado más de `MARGEN_TRAEFIK_MS`, lo enciende. Sin
  *   él no hay ninguna web, así que nunca se queda parado mientras Skyway trabaja.
  *
- * No depende de que el servidor atienda (`espera.ts`): solo enciende lo que ya
- * estaba encendido en este mismo servidor.
+ * Con el servidor en espera (`espera.ts`) o una restauración a medias no enciende
+ * nada: ahí lo parado lo está a propósito.
  */
 import os from 'node:os';
 import type Docker from 'dockerode';
@@ -26,6 +26,7 @@ import { leerEstadoCopias, operacionEnCurso } from './copiasexternas';
 import { getService, resolveAlertsByDedupe } from './db';
 import { dockerAvailable, dockerQuery } from './docker/client';
 import { startContainer } from './docker/containers';
+import { enEspera } from './espera';
 import { TRAEFIK_CONTAINER } from './redesborde';
 
 /** Un apagado para los contenedores a la vez, pero cada uno tarda lo suyo (el motor de correo, hasta 2 minutos). */
@@ -35,6 +36,9 @@ export const MARGEN_TRAEFIK_MS = 45_000;
 const REPASO_TRAEFIK_MS = 20_000;
 /** Primero se deja a Docker que arranque lo suyo. La segunda pasada recoge lo que falló en la primera. */
 const PASADAS_MS = [40_000, 3 * 60_000];
+/** Con una copia en marcha se espera a que termine. */
+const TRAS_COPIA_MS = 5 * 60_000;
+const INTENTOS_TRAS_COPIA = 24;
 
 const CLAVE_TRAEFIK = 'sistema:traefik-parado';
 const CLAVE_REINICIO = 'sistema:tras-reinicio';
@@ -67,11 +71,19 @@ async function paradaPropia(): Promise<number | null> {
   return null;
 }
 
-/** Una restauración a medias deja parado a propósito lo que está cambiando; se termina repitiendo su orden. */
-const restaurando = (): boolean => {
+/**
+ * Lo que una operación de copias tiene parado a propósito. Una restauración que se
+ * cortó sigue contando: sus datos están a medias y se termina repitiendo su orden.
+ * Una copia que se cortó con el reinicio, no: lo que había parado tiene que volver.
+ */
+function operacionDeCopias(ahora = Date.now()): 'restauracion' | 'copia' | null {
   const estado = leerEstadoCopias();
-  return estado.valor?.enCurso?.accion === 'restauracion' && operacionEnCurso(estado);
-};
+  const enCurso = estado.valor?.enCurso;
+  if (!enCurso || !operacionEnCurso(estado, ahora)) return null;
+  if (enCurso.accion === 'restauracion') return 'restauracion';
+  const arranqueDelServidor = ahora - os.uptime() * 1000;
+  return (instante(enCurso.inicio ?? undefined) ?? ahora) > arranqueDelServidor ? 'copia' : null;
+}
 
 /** ¿Es algo que Skyway retira o arranca por su cuenta (copias de un despliegue, sondas) o que una persona paró? */
 function deOtroCamino(c: Docker.ContainerInfo): boolean {
@@ -86,6 +98,8 @@ function deOtroCamino(c: Docker.ContainerInfo): boolean {
 export interface Encendidos {
   encendidos: string[];
   errores: string[];
+  /** Hay una copia en marcha: hay que volver a mirarlo cuando termine. */
+  repetir?: true;
 }
 
 /**
@@ -96,7 +110,9 @@ export async function encenderLoQueFalta(): Promise<Encendidos> {
   const r: Encendidos = { encendidos: [], errores: [] };
   try {
     const parada = await paradaPropia();
-    if (parada === null || restaurando()) return r;
+    if (parada === null || enEspera()) return r;
+    const copias = operacionDeCopias();
+    if (copias) return copias === 'copia' ? { ...r, repetir: true } : r;
     const parados = (await dockerQuery.listContainers({ all: true })).filter((c) => PARADO.has(c.State) && !deOtroCamino(c));
     const nombres = parados.map((c) => (c.Names[0] ?? '').replace(/^\//, '')).filter(Boolean);
     nombres.sort((a, b) => Number(b === TRAEFIK_CONTAINER) - Number(a === TRAEFIK_CONTAINER) || a.localeCompare(b));
@@ -153,7 +169,7 @@ export async function repasarTraefik(ahora = Date.now()): Promise<'en marcha' | 
       return 'en marcha';
     }
     const desde = instante(c.State.FinishedAt) ?? instante(c.Created) ?? ahora;
-    if (ahora - desde < MARGEN_TRAEFIK_MS) return 'esperar';
+    if (ahora - desde < MARGEN_TRAEFIK_MS || enEspera() || operacionDeCopias() === 'restauracion') return 'esperar';
     try {
       await startContainer(TRAEFIK_CONTAINER);
     } catch (err) {
@@ -188,15 +204,14 @@ export async function repasarTraefik(ahora = Date.now()): Promise<'en marcha' | 
 
 /** Arranca las dos vigilancias. Solo con Docker disponible. */
 export function iniciarTrasReinicio(avisar: (msg: string) => void): void {
-  for (const espera of PASADAS_MS) {
-    setTimeout(() => {
-      void encenderLoQueFalta().then((r) => {
-        for (const e of r.errores) avisar(`Tras el reinicio: ${e}`);
-        if (r.encendidos.length > 0) avisar(`Encendidos tras el reinicio: ${r.encendidos.join(', ')}`);
-        avisarDeLoEncendido(r);
-      });
-    }, espera).unref();
-  }
+  const pasada = async (quedan: number): Promise<void> => {
+    const r = await encenderLoQueFalta();
+    if (r.repetir && quedan > 0) setTimeout(() => void pasada(quedan - 1), TRAS_COPIA_MS).unref();
+    for (const e of r.errores) avisar(`Tras el reinicio: ${e}`);
+    if (r.encendidos.length > 0) avisar(`Encendidos tras el reinicio: ${r.encendidos.join(', ')}`);
+    avisarDeLoEncendido(r);
+  };
+  for (const espera of PASADAS_MS) setTimeout(() => void pasada(INTENTOS_TRAS_COPIA), espera).unref();
   let mirando = false;
   setInterval(() => {
     if (mirando) return;

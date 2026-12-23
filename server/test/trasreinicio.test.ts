@@ -5,6 +5,7 @@
  * verdad lo prueba `scripts/reinicio/prueba-real.sh`.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -46,6 +47,7 @@ vi.mock('../src/docker/client', () => {
 
 import { carpetaCopias } from '../src/copiasexternas';
 import { closeDb, createProject, createService, initDb, listAlerts, setServiceStopped } from '../src/db';
+import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { MARGEN_TRAEFIK_MS, encenderLoQueFalta, repasarTraefik } from '../src/trasreinicio';
 
 const PARADA = Date.parse('2026-12-23T04:30:02Z');
@@ -112,13 +114,29 @@ describe('tras un reinicio', () => {
     expect((await encenderLoQueFalta()).encendidos).toEqual([]);
   });
 
-  it('con una restauración a medias no toca nada; con una copia, sí', async () => {
+  it('con una restauración no toca nada; con una copia en marcha, espera; si la cortó el reinicio, enciende', async () => {
     poner({ 'mailway-mail': { estado: 'exited', fin: a(-1) } });
-    const inicio = new Date(Date.now() - 60_000).toISOString();
-    estadoCopias({ accion: 'restauracion', inicio, paso: 'Correo' });
-    expect((await encenderLoQueFalta()).encendidos).toEqual([]);
-    estadoCopias({ accion: 'copia', inicio, paso: 'Correo' });
+    const uptime = vi.spyOn(os, 'uptime').mockReturnValue(3600);
+    const hace = (minutos: number) => new Date(Date.now() - minutos * 60_000).toISOString();
+    estadoCopias({ accion: 'restauracion', inicio: hace(90), paso: 'Correo' });
+    expect(await encenderLoQueFalta()).toEqual({ encendidos: [], errores: [] });
+    estadoCopias({ accion: 'copia', inicio: hace(5), paso: 'Correo' });
+    expect(await encenderLoQueFalta()).toEqual({ encendidos: [], errores: [], repetir: true });
+    estadoCopias({ accion: 'copia', inicio: hace(90), paso: 'Correo' });
     expect((await encenderLoQueFalta()).encendidos).toEqual(['mailway-mail']);
+    uptime.mockRestore();
+  });
+
+  it('un servidor en espera no enciende nada, tampoco Traefik', async () => {
+    poner({ 'mailway-mail': { estado: 'exited', fin: a(-1) }, 'skyway-traefik': { estado: 'exited', fin: a(-1) } });
+    ponerEnEspera('mudanza');
+    try {
+      expect((await encenderLoQueFalta()).encendidos).toEqual([]);
+      expect(await repasarTraefik(PARADA + 3_600_000)).toBe('esperar');
+    } finally {
+      quitarEspera();
+    }
+    expect(docker.arrancados).toEqual([]);
   });
 
   it('si uno no arranca, sigue con los demás y lo dice', async () => {
@@ -157,6 +175,12 @@ describe('Traefik, siempre en marcha', () => {
     poner({ 'skyway-traefik': { estado: 'running', fin: a(0) } });
     expect(await repasarTraefik()).toBe('en marcha');
     expect(alertas().filter((x) => !x.resolved_at)).toHaveLength(0);
+  });
+
+  it('durante una restauración, sigue parado', async () => {
+    poner({ 'skyway-traefik': { estado: 'exited', fin: a(0) } });
+    estadoCopias({ accion: 'restauracion', inicio: new Date().toISOString(), paso: 'Certificados' });
+    expect(await repasarTraefik(PARADA + 3_600_000)).toBe('esperar');
   });
 
   it('sin Traefik, en pausa o con Docker sin responder, no hace nada', async () => {
