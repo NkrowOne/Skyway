@@ -243,7 +243,8 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   // En un correo que solo es HTML, `textBody` trae esa misma parte (RFC 8621): no es texto plano.
   const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
   const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
-  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoVisible(html.slice(0, MAX_CUERPO), true));
+  // Sin la marca de las listas: «· No me interesa» no se reconocería como un «no».
+  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoVisible(html.slice(0, MAX_CUERPO), true).replace(/^· /gm, ''));
   const de = direccionDe(e);
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo

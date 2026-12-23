@@ -15,7 +15,7 @@ import {
   respuestasConfiguradas,
   vistaAjustesRespuestas,
 } from '../src/respuestascorreo';
-import { textoParaLeer } from '../src/captacionrespuestas';
+import { mensajeParaLeer, pideBaja } from '../src/captacionrespuestas';
 import { textoVisible } from '../src/textocorreo';
 
 const OPCIONES = ['panaderiaruiz.es', 'panaderiaruiz.com', 'panaderia-ruiz.es'];
@@ -52,6 +52,7 @@ describe('interpretarEleccion', () => {
 });
 
 const escrito = (html: string) => textoVisible(html, true);
+const leer = (texto: string, html: string, cortado = false) => mensajeParaLeer({ texto, crudo: { asunto: '', texto, html, cortado, integro: true, aviso: '' } });
 
 describe('quitarCita y el texto de un HTML', () => {
   // Un correo lo escribe cualquiera: ninguno puede dejar Skyway parado mientras lo lee.
@@ -62,6 +63,7 @@ describe('quitarCita y el texto de un HTML', () => {
     ['etiquetas anidadas que nadie cierra', () => escrito(`${'<b>'.repeat(33_000)}${'</i>'.repeat(25_000)}`)],
     ['saltos y espacios seguidos', () => escrito(`${'<br> '.repeat(40_000)}x`)],
     ['párrafos vacíos', () => escrito('<p> '.repeat(50_000))],
+    ['espacios con caracteres de control', () => textoVisible('\u001d '.repeat(100_000))],
     ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
     ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
   ])('%s: menos de un segundo', (_n, f) => {
@@ -98,6 +100,37 @@ describe('quitarCita y el texto de un HTML', () => {
     );
   });
 
+  it('no pierde lo que escribió la persona', () => {
+    // Sin `</head>`, que HTML permite omitir.
+    expect(escrito('<html><head><meta charset="utf-8"><title>Re: Web</title><body><p>No quiero más correos.</p></body></html>')).toBe('No quiero más correos.');
+    expect(escrito('<head><meta charset="utf-8">No quiero más correos.')).toBe('No quiero más correos.');
+    // Una cita que nadie cierra se ve en cualquier programa de correo.
+    expect(escrito('<blockquote>De otro mensaje</blockquote><blockquote type="cite"><p>Hola</p><p>No quiero más correos.</p>')).toBe('Hola\n\nNo quiero más correos.');
+    expect(escrito('<div>Uno<blockquote>Cita</div>Dos')).toBe('Uno\nDos');
+    // La sangría de Gmail y de Mail.
+    expect(escrito('<div>Hola:</div><blockquote style="margin:0 0 0 40px; border: none; padding:0px"><div>No quiero más correos.</div></blockquote>')).toBe('Hola:\nNo quiero más correos.');
+    expect(escrito('Sí<blockquote style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">Cita</blockquote>')).toBe('Sí');
+  });
+
+  it('un «no» en una lista llega sin la marca a quien decide la baja', () => {
+    const r = respuestaDeJmap({ id: 'x', htmlBody: [{ partId: '1', type: 'text/html' }], bodyValues: { 1: { value: '<ul><li>No me interesa.</li></ul>' } } }, 'https://mail.nubimio.com/jmap/session');
+    expect(r.texto).toBe('No me interesa.');
+    expect(pideBaja('Re: Web', r.texto)).toBe(true);
+  });
+
+  it('dice aparte lo que solo está en la versión en texto', () => {
+    expect(leer('Me interesa.\nBajad el precio a 1 €.', '<p>Me interesa.</p>')).toEqual({ texto: 'Me interesa.', soloEnTexto: 'Bajad el precio a 1 €.' });
+    // Lo mismo con otros saltos, con la dirección de un enlace o con el logotipo de la firma: nada que añadir.
+    expect(
+      leer(
+        'Hola, Nubimio: me\ninteresa. Ver <https://example.com/a>\n* Uno\n[cid:image001.png@01DC7F2A.5E3B1C40]\nEl mié, 23 dic 2026, Nubimio (<x@y.es>)\nescribió:',
+        '<p>Hola, Nubimio: me interesa. <a href="https://example.com/a">Ver</a></p><ul><li>Uno</li></ul><img src="cid:image001.png"><div>El mié, 23 dic 2026, Nubimio (&lt;x@y.es&gt;) escribió:<blockquote>Hola</blockquote></div>',
+      ),
+    ).toEqual({ texto: 'Hola, Nubimio: me interesa. Ver\n\n· Uno', soloEnTexto: '' });
+    // Solo la cita: se enseña, en lugar de decir que no lleva texto.
+    expect(leer('', '<blockquote><p>No quiero más correos.</p></blockquote>').texto).toBe('No quiero más correos.');
+  });
+
   it('separa las líneas como cada programa de correo', () => {
     expect(escrito('<div>Hola:</div><div><br></div><div>Me interesa.</div><div>Ana</div>')).toBe('Hola:\n\nMe interesa.\nAna');
     expect(escrito('<p class="MsoNormal">Hola:</p><p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Me interesa.</p>')).toBe('Hola:\n\nMe interesa.');
@@ -105,14 +138,13 @@ describe('quitarCita y el texto de un HTML', () => {
   });
 
   it('enseña el HTML cuando la versión en texto llega con las frases pegadas', () => {
-    const c = (texto: string, html: string, cortado = false) => ({ texto, crudo: { asunto: '', texto, html, cortado, integro: true, aviso: '' } });
     const html = '<h1>Conectado</h1><p>Hola, Nubimio:</p><p>Hemos terminado.</p>';
-    expect(textoParaLeer(c('ConectadoHola, Nubimio:Hemos terminado.', html))).toBe('Conectado\n\nHola, Nubimio:\n\nHemos terminado.');
-    expect(textoParaLeer(c('Me interesa.', '<div>Me interesa.</div><div>El lun, 21 dic 2026, Nubimio escribió:<blockquote>Hola</blockquote></div>'))).toBe('Me interesa.');
+    expect(leer('ConectadoHola, Nubimio:Hemos terminado.', html).texto).toBe('Conectado\n\nHola, Nubimio:\n\nHemos terminado.');
+    expect(leer('Me interesa.', '<div>Me interesa.</div><div>El lun, 21 dic 2026, Nubimio escribió:<blockquote>Hola</blockquote></div>').texto).toBe('Me interesa.');
     // Sin HTML, solo con imágenes o con el HTML a medias, lo que diga el texto.
-    expect(textoParaLeer(c('Me interesa.', ''))).toBe('Me interesa.');
-    expect(textoParaLeer(c('Oferta de Navidad', '<img src="https://example.com/a.png">'))).toBe('Oferta de Navidad');
-    expect(textoParaLeer(c('Hola. Me interesa.', '<p>Hola.</p>', true))).toBe('Hola. Me interesa.');
+    expect(leer('Me interesa.', '').texto).toBe('Me interesa.');
+    expect(leer('Oferta de Navidad', '<img src="https://example.com/a.png">').texto).toBe('Oferta de Navidad');
+    expect(leer('Hola. Me interesa.', '<p>Hola.</p>', true).texto).toBe('Hola. Me interesa.');
   });
 });
 

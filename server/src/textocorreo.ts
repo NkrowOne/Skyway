@@ -21,8 +21,9 @@ export function limpiar(texto: string): string {
     .replace(/\r\n?/g, '\n')
     // Las letras y cifras «anchas», a normales: si no, un código escrito así no se reconocería.
     .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    // Los de control, antes que los espacios: intercalados, dejarían miles seguidos y la expresión de abajo los recorrería desde cada uno.
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/g, '')
     .replace(/[^\S\n]+/g, ' ')
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -33,6 +34,8 @@ export function limpiar(texto: string): string {
 const SIN_CIERRE = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 /** Lo de dentro no es texto del mensaje. */
 const SIN_TEXTO = new Set(['head', 'title', 'template', 'noscript', 'svg', 'math', 'object', 'iframe', 'select', 'textarea']);
+/** Lo que puede ir en `<head>`. Con cualquier otra etiqueta o con texto empieza el cuerpo, aunque nadie escriba `</head>`. */
+const DE_CABEZA = new Set(['base', 'link', 'meta', 'noscript', 'script', 'style', 'template', 'title']);
 const DE_BLOQUE = new Set(['address', 'article', 'blockquote', 'div', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'ol', 'p', 'pre', 'section', 'table', 'tr', 'ul', 'br']);
 
 const CERO = '0*(?:\\.0*)?[01]?(?:px|pt|em|rem|%)?(?:!important)?(?:;|$)';
@@ -199,6 +202,8 @@ const conParrafos = (t: string): string =>
  * sin cerrar: se pierde texto antes que enseñar algo que nadie vería.
  *
  * `mensaje`: solo lo que se ha escrito, sin las citas, con sus párrafos y sus listas.
+ * Una cita se ve en cualquier programa: si no se cierra, se queda, porque lo que
+ * escribió la persona puede ir detrás.
  */
 export function textoVisible(html: string, mensaje = false): string {
   const reglas = reglasOcultas(html);
@@ -206,13 +211,21 @@ export function textoVisible(html: string, mensaje = false): string {
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .replace(/<(script|style|xml)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
   /** `oculto` y `sinLetra`: contando lo que heredan de las etiquetas que las contienen. */
-  const pila: { nombre: string; oculto: boolean; sinLetra: boolean }[] = [];
+  const pila: { nombre: string; oculto: boolean; sinLetra: boolean; cita: number | null }[] = [];
   /** Cuántas hay abiertas de cada una: un cierre que no abre nadie no recorre la pila. */
   const abiertas = new Map<string, number>();
   const oculto = () => pila.at(-1)?.oculto === true || pila.at(-1)?.sinLetra === true;
   const trozos: string[] = [];
   let desde = 0;
+  /** Cierra la última etiqueta abierta. Si es una cita, quita lo que se había leído desde que empezó. */
+  const cerrar = () => {
+    const { nombre, cita } = pila.pop()!;
+    abiertas.set(nombre, abiertas.get(nombre)! - 1);
+    if (cita !== null) trozos.length = cita;
+    return nombre;
+  };
   const texto = (hasta: number) => {
+    if (pila.at(-1)?.nombre === 'head' && /\S/.test(limpio.slice(desde, hasta))) cerrar();
     if (!oculto()) trozos.push(entidades(limpio.slice(desde, hasta).replace(/\s+/g, ' ')));
   };
   for (let i = limpio.indexOf('<'); i >= 0; i = limpio.indexOf('<', i)) {
@@ -232,20 +245,19 @@ export function textoVisible(html: string, mensaje = false): string {
     desde = e.fin;
     i = e.fin;
     if (e.cierre) {
-      while (abiertas.get(e.nombre)) {
-        const { nombre } = pila.pop()!;
-        abiertas.set(nombre, abiertas.get(nombre)! - 1);
-        if (nombre === e.nombre) break;
-      }
+      while (abiertas.get(e.nombre) && cerrar() !== e.nombre);
     } else if (!SIN_CIERRE.has(e.nombre) && !e.sola) {
+      if (pila.at(-1)?.nombre === 'head' && !DE_CABEZA.has(e.nombre)) cerrar();
       const dentro = pila.at(-1);
       const suyas = [e.nombre, ...(e.attrs.get('class') ?? '').split(/\s+/).map((c) => `.${c.toLowerCase()}`), `#${(e.attrs.get('id') ?? '').toLowerCase()}`].flatMap((m) => reglas.get(m) ?? []);
       const estilo = efectoDe(entidades(e.attrs.get('style') ?? ''));
       const letra = estilo.sinLetra ?? (suyas.some((r) => r.sinLetra) || (e.nombre === 'font' && /^\s*0/.test(e.attrs.get('size') ?? '')) ? true : null);
       pila.push({
         nombre: e.nombre,
-        oculto: dentro?.oculto === true || SIN_TEXTO.has(e.nombre) || (mensaje && e.nombre === 'blockquote') || e.attrs.has('hidden') || estilo.oculto || suyas.some((r) => r.oculto),
+        oculto: dentro?.oculto === true || SIN_TEXTO.has(e.nombre) || e.attrs.has('hidden') || estilo.oculto || suyas.some((r) => r.oculto),
         sinLetra: letra ?? dentro?.sinLetra ?? false,
+        // Sin borde es la sangría de Gmail y de Mail: la escribe quien contesta.
+        cita: mensaje && e.nombre === 'blockquote' && !/(?:^|;)border:(?:none|0)/.test(llano((e.attrs.get('style') ?? '').slice(0, MAX_ESTILO))) ? trozos.length : null,
       });
       abiertas.set(e.nombre, (abiertas.get(e.nombre) ?? 0) + 1);
     }

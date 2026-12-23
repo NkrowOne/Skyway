@@ -326,15 +326,31 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
   };
 }
 
+/** Para comparar dos versiones de un mensaje: sin espacios, signos, direcciones ni la marca de una imagen de la firma. */
+const soloLetras = (t: string) =>
+  t.replace(/(?:https?:\/\/|mailto:)[^\s>)\]]+|\[cid:[^\s\]]+\]/gi, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
 /**
  * El mensaje para una persona, como lo vería en su programa de correo: la versión en
  * texto de muchos envíos llega con las frases pegadas. Solo para enseñarlo: lo que
- * decide una baja o una respuesta sigue leyendo `texto`.
+ * decide una baja o una respuesta sigue leyendo `texto`. Por eso, lo que diga `texto`
+ * y no esté en el HTML va en `soloEnTexto`: es lo que han leído la IA y las reglas.
  */
-export function textoParaLeer(c: Pick<Correo, 'texto' | 'crudo'>): string {
-  const leido = quitarCita(textoVisible(c.crudo.html.slice(0, MAX_HTML), true)).slice(0, MAX_TEXTO);
+export function mensajeParaLeer(c: Pick<Correo, 'texto' | 'crudo'>): { texto: string; soloEnTexto: string } {
+  const html = c.crudo.html.slice(0, MAX_HTML);
+  const leido = quitarCita(textoVisible(html, true)).slice(0, MAX_TEXTO);
   // Con el HTML a medias, la versión en texto puede decir más.
-  return leido && !(c.crudo.cortado && leido.length < c.texto.length) ? leido : c.texto;
+  if (c.crudo.cortado && leido.length < c.texto.length) return { texto: c.texto, soloEnTexto: '' };
+  // Si solo queda la cita, mejor enseñarla que decir que el mensaje no lleva texto.
+  if (!leido) return { texto: c.texto || textoVisible(html).slice(0, MAX_TEXTO), soloEnTexto: '' };
+  const sinEstar = (lineas: string[], donde: string) => {
+    const letras = soloLetras(donde);
+    return lineas.filter((l) => !letras.includes(soloLetras(l)));
+  };
+  let aparte = sinEstar(c.texto.split('\n'), leido);
+  // La cabecera de la cita puede quedarse en la versión en texto: no es nada nuevo.
+  if (aparte.length > 0) aparte = sinEstar(aparte, textoVisible(html));
+  return { texto: leido, soloEnTexto: aparte.join('\n').trim() };
 }
 
 const pedirCorreos = (ids: unknown) =>
