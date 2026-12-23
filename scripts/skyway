@@ -16,6 +16,7 @@
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
 #   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
 #   skyway reiniciar panel | traefik | servidor  Reinicia esa pieza; «servidor», la máquina entera
+#   skyway ipv6     on | off | estado Entrada de las webs por IPv6 (docs/ESCUDO.md)
 #   skyway parches  on | off          Parches de seguridad del sistema, sin tocar auto-update
 #   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
@@ -744,6 +745,95 @@ cmd_reiniciar() {
   die "No se supera la comprobación tras reiniciar $nombre: $FALLO."
 }
 
+# IPv6 pública y fija del servidor: ni temporal, ni caducada, ni privada (fc00::/7).
+# Tampoco la automática («dynamic»): con una red IPv6 de Docker, el núcleo deja de
+# escuchar al router y esa dirección y su ruta desaparecen a los pocos minutos.
+ipv6_del_servidor() {
+  ip -6 -o addr show scope global 2>/dev/null \
+    | awk '!/ temporary| dynamic| deprecated| tentative| dadfailed/ { split($4, a, "/"); if (a[1] !~ /^f[cd]/) { print a[1]; exit } }'
+}
+ruta_ipv6_fija() { ip -6 route show default 2>/dev/null | grep -v ' proto ra' | grep -q '^default'; }
+# ¿Contesta Traefik en esa IPv6? Vale cualquier código: sin nombre de web, es un 404.
+responde_ipv6() {
+  local i c
+  for ((i = 1; i <= 5; i++)); do
+    c="$(curl -gsk --noproxy '*' -m 10 -o /dev/null -w '%{http_code}' "https://[$1]/" 2>/dev/null)" || c=000
+    if [[ "$c" != 000 ]]; then return 0; fi
+    if (( i < 5 )); then sleep "$PAUSA"; fi
+  done
+  return 1
+}
+
+# Entrada por IPv6 (docs/ESCUDO.md, «IPv6»). Va en docker-compose.override.yml,
+# que Compose lee sin indicárselo: las actualizaciones y las copias ya lo conservan.
+cmd_ipv6() {
+  local h repo gitdir dc extra propio direccion='' version
+  repo="$(cd "$(dirname "$SELF")/.." && pwd)"
+  extra="$repo/docker-compose.override.yml"
+  propio="$repo/docker-compose.ipv6.yml"
+  # Solo es de esta orden si es idéntico: con algo más dentro, no se toca.
+  local activa=0
+  if cmp -s "$extra" "$propio"; then activa=1; fi
+  case "$1" in
+    estado|status)
+      if (( activa )); then printf '%s\n' 'Entrada por IPv6: activada.'
+      elif grep -qs 'skyway-ipv6' "$extra"; then printf '%s\n' "Entrada por IPv6: activada, con otros cambios en $extra."
+      else printf '%s\n' 'Entrada por IPv6: desactivada.'; fi
+      direccion="$(ipv6_del_servidor)"
+      printf '%s\n' "IPv6 del servidor: ${direccion:-ninguna}."
+      return 0;;
+    on|off) ;;
+    *) die "Uso: skyway ipv6 on | off | estado";;
+  esac
+  [[ "$(id -u)" == 0 ]] || die "Ejecútalo con sudo: «sudo skyway ipv6 $1»."
+  for h in git docker curl; do need "$h"; done
+  gitdir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)" || die "git no puede leer el repositorio $repo."
+  dc="$(compose_cmd)" || die "Falta Docker Compose."
+  if [[ -f "$extra" ]] && (( ! activa )); then
+    die "Ya existe $extra con otros cambios. No se toca: añade o quita a mano lo que hay en docker-compose.ipv6.yml."
+  fi
+  if [[ "$1" == off ]] && (( ! activa )); then ok 'La entrada por IPv6 ya estaba desactivada.'; return 0; fi
+  if [[ "$1" == on ]]; then
+    need ip
+    direccion="$(ipv6_del_servidor)"
+    [[ -n "$direccion" ]] || die "El servidor no tiene ninguna IPv6 pública y fija. Configúrala antes en la red del servidor: una automática se pierde al activar esta entrada."
+    ruta_ipv6_fija || die "La ruta IPv6 de salida es automática y se perdería al activar esta entrada. Configura una fija en la red del servidor."
+    version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+    # Antes de la 28, Docker publica todos los puertos por una sola red, y la de IPv6 no sería.
+    [[ "${version%%.*}" =~ ^[0-9]+$ ]] && (( ${version%%.*} >= 28 )) || die "Hace falta Docker 28 o posterior (este servidor tiene ${version:-una versión desconocida})."
+    confirm "¿Activar la entrada por IPv6 en $direccion? Traefik se vuelve a crear: las webs no responden durante unos segundos." || { info 'Cancelado.'; return 0; }
+  else
+    confirm '¿Desactivar la entrada por IPv6? Quita antes del DNS los registros AAAA. Traefik se vuelve a crear: las webs no responden durante unos segundos.' || { info 'Cancelado.'; return 0; }
+  fi
+  tomar_cerrojo "$gitdir" || die "Hay una actualización de Skyway en curso. Vuelve a intentarlo cuando termine."
+  URL_SALUD="${SKYWAY_HEALTH_URL:-http://localhost:4000}"
+  DOMINIO="$(dominio_panel "$repo")"
+  comprobar_antes
+  BASE_TRAEFIK=en_marcha
+  if [[ "$1" == off ]]; then
+    rm -f "$extra"
+    ( cd "$repo" && $dc up -d --no-deps traefik ) && reconectar_traefik && esperar_salud '' || die "Traefik no supera la comprobación: ${FALLO:-Docker no ha podido crearlo}. Revisa «docker logs skyway-traefik»."
+    ok 'Entrada por IPv6 desactivada.'
+    return 0
+  fi
+  cp "$propio" "$extra"
+  FALLO='Docker no ha podido crear Traefik con IPv6'
+  if ( cd "$repo" && $dc up -d --no-deps traefik ) && reconectar_traefik && esperar_salud ''; then
+    if responde_ipv6 "$direccion"; then
+      ok "Entrada por IPv6 activada en $direccion."
+      info "Antes de crear un registro AAAA, comprueba desde fuera del servidor que responde y que la auditoría del panel muestra tu IPv6. Repítelo al cabo de una hora y tras reiniciar el servidor. Después, escribe la dirección en Ajustes → «IPv6 pública del servidor»."
+      return 0
+    fi
+    FALLO="Traefik no responde en [$direccion]"
+  fi
+  warn "$FALLO: se vuelve a dejar solo IPv4."
+  local motivo="$FALLO"
+  rm -f "$extra"
+  ( cd "$repo" && $dc up -d --no-deps traefik ) && reconectar_traefik && esperar_salud '' \
+    || die "Tampoco responde al volver atrás: ${FALLO:-Docker no ha podido crear Traefik}. Revisa «docker logs skyway-traefik»."
+  die "No se ha activado la entrada por IPv6 ($motivo). Las webs siguen por IPv4."
+}
+
 # Actualiza el PROPIO Skyway en el servidor. Se ejecuta desde una copia para
 # que actualizar el código no reescriba este mismo fichero a mitad de ejecución.
 cmd_update() {
@@ -1261,6 +1351,7 @@ En el servidor donde corre Skyway:
   ${C_ACC}skyway reiniciar${C_RESET} panel | traefik | servidor
                                    Reinicia el panel o Traefik y comprueba que responden; «servidor»,
                                    la máquina entera (con sudo y una copia completa reciente)
+  ${C_ACC}skyway ipv6${C_RESET} on | off | estado    Entrada de las webs por IPv6 (con sudo)
   ${C_ACC}skyway parches${C_RESET} on | off          Parches de seguridad del sistema (Debian y Ubuntu)
   ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
                                    Mailway (con sudo)
@@ -1352,6 +1443,11 @@ main() {
 
   if [[ "$cmd" == "reiniciar" ]]; then
     cmd_reiniciar "$positional"
+    return
+  fi
+
+  if [[ "$cmd" == "ipv6" ]]; then
+    cmd_ipv6 "$positional"
     return
   fi
 

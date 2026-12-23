@@ -108,3 +108,37 @@ describe('copias externas: cobertura del docker-compose.yml', () => {
     for (const marcador of ['{{FECHA}}', '{{EJECUCION}}', '{{CONTENIDO}}']) expect(leeme).toContain(marcador);
   });
 });
+
+describe('ajustes locales de Compose al restaurar', () => {
+  const texto = fs.readFileSync(COPIAS, 'utf8');
+  const funcion = (nombre: string) => texto.match(new RegExp(`^${nombre}\\(\\) \\{\\n[\\s\\S]*?^\\}$`, 'm'))![0];
+
+  /** Repone un fichero de la copia en un servidor vacío y devuelve lo que queda en él. */
+  function reponer(contenido: string): { ficheros: string[]; salida: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skyway-ajustes-'));
+    try {
+      const servidor = path.join(dir, 'servidor');
+      fs.mkdirSync(servidor);
+      fs.writeFileSync(path.join(dir, 'copia.yml'), contenido);
+      const guion = `set -euo pipefail; info() { echo "$1"; }; warn() { echo "$1"; }; C_DIM=''; C_RESET=''
+${funcion('reponer_fichero')}
+${funcion('reponer_ajustes_compose')}
+reponer_ajustes_compose "$1" "$2"`;
+      const r = spawnSync('bash', ['-c', guion, 'bash', path.join(dir, 'copia.yml'), path.join(servidor, 'docker-compose.override.yml')], { encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+      return { ficheros: fs.readdirSync(servidor), salida: r.stdout };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('vuelven a su sitio', () => {
+    expect(reponer('services: {}\n').ficheros).toEqual(['docker-compose.override.yml']);
+  });
+
+  it('la entrada por IPv6 queda aparte: sin IPv6 en el servidor nuevo, Traefik no arrancaría', () => {
+    const r = reponer(fs.readFileSync(path.join(RAIZ, 'docker-compose.ipv6.yml'), 'utf8'));
+    expect(r.ficheros).toEqual(['docker-compose.override.yml.de-la-copia']);
+    expect(r.salida).toContain('sudo skyway ipv6 on');
+  });
+});

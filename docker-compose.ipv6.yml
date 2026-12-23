@@ -1,0 +1,25 @@
+# Entrada por IPv6 (docs/ESCUDO.md, «IPv6»). No se usa por sí solo: lo activa
+# «sudo skyway ipv6 on», después de comprobar que el servidor tiene IPv6.
+#
+# Traefik recibe una red propia con IPv6, y así Docker le pasa la dirección real
+# de cada visitante. Sin ella, publicar el 443 por IPv6 entregaría a todos con la
+# IP del puente de Docker: se saltarían el escudo y contarían como uno solo.
+# Las demás redes y contenedores siguen igual, solo con IPv4.
+services:
+  traefik:
+    ports:
+      - "[::]:80:80"
+      - "[::]:443:443"
+      - "[::]:443:443/udp" # HTTP/3
+    networks:
+      - skyway-ipv6
+
+networks:
+  # Solo Traefik entra aquí. El rango es privado (RFC 4193): la IPv6 pública es
+  # la del servidor.
+  skyway-ipv6:
+    name: skyway-ipv6
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd4e:7562:696d::/64

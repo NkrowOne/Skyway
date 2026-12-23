@@ -1,0 +1,29 @@
+# Añadido a docker-compose.yml y docker-compose.ipv6.yml para scripts/escudo/prueba-ipv6.sh.
+services:
+  traefik:
+    container_name: !reset null
+    # Otros puertos del servidor: en las máquinas de GitHub, el 443 puede estar ocupado.
+    ports: !override
+      - "0.0.0.0:18443:443"
+      - "[::]:18443:443"
+  crowdsec:
+    container_name: !reset null
+    networks:
+      skyway-escudo:
+        aliases: [skyway-crowdsec]
+  web:
+    image: traefik/whoami:v1.11.0
+    networks: [skyway-edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.prueba.rule=PathPrefix(`/`)
+      - traefik.http.routers.prueba.entrypoints=websecure
+      - traefik.http.routers.prueba.tls=true
+      - traefik.http.services.prueba.loadbalancer.server.port=80
+networks:
+  skyway-edge:
+    name: prueba-ipv6-edge
+  skyway-escudo:
+    name: prueba-ipv6-interna
+  skyway-ipv6:
+    name: prueba-ipv6-entrada

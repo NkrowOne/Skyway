@@ -12,6 +12,7 @@ import {
 } from '../auth';
 import { audit } from '../audit';
 import { brandName, canSendMail, saludoCorreo, sendBrandMail } from '../brandmail';
+import { claveIp } from '../claveip';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import {
@@ -70,7 +71,7 @@ export function estadoDeSesion(req: FastifyRequest) {
  * Límite de las rutas públicas de los enlaces de contraseña, por IP: el token
  * tiene 256 bits, pero sin tope un bucle podría tantear sin coste.
  */
-const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => `pwl:${req.ip}`, code: 'rate_limited' });
+const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => `pwl:${claveIp(req.ip)}`, code: 'rate_limited' });
 
 /** Misma respuesta para un enlace que no existe, ya usado, caducado o de un administrador (sin enumeración). */
 const ENLACE_NO_VALIDO = { error: 'El enlace no es válido o ha caducado. Solicita uno nuevo.', code: 'invalid_link' };
@@ -93,7 +94,7 @@ const limiteGenerarCodigos = rateLimit({ max: 10, windowMs: 15 * 60_000, code: '
  * Enlaces pedidos por uno mismo, por IP: además del freno por cuenta de
  * `reservarEnlacePropio`, que nadie pueda recorrer una lista de correos.
  */
-const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${req.ip}`, code: 'rate_limited' });
+const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${claveIp(req.ip)}`, code: 'rate_limited' });
 
 /**
  * Aviso a la persona de que se ha usado un código: si no ha sido ella, es lo

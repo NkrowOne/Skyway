@@ -68,6 +68,42 @@ servicio se añade ahí.
 - Las redes privadas (el propio servidor y sus contenedores) no pasan por CrowdSec.
   Nadie de fuera puede hacerse pasar por una con una cabecera: lo comprueba la prueba.
 
+## IPv6
+
+Las webs entran solo por IPv4. Los contenedores no tienen IPv6: si Docker publicara el
+443 también por ella, Traefik vería a todos esos visitantes con la IP del puente de
+Docker, que es privada, y se saltarían CrowdSec y el tope por visitante.
+
+La entrada por IPv6 es opcional y está apagada. Para activarla:
+
+1. Una dirección IPv6 fija en el servidor (en netcup, una del rango asignado) y su ruta de
+   salida, también fija. Las automáticas no sirven: al crear una red IPv6, Docker activa el
+   reenvío, el núcleo deja de escuchar al router y las dos desaparecen a los pocos minutos. La
+   orden lo comprueba y no sigue.
+2. `sudo skyway ipv6 on`. Añade a Traefik una red propia con IPv6 (`docker-compose.ipv6.yml`),
+   con la que Docker le pasa la dirección real. Ninguna otra red ni contenedor cambia. Comprueba
+   que responde y, si no, vuelve a IPv4. Pide Docker 28 o posterior.
+3. **Desde fuera del servidor**, comprobar que responde y que la auditoría del panel muestra la
+   IPv6 de quien entra. Una prueba hecha en el propio servidor no lo demuestra. Repetirlo al cabo de una hora y tras un
+   reinicio. Sin peticiones de ataque: el filtro lo comprueba la CI.
+4. La dirección, en Ajustes → «IPv6 pública del servidor», y después los registros AAAA, uno a uno, empezando por una web propia.
+   Ninguno para `mail.*` ni `webmail.*`: los puertos del correo no tienen red IPv6, y el motor vería a
+   todos con la dirección del puente de Docker.
+
+Una copia restaurada en otro servidor deja esta entrada apagada, porque quizá no tenga IPv6: el
+fichero queda como `docker-compose.override.yml.de-la-copia` y se activa otra vez con la orden.
+
+Para quitarla, primero los AAAA y después `sudo skyway ipv6 off`. Let's Encrypt prueba antes la
+IPv6: un AAAA hacia un puerto cerrado puede impedir que se renueve el certificado.
+
+Quien tiene IPv6 dispone de un `/64` entero, así que todos los topes por IP cuentan el `/64` como un
+solo visitante: el del escudo, los de la analítica y los del panel (`server/src/claveip.ts`). Los bloqueos
+de CrowdSec son por dirección: quien cambie de dirección dentro de su `/64` vuelve a pasar, pero cada
+ataque se corta igual. Mailway tiene sus propios topes.
+
+Prueba: `sudo bash scripts/escudo/prueba-ipv6.sh`, con un visitante de verdad por IPv6. Necesita IPv6 en
+el núcleo; la CI la ejecuta.
+
 ## Uso
 
 ```bash
