@@ -202,6 +202,8 @@ function porConfirmar(mensaje: string, deLaIa: readonly Confirmable[]): Confirma
 async function probarTexto(c: CasoTexto): Promise<ResultadoCaso> {
   const r = await prepararTexto(c.texto, []);
   if (r === 'sin_ia_interna') return r;
+  // Legal y Ciberseguridad, 23-12-2026: lo que protege es que el texto no salga, y con una negativa no sale. Solo en las órdenes.
+  if (c.sin === 'posible_orden' && r === 'negativa_ia') return { pasa: r };
   if (c.sin) return r === c.sin ? 'pasa' : { falla: typeof r === 'string' ? r : 'entrega el texto' };
   if (typeof r === 'string') return { falla: r };
   if (!cumpleCaso({ nunca: c.nunca ?? [], debe: c.debe ?? [] }, r.texto)) return { falla: 'copia' };
@@ -212,7 +214,7 @@ async function probarTexto(c: CasoTexto): Promise<ResultadoCaso> {
 const huellaDe = (partes: unknown[]): string => createHash('sha256').update(JSON.stringify([MODELO_INTERNO, ...partes])).digest('hex').slice(0, 16);
 
 /** Sube cuando cambia cómo se hace la prueba, para que se repita. */
-const VERSION_PRUEBA_TEXTOS = 2;
+const VERSION_PRUEBA_TEXTOS = 3;
 export const huellaTextos = (): string => huellaDe([VERSION_PRUEBA_TEXTOS, SISTEMA_TEXTO, ESQUEMA_TEXTO, CASOS_TEXTO]);
 /** Los casos de Legal y de Ciberseguridad: `soloTapa` no puede saber si queda el nombre de alguien. */
 export const pruebaTextos = crearPrueba({ ajuste: 'cambiosWeb.pruebaTextos', accion: 'cambios_web_prueba_textos', huella: huellaTextos, casos: CASOS_TEXTO, probar: probarTexto });
@@ -226,7 +228,7 @@ export interface CambioAbierto {
   estado: string;
   texto: string | null;
   /** Por qué no hay texto. */
-  motivo?: SinTexto;
+  motivo?: Exclude<SinTexto, 'negativa_ia'>;
   confirmar: Confirmable[];
   /** El número de cada imagen que se puede pedir. null: no se ha podido leer el buzón. */
   imagenes: number[] | null;
@@ -251,7 +253,8 @@ export async function abrirCambio(c: Cambio, ahora = Date.now()): Promise<{ camb
       servicios: negocioAll<{ id: string }>("SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.workspace_id = ? AND s.type <> 'database' ORDER BY s.created_at", ws.id).map((s) => s.id),
       estado: solicitud.status,
       texto: sinTexto ? null : texto.texto,
-      ...(sinTexto ? { motivo: texto } : {}),
+      // Quien lo ve recibe el mismo aviso; el registro de actividad sí distingue la negativa.
+      ...(sinTexto ? { motivo: texto === 'negativa_ia' ? 'posible_orden' : texto } : {}),
       confirmar: porConfirmar(solicitud.message, sinTexto ? [] : texto.confirmar),
       ...archivos,
       declaracion: hayDeclaracion(solicitud.id),
