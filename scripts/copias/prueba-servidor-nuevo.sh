@@ -398,6 +398,7 @@ DATOS
 seccion "Copia externa"
 t0=$SECONDS
 if bash "$COPIAS" copia > "$TMP/copia.log" 2>&1; then bien "Copia hecha en $((SECONDS - t0)) s"; else tail -n 40 "$TMP/copia.log" >&2; abortar "La copia ha fallado."; fi
+igual "La copia no lleva ningún aviso" '' "$(jq -r '.ultima.avisos[]' "$COPIAS_ESTADO_DIR/estado.json")"
 
 seccion "Después de la copia completa"
 # Skyway se actualiza: la base del panel ya no es de la versión de la completa.
