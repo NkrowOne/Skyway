@@ -707,7 +707,7 @@ export default function SettingsPage() {
                         </p>
                         <p className="mt-px truncate text-xs text-subtle">
                           conectado por {c.created_by} · {timeAgo(c.created_at)}
-                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin uso'}
                         </p>
                       </div>
                       <button

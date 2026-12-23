@@ -136,7 +136,7 @@ export default function AccesoWeb({
           Eliminar credenciales
         </Button>
         <span className="ml-auto text-micro text-subtle">
-          {acceso.lastUsedAt ? `Último uso ${timeAgo(acceso.lastUsedAt)}` : 'Sin uso'}
+          {acceso.lastUsedAt ? `Último uso: ${timeAgo(acceso.lastUsedAt)}` : 'Sin uso'}
         </span>
       </div>
 

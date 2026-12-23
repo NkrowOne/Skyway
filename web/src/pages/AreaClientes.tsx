@@ -484,7 +484,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
                     <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activa' : 'Revocada'} />
                   </p>
                   <p className="text-xs text-subtle">
-                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
                   </p>
                 </div>
                 {activa && (
@@ -626,7 +626,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
                     <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activa' : 'Revocada'} />
                   </p>
                   <p className="text-xs text-subtle">
-                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
                   </p>
                 </div>
                 {activa && (
@@ -793,7 +793,7 @@ function ClavesCaptacion() {
                     {k.readsReplies && <StatusBadge tone="neutral" label="Lee las respuestas" />}
                   </p>
                   <p className="text-xs text-subtle">
-                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, `caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, `caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
                   </p>
                 </div>
                 {k.status === 'active' && (
