@@ -4797,7 +4797,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     (`domain/dnsseccreate`, `domain/dnssecdelete`), siempre con la zona firmada al
     menos una hora antes. Los que ya existían se activan de uno en uno, con una hora
     entre ellos, y el segundo de cada registrador espera a que el primero esté
-    activo. Se miran cada hora el primer día y después cada día. Tras activarlo se comprueba que el dominio se valida: si no, se retira, se
+    activo; si uno lleva tres días sin terminar, se avisa a la administración. Se miran cada hora el primer día y después cada día. Tras activarlo se comprueba que el dominio se valida: si no, se retira, se
     avisa y no se activa ninguno más en una semana. Se retira también al pedir el
     código de traslado y cuando la cuenta se queda sin servicios, porque con él
     puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
