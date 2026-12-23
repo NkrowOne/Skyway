@@ -232,7 +232,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 desactivada={sinCorreo && !d.renovacion}
               >
                 Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con los servicios que se renuevan, el importe previsto
-                y el enlace al Área de clientes. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
+                y el enlace al Área de clientes. El recordatorio de 30 días incluye también la web, los buzones activos y las visitas del último año. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
               </Opcion>
               <Opcion
                 titulo="Avisar de los buzones casi llenos"

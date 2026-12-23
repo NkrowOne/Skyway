@@ -67,11 +67,17 @@ import {
   setServiceStopped,
   setSetting,
   updateInvoice,
+  updateProduct,
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { aniversario } from '../src/cuotaanual';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
+import { fechaCorreo } from '../src/brandmail';
+import * as cuentacorreo from '../src/cuentacorreo';
+import { ID_DOCUMENTOS } from '../src/legal';
+import { resumenDeServicios } from '../src/resumenservicios';
+import { diaDe } from '../src/visitasdatos';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -276,6 +282,75 @@ describe('recordatorio de la renovación anual', () => {
     expect(String(enviados[1].msg.subject)).toContain('dentro de una semana');
     expect(listAudit({ limit: 500 }).filter((a) => a.action === 'renewal_reminder_sent' && a.target_id === ws.id)).toHaveLength(2);
     negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_rec'");
+  });
+
+  it('el de 30 días lleva lo que está activo y las visitas del año; el de 7, no', async () => {
+    const ahora = Date.now();
+    const vence = ahora + 25 * DAY;
+    const { ws } = cuentaConCuota('Taller Sol', vence);
+    const p = createProject('Web Taller Sol', `web-${ws.id}`, null, ws.id);
+    const web = createService(p.id, 'web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['tallersol.es', 'www.tallersol.es'], visitas: true } as never);
+    // Ni una propuesta ni un servicio parado cuentan como activos.
+    createService(p.id, 'maqueta', 'maqueta-taller-sol', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['taller-sol.propuestas.test'], visitas: 'auto' } as never);
+    const parada = createService(p.id, 'vieja', 'vieja', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['vieja.tallersol.es'] });
+    setServiceStopped(parada.id, true);
+    const visitas = (dias: number, n: number) =>
+      negocioRun('INSERT INTO visitas_dia (service_id, dia, visitas, paginas) VALUES (?, ?, ?, ?)', web.id, diaDe(ahora - dias * DAY), n, n * 2);
+    visitas(500, 9000); // de hace más de un año: no suma
+    visitas(200, 1200);
+    visitas(3, 84);
+
+    // Medida activada a mano, pero sin el contrato de encargo: las visitas no salen.
+    expect((await resumenDeServicios(ws.id, ahora)).map((l) => l.label)).toEqual(['Web activa']);
+    for (const d of ID_DOCUMENTOS) {
+      negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, ?, '1', 'https://n.test', 1, 'portal')", `${ws.id}-${d}`, ws.id, d);
+    }
+
+    await recordatoriosRenovacionTick(ahora);
+    const texto = String(correosA(ws.billing_email!)[0].msg.text);
+    // El importe y la baja, antes que las líneas nuevas.
+    expect(texto.indexOf('Importe con IVA')).toBeLessThan(texto.indexOf('Web activa'));
+    expect(texto.indexOf('dar de baja')).toBeLessThan(texto.indexOf('Web activa'));
+    expect(texto).toMatch(/Web activa: (www\.)?tallersol\.es/);
+    expect(texto).not.toMatch(/propuestas\.test|vieja\./);
+    expect(texto).toContain('Visitas en los últimos 12 meses: 1.284');
+    // Sin correo contratado (o si Mailway no responde), la línea no sale.
+    expect(texto).not.toContain('Buzones');
+
+    await recordatoriosRenovacionTick(vence - 5 * DAY);
+    expect(String(correosA(ws.billing_email!)[1].msg.text)).not.toContain('Visitas');
+
+    // Con menos de un año de recuento se dice desde cuándo, y sin visitas no hay línea.
+    negocioRun('DELETE FROM visitas_dia WHERE visitas = 9000');
+    expect((await resumenDeServicios(ws.id, ahora)).at(-1)).toEqual({ label: `Visitas desde el ${fechaCorreo(ahora - 200 * DAY)}`, value: '1.284' });
+    negocioRun('DELETE FROM visitas_dia WHERE service_id = ?', web.id);
+    expect(await resumenDeServicios(ws.id, ahora)).toHaveLength(1);
+  });
+
+  it('con la web y su dominio .es el mismo día, el importe suma los dos', async () => {
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Con Dominio', ahora + 25 * DAY);
+    const p = createProduct({ name: 'Dominio .es', billing_model: 'subscription', interval: 'yearly', price_cents: 1200, tax_rate: 21, currency: 'EUR' });
+    updateProduct(p.id, { provision: JSON.stringify({ kind: 'domain', extension: 'es' }) });
+    negocioRun('UPDATE workspace_subscriptions SET unit_cents = 3900 WHERE workspace_id = ?', ws.id);
+    const { started_at } = negocioGet<{ started_at: number }>('SELECT started_at FROM workspace_subscriptions WHERE workspace_id = ?', ws.id)!;
+    createSubscription({ workspace_id: ws.id, product_id: p.id, service_id: null, qty: 1, unit_cents: 1200, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at, cancelled_at: null });
+    await recordatoriosRenovacionTick(ahora);
+    const texto = String(correosA(ws.billing_email!)[0].msg.text);
+    expect(texto).toMatch(/Importe: 51,00\s€ \+ IVA/);
+    expect(texto).toMatch(/Importe con IVA: 61,71\s€/);
+    expect(texto).toContain('El dominio se renueva una vez cobrada su factura');
+  });
+
+  it('cuenta los buzones activos de la cuenta en Mailway', async () => {
+    const correo = vi.spyOn(cuentacorreo, 'vistaCorreoCuenta');
+    const buzon = (status: string) => ({ status });
+    correo.mockResolvedValueOnce({ enabled: true, mailboxes: [buzon('active'), buzon('active'), buzon('suspended')] } as never);
+    const ws = createWorkspaceRow('Con correo');
+    expect(await resumenDeServicios(ws.id)).toEqual([{ label: 'Buzones de correo activos', value: '2' }]);
+    correo.mockRejectedValueOnce(new Error('caído'));
+    expect(await resumenDeServicios(ws.id)).toEqual([]);
+    correo.mockRestore();
   });
 
   it('fuera de la ventana no avisa, y el texto agrupa los servicios del mismo día', async () => {

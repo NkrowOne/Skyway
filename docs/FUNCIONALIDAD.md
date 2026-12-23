@@ -118,6 +118,7 @@ server/src/
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
+  resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
   variables.ts          resolución de ${{Servicio.VAR}} y ${{shared.VAR}}; variables de sistema (INTERNAL_URL, PUBLIC_URL…)
@@ -2575,7 +2576,7 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
   aunque Skyway no esté, y una web ya publicada las estrena en su siguiente
   publicación.
 - Lo oculto responde 404 aunque estuviera en la imagen (`.well-known` no).
-- Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
+- Caché (en una web con contraseña, `private` en lugar de `public`): todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
   publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
   recursos con huella en el nombre (`app-3f9a1c2b.js`), que van con un año e
   `immutable`, y las imágenes y letras sin huella: diez minutos y, durante un
@@ -4747,6 +4748,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   renueva (las cuotas que caen ese día, en un solo correo), el importe previsto
   (precio pactado, o el de tarifa con el descuento de la cuenta, más IVA), el
   dominio y su caducidad si Nubimio lo compró, y el enlace al Área de clientes.
+  El de 30 días añade qué hay activo (webs y buzones) y las visitas del último
+  año (`resumenservicios.ts`); un dato que no se puede saber no sale.
   Cada aviso sale una vez (`recordatorios_renovacion`, única por cuenta, fecha y
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
@@ -4796,7 +4799,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     Cloudflare basta con la zona; en Dondominio, Skyway publica y retira el DS
     (`domain/dnsseccreate`, `domain/dnssecdelete`), siempre con la zona firmada al
     menos una hora antes. Los que ya existían se activan de uno en uno, con una hora
-    entre ellos. Después se comprueba que el dominio se valida: si no, se retira, se
+    entre ellos, y el segundo de cada registrador espera a que el primero esté
+    activo. Se miran cada hora el primer día y después cada día. Tras activarlo se comprueba que el dominio se valida: si no, se retira, se
     avisa y no se activa ninguno más en una semana. Se retira también al pedir el
     código de traslado y cuando la cuenta se queda sin servicios, porque con él
     puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
