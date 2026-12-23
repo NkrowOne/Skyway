@@ -83,7 +83,7 @@ La entrada por IPv6 es opcional y está apagada. Para activarla:
    que responde y, si no, vuelve a IPv4. Pide Docker 28 o posterior.
 3. **Desde fuera del servidor**, comprobar que responde y que la auditoría del panel muestra la
    IPv6 de quien entra. Una prueba hecha en el propio servidor no lo demuestra.
-4. La dirección, en Ajustes → «IPv6 pública», y después los registros AAAA, uno a uno.
+4. La dirección, en Ajustes → «IPv6 pública del servidor», y después los registros AAAA, uno a uno.
 
 Para quitarla, primero los AAAA y después `sudo skyway ipv6 off`. Let's Encrypt prueba antes la
 IPv6: un AAAA hacia un puerto cerrado puede impedir que se renueve el certificado.

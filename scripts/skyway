@@ -814,7 +814,7 @@ cmd_ipv6() {
   if ( cd "$repo" && $dc up -d --no-deps traefik ) && reconectar_traefik && esperar_salud ''; then
     if responde_ipv6 "$direccion"; then
       ok "Entrada por IPv6 activada en $direccion."
-      info "Antes de crear un registro AAAA, comprueba desde fuera del servidor que responde y que la auditoría del panel muestra tu IPv6. Después, escribe la dirección en Ajustes → «IPv6 pública»."
+      info "Antes de crear un registro AAAA, comprueba desde fuera del servidor que responde y que la auditoría del panel muestra tu IPv6. Después, escribe la dirección en Ajustes → «IPv6 pública del servidor»."
       return 0
     fi
     FALLO="Traefik no responde en [$direccion]"
