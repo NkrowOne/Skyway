@@ -437,7 +437,7 @@ export const FAQ: FaqEntry[] = [
     category: 'bases-de-datos',
     question: 'Tengo mis datos en otra base (Railway, otro servidor). ¿Cómo los importo?',
     answer:
-      'Si eres administrador o propietario del workspace, en la base de datos de destino encontrarás **Copiar datos desde otra base**: indica la URL de conexión de origen (`postgres://…`, `mysql://…`, `mongodb://…`); Skyway comprueba que responde y realiza el volcado y la restauración, con el registro en tiempo real.\n\n' +
+      'Si eres administrador o propietario de la cuenta, en la base de datos de destino encontrarás **Copiar datos desde otra base**: indica la URL de conexión de origen (`postgres://…`, `mysql://…`, `mongodb://…`); Skyway comprueba que responde y realiza el volcado y la restauración, con el registro en tiempo real.\n\n' +
       'La copia **sobrescribe** el destino, por lo que debe realizarse antes de apuntar la aplicación a la base de datos nueva. Redis y MinIO no se copian por esta vía.\n\n' +
       'Si procede de Railway con el proyecto completo, el **importador de Railway** (en la página de proyectos) recrea servicios, variables y dominios y deja la copia de datos como último paso.',
     keywords: ['migrar', 'migracion', 'importar datos', 'railway', 'copiar', 'otra base', 'externa', 'mover', 'traer datos', 'volcar'],
@@ -484,7 +484,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Puedo publicar una página de estado para mis usuarios?',
     answer:
       'Sí. En la cabecera del proyecto, pulsa **Página de estado**: se obtiene un enlace público (con un token en la URL, sin inicio de sesión) que muestra el estado de cada servicio, la disponibilidad de los últimos 90 días y las incidencias.\n\n' +
-      'Es posible publicar un **aviso de mantenimiento** en la parte superior y **rotar el enlace** si se ha compartido en exceso. La activación y la rotación del token las realiza el administrador del workspace.',
+      'Es posible publicar un **aviso de mantenimiento** en la parte superior y **rotar el enlace** si se ha compartido en exceso. La activación y la rotación del token las realiza el administrador de la cuenta.',
     keywords: ['pagina de estado', 'status', 'estado publico', 'enlace publico', 'mantenimiento', 'incidencias', 'compartir estado'],
   },
 
@@ -555,7 +555,7 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'cuenta-suspendida',
     category: 'cuenta-y-facturacion',
-    question: 'El workspace está suspendido y no puedo desplegar',
+    question: 'La cuenta está suspendida y no puedo desplegar',
     answer:
       'La cuenta se suspende cuando hay facturas pendientes fuera de plazo o por decisión del administrador. Mientras esté suspendida, **no es posible crear servicios ni iniciar despliegues**, aunque los servicios en ejecución siguen funcionando.\n\n' +
       'Comprueba en **Cuentas y clientes** si hay una factura vencida y realiza el pago (o notifica la transferencia); la cuenta se reactiva al registrarse el pago. Si no hay deuda pendiente, contacta con el administrador de la plataforma.',

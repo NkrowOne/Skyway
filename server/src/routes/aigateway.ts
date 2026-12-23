@@ -995,7 +995,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/keys', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return {
         keys: listWorkspaceApiKeys(id).map((k) => publicKey(k, currentUser(req)?.role === 'admin')),
@@ -1008,14 +1008,14 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     // Crear exige sesión de navegador: una clave robada no puede emitir más claves.
     mgmt.post('/api/workspaces/:id/keys', { preHandler: requireSession }, async (req, reply) => {
       const { id } = req.params as { id: string };
-      if (!getWorkspace(id)) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!getWorkspace(id)) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       // Quien recibe una clave paga la tarifa vigente: se refresca antes de emitirla.
       // Es la única espera de la ruta; la cuenta se lee después, para que ninguna
       // comprobación (suspensión, tope de claves) se haga con datos de antes.
       await ensureFreshPrices();
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       // El autoservicio de la IA («Área de clientes») rige también el panel
       // para quien no es administrador. Solo para CREAR: revocar sigue abierto
       // (es lo que corta una clave filtrada) y leer también.
@@ -1120,7 +1120,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.delete('/api/workspaces/:id/keys/:keyId', async (req, reply) => {
       const { id, keyId } = req.params as { id: string; keyId: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const key = getWorkspaceApiKey(keyId);
       if (!key || key.workspace_id !== id) return reply.code(404).send({ error: 'Clave no encontrada' });
@@ -1481,7 +1481,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/ai/settings', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return wsAiView(ws);
     });
@@ -1489,7 +1489,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.put('/api/workspaces/:id/ai/settings', { preHandler: requireAdmin }, async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       const body = z
         .object({
           enabled: z.boolean().optional(),
@@ -1521,7 +1521,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/ai/usage', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const { from, to } = rango(req.query);
       const summary = aiUsageSummary(id, from, to);

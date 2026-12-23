@@ -73,7 +73,7 @@ function cuenta(req: FastifyRequest, reply: FastifyReply): WorkspaceRow | null {
   const { id } = req.params as { id: string };
   const ws = getWorkspace(id);
   if (!ws) {
-    reply.code(404).send({ error: 'Workspace no encontrado', code: 'not_found' });
+    reply.code(404).send({ error: 'Cuenta no encontrada', code: 'not_found' });
     return null;
   }
   if (!assertWorkspaceAccess(req, reply, id)) return null;

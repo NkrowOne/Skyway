@@ -222,7 +222,7 @@ async function planService(
   if (raw.healthcheckPath) base.healthcheckPath = raw.healthcheckPath;
   if (raw.numReplicas && raw.numReplicas > 1) {
     base.replicas = Math.min(raw.numReplicas, 10);
-    notes.push(`Railway tenía ${raw.numReplicas} réplicas: se importan (consumen cuota del workspace; revísalo en Ajustes).`);
+    notes.push(`Railway tenía ${raw.numReplicas} réplicas: se importan (cuentan en la cuota de la cuenta; revísalo en Ajustes).`);
   }
   if (raw.cronSchedule) {
     notes.push(`El servicio tenía un cron en Railway («${raw.cronSchedule}»): Skyway aún no ejecuta servicios programados.`);

@@ -380,7 +380,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       if (!getProject(query.projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       if (!assertProjectAccess(req, reply, query.projectId)) return reply;
       if (!moduleAllowedForProject(query.projectId, 'github', user.role === 'admin')) {
-        return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en esta cuenta.' });
       }
     } else if (user.role !== 'admin') {
       return reply.code(403).send({ error: 'Solo un administrador puede conectar GitHub para todo el servidor.' });

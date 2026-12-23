@@ -50,7 +50,7 @@ export function SettingsSection({
   return (
     <section id={id} className="card scroll-mt-6 p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
-        <div>
+        <div className="min-w-0 flex-1 basis-60">
           {/* El icono anota el título a escala de texto; el tono aporta el matiz semántico. */}
           <h2 className="flex items-center gap-2 text-base font-semibold">
             <span aria-hidden className={cx('[&>svg]:block', iconClass)}>

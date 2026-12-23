@@ -73,7 +73,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
     if (!getProject(projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
     if (!moduleAllowedForProject(projectId, 'github', currentUser(req)!.role === 'admin')) {
-      return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en esta cuenta.' });
     }
     if (countGithubConnectors(projectId) >= MAX_CONNECTORS_PER_PROJECT) {
       return reply.code(400).send({ error: `Máximo ${MAX_CONNECTORS_PER_PROJECT} cuentas de GitHub por proyecto` });

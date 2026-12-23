@@ -61,6 +61,19 @@ describe('nombre de cada conexión', () => {
 });
 
 /** «Revísalo en Ajustes → Canal de avisos» tiene que nombrar algo que se lea al llegar. */
+describe('nombre de cada cosa', () => {
+  // La API y el código dicen `workspace` y `connector`; quien usa el panel lee «cuenta» y «cuenta de GitHub».
+  it('los mensajes no enseñan el nombre interno', () => {
+    const lineas = `${codigo('server/src')}\n${codigo('web/src')}`
+      .split('\n')
+      .filter((l) => !/^\s*(?:\/\/|\/?\*|--)/.test(l))
+      .map((l) => l.replace(/\s(?:\/\/|--) .*$/, ''));
+    const internos = lineas.filter((l) => /\b(?:el|del|un|este|esos|los|al|tu|su) (?:workspaces?|conector(?:es)?)\b|\b(?:workspace|conector(?:es)?) (?:no|de|desconocido)\b/i.test(l));
+    // npm también tiene «workspaces», y los registros guardados antes dicen «conector de GitHub».
+    expect(internos.filter((l) => !/package\.json|'conector de GitHub'/.test(l)).map((l) => l.trim())).toEqual([]);
+  });
+});
+
 describe('menciones de un ajuste en los mensajes', () => {
   const leer = (f: string): string => readFileSync(join(RAIZ, f), 'utf8');
   const nombres = (fuente: string): string[] =>
