@@ -382,7 +382,10 @@ export function finalizeEnvImport(
   // guardar `service.config` más adelante (puerto detectado) y borraría esto.
   (service.config as GitConfig).envImport = report;
 
-  if (plan.imported.length > 0 || plan.pending.length > 0) {
+  // Cada despliegue vuelve a leer el fichero: solo se avisa de lo que no se había dicho ya.
+  // Lo pendiente de antes sigue a la vista en la pestaña «Variables» y en el registro.
+  const yaDichas = new Set(previous?.pending.map((p) => p.key) ?? []);
+  if (plan.imported.length > 0 || plan.pending.some((p) => !yaDichas.has(p.key))) {
     const importadas = plan.imported.map((i) => i.key);
     const pendientes = plan.pending.map((p) => p.key);
     const fichero = plan.files[plan.files.length - 1] ?? '.env';
@@ -408,11 +411,12 @@ export function finalizeEnvImport(
           ? `Variables pendientes de valor: ${service.name}`
           : `Variables importadas del repositorio: ${service.name}`,
       message: partes.join(' '),
-      explanation:
-        `${aplicacion} ` +
-        (pendientes.length > 0
-          ? 'Las variables pendientes tienen un valor vacío o de ejemplo en el repositorio. Completa su valor en la pestaña «Variables» del servicio y vuelve a desplegar.'
-          : 'Puedes revisarlas en la pestaña «Variables» del servicio.'),
+      explanation: [
+        importadas.length > 0 ? aplicacion : '',
+        pendientes.length > 0
+          ? 'En el repositorio están vacías o con un valor de ejemplo. Si el servicio las necesita, complétalas en la pestaña «Variables» y vuelve a desplegar.'
+          : 'Puedes revisarlas en la pestaña «Variables» del servicio.',
+      ].filter(Boolean).join(' '),
       dedupeKey: `env_imported:${service.id}`,
     });
   }

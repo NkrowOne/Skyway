@@ -24,19 +24,24 @@ import { dockerSnapshot } from './docker/sampler';
 import { explainExitCode } from './deploy/diagnose';
 import { netDelta, pruneNetCounters, pruneUsoBases, usoDelta } from './metrics';
 import { consumoDeCuenta, effectiveQuota, workspacePlan } from './quota';
+import { Medida, anotarMedida, medidaNueva, veredicto } from './sostenido';
 import { ContainerState } from './types';
 import { fmtBytesEs, withTimeout } from './util';
 
 const TICK_MS = 30_000;
 const RESTART_WINDOW_MS = 10 * 60_000;
+/** Un servicio que vuelve a ir alto de CPU o de memoria no se avisa más de una vez al día. */
+const REPETIR_USO_ALTO_MS = 24 * 3_600_000;
 /** Cada cuántos ticks se revisan las cuotas de disco (~5 min). */
 const DISK_CHECK_EVERY = 10;
 
 interface Tracked {
   state: ContainerState;
   restartSamples: { ts: number; count: number }[];
-  cpuHighSince: number | null;
-  memHighSince: number | null;
+  /** Contenedor al que corresponden las medidas: con otro (un despliegue) se empieza de cero. */
+  contenedor: string | null;
+  cpu: Medida;
+  mem: Medida;
 }
 
 const tracked = new Map<string, Tracked>();
@@ -54,6 +59,8 @@ function recentManualAction(serviceId: string, windowMs = 3 * 60_000): boolean {
   return !!ts && Date.now() - ts < windowMs;
 }
 
+const enNucleos = (n: number): string => `${n.toLocaleString('es-ES', { maximumFractionDigits: 2 })} ${n === 1 ? 'núcleo' : 'núcleos'}`;
+
 function num(key: string, fallback: number): number {
   const raw = getSetting(key);
   const n = raw === null ? NaN : Number(raw);
@@ -70,7 +77,8 @@ const SAMPLE_MAX_AGE_MS = 15_000;
 /** `at` de la última foto evaluada, para no contar dos veces la misma en el histórico. */
 let lastSnapshotAt = -1;
 
-async function tick(): Promise<void> {
+/** Un ciclo de vigilancia. Exportado para las pruebas: en marcha lo llama `startMonitor`. */
+export async function tick(): Promise<void> {
   // Histórico de carga y RAM del host: no depende de Docker, así que va ANTES
   // de la guarda. Con el daemon caído se dejaba de registrar justo cuando la
   // gráfica del host más interesa.
@@ -98,7 +106,8 @@ async function tick(): Promise<void> {
 
   const cpuThreshold = num('alertCpuPercent', 90);
   const memThreshold = num('alertMemPercent', 90);
-  const sustainMs = num('alertSustainMinutes', 5) * 60_000;
+  const sustainMin = num('alertSustainMinutes', 5);
+  const sustainMs = sustainMin * 60_000;
   const hostCores = os.cpus().length;
   const nowMs = Date.now();
   // Réplicas con contador de red vivo este tick: las que desaparezcan se olvidan.
@@ -133,6 +142,12 @@ async function tick(): Promise<void> {
         // se calcula al registrar, igual que la red.
         const rawUso: { name: string; containerId?: string; cpuTotalNs?: number; memUsage: number }[] = [];
         let statsReplicas = 0;
+        const cfg = service.config as any;
+        const nucleos: number = cfg.cpus > 0 ? cfg.cpus : hostCores;
+        // Las réplicas comparten alerta: se avisa por cualquiera y solo se cierra
+        // con todas vistas y bien. Si no, la que funciona cerraba la de la que falla.
+        const vistas = { caidas: 0, inestables: 0, recuperada: false, faltan: false };
+        const uso: { entry: Tracked; cpuPct: number; memPct: number | null }[] = [];
         for (let idx = 1; idx <= totalReplicas; idx++) {
         const name = replicaName(project, service, idx);
         const trackKey = `${service.id}#${idx}`;
@@ -140,7 +155,10 @@ async function tick(): Promise<void> {
         const replica = snap.byService.get(service.id)?.perReplica.find((r) => r.index === idx);
         // Sin dato fiable de esta réplica se salta el ciclo: interpretar el
         // silencio de Docker como un cambio de estado dispararía alertas falsas.
-        if (!replica || replica.unreachable) continue;
+        if (!replica || replica.unreachable) {
+          vistas.faltan = true;
+          continue;
+        }
         const runtime = replica.runtime;
         if (runtime.state !== 'not_created') anyReplicaSeen = true;
         if (runtime.state === 'running') runningReplicas += 1;
@@ -148,13 +166,15 @@ async function tick(): Promise<void> {
         const entry: Tracked = prev ?? {
           state: runtime.state,
           restartSamples: [],
-          cpuHighSince: null,
-          memHighSince: null,
+          contenedor: null,
+          cpu: medidaNueva(),
+          mem: medidaNueva(),
         };
 
         // --- caída del servicio ---
         const wasUp = prev && (prev.state === 'running' || prev.state === 'restarting');
         const isDown = runtime.state === 'exited' || runtime.state === 'dead';
+        if (isDown) vistas.caidas += 1;
         // Un servicio parado adrede desde el panel no está «caído».
         if (wasUp && isDown && !recentManualAction(service.id) && !service.stopped_at) {
           fireAlert({
@@ -167,16 +187,10 @@ async function tick(): Promise<void> {
             dedupe: true,
           });
         }
-        if (runtime.state === 'running') {
-          // Resolución por estado, no por flanco: así se limpia también una alerta
-          // anterior a un reinicio de Skyway (con `tracked` vacío no hay transición
-          // observada). La notificación de "recuperado" sí que es solo del flanco.
-          const recovered = !!prev && prev.state !== 'running';
-          resolveServiceAlerts(service.id, 'service_down', recovered);
-          if (recovered) {
-            entry.cpuHighSince = null;
-            entry.memHighSince = null;
-          }
+        if (runtime.state === 'running' && !!prev && prev.state !== 'running') {
+          vistas.recuperada = true;
+          entry.cpu = medidaNueva();
+          entry.mem = medidaNueva();
         }
 
         // --- bucle de reinicios ---
@@ -185,6 +199,7 @@ async function tick(): Promise<void> {
         const restartDelta = entry.restartSamples.length > 1
           ? runtime.restartCount - entry.restartSamples[0].count
           : 0;
+        if (runtime.state !== 'not_created' && (runtime.state !== 'running' || restartDelta > 0)) vistas.inestables += 1;
         if (restartDelta >= 3) {
           fireAlert({
             severity: 'critical',
@@ -195,8 +210,6 @@ async function tick(): Promise<void> {
             explanation: `${explainExitCode(runtime.exitCode)} Revisa la pestaña «Logs» del servicio: el error aparece justo antes de cada reinicio. Causas habituales: una variable de entorno que falta, una base de datos inaccesible o un puerto interno incorrecto.`,
             dedupe: true,
           });
-        } else if (restartDelta === 0 && runtime.state === 'running') {
-          resolveServiceAlerts(service.id, 'crash_loop', false);
         }
 
         // --- uso de recursos ---
@@ -214,55 +227,76 @@ async function tick(): Promise<void> {
             rawNet.push({ name, rx: stats.netRx, tx: stats.netTx });
             rawUso.push({ name, containerId: stats.containerId, cpuTotalNs: stats.cpuTotalNs, memUsage: stats.memUsage });
 
-            const cfg = service.config as any;
-            const cpuAllowance = (cfg.cpus && cfg.cpus > 0 ? cfg.cpus : hostCores) * 100;
-            const cpuPct = (stats.cpuPercent / cpuAllowance) * 100;
-            if (cpuPct >= cpuThreshold) {
-              entry.cpuHighSince = entry.cpuHighSince ?? nowMs;
-              if (nowMs - entry.cpuHighSince >= sustainMs) {
-                fireAlert({
-                  severity: 'warning',
-                  type: 'cpu_high',
-                  serviceId: service.id,
-                  title: `CPU alta: ${service.name}`,
-                  message: `"${service.name}" lleva ${Math.round((nowMs - entry.cpuHighSince) / 60000)} min utilizando aproximadamente el ${Math.round(cpuPct)}% de su CPU ${cfg.cpus ? `(límite ${cfg.cpus} núcleos)` : `(sin límite, ${hostCores} núcleos del host)`}.`,
-                  explanation: 'Si se trata de tráfico legítimo, aumenta el límite de CPU en Ajustes → Recursos. En caso contrario, puede deberse a un bucle infinito o a un proceso descontrolado: revisa el registro. Sin límite configurado, este servicio puede acaparar la CPU del resto de proyectos.',
-                  dedupe: true,
-                });
+            // Otro contenedor es otra versión o un reinicio manual: lo que llevaba el anterior no cuenta.
+            if (stats.containerId && entry.contenedor !== stats.containerId) {
+              if (entry.contenedor) {
+                entry.cpu = medidaNueva();
+                entry.mem = medidaNueva();
               }
-            } else {
-              entry.cpuHighSince = null;
-              resolveServiceAlerts(service.id, 'cpu_high', false);
+              entry.contenedor = stats.containerId;
             }
-
-            if (stats.memLimit > 0) {
-              const memPct = (stats.memUsage / stats.memLimit) * 100;
-              const hasLimit = !!(cfg.memoryMb && cfg.memoryMb > 0);
-              if (memPct >= memThreshold) {
-                entry.memHighSince = entry.memHighSince ?? nowMs;
-                if (nowMs - entry.memHighSince >= sustainMs) {
-                  fireAlert({
-                    severity: 'warning',
-                    type: 'mem_high',
-                    serviceId: service.id,
-                    title: `Memoria alta: ${service.name}`,
-                    message: `"${service.name}" utiliza el ${Math.round(memPct)}% de ${hasLimit ? `su límite (${cfg.memoryMb} MB)` : 'la RAM del servidor'}.`,
-                    explanation: hasLimit
-                      ? 'Si supera el límite, el kernel finalizará el proceso (OOM, código 137). Aumenta el límite de RAM o investiga una posible fuga de memoria.'
-                      : 'Este servicio no tiene límite de RAM y está consumiendo gran parte de la memoria del host: puede afectar a todos los proyectos. Establece un límite en Ajustes → Recursos.',
-                    dedupe: true,
-                  });
-                }
-              } else {
-                entry.memHighSince = null;
-                resolveServiceAlerts(service.id, 'mem_high', false);
-              }
-            }
+            const cpuPct = (stats.cpuPercent / (nucleos * 100)) * 100;
+            anotarMedida(entry.cpu, cpuPct >= cpuThreshold, nowMs);
+            const memPct = stats.memLimit > 0 ? (stats.memUsage / stats.memLimit) * 100 : null;
+            if (memPct !== null) anotarMedida(entry.mem, memPct >= memThreshold, nowMs);
+            uso.push({ entry, cpuPct, memPct });
           }
         }
 
         entry.state = runtime.state;
         tracked.set(trackKey, entry);
+        }
+
+        // Resolución por estado, no por flanco: así se limpia también una alerta
+        // anterior a un reinicio de Skyway (con `tracked` vacío no hay transición
+        // observada). La notificación de "recuperado" sí que es solo del flanco.
+        if (!vistas.faltan && runningReplicas > 0) {
+          if (vistas.caidas === 0) resolveServiceAlerts(service.id, 'service_down', vistas.recuperada);
+          if (vistas.inestables === 0) resolveServiceAlerts(service.id, 'crash_loop', false);
+        }
+        // Parado no consume; en marcha, hace falta la medida de todas para darlo por normal.
+        const parado = !vistas.faltan && runningReplicas === 0;
+        const medidas = !vistas.faltan && uso.length === runningReplicas;
+
+        const cpu = parado ? 'normal' : veredicto(uso.map((u) => u.entry.cpu), nowMs, sustainMs);
+        if (cpu === 'alta') {
+          const pct = Math.round(Math.max(...uso.map((u) => u.cpuPct)));
+          fireAlert({
+            severity: 'warning',
+            type: 'cpu_high',
+            serviceId: service.id,
+            title: `CPU alta: ${service.name}`,
+            message: `«${service.name}» lleva más de ${sustainMin} min al ${pct} % de su CPU (${cfg.cpus > 0 ? `límite: ${enNucleos(nucleos)}` : `sin límite, ${enNucleos(nucleos)} del servidor`}).`,
+            explanation:
+              cfg.cpus > 0
+                ? 'Aumenta su límite en Ajustes → Recursos o revisa el registro del servicio.'
+                : 'Sin límite puede dejar sin CPU a los demás servicios: establece uno en Ajustes → Recursos o revisa el registro.',
+            dedupe: true,
+            repetirTrasMs: REPETIR_USO_ALTO_MS,
+          });
+        } else if (cpu === 'normal' && medidas) {
+          resolveServiceAlerts(service.id, 'cpu_high', false);
+        }
+
+        const conMemoria = uso.filter((u) => u.memPct !== null);
+        const mem = parado ? 'normal' : veredicto(conMemoria.map((u) => u.entry.mem), nowMs, sustainMs);
+        if (mem === 'alta') {
+          const pct = Math.round(Math.max(...conMemoria.map((u) => u.memPct!)));
+          const conLimite = cfg.memoryMb > 0;
+          fireAlert({
+            severity: 'warning',
+            type: 'mem_high',
+            serviceId: service.id,
+            title: `Memoria alta: ${service.name}`,
+            message: `«${service.name}» utiliza el ${pct} % de ${conLimite ? `su límite (${cfg.memoryMb} MB)` : 'la RAM del servidor'}.`,
+            explanation: conLimite
+              ? 'Si llega al límite, el servicio se detiene. Aumenta su límite en Ajustes → Recursos o revisa si pierde memoria.'
+              : 'Sin límite puede dejar sin memoria a los demás servicios: establece uno en Ajustes → Recursos.',
+            dedupe: true,
+            repetirTrasMs: REPETIR_USO_ALTO_MS,
+          });
+        } else if (mem === 'normal' && medidas) {
+          resolveServiceAlerts(service.id, 'mem_high', false);
         }
 
         // Reconciliación del fallo de despliegue: si el despliegue VIGENTE es

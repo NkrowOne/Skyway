@@ -578,7 +578,7 @@ function AlertBell() {
             {alerts.data?.alerts.map((a) => (
               <Link
                 key={a.id}
-                to={a.project_id ? `/projects/${a.project_id}${a.service_id ? `?s=${a.service_id}` : ''}` : '/alerts'}
+                to={a.enlace ?? '/alerts'}
                 onClick={() => setOpen(false)}
                 className="block rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >

@@ -15,6 +15,7 @@
  *   al cliente (la IA, a precio de venta), y de las claves solo se sabe si
  *   existen.
  */
+import { destinoDeAlerta } from './alertasdestino';
 import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
@@ -30,7 +31,7 @@ import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
-import { enlaceDeConexion, vendeIa } from './conexiones';
+import { vendeIa } from './conexiones';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
@@ -46,6 +47,7 @@ import { pendienteDeFactura } from './saldofacturas';
 import { skywayPublicUrl } from './sso';
 import { DIAS_CONTACTO_SIN_CERTIFICADO, DIAS_PARA_SUPRIMIR, certificadosEnEspera, contratosPorCerrar, envioCertificados, peticionesFueraDePlazo } from './supresion';
 import { tlsBlocked } from './tls';
+import type { AlertRow } from './types';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
@@ -1182,47 +1184,15 @@ const FAMILIAS: { casa: (type: string) => boolean; clave: string; varios: string
   { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', varios: 'cobros de Stripe por revisar' },
 ];
 
-interface AlertaAbierta {
-  id: string;
-  type: string;
-  severity: string;
-  title: string;
-  message: string;
-  dedupe_key: string | null;
-  service_id: string | null;
-  project_id: string | null;
-  ts: number;
-}
-
-/** Dónde se arregla una alerta: el ajuste o el servicio. Sin un sitio propio, la lista de alertas, que trae su explicación. */
-function destinoDeAlerta(a: AlertaAbierta): string {
-  if (a.service_id && a.project_id) return `/projects/${a.project_id}?s=${a.service_id}`;
-  if (a.type === 'conexion') return enlaceDeConexion(a.dedupe_key) ?? '/connections';
-  if (a.type.startsWith('copias_externas_')) return '/settings#copias-externas';
-  return DESTINOS[a.type] ?? '/alerts';
-}
-
-const DESTINOS: Record<string, string> = {
-  ia_interna: '/accounting?tab=ia#ia-interna',
-  secret_unreadable: '/connections',
-  dondominio_saldo: '/settings#dominios',
-  system_backup_failed: '/settings#copias-panel',
-  captacion_buzon_sin_leer: '/client-area#buzones',
-  // El panel de Nubimio cambia este enlace por el de su página, donde se reanuda.
-  envio_comercial: '/client-area#envio-comercial',
-  legal_emisor: '/client-area#documentos-legales',
-  qonto_lectura_fallida: '/accounting?tab=ajustes#qonto',
-  cpu_high: '/monitor',
-  mem_high: '/monitor',
-};
+type AlertaAbierta = Pick<AlertRow, 'id' | 'type' | 'severity' | 'title' | 'message' | 'dedupe_key' | 'service_id' | 'project_id' | 'ts'> & { workspace_id: string | null };
 
 /** Cada alerta en su fila, con lo que pasa y el sitio donde se arregla. */
 function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
   const abiertas = negocioAll<AlertaAbierta>(
-    `SELECT a.id, a.type, a.severity, a.title, a.message, a.dedupe_key, a.service_id, s.project_id, a.ts
-       FROM alerts a LEFT JOIN services s ON s.id = a.service_id
-      WHERE a.resolved_at IS NULL AND a.severity IN ('critical', 'warning')
-      ORDER BY CASE a.severity WHEN 'critical' THEN 0 ELSE 1 END, a.ts ASC
+    `SELECT id, type, severity, title, message, dedupe_key, service_id, project_id, workspace_id, ts
+       FROM alerts
+      WHERE resolved_at IS NULL AND severity IN ('critical', 'warning')
+      ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, ts ASC
       LIMIT 200`,
   );
   const grupos = new Map<string, AlertaAbierta[]>();
@@ -1242,7 +1212,7 @@ function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
       titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),
       detalle: familia ? lista(alertas.map((a) => recorta(a.title, 60))) : recorta(primera.message, 160),
       cuenta: null,
-      enlace: familia ? '/alerts' : destinoDeAlerta(primera),
+      enlace: (familia ? null : destinoDeAlerta(primera)) ?? '/alerts',
       accion: 'Revisar',
       desde: Math.min(...alertas.map((a) => a.ts)),
     };

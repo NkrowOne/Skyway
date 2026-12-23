@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Archive, Bell, Check, Cpu, FileText, Inbox, ListChecks, MemoryStick, Power, Receipt, RefreshCw, Rocket, RotateCcw, SearchX } from 'lucide-react';
+import { Archive, Bell, Check, Cpu, FileText, Inbox, KeyRound, ListChecks, MemoryStick, Power, Receipt, RefreshCw, Rocket, RotateCcw, SearchX } from 'lucide-react';
 import { GrupoAlertas, agruparAlertas } from '../alertas';
 import { api } from '../api';
 import { coincide } from '../busqueda';
@@ -39,20 +39,18 @@ const TYPE_ICON: Record<string, typeof Rocket> = {
   backup_failed: Archive,
   copias_externas_atrasadas: Archive,
   copias_externas_fallidas: Archive,
+  conexion: KeyRound,
+  env_imported: KeyRound,
 };
 
 function iconoDe(type: string): typeof Rocket {
   if (TYPE_ICON[type]) return TYPE_ICON[type];
   if (type.startsWith('pendiente_')) return ListChecks;
-  if (type.startsWith('quote_')) return FileText;
-  if (type.startsWith('request_')) return Inbox;
-  if (/^(ws_|invoice_|portal_invoice_|stripe_|overdue_)/.test(type)) return Receipt;
-  if (type === 'negocio') return Bell;
-  return Rocket;
+  if (/^(quote|legal)_/.test(type)) return FileText;
+  if (/^(request|captacion)_/.test(type)) return Inbox;
+  if (/^(ws_|invoice_|portal_invoice_|stripe_|qonto_|overdue_)/.test(type)) return Receipt;
+  return Bell;
 }
-
-/** La API devuelve también la cuenta de las alertas de negocio (solo a la administración). */
-type AlertaConCuenta = Alert & { workspace_id?: string | null };
 
 /** Alertas que se arreglan volviendo a desplegar: llevan el botón a mano. */
 const REDESPLEGABLES = new Set(['deploy_interrupted', 'deploy_failed']);
@@ -65,12 +63,11 @@ interface Acciones {
   onRollback: (deploymentId: string) => void;
 }
 
-/** Adónde lleva una alerta: a su servicio, a la cuenta (las de negocio no tienen servicio) o a «Pendiente». */
-function destinoDe(alert: AlertaConCuenta): { to: string; texto: string } | null {
-  if (alert.project_id) return { to: `/projects/${alert.project_id}${alert.service_id ? `?s=${alert.service_id}` : ''}`, texto: 'Ir al servicio' };
-  if (alert.workspace_id) return { to: `/workspaces/${alert.workspace_id}`, texto: 'Abrir la cuenta' };
-  if (!alert.resolved_at && alert.type.startsWith('pendiente_')) return { to: '/', texto: 'Ver en Pendiente' };
-  return null;
+/** Lo que se lee en el botón de una alerta, según adónde lleva. */
+function textoDestino(enlace: string): string {
+  if (enlace.startsWith('/projects/')) return enlace.includes('?s=') ? 'Ir al servicio' : 'Ir al proyecto';
+  if (enlace.startsWith('/workspaces/')) return 'Abrir la cuenta';
+  return enlace === '/' ? 'Ver en Pendiente' : 'Revisar';
 }
 
 /**
@@ -78,7 +75,7 @@ function destinoDe(alert: AlertaConCuenta): { to: string; texto: string } | null
  * versión: «Desplegar» desplegaría la cabeza de la rama, justo lo contrario de
  * lo que se pidió.
  */
-function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: AlertaConCuenta; ocupada: boolean } & Pick<Acciones, 'onDeploy' | 'onRollback'>) {
+function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Alert; ocupada: boolean } & Pick<Acciones, 'onDeploy' | 'onRollback'>) {
   if (alert.resolved_at || !alert.service_id || !REDESPLEGABLES.has(alert.type)) return null;
   const vuelta = alert.rollback_to;
   return (
@@ -126,8 +123,7 @@ const Gravedad = ({ severity }: { severity: Severity }) => <span className={cx('
  * solo debe repintarse esa. `onResolve` recibe el id en vez de cerrar sobre él
  * para que la función sea la misma en cada render y el memo sirva de algo.
  */
-const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...acciones }: { alert: AlertaConCuenta; resolving: boolean; reintentando: boolean } & Acciones) {
-  const destino = destinoDe(alert);
+const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...acciones }: { alert: Alert; resolving: boolean; reintentando: boolean } & Acciones) {
   const tipo = tipoAlerta(alert.type);
   return (
     <Marco severity={alert.severity} type={alert.type}>
@@ -140,9 +136,9 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
       <p className="mt-2 max-w-[78ch] break-words text-pretty text-sm leading-relaxed text-sub">{alert.message}</p>
       {alert.explanation && <p className="mt-1 max-w-[88ch] break-words text-pretty text-xs leading-relaxed text-subtle">{alert.explanation}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        {destino && (
-          <Link to={destino.to} className="tap text-xs font-semibold text-acc-soft hover:underline">
-            {destino.texto}
+        {alert.enlace && (
+          <Link to={alert.enlace} className="tap text-xs font-semibold text-acc-soft hover:underline">
+            {textoDestino(alert.enlace)}
           </Link>
         )}
         <BotonReintentar alert={alert} ocupada={reintentando} {...acciones} />
@@ -165,7 +161,7 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
 const A_LA_VISTA = 5;
 
 /** Varias alertas del mismo tipo: el asunto y el consejo, una vez, y debajo a quién afecta. */
-function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { grupo: GrupoAlertas<AlertaConCuenta>; resolviendo: string | null; reintentando: (a: AlertaConCuenta) => boolean } & Acciones) {
+function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { grupo: GrupoAlertas<Alert>; resolviendo: string | null; reintentando: (a: Alert) => boolean } & Acciones) {
   const [todas, setTodas] = useState(false);
   const resto = grupo.alertas.length - A_LA_VISTA;
   // Por una sola fila de más no merece la pena un botón que ocupa lo mismo.
@@ -182,46 +178,43 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
       {grupo.consejo && <p className="mt-1 max-w-[88ch] text-pretty text-xs leading-relaxed text-subtle">{grupo.consejo}</p>}
       {/* En el móvil, las filas aprovechan también el ancho del icono. */}
       <ul className="mt-2.5 divide-y divide-line border-t border-line max-sm:-ml-12">
-        {visibles.map((a, i) => {
-          const destino = destinoDe(a);
-          return (
-            <li key={a.id} className="relative flex min-h-11 items-center gap-x-3 py-1.5 max-sm:flex-wrap">
-              {/* En el móvil el texto va a todo el ancho: con el nombre del servicio solo no se sabe de qué proyecto es. */}
-              <div className="min-w-0 flex-1 max-sm:basis-full lg:flex lg:items-baseline lg:gap-3">
-                {destino ? (
-                  // El enlace se estira a toda la fila; los botones van por encima.
-                  <Link to={destino.to} className="block truncate text-sm font-medium text-txt after:absolute after:inset-0 hover:underline lg:shrink-0 lg:max-w-[50%]">
-                    {grupo.asuntos[i]}
-                  </Link>
-                ) : (
-                  <span className="block truncate text-sm font-medium text-txt lg:shrink-0 lg:max-w-[50%]">{grupo.asuntos[i]}</span>
-                )}
-                {!grupo.mensaje && (
-                  <span className="line-clamp-2 break-words text-xs text-subtle lg:line-clamp-1 lg:min-w-0" title={a.message}>
-                    {a.message}
-                  </span>
-                )}
-              </div>
-              <span className="shrink-0 text-xs text-subtle tnum max-sm:flex-1" title={fmtDateTime(a.ts)}>
-                {timeAgo(a.ts)}
-              </span>
-              <span className="relative z-10 -mr-2 flex shrink-0 items-center gap-1">
-                <BotonReintentar alert={a} ocupada={reintentando(a)} {...acciones} />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-8 !px-0 max-sm:h-10 max-sm:w-10"
-                  onClick={() => acciones.onResolve(a.id)}
-                  loading={resolviendo === a.id}
-                  title="Marcar como resuelta"
-                  aria-label={`Marcar como resuelta: ${grupo.asuntos[i]}`}
-                >
-                  {resolviendo !== a.id && <Check size={15} className="shrink-0" />}
-                </Button>
-              </span>
-            </li>
-          );
-        })}
+        {visibles.map((a, i) => (
+          <li key={a.id} className="relative flex min-h-11 items-center gap-x-3 py-1.5 max-sm:flex-wrap">
+            {/* En el móvil el texto va a todo el ancho: con el nombre del servicio solo no se sabe de qué proyecto es. */}
+            <div className="min-w-0 flex-1 max-sm:basis-full lg:flex lg:items-baseline lg:gap-3">
+              {a.enlace ? (
+                // El enlace se estira a toda la fila; los botones van por encima.
+                <Link to={a.enlace} className="block truncate text-sm font-medium text-txt after:absolute after:inset-0 hover:underline lg:shrink-0 lg:max-w-[50%]">
+                  {grupo.asuntos[i]}
+                </Link>
+              ) : (
+                <span className="block truncate text-sm font-medium text-txt lg:shrink-0 lg:max-w-[50%]">{grupo.asuntos[i]}</span>
+              )}
+              {!grupo.mensaje && (
+                <span className="line-clamp-2 break-words text-xs text-subtle lg:line-clamp-1 lg:min-w-0" title={a.message}>
+                  {a.message}
+                </span>
+              )}
+            </div>
+            <span className="shrink-0 text-xs text-subtle tnum max-sm:flex-1" title={fmtDateTime(a.ts)}>
+              {timeAgo(a.ts)}
+            </span>
+            <span className="relative z-10 -mr-2 flex shrink-0 items-center gap-1">
+              <BotonReintentar alert={a} ocupada={reintentando(a)} {...acciones} />
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-8 !px-0 max-sm:h-10 max-sm:w-10"
+                onClick={() => acciones.onResolve(a.id)}
+                loading={resolviendo === a.id}
+                title="Marcar como resuelta"
+                aria-label={`Marcar como resuelta: ${grupo.asuntos[i]}`}
+              >
+                {resolviendo !== a.id && <Check size={15} className="shrink-0" />}
+              </Button>
+            </span>
+          </li>
+        ))}
       </ul>
       {visibles.length < grupo.alertas.length && (
         <button type="button" onClick={() => setTodas(true)} className="tap mt-2 text-xs font-semibold text-acc-soft hover:underline max-sm:-ml-12">
@@ -233,12 +226,11 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
 }
 
 /** El historial: qué pasó, a quién y si sigue abierta. Sin el consejo, que ya no hace falta. */
-function FilaHistorial({ alert }: { alert: AlertaConCuenta }) {
-  const destino = destinoDe(alert);
+function FilaHistorial({ alert }: { alert: Alert }) {
   return (
-    <li className={cx('relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 px-4 py-3', destino && 'hover:bg-surface2/60')}>
-      {destino ? (
-        <Link to={destino.to} className="line-clamp-2 break-words text-sm font-medium text-txt after:absolute after:inset-0 lg:line-clamp-1">
+    <li className={cx('relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 px-4 py-3', alert.enlace && 'hover:bg-surface2/60')}>
+      {alert.enlace ? (
+        <Link to={alert.enlace} className="line-clamp-2 break-words text-sm font-medium text-txt after:absolute after:inset-0 lg:line-clamp-1">
           {alert.title}
         </Link>
       ) : (
@@ -273,12 +265,12 @@ export default function AlertsPage() {
   // Las activas se consultan siempre: alimentan el contador del control segmentado.
   const active = useQuery({
     queryKey: ['alerts', 'page', true],
-    queryFn: () => api.get<{ alerts: AlertaConCuenta[]; unread: number }>(`/alerts?limit=100&open=true`),
+    queryFn: () => api.get<{ alerts: Alert[]; unread: number }>(`/alerts?limit=100&open=true`),
     refetchInterval: 15_000,
   });
   const history = useQuery({
     queryKey: ['alerts', 'page', false],
-    queryFn: () => api.get<{ alerts: AlertaConCuenta[]; unread: number }>(`/alerts?limit=100&open=false`),
+    queryFn: () => api.get<{ alerts: Alert[]; unread: number }>(`/alerts?limit=100&open=false`),
     refetchInterval: 15_000,
     enabled: !openOnly,
   });
@@ -339,11 +331,11 @@ export default function AlertsPage() {
   const list = current.data?.alerts ?? EMPTY_LIST;
   const activeCount = active.data?.alerts.length ?? 0;
 
-  const encontradas = useMemo(() => list.filter((a: AlertaConCuenta) => coincide([a.title, a.message, tipoAlerta(a.type)], texto)), [list, texto]);
+  const encontradas = useMemo(() => list.filter((a: Alert) => coincide([a.title, a.message, tipoAlerta(a.type)], texto)), [list, texto]);
   const visibles = useMemo(() => (gravedad ? encontradas.filter((a) => a.severity === gravedad) : encontradas), [encontradas, gravedad]);
   const grupos = useMemo(() => agruparAlertas(visibles), [visibles]);
   // Con una sola gravedad en la lista, elegirla no cambiaría nada.
-  const gravedades = GRAVEDADES.filter((g) => list.some((a: AlertaConCuenta) => a.severity === g));
+  const gravedades = GRAVEDADES.filter((g) => list.some((a: Alert) => a.severity === g));
   const conBarra = list.length >= CON_BARRA || !!texto || !!gravedad;
   const barra = conBarra && (
     <BarraLista
@@ -367,7 +359,7 @@ export default function AlertsPage() {
   const acciones: Acciones = { onResolve: resolve.mutate, onDeploy: deploy.mutate, onRollback: rollback.mutate };
   // Solo la alerta sobre la que se actúa enseña el indicador de carga.
   const resolviendo = resolve.isPending ? resolve.variables : null;
-  const reintentando = (a: AlertaConCuenta) =>
+  const reintentando = (a: Alert) =>
     a.rollback_to ? rollback.isPending && rollback.variables === a.rollback_to : deploy.isPending && deploy.variables === a.service_id;
 
   return (

@@ -26,7 +26,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
-import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
+import { getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
@@ -285,13 +285,16 @@ function guardarLeido(leidos: Leido[]): { nuevas: Leido[]; cambiadas: Leido[] } 
   return { nuevas, cambiadas };
 }
 
+const claveVersion = (l: Leido): string => `legal:${l.doc.id}:${l.version}`;
+const claveTexto = (l: Leido): string => `${claveVersion(l)}:${l.huella}`;
+
 function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }): void {
   for (const l of nuevas) {
     auditSystem('legal_version_adoptada', `${l.doc.titulo} · versión ${l.doc.version} → ${l.version} · leída de la web`, { type: 'legal', id: l.doc.id });
     const pendientes = cuentasConOtraVersion(l.doc.id, l.version);
     void notifyAdmin({
       type: 'legal_version',
-      dedupeKey: `legal:${l.doc.id}:${l.version}`,
+      dedupeKey: claveVersion(l),
       subject: `«${l.doc.titulo}»: vigente la versión ${l.version}`,
       soloSkyway: true,
       heading: `Vigente la versión ${l.version} de «${l.doc.titulo}»`,
@@ -308,7 +311,7 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
     auditSystem('legal_texto_cambiado', `${l.doc.titulo} · versión ${l.version} · ${l.huella.slice(0, 12)}`, { type: 'legal', id: l.doc.id });
     void notifyAdmin({
       type: 'legal_version',
-      dedupeKey: `legal:${l.doc.id}:${l.version}:${l.huella}`,
+      dedupeKey: claveTexto(l),
       subject: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
       soloSkyway: true,
       heading: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
@@ -320,6 +323,18 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
       ],
     });
   }
+}
+
+/**
+ * Tras una lectura buena solo queda abierto lo que la web dice ahora. Lo de una
+ * versión o un texto anteriores y lo de una lectura que falló ya no es verdad.
+ */
+function cerrarSuperados(leidos: Leido[]): void {
+  const vigentes = new Set(leidos.flatMap((l) => [claveVersion(l), claveTexto(l)]));
+  const abiertas = negocioAll<{ dedupe_key: string }>(
+    "SELECT dedupe_key FROM alerts WHERE resolved_at IS NULL AND type = 'legal_version' AND dedupe_key LIKE 'legal:%'",
+  );
+  for (const { dedupe_key } of abiertas) if (!vigentes.has(dedupe_key)) resolveAlertsByDedupe(dedupe_key);
 }
 
 // ---------- sincronizar ----------
@@ -352,6 +367,7 @@ async function leerYGuardar(): Promise<boolean> {
     // Los dos o ninguno: el cliente los acepta juntos.
     const leidos = await Promise.all(docs.map((d) => leerDocumento(d, origen, documentos)));
     avisar(guardarLeido(leidos));
+    cerrarSuperados(leidos);
     const huellas: Guardado['huellas'] = {};
     for (const l of leidos) if (l.huellas) huellas[l.doc.id] = l.huellas;
     guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '', huellas, subencargados: documentos.find((d) => d.id === 'encargo')?.subencargados ?? [] });

@@ -879,6 +879,8 @@ export function initDb(): void {
   // correcto cuya imagen se quería recuperar. Sin esto, la alerta ofrecía
   // «Desplegar», que despliega la cabeza de la rama: justo lo contrario.
   ensureColumn('alerts', 'rollback_to', 'TEXT');
+  // La ha cerrado una persona («Marcar como resuelta»), no la desaparición de la causa.
+  ensureColumn('alerts', 'dismissed_at', 'INTEGER');
   // Copia de lo que sustituyó el DNS automático al reemplazar, a petición del
   // administrador, el A/AAAA/CNAME del hosting anterior (JSON con los
   // registros borrados y si el A lo creó Skyway): sin ella, «Restaurar» no
@@ -3833,6 +3835,8 @@ export function insertAlert(alert: {
   explanation?: string | null;
   dedupe_key?: string | null;
   rollback_to?: string | null;
+  /** Ver `FireAlertInput.repetirTrasMs`. */
+  repeat_after_ms?: number;
 }): AlertRow | null {
   // Comprobación e inserción en la misma transacción: la deduplicación es una
   // lectura seguida de una escritura y no hay UNIQUE que la respalde.
@@ -3847,6 +3851,18 @@ function insertAlertTx(alert: Parameters<typeof insertAlert>[0]): AlertRow | nul
     const open = stmt('SELECT id FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL')
       .get(alert.dedupe_key);
     if (open) return null;
+    if (alert.repeat_after_ms) {
+      const reciente = stmt('SELECT id, dismissed_at FROM alerts WHERE ts > ? AND dedupe_key = ? ORDER BY ts DESC LIMIT 1')
+        .get(now() - alert.repeat_after_ms, alert.dedupe_key) as Pick<AlertRow, 'id' | 'dismissed_at'> | undefined;
+      if (reciente) {
+        // Si la cerró una persona, ya lo sabe: no vuelve hasta que pase el plazo.
+        if (!reciente.dismissed_at) {
+          stmt('UPDATE alerts SET resolved_at = NULL, severity = ?, title = ?, message = ?, explanation = ? WHERE id = ?')
+            .run(alert.severity, alert.title, alert.message, alert.explanation ?? null, reciente.id);
+        }
+        return null;
+      }
+    }
   }
   const row: AlertRow = {
     id: id('alr'),
@@ -3916,8 +3932,10 @@ export function markAlertsRead(projectIds?: string[]): void {
   stmt('UPDATE alerts SET read_at = ? WHERE read_at IS NULL').run(now());
 }
 
+/** La cierra una persona. Cuando desaparece la causa se cierra por su clave o por su servicio. */
 export function resolveAlert(alertId: string): boolean {
-  const res = stmt('UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL').run(now(), alertId);
+  const ahora = now();
+  const res = stmt('UPDATE alerts SET resolved_at = ?, dismissed_at = ? WHERE id = ? AND resolved_at IS NULL').run(ahora, ahora, alertId);
   return res.changes > 0;
 }
 

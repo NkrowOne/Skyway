@@ -177,10 +177,16 @@ describe('qué se anota', () => {
     expect(mas).toEqual([]);
   });
 
+  it('productos: pasar de cuota a pago único, con las palabras del panel', async () => {
+    const id = await producto({ interval: 'yearly', priceCents: 7900 });
+    await llamar('PATCH', `/api/products/${id}`, { billingModel: 'flat_one_off', interval: 'one_off' });
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: cuota anual (79,00 EUR) → pago único (79,00 EUR)']);
+  });
+
   it('productos: cambiar el medidor', async () => {
     const id = await producto({ billingModel: 'metered', meter: 'cpu_core_hour', interval: 'metered' });
     await llamar('PATCH', `/api/products/${id}`, { meter: 'mem_gb_hour' });
-    expect(anotado()).toEqual(['Producto «Mantenimiento»: medidor cpu_core_hour → mem_gb_hour']);
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: medidor CPU → RAM']);
   });
 
   it('planes: más cuota u otro modo de consumo; pasar a un plan mayor y más caro no avisa', async () => {
@@ -207,7 +213,7 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true });
     expect(anotado()).toEqual([
       'Cuenta «Cliente»: cuota 1 → 2 núcleos · cuota 1024 → 2048 MB de RAM',
-      'Cuenta «Cliente»: modo de consumo cerrado → sin_tope',
+      'Cuenta «Cliente»: modo de consumo cerrado → sin tope',
       'Cuenta «Cliente»: exenta de la suspensión por impago',
     ]);
   });
