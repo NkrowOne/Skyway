@@ -12,7 +12,10 @@
  * para identificarse por WhatsApp no sale: allí hace de contraseña.
  */
 import type { AltaRow } from './altaweb';
+import type { FilaEnvio } from './correo';
 import type { TipoEncargo } from './encargosweb';
+import type { MesDeMinutos } from './minutoscuenta';
+import type { Pendiente } from './pendientes';
 import type { ProvisionJobRow } from './provision';
 import type { QuoteRow, QuoteSummary } from './quotes';
 import { esReferencia, type RequestRow } from './requests';
@@ -151,4 +154,19 @@ export function vistaTrabajo(j: ProvisionJobRow) {
     terminado: cifra(j.done_at),
     siguienteIntento: cifra(j.next_attempt_at),
   };
+}
+
+/** Sin título, detalle ni enlace: nombran al cliente y lo que ha pedido. */
+export function vistaPendiente(p: Pendiente) {
+  return { tipo: palabra(p.tipo), grupo: palabra(p.grupo), gravedad: palabra(p.gravedad), cuenta: p.cuenta?.id ?? null, desde: cifra(p.desde), omitido: p.omitido };
+}
+
+/** Si un correo ha salido. Sin a quién, el asunto ni el error, que repite la dirección. */
+export function vistaEnvio(e: FilaEnvio) {
+  return { fecha: cifra(e.ts), tipo: palabra(e.kind), estado: palabra(e.status), via: palabra(e.transport), cuenta: e.workspace_id, devuelto: cifra(e.devuelto_at) };
+}
+
+/** Un mes de minutos, sin lo anotado: el detalle lo escribe una persona. */
+export function vistaMinutos(m: MesDeMinutos) {
+  return { mes: m.mes, incluidos: m.incluidos, gastados: m.gastados, sinCobro: m.sinCobro, deMas: m.deMas, tramosCobrados: m.tramosCobrados, tramosPorCobrar: m.tramosPorCobrar };
 }

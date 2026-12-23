@@ -32,8 +32,16 @@ describe('Traefik detrás del proxy de Cloudflare', () => {
     expect(flags.filter((f) => f.includes('forwardedHeaders.insecure'))).toEqual([]);
   });
 
+  // Por IPv6, Docker entrega la conexión con la IP de su puente: la del visitante
+  // se pierde y un tope por IP los cuenta a todos juntos.
+  it('ningún puerto se publica por IPv6', () => {
+    const puertos = compose.split('\n').flatMap((l) => l.match(/^\s*- "([\d.:]+)(?:\/(?:tcp|udp))?"/)?.[1] ?? []);
+    expect(puertos.length).toBeGreaterThan(2);
+    expect(puertos.filter((p) => !/^(0\.0\.0\.0|127\.0\.0\.1):\d+:\d+$/.test(p))).toEqual([]);
+  });
+
   it('HTTP/3 va en el 443, con su puerto UDP publicado: sin él, el navegador esperaría a un puerto cerrado', () => {
     expect(flags).toContain('--entrypoints.websecure.http3=true');
-    expect(compose).toContain('- "443:443/udp"');
+    expect(compose).toContain('- "0.0.0.0:443:443/udp"');
   });
 });

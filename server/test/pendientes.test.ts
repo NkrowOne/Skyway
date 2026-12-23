@@ -956,10 +956,83 @@ describe('alertas que se abren y se cierran solas', () => {
     expect(abiertas()).toEqual([]);
     expect(mensajes() - antes).toBe(1);
 
-    // Pasada una hora es otra incidencia, y se avisa.
-    negocioRun('UPDATE alerts SET resolved_at = resolved_at - ?', 2 * HORA);
+    // Ha seguido fallando después de cerrarla: pasada una hora es otra incidencia, y se avisa.
+    negocioRun('UPDATE alerts SET resolved_at = resolved_at - ?, dismissed_at = dismissed_at - ?', 2 * HORA, 2 * HORA);
     expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
     expect(mensajes() - antes).toBe(2);
+  });
+
+  it('una alerta abierta dice lo mismo que «Pendiente», sin otro mensaje', async () => {
+    const titulos = () => negocioAll<{ title: string }>("SELECT title FROM alerts WHERE resolved_at IS NULL ORDER BY title").map((a) => a.title);
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    disco = { total: 1000, free: 140 };
+    correo('failed', Date.now() - 3 * HORA, 'Connection timeout', 'Tu factura');
+    correo('failed', Date.now() - 2 * HORA, 'Connection timeout', 'Tu acceso');
+    correo('sent', Date.now() - HORA);
+    expect(await pasada()).toEqual({ abiertas: 2, cerradas: 0 });
+    expect(titulos()).toEqual(['2 correos sin entregar', 'Disco al 86 %: este servidor']);
+    const enviados = canal.length;
+
+    // Sale una de las dos y el disco sigue subiendo.
+    correo('sent', Date.now() - HORA / 2, null, 'Tu factura');
+    disco = { total: 1000, free: 110 };
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    expect(titulos()).toEqual(['1 correo sin entregar', 'Disco al 89 %: este servidor']);
+    expect(canal).toHaveLength(enviados);
+  });
+
+  it('la que cierra una persona no vuelve mientras no pase nada nuevo', async () => {
+    const tipos = () => abiertas().map((x) => x.type);
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    const cerrarTodas = () => listAlerts({ openOnly: true }).forEach((a) => resolveAlert(a.id));
+    const pasan = (horas: number) => {
+      const ms = horas * HORA;
+      negocioRun('UPDATE alerts SET ts = ts - ?, resolved_at = resolved_at - ?, dismissed_at = dismissed_at - ?', ms, ms, ms);
+    };
+    disco = { total: 1000, free: 120 };
+    correo('failed', Date.now() - 40 * HORA, 'Connection timeout', 'Tu factura');
+    correo('sent', Date.now() - 39 * HORA);
+    expect(await pasada()).toEqual({ abiertas: 2, cerradas: 0 });
+    const enviados = canal.length;
+
+    // A los diez minutos y a las pocas horas, nada.
+    cerrarTodas();
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    pasan(5);
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    expect(tipos()).toEqual([]);
+    expect(canal).toHaveLength(enviados);
+
+    // Al día siguiente, el disco sigue igual y se recuerda. Los correos son los mismos: no.
+    pasan(20);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(tipos()).toEqual(['pendiente_disco']);
+
+    // Se libera espacio y se vuelve a llenar: es otro problema, aunque una persona cerrara el anterior.
+    cerrarTodas();
+    disco = { total: 1000, free: 600 };
+    await pasada();
+    disco = { total: 1000, free: 120 };
+    pasan(2);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+
+    // Falla otro correo: vuelve, con los dos.
+    correo('failed', Date.now() - 2 * 60_000, 'Connection timeout', 'Tu acceso');
+    correo('sent', Date.now() - 60_000);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(listAlerts({ openOnly: true }).map((a) => a.title)).toContain('2 correos sin entregar');
+  });
+
+  it('el disco que sube y baja del límite en menos de una hora es una sola alerta', async () => {
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    const antes = canal.length;
+    for (const libre of [140, 160, 140, 160, 140]) {
+      disco = { total: 1000, free: libre };
+      await pasada();
+    }
+    expect(abiertas().map((x) => x.type)).toEqual(['pendiente_disco']);
+    expect(negocioAll("SELECT 1 FROM alerts WHERE type = 'pendiente_disco'")).toHaveLength(1);
+    expect(canal.length - antes).toBe(1);
   });
 
   it('la tarea periódica nunca lanza y hace las dos cosas', async () => {

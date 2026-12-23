@@ -2,17 +2,17 @@
  * Minutos de cambios y soporte en la ficha de la cuenta (`minutoscuenta.ts`).
  * Solo administración: el cliente no ve estas anotaciones internas.
  */
-import { FastifyInstance, FastifyRequest } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin } from '../auth';
 import { audit } from '../audit';
 import { getWorkspace, listPendingCharges } from '../db';
 import { inicioDiaMadrid } from '../fechamadrid';
 import { MESES_VISIBLES, TRAMO_MINUTOS, apuntesDeCuenta, crearCargoMinutos, eliminarApunte, mesDe, mesesHasta, resumenMinutos, tarifaHoraCambios } from '../minutoscuenta';
-import { registrarMinutos } from '../minutostrabajo';
+import { QuienMinutos, registrarMinutos } from '../minutostrabajo';
 import { workspaceCurrency } from './subscriptions';
 
-const apunteSchema = z
+export const apunteSchema = z
   .object({
     concepto: z.enum(['cambio', 'soporte']),
     quien: z.enum(['agente', 'persona']).default('persona'),
@@ -34,6 +34,37 @@ const cargoSchema = z
   .strict();
 
 const MEDIODIA_MS = 12 * 3_600_000;
+
+type Apunte = Pick<z.infer<typeof apunteSchema>, 'concepto' | 'minutos' | 'motivo' | 'dia' | 'referencia'> & { detalle?: string };
+
+/**
+ * Anota un trabajo en la ficha de la cuenta, lo haga una persona en el panel o un
+ * agente (`routes/agentes.ts`). Devuelve false si esa referencia ya estaba, y null
+ * si el día no vale: entonces ya ha contestado.
+ */
+export function anotarMinutos(req: FastifyRequest, reply: FastifyReply, workspaceId: string, b: Apunte, de: { quien: QuienMinutos; actor: string }): boolean | null {
+  const ahora = Date.now();
+  let cuando = ahora;
+  if (b.dia) {
+    const [anio, mes, dia] = b.dia.split('-').map(Number);
+    // A mediodía: ni el cambio de hora ni la zona del servidor lo pasan a otro día.
+    cuando = Math.min(ahora, inicioDiaMadrid(anio, mes, dia) + MEDIODIA_MS);
+    const error =
+      inicioDiaMadrid(anio, mes, dia) > ahora
+        ? 'La fecha no puede ser posterior a hoy.'
+        : !mesesHasta(ahora, MESES_VISIBLES).includes(mesDe(cuando))
+          ? 'La fecha no puede ser anterior a los últimos 12 meses.'
+          : null;
+    if (error) {
+      reply.code(400).send({ error, code: 'fecha_no_valida' });
+      return null;
+    }
+  }
+  const { concepto, minutos, motivo, referencia, detalle } = b;
+  const anotado = registrarMinutos({ workspaceId, concepto, minutos, motivo, referencia, detalle, ...de, cuando });
+  if (anotado) audit(req, 'minutes_added', { type: 'workspace', id: workspaceId, detail: `${minutos} min · ${concepto}${motivo ? ` · ${motivo}` : ''}` });
+  return anotado;
+}
 
 export async function minutosRoutes(app: FastifyInstance): Promise<void> {
   const cuentaDe = (req: FastifyRequest) => getWorkspace((req.params as { id: string }).id);
@@ -62,27 +93,8 @@ export async function minutosRoutes(app: FastifyInstance): Promise<void> {
     const ws = cuentaDe(req);
     if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const b = apunteSchema.parse(req.body);
-    const ahora = Date.now();
-    let cuando = ahora;
-    if (b.dia) {
-      const [anio, mes, dia] = b.dia.split('-').map(Number);
-      // A mediodía: ni el cambio de hora ni la zona del servidor lo pasan a otro día.
-      cuando = Math.min(ahora, inicioDiaMadrid(anio, mes, dia) + MEDIODIA_MS);
-      if (inicioDiaMadrid(anio, mes, dia) > ahora) return reply.code(400).send({ error: 'La fecha no puede ser posterior a hoy.' });
-      if (!mesesHasta(ahora, MESES_VISIBLES).includes(mesDe(cuando))) return reply.code(400).send({ error: 'La fecha no puede ser anterior a los últimos 12 meses.' });
-    }
-    const anotado = registrarMinutos({
-      workspaceId: ws.id,
-      concepto: b.concepto,
-      quien: b.quien,
-      minutos: b.minutos,
-      motivo: b.motivo,
-      detalle: b.detalle,
-      referencia: b.referencia,
-      actor: currentUser(req)!.email,
-      cuando,
-    });
-    if (anotado) audit(req, 'minutes_added', { type: 'workspace', id: ws.id, detail: `${b.minutos} min · ${b.concepto}${b.motivo ? ` · ${b.motivo}` : ''}` });
+    const anotado = anotarMinutos(req, reply, ws.id, b, { quien: b.quien, actor: currentUser(req)!.email });
+    if (anotado === null) return reply;
     reply.code(anotado ? 201 : 200);
     return { anotado, ...vista(ws.id, workspaceCurrency(ws)) };
   });

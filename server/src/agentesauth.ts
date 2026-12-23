@@ -30,7 +30,8 @@ export const AGENTES_DIAS = 90;
 
 /**
  * - `nadie`: no contesta datos de ninguna persona ni de ningún cliente.
- * - `propias`: solo las webs subidas del proyecto que lleva la clave.
+ * - `propias`: solo las webs subidas del proyecto que lleva la clave y, para ver qué
+ *   falla, las aplicaciones de la empresa (`esProyectoPropio`). Lo de un cliente, 404.
  * - `clientes`: puede hablar de un cliente, con los campos de `agentesvistas.ts`
  *   (códigos, estados, fechas e importes) y nada más.
  * - `correo`: los buzones de la empresa, con las reglas de `correoagentes.ts`.
@@ -51,6 +52,9 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/estado': 'nadie',
   'GET /api/agentes/metricas': 'nadie',
   'GET /api/agentes/copias': 'nadie',
+  'POST /api/agentes/copias': 'nadie',
+  'POST /api/agentes/correos': 'nadie',
+  'GET /api/agentes/correos/:id': 'nadie',
   'GET /api/agentes/configuracion': 'nadie',
   'GET /api/agentes/conexiones': 'nadie',
   'GET /api/agentes/visitas': 'nadie',
@@ -73,6 +77,7 @@ export const RUTAS_AGENTES = {
   'POST /api/agentes/webs/:id/arrancar': 'propias',
   'POST /api/agentes/webs/:id/detener': 'propias',
   'DELETE /api/agentes/webs/:id': 'propias',
+  'GET /api/agentes/servicios/:id/errores': 'propias',
 
   'GET /api/agentes/servicios': 'clientes',
   'GET /api/agentes/servicios/:id': 'clientes',
@@ -83,7 +88,11 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/despliegues/:id/registro': 'clientes',
   'POST /api/agentes/despliegues/:id/volver': 'clientes',
   'GET /api/agentes/alertas': 'clientes',
+  'GET /api/agentes/pendientes': 'clientes',
+  'GET /api/agentes/envios': 'clientes',
   'GET /api/agentes/cuentas': 'clientes',
+  'GET /api/agentes/cuentas/:id/minutos': 'clientes',
+  'POST /api/agentes/cuentas/:id/minutos': 'clientes',
   'GET /api/agentes/presupuestos': 'clientes',
   'GET /api/agentes/facturas': 'clientes',
   'GET /api/agentes/solicitudes': 'clientes',

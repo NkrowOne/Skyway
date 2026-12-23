@@ -9,6 +9,7 @@ import { audit } from '../audit';
 import { currentUser, requireAdminSinGestion, requireSession } from '../auth';
 import {
   CorreoPreparadoError,
+  CorreoPreparadoVista,
   MAX_PDF_CORREO_BYTES,
   descartarCorreoPreparado,
   enviarCorreoPreparado,
@@ -19,6 +20,7 @@ import {
 } from '../correospreparados';
 
 const MAX_BASE64 = Math.ceil((MAX_PDF_CORREO_BYTES * 4) / 3) + 4;
+export const MAX_CUERPO_CORREO = MAX_BASE64 + 256 * 1024;
 const linea = (max: number) => z.string().trim().max(max).regex(/^[^\r\n\0]*$/, 'El texto no puede llevar saltos de línea.');
 
 const prepararSchema = z
@@ -52,6 +54,22 @@ function valida<T extends z.ZodTypeAny>(schema: T, dato: unknown): z.output<T> {
   return r.data;
 }
 
+/** Sin el contenido ni la dirección: el identificador y el principio de la huella bastan para seguirlo. */
+const anotar = (req: FastifyRequest, accion: string, c: { id: string; huella: string }, nota = ''): void =>
+  audit(req, accion, { type: 'email', id: c.id, detail: `huella ${c.huella.slice(0, 12)}${nota}` });
+
+/**
+ * Prepara el correo que trae la petición, lo pida un administrador o la clave de los
+ * agentes (`routes/agentes.ts`). `admite` puede rechazar el destinatario antes de guardarlo.
+ */
+export async function prepararDesde(req: FastifyRequest, autor: string, admite: (para: string) => void = () => undefined): Promise<CorreoPreparadoVista> {
+  const { para, adjunto, ...contenido } = valida(prepararSchema, req.body);
+  admite(para);
+  const c = await prepararCorreo({ para, contenido, pdf: adjunto ? { nombre: adjunto.nombre, datos: Buffer.from(adjunto.contenido, 'base64') } : null }, autor);
+  anotar(req, 'mail_draft_created', c);
+  return c;
+}
+
 export async function correosPreparadosRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAdminSinGestion);
   app.setErrorHandler((err, _req, reply) => {
@@ -59,21 +77,10 @@ export async function correosPreparadosRoutes(app: FastifyInstance): Promise<voi
     throw err;
   });
   const autor = (req: FastifyRequest): string => currentUser(req)!.id;
-  /** Sin el contenido ni la dirección: el identificador y el principio de la huella bastan para seguirlo. */
-  const anotar = (req: FastifyRequest, accion: string, c: { id: string; huella: string }, nota = ''): void =>
-    audit(req, accion, { type: 'email', id: c.id, detail: `huella ${c.huella.slice(0, 12)}${nota}` });
 
   app.get('/api/mail/preparados', async () => ({ items: listarCorreosPreparados() }));
 
-  app.post('/api/mail/preparados', { bodyLimit: MAX_BASE64 + 256 * 1024 }, async (req, reply) => {
-    const { para, adjunto, ...contenido } = valida(prepararSchema, req.body);
-    const c = await prepararCorreo(
-      { para, contenido, pdf: adjunto ? { nombre: adjunto.nombre, datos: Buffer.from(adjunto.contenido, 'base64') } : null },
-      autor(req),
-    );
-    anotar(req, 'mail_draft_created', c);
-    return reply.code(201).send(c);
-  });
+  app.post('/api/mail/preparados', { bodyLimit: MAX_CUERPO_CORREO }, async (req, reply) => reply.code(201).send(await prepararDesde(req, autor(req))));
 
   app.get<ConId>('/api/mail/preparados/:id', async (req) => verCorreoPreparado(req.params.id));
 
