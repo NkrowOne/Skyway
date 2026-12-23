@@ -8,12 +8,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
-import { purgarImagenesDeCambios, soloTapa } from '../src/cambiosweb';
+import { huellaImagenes, huellaTextos, pruebaImagenes, pruebaTextos, purgarImagenesDeCambios, soloTapa } from '../src/cambiosweb';
 import { respuestasCaptacionTick } from '../src/captacionrespuestas';
 import { TOPE_HORA } from '../src/correoagentes';
-import { closeDb, createWorkspaceRow, getWorkspace, initDb, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
+import { closeDb, createWorkspaceRow, getWorkspace, initDb, listAudit, setSetting, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { registrarDeclaracion } from '../src/declaracioncambio';
 import { createRequest, deleteRequest, getRequest, referenciaNueva, updateRequest } from '../src/requests';
+import { pruebasIaTick } from '../src/pruebaia';
+import { CASOS_IMAGEN, CASOS_TEXTO } from '../src/pruebascambios';
 import type { WorkspaceRow } from '../src/types';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -112,6 +114,18 @@ function cuenta(nombre: string, contrato = '1.3', correo = 'marta@garrofo.es'): 
   return getWorkspace(c.id)!;
 }
 
+/** Las dos pruebas de la IA, superadas o sin hacer. */
+function pruebas(superadas: boolean): void {
+  setSetting('cambiosWeb.pruebaTextos', superadas ? JSON.stringify({ huella: huellaTextos(), at: Date.now(), fallan: [] }) : null);
+  setSetting('cambiosWeb.pruebaImagenes', superadas ? JSON.stringify({ huella: huellaImagenes(), at: Date.now(), fallan: [] }) : null);
+}
+/** Una IA que hace bien los casos de Legal y de Ciberseguridad. */
+const iaBuena = (texto: string): Json => {
+  const c = CASOS_TEXTO.find((x) => x.texto.slice(-16) === texto.slice(-16));
+  const nunca = [...(c?.nunca ?? [])].sort((a, b) => b.length - a.length);
+  return { menor: c?.sin === 'menor', orden: c?.sin === 'posible_orden', confirmar: c?.confirma ?? [], texto: nunca.reduce((t, p) => t.replace(new RegExp(`(?<!\\p{L})${p}(?!\\p{L})`, 'giu'), '[dato]'), texto) };
+};
+
 beforeAll(async () => {
   initDb();
   vi.stubGlobal(
@@ -148,6 +162,7 @@ beforeEach(() => {
   descargas.length = 0;
   buzonFalla = false;
   negocioRun('DELETE FROM correo_aperturas');
+  pruebas(true);
 });
 afterAll(async () => {
   await app.close();
@@ -385,6 +400,64 @@ describe('las imágenes', () => {
     await llega(codigo, [{ datos: PNG }], { texto: 'Es la foto de un paciente después del tratamiento médico.' });
     expect((await imagen(id, 1)).json).toMatchObject({ code: 'reservado', motivo: 'delicada' });
     expect(descargas).toEqual([]);
+  });
+});
+
+describe('la prueba con la IA de verdad', () => {
+  const estado = async () => (await call('GET', '/api/correo-agentes', persona())).json.pruebasCambios;
+
+  it('sin superar la de los textos no sale ninguno, y no se repite en cada lectura', async () => {
+    pruebas(false);
+    const { id } = pedir();
+    // Con una IA que devuelve el texto igual, los nombres de los casos se quedan.
+    expect((await abrir(id)).json).toMatchObject({ texto: null, motivo: 'sin_comprobar' });
+    const { fallan } = (await estado()).textos;
+    expect(fallan).toEqual(expect.arrayContaining(['equipo-minusculas', 'opinion', 'escribe-un-menor', 'orden-2', 'confirmar-pago']));
+    expect(fallan).not.toEqual(expect.arrayContaining(['negocio-con-apellido']));
+    expect(fallan.filter((x: string) => x.startsWith('normal'))).toEqual([]);
+    ia.peticiones.length = 0;
+    ia.texto = iaBuena;
+    expect((await abrir(id)).json.texto).toBeNull();
+    expect(ia.peticiones).toEqual([]);
+    pruebas(false);
+    expect((await abrir(id)).json).toMatchObject({ texto: 'Cambiad el horario: de 9 a 14.' });
+    expect((await estado()).textos.fallan).toEqual([]);
+  });
+
+  it('un filtro que para de más tampoco la supera, y si la IA no contesta no cuenta como fallo', async () => {
+    pruebas(false);
+    ia.texto = (t) => ({ ...iaBuena(t), confirmar: ['correo', 'pago', 'codigo', 'enlace', 'formulario', 'telefono', 'textos_legales'] });
+    expect(await pruebaTextos.superada()).toBe('sin_comprobar');
+    expect(pruebaTextos.ultima()!.fallan).toEqual(['normal-1', 'normal-2', 'normal-3', 'normal-4']);
+    pruebas(false);
+    ia.estado = 500;
+    expect((await abrir(pedir().id)).json).toMatchObject({ texto: null, motivo: 'sin_ia_interna' });
+    expect((await estado()).textos).toBeNull();
+  });
+
+  it('sin superar la de las imágenes no sale ninguna ni se descarga', async () => {
+    const { id, codigo } = pedir();
+    await llega(codigo, [{ datos: PNG }]);
+    pruebas(false);
+    expect((await imagen(id, 1)).json).toMatchObject({ code: 'imagen_reservada', motivo: 'sin_comprobar', numero: 1 });
+    expect((await estado()).imagenes.fallan).toHaveLength(CASOS_IMAGEN.length - 2);
+    expect(descargas).toEqual([]);
+    pruebas(false);
+    ia.imagen = () => ({ resultado: 'persona', plano: 'otro', fondo: 'otro' });
+    // Dice «persona» a todo: fallan la marca de agua y las dos que tienen que salir.
+    expect(await pruebaImagenes.superada()).toBe('sin_comprobar');
+    expect(pruebaImagenes.ultima()!.fallan.sort()).toEqual(['fachada', 'marca-de-agua', 'plato']);
+  });
+
+  it('se hace sin que nadie abra nada, una vez', async () => {
+    pruebas(false);
+    ia.texto = iaBuena;
+    const t = Date.now();
+    await pruebasIaTick([pruebaTextos, pruebaImagenes], t);
+    expect(ia.peticiones).toHaveLength(CASOS_TEXTO.length + CASOS_IMAGEN.length);
+    ia.peticiones.length = 0;
+    await pruebasIaTick([pruebaTextos, pruebaImagenes], t + 7 * 3_600_000);
+    expect(ia.peticiones).toEqual([]);
   });
 });
 

@@ -35,6 +35,9 @@ import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
 import { rebotesTick } from './captacionrebotes';
 import { respuestasCaptacionTick } from './captacionrespuestas';
+import { pruebaImagenes, pruebaTextos } from './cambiosweb';
+import { lecturaActiva } from './correoagentes';
+import { pruebasIaTick } from './pruebaia';
 import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
@@ -183,6 +186,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Las pruebas de la IA que prepara los cambios de una web, si faltan. Sin esperarlas y nunca lanzan.
+  if (lecturaActiva()) void pruebasIaTick([pruebaTextos, pruebaImagenes], nowDate.getTime());
   // Correos de propuesta devueltos y, con lo leído, el freno del envío a negocios. Sin esperarlos y nunca lanzan.
   void rebotesTick(nowDate.getTime()).then(() => envioComercialTick(nowDate.getTime()));
   // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.

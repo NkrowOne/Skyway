@@ -147,6 +147,10 @@ texto y `…/imagenes/:numero`, cada fotografía ([FUNCIONALIDAD.md](FUNCIONALID
   que el cliente confirme que tiene la licencia.
 - Quien revisa la vista previa mira también las caras y las matrículas del fondo: la IA
   ve reducida una fotografía de más de 2.576 píxeles.
+- Si en el texto queda el nombre de una persona, lo sustituye por el marcador, no lo copia
+  en ningún sitio y avisa con el número de la petición: el caso se añade a la prueba con un
+  nombre inventado. Si era un dato que no se iba a publicar (una retirada, un teléfono
+  personal, un domicilio), avisa también a Legal.
 - No aplica nada de `confirmar` hasta que una persona lo confirme con el cliente en su
   Área de clientes.
 - Publica cada imagen como un WebP nuevo, nunca el archivo recibido.

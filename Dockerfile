@@ -78,6 +78,8 @@ COPY --from=build /app/web/dist web/dist
 # Lo que reparte y usa el medidor (docs/ANALITICA.md).
 COPY server/medicion server/medicion
 COPY server/cookies server/cookies
+# Las imágenes inventadas de la prueba de `cambiosweb.ts`.
+COPY server/pruebas server/pruebas
 
 VOLUME /data
 EXPOSE 4000

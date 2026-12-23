@@ -82,10 +82,12 @@ function buscarMuletillas(codigo: string): { linea: number; texto: string; alter
   ).sort((a, b) => a.linea - b.linea);
 }
 
+/** Imitan lo que escribe un cliente: no son textos nuestros. */
+const DE_CLIENTES = ['server/src/pruebascambios.ts'];
 const FICHEROS = ['server/src/**/*.ts', 'web/src/**/*.{ts,tsx}'];
 
 it('los textos no llevan muletillas', () => {
-  const hallazgos = FICHEROS.flatMap((patron) => globSync(patron, { cwd: RAIZ })).flatMap((fichero) =>
+  const hallazgos = FICHEROS.flatMap((patron) => globSync(patron, { cwd: RAIZ, exclude: DE_CLIENTES })).flatMap((fichero) =>
     buscarMuletillas(readFileSync(join(RAIZ, fichero), 'utf8')).map(
       (h) => `${fichero}:${h.linea} «${h.texto}». En su lugar: ${h.alternativa}`,
     ),
