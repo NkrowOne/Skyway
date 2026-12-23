@@ -6,7 +6,7 @@
  *   remitente, destinatario, contenido y PDF): sale exactamente lo revisado.
  * - Un solo uso. El estado cambia en la base antes de llamar a Mailway, y ni un
  *   fallo ni un resultado dudoso permiten repetir: se prepara otro.
- * - El remitente es siempre el buzón conectado en Ajustes → «Correo a clientes»;
+ * - El remitente es siempre el buzón conectado en Ajustes → «Correo saliente»;
  *   sin respaldo por SMTP, que cambiaría el remitente.
  * - El texto y el PDF van cifrados (`correos.key`) y se borran a los 30 días.
  */
@@ -85,7 +85,7 @@ const contexto = (id: string, parte: 'contenido' | 'pdf'): string => `correo:${i
 function remitente(): string {
   const m = getMailwaySender();
   if (getMailTransport() !== 'mailway' || !m.connected || !m.senderEmail) {
-    throw new CorreoPreparadoError(409, 'mailway_not_connected', 'Conecta antes un buzón de Mailway en Ajustes → «Correo a clientes».');
+    throw new CorreoPreparadoError(409, 'mailway_not_connected', 'Conecta antes un buzón de Mailway en Ajustes → «Correo saliente».');
   }
   return m.senderEmail;
 }

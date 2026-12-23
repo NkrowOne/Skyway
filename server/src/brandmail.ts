@@ -12,9 +12,10 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
+import { type CorreoAviso, apuntarAviso, cerrarIntento, claveDeEnvio } from './avisosporenviar';
 import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './bandacorreo';
 import { getBillingProfile } from './company';
-import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting } from './db';
+import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting, trasGuardar } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
 import { PIE_INTERNO, cabeceraDeAviso } from './avisospropios';
 import { deliverMail, mailReady } from './correo';
@@ -759,8 +760,9 @@ export function esAvisoParaCliente(type: string): boolean {
 
 /**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
- * también por correo. Nunca lanza. Devuelve `false` solo si el correo tenía que
- * salir y no ha salido, para que quien lo necesite lo repita.
+ * también por correo. Nunca lanza. Un correo que no sale a la primera se repite
+ * hasta que sale (`avisosporenviar.ts`): quien llama no tiene que hacerlo.
+ * Devuelve `false` solo si no ha salido y tampoco se ha podido apuntar.
  */
 export async function notifyAdmin(n: {
   subject: string;
@@ -818,20 +820,28 @@ export async function notifyAdmin(n: {
   if (n.skipEmail) return true;
   const to = adminNotifyEmail();
   if (!to || !canSendMail()) return true;
-  const res = await sendBrandMail({
-    to,
+  const correo: CorreoAviso = {
     subject: n.subject,
     heading: n.heading,
     paragraphs: n.paragraphs,
     details: n.details,
     preheader: n.preheader,
     label: n.label,
-    internal: true,
     soloSkyway: n.soloSkyway,
     action: n.action,
-    kind: 'admin_notice',
     workspaceId: n.workspaceId ?? null,
-  });
+  };
+  // Antes de la primera espera: queda guardado a la vez que lo que se avisa.
+  let id: string | null = null;
+  try {
+    id = apuntarAviso(correo);
+  } catch (err) {
+    console.warn(`[correo] no se ha podido apuntar un aviso a la administración: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // Dentro de una transacción sale al guardarse: si se deshace, no ha pasado nada que contar.
+  await new Promise<void>((seguir) => trasGuardar(seguir));
+  const res = await sendBrandMail({ ...correo, to, kind: 'admin_notice', internal: true, idempotencyKey: id ? claveDeEnvio('avisos', to, [id], correo) : undefined });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
-  return res.ok;
+  if (id) cerrarIntento(id, res.ok);
+  return res.ok || id !== null;
 }

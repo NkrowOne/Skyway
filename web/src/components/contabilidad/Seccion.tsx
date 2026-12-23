@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Button, ErrorState, Skeleton, StatusBadge } from '../ui';
 import { Tone, cx } from '../../utils';
+import { idDelAncla } from '../useAncla';
 import { destinoAncla } from './contabilidad';
 
 /*
@@ -129,26 +129,8 @@ export function PieGuardar({
   );
 }
 
-/**
- * Lleva la vista a la sección del ancla. En una SPA el navegador intenta el
- * salto antes de que React haya pintado y se queda arriba, así que se hace a
- * mano: al entrar, otra vez cuando llegan los datos (las secciones de encima
- * cambian de alto y el destino se movería) y cada vez que se pulsa el índice.
- */
-export function useAncla(lista: boolean): void {
-  const { hash, key } = useLocation();
-  const primera = useRef(true);
-  useEffect(() => {
-    if (!hash) return;
-    const id = destinoAncla(hash)?.id ?? decodeURIComponent(hash.slice(1));
-    const destino = document.getElementById(id);
-    if (!destino) return;
-    const sinMovimiento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // El primer salto va sin animación: quien llega con un enlace quiere estar ya ahí.
-    destino.scrollIntoView({ block: 'start', behavior: primera.current || !lista || sinMovimiento ? 'auto' : 'smooth' });
-    if (lista) primera.current = false;
-  }, [hash, key, lista]);
-}
+/** Sección de «Contabilidad» que corresponde a un ancla, con los nombres antiguos incluidos. */
+export const idDeSeccion = (hash: string): string => destinoAncla(hash)?.id ?? idDelAncla(hash);
 
 /**
  * Índice de secciones: columna fija a la izquierda en escritorio y fila de

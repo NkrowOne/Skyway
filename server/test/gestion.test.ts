@@ -393,6 +393,8 @@ describe('lista cerrada', () => {
       ['GET', '/api/mailway/config'],
       ['POST', '/api/mail/mailway/connect', {}],
       ['POST', '/api/billing/smtp/test', { host: 'malo.test' }],
+      ['PUT', '/api/ai/interna', { clave: 'intrusa' }],
+      ['POST', '/api/conexiones/comprobar', {}],
       // Lo irreversible y lo de otras credenciales.
       ['DELETE', `/api/workspaces/${ws.id}`],
       ['GET', '/api/portal/ping'],

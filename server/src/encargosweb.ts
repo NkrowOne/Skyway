@@ -378,7 +378,7 @@ export function cancelarEncargo(id: string, motivo: string, actor: Actor): Encar
   });
 }
 
-const REVISIONES: readonly ControlEncargo[] = ['diseno', 'calidad'];
+const REVISIONES: readonly ControlEncargo[] = ['diseno', 'calidad', 'ciberseguridad', 'legal'];
 const llano = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**

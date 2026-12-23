@@ -337,7 +337,7 @@ y qué instantánea es cada elemento.
 
 | Elemento | Ruta en la copia | Qué es |
 | --- | --- | --- |
-| Configuración | `/elementos/config` | `.env` y `docker-compose.override.yml` de Skyway, `deploy/.env` de Mailway, estado de git y parche con los cambios locales de cada repositorio, configuración de las copias (sin secretos) y datos del servidor |
+| Configuración | `/elementos/config` | `.env` y `docker-compose.override.yml` de Skyway, `deploy/.env` de Mailway y los demás ficheros con estado que declara su inventario (`ficheros`), estado de git y parche con los cambios locales de cada repositorio, configuración de las copias (sin secretos) y datos del servidor |
 | Código | `/elementos/codigo` | `git bundle` de Skyway y de Mailway en su commit, y `scripts/copias/` suelto (es lo que restaura esa copia, §7) |
 | Volúmenes | `/volumenes/<nombre>` | **Todos** los volúmenes de Docker: los datos del panel (`skyway.db`, sin `builds/`, `copias/` ni `exportaciones/`, que caducan a los 7 días y no deben sobrevivir a una supresión), los certificados de Traefik (`acme.json`), los de cada servicio (bases, subidas, rutas persistentes, pilas como WordPress o n8n), los de Mailway y cualquier otro |
 | Volumen `medicion` | `/volumenes/<nombre>` | Analítica completa de las webs: solo `medicion.db`. `recorridos.db` queda **fuera**: al restaurar volverían los recorridos de quien retiró su permiso ([ANALITICA.md](ANALITICA.md)). Por lo mismo, al arrancar con una copia restaurada se dan por retirados todos los permisos. `zonas.bin` y `estado.json` se rehacen |
@@ -430,11 +430,17 @@ sudo skyway copias extraer /root/recuperado --elemento /volumenes/skyway-web-acm
 | `proyecto <x>` | Los volúmenes de sus servicios (bases y ficheros). Se paran sus contenedores, se restaura y se vuelven a arrancar | El panel (variables, dominios…) y los demás proyectos |
 | `servicio <x>` | Igual, solo ese servicio (`proyecto/servicio`, nombre o id) | Lo demás |
 | `--volcados` | Las bases con volcado se vacían y se cargan desde él (la imagen crea una base nueva con las credenciales del servicio); las aplicaciones siguen paradas hasta que termina. Sirve para pasar a una versión más nueva del motor | — |
-| `correo` | Buzones y su correo, alias, dominios con sus claves DKIM, webmail, Bulwark, el panel de Mailway y su `deploy/.env` (el anterior se guarda como `.env.antes-de-restaurar-<fecha>`) | Skyway y sus proyectos |
+| `correo` | Buzones y su correo, alias, dominios con sus claves DKIM, webmail, Bulwark, el panel de Mailway, su `deploy/.env` (el anterior se guarda como `.env.antes-de-restaurar-<fecha>`) y los demás ficheros con estado que declara Mailway, con su fecha y sus permisos | Skyway y sus proyectos |
 | `skyway` | Proyectos, servicios, variables, usuarios y ajustes del panel (`skyway.db`); con `--con-config`, también su `.env` | Los datos de las webs y bases |
 | `volumen <x>` | Ese volumen, exactamente como estaba (lo que sobra se borra) | Lo demás |
 | `todo` | Todo lo anterior y el código de Skyway y Mailway en su commit | — |
 | `extraer <carpeta>` | Nada: deja los ficheros en la carpeta para sacar lo que haga falta (una factura, una foto) | Todo |
+
+Una copia hecha antes de #349 lleva todos los ficheros de Mailway, pero
+al restaurarla en un servidor nuevo solo vuelve el `deploy/.env`. Los demás, como el
+registro antiguo del motor (`deploy/.registros-motor/`), se sacan con `skyway copias
+extraer <carpeta> --elemento /elementos/config` y se dejan en su sitio con `cp -p`:
+Mailway los elimina por su fecha.
 
 Restaurar un proyecto que ya no existe en el panel no recrea sus servicios:
 la copia lo dice y propone restaurar antes el panel de esa fecha.
@@ -563,6 +569,9 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   estable: saca de la copia elegida su `copias.sh` y es ese el que restaura.
   Una copia de hace dos años se restaura con las herramientas de hace dos
   años, y el código de Skyway y Mailway de esa fecha.
+- **Puertos 80 y 443 libres.** Si en el servidor nuevo los usa otro programa
+  (Apache, nginx), la restauración no empieza y dice cuál es: se detiene ese
+  programa y se repite la orden.
 - **Restaurar y después actualizar.** En un servidor nuevo todo vuelve en su
   versión; luego `skyway update` y `mailway update` lo llevan a la actual con
   sus migraciones, que solo avanzan. Una copia con el motor de correo 0.15

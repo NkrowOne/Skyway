@@ -36,13 +36,13 @@ export default function DominiosSettings() {
   return (
     <div className="flex flex-col gap-5">
       <Limites ajustes={a} />
-      <Bloque titulo="Cloudflare (.com y zonas DNS)">
+      <Bloque titulo="Cloudflare (compra de dominios)">
         <Cloudflare ajustes={a} />
       </Bloque>
-      <Bloque titulo="Dondominio (.es)">
+      <Bloque titulo="Dondominio (dominios .es)">
         <Dondominio ajustes={a} />
       </Bloque>
-      <Bloque titulo="Buzón de respuestas">
+      <Bloque titulo="Buzón de las altas">
         <Respuestas ajustes={a} />
       </Bloque>
       <Bloque titulo="Comprobar disponibilidad">
@@ -294,10 +294,10 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
 }
 
 /**
- * Buzón de respuestas en un paso: Skyway busca el buzón en Mailway, crea la
+ * Buzón de las altas en un paso: Skyway busca el buzón en Mailway, crea la
  * contraseña de aplicación y la guarda sin enseñarla. Solo con la sesión.
  */
-function ConectarRespuestas({ actual }: { actual: string | null }) {
+function ConectarRespuestas({ actual, children }: { actual: string | null; children?: React.ReactNode }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(actual ?? '');
@@ -305,23 +305,25 @@ function ConectarRespuestas({ actual }: { actual: string | null }) {
     mutationFn: () => api.post<{ ok: boolean; ajustes: RegistradorAjustesView }>('/registrador/respuestas/conectar', { buzon: buzon.trim() }),
     onSuccess: (res) => {
       queryClient.setQueryData(['registradorAjustes'], res.ajustes);
-      toast('Buzón de respuestas conectado con Mailway.', 'ok');
+      toast('Buzón conectado.', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
-      <p className="text-xs leading-5 text-sub">
-        Con Mailway conectado, escribe la dirección del buzón: Skyway crea la contraseña de aplicación y la guarda sin mostrarla.
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Buzón en Mailway">
-          <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-        </Field>
-        <Button size="sm" onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim()}>
-          Conectar con Mailway
-        </Button>
-      </div>
+    <div className="flex flex-wrap items-end gap-2">
+      <Field
+        label={
+          <span className="flex flex-wrap items-center gap-1.5">
+            Buzón en Mailway <Configurado si={actual !== null} />
+          </span>
+        }
+      >
+        <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+      </Field>
+      <Button size="sm" onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim() || buzon.trim() === actual}>
+        {actual ? 'Cambiar' : 'Conectar'}
+      </Button>
+      {children}
     </div>
   );
 }
@@ -334,7 +336,7 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const [clave, setClave] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
-  const guardar = useGuardar('Buzón de respuestas guardado.', () => {
+  const guardar = useGuardar('Buzón guardado.', () => {
     setClave('');
     setQuitar(false);
     flash();
@@ -349,62 +351,65 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ respuestas: null })}
         loading={guardar.isPending}
-        title="Desconectar el buzón de respuestas"
+        title="Desconectar el buzón de las altas"
         message="Las respuestas de los clientes por correo dejarán de leerse. Podrán elegir su dominio desde el enlace."
         confirmLabel="Desconectar"
       />
-      <p className="text-xs leading-5 text-sub">
-        Los correos de elección de dominio piden responder a este buzón. Se lee por JMAP con una contraseña de aplicación de Mailway.
-      </p>
-      <ConectarRespuestas actual={r.buzon} />
-      <p className="text-xs leading-5 text-sub">Configuración manual, con otro servidor JMAP:</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
-          <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />
-        </Field>
-        <Field label="Dirección del buzón">
-          <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-        </Field>
-        <Field label="Usuario">
-          <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />
-        </Field>
-        <Field
-          label={
-            <span className="flex flex-wrap items-center gap-1.5">
-              Contraseña de aplicación <Configurado si={r.configurado} />
-            </span>
-          }
-        >
-          <input
-            className="input font-mono text-xs"
-            type="password"
-            autoComplete="off"
-            placeholder={r.configurado ? '•••• (escribe para reemplazar)' : 'Contraseña de aplicación'}
-            value={clave}
-            onChange={(e) => setClave(e.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            guardar.mutate({
-              respuestas: { sessionUrl: sessionUrl.trim(), usuario: usuario.trim(), buzon: buzon.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) },
-            })
-          }
-          loading={guardar.isPending && !quitar}
-          disabled={!completo}
-          success={hecho}
-        >
-          Guardar
-        </Button>
+      <p className="text-xs leading-5 text-sub">Recibe el dominio que elige cada cliente al responder al correo del alta.</p>
+      <ConectarRespuestas actual={r.configurado ? r.buzon : null}>
         {r.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
             <Trash2 size={13} /> Desconectar
           </Button>
         )}
-      </div>
+      </ConectarRespuestas>
+      <details className="group text-sm">
+        <summary className="w-fit cursor-pointer text-xs font-medium text-acc-soft hover:underline">Usar otro servidor de correo</summary>
+        <div className="mt-3 flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
+              <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />
+            </Field>
+            <Field label="Dirección del buzón">
+              <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+            </Field>
+            <Field label="Usuario">
+              <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />
+            </Field>
+            <Field
+              label={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  Contraseña de aplicación <Configurado si={r.configurado} />
+                </span>
+              }
+            >
+              <input
+                className="input font-mono text-xs"
+                type="password"
+                autoComplete="off"
+                placeholder={r.configurado ? '•••• (escribe para reemplazar)' : 'Contraseña de aplicación'}
+                value={clave}
+                onChange={(e) => setClave(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div>
+            <Button
+              size="sm"
+              onClick={() =>
+                guardar.mutate({
+                  respuestas: { sessionUrl: sessionUrl.trim(), usuario: usuario.trim(), buzon: buzon.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) },
+                })
+              }
+              loading={guardar.isPending && !quitar}
+              disabled={!completo}
+              success={hecho}
+            >
+              Guardar
+            </Button>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

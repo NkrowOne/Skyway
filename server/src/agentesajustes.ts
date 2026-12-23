@@ -58,7 +58,7 @@ export function ajustesParaAgentes() {
       cancelarSinPagoDias: q.cancelUnpaidDays,
       presupuestoDeAmpliacion: q.autoQuoteUpgrades,
       // El texto que recibe todo cliente con su presupuesto: lleva plazos y precios que comparar.
-      condiciones: { web: q.defaultTerms, soloCorreo: q.mailOnlyTerms, soloCorreoConDominio: q.mailDomainTerms, dominio: q.domainTerms },
+      condiciones: { web: q.defaultTerms, soloCorreo: q.mailOnlyTerms, soloCorreoConDominio: q.mailDomainTerms, soloCorreoConTraslado: q.mailTransferTerms, dominio: q.domainTerms, traslado: q.transferTerms },
     },
     textosLegales: getDocumentosLegales().map((d) => ({ id: d.id, version: d.version, url: d.url })),
     plantillas: PLANTILLAS.map((p) => ({ tipo: p.tipo, version: p.version, alDia: plantillaAlDia(p) })),

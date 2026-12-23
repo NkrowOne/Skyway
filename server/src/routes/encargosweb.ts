@@ -14,7 +14,7 @@
  */
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { claveAgentes, PERMISOS_DE_AGENTES } from '../agentesauth';
+import { claveAgentes } from '../agentesauth';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { estadoClave } from '../clavecerrada';
@@ -124,8 +124,7 @@ async function agenteOAdmin(req: FastifyRequest, reply: FastifyReply) {
 }
 
 function exigirPermiso(req: FastifyRequest, permiso: PermisoEncargos): void {
-  const permisos = req.encargos ? permisosDe(req.encargos) : req.agente ? PERMISOS_DE_AGENTES : null;
-  if (permisos && !permisos.includes(permiso)) {
+  if (req.encargos && !permisosDe(req.encargos).includes(permiso)) {
     throw new EncargoError(403, 'sin_permiso', `La clave no tiene el permiso «${permiso}».`);
   }
 }
@@ -191,6 +190,10 @@ export async function encargosWebRoutes(raiz: FastifyInstance): Promise<void> {
         exigirPermiso(req, c.control);
         // Todos los agentes comparten la clave: sin decir quién revisa no se sabría si es quien construye.
         if (req.agente && !c.equipo) throw new EncargoError(400, 'falta_equipo', 'Indica en «equipo» quién hace la revisión.');
+        // Lo lee quien aprueba la publicación: tiene que poder ir al veredicto.
+        if (req.agente && !c.nota && (c.control === 'ciberseguridad' || c.control === 'legal')) {
+          throw new EncargoError(400, 'falta_nota', 'Indica en «nota» dónde está escrito el veredicto.');
+        }
         const e = anotarControl(idDe(req), { ...c, nota: c.nota ?? null }, actorDe(req));
         auditar(req, 'encargo_web_control', e.id, `${c.control}: ${c.superado ? 'superado' : 'no superado'}`);
         return { encargo: vistaEncargo(e) };

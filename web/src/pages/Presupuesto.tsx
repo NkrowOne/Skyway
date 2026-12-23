@@ -931,7 +931,7 @@ function EnviarModal({
               {sinCorreo
                 ? 'El presupuesto no tiene correo electrónico del cliente.'
                 : !smtp
-                  ? 'No hay servidor de correo configurado (Contabilidad → Correo saliente). Se marcará como enviado y podrás copiar el enlace.'
+                  ? 'Falta configurar el correo saliente. Se marcará como enviado y podrás copiar el enlace.'
                   : `A ${quote.email}, con el enlace al presupuesto.`}
             </p>
           </div>

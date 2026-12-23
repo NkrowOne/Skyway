@@ -19,6 +19,7 @@ import {
   QuoteSettings,
   RecurringStart,
   DIA_MS,
+  TIPOS_CONDICIONES,
   decimalTexto,
   desdeFechaInput,
   dinero,
@@ -891,13 +892,7 @@ function Editor({
               error={err('intro')}
             />
             <div className="mt-3">
-              <TextoConDefecto
-                label="Condiciones"
-                value={b.terms}
-                porDefecto={settings?.defaultTerms ?? ''}
-                onChange={(v) => set({ terms: v })}
-                error={err('terms')}
-              />
+              <CondicionesDelPresupuesto value={b.terms} settings={settings} onChange={(v) => set({ terms: v })} error={err('terms')} />
             </div>
           </section>
 
@@ -961,6 +956,38 @@ function Editor({
         }}
         saveLabel={quote ? 'Guardar cambios' : 'Guardar borrador'}
       />
+    </div>
+  );
+}
+
+/**
+ * Cada tipo de presupuesto tiene sus condiciones, de Legal: se eligen aquí y se
+ * pueden retocar. Un texto que no es ninguno de ellos sale como «Texto propio».
+ */
+function CondicionesDelPresupuesto({ value, settings, onChange, error }: { value: string; settings: QuoteSettings | undefined; onChange: (v: string) => void; error: string | null }) {
+  const tipos = settings ? TIPOS_CONDICIONES.filter((t) => settings[t.clave]?.trim()) : [];
+  const actual = settings ? tipos.find((t) => settings[t.clave].trim() === value.trim())?.clave : undefined;
+  return (
+    <div className="grid gap-3">
+      {settings && tipos.length > 0 && (
+        <Field label="Tipo de condiciones" hint="Al elegir un tipo se sustituye todo el texto.">
+          <select className="input" value={actual ?? ''} onChange={(e) => onChange(settings[e.target.value as (typeof tipos)[number]['clave']])}>
+            {!actual && (
+              <option value="" disabled>
+                {value.trim() ? 'Texto propio' : 'Sin condiciones'}
+              </option>
+            )}
+            {tipos.map((t) => (
+              <option key={t.clave} value={t.clave}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <Field label="Condiciones" error={error}>
+        <textarea className="input min-h-24" value={value} onChange={(e) => onChange(e.target.value)} />
+      </Field>
     </div>
   );
 }

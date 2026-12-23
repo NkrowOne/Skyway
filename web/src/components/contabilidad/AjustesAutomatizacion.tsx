@@ -107,9 +107,9 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, por lo que las facturas no se pueden enviar.{' '}
+                Falta el correo saliente.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
-                  Configurar correo saliente
+                  Configurar
                 </Link>
               </p>
             )}
@@ -240,9 +240,9 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, por lo que no se puede notificar a los clientes.{' '}
+                Falta el correo saliente.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
-                  Configurar correo saliente
+                  Configurar
                 </Link>
               </p>
             )}

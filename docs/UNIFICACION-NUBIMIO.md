@@ -215,7 +215,7 @@ con un buzón de Nubimio como remitente.
 
 1. En Mailway, Nubimio tiene que existir como cliente, con su dominio
    comprobado y un buzón para enviar.
-2. En Skyway: Ajustes → «Correo a clientes» (`/settings#correo`) → «Conectar
+2. En Skyway: Ajustes → «Correo saliente» (`/settings#correo`) → «Conectar
    Mailway», elige ese cliente y ese buzón. Skyway crea su propia clave de envío
    y la guarda cifrada; no se vuelve a mostrar.
 3. Pulsa «Enviar correo de prueba».
@@ -253,7 +253,7 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
 - [ ] Ajustes → Correo (Mailway) (Skyway) sigue conectado.
 - [ ] En Skyway, menú → «Correo» abre Mailway sin pedir contraseña, y en la
       pantalla de acceso de Mailway aparece «Accede con tu cuenta Nubimio».
-- [ ] El correo de prueba de «Correo a clientes» llega y sale por Mailway.
+- [ ] El correo de prueba de «Correo saliente» llega y sale por Mailway.
 - [ ] El Área de clientes de `nubimio.com` abre una cuenta y enseña servicios,
       correo, IA y actividad.
 - [ ] En Skyway, menú → «Panel de Nubimio» abre `nubimio.com/panel` sin pedir

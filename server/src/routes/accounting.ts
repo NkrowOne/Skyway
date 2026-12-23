@@ -202,7 +202,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     smtp: (() => {
       const cfg = getSmtpGuardado();
       return {
-        configured: !!getSmtpSettings(),
+        // Si se puede enviar correo, también por Mailway: es lo que miran las pantallas antes de ofrecer un envío.
+        configured: mailReady(),
         host: cfg?.host ?? '',
         port: cfg?.port ?? 587,
         secure: cfg?.secure ?? false,
