@@ -1000,6 +1000,12 @@ volumenes_excluidos() {
   jq -r '.volumenes[]' <<< "$EXCLUSION"
 }
 
+# Volúmenes del docker-compose.yml de Skyway que no se copian nunca:
+# registro-visitas es el registro de accesos de las webs, en memoria, y Skyway lo
+# borra cada minuto (los totales van en skyway.db). escudo-clave es la clave entre
+# Traefik y CrowdSec: si falta, Traefik genera otra al arrancar.
+VOLUMENES_SIN_COPIAR='registro-visitas escudo-clave'
+
 plan_copia() {
   local alcance="$1"
   local todos excluidos
@@ -1007,7 +1013,8 @@ plan_copia() {
   excluidos="$(volumenes_excluidos | sort -u)"
   jq -nc \
     --arg alcance "$alcance" \
-    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" --arg visitas "${PROYECTO_COMPOSE}_registro-visitas" --arg medicion "$VOL_MEDICION" \
+    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" --arg medicion "$VOL_MEDICION" \
+    --arg compose "$PROYECTO_COMPOSE" --arg sin_copiar "$VOLUMENES_SIN_COPIAR" \
     --argjson sky "${INV_SKYWAY:-null}" --argjson mw "${INV_MAILWAY:-null}" \
     --arg todos "$todos" --arg excluidos "$excluidos" --argjson carpetas "$(jq -c '.carpetas' <<< "$EXCLUSION")" \
     --arg imagenes "$CFG_IMAGENES" --arg motivo "${MOTIVO_COPIA:-}" '
@@ -1046,9 +1053,8 @@ plan_copia() {
         else empty end )
     ] as $plan
     | ($plan | map(select(.tipo == "volumen") | .nombre)) as $reclamados
-    # registro-visitas nunca se copia: es el registro de accesos de las webs, en
-    # memoria, y Skyway lo borra cada minuto. Los totales van en skyway.db.
-    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs, $visitas, $medicion]) as $conocidos
+    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs, $medicion]
+        + ($sin_copiar | split(" ") | map($compose + "_" + .))) as $conocidos
     | $plan + (
         if $alcance == "todo" then
           [ $existen[] | . as $n | select((($conocidos + $fuera) | index($n)) | not)
