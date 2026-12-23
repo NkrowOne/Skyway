@@ -57,10 +57,11 @@ PUESTO=0
 deshacer() {
   local codigo=$?
   trap - EXIT
+  trap '' INT TERM HUP # tampoco otro Ctrl+C: lo heredan netplan y lo demás
   set +e # nada puede cortar la vuelta atrás
   if (( PUESTO )); then
     decir "✗ ${FALLO:-Interrumpido}: se vuelve a la configuración anterior."
-    rm -f "$FICHERO"
+    rm -f "$FICHERO" "$FICHERO.nuevo"
     netplan apply || true
     if comprobar sin-ipv6; then decir 'La red ha vuelto a quedar como estaba.'
     else decir "✗ $FALLO tras volver atrás. Reinicia el servidor: el fichero ya no está y arrancará con la configuración de siempre."; fi
@@ -79,6 +80,9 @@ ANTES_SALE4="$(funciona sale 4)"; ANTES_SALE6="$(funciona sale 6)"; ANTES_PANEL=
 
 if [[ "${1:-}" == soltar ]]; then
   [[ -f "$FICHERO" ]] || { decir 'No hay ninguna configuración que quitar.'; exit 0; }
+  if grep -qs 'skyway-ipv6' "$(dirname "$0")/../../docker-compose.override.yml"; then
+    die 'La entrada por IPv6 está activada y se quedaría sin dirección. Quita antes los registros AAAA y usa «sudo skyway ipv6 off».'
+  fi
   rm -f "$FICHERO"
   netplan apply
   comprobar sin-ipv6 || die "$FALLO. Reinicia el servidor."
@@ -99,7 +103,11 @@ DIR="${DIR:-$(direccion automaticas)}"; VIA="${VIA:-$(ruta automatica)}"
 trap deshacer EXIT
 trap 'exit 1' INT TERM
 trap '' HUP # si se corta la sesión, termina igual: o queda bien, o vuelve atrás
-( umask 077; cat > "$FICHERO" <<YAML
+# Un fichero a medias dejaría sin red el siguiente arranque: se escribe con otro
+# nombre, que netplan no lee, y si algo se corta se deshace.
+PUESTO=1
+FALLO='no se ha podido escribir la configuración'
+( umask 077; cat > "$FICHERO.nuevo" <<YAML
 # De Skyway («sudo skyway ipv6 fijar»). Para quitarlo: «sudo skyway ipv6 soltar».
 network:
   version: 2
@@ -114,7 +122,7 @@ network:
           on-link: true
 YAML
 )
-PUESTO=1
+mv "$FICHERO.nuevo" "$FICHERO"
 FALLO='netplan no admite la configuración'
 netplan generate
 FALLO='netplan no ha podido aplicar la configuración'

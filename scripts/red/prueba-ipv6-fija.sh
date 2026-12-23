@@ -9,6 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ "${PRUEBA_RED:-}" == si ]] || { echo '✗ Cambia la red de esta máquina: indica PRUEBA_RED=si' >&2; exit 1; }
 
+[[ ! -e docker-compose.override.yml ]] || { echo '✗ Ya hay un docker-compose.override.yml' >&2; exit 1; }
 IF=prueba6
 BASE=/etc/netplan/80-prueba6.yaml
 NUESTRO=/etc/netplan/90-skyway-ipv6.yaml
@@ -22,6 +23,8 @@ terminar() {
   fi
   if [[ -s "$tmp/radvd.pid" ]]; then kill "$(cat "$tmp/radvd.pid")" 2>/dev/null || true; fi
   rm -f "$BASE" "$NUESTRO"
+  umount "$tmp/lleno" 2>/dev/null || true
+  rm -f docker-compose.override.yml
   ip link del "$IF" 2>/dev/null || true
   ip netns del router6 2>/dev/null || true
   netplan apply 2>/dev/null || true
@@ -84,6 +87,35 @@ comprobar 'la IPv4 vuelve' grep -q 'ha vuelto a quedar como estaba' "$tmp/salida
 comprobar 'y la IPv6 automática también' hasta automatica
 (( fallos == 0 )) || cat "$tmp/salida"
 
+echo 'Con el disco lleno'
+mkdir "$tmp/lleno"
+mount -t tmpfs -o size=8k tmpfs "$tmp/lleno"
+cat /dev/zero > "$tmp/lleno/relleno" 2>/dev/null || true
+if SKYWAY_NETPLAN_DIR="$tmp/lleno" orden > "$tmp/salida" 2>&1; then mal 'lo da por bueno'; else bien 'no lo da por bueno'; fi
+comprobar 'no deja un fichero a medias' test "$(ls -A "$tmp/lleno")" == relleno
+comprobar 'vuelve atrás' grep -q 'ha vuelto a quedar como estaba' "$tmp/salida"
+hasta automatica || mal 'no vuelve la IPv6 automática'
+
+echo 'Interrumpida dos veces'
+cat > "$tmp/bin/netplan" <<YAML
+#!/usr/bin/env bash
+if [[ "\$1" == apply && ! -e "$NUESTRO" ]]; then touch "$tmp/volviendo"; sleep 3; fi
+$(command -v netplan) "\$@" || exit
+if [[ "\$1" == apply ]]; then if [[ -e "$NUESTRO" ]]; then touch "$tmp/puesto"; sleep 20; else touch "$tmp/vuelto"; fi; fi
+YAML
+PATH="$tmp/bin:$PATH" SKYWAY_RED_INTERFAZ="$IF" SKYWAY_RED_PAUSA=1 setsid bash scripts/red/ipv6-fija.sh > "$tmp/salida" 2>&1 &
+pid=$!
+comprobar 'llega a aplicarla' hasta test -e "$tmp/puesto"
+kill -TERM -- "-$pid"
+comprobar 'empieza a volver atrás' hasta test -e "$tmp/volviendo"
+kill -TERM -- "-$pid"
+wait "$pid" || true
+comprobar 'la segunda no corta la vuelta atrás' test -e "$tmp/vuelto"
+comprobar 'termina con la red de antes' grep -q 'ha vuelto a quedar como estaba' "$tmp/salida"
+comprobar 'y sin su fichero' test ! -e "$NUESTRO"
+hasta automatica || mal 'no vuelve la IPv6 automática'
+(( fallos == 0 )) || cat "$tmp/salida"
+
 echo 'Fijarla'
 if orden > "$tmp/salida" 2>&1; then bien 'termina bien'; else mal 'falla'; cat "$tmp/salida"; fi
 comprobar 'dirección y ruta fijas' fija
@@ -101,6 +133,10 @@ docker network rm prueba-ipv6-fija > /dev/null
 
 echo 'Volver a la automática'
 ip netns exec router6 radvd -C "$tmp/radvd.conf" -p "$tmp/radvd.pid" -m stderr 2> "$tmp/radvd.log"
+cp docker-compose.ipv6.yml docker-compose.override.yml
+if orden soltar > "$tmp/salida" 2>&1; then mal 'la quita con la entrada activada'; else bien 'no la quita con la entrada activada'; fi
+comprobar 'y sigue fija' fija
+rm docker-compose.override.yml
 if orden soltar > "$tmp/salida" 2>&1; then bien 'termina bien'; else mal 'falla'; cat "$tmp/salida"; fi
 comprobar 'vuelve a ser automática' hasta automatica
 

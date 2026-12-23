@@ -97,7 +97,7 @@ Una copia restaurada en otro servidor deja esta entrada apagada, porque quizá n
 de `/etc/netplan` es de cada servidor y no se copia): el
 fichero queda como `docker-compose.override.yml.de-la-copia` y se activa otra vez con la orden.
 
-Para quitarla, primero los AAAA y después `sudo skyway ipv6 off`. Let's Encrypt prueba antes la
+Para quitarla, primero los AAAA, después `sudo skyway ipv6 off` y al final `sudo skyway ipv6 soltar`. Let's Encrypt prueba antes la
 IPv6: un AAAA hacia un puerto cerrado puede impedir que se renueve el certificado.
 
 Quien tiene IPv6 dispone de un `/64` entero, así que todos los topes por IP cuentan el `/64` como un
