@@ -2805,6 +2805,8 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
     ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+  - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
+    5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
     texto las dejan atrás, o cuando la web se vuelve a leer bien.
