@@ -10,7 +10,9 @@ export default defineConfig({
     // módulo entre ficheros.
     pool: 'forks',
     isolate: true,
-    testTimeout: 20_000,
+    // Los ciclos de tres años tardan unos segundos, y varias veces más en una
+    // máquina cargada: que falle lo que está mal, no lo que va despacio.
+    testTimeout: 60_000,
     hookTimeout: 30_000,
   },
 });

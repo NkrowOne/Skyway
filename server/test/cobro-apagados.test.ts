@@ -193,8 +193,15 @@ async function aceptar(quote: string): Promise<{ status: number; json: Json }> {
   const token = quotePublicUrl(getQuote(quote)!)!.split('/presupuesto/')[1];
   return api('POST', `/api/portal/quotes/by-token/${token}/accept`, { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, portal);
 }
+/**
+ * El aviso de la aceptación sale en segundo plano y dice si falta el cobro: hay
+ * que esperarlo antes de cobrar, o el resultado depende de lo cargada que esté la máquina.
+ */
 const aceptado = (quote: string) => async (): Promise<void> => {
   await bien(aceptar(quote));
+  const avisado = () => negocioGet('SELECT 1 FROM alerts WHERE dedupe_key = ?', `quote:${quote}:accepted`);
+  for (let i = 0; i < 2000 && !avisado(); i++) await new Promise((r) => setTimeout(r, 5));
+  expect(avisado()).toBeTruthy();
   await espera();
 };
 const factura = (quote: string) => getInvoice(getQuote(quote)!.deposit_invoice_id!)!;

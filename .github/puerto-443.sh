@@ -13,6 +13,9 @@ echo "El 443 lo ocupa un programa de GitHub en 127.0.0.2: Docker publicará en 1
 ajustes="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
 jq '."default-network-opts".bridge."com.docker.network.bridge.host_binding_ipv4" = "127.0.0.1"' <<< "$ajustes" | sudo tee /etc/docker/daemon.json
 sudo systemctl restart docker
+# Lo que ya dice su dirección en el docker-compose.yml no sigue ese ajuste: se cambia
+# en esta copia del código, que es la que instalan las pruebas.
+sed -i -E 's/^( *- ")0\.0\.0\.0:/\1127.0.0.1:/' docker-compose.yml
 ss_real="$(command -v ss)"
 printf '#!/bin/sh\n%s "$@" | grep -v "127[.]0[.]0[.]2:443 "\n' "$ss_real" | sudo tee /usr/local/bin/ss
 sudo chmod 755 /usr/local/bin/ss
