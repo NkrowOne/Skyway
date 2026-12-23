@@ -111,6 +111,12 @@ if [[ ! -e "$MARCA" ]]; then
   if [[ -n "$c" ]]; then abortar "Ya hay contenedores que no son de esta prueba ($c): no se ejecuta aquí."; fi
 fi
 touch "$MARCA"
+# Algunas máquinas de GitHub tienen un programa suyo (outbound-proxy) en 127.0.0.2:443.
+# Aquí no estorba, porque Traefik va solo en 127.0.0.1 (descargar_skyway), pero la
+# restauración exige libres el 80 y el 443: cuenta cualquier otro programa.
+mkdir -p "$TMP/bin-ss"
+printf '#!/bin/sh\n%s "$@" | grep -v outbound-proxy || true\n' "$(command -v ss)" > "$TMP/bin-ss/ss"; chmod 755 "$TMP/bin-ss/ss"
+export PATH="$TMP/bin-ss:$PATH"
 borrar_servidor
 docker rm -fv copias-prueba-s3 >/dev/null 2>&1 || true
 trap al_salir EXIT
@@ -265,28 +271,24 @@ descargar_skyway() {
   git clone -q "$TMP/repos/skyway.git" "$SRV/Skyway"
   printf 'SKYWAY_DOMAIN=panel-skyway.%s\nLETSENCRYPT_EMAIL=\n' "$DOMINIO" > "$SRV/Skyway/.env"
   # Sin resolver nombres de fuera, nada sale de la máquina (Let's Encrypt, tarifas
-  # de IA…). De paso, comprueba que los ajustes locales de Compose van en la copia.
+  # de IA…). Traefik, solo en 127.0.0.1, por el programa de GitHub en 127.0.0.2:443. De
+  # paso, comprueba que los ajustes locales de Compose van en la copia.
   cat > "$SRV/Skyway/docker-compose.override.yml" <<'YAML'
 services:
   skyway:
     dns: ["127.0.0.1"]
   traefik:
     dns: ["127.0.0.1"]
+    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]
 YAML
 }
 descargar_skyway
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
 instalar_skyway() { ( cd "$SRV/Skyway" && docker compose up -d --build ) > "$TMP/skyway.log" 2>&1; }
-puertos_ocupados() { ss -Htanp '( sport = :80 or sport = :443 )'; }
-puertos_libres() { [[ -z "$(puertos_ocupados)" ]]; }
 if ! instalar_skyway; then
   tail -n 30 "$TMP/skyway.log" >&2
-  grep -q 'address already in use' "$TMP/skyway.log" || abortar "Skyway no se ha instalado."
-  # Las máquinas de la CI son compartidas: otro programa puede tener un momento
-  # el 80 o el 443. Se deja dicho cuál es y se reintenta una vez.
-  printf 'Puerto ocupado por un programa ajeno a la prueba:\n%s\n' "$(puertos_ocupados)" >&2
-  esperar 60 puertos_libres || abortar "Los puertos 80 y 443 siguen ocupados: la prueba no puede empezar."
-  instalar_skyway || { tail -n 30 "$TMP/skyway.log" >&2; abortar "Skyway no se ha instalado."; }
+  ss -Hltnp '( sport = :80 or sport = :443 )' >&2
+  abortar "Skyway no se ha instalado."
 fi
 estrenar_panel() {
   esperar 120 panel_en_marcha || abortar "El panel de Skyway no responde."
