@@ -9,6 +9,7 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
+import { lecturaDeCobros } from './cobroporconfirmar';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { alCobrarFactura } from './pagos';
 import { QuoteRow, acceptedContent, getQuoteSettings, paymentInstructions } from './quotes';
@@ -55,33 +56,39 @@ export function pedidosImpagadosTick(now = Date.now()): void {
        ORDER BY accepted_at ASC LIMIT 200`,
       now - dias * DAY,
     );
-    const alDia = transferenciasAlDia(now);
-    if (alDia) resolveAlertsByDedupe(CLAVE_RETENIDOS);
-    else {
-      retener(candidatos.filter(sePuedeCancelar).length);
+    if (!transferenciasAlDia(now)) {
+      retener(candidatos.filter(sePuedeCancelar).length, 'hace más de un día que no se leen bien los ingresos de Qonto');
       return;
     }
+    let sinStripe = 0;
     for (const q of candidatos) {
       try {
-        if (sePuedeCancelar(q)) cancelar(q, dias, now);
+        if (!sePuedeCancelar(q)) continue;
+        const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+        // Pudo pagar con el servidor parado: se decide cuando se hayan leído los cobros.
+        const lectura = lecturaDeCobros(inv ? [inv] : [], now);
+        if (lectura === 'reciente') cancelar(q, dias, now);
+        else if (lectura === 'parada') sinStripe++;
       } catch (err) {
         auditSystem('quote_unpaid_cancel_error', `${q.number}: ${err instanceof Error ? err.message.slice(0, 200) : 'error'}`, { type: 'quote', id: q.id });
       }
     }
+    if (sinStripe) retener(sinStripe, 'Stripe lleva más de un día sin contestar');
+    else resolveAlertsByDedupe(CLAVE_RETENIDOS);
   } catch {
     /* aislado: no debe tumbar el resto del ciclo */
   }
 }
 
-/** Sin leer el banco no se cancela nada: el cliente puede haber pagado ya. */
-function retener(pedidos: number): void {
+/** Sin leer los cobros no se cancela nada: el cliente puede haber pagado ya. */
+function retener(pedidos: number, motivo: string): void {
   if (!pedidos) return;
   fireAlert({
     severity: 'warning',
     type: 'quote_unpaid_held',
     title: 'Pedidos sin pagar pendientes de cancelar',
-    message: `Hay ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} con el plazo de pago cumplido y no se ${pedidos === 1 ? 'cancela' : 'cancelan'}: hace más de un día que no se leen bien los ingresos de Qonto.`,
-    explanation: 'Un cliente puede haber pagado sin que conste. Revisa la conexión en Contabilidad → Ajustes → Transferencias con Qonto: la cancelación sigue sola cuando vuelva a leerse.',
+    message: `Hay ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} con el plazo de pago cumplido y no se ${pedidos === 1 ? 'cancela' : 'cancelan'}: ${motivo}.`,
+    explanation: 'Un cliente puede haber pagado sin que conste. Revisa las conexiones con Qonto y con Stripe en Contabilidad → Ajustes. La cancelación continuará cuando se lean los cobros.',
     dedupeKey: CLAVE_RETENIDOS,
   });
 }

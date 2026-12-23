@@ -77,7 +77,7 @@ import { MAILWAY_SETTING } from '../src/mailway';
 import { listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { aiKeyBlock, createPortalAiKey } from '../src/portalai';
-import { pedirSupresion } from '../src/supresion';
+import { fechaEs, pedirSupresion } from '../src/supresion';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -399,6 +399,27 @@ describe('termina en una fecha', () => {
   });
 });
 
+describe('último día para descargar la copia', () => {
+  // La segunda y la tercera pasan por los cambios de hora de octubre y de marzo.
+  it.each([
+    ['2028-07-15', '15 de agosto de 2028'],
+    ['2028-10-10', '9 de noviembre de 2028'],
+    ['2029-03-10', '10 de abril de 2029'],
+  ])('termina el %s: es el mismo en el correo de la fecha, en el Área y en el correo del fin', async (dia, ultimo) => {
+    const [a, m, d] = dia.split('-').map(Number);
+    vi.setSystemTime(Date.UTC(a, m - 1, d - 5, 10));
+    const c = await cuenta();
+    const { finAt } = (await fin(c, dia)).json;
+    const antes = (await area(c)).downloadUntil;
+    vi.setSystemTime(finAt + 5 * 60_000);
+    await tareas();
+    const despues = await area(c);
+    expect(despues.ended).toBe(true);
+    const deLosCorreos = ['legal_fin_previsto', 'legal_fin_contrato'].map((k) => correos(c, k)[0].paragraphs.join(' ').match(/[Hh]asta el (\d+ de \S+ de \d+)(?= para descargar| puedes descargar)/)?.[1]);
+    expect([fechaEs(antes), ...deLosCorreos, fechaEs(despues.downloadUntil)]).toEqual([ultimo, ultimo, ultimo, ultimo]);
+  });
+});
+
 describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026)', () => {
   const anuales = (c: Cuenta) => listInvoices(c.ws.id).filter((f) => f.status !== 'void').flatMap((f) => JSON.parse(f.lines) as Json[]).filter((l) => /yearly/.test(l.label));
   /** Una cuenta cuya cuota anual lleva casi un año: vence dentro de `faltan` días. */
@@ -701,6 +722,74 @@ describe('recepción del correo', () => {
     // Abierta de nuevo, se cierra igualmente al acabar el plazo.
     await pasar(31);
     expect(cerrada(c)).not.toBeNull();
+  });
+
+  describe('con su dominio en otro proveedor', () => {
+    const fuera = (c: Cuenta, valor: boolean | undefined, i = 0) => {
+      mw.domains.filter((d) => d.clientId === c.correoWs.id)[i].recepcionExterna = valor;
+    };
+    const cierreAt = async (c: Cuenta) => (await ficha(c)).recepcion.cierreAt;
+
+    it('los buzones se cierran a los tres días, y la ficha dice cuándo', async () => {
+      const c = await cuenta();
+      fuera(c, true);
+      // Antes de terminar no se mira: el cliente puede enviar desde aquí y recibir fuera.
+      await pasar(10);
+      await fin(c);
+      await tareas();
+      await pasar(1);
+      const desde = Date.now();
+      expect([cerrada(c), await cierreAt(c)]).toEqual([null, desde + 3 * DIA]);
+      await pasar(2);
+      expect(cerrada(c)).toBeNull();
+      await pasar(1);
+      expect(cerrada(c)).toBe(Date.now());
+      expect((await area(c)).mailClosedAt).toBe(Date.now());
+      // El plazo de la copia no cambia, y a los que se abren otra vez se les cuentan tres días más.
+      expect((await ficha(c)).descargaHasta).toBeGreaterThan(Date.now() + 20 * DIA);
+      expect((await recepcion(c, false)).status).toBe(200);
+      await tareas();
+      expect([cerrada(c), await cierreAt(c)]).toEqual([null, null]);
+      await pasar(1);
+      expect(cerrada(c)).toBeNull();
+      await pasar(3);
+      expect(cerrada(c)).not.toBeNull();
+    });
+
+    it('si vuelve antes de los tres días, si otro dominio sigue aquí o si Mailway no responde, siguen abiertos', async () => {
+      const c = await cuenta();
+      await fin(c);
+      await tareas();
+      fuera(c, true);
+      await pasar(1);
+      expect(await cierreAt(c)).not.toBeNull();
+      fuera(c, false);
+      await pasar(1);
+      expect(await cierreAt(c)).toBeNull();
+      fuera(c, true);
+      mw.domains.push({ id: `dom2_${c.nombre}`, clientId: c.correoWs.id, domain: `otro-${c.nombre}.test`, status: 'active', ownershipVerifiedAt: 1 });
+      await pasar(5);
+      expect([cerrada(c), await cierreAt(c)]).toEqual([null, null]);
+      fuera(c, true, 1);
+      await pasar(1);
+      const previsto = await cierreAt(c);
+      mw.down = true;
+      await pasar(4);
+      expect([cerrada(c), await cierreAt(c)]).toEqual([null, previsto]);
+      mw.down = false;
+      await pasar(1);
+      expect(cerrada(c)).not.toBeNull();
+    });
+
+    it('si el cliente no ha recibido el aviso, espera', async () => {
+      const c = await cuenta();
+      correo.falla = true;
+      await fin(c);
+      await tareas();
+      fuera(c, true);
+      await pasar(10);
+      expect([cerrada(c), await cierreAt(c)]).toEqual([null, null]);
+    });
   });
 
   it('una clave de acceso a la API no la cambia', async () => {
