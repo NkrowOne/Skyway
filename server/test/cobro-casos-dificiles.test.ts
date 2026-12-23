@@ -693,6 +693,35 @@ describe('cobro que el banco devuelve al cliente', () => {
     expect(alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!))).toHaveLength(0);
   });
 
+  it('el pago nuevo anotado a mano antes de leer el banco no es un duplicado; uno más después, sí', async () => {
+    const a = factura();
+    const duplicados = () => alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!));
+    await llega(ingresoHoy(24200, a.number!));
+    await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 });
+    markIssuedInvoicePaid(a.id, 'bank_transfer');
+    await llega(ingresoHoy(24200, a.number!));
+    expect(duplicados()).toHaveLength(0);
+    await llega(ingresoHoy(24200, a.number!));
+    expect(duplicados()).toHaveLength(1);
+  });
+
+  it('la transferencia devuelta que se lee tarde no paga la factura otra vez', async () => {
+    const hace = (dias: number) => new Date(Date.now() - dias * 86_400_000).toISOString();
+    const a = factura();
+    // Qonto no responde: el cobro se anota a mano y, días después, también su devolución.
+    markIssuedInvoicePaid(a.id, 'bank_transfer', Date.now() - 5 * 86_400_000);
+    expect((await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).status).toBe(200);
+    await llega({ ...ingreso(24200, a.number!), settled_at: hace(5) });
+    expect(getInvoice(a.id)!.status).toBe('issued');
+    // El pago nuevo, sí; y otro más avisa.
+    await llega(ingresoHoy(24200, a.number!));
+    expect(getInvoice(a.id)!.status).toBe('paid');
+    const duplicados = () => alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!));
+    expect(duplicados()).toHaveLength(0);
+    await llega(ingresoHoy(24200, a.number!));
+    expect(duplicados()).toHaveLength(1);
+  });
+
   it('repetir la petición no la retira dos veces ni mueve el plazo', async () => {
     const { inv } = await pagadaConTarjeta();
     await retirar(inv.id, reclamada());

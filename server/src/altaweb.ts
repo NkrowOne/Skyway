@@ -104,7 +104,7 @@ import { workspaceClientName } from './mailwaycuentas';
 import { finDeContrato } from './legal';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
-import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
+import { QuoteRow, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
 import {
   DatoTitular,
   MOTIVO_SIN_DOMICILIO,
@@ -1641,8 +1641,8 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
  * Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Los dos
  * se pagan cada año si el producto es anual: renovar un dominio caro también
  * cuesta más. Devuelve su enlace. El alta llega ya reservada
- * (`esperando_pago_extra`) y se le asigna en el mismo paso en que se crea: así,
- * uno cobrado siempre tiene un alta que lo espera.
+ * (`esperando_pago_extra`) y se le asigna en el mismo paso en que se crea y se envía:
+ * así, uno cobrado siempre tiene un alta que lo espera, y ninguno se queda en borrador.
  */
 async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
@@ -1663,10 +1663,11 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
       'sistema',
     );
     actualizar(a.id, { extra_quote_id: nuevo.id });
+    registrarEnvio(nuevo, { automatico: true }, 'sistema');
     return nuevo;
   });
-  const r = await sendQuote(q, { sendEmail: true }, 'sistema');
-  return { id: q.id, url: r.url ?? quotePublicUrl(r.quote) };
+  await enviarPresupuestoPendiente(q.id);
+  return { id: q.id, url: quotePublicUrl(getQuote(q.id)!) };
 }
 
 /** Si el presupuesto no llega a enviarse, el alta vuelve a donde estaba y el cliente puede repetirlo. */

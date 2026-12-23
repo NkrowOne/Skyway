@@ -5130,7 +5130,9 @@ queda resuelto al registrarlo.
 - El primer cobro y su devolución quedan en el historial de la cuenta (también en el
   Área de clientes) y en el cuadre de Stripe, con su comisión.
 - La sesión de Stripe devuelta no vuelve a pagar la factura aunque Stripe repita su
-  aviso: hace falta un pago nuevo, con tarjeta o por transferencia.
+  aviso: hace falta un pago nuevo, con tarjeta o por transferencia. La transferencia
+  devuelta tampoco cuenta: ni paga la factura si Qonto la entrega tarde ni hace que
+  el pago nuevo parezca un cobro duplicado (`transferencias.ts`).
 - El presupuesto sigue cobrado y sus servicios no se inician otra vez, pero su página
   vuelve a pedir el pago.
 - Solo admite el cobro entero. Uno retirado en parte se anota en el cierre del mes.

@@ -22,8 +22,10 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
+import { CobroRetiradoRow, cobrosRetiradosDe } from './cobroretirado';
 import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { siActivo } from './esperavigia';
+import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
@@ -176,13 +178,33 @@ function partesAnteriores(claves: string[]): IngresoRow[] {
   return ingresosPorResolver(claves[0]).filter((i) => i.facturas === claves.join(','));
 }
 
-/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) */
-function cobradoPorOtroIngreso(invoiceId: string, qontoId: string): boolean {
-  return !!negocioGet<{ n: number }>(
-    "SELECT 1 AS n FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND qonto_id <> ? AND (',' || facturas || ',') LIKE ? LIMIT 1",
-    qontoId,
-    `%,${invoiceId},%`,
+/** Los ingresos que constan como el pago de este documento, también los que el banco devolvió después. */
+function ingresosDelCobro(clave: string): IngresoRow[] {
+  return negocioAll<IngresoRow>("SELECT * FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND (',' || facturas || ',') LIKE ?", `%,${clave},%`);
+}
+
+/** ¿Llegó este dinero a la cuenta antes del día en que el banco devolvió esa transferencia? El pago nuevo siempre es posterior. */
+function anteriorALaDevolucion(liquidadoEn: number | null, c: CobroRetiradoRow): boolean {
+  return c.motivo === 'transferencia_devuelta' && liquidadoEn !== null && diaMadrid(liquidadoEn) < diaMadrid(c.retirado_at);
+}
+
+/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) La que el banco devolvió no lo es. */
+function cobradoPorOtroIngreso(clave: string, qontoId: string): boolean {
+  const retirada = cobrosRetiradosDe(clave).at(-1);
+  return ingresosDelCobro(clave).some(
+    (i) => i.qonto_id !== qontoId && !(retirada && (i.procesado_en <= retirada.created_at || anteriorALaDevolucion(i.liquidado_en, retirada))),
   );
+}
+
+/**
+ * La transferencia que el banco devolvió, leída después de registrar su retirada
+ * (Qonto llevaba días sin responder y el cobro se había anotado a mano). Ese
+ * dinero ya no está: no puede cobrar otra vez la factura.
+ */
+function devueltaAntesDeLeerla(o: Objetivo, m: QontoMovimiento): CobroRetiradoRow | null {
+  const retirada = cobrosRetiradosDe(claveDe(o)).at(-1);
+  if (!retirada || !anteriorALaDevolucion(m.liquidadoEn, retirada)) return null;
+  return ingresosDelCobro(claveDe(o)).some((i) => i.procesado_en <= retirada.created_at) ? null : retirada;
 }
 
 function fmt(cents: number, moneda: string): string {
@@ -251,6 +273,12 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
     );
     return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+  }
+
+  const devueltas = objetivos.map((o) => devueltaAntesDeLeerla(o, m));
+  if (devueltas.every((d) => d !== null) && devueltas.reduce((s, d) => s + d!.importe_cents, 0) === m.importeCents) {
+    auditSystem('qonto_ingreso_ya_cobrado', `${nombres} · ${recibido} · devuelta después por el banco`);
+    return guardar(m, 'ya_cobrada', `${nombres}, devuelta después por el banco`, claves);
   }
 
   const abiertos = objetivos.filter((o) => pendienteDe(o) !== null);

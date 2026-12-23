@@ -580,11 +580,11 @@ export async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
 const enviandoFactura = new Set<string>();
 
 /** Un día de intentos: cubre un corte largo de Mailway y no pasa de lo que dura su clave de idempotencia. */
-const INTENTOS_ENVIO = 28;
+export const INTENTOS_ENVIO = 28;
 /** A los veinte minutos ya no es un reinicio: se avisa a la administración, y se sigue intentando. */
 const INTENTO_QUE_AVISA = 3;
 /** Una hora en cada pasada del planificador (10 minutos); después, cada hora. */
-const esperaTrasIntento = (intento: number): number => (intento < 6 ? 0 : HOUR_MS);
+export const esperaTrasIntento = (intento: number): number => (intento < 6 ? 0 : HOUR_MS);
 
 /**
  * Anota que la factura recién emitida se envía al cliente y la envía en segundo

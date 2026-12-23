@@ -108,7 +108,7 @@ export function registrarCobroRetirado(invoiceId: string, datos: { motivo: Motiv
       }
       return no('invoice_not_paid', 'La factura no está cobrada: no hay ningún cobro que retirar.');
     }
-    if (inv.invoice_type === 'rectificativa' || inv.total_cents <= 0) return no('not_applicable', 'Solo se registra en la factura original, no en una rectificativa.');
+    if (inv.invoice_type === 'rectificativa' || inv.total_cents <= 0) return no('not_applicable', 'El cobro retirado se registra en la factura original, no en una rectificativa.');
     if (!inv.payment_method || !FORMAS[datos.motivo].includes(inv.payment_method)) {
       return no('payment_method_mismatch', datos.motivo === 'reclamacion' ? 'La factura no se cobró con tarjeta.' : 'La factura no se cobró por transferencia.');
     }
@@ -117,7 +117,7 @@ export function registrarCobroRetirado(invoiceId: string, datos: { motivo: Motiv
     if (datos.dia < diaMadrid(cobrado)) return no('validation', 'La fecha no puede ser anterior a la del cobro.', 400);
     const vigente = cobroVigente(inv);
     if (datos.importeCents !== vigente) {
-      return no('amount_mismatch', `El cobro de esta factura es de ${dinero(vigente)}. Si el banco ha retirado otro importe, no se puede registrar aquí: anótalo en el cierre del mes.`);
+      return no('amount_mismatch', `El cobro de esta factura es de ${dinero(vigente)}. Si el banco ha retirado otro importe, no se puede registrar aquí. Anota la diferencia en el cierre del mes.`);
     }
 
     const saldadas = saldadasCon(inv);

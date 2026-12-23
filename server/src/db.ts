@@ -6132,6 +6132,10 @@ const QUOTES_START_CHECK_NEW = "CHECK (recurring_start IN ('on_accept','on_payme
 function ensureQuoteStartSchema(): void {
   ensureColumn('quotes', 'payment_reminders', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'payment_reminder_at', 'INTEGER');
+  // Correo de un presupuesto que envía Skyway sin nadie delante y que aún no ha salido
+  // (`enviarPresupuestoPendiente`): el intento que toca (0, ninguno) y desde cuándo.
+  ensureColumn('quotes', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('quotes', 'envio_intento_at', 'INTEGER NOT NULL DEFAULT 0');
   const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quotes'").get() as { sql: string } | undefined;
   if (!fila || !fila.sql.includes(QUOTES_START_CHECK_OLD)) return;
   const nueva = fila.sql.replace(QUOTES_START_CHECK_OLD, QUOTES_START_CHECK_NEW).replace(/^CREATE TABLE\s+("?)quotes\1/i, 'CREATE TABLE quotes_inicio');
