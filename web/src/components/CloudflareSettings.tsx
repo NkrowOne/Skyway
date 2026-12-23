@@ -112,11 +112,13 @@ export default function CloudflareSettings() {
           {createHref && (
             <>
               {' '}
-              (
-              <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
-                crear el token <ExternalLink size={11} />
-              </a>
-              )
+              <span className="whitespace-nowrap">
+                (
+                <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
+                  crear el token <ExternalLink size={11} />
+                </a>
+                )
+              </span>
             </>
           )}
           .

@@ -91,7 +91,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
           <>
             <div className="divide-y divide-line">
               <Opcion titulo="Generar el borrador de cada ciclo" activa={d.autoGenerate} onChange={(v) => set(v ? { autoGenerate: true } : { autoGenerate: false, autoIssue: false })}>
-                El plan, las suscripciones, el uso medido y los pagos únicos pendientes de la cuenta pasan a un borrador sin emitir.
+                El plan, las cuotas, el uso medido y los pagos únicos pendientes de la cuenta pasan a un borrador sin emitir.
               </Opcion>
               <Opcion titulo="Emitir las facturas sin revisión" activa={d.autoIssue} onChange={(v) => set({ autoIssue: v })} desactivada={!d.autoGenerate}>
                 Numera y bloquea cada borrador en cuanto se genera. No se puede deshacer: una factura emitida solo se corrige con una rectificativa. Si está desactivado, cada

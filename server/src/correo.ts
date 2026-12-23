@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getSmtpSettings } from './company';
 import { config } from './config';
-import { getSetting, getWorkspace, negocioAll, negocioRun, setSetting } from './db';
+import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import { enEspera } from './espera';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
 import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
@@ -230,6 +230,14 @@ function registrar(fila: {
   } catch {
     /* el registro nunca debe romper el envío */
   }
+}
+
+/** Identificador en `mail_log` del último envío de un tipo a una cuenta: para saber después si ese correo ha vuelto. */
+export function ultimoEnvio(workspaceId: string, kind: string): string | null {
+  return (
+    negocioGet<{ id: string }>("SELECT id FROM mail_log WHERE workspace_id = ? AND kind = ? AND status = 'sent' ORDER BY rowid DESC LIMIT 1", workspaceId, kind)?.id ??
+    null
+  );
 }
 
 export interface MailLogItem {

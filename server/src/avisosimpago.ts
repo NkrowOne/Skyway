@@ -8,14 +8,17 @@
  * El aviso es además la condición del corte: no se suspende ni se cancela una
  * cuenta sin haberle enviado antes el aviso de la etapa anterior, y nunca antes
  * de la fecha que ese aviso le da. Mientras no salga, se reintenta y se alerta a
- * la administración. Nunca lanza ni detiene el ciclo.
+ * la administración. Un aviso que vuelve sin entregar no ha avisado a nadie: el
+ * corte espera a que salga a otra dirección de la cuenta o a que una persona
+ * confirme que el cliente está avisado (Legal, 23-12-2026). Nunca lanza ni
+ * detiene el ciclo.
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { getBillingProfile } from './company';
-import { mailReady } from './correo';
-import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { mailReady, ultimoEnvio } from './correo';
+import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { InvoiceLine, InvoiceRow } from './types';
 import { conceptoTransferencia, safeParse, titularCuenta } from './util';
 
@@ -43,12 +46,16 @@ export interface AvisoImpago {
 
 /** Margen mínimo entre el aviso enviado y el corte, aunque el plazo ya hubiera pasado. */
 export const MARGEN_AVISO_MS = 7 * DAY;
+/** Lo mismo antes del fin del contrato, cuando el aviso anterior había vuelto (Legal). */
+const MARGEN_FIN_TRAS_DEVOLUCION_MS = 30 * DAY;
 /** El segundo aviso sale 7 días antes del corte, con 3 días de separación del primero y más de uno por delante. */
 const RECORDATORIO_ANTES_MS = 7 * DAY;
 const RECORDATORIO_SEPARACION_MS = 3 * DAY;
 const RECORDATORIO_MINIMO_MS = DAY;
 /** Plazo mínimo para pedir los datos desde el aviso de fin de contrato (`empresa/finanzas/regla-impago.md`). */
 const PLAZO_DATOS_MS = 30 * DAY;
+/** Tipo de estos correos en `mail_log`. */
+const TIPO_CORREO = 'invoice_overdue';
 /** Espera entre dos intentos de un aviso que no sale. */
 const REINTENTO_MS = 6 * 3_600_000;
 
@@ -56,21 +63,68 @@ interface FilaAviso {
   intento_en: number;
   enviado_en: number | null;
   limite_en: number | null;
+  /** Dirección que devolvió el aviso; null si no ha vuelto (`correosdevueltos.ts`). */
+  devuelto_de: string | null;
 }
 
 function filaAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string): FilaAviso | undefined {
-  return negocioGet<FilaAviso>('SELECT * FROM avisos_impago WHERE workspace_id = ? AND etapa = ? AND invoice_id = ?', workspaceId, etapa, invoiceId);
+  return negocioGet<FilaAviso>(
+    `SELECT a.intento_en, a.enviado_en, a.limite_en, m.to_addr AS devuelto_de
+       FROM avisos_impago a LEFT JOIN mail_log m ON m.id = a.correo_id AND m.devuelto_at IS NOT NULL
+      WHERE a.workspace_id = ? AND a.etapa = ? AND a.invoice_id = ?`,
+    workspaceId,
+    etapa,
+    invoiceId,
+  );
 }
 
 /**
  * En qué punto está el aviso que autoriza el paso siguiente. Va por factura: el
  * aviso de una factura ya pagada no vale para cortar por otra.
  */
-export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string, nowMs: number): 'sin_enviar' | 'en_plazo' | 'cumplido' {
+export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string, nowMs: number): 'sin_enviar' | 'devuelto' | 'en_plazo' | 'cumplido' {
   const f = filaAviso(workspaceId, etapa, invoiceId);
   if (!f?.enviado_en || f.limite_en === null) return 'sin_enviar';
+  if (f.devuelto_de !== null) return 'devuelto';
   return nowMs >= f.limite_en ? 'cumplido' : 'en_plazo';
 }
+
+/** Si el aviso de la etapa en la que está la cuenta ha vuelto sin entregar y el paso siguiente espera por eso. */
+export function esperaPorAvisoDevuelto(workspaceId: string, etapa: number): boolean {
+  if (etapa !== 1 && etapa !== 2) return false;
+  return !!negocioGet(
+    `SELECT 1 FROM avisos_impago a JOIN mail_log m ON m.id = a.correo_id
+      WHERE a.workspace_id = ? AND a.etapa = ? AND m.devuelto_at IS NOT NULL`,
+    workspaceId,
+    etapa,
+  );
+}
+
+/**
+ * Una persona confirma que el cliente está avisado por otra vía. El plazo del
+ * paso siguiente cuenta desde ahora: 7 días para suspender y 30 para terminar el
+ * contrato, como mínimo. Devuelve si había algo que confirmar.
+ */
+export function confirmarAvisado(workspaceId: string, nowMs: number): boolean {
+  return transaction(() => {
+    const confirmados = negocioRun(
+      `UPDATE avisos_impago SET correo_id = NULL, limite_en = MAX(limite_en, ? + CASE etapa WHEN 2 THEN ? ELSE ? END)
+        WHERE workspace_id = ? AND limite_en IS NOT NULL AND correo_id IN (SELECT id FROM mail_log WHERE workspace_id = ? AND devuelto_at IS NOT NULL)`,
+      nowMs,
+      MARGEN_FIN_TRAS_DEVOLUCION_MS,
+      MARGEN_AVISO_MS,
+      workspaceId,
+      workspaceId,
+    );
+    if (confirmados === 0) return false;
+    // La fecha ha cambiado: el segundo aviso, si toca, sale con la nueva.
+    negocioRun('DELETE FROM recordatorios_impago WHERE workspace_id = ?', workspaceId);
+    resolveAlertsByDedupe(claveCorteRetenido(workspaceId));
+    return true;
+  });
+}
+
+export const claveCorteRetenido = (workspaceId: string): string => `ws:${workspaceId}:overdue_held`;
 
 /** Olvida los avisos de una cuenta que se ha puesto al corriente: otro impago exige otro aviso. */
 export function olvidarAvisos(workspaceId: string): void {
@@ -105,7 +159,7 @@ export function pedirRecordatorio(a: Omit<AvisoImpago, 'etapa' | 'limiteMs' | 'i
   const factura = a.vencidas[0]?.id;
   if (!factura) return;
   const primero = filaAviso(a.workspaceId, 1, factura);
-  if (!primero?.enviado_en || primero.limite_en === null) return;
+  if (!primero?.enviado_en || primero.limite_en === null || primero.devuelto_de !== null) return;
   const falta = primero.limite_en - nowMs;
   if (falta > RECORDATORIO_ANTES_MS || falta <= RECORDATORIO_MINIMO_MS) return;
   if (nowMs - primero.enviado_en < RECORDATORIO_SEPARACION_MS) return;
@@ -146,7 +200,10 @@ export function pedirAviso(a: Omit<AvisoImpago, 'limiteMs' | 'intentoMs'>, pasoS
   const factura = a.vencidas[0]?.id;
   if (!factura) return;
   const f = filaAviso(a.workspaceId, a.etapa, factura);
-  if (f && (f.enviado_en || nowMs - f.intento_en < REINTENTO_MS)) return;
+  const devueltoDe = f?.devuelto_de ?? null;
+  if (f && ((f.enviado_en && devueltoDe === null) || nowMs - f.intento_en < REINTENTO_MS)) return;
+  // A la dirección que lo ha devuelto no se insiste: sale cuando la cuenta tenga otra.
+  if (devueltoDe !== null && devueltoDe.toLowerCase() === (getWorkspace(a.workspaceId)?.billing_email ?? '').trim().toLowerCase()) return;
   negocioRun(
     `INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en) VALUES (?, ?, ?, ?)
      ON CONFLICT (workspace_id, etapa, invoice_id) DO UPDATE SET intento_en = excluded.intento_en`,
@@ -155,20 +212,26 @@ export function pedirAviso(a: Omit<AvisoImpago, 'limiteMs' | 'intentoMs'>, pasoS
     factura,
     nowMs,
   );
-  const limiteMs = pasoSiguienteMs === null ? null : Math.max(pasoSiguienteMs, nowMs + MARGEN_AVISO_MS);
+  const margenMs = devueltoDe !== null && a.etapa === 2 ? MARGEN_FIN_TRAS_DEVOLUCION_MS : MARGEN_AVISO_MS;
+  const limiteMs = pasoSiguienteMs === null ? null : Math.max(pasoSiguienteMs, nowMs + margenMs);
   void enviarAvisoDeImpago({ ...a, limiteMs, intentoMs: nowMs })
     .then((enviado) => {
       if (!enviado) return;
       // Si entretanto ha pagado, la fila ya no está y no hay nada que anotar.
-      negocioRun(
-        'UPDATE avisos_impago SET enviado_en = ?, limite_en = ? WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND intento_en = ?',
-        nowMs,
-        limiteMs,
-        a.workspaceId,
-        a.etapa,
-        factura,
-        nowMs,
-      );
+      transaction(() => {
+        negocioRun(
+          'UPDATE avisos_impago SET enviado_en = ?, limite_en = ?, correo_id = ? WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND intento_en = ?',
+          nowMs,
+          limiteMs,
+          ultimoEnvio(a.workspaceId, TIPO_CORREO),
+          a.workspaceId,
+          a.etapa,
+          factura,
+          nowMs,
+        );
+        // El segundo aviso del envío que volvió llevaba otra fecha.
+        if (devueltoDe !== null) negocioRun('DELETE FROM recordatorios_impago WHERE workspace_id = ? AND invoice_id = ?', a.workspaceId, factura);
+      });
       resolveAlertsByDedupe(`ws:${a.workspaceId}:overdue_notice_failed`);
     })
     .catch(() => undefined);
@@ -315,7 +378,7 @@ export function textoAvisoImpago(
 
 /**
  * Escribe al cliente el aviso de la etapa. Devuelve si ha salido (si el servidor
- * de correo lo ha admitido; un rebote posterior no se conoce aquí).
+ * de correo lo ha admitido; una devolución posterior la anota `correosdevueltos.ts`).
  */
 export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
   const ws = getWorkspace(a.workspaceId);
@@ -350,7 +413,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     const res = await sendBrandMail({
       to: destino,
       // `invoice_…`: el cliente lo ve en su actividad como un correo de facturación.
-      kind: 'invoice_overdue',
+      kind: TIPO_CORREO,
       workspaceId: ws.id,
       replyTo: profile.email || undefined,
       subject: texto.subject,

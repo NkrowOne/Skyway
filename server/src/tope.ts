@@ -631,6 +631,6 @@ export function bajaDeExcesoBloqueada(sub: SubscriptionRow): string | null {
   const quota = effectiveQuota(ws, plan);
   const falta = faltaProductoDeExceso(consumo.mode, quota, { cpuCores: consumo.cpuCeiling, memoryMb: consumo.memoryCeilingMb }, sin);
   return falta
-    ? 'Esta suscripción cobra el exceso de una cuenta ampliable con el techo por encima de la cuota. Pasa antes la cuenta a consumo cerrado, o iguala el techo a la cuota.'
+    ? 'Este servicio cobra el exceso de una cuenta con consumo ampliable. Antes, pasa la cuenta a consumo cerrado o iguala su techo a su cuota.'
     : null;
 }
