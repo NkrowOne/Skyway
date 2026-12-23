@@ -328,6 +328,7 @@ describe('temporizadores del servidor', () => {
     'transferencias.ts': 'sale',
     'routes/billing.ts': 'sale',
     'legalweb.ts': 'sale',
+    'incidenciascorreo.ts': 'sale',
     // Métricas, redes, proxy y conexiones de este mismo servidor. Sus alertas se quedan en el panel.
     'esperavigia.ts': 'interno',
     'index.ts': 'interno',

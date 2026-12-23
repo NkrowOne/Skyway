@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ExternalLink, Globe, Lock, Mail } from 'lucide-react';
 import { api } from '../../api';
 import { serviciosQueryKey } from '../../lanzamiento';
-import { CorreoActivo, CorreoVista, ESTADO_DOMINIO_LABEL, ESTADO_DOMINIO_TONO, mensajeErrorCorreo, ServiciosDeCuenta, usoDe } from '../../cuenta';
+import { CorreoActivo, CorreoVista, ESTADO_DOMINIO_LABEL, ESTADO_DOMINIO_TONO, mensajeErrorCorreo, ServiciosDeCuenta, usoCorreo } from '../../cuenta';
 import { safeHref } from '../../utils';
 import { Button, EmptyState, ErrorState, Skeleton, StatusBadge } from '../ui';
 import { ActivarCorreoModal } from './ActivarCorreo';
@@ -171,9 +171,9 @@ function ResumenCorreo({ correo, isAdmin }: { correo: CorreoActivo; isAdmin: boo
       )}
 
       <div className="mt-4 grid grid-cols-3 gap-2">
-        <Cifra label="Buzones" valor={usoDe(correo.usage.mailboxes, correo.limits.maxMailboxes)} />
-        <Cifra label="Alias" valor={usoDe(correo.usage.aliases, correo.limits.maxAliases)} />
-        <Cifra label="Dominios" valor={usoDe(correo.usage.domains, correo.limits.maxDomains)} />
+        <Cifra label="Buzones" valor={usoCorreo(correo.usage.mailboxes, correo.limits.maxMailboxes)} />
+        <Cifra label="Alias" valor={usoCorreo(correo.usage.aliases, correo.limits.maxAliases)} />
+        <Cifra label="Dominios" valor={usoCorreo(correo.usage.domains, correo.limits.maxDomains)} />
       </div>
 
       <div className="mt-4">

@@ -33,6 +33,8 @@ const POR_TIPO: Record<string, string> = {
   captacion_respuesta: '/client-area#buzones',
   copias_externas_atrasadas: '/settings#copias-externas',
   copias_externas_fallidas: '/settings#copias-externas',
+  // Se arreglan en Mailway: el salto abre su panel con la misma cuenta.
+  correo_incidencia: '/cuenta/mailway',
   db_integrity: '/settings#copias-panel',
   dondominio_saldo: '/settings#dominios',
   // El panel de Nubimio cambia este enlace por el de su página, donde se reanuda.

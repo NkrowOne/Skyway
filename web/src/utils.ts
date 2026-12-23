@@ -302,6 +302,7 @@ const TIPO_ALERTA: Record<string, string> = {
   db_integrity: 'Base de datos del panel dañada',
   secret_unreadable: 'Claves de Ajustes ilegibles',
   conexion: 'Clave rechazada',
+  correo_incidencia: 'Incidencia del correo',
   ia_interna: 'IA interna',
   portal_mail_failed: 'Correo a un cliente sin enviar',
   disk_quota: 'Espacio asignado superado',

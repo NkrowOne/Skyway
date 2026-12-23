@@ -19,6 +19,8 @@ export interface FakeClient {
   suspended: boolean;
   planId: string;
   contactEmail?: string;
+  /** Buzones que paga el cliente; ausente o null = manda su plan. */
+  buzonesContratados?: number | null;
   /** Interruptor del webmail automático del cliente (activado si no se indica, como en Mailway). */
   webmailAutomatico?: boolean;
 }
@@ -202,6 +204,10 @@ export const mw = {
    * de bienvenida con `409 nubimio_account_required`.
    */
   cuentaNubimioObligatoria: false,
+  /** Mailway con límite por buzones contratados (`features.buzonesContratados`). false = uno anterior, que ignora el dato. */
+  contratadosSoportado: true,
+  /** Si es true, no se puede cambiar lo contratado: Mailway responde 502. */
+  fallarContratados: false,
   /**
    * El Mailway conectado marca las contraseñas de aplicación que invalida un
    * cambio de motor: declara `features.appPasswordInvalidation` y `engine`, y
@@ -244,6 +250,8 @@ export const mw = {
    */
   whitelabelListDelayMs: 0,
   traefikConfig: {} as unknown,
+  /** Incidencias abiertas que devuelve `GET /api/alerts`; cualquier otra cosa simula una respuesta rara. */
+  incidencias: [] as unknown,
   /** Campos con los que se sobrescribe la respuesta de `/api/integrations/info`. */
   infoOverride: {} as Record<string, unknown>,
   /** Si es true, los dominios nuevos nacen con la propiedad pendiente (como Mailway). */
@@ -374,7 +382,19 @@ function superaPlan(clientId: string, limite: 'maxDomains' | 'maxMailboxes'): bo
   const plan = mw.plans.find((p) => p.id === mw.clients.find((c) => c.id === clientId)?.planId);
   if (!mw.exigirPlan || !plan) return false;
   const suyos = mw.domains.filter((d) => d.clientId === clientId);
-  return (limite === 'maxDomains' ? suyos.length : mw.mailboxes.filter((m) => suyos.some((d) => d.id === m.domainId)).length) >= plan[limite];
+  return (limite === 'maxDomains' ? suyos.length : buzonesDe(clientId)) >= (limite === 'maxDomains' ? plan.maxDomains : planDe(clientId).maxMailboxes);
+}
+
+const buzonesDe = (clientId: string): number => {
+  const suyos = new Set(mw.domains.filter((d) => d.clientId === clientId).map((d) => d.id));
+  return mw.mailboxes.filter((m) => suyos.has(m.domainId)).length;
+};
+
+/** El plan tal como se le aplica al cliente: con lo contratado, si es menor. */
+function planDe(clientId: string) {
+  const client = mw.clients.find((c) => c.id === clientId);
+  const plan = mw.plans.find((p) => p.id === client?.planId) ?? mw.plans[0];
+  return { ...plan, maxMailboxes: Math.min(plan.maxMailboxes, client?.buzonesContratados ?? plan.maxMailboxes) };
 }
 
 function txtPublicado(dns: { txt?: boolean | string }, record: { content: string }): boolean {
@@ -495,6 +515,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   const forbidden = () => json(403, { error: 'No tienes permiso para hacer esto.', code: 'forbidden' });
   let m: RegExpMatchArray | null;
 
+  if (path === '/api/alerts' && method === 'GET') return json(200, { alerts: mw.incidencias });
   if (path === '/api/integrations/info' && method === 'GET') {
     // Como Mailway 1.1: declara `cloudflareSoloCrear` (el DNS automático solo
     // crea lo que falta). Para simular uno anterior, `mw.infoOverride` con
@@ -520,6 +541,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         ...(mw.cuentaNubimioObligatoria ? { cuentaNubimioObligatoria: true } : {}),
         ...(mw.invalidacionSoportada ? { appPasswordInvalidation: true } : {}),
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
+        ...(mw.contratadosSoportado ? { buzonesContratados: true } : {}),
       },
       ...(mw.invalidacionSoportada ? { engine: { api: mw.motor } } : {}),
       traefik: admin ? { configPath: '/api/traefik/config', token: mw.traefikToken } : null,
@@ -532,7 +554,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   }
   if (path === '/api/clients' && method === 'GET') {
     if (!admin) return forbidden();
-    return json(200, { clients: mw.clients });
+    return json(200, { clients: mw.clients.map((c) => ({ ...c, plan: planDe(c.id), usage: { mailboxes: buzonesDe(c.id) } })) });
   }
   if (path === '/api/integrations/clients/ensure' && method === 'POST') {
     if (!admin) return forbidden();
@@ -589,7 +611,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     const ids = new Set(domains.map((d) => d.id));
     const mailboxes = mw.mailboxes.filter((x) => ids.has(x.domainId));
     const boxIds = new Set(mailboxes.map((x) => x.id));
-    const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
+    const plan = planDe(client.id);
     const respuesta = json(200, {
       // Como Mailway: el cliente del resumen no lleva el correo de contacto ni el plan.
       client: {
@@ -624,6 +646,11 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         if (name.length > 80) return badRequest('El nombre del cliente no puede superar los 80 caracteres.');
         client.name = name;
       }
+      if (b.buzonesContratados !== undefined && mw.contratadosSoportado) {
+        if (mw.fallarContratados) return json(502, { error: 'Mailway no responde.', code: 'internal' });
+        if (b.buzonesContratados !== null && !Number.isInteger(b.buzonesContratados)) return badRequest('El número de buzones contratados no es válido.');
+        client.buzonesContratados = b.buzonesContratados as number | null;
+      }
       // Cambio de plan (aprovisionamiento del correo): el plan tiene que existir.
       if (b.planId !== undefined) {
         if (typeof b.planId !== 'string' || !mw.plans.some((p) => p.id === b.planId)) return badRequest('El plan indicado no existe.', 'plan_not_found');
@@ -640,8 +667,8 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] }, suspension: { updated: 0, skipped: 0, failed: [] } });
       }
     }
-    const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
-    const full = { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] };
+    const plan = planDe(client.id);
+    const full = { ...client, contactEmail: client.contactEmail ?? '', plan, usage: { mailboxes: buzonesDe(client.id) }, users: [] };
     return json(200, method === 'GET' ? { client: full, plan, users: [] } : { client: full });
   }
   if ((m = path.match(/^\/api\/clients\/([^/]+)\/webmail-automatico$/)) && method === 'PUT' && mw.webmailAutoSoportado) {

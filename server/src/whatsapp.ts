@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { auditSystem } from './audit';
 import { saludoCorreo, sendBrandMail } from './brandmail';
+import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
 import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import {
@@ -41,6 +42,7 @@ import { alCobrarFactura } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
+import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { purgarPruebas } from './whatsappprueba';
@@ -726,9 +728,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       const v = await correoDeLaCuenta(ws);
       const d = v.domains.find((x) => x.domain.toLowerCase() === params.dominio);
       if (!d || !d.canCreate) throw noEncontrado();
-      if (v.limits.maxMailboxes > 0 && v.usage.mailboxes >= v.limits.maxMailboxes) {
-        throw new WhatsappError(409, 'limite_plan', 'Tu plan de correo no admite más buzones.');
-      }
+      if (v.usage.mailboxes >= v.limits.maxMailboxes) throw new WhatsappError(409, 'limite_plan', sinMasBuzones(ws, v.usage.mailboxes));
       const correo = correoDeCuenta(ws);
       if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que enviar la configuración.');
       return `Crearé el buzón ${String(params.usuario)}@${d.domain} y enviaré el enlace de configuración a ${correoEnmascarado(correo)}.`;
@@ -752,6 +752,20 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       return `Enviaré a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}.`;
     }
   }
+}
+
+/** Por qué no puede crear otro buzón y, si le corresponde uno adicional, su precio y dónde pedirlo. */
+function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
+  const contratados = buzonesContratados(ws.id);
+  if (contratados === null) return 'Tu plan de correo no admite más buzones.';
+  const oferta = ofertaBuzonAdicional(ws.id, accountCurrency(ws));
+  const faltan = Math.max(1, creados - contratados + 1);
+  // Sin un buzón adicional a la venta para esta cuenta, o con los que admite su plan, lo resuelve una persona.
+  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, pídelo en el Área de clientes, en «Ayuda».';
+  const precio = `${euros(oferta.product.price_cents)} al año${oferta.product.tax_exempt ? '' : ', más IVA'}`;
+  return faltan === 1
+    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}: puedes pedirlo en el Área de clientes, en «Correo».`
+    : `Tienes más buzones que los contratados. Para crear otro hay que contratar ${faltan}, a ${precio} cada uno: puedes pedirlos en el Área de clientes, en «Correo».`;
 }
 
 /** Propone una acción: la guarda con un id de un solo uso y devuelve el resumen. */

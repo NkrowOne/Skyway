@@ -444,6 +444,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     ]),
   ) as Record<string, EntradaAuditoria>,
   workspace_mail_enabled: { cat: 'mail', admin: 'Correo activado en la cuenta', cliente: fijo('Correo activado en tu cuenta') },
+  mail_contracted_mailboxes: { cat: 'mail', admin: 'Buzones contratados actualizados' },
   portal_ai_key_created: {
     cat: 'ai',
     admin: 'Clave de IA creada desde el Área de clientes',

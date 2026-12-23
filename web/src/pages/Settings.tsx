@@ -816,7 +816,7 @@ export default function SettingsPage() {
                   Incidencias de GitHub
                 </summary>
                 <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="Repositorio" hint="Cada aviso abre una incidencia.">
+                  <Field label="Repositorio privado" hint="Cada aviso abre una incidencia.">
                     <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
                   </Field>
                   <Field

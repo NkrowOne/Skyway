@@ -704,6 +704,10 @@ export interface Product {
   first_charge_months?: number;
   /** Servicio al que pertenece: une su pago único y sus cuotas. Null = el producto es el servicio. */
   service_group?: string | null;
+  /** Buzones que puede crear el cliente por cada unidad, mientras paga su cuota. */
+  mailboxes?: number;
+  /** Producto con el que se contrata un buzón más. */
+  extra_mailbox_product_id?: string | null;
 }
 
 export interface Subscription {

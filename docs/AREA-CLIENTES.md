@@ -336,6 +336,11 @@ Errores propios: `404 mail_not_enabled`, `404 mailbox_not_found`,
 Skyway (20 caracteres) y se devuelve una sola vez (`{ "password": "…" }`);
 dar de baja un buzón exige escribir su dirección completa en `confirm`.
 
+`limits.maxMailboxes` son los buzones que puede tener la cuenta: los que tiene
+contratados o, si admite menos, los de su plan. 0 significa ninguno. Al llegar,
+`409 mail_limit`, y el buzón adicional que le corresponde está en `GET …/catalog`
+(«Ampliar servicios»). Cómo se cuentan, en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.6.
+
 **Equipo** (`GET …/team`):
 
 ```json
@@ -393,13 +398,19 @@ el nombre de la marca); la respuesta no lleva `actor`, `internal` ni enlaces.
   "autoQuote": true,
   "items": [
     { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "correo", "serviceGroup": null, "kind": "mail",
-      "priceCents": 300, "interval": "monthly", "unit": "", "taxRate": 21 }
+      "priceCents": 600, "interval": "yearly", "unit": "", "taxRate": 21, "extraMailbox": true, "maxQty": 3 }
   ]
 }
 ```
 
+`extraMailbox` marca el buzón adicional de esa cuenta y `maxQty`, cuántos puede pedir
+(en los demás, `false` y `null`). Sale solo a la cuenta a la que le corresponde, aunque
+el producto no se ofrezca a todas, y mientras su plan de correo admita más. Pedir más
+de `maxQty` responde `400 validation` con `errors["items.N.qty"]`. Su cuota empieza al
+cobrar: el buzón se puede crear cuando está pagado.
+
 `interval` es `one_off`, `monthly` o `yearly`; `kind` es el tipo de activación
-(`none`, `hosting_plan`, `resources`, `mail` o `ai`), nunca sus detalles ni costes.
+(`none`, `hosting_plan`, `resources`, `mail`, `mailboxes` o `ai`), nunca sus detalles ni costes.
 `serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
 null si el producto es un servicio por sí mismo.
 `autoQuote` dice si la petición genera sola un presupuesto

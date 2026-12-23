@@ -15,7 +15,11 @@ import { hashPassword } from '../src/util';
 const web = (fichero: string) => readFileSync(resolve(__dirname, '../../web/src', fichero), 'utf8');
 const nombres = /const TIPO_ALERTA[^{]*\{([\s\S]*?)\n\};/.exec(web('utils.ts'))![1];
 const TIPOS = [...nombres.matchAll(/^ {2}([a-z_]+): '/gm)].map((x) => x[1]);
-const RUTAS = [...web('App.tsx').matchAll(/<Route path="(\/[^"*]*)"/g)].map((x) => new RegExp(`^${x[1].replace(/:[a-zA-Z]+/g, '[^/]+')}$`));
+/** Las que `App.tsx` escribe tal cual y las de los saltos de la cuenta Nubimio, que toma de sus constantes. */
+const RUTAS = [
+  ...[...web('App.tsx').matchAll(/<Route path="(\/[^"*]*)"/g)].map((x) => x[1]),
+  ...[...web('cuentanubimio.ts').matchAll(/^export const RUTA_SALTO_\w+ = '([^']+)'/gm)].map((x) => x[1]),
+].map((ruta) => new RegExp(`^${ruta.replace(/:[a-zA-Z]+/g, '[^/]+')}$`));
 
 /** Siempre con su servicio, su cuenta o la clave de su ficha: el enlace sale de ahí. */
 const CON_FICHA = [

@@ -131,7 +131,7 @@ export function QueTiene({ workspaceId, className }: { workspaceId: string; clas
                 <dt className="text-sub">Buzones</dt>
                 <dd className="tnum">
                   {s.mail.mailboxes}
-                  {s.mail.maxMailboxes > 0 && <span className="text-subtle"> / {s.mail.maxMailboxes}</span>}
+                  <span className="text-subtle"> / {s.mail.maxMailboxes}</span>
                 </dd>
               </div>
               <div className="flex justify-between gap-3">
