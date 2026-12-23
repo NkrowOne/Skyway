@@ -771,7 +771,7 @@ describe('lo que enseña el panel', () => {
 
       envioFalla = 503;
       const r = await enviar(id, { texto, presupuesto: visto.huella });
-      expect(r.json).toMatchObject({ code: 'envio_incierto', error: expect.stringContaining('Su presupuesto ya está enviado.') });
+      expect(r.json).toMatchObject({ code: 'envio_incierto', error: expect.stringContaining('Su presupuesto figura como enviado.') });
       expect(getQuote(visto.id)).toMatchObject({ status: 'sent', version: 1 });
       envioFalla = 0;
       expect((await ficha(id)).presupuesto).toBeNull();

@@ -103,7 +103,7 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remi
     if (!r.ok && r.incierto) {
       throw new EnvioRespuestaError(
         'envio_incierto',
-        `No se sabe si la respuesta ha salido. ${r.error} Si la envías otra vez sin cambiar el texto, no llega dos veces.${activo ? ' Su presupuesto ya está enviado.' : ''}`,
+        `No se ha podido confirmar el envío de la respuesta. ${r.error} Si la envías otra vez sin cambiar el texto, ${f.uso === 'captacion' ? 'el negocio' : 'el cliente'} no la recibe dos veces.${activo ? ' Su presupuesto figura como enviado.' : ''}`,
       );
     }
     if (!r.ok) throw new EnvioRespuestaError('envio', `No se ha enviado. ${r.error}`);

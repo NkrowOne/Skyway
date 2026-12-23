@@ -104,13 +104,13 @@ export function presupuestoPorAprobar(texto: string, slug: string | null) {
 export function activarPresupuesto(texto: string, slug: string | null, { huella, deBaja, actor }: { huella?: string; deBaja: boolean; actor: string }): QuoteRow | null {
   // Eliminado o cancelado en otra ventana mientras se revisaba la respuesta.
   if (enlazaUnoRetirado(texto)) {
-    throw new EnvioRespuestaError('presupuesto_retirado', 'El presupuesto que enlaza el texto se ha eliminado o cancelado, y su enlace no se abriría. Quita el enlace o abre de nuevo la respuesta.');
+    throw new EnvioRespuestaError('presupuesto_retirado', 'El presupuesto enlazado en el texto se ha eliminado o cancelado, y su enlace no funciona. Quita el enlace o abre la respuesta de nuevo.');
   }
   const [q, otro] = borradoresEnlazados(texto);
   if (!q) return null;
-  if (deBaja) throw new EnvioRespuestaError('presupuesto_baja', 'Está de baja: no se le envía ningún presupuesto. Quita su enlace de la respuesta.');
+  if (deBaja) throw new EnvioRespuestaError('presupuesto_baja', 'El negocio está de baja y no se le envían presupuestos. Quita el enlace de la respuesta.');
   if (!huella || otro || !slug || q.propuesta_slug !== slug) {
-    throw new EnvioRespuestaError('presupuesto_sin_aprobar', 'El texto enlaza un presupuesto en borrador, que el cliente no podría abrir. Revísalo y envíalo antes.');
+    throw new EnvioRespuestaError('presupuesto_sin_aprobar', 'El texto enlaza un presupuesto en borrador, y el cliente no podría abrirlo. Revisa y envía antes ese presupuesto.');
   }
   if (huella !== loQueVera(q).huella) throw new EnvioRespuestaError('presupuesto_cambiado', 'El presupuesto ha cambiado desde que se abrió la respuesta. Revísalo de nuevo.');
   try {
