@@ -21,6 +21,7 @@ import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { programarBuzonesContratados } from './cuentacorreo';
+import { siActivo } from './esperavigia';
 import { DocumentoLegalId, cuentaConContrato } from './legal';
 import { skywayPublicUrl } from './sso';
 import {
@@ -302,6 +303,8 @@ export interface ProvisionLine {
 export const MAIL_MAX_ATTEMPTS = 8;
 /** Espera tras cada intento fallido (1 min, 5, 15, 60 y después 6 h). */
 const MAIL_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600_000, 6 * 3_600_000, 6 * 3_600_000];
+/** Cada cuánto pasa la tarea periódica (`scheduler.ts`): una espera más corta necesita su propio aviso. */
+const CICLO_MS = 10 * 60_000;
 /** Orden de ejecución: el plan antes que los recursos (que se suman a la cuota del plan). */
 const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, domain: 5, mailboxes: 6 };
 
@@ -592,6 +595,19 @@ async function applyMail(job: ProvisionJobRow, pl: JobPayload): Promise<LocalOut
   };
 }
 
+/**
+ * Anota la espera tras un intento fallido. Las esperas cortas llevan su propio
+ * temporizador: el cliente acaba de pagar y, sin él, el minuto anotado eran
+ * hasta diez, los que tarda en volver la tarea periódica. Esa tarea sigue siendo
+ * la que lo retoma tras un reinicio, y si llega antes aquí ya no queda nada que hacer.
+ */
+function anotarEspera(job: ProvisionJobRow, intento: number, now: number, motivo: string): void {
+  const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
+  negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', motivo.slice(0, 1000), now + espera, Date.now(), job.id);
+  if (espera >= CICLO_MS) return;
+  setTimeout(() => void siActivo(() => runProvisionJobs({ jobId: job.id })).catch(() => undefined), espera).unref();
+}
+
 async function runMailJob(jobId: string, now: number): Promise<void> {
   const job = getProvisionJob(jobId);
   if (!job || job.status !== 'pending') return;
@@ -608,8 +624,7 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
     const f = mailFailure(err);
     if (getProvisionJob(job.id)?.status !== 'pending') return;
     if (f.retry && intento < MAIL_MAX_ATTEMPTS) {
-      const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
-      negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', f.message.slice(0, 1000), now + espera, Date.now(), job.id);
+      anotarEspera(job, intento, now, f.message);
       if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar todavía (${motivoEnFrase(f.message)}). Se reintentará.`);
     } else {
       markFailed(job, pl, f.message);
@@ -645,8 +660,7 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
     const f = err instanceof ProvisionFailure ? err : new ProvisionFailure((err as Error)?.message || 'Error desconocido.', !(err as { definitivo?: boolean })?.definitivo);
     if (getProvisionJob(job.id)?.status !== 'pending') return;
     if (f.retry && intento < MAIL_MAX_ATTEMPTS) {
-      const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
-      negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', f.message.slice(0, 1000), now + espera, Date.now(), job.id);
+      anotarEspera(job, intento, now, f.message);
       if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido poner en marcha todavía (${motivoEnFrase(f.message)}). Se reintentará.`);
     } else {
       markFailed(job, pl, f.message);
