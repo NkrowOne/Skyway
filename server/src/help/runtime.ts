@@ -216,7 +216,7 @@ const RULES: RuntimeRule[] = [
     cause:
       'La aplicación superó la RAM asignada al servicio y el sistema finalizó el proceso (código de salida 137), o el entorno de ejecución se detuvo por falta de heap.',
     fix:
-      'Aumenta la RAM en Ajustes → Recursos (se aplica en caliente) o reduce el consumo: en Node, ajusta `NODE_OPTIONS=--max-old-space-size=…` al límite; en Python, revisa las cargas en memoria de archivos grandes. Si ocurre durante la compilación, construye una imagen más ligera.',
+      'Aumenta la RAM en Ajustes del servicio → Recursos (se aplica en caliente) o reduce el consumo: en Node, ajusta `NODE_OPTIONS=--max-old-space-size=…` al límite; en Python, revisa las cargas en memoria de archivos grandes. Si ocurre durante la compilación, construye una imagen más ligera.',
   },
   {
     id: 'listen-localhost',

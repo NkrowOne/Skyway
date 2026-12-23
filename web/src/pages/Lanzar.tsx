@@ -254,7 +254,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
       <PageHeader
         eyebrow="Cuentas y clientes"
         title="Lanzar cliente"
-        description="Elige para quién y qué contrata. Skyway crea el presupuesto con esas líneas y activa los servicios contratados cuando el cliente acepta."
+        description="Los servicios se activan cuando el cliente acepta el presupuesto."
         className="mb-6"
       />
 

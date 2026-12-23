@@ -380,7 +380,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       if (!getProject(query.projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       if (!assertProjectAccess(req, reply, query.projectId)) return reply;
       if (!moduleAllowedForProject(query.projectId, 'github', user.role === 'admin')) {
-        return reply.code(403).send({ error: 'El módulo «Conectores de GitHub» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en esta cuenta.' });
       }
     } else if (user.role !== 'admin') {
       return reply.code(403).send({ error: 'Solo un administrador puede conectar GitHub para todo el servidor.' });
@@ -416,14 +416,16 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
      */
     const adminSinEstado = !state && user.role === 'admin' && !!query.installation_id;
     const projectId = state?.projectId ?? null;
-    const back = projectId ? `/projects/${projectId}` : '/settings';
+    // A Ajustes, con su ancla: sin ella abriría la primera pestaña.
+    const vuelta = (resultado: string) =>
+      projectId ? `/projects/${projectId}?github=${resultado}` : `/settings?github=${resultado}#github`;
 
     if (!query.installation_id || (!adminSinEstado && (!state || state.userId !== user.id))) {
-      return redirectToPanel(reply, `${back}?github=estado_invalido`);
+      return redirectToPanel(reply, vuelta('estado_invalido'));
     }
     // El proyecto pudo borrarse mientras el usuario estaba en GitHub.
     if (projectId && !getProject(projectId)) {
-      return redirectToPanel(reply, '/settings?github=proyecto_no_existe');
+      return redirectToPanel(reply, '/settings?github=proyecto_no_existe#github');
     }
     /*
      * El id de instalación no viaja firmado en el estado (lo asigna GitHub al
@@ -434,7 +436,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
      */
     if (user.role !== 'admin') {
       const ajena = listGithubInstallationsByNumber(query.installation_id).some((r) => r.project_id !== projectId);
-      if (ajena) return redirectToPanel(reply, `${back}?github=instalacion_ajena`);
+      if (ajena) return redirectToPanel(reply, vuelta('instalacion_ajena'));
     }
 
     try {
@@ -453,10 +455,10 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
         id: row.id,
         detail: `@${info.accountLogin} (instalación ${info.installationId})${projectId ? ` en proyecto ${projectId}` : ' global'}`,
       });
-      return redirectToPanel(reply, `${back}?github=conectado`);
+      return redirectToPanel(reply, vuelta('conectado'));
     } catch (err: any) {
       req.log.error(err);
-      return redirectToPanel(reply, `${back}?github=error`);
+      return redirectToPanel(reply, vuelta('error'));
     }
   });
 
@@ -619,7 +621,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       });
     } else if (query.source?.startsWith('pat:')) {
       const connector = getGithubConnector(query.source.slice(4));
-      if (!connector || connector.project_id !== id) return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+      if (!connector || connector.project_id !== id) return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
       token = connector.token;
     }
 

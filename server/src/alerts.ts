@@ -17,6 +17,24 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
 }
 
 /**
+ * Un aviso que no sale a la primera se repite, solo por el canal que ha fallado.
+ * El 23-12-2026, con las webs sin entrada, Telegram tardó más de 6 segundos y los
+ * primeros avisos graves no llegaron: era la única vía que no pasaba por esa entrada.
+ */
+const REINTENTOS_MS = [15_000, 60_000, 5 * 60_000];
+
+function enviarConReintentos(alerta: OutgoingAlert, contexto: string, intento = 0, solo?: string[]): void {
+  dispatchToChannelsDetailed(alerta, solo)
+    .then((fallos) => {
+      const espera = REINTENTOS_MS[intento];
+      const repetir = espera === undefined ? [] : fallos.filter((f) => !f.definitivo).map((f) => f.channel);
+      for (const f of fallos) if (!repetir.includes(f.channel)) registrarFalloEnvio(f.channel, contexto, f.error);
+      if (repetir.length > 0) setTimeout(() => enviarConReintentos(alerta, contexto, intento + 1, repetir), espera).unref();
+    })
+    .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
+}
+
+/**
  * Envío a los canales externos en segundo plano, sin bloquear al llamante. El
  * antiguo `.catch(() => {})` tragaba tanto un rechazo como la lista de canales
  * fallidos que devuelve el envío: Discord o Telegram podían llevar semanas rotos
@@ -26,13 +44,7 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
 function enviarACanales(alerta: OutgoingAlert): void {
   const contexto = `«${alerta.title}»${alerta.project ? ` · ${alerta.project}` : ''}`;
   // Fuera de la transacción de quien avisa: si se deshace, no ha pasado nada que contar.
-  trasGuardar(() => {
-    dispatchToChannelsDetailed(alerta)
-      .then((fallos) => {
-        for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);
-      })
-      .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
-  });
+  trasGuardar(() => enviarConReintentos(alerta, contexto));
 }
 
 /**

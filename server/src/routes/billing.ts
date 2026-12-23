@@ -2094,7 +2094,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/invoices', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     // Los borradores (y sus notas) son trabajo interno del operador hasta que
     // se emiten: el propietario ve solo las facturas emitidas.
@@ -2122,7 +2122,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/invoices/generate', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     // Si hay un periodo ya CERRADO sin facturar, se factura ese (es el que toca y
     // el que avanza el ancla); si no, se genera la previsión del periodo en curso.
     // Sin esta distinción, una previsión que se solapa con el periodo cerrado
@@ -2153,7 +2153,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/invoices', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const plan = contractedPlan(ws);
     const profile = getBillingProfile();
     const cycle = currentCycle(ws);

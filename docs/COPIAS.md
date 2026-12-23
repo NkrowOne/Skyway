@@ -211,7 +211,7 @@ servidor se apagó a mitad de una copia (`skyway-copias-arranque`, §2.3).
 ### 1.4 Avisos
 
 - Si una copia falla o queda incompleta, se avisa por los canales de Ajustes
-  → Alertas, y el panel muestra el fallo.
+  → Canal de avisos, y el panel muestra el fallo.
 - El panel avisa además si la última copia correcta tiene **más de 26 horas**
   (alerta `copias_externas_atrasadas`): cubre el caso de que el temporizador
   deje de funcionar sin decir nada.
@@ -302,7 +302,7 @@ en lo que crea él (`drive.readonly` y `drive.file`, en
 - **Avisos.** Si en tres días no llega ninguna copia nueva, o hay algo que
   borrar sin autorización, avisa por correo a la cuenta que lo ejecuta y a
   `AVISAR_TAMBIEN` (el buzón de Programación). Google avisa si el script
-  falla. El panel avisa además por Ajustes → Alertas si las copias se atrasan.
+  falla. El panel avisa además por Ajustes → Canal de avisos si las copias se atrasan.
 - **Prueba antes de usarlo.** Crea a mano una carpeta `prueba-copias` con
   algún fichero, pon `ORIGEN = 'prueba-copias'`, `ARCHIVO =
   'prueba-archivo'` y `ROTAR_CADA_DIAS = 0`, y ejecuta `archivarCopias` dos

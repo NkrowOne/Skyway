@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, ChevronDown, CloudUpload, Download, FileArchive, KeyRound, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { cx, fmtBytes, timeAgo, Tone } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { ContrasenaParaGuardar, generarContrasena, SECRETO } from './ContrasenaCopias';
 import { SegundaContrasena, type EstadoSegundaContrasena } from './SegundaContrasena';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
@@ -412,6 +413,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   const [huellaComprobada, setHuellaComprobada] = useState(false);
   const [contrasena] = useState(() => (guardada ? '' : generarContrasena()));
   const [contrasenaAnotada, setContrasenaAnotada] = useState(false);
+  useSinGuardar(!!(claveId || claveSecreta || driveToken || clienteId || clienteSecreto));
 
   const enviar = useMutation({
     mutationFn: (cuerpo: Record<string, unknown>) =>
@@ -707,6 +709,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
     retencion.mensuales !== retencionActual.mensuales;
   const url = avisoUrl.trim();
   const sinCambios = !cambiaHora && !cambiaRetencion && !url;
+  useSinGuardar(!sinCambios);
   const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
   const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
   const cambiandoBorrado = enviar.isPending && enviar.variables?.borradoCorreo !== undefined;
@@ -842,6 +845,7 @@ function OtrosRepositorios({ repositorios }: { repositorios: string[] }) {
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const escrito = nuevo.trim();
+  useSinGuardar(!!escrito);
 
   return (
     <div>

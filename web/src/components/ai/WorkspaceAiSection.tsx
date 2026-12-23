@@ -81,7 +81,7 @@ export function WorkspaceAiSection({ workspaceId, currency, isAdmin }: { workspa
           )}
           {s.enabled && s.effectiveBillingMode === 'catalog' && !s.catalogReady && (
             <p className="rounded-lg bg-warn/[.08] px-3 py-2 text-xs text-warn">
-              La cuenta se cobra por catálogo, pero no está suscrita a los tres productos de IA (entrada, caché y salida). El gateway rechaza las peticiones de Gemini hasta que lo esté. Los modelos de Anthropic y de OpenAI se cobran siempre por coste y margen.
+              La cuenta se cobra por catálogo, pero no está suscrita a los tres productos de IA (entrada, caché y salida). Hasta que lo esté, se rechazan las peticiones de Gemini.
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

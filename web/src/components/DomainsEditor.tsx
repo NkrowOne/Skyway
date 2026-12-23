@@ -1173,7 +1173,7 @@ export default function DomainsEditor({
               TLS bloqueado
             </Chip>
             {isAdmin ? (
-              <Link to="/settings" className="text-acc-soft hover:underline">
+              <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
@@ -1187,8 +1187,8 @@ export default function DomainsEditor({
               Sin TLS
             </Chip>
             {isAdmin ? (
-              <Link to="/settings" className="text-acc-soft hover:underline">
-                Ajustes → Let's Encrypt
+              <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
+                Ajustes → Dominios y TLS
               </Link>
             ) : (
               <span>El administrador debe activar Let's Encrypt.</span>

@@ -25,6 +25,15 @@ export interface OutgoingAlert {
 export interface ChannelFailure {
   channel: string;
   error: string;
+  /** El canal ha dicho que no (clave o dirección mal): repetirlo daría lo mismo. */
+  definitivo?: boolean;
+}
+
+/** El canal ha contestado con un error. Uno 4xx es suyo; 408, 429 y 5xx se pasan con el tiempo. */
+class ErrorDeCanal extends Error {
+  constructor(message: string, readonly definitivo: boolean) {
+    super(message);
+  }
 }
 
 const SEVERITY_EMOJI: Record<AlertSeverity, string> = {
@@ -54,7 +63,8 @@ async function post(url: string, body: unknown): Promise<void> {
   });
   if (!res.ok) {
     const resumen = detalle.replace(/\s+/g, ' ').trim().slice(0, 160);
-    throw new Error(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`);
+    const definitivo = res.status < 500 && res.status !== 408 && res.status !== 429;
+    throw new ErrorDeCanal(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`, definitivo);
   }
 }
 
@@ -170,19 +180,20 @@ function describeError(err: unknown): string {
 /**
  * Envía la alerta a todos los canales configurados (best-effort) y devuelve los
  * que fallaron con su motivo. Los envíos van EN PARALELO: en serie, tres canales
- * con 6 s de timeout cada uno retenían al llamante hasta 18 s.
+ * con 6 s de timeout cada uno retenían al llamante hasta 18 s. Con `solo`, no
+ * repite los canales a los que ya ha llegado.
  */
-export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<ChannelFailure[]> {
+export async function dispatchToChannelsDetailed(alert: OutgoingAlert, solo?: readonly string[]): Promise<ChannelFailure[]> {
   // En espera, los canales son los del servidor que trabaja: aquí quedan solo en el panel.
   if (enEspera() && !alert.aunEnEspera) return [];
   const context = [alert.project, alert.service].filter(Boolean).join(' / ');
   const text = `${SEVERITY_EMOJI[alert.severity]} [Skyway] ${alert.title}${context ? ` — ${context}` : ''}\n${alert.message}${alert.explanation ? `\n\n${alert.explanation}` : ''}`;
 
-  const envios: { channel: string; run: () => Promise<void> }[] = [];
+  const todos: { channel: string; run: () => Promise<void> }[] = [];
 
   const generic = getSetting('alertWebhookUrl');
   if (generic) {
-    envios.push({
+    todos.push({
       channel: 'webhook',
       run: () =>
         post(generic, {
@@ -200,13 +211,13 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
 
   const discord = getSetting('alertDiscordUrl');
   if (discord) {
-    envios.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
+    todos.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
   }
 
   const tgToken = leerSecreto('alertTelegramToken');
   const tgChat = getSetting('alertTelegramChat');
   if (tgToken && tgChat) {
-    envios.push({
+    todos.push({
       channel: 'telegram',
       run: () => post(`https://api.telegram.org/bot${tgToken}/sendMessage`, { chat_id: tgChat, text: text.slice(0, 4000) }),
     });
@@ -215,13 +226,16 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
   const ghRepo = getSetting('alertGithubRepo');
   const ghToken = claveIncidenciasGithub();
   if (ghRepo && ghToken) {
-    envios.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
+    todos.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
   }
 
+  const envios = solo ? todos.filter((e) => solo.includes(e.channel)) : todos;
   const resultados = await Promise.allSettled(envios.map((e) => e.run()));
   const failures: ChannelFailure[] = [];
   resultados.forEach((r, i) => {
-    if (r.status === 'rejected') failures.push({ channel: envios[i].channel, error: describeError(r.reason) });
+    if (r.status !== 'rejected') return;
+    const definitivo = r.reason instanceof ErrorDeCanal && r.reason.definitivo;
+    failures.push({ channel: envios[i].channel, error: describeError(r.reason), ...(definitivo ? { definitivo } : {}) });
   });
   return failures;
 }

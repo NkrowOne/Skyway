@@ -56,7 +56,7 @@ export function AjustesCalendario() {
     <Seccion
       id="calendario"
       titulo="Calendario fiscal"
-      descripcion="Avisa 15, 7 y 2 días antes de cada plazo en «Pendiente» y en el resumen diario. Skyway no presenta ni paga ningún impuesto. Solo figuran los modelos que corresponden según las facturas y los gastos."
+      descripcion="Avisa 15, 7 y 2 días antes de cada plazo, solo de los modelos que corresponden según las facturas y los gastos. Skyway no presenta ni paga ningún impuesto."
     >
       <Carga listo={!!q.data} consulta={q} alto="h-56">
         {q.data && (

@@ -438,7 +438,7 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
     // Sin la conexión no se puede saber qué queda allí: si se le activó el correo o un proyecto está vinculado, se espera a tenerla.
     const activado = negocioGet("SELECT 1 AS n FROM provision_jobs WHERE workspace_id = ? AND kind = 'mail' AND status = 'done' LIMIT 1", workspaceId);
     if (activado || listWorkspaceProjects(workspaceId).some((p) => getMailwayLink(p.id))) {
-      throw new Pendiente('La cuenta tiene correo en Mailway y la conexión no está configurada (Ajustes → Correo).');
+      throw new Pendiente('La cuenta tiene correo en Mailway y la conexión no está configurada: Ajustes → Correo (Mailway).');
     }
     // Sin Mailway ni vínculos no hay correo de la cuenta: se dice en el certificado.
     return { hecho: true, clientes: 0, dominios: 0, sinCorreo: !previo?.clientes };

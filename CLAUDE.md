@@ -167,6 +167,13 @@ identificador nuevo se apunta en `SEGMENTOS`.
   primero, el estado normal en gris, nada repetido), en
   [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
+- **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
+  sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace
+  solo nombra la sección (`/settings#correo`). Un formulario con su propio botón de
+  guardar llama a `useSinGuardar`: su pestaña lleva un punto mientras falte guardar.
+  Un mensaje que envía a un ajuste lo nombra por su título («Ajustes → Canal de
+  avisos») y, si es de un servicio, «Ajustes del servicio → Recursos». Lo comprueban
+  dos pruebas de `web/test/`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`). Nunca envíes una señal a un contenedor con `kill` de Docker

@@ -111,6 +111,16 @@ describe('diagnose: el error real del contenedor', () => {
     expect(d.evidence).toBeUndefined();
   });
 
+  it('si GitHub rechaza la cuenta del proyecto, envía a renovarla; también en los registros anteriores', () => {
+    const rechazo = "fatal: Authentication failed for 'https://github.com/bar/web.git/'";
+    for (const linea of ['el token de la cuenta de GitHub', 'el conector de GitHub']) {
+      const d = diagnose('No se pudo clonar', registro([`Clonando con ${linea} «Repositorios» (@bar)`, rechazo]))!;
+      expect(d.id).toBe('git-auth-rejected');
+      expect(d.fix).toContain('en el proyecto → Cuentas de GitHub');
+    }
+    expect(diagnose('No se pudo clonar', registro([rechazo]))!.fix).toContain('Ajustes → Token global de GitHub');
+  });
+
   it('el detector de logs entiende «You must specify X»', () => {
     const [f] = detectRuntimeIssues('You must specify REDIS_URL to start');
     expect(f.id).toBe('env-missing');
