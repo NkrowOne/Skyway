@@ -236,6 +236,12 @@ describe('qué correo es una queja', () => {
     'En cumplimiento de la ley, exijo que dejéis de enviarme spam',
     'Hola.\nGracias por escribir.\nDe acuerdo con la normativa, exijo que dejéis de molestarme.\nAviso legal: datos personales.',
     'No me interesa.\n\nEste correo y el de la semana pasada son spam.',
+    'No he pedido esto',
+    'No lo hemos solicitado',
+    'No hemos pedido ninguna web',
+    'Yo no os he pedido nada',
+    'Nadie os ha pedido esto',
+    'No me molestéis más',
   ])('%s', (texto) => expect(es(texto)).toEqual({ conforme: null }));
 
   // Todo Skyway espera mientras se lee un correo: 400 KB de lo mismo tienen que leerse al instante.
@@ -262,6 +268,8 @@ describe('qué correo es una queja', () => {
   it.each([
     'Me interesa, ¿cuánto cuesta el dominio?',
     'No, gracias.',
+    'No he pedido presupuesto a otros, me interesa.',
+    'No me molesta, contadme más.',
     'BAJA',
     'Ahora no nos interesa, quizá más adelante.',
     'Perfecto, llamadme.\n\nAviso legal: puede presentar una reclamación ante la Agencia Española de Protección de Datos.',

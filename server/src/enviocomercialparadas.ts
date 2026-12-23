@@ -195,7 +195,7 @@ const LEGAL = /\b(aepd|agencia (espanola )?de proteccion de datos|lssi|abogad\w*
  * deseados también detiene: es la señal que busca la prueba de llegada.
  */
 const MOLESTIA =
-  /\b(spam|correos? (basura|no (deseados?|solicitados?))|acos(o|ar|ando)|reclamacion|ilegal(es)?|((dej(ad|en|eis|e|a)|parad|paren) de|no( me| nos)?) molest(ar(me|nos)?|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email))\b/;
+  /\b(spam|correos? (basura|no (deseados?|solicitados?))|acos(o|ar|ando)|reclamacion|ilegal(es)?|((dej(ad|en|eis|e|a)|parad|paren) de|no( me| nos)?) molest(ar(me|nos)?|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email)|no (os |te |le |les )?(he|hemos) (pedido|solicitado) (esto|eso|nada|ningun\w*)|no (os )?l[oa]s? (he|hemos) (pedido|solicitado)|nadie (os|te|le|les) ha (pedido|solicitado|llamado))\b/;
 /** El informe de abuso que envía un proveedor cuando alguien marca el correo como no deseado (RFC 5965). */
 const INFORME_ABUSO = /feedback[- ]type:|\babuse (report|complaint)\b|complaint about (your )?(message|e-?mail)|email feedback report/;
 /** El proveedor del servidor principal, cuando habla de abuso o de un bloqueo; no sus facturas ni sus mantenimientos. */
