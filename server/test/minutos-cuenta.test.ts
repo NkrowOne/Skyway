@@ -76,7 +76,7 @@ describe('minutos de la cuenta', () => {
     expect((await cobrar(ws.id)).status).toBe(201);
     const [cargo] = listPendingCharges(ws.id, 'pending');
     expect(cargo).toMatchObject({ qty: 1, unit_cents: 4500, tax_rate: 21 });
-    expect(cargo.label).toMatch(/^Cambios y soporte de .+ de \d{4}: 60 minutos adicionales$/);
+    expect(cargo.label).toMatch(/^Cambios y soporte de .+ de \d{4}: 60 minutos adicionales, en tramos de 30 minutos$/);
     // Repetir no cobra dos veces; más trabajo cobra solo la diferencia.
     expect((await cobrar(ws.id)).json.code).toBe('nothing_to_charge');
     expect((await anotar(ws.id, 30)).json.meses[0]).toMatchObject({ deMas: 61, tramosCobrados: 2, tramosPorCobrar: 1 });
