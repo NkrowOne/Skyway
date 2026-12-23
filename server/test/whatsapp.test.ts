@@ -388,9 +388,9 @@ describe('clave skw_ y variables del bot', () => {
     const p = createProject('WhatsApp', 'whatsapp');
     const s = createService(p.id, 'bot', 'bot', 'git', { repoUrl: 'https://github.com/acme/bot', branch: 'main', port: 3000, domains: ['wa.nubimio.test'], webhookSecret: 'x' } as never);
     setEnv(s.id, { WHATSAPP_GRAPH_VERSION: 'v99.0' });
-    const aj = await call('PUT', '/api/whatsapp/ajustes', sesion(), { serviceId: s.id, token: 'EAAG-token-de-meta', appSecret: 'secreto-app', phoneNumberId: '1234567890' });
+    const aj = await call('PUT', '/api/whatsapp/ajustes', sesion(), { serviceId: s.id, token: 'EAAG-token-de-meta', appSecret: 'secreto-app', phoneNumberId: '1234567890', wabaId: '9876543210' });
     expect(aj.status, aj.raw).toBe(200);
-    expect(aj.json.variables.escritas).toEqual(['WHATSAPP_APP_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN', 'WHATSAPP_VERIFY_TOKEN']);
+    expect(aj.json.variables.escritas).toEqual(['WHATSAPP_APP_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_WABA_ID']);
     // La puesta a mano no se pisa.
     expect(aj.json.variables.manuales).toEqual(['WHATSAPP_GRAPH_VERSION']);
     expect(despliegues.ids).toEqual([s.id]);
@@ -944,6 +944,11 @@ describe('lo que no va a Meta ni a la IA', () => {
     const reservado = await escribir('Tengo cita en el hospital');
     expect((await ia(await escribir('¿Y la factura?'))).json).toEqual({ permitido: false, motivo: 'persona' });
     negocioRun('DELETE FROM whatsapp_messages WHERE wamid = ?', reservado.wamid);
+    // El formulario de cambios llega como «otro», con el texto que ha escrito el cliente.
+    const formulario = mensaje(CLIENTE);
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...formulario, tipo: 'otro', texto: 'Otro cambio: estoy de baja médica' });
+    expect((await ia(await escribir('¿Y la factura?'))).json).toEqual({ permitido: false, motivo: 'persona' });
+    negocioRun('DELETE FROM whatsapp_messages WHERE wamid = ?', formulario.wamid);
     // El botón para hablar con una persona no es un mensaje escrito.
     const b = mensaje(CLIENTE, { boton: 'persona', lista: true });
     await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...b, tipo: 'lista', botonId: 'persona', texto: 'Hablar con una persona' });

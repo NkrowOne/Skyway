@@ -5061,7 +5061,7 @@ compra, el registro falla con aviso urgente.
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
 clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 `WHATSAPP_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
-`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION`, `SKYWAY_URL` y
+`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_GRAPH_VERSION`, `SKYWAY_URL` y
 `SKYWAY_WHATSAPP_KEY`. Después se vuelve a desplegar el servicio.
 
 | Ruta (clave `skw_`, prefijo `/api/whatsapp/bot`) | Qué hace |
@@ -5074,7 +5074,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo. |
 | `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
 | `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
-| `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, masVistas }] }`. |
+| `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, porDia: [{ dia, visitas }], masVistas }] }`. |
 | `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', como: 'correo'\|'enlace', id }` → `{ texto, url?, boton? }`. |
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |

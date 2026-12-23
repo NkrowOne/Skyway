@@ -202,6 +202,7 @@ export function visitasDeCuenta(ws: WorkspaceRow) {
           paginas: d.total.pageviews,
           anteriores: d.previous?.visits ?? null,
           movil: d.mobileVisits,
+          porDia: d.days.map((x) => ({ dia: x.day, visitas: x.visits })),
           masVistas: d.pages.flatMap((p) => (p.path === null ? [] : [{ pagina: p.path, vistas: p.pageviews }])).slice(0, 3),
         };
       }),
@@ -220,7 +221,8 @@ const SOLO_CIFRAS = /^\D{0,6}\d(?:[\s-]?\d){3,11}\D{0,3}$/;
  * Solo los de las últimas 24 horas y posteriores a la vinculación del número:
  * lo que se dijo antes de verificarse, o con el número en otra cuenta, no sale.
  * Tampoco lo reservado que escribió una persona del equipo. `escrito`: lo escribió
- * el cliente, no es el título de un botón.
+ * el cliente (un mensaje o el formulario, que llega como `otro` con texto), no es
+ * el título de un botón.
  */
 export function historialDe(waId: string, wamid: string, ahora = Date.now()): { autor: 'cliente' | 'bot' | 'persona'; texto: string; escrito: boolean }[] {
   const numero = negocioGet<{ verified_at: number }>('SELECT verified_at FROM whatsapp_numbers WHERE wa_id = ?', waId);
@@ -236,5 +238,5 @@ export function historialDe(waId: string, wamid: string, ahora = Date.now()): { 
   )
     .reverse()
     .filter((m) => !SOLO_CIFRAS.test(m.texto) && !(m.autor === 'persona' && motivoReservado(m.texto, undefined)))
-    .map((m) => ({ autor: m.autor, texto: retirarDatos(m.texto).slice(0, MAX_TEXTO_HISTORIAL), escrito: m.autor === 'cliente' && m.tipo === 'texto' }));
+    .map((m) => ({ autor: m.autor, texto: retirarDatos(m.texto).slice(0, MAX_TEXTO_HISTORIAL), escrito: m.autor === 'cliente' && (m.tipo === 'texto' || m.tipo === 'otro') }));
 }
