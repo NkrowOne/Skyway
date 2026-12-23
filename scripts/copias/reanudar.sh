@@ -39,19 +39,19 @@ avisar_suspendidos() {
 
 # Lo que ha suspendido esta misma copia.
 reanudar_contenedores() {
-  local c mal=''
+  local c mal='' quedan=''
   (( ${#PAUSADOS[@]} + ${#PARADOS[@]} > 0 )) || return 0
-  for c in ${PAUSADOS[@]+"${PAUSADOS[@]}"}; do reanudar_uno pausa "$c" || mal+=" $c"; done
-  for c in ${PARADOS[@]+"${PARADOS[@]}"}; do reanudar_uno parado "$c" || mal+=" $c"; done
+  for c in ${PAUSADOS[@]+"${PAUSADOS[@]}"}; do reanudar_uno pausa "$c" || { mal+=" $c"; quedan+="pausa $c"$'\n'; }; done
+  for c in ${PARADOS[@]+"${PARADOS[@]}"}; do reanudar_uno parado "$c" || { mal+=" $c"; quedan+="parado $c"$'\n'; }; done
   PAUSADOS=(); PARADOS=()
-  # Con alguno pendiente, la lista se queda: la copia siguiente lo vuelve a intentar.
-  if [[ -n "$mal" ]]; then avisar_suspendidos "$mal"; else rm -f "$ESTADO_DIR/suspendidos"; fi
+  # Solo quedan apuntados los que siguen mal: uno que ya funciona no se vuelve a parar en la copia siguiente.
+  if [[ -n "$mal" ]]; then printf '%s' "$quedan" > "$ESTADO_DIR/suspendidos"; avisar_suspendidos "$mal"; else rm -f "$ESTADO_DIR/suspendidos"; fi
 }
 
 # Lo que dejó suspendido una copia que se cortó. Con el cerrojo tomado: no hay
 # otra en marcha, así que nada de la lista está así a propósito.
 reanudar_olvidados() {
-  local tipo c mal='' hubo=''
+  local tipo c mal='' quedan='' hubo=''
   [[ -s "$ESTADO_DIR/suspendidos" ]] || return 0
   while read -r tipo c; do
     if [[ "$tipo" == parado ]]; then
@@ -61,9 +61,9 @@ reanudar_olvidados() {
     fi
     sigue_suspendido "$tipo" "$c" || continue
     hubo=1
-    reanudar_uno "$tipo" "$c" || mal+=" $c"
+    reanudar_uno "$tipo" "$c" || { mal+=" $c"; quedan+="$tipo $c"$'\n'; }
   done < "$ESTADO_DIR/suspendidos"
-  if [[ -n "$mal" ]]; then avisar_suspendidos "$mal"; return 0; fi
+  if [[ -n "$mal" ]]; then printf '%s' "$quedan" > "$ESTADO_DIR/suspendidos"; avisar_suspendidos "$mal"; return 0; fi
   rm -f "$ESTADO_DIR/suspendidos"
   if [[ -n "$hubo" ]]; then
     warn "Una copia se cortó y dejó servicios en pausa o parados: ya funcionan otra vez."
