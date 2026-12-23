@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.77.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.78.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -238,6 +238,8 @@ server/src/
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
+  correoagentes.ts      lectura de los buzones propios por los agentes: avisos sin accesos y copias sin datos personales
+  textocorreo.ts        texto visible de un correo, y lo que se tapa antes de entregarlo
   avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes, respuestas por correo y los de `notifyAdmin`
   avisosporenviar.ts    los avisos de `notifyAdmin` cuyo correo aún no ha salido (esquema en `avisosporenviaresquema.ts`)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
@@ -269,6 +271,7 @@ server/src/
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
                         la clave de envío cifrada con `mail-secrets.key`, reintenta por SMTP si Mailway falla y
                         escribe `mail_log`
+  correosdevueltos.ts   correos a clientes que vuelven sin entregar: qué envío era, y a «Pendiente» (§6.10)
   cuentacorreo.ts       correo de una cuenta de cliente (§6.6): vista, buzones, alias, contraseñas, suspensión y
                         enlace de configuración, con la pertenencia comprobada en cada operación; la comparten el
                         Área de clientes y la pestaña «Correo» del panel
@@ -317,6 +320,7 @@ web/src/
   components/DeployBadge.tsx     señales de «hay una versión saliendo» (cinta y franja)
   components/DataMigrationModal.tsx  copia de datos desde una base externa
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
+  components/correo/             cada pestaña de `MailModal.tsx`, el webmail y los registros en Cloudflare
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
   conexiones.ts, pages/Conexiones.tsx  «Conexiones» (`/connections`, §6.10.1)
@@ -3928,6 +3932,12 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
+- Las formas corteses de decir que no («no, muchas gracias», «ya tenemos quien nos
+  lleva la web», también en catalán, gallego y euskera) son frases enteras
+  (`RECHAZO_CORTES`) y solo valen si nada de lo demás que escribe puede ser
+  interés (`PUEDE_INTERESAR`). Las leen la IA o una persona, a propósito: las que
+  no son rotundas («de momento no», «no lo vemos») y las quejas («esto es spam»,
+  «no he pedido esto»), que hay que conocer.
 - Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
   lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
   (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
@@ -3994,6 +4004,14 @@ como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
 si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
+Los correos a clientes vuelven al buzón de soporte, su remitente
+(`correosdevueltos.ts`). Se busca el envío en `mail_log` (misma dirección, 10
+días como máximo; entre varios, el que nombre el aviso) y se anota en
+`devuelto_at`, con el estado `failed`. El mensaje nace atendido y el envío sale
+en «Pendiente» (§6.10). Si no consta ningún envío, sigue siendo un mensaje que
+lee una persona. Una devolución nunca cambia la cuenta ni su etapa de impago:
+cualquiera puede escribir una.
+
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
 panel de Nubimio.
@@ -4030,6 +4048,45 @@ panel de Nubimio.
   ya sea cliente. Retirar solo borra el servicio
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
+
+#### Lectura del correo de Nubimio por los agentes (`correoagentes.ts`, `textocorreo.ts`)
+
+Los agentes que atienden la empresa leen los buzones propios (respuestas y
+soporte; nunca el de un cliente) sin poder entrar en una cuenta con lo que leen y
+sin recibir datos personales. Con la clave `ska_` de los agentes o la sesión o el
+token `sky_` de un administrador; ninguna otra clave la abre.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos y si está reservado. Sin remitente ni asunto |
+| `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
+| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
+| `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
+| `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
+
+Qué se entrega, en este orden:
+
+1. **Aviso automático** de Skyway (con su huella, `avisospropios.ts`) o de
+   netcup, Cloudflare, Backblaze, Anthropic o Let's Encrypt con DMARC correcto:
+   su texto, con los códigos, contraseñas, claves, correos, teléfonos, documentos
+   y cuentas tapados, y cada enlace como `[enlace a dominio]`. GitHub y Google no
+   están: sus avisos llevan texto de cualquiera. En los de Skyway, el nombre de un
+   negocio o de un cliente sale como `[negocio]`.
+2. **Reservado**: solicitudes de datos, reclamaciones, salud, despachos, menores y
+   quien no quiere que lo lea una IA. `423 reservado` con `motivo` y, en las de
+   datos, `plazo`. No pasa por la IA; lo abre una persona en el panel de Nubimio.
+3. **Lo demás**: una copia sin datos personales que hace la IA interna al
+   abrirlo y que el servidor comprueba sin IA. Antes de la primera, y otra vez si
+   cambian el modelo o las instrucciones, pasa los doce mensajes de prueba de Legal
+   (`pruebascopia.ts`): mientras falle alguno no se entrega ninguna copia, y
+   `GET /api/correo-agentes` dice cuáles (`prueba.fallan`). Si algo no pasa, `texto: null` y
+   `motivo` (`acceso`, si habla de un código, `sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
+   `politica`, mientras la política de privacidad de la web no lo diga).
+
+Ni el texto ni la copia se guardan o se registran. Cada apertura y cada cambio,
+también los rechazados, quedan en la actividad con el identificador, el motivo y
+el resultado. Tope: 60 aperturas por hora y 300 al día, con alerta `security`.
+El buzón no cambia: solo se usan los métodos de `METODOS_LECTURA`.
 
 #### 6.9.3 IA interna (`iainterna.ts`)
 
@@ -4176,7 +4233,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas).
@@ -4210,12 +4267,17 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   seguidas un 404, un error 5xx o más de 10 segundos sin respuesta. La petición
   va siempre al contenedor de Traefik, nunca a donde diga el DNS del cliente. Que
   el servidor entero no responda lo ve el vigía externo de Nubimio.
+- **Correos devueltos**: uno por destinatario, durante 30 días. Urgente si era un
+  aviso de renovación o de impago, el fin del contrato, el certificado de
+  supresión o el alta. Se quita al revisarlo o cuando el mismo tipo de aviso sale
+  a otra dirección de la cuenta. Si el corte por impago espera por esa devolución,
+  lo dice.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
   solo se sabe si existen.
 - **Sin abrir el panel** (`pendientesTick`, cada 10 minutos): abre una alerta, que
-  sale por los canales, para el disco, el correo que no sale, los topes de IA, los
+  sale por los canales, para el disco, el correo que no sale o que vuelve, los topes de IA, los
   modelos sin precio, los ciclos sin facturar, las activaciones atascadas, los
   dominios que dejan de apuntar aquí y los certificados que no se renuevan, y la
   cierra cuando el asunto desaparece; lo urgente manda además un correo al
@@ -4793,6 +4855,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
+| POST | `/workspaces/:id/overdue-notice/confirm` | admin (sesión) | Confirma que el cliente está avisado del impago por otra vía cuando el correo devolvió el aviso (`overdue_notice_returned` en la cuenta). `409 nothing_to_confirm` si no hay ninguno devuelto |
 | PUT | `/workspaces/:id/offers` | admin (sesión) | Anota que el cliente ha pedido dejar de recibir ofertas de otros servicios, o volver a recibirlas: `{ rejected, request }`, donde `request` dice cuándo y cómo lo pidió (queda en la auditoría). El estado se lee en `offers` de la cuenta ([PRESUPUESTOS.md](PRESUPUESTOS.md)) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
@@ -5241,7 +5304,14 @@ de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
-`overdue_held`. Siete días antes de la suspensión sale un **segundo aviso** con
+`overdue_held`. **Un aviso devuelto no ha avisado a nadie** (Legal, 23-12-2026):
+la suspensión y el fin del contrato esperan. `avisos_impago.correo_id` une cada
+aviso con su envío en `mail_log`, donde `correosdevueltos.ts` anota la
+devolución. El aviso sale de nuevo cuando la cuenta tiene otro correo de
+facturación (a la dirección que lo devolvió no se insiste), o una persona
+confirma en la ficha que el cliente está avisado
+(`POST /workspaces/:id/overdue-notice/confirm`). Desde entonces pasan al menos 7
+días hasta la suspensión y 30 hasta el fin del contrato. Siete días antes de la suspensión sale un **segundo aviso** con
 la misma fecha (tabla `recordatorios_impago`): una vez por factura, al menos 3
 días después del primero y con más de uno por delante. No es condición del
 corte: si falla, se reintenta cada 6 horas, queda la alerta interna y la fecha no
@@ -5536,7 +5606,8 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/services/:id/metrics/history` | +access | histórico de consumo del servicio (`?hours=`): CPU/RAM (media y pico), red y disco |
 
 **Consola de logs** (`web/src/components/LogViewer.tsx`, la misma en Logs,
-Despliegues y la copia de datos). La lista de Despliegues enseña solo
+Despliegues y la copia de datos; la lectura de cada línea, la búsqueda y qué se
+pinta, en `components/registros/`). La lista de Despliegues enseña solo
 compilación y despliegue; la salida de la aplicación está en Logs («Aplicación»)
 y se llega desde cada versión con «Ver la salida de la aplicación de esta
 versión».
@@ -6065,7 +6136,7 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
 | GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
-| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
+| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, contracted, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `plan.contracted` es `false` cuando la cuenta no tiene plan y el que sale es el predeterminado, que solo pone los límites. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
 
 Errores comunes de una petición con clave de gestión, en cualquier ruta:
 `401 gestion_key_invalid` (clave mal formada, desconocida o revocada),

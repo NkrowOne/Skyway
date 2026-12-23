@@ -199,7 +199,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
           <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
         ) : (
           <>
-            <p>Se cancelan todas sus suscripciones y el cliente recibe un correo: tiene 30 días para descargar sus datos.</p>
+            <p>Se cancelan todas sus cuotas y el cliente recibe un correo: tiene 30 días para descargar sus datos.</p>
             <p>Si queda consumo por cobrar, emite antes la última factura.</p>
           </>
         )}

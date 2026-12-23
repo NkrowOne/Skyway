@@ -262,9 +262,26 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const resultados = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
   const servidor = resultados.split(';', 1)[0].trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '');
   const nuestro = servidor !== '' && servidor === new URL(sessionUrl).hostname;
-  const autenticado = nuestro && (/\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados)));
+  // DKIM y SPF pueden ser correctos y de otro dominio: si DMARC dice que no coinciden con el remitente, no vale.
+  const autenticado =
+    nuestro && (/\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados) && !/\bdmarc=fail\b/i.test(resultados)));
   const remitente = autenticado ? 'comprobado' : Array.isArray(cabeceras) && cabeceras.length > 0 ? 'fallido' : 'sin_resultado';
   return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado, remitente };
+}
+
+/**
+ * ¿Comprobó nuestro servidor que lo envió ese dominio? Solo DMARC, y leyendo la
+ * cabecera por partes: el resto del texto (la dirección del sobre, un comentario)
+ * lo escribe quien envía y podría decir «dmarc=pass».
+ */
+export function dmarcCorrecto(cabeceras: unknown, sessionUrl: string, dominio: string): boolean {
+  const primera = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
+  const [quien, ...partes] = primera.replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '').split(';');
+  if (!dominio || quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return false;
+  const dmarc = partes.map((p) => p.trim()).filter((p) => /^dmarc\s*=/i.test(p));
+  if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass\b/i.test(dmarc[0])) return false;
+  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc[0])?.[1].toLowerCase().split('@').pop();
+  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
 }
 
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */

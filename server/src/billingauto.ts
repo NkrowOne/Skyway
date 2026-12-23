@@ -11,7 +11,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
+import { claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { pagoPorConfirmar } from './cobroporconfirmar';
@@ -143,7 +143,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   });
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
-  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  resolveAlertsByDedupe(claveCorteRetenido(workspaceId));
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_notice_failed`);
   resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId));
   resolveAlertsByDedupe(`ws:${workspaceId}:suspended`);
@@ -154,7 +154,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_cancelled_paid',
       title: `Cuenta cancelada regularizada — ${ws.name}`,
-      message: 'Pago recibido, pero la cuenta estaba cancelada: se reactivan la web y el correo, y las claves de IA y las suscripciones requieren alta manual (emitir claves nuevas y reactivar las suscripciones).',
+      message: 'Pago recibido, pero la cuenta estaba cancelada: se reactivan la web y el correo. Las claves de IA y las cuotas requieren un alta manual.',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
     auditSystem('dunning_cancelled_paid', ws.name, { type: 'workspace', id: workspaceId });
@@ -164,7 +164,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_reactivated',
       title: `Servicio reactivado — ${ws.name}`,
-      message: 'Pago regularizado: se reactivan la web, el correo, las claves de IA y las suscripciones suspendidas.',
+      message: 'Pago regularizado: se reactivan la web, el correo, las claves de IA y las cuotas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
     auditSystem('dunning_reactivated', ws.name, { type: 'workspace', id: workspaceId });
@@ -237,7 +237,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
     if (porPlazo <= stage || aviso !== 'cumplido') {
       avisar(stage); // reintenta el que no salió, o avisa de una factura nueva
       if (stage === 1 && avisarCliente) pedirRecordatorio({ workspaceId, vencidas: overdue, saldoCents, vencioMs: oldestDue }, nowMs);
-      if (porPlazo > stage && aviso === 'sin_enviar') alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente);
+      if (porPlazo > stage && (aviso === 'sin_enviar' || aviso === 'devuelto')) alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente, aviso === 'devuelto');
       return;
     }
   }
@@ -262,7 +262,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
       explanation: avisarCliente
-        ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las suscripciones.`
+        ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las cuotas.`
         : 'El aviso al cliente por correo está desactivado: el servicio no se suspenderá de forma automática.',
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
@@ -278,7 +278,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       workspaceId,
       type: 'ws_ai_suspended',
       title: `Servicio suspendido por impago — ${ws.name}`,
-      message: `Suspendidas la web, el correo, las claves de IA y las suscripciones por impago (${money}, ${daysOverdue} días).`,
+      message: `Suspendidas la web, el correo, las claves de IA y las cuotas por impago (${money}, ${daysOverdue} días).`,
       explanation: `Se reactivará automáticamente al pagar. El correo que llegue a los buzones se sigue recibiendo. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
     });
@@ -298,14 +298,14 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       workspaceId,
       type: 'ws_cancelled',
       title: `Cuenta cancelada por impago — ${ws.name}`,
-      message: `Claves revocadas y suscripciones canceladas tras ${daysOverdue} días de impago (${money}). La web y el correo siguen suspendidos.`,
+      message: `Claves revocadas y cuotas canceladas tras ${daysOverdue} días de impago (${money}). La web y el correo siguen suspendidos.`,
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
     });
     auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   }
   updateWorkspace(workspaceId, fields);
-  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  resolveAlertsByDedupe(claveCorteRetenido(workspaceId));
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
   resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId)); // con la cuenta ya suspendida no hay nada que recordar
   // El aviso de la etapa nueva sale DESPUÉS de guardarla.
@@ -326,7 +326,7 @@ function alertarPagoPorConfirmar(workspaceId: string, nombre: string, target: Et
 }
 
 /** El plazo se ha cumplido, pero el cliente no ha recibido el aviso: no se corta y se dice por qué. */
-function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean): void {
+function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean, devuelto: boolean): void {
   const paso = stage === 1 ? 'suspendido' : 'cancelado';
   fireWorkspaceAlert({
     severity: 'warning',
@@ -334,10 +334,12 @@ function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaI
     type: 'overdue_held',
     title: `Impago sin aviso enviado — ${nombre}`,
     message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${paso}: el cliente no ha recibido el aviso previo.`,
-    explanation: avisarCliente
-      ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
-      : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',
-    dedupeKey: `ws:${workspaceId}:overdue_held`,
+    explanation: devuelto
+      ? `El correo del cliente ha devuelto el aviso. Corrige el correo de facturación y el aviso saldrá de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
+      : avisarCliente
+        ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
+        : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',
+    dedupeKey: claveCorteRetenido(workspaceId),
   });
 }
 

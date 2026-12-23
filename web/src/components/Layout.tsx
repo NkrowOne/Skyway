@@ -1051,7 +1051,9 @@ export default function Layout() {
           scrolled && 'shadow-[0_10px_28px_-18px_rgb(var(--color-sombra)/0.9)]',
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        {/* En Inicio solo está la firma y no encoge: con `min-w-0`, entre 640 y 680 px el
+            buscador le tapaba la última letra. Cede el buscador, que sí puede. */}
+        <div className={cx('flex items-center gap-2.5', pageLabel ? 'min-w-0' : 'shrink-0')}>
           {/* Firma «nubimio_ Skyway». Dentro de una página, en el móvil estrecho
               solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
           <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">
@@ -1152,7 +1154,10 @@ export default function Layout() {
       <main
         // overscroll-contain: al tocar fondo el scroll no se encadena al
         // documento, que en iOS hacía rebotar la pantalla entera con la topbar.
-        className="flex-1 overflow-y-auto overscroll-y-contain"
+        // relative: sin él, un texto oculto (sr-only) de una página larga se
+        // colocaba fuera de <main> y alargaba el documento: al llegar al final,
+        // la pantalla entera se iba y quedaba vacía.
+        className="relative flex-1 overflow-y-auto overscroll-y-contain"
         onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 8)}
       >
         {/* La clave por ruta reinicia la animación de entrada al navegar (los searchParams no la relanzan). */}

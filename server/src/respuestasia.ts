@@ -47,6 +47,18 @@ const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|n
 
 /** Donde se denuncia un abuso o un fallo de seguridad. Llegan al buzón de soporte. */
 const BUZON_DE_ABUSO = /^(abuse|security|seguridad)@/;
+const MENOR =
+  /\b(?:menor(?:es)? de edad|menores|(?:soy|es) (?:un |una )?menor\b(?! (?:que|de lo|precio|coste|tamano))|tengo (?:[7-9]|1[0-7]) anos(?! (?:de|en|con|trabajando))|(?:1[0-7]|[1-9]) anos de edad|(?:nin[oa]s?|hij[oa]s?|niet[oa]s?|alumn[oa]s?|sobrin[oa]s?) de (?:1[0-7]|[1-9])(?: anos)?|(?:mi|mis|nuestr[oa]s?|su|sus) (?:hij[oa]s?|niet[oa]s?|nin[oa]s?|sobrin[oa]s?)|patria potestad|tutor(?:a|es)? legal(?:es)?)\b/;
+const RECLAMA = /\b(?:reclamacion(?:es)?|omic|facua|asociacion de consumidores|indemnizacion(?:es)?)\b/;
+const SIN_IA =
+  /\b(?:no|sin|ni|nunca|tampoco|dejad|oponer(?:me|nos)|opongo)\b[^.;\n]{0,60}\b(?:inteligencia artificial|ia|chatgpt|chatbots?|robots?|bots?|algoritmos?|sistemas? automatic[oa]s?)\b|\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) una persona\b|\b(?:no|without) (?:ai|artificial intelligence)\b/;
+
+/** Una reclamación, un menor o alguien que no quiere que lo lea una IA. Vale al llegar el correo y al abrirlo (`correoagentes.ts`). */
+export function reservaDeTexto(texto: string): 'legal' | 'menor' | 'sin_ia' | null {
+  const t = sinTildes(texto);
+  if (RECLAMA.test(t)) return 'legal';
+  return MENOR.test(t) ? 'menor' : SIN_IA.test(t) ? 'sin_ia' : null;
+}
 
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
 export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
@@ -56,11 +68,13 @@ export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>,
   // Una denuncia de abuso suele enviarla un programa: la IA la daría por automática, y lo automático no se avisa.
   if (RECLAMACION.test(texto) || c.para.some((d) => BUZON_DE_ABUSO.test(d))) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
-  return null;
+  const r = reservaDeTexto(texto);
+  // El panel de Nubimio no conoce más motivos que los suyos.
+  return r === 'menor' ? 'delicada' : r === 'sin_ia' ? 'ia' : r;
 }
 
 /** Lo que se sabe de quien escribe, para reconocer un despacho aunque use un correo gratuito. */
-function contextoDe(f: FilaRespuesta, c: Correo): string[] {
+export function contextoDe(f: FilaRespuesta, c: Pick<Correo, 'de'>): string[] {
   const o = f.slug ? getCaptacionOportunidad(f.slug) : undefined;
   const ficha = o ? [o.nombre, contactoDe(o).sector, contactoDe(o).web] : [];
   const cuentas = listWorkspaces().filter((w) => (w.billing_email ?? '').trim().toLowerCase() === c.de).map((w) => w.name);
