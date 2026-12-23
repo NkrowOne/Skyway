@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { rateLimit } from '../ratelimit';
@@ -315,6 +315,63 @@ const ACCION_EN_CURSO: Record<string, string> = {
 };
 
 /**
+ * Deja al host una copia, una comprobación, un ensayo o un kit, lo pida un
+ * administrador o la clave de los agentes (`routes/agentes.ts`), que solo pide las
+ * tres primeras. `solicitadoPor` queda en el fichero que lee el host.
+ */
+export function pedirCopias(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  peticion: Extract<PeticionCopias, { accion: 'copia' | 'comprobar' | 'ensayo' | 'kit' }>,
+  solicitadoPor: string,
+) {
+  // De aquí a escribir la petición no hay ningún `await`: dos peticiones
+  // simultáneas no pueden pasar las dos la comprobación de «ocupadas».
+  const situacion = situacionCopias();
+  if (!situacion.instalada) {
+    return reply.code(409).send({
+      error: 'Las copias externas no están configuradas. Configura el destino en Ajustes → Copias externas.',
+      code: 'copias_no_instaladas',
+    });
+  }
+  if (situacion.estado?.programacion?.activa === false) {
+    // Sin activar, el host no atiende las peticiones: se quedarían pendientes sin más.
+    return reply.code(409).send({
+      error:
+        'Las copias externas están desactivadas y el servidor no atiende las peticiones del panel. ' +
+        'Ejecuta «sudo skyway copias activar» en el servidor.',
+      code: 'copias_desactivadas',
+    });
+  }
+  if (situacion.ocupada) {
+    return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
+  }
+
+  let escrita: ReturnType<typeof escribirPeticion>;
+  try {
+    escrita = escribirPeticion(peticion, solicitadoPor);
+  } catch (err) {
+    req.log.error({ err }, 'No se ha podido escribir la petición de copias externas');
+    return reply.code(500).send({
+      error: 'No se ha podido registrar la petición en la carpeta de copias del servidor.',
+      code: 'peticion_no_registrada',
+    });
+  }
+  const detalle = [
+    `${escrita.id}: ${peticion.accion}`,
+    peticion.accion === 'kit' ? peticion.alcance : null,
+    peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
+    peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
+    ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.web, peticion.documento, peticion.ejecucion] : []),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  audit(req, 'copias_externas_peticion', { type: 'system', id: 'copias-externas', detail: detalle });
+  reply.code(202);
+  return { ok: true, peticion: { id: escrita.id, ...escrita.contenido } };
+}
+
+/**
  * Ajustes → Copias externas. El panel lee lo que escribe el host en
  * `<DATA_DIR>/copias/` y le deja peticiones; nunca ejecuta nada en el
  * servidor (ver `copiasexternas.ts`). Todo es del administrador; descargar el
@@ -352,7 +409,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         return reply.code(400).send({ error, code: 'peticion_no_valida' });
       }
       const body = parsed.data;
-      let peticion: PeticionCopias;
+      let peticion: Parameters<typeof pedirCopias>[2];
       if (body.accion === 'kit') {
         if (body.alcance === 'proyecto' && !body.proyecto) {
           return reply.code(400).send({ error: 'Indica el proyecto del kit.', code: 'peticion_no_valida' });
@@ -383,51 +440,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         peticion = { accion: body.accion };
       }
 
-      // De aquí a escribir la petición no hay ningún `await`: dos peticiones
-      // simultáneas no pueden pasar las dos la comprobación de «ocupadas».
-      const situacion = situacionCopias();
-      if (!situacion.instalada) {
-        return reply.code(409).send({
-          error: 'Las copias externas no están configuradas. Configura el destino en Ajustes → Copias externas.',
-          code: 'copias_no_instaladas',
-        });
-      }
-      if (situacion.estado?.programacion?.activa === false) {
-        // Sin activar, el host no atiende las peticiones: se quedarían pendientes sin más.
-        return reply.code(409).send({
-          error:
-            'Las copias externas están desactivadas y el servidor no atiende las peticiones del panel. ' +
-            'Ejecuta «sudo skyway copias activar» en el servidor.',
-          code: 'copias_desactivadas',
-        });
-      }
-      if (situacion.ocupada) {
-        return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
-      }
-
-      const user = currentUser(req);
-      let escrita: ReturnType<typeof escribirPeticion>;
-      try {
-        escrita = escribirPeticion(peticion, user?.email ?? 'desconocido');
-      } catch (err) {
-        req.log.error({ err }, 'No se ha podido escribir la petición de copias externas');
-        return reply.code(500).send({
-          error: 'No se ha podido registrar la petición en la carpeta de copias del servidor.',
-          code: 'peticion_no_registrada',
-        });
-      }
-      const detalle = [
-        `${escrita.id}: ${peticion.accion}`,
-        peticion.accion === 'kit' ? peticion.alcance : null,
-        peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
-        peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
-        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.web, peticion.documento, peticion.ejecucion] : []),
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      audit(req, 'copias_externas_peticion', { type: 'system', id: 'copias-externas', detail: detalle });
-      reply.code(202);
-      return { ok: true, peticion: { id: escrita.id, ...escrita.contenido } };
+      return pedirCopias(req, reply, peticion, currentUser(req)?.email ?? 'desconocido');
     });
 
     /**

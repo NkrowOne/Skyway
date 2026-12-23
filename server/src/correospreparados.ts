@@ -150,6 +150,9 @@ export async function prepararCorreo(
   return vista(fila(id));
 }
 
+/** Cómo va uno, sin abrir su contenido. */
+export const estadoCorreoPreparado = (id: string): CorreoPreparadoVista => vista(fila(id));
+
 /** Lee y descifra el correo, y comprueba que sigue siendo el que se aprobó. */
 async function abrir(f: Fila): Promise<{ de: string; mensaje: BrandMail; pdf: Buffer | null }> {
   if (f.vaciado_at !== null) throw new CorreoPreparadoError(410, 'expired', 'El contenido de este correo ya se ha eliminado.');
