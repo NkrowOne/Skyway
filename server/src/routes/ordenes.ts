@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
 import { dejarOrden, MAX_ORDENES_HORA, ordenesUltimaHora, ordenSchema, pausaPendiente, situacionOrdenes } from '../ordenes';
+import { situacionAccesos } from '../vigiaaccesos';
 
 /**
  * Deja una orden al host, la pida un administrador o la clave de los agentes
@@ -69,7 +70,7 @@ export async function ordenesRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);
 
-    secured.get('/api/system/ordenes', { preHandler: requireAdmin }, async () => situacionOrdenes());
+    secured.get('/api/system/ordenes', { preHandler: requireAdmin }, async () => ({ ...situacionOrdenes(), accesos: situacionAccesos() }));
 
     secured.post('/api/system/ordenes', { preHandler: requireAdmin }, async (req, reply) =>
       pedirOrden(req, reply, currentUser(req)?.id ?? 'desconocido'),

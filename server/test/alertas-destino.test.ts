@@ -51,7 +51,7 @@ const CON_FICHA = [
   'negocio',
 ];
 /** Se arreglan en el servidor: la alerta ya dice cómo. */
-const SIN_PANTALLA = ['proxy_no_reconocido', 'medidor', 'escudo_sin_proteccion'];
+const SIN_PANTALLA = ['proxy_no_reconocido', 'medidor', 'escudo_sin_proteccion', 'accesos_servidor'];
 
 const alerta = (type: string, extra: Partial<Parameters<typeof destinoDeAlerta>[0]> = {}) => destinoDeAlerta({ type, dedupe_key: null, service_id: null, project_id: null, ...extra });
 const existe = (enlace: string) => RUTAS.some((r) => r.test(enlace.split(/[?#]/)[0]));

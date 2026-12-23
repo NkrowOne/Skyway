@@ -1,3 +1,4 @@
+import { vigilarAccesosTick } from './vigiaaccesos';
 import { vigilarEscudoTick } from './vigiaescudo';
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
@@ -143,6 +144,8 @@ async function main(): Promise<void> {
     // (cada diez), para que el aviso llegue enseguida.
     setInterval(() => void vigilarEscudoTick(), 60_000).unref();
   }
+  // SSH y puertos abiertos: el servidor los lee cada día (scripts/accesos/accesos.sh).
+  setInterval(vigilarAccesosTick, 5 * 60_000).unref();
   // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
   iniciarRepasoCuadreStripe();
   // Pagos con Stripe cuyo aviso no ha llegado: también cada 15 minutos.

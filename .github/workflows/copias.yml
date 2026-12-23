@@ -54,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh .github/puerto-443.sh
+        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh scripts/accesos/accesos.sh .github/puerto-443.sh
       - name: El puerto 443 de la máquina
         run: bash .github/puerto-443.sh
       - name: Con qué herramientas se restaura cada copia
