@@ -19,6 +19,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   recomendaciones: ['se_borra', 'También si es el recomendado; un premio ya concedido queda sin decir de quién vino'],
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
   avisos_buzon: ['se_borra', 'Avisos de buzón casi lleno'],
+  buzones_cuenta: ['se_borra', 'Buzones contratados y creados'],
   avisos_por_enviar: ['se_borra', 'Avisos a la administración cuyo correo aún no ha salido'],
   alerts: ['se_borra', 'Avisos con el nombre de la cuenta'],
   projects: ['se_borra', 'Con sus servicios, volúmenes, bases y copias'],

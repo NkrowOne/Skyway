@@ -50,7 +50,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
+import { buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
+import { olvidarCorreoCuenta } from './cuentacorreo';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -570,8 +572,8 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
  * - Con una línea `web` en el mismo presupuesto, o repetido, ya están contados.
  * - Con un alta de la cuenta todavía abierta, son más buzones para ella (el caso
  *   de quien utiliza más direcciones de las que contrató al principio).
- * - Si la cuenta ya tiene correo en marcha, los buzones se crean en su ficha: el
- *   circuito no puede saber en qué dominio ni con qué nombres.
+ * - Si la cuenta ya tiene correo en marcha, sube su límite y los crea el cliente en
+ *   su Área: el circuito no puede saber en qué dominio ni con qué nombres.
  * - Si no, empieza el alta de «Solo correo».
  */
 export async function alCobrarBuzones(quoteId: string, workspaceId: string, cantidad: number): Promise<{ result: Record<string, unknown>; summary: string }> {
@@ -599,7 +601,10 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
   }
   const { client, summary } = await correoDeLaCuenta(workspaceId);
   if (client && summary.domains.length > 0) {
-    throw Object.assign(new Error('La cuenta ya tiene correo: crea los buzones nuevos en su ficha, en el dominio que indique el cliente.'), { definitivo: true });
+    // Si Mailway no responde, el trabajo se repite: el cliente ha pagado un buzón que todavía no puede crear.
+    await llevarBuzonesContratados(workspaceId, client.id);
+    olvidarCorreoCuenta(workspaceId);
+    return { result: { altaId: null, enSuArea: cantidad }, summary: 'el cliente los crea en su Área de clientes' };
   }
   return iniciarAltaDesdePresupuesto(quoteId, workspaceId, 'correo');
 }
@@ -1425,6 +1430,9 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   const domainId = a.mail_domain_id;
   if (!domainId) return a;
   const creados = buzonesCreados(a);
+  // El límite, antes que los buzones: así, cuando el cliente recibe el correo, solo puede crear los que ha contratado.
+  const cliente = buzonesPorLlevar(a.workspace_id) ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
+  if (cliente) await llevarBuzonesContratados(a.workspace_id, cliente.id);
   const guardar = () =>
     actualizar(a.id, { buzones_creados: JSON.stringify(creados), buzon_id: creados[0]?.id ?? null, buzon: creados[0]?.email ?? null });
   for (const nombre of buzonesPedidos(a) ?? [BUZON_POR_DEFECTO]) {

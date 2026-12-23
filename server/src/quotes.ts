@@ -40,6 +40,7 @@ import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './compa
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
 import {
+  buzonesPorUnidad,
   createInvoice,
   createProduct,
   updateProduct,
@@ -1880,6 +1881,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
     // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
     if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
     if (product !== prod && prod?.service_group) updateProduct(product.id, { service_group: prod.service_group });
+    // Y sigue dando los mismos buzones: si no, quien paga un precio pactado no podría crearlos (`buzonescontratados.ts`).
+    if (product !== prod && buzonesPorUnidad(prod) > 0) updateProduct(product.id, { mailboxes: buzonesPorUnidad(prod), extra_mailbox_product_id: prod!.extra_mailbox_product_id ?? null });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,

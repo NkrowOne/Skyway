@@ -4,6 +4,10 @@
  *
  * - Solo precio de venta (la tarifa del catálogo): nunca costes, notas ni lo
  *   que activa cada producto por dentro.
+ * - El buzón adicional se ofrece solo a la cuenta a la que le corresponde y hasta
+ *   lo que admite su plan de correo (`ofertaBuzonAdicional`), aunque su producto no
+ *   esté en el catálogo del Área: su precio depende de lo que ya tiene contratado.
+ *   Su cuota empieza siempre al cobrar.
  * - Toda ampliación es una solicitud (`kind: 'change'`) idempotente por
  *   `externalId` dentro de la cuenta. Con `autoQuoteUpgrades`, además, el
  *   presupuesto de la cuenta con esas líneas se crea y se envía solo, pero
@@ -16,6 +20,7 @@
 import { FastifyError, FastifyInstance } from 'fastify';
 import { ZodError, z } from 'zod';
 import { workspaceOverdueCents } from '../billingauto';
+import { ofertaBuzonAdicional } from '../buzonescontratados';
 import { getBillingProfile } from '../company';
 import { getProduct, listProducts } from '../db';
 import { ProvisionKind, parseProvision } from '../provision';
@@ -118,8 +123,9 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/portal/accounts/:ws/catalog', async (req) => {
     const ws = req.portalWorkspace!;
     const currency = accountCurrency(ws);
+    const buzon = ofertaBuzonAdicional(ws.id, currency);
     const items = listProducts(false)
-      .filter((p) => quotableProduct(p) && p.portal_offer === 1 && p.currency.toUpperCase() === currency)
+      .filter((p) => quotableProduct(p) && (p.portal_offer === 1 || p.id === buzon?.product.id) && p.currency.toUpperCase() === currency)
       .map((p) => {
         return {
           id: p.id,
@@ -132,6 +138,9 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
           interval: productInterval(p),
           unit: p.unit,
           taxRate: p.tax_exempt ? 0 : p.tax_rate,
+          // Es el buzón adicional de esta cuenta y cuántos puede pedir (null = sin máximo propio).
+          extraMailbox: p.id === buzon?.product.id,
+          maxQty: p.id === buzon?.product.id ? buzon.maxQty : null,
         };
       });
     return { currency: currency || getBillingProfile().currency, autoQuote: getQuoteSettings().autoQuoteUpgrades, items };
@@ -146,10 +155,16 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
     // Cada petición puede mandar un presupuesto al correo de facturación, que elige el cliente: tope por cuenta.
     if (!(await dentroDelLimite(req, reply, limiteAmpliaciones))) return reply;
     const currency = accountCurrency(ws);
+    const buzon = ofertaBuzonAdicional(ws.id, currency);
+    const buzonesPedidos = body.items.reduce((n, i) => n + (i.productId === buzon?.product.id ? i.qty : 0), 0);
+    if (buzon && buzonesPedidos > buzon.maxQty) {
+      const n = body.items.findIndex((i) => i.productId === buzon.product.id);
+      throw new QuoteError(400, 'validation', 'Revisa la cantidad.', { [`items.${n}.qty`]: `La cantidad máxima es ${buzon.maxQty}.` });
+    }
     // Antes de guardar nada: lo que no se ofrece en el Área de clientes no se pide por aquí.
     const lines = catalogQuoteLines(
       body.items.map((i) => ({ productId: i.productId, qty: i.qty })),
-      { currency, portalOnly: true },
+      { currency, portalOnly: true, tambien: buzon?.product.id },
     );
     const items = body.items.map((i) => ({ productId: i.productId, name: getProduct(i.productId)?.name ?? i.productId, qty: i.qty }));
     const resumen = items.map((i) => `· ${i.qty} × ${i.name}`).join('\n');
@@ -196,6 +211,7 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
             notesInternal: 'Creado automáticamente desde una petición de ampliación del Área de clientes.',
             lines,
             currency,
+            ...(buzonesPedidos > 0 ? { recurringStart: 'on_payment' as const } : {}),
           },
           AUTO_UPGRADE_ACTOR,
         );

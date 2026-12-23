@@ -4,6 +4,7 @@ import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
+import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
@@ -58,7 +59,7 @@ import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
-import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
+import { id, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -1190,6 +1191,13 @@ export function initDb(): void {
   // Catálogo por servicios: tipo «Correo» y servicio de cada producto (`catalogoesquema.ts`).
   ensureColumn('catalog_products', 'service_group', 'TEXT');
   ordenarCatalogoPorServicios(db);
+  // Buzones contratados: los que da cada producto y los que paga cada cuota (`buzonescontratados.ts`).
+  ensureColumn('catalog_products', 'mailboxes', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('catalog_products', 'extra_mailbox_product_id', 'TEXT REFERENCES catalog_products(id) ON DELETE SET NULL');
+  ensureColumn('workspace_subscriptions', 'mailboxes', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('workspace_subscriptions', 'mailboxes_extra', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('workspace_subscriptions', 'mailboxes_extra_until', 'INTEGER');
+  crearEsquemaBuzonesContratados(db);
   ensureQuoteStartSchema();
   // Vigilancia de los dominios de los servicios (bloque propio al final).
   ensureVigilanciaDominiosSchema();
@@ -4774,6 +4782,8 @@ const PRODUCT_COLUMNS = new Set([
   'first_charge_months',
   // Servicio al que pertenece: une el pago único y las cuotas de una misma venta.
   'service_group',
+  // Buzones que da cada unidad y el producto con el que se contrata uno más.
+  'mailboxes', 'extra_mailbox_product_id',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -4870,17 +4880,39 @@ export function getSubscription(subId: string): SubscriptionRow | undefined {
   return stmt('SELECT * FROM workspace_subscriptions WHERE id = ?').get(subId) as SubscriptionRow | undefined;
 }
 
-export function createSubscription(row: Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by'>): SubscriptionRow {
+/**
+ * Buzones que da cada unidad de un producto. Una unidad de los que activan
+ * buzones es un buzón, aunque el catálogo no lo repita.
+ */
+export function buzonesPorUnidad(p: ProductRow | undefined): number {
+  if (!p) return 0;
+  if ((p.mailboxes ?? 0) > 0) return p.mailboxes!;
+  return safeParse<{ kind?: unknown }>(p.provision ?? '', {})?.kind === 'mailboxes' ? 1 : 0;
+}
+
+type SubscriptionNueva = Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
+
+export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
   exigirCuentaViva(row.workspace_id);
-  const full: SubscriptionRow = { ...row, id: id('sub'), status_changed_at: row.started_at, paused_by: null, created_at: now() };
+  const full: SubscriptionRow = {
+    ...row,
+    id: id('sub'),
+    status_changed_at: row.started_at,
+    paused_by: null,
+    created_at: now(),
+    // Copiados al vender: cambiar después el catálogo no altera lo que ya se ha contratado.
+    mailboxes: buzonesPorUnidad(getProduct(row.product_id)),
+    mailboxes_extra: 0,
+    mailboxes_extra_until: null,
+  };
   stmt(
-    `INSERT INTO workspace_subscriptions (id, workspace_id, product_id, service_id, qty, unit_cents, currency, interval, status, anchor_day, started_at, cancelled_at, status_changed_at, paused_by, created_at)
-     VALUES (@id, @workspace_id, @product_id, @service_id, @qty, @unit_cents, @currency, @interval, @status, @anchor_day, @started_at, @cancelled_at, @status_changed_at, @paused_by, @created_at)`,
+    `INSERT INTO workspace_subscriptions (id, workspace_id, product_id, service_id, qty, unit_cents, currency, interval, status, anchor_day, started_at, cancelled_at, status_changed_at, paused_by, created_at, mailboxes)
+     VALUES (@id, @workspace_id, @product_id, @service_id, @qty, @unit_cents, @currency, @interval, @status, @anchor_day, @started_at, @cancelled_at, @status_changed_at, @paused_by, @created_at, @mailboxes)`,
   ).run(full);
   return full;
 }
 
-const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'paused_by']);
+const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'paused_by', 'mailboxes_extra', 'mailboxes_extra_until']);
 
 export function updateSubscription(subId: string, fields: Record<string, unknown>): void {
   // Todo cambio de estado deja fecha: el prorrateo de la baja depende de saberla.

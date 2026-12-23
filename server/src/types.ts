@@ -1054,6 +1054,10 @@ export interface ProductRow {
    * del cliente. Null = el producto es un servicio por sí mismo.
    */
   service_group?: string | null;
+  /** Buzones que da cada unidad mientras se paga su cuota (`buzonescontratados.ts`). 0 = ninguno. */
+  mailboxes?: number;
+  /** Producto con el que quien tiene este contrata un buzón más. Null = no se ofrece. */
+  extra_mailbox_product_id?: string | null;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */
@@ -1092,6 +1096,11 @@ export interface SubscriptionRow {
   /** Quién la pausó/canceló: 'dunning' (impago) o 'manual' (el operador). */
   paused_by: 'dunning' | 'manual' | null;
   created_at: number;
+  /** Buzones que da cada unidad, copiados del producto al contratar. */
+  mailboxes: number;
+  /** Buzones que ya no se renuevan, porque se ha bajado la cantidad, y están pagados hasta `mailboxes_extra_until`. */
+  mailboxes_extra: number;
+  mailboxes_extra_until: number | null;
 }
 
 /** Cargo puntual pendiente de incluir en la próxima factura del ciclo. */

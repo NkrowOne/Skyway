@@ -1,4 +1,5 @@
 import { avisosBuzonTick } from './avisosbuzon';
+import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
 import { aiPricesTick } from './aiprices';
 import { asistenteTick, cerrarMeses } from './asistente';
@@ -170,6 +171,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void renovacionesTick(nowDate.getTime());
   // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
   void avisosBuzonTick(nowDate.getTime());
+  // Buzones contratados: lo que paga cada cuenta y lo que aplica Mailway, cada 10 minutos. Sin esperarla y nunca lanza ni se solapa.
+  void buzonesContratadosTick(nowDate.getTime());
   // Documentos firmados: justificante y copia al cliente que no salieron a la
   // primera. Sin esperarla y nunca lanza ni se solapa.
   void documentosTick(nowDate.getTime());

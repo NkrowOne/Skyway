@@ -13,7 +13,8 @@
  * devuelven una sola vez: nunca se guardan, se auditan ni se registran.
  */
 import crypto from 'crypto';
-import { getMailwayLink, listWorkspaceProjects } from './db';
+import { buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
+import { getMailwayLink, listWorkspaceProjects, trasGuardar } from './db';
 import { checkOwnedSummary, isRefError } from './mailconnect';
 import {
   MailwayDomain,
@@ -268,6 +269,29 @@ async function aliasesDe(clientId: string, summary: MailwaySummary, timeoutMs: n
     .filter((a): a is CuentaCorreoAlias => a !== null);
 }
 
+/**
+ * Lleva a Mailway los buzones contratados de la cuenta. Lanza si Mailway no
+ * responde. Sin cambios, o sin correo todavía, no hace nada.
+ */
+export async function enviarBuzonesContratados(workspaceId: string): Promise<void> {
+  if (!buzonesPorLlevar(workspaceId)) return;
+  const clientId = await clienteDeCuenta(workspaceId);
+  if (clientId && (await llevarBuzonesContratados(workspaceId, clientId))) olvidarCorreoCuenta(workspaceId);
+}
+
+/** Igual, en segundo plano, al cambiar las cuotas de la cuenta. Lo que falle lo corrige la revisión (`buzonesContratadosTick`). */
+export function programarBuzonesContratados(workspaceId: string): void {
+  trasGuardar(() => {
+    olvidarCorreoCuenta(workspaceId);
+    void enviarBuzonesContratados(workspaceId).catch(() => undefined);
+  });
+}
+
+/** El límite de buzones de la cuenta: el de su plan o, si es menor, los que tiene contratados. */
+function limiteDeBuzones(workspaceId: string, delPlan: number): number {
+  return Math.min(delPlan, buzonesContratados(workspaceId) ?? delPlan);
+}
+
 const vistaCache = new Map<string, { at: number; vista: CuentaCorreoVista }>();
 
 /** Olvida la vista de una cuenta (tras cada escritura) o de todas. */
@@ -312,7 +336,7 @@ export async function vistaCorreoCuenta(workspaceId: string, opts: { canManage: 
     domains: s.domains.map((d) => ({ id: d.id, domain: d.domain, status: d.status, canCreate: admiteAltas(d) })),
     mailboxes: s.mailboxes.filter((m) => !esDireccionReservada(m.email)).map(vistaBuzon),
     aliases: aliases.filter((a) => !esDireccionReservada(a.address)),
-    limits: { maxMailboxes: s.plan?.maxMailboxes ?? 0, maxDomains: s.plan?.maxDomains ?? 0, maxAliases: s.plan?.maxAliases ?? 0 },
+    limits: { maxMailboxes: limiteDeBuzones(workspaceId, s.plan?.maxMailboxes ?? 0), maxDomains: s.plan?.maxDomains ?? 0, maxAliases: s.plan?.maxAliases ?? 0 },
     usage: {
       mailboxes: s.usage?.mailboxes ?? s.mailboxes.length,
       aliases: s.usage?.aliases ?? aliases.length,
@@ -374,8 +398,15 @@ export async function crearBuzon(
 ): Promise<{ mailbox: CuentaCorreoBuzon; password: string }> {
   // Antes de llamar a nadie: Mailway también la rechaza, pero no hace falta preguntarle.
   if (esDireccionReservada(input.localPart)) throw direccionReservada();
-  const { summary } = await contexto(ws.id);
+  const { clientId, summary } = await contexto(ws.id);
   if (!summary.domains.some((d) => d.id === input.domainId)) throw dominioNoEncontrado();
+  // También con un Mailway que todavía no aplica los contratados.
+  const contratados = buzonesContratados(ws.id);
+  if (contratados !== null && (summary.usage?.mailboxes ?? summary.mailboxes.length) >= contratados) {
+    olvidarCorreoCuenta(ws.id);
+    throw new CuentaCorreoError(409, 'mail_limit', 'Los buzones contratados ya están creados. Solicita un buzón adicional para crear otro.');
+  }
+  await llamar(() => llevarBuzonesContratados(ws.id, clientId), noDisponible);
   const password = generarContrasenaBuzon();
   const res = await llamar(
     () =>

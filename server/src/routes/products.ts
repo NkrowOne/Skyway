@@ -2,7 +2,8 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
-import { PRIMERA_CUOTA_MESES_MAX, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
+import { esBuzonAdicional } from '../buzonescontratados';
+import { PRIMERA_CUOTA_MESES_MAX, buzonesPorUnidad, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
 import { anotarRebaja, rebajaDeProducto } from '../avisoprecios';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
@@ -63,7 +64,23 @@ const productSchema = z.object({
   firstChargeMonths: z.coerce.number().int().min(0).max(PRIMERA_CUOTA_MESES_MAX).optional(),
   /** Servicio al que pertenece: el nombre que comparten su pago único y sus cuotas. Vacío = ninguno. */
   serviceGroup: z.string().trim().max(80).nullable().optional(),
+  /** Buzones que da cada unidad mientras se paga su cuota (`buzonescontratados.ts`). 0 = ninguno. */
+  mailboxes: z.coerce.number().int().min(0).max(1000).optional(),
+  /** Producto con el que quien contrata este añade un buzón. Vacío = no se ofrece. */
+  extraMailboxProductId: z.string().trim().max(60).nullable().optional(),
 });
+
+/**
+ * Los buzones se cuentan mientras se paga una cuota: en un pago único no habría
+ * hasta cuándo. Y el adicional tiene que poder venderse suelto. Mira solo lo que
+ * pide la petición; `propio` es el producto ya cambiado, que puede ser su propio adicional.
+ */
+function buzonesError(pide: { billingModel: string; mailboxes?: number; extraId?: string | null }, propio?: ProductRow): string | null {
+  if ((pide.mailboxes || pide.extraId) && pide.billingModel !== 'subscription') return 'Solo un producto de cuota puede incluir buzones.';
+  if (!pide.extraId) return null;
+  const extra = pide.extraId === propio?.id ? propio : getProduct(pide.extraId);
+  return extra && esBuzonAdicional(extra) ? null : 'El buzón adicional tiene que ser un producto a la venta con cuota anual, sin primera cuota aplazada, que incluya un buzón.';
+}
 
 /**
  * Una primera cuota aplazada solo tiene sentido en un producto de cuota fija:
@@ -127,6 +144,8 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
     portal_offer: p.portal_offer ? 1 : 0,
     first_charge_months: p.first_charge_months ?? 0,
     service_group: p.service_group ?? null,
+    mailboxes: buzonesPorUnidad(p),
+    extra_mailbox_product_id: p.extra_mailbox_product_id ?? null,
     tiers: tiers.map((t) => ({ up_to: t.up_to, unit_cents: t.unit_cents, flat_cents: t.flat_cents })),
     created_at: p.created_at,
   };
@@ -155,6 +174,7 @@ function cambiosDeCobro(antes: ProductRow, despues: ProductRow, tramos: boolean)
   const mesesDespues = despues.first_charge_months ?? 0;
   if (mesesAntes !== mesesDespues) partes.push(`primera cuota ${mesesAntes} → ${mesesDespues} meses`);
   if (tramos) partes.push('tramos de precio');
+  if (buzonesPorUnidad(antes) !== buzonesPorUnidad(despues)) partes.push(`buzones por unidad ${buzonesPorUnidad(antes)} → ${buzonesPorUnidad(despues)}`);
   const activaAntes = parseProvision(antes.provision).kind;
   const activaDespues = parseProvision(despues.provision).kind;
   if (activaAntes !== activaDespues) partes.push(`activa ${activaAntes} → ${activaDespues}`);
@@ -184,6 +204,8 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   if (body.portalOffer !== undefined) f.portal_offer = body.portalOffer ? 1 : 0;
   if (body.firstChargeMonths !== undefined) f.first_charge_months = body.firstChargeMonths;
   if (body.serviceGroup !== undefined) f.service_group = body.serviceGroup || null;
+  if (body.mailboxes !== undefined) f.mailboxes = body.mailboxes;
+  if (body.extraMailboxProductId !== undefined) f.extra_mailbox_product_id = body.extraMailboxProductId || null;
   return f;
 }
 
@@ -202,6 +224,8 @@ export async function crearProducto(req: FastifyRequest, reply: FastifyReply) {
   if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
   const cuotaBad = primeraCuotaError({ billingModel: body.billingModel, firstChargeMonths: body.firstChargeMonths ?? 0 });
   if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
+  const buzonesBad = buzonesError({ billingModel: body.billingModel, mailboxes: body.mailboxes, extraId: body.extraMailboxProductId });
+  if (buzonesBad) return reply.code(400).send({ error: buzonesBad, code: 'validation' });
   const p = createProduct({
     name: body.name,
     category: body.category,
@@ -221,8 +245,8 @@ export async function crearProducto(req: FastifyRequest, reply: FastifyReply) {
     active: body.active ? 1 : 0,
   });
   if (body.tiers) replaceTiers(p.id, body.tiers);
-  // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota y el servicio van después.
-  updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup }));
+  // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota, el servicio y los buzones van después.
+  updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup, mailboxes: body.mailboxes, extraMailboxProductId: body.extraMailboxProductId }));
   audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
   reply.code(201);
   return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };
@@ -256,6 +280,9 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
   }
   const fields = toRowFields(body);
   if (modelo !== 'subscription' && (p.first_charge_months ?? 0) > 0) fields.first_charge_months = 0;
+  // Igual con los buzones: un producto que deja de ser de cuota deja de darlos.
+  if (modelo !== 'subscription' && body.mailboxes === undefined) fields.mailboxes = 0;
+  if (modelo !== 'subscription' && body.extraMailboxProductId === undefined) fields.extra_mailbox_product_id = null;
   // Al recuperarlo vuelve a estar a la venta, salvo que la misma petición diga otra cosa:
   // archivarlo lo dejó inactivo, y un producto recuperado e inactivo no se podría contratar.
   const restored = body.archived === false && !!p.archived;
@@ -263,6 +290,8 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
     fields.archived = 0;
     if (body.active === undefined) fields.active = 1;
   }
+  const buzonesBad = buzonesError({ billingModel: modelo, mailboxes: body.mailboxes, extraId: body.extraMailboxProductId }, { ...p, ...fields } as ProductRow);
+  if (buzonesBad) return reply.code(400).send({ error: buzonesBad, code: 'validation' });
   const tramosAntes = listTiers(id);
   updateProduct(id, fields);
   if (body.tiers !== undefined) replaceTiers(id, body.tiers);

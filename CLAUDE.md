@@ -250,6 +250,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
   los acepte. La aceptación del administrador nunca cuenta como la del
   cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
+- **Buzones contratados** (`buzonescontratados.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.6): un cliente crea los buzones
+  que paga. El número sale siempre de sus cuotas (`buzonesContratados()`); `null` es
+  «nunca ha contratado por unidades» y manda su plan, y 0 es un límite de verdad. Sube
+  con el cobro y baja en la renovación. Nunca se elimina ni se suspende un buzón por
+  esto. El buzón adicional de cada cuenta lo dice el catálogo, nunca un precio escrito.
 - **Documentos y contratos** (`documentos.ts`, `routes/documentos.ts`,
   [docs/DOCUMENTOS.md](docs/DOCUMENTOS.md)): lo firmado no cambia; firmas y
   hechos solo se añaden (lo impide un disparador). La administración nunca firma
