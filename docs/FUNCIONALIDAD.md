@@ -5209,9 +5209,11 @@ siguen en la ficha de su cuenta (Facturación).
 «General», «Claves», «Correos», «Contratos» y «Presupuestos». Un enlace nombra la sección
 (`/settings#correo`, `/client-area#buzones`) y su pestaña sale de la tabla de
 `web/src/components/ajustes/pestanas.ts`; `?tab=` abre una pestaña entera. Una sección nueva se
-apunta en esa tabla. Un mensaje que envía a un ajuste lo nombra por su título («Ajustes → Canal de
-avisos») y, si es de un servicio, «Ajustes del servicio → Recursos»: lo comprueba
-`web/test/enlaces-internos.test.ts`.
+apunta en esa tabla. Una pestaña abierta no se desmonta al pasar a otra: lo escrito sin guardar sigue
+ahí, su pestaña lleva un punto (`useSinGuardar`, que llama cada formulario con su botón de guardar) y
+sus ventanas se retiran con ella; lo comprueba `scripts/pantallas/pestanas.mjs`. Un mensaje que envía a
+un ajuste lo nombra por su título («Ajustes → Canal de avisos») y, si es de un servicio, «Ajustes del
+servicio → Recursos»: lo comprueba `web/test/enlaces-internos.test.ts`.
 
 **Libros registro** (`librosregistro.ts`). Un Excel con las hojas
 `EXPEDIDAS_INGRESOS` y `RECIBIDAS_GASTOS` de la plantilla oficial de 2026, para
