@@ -3,7 +3,7 @@
  *
  * Un aviso a un cliente (su dominio caduca, tiene una factura vencida) puede
  * salir bien de Skyway y no llegar: la devolución entra horas después en el
- * buzón de soporte, el remitente de esos correos. Aquí se reconoce, se busca en
+ * buzón general o al de clientes, el remitente de esos correos. Aquí se reconoce, se busca en
  * el registro de envíos cuál era y se anota; `pendientes.ts` lo enseña hasta que
  * una persona lo revisa (Legal, 22-12-2026).
  *

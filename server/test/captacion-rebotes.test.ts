@@ -147,9 +147,9 @@ describe('GET /api/captacion/rebotes', () => {
     expect(await rebotes()).toEqual({ buzon: { leidoAt: null, error: null }, rebotes: [], retrasos: [] });
     const r = await conectar();
     expect(r.status).toBe(200);
-    expect(r.json.buzones.map((b: Json) => [b.uso, b.buzon])).toEqual([['captacion', null], ['soporte', null], ['envio', ENVIO]]);
+    expect(r.json.buzones.map((b: Json) => [b.uso, b.buzon])).toEqual([['captacion', null], ['soporte', null], ['clientes', null], ['envio', ENVIO]]);
     // Solo lee: no se crea ninguna clave para enviar desde él.
-    expect(r.json.buzones[2].puedeEnviar).toBe(false);
+    expect(r.json.buzones[3].puedeEnviar).toBe(false);
     expect(mw.apiKeys ?? []).toHaveLength(0);
     const antes = Date.now();
     expect((await rebotes()).buzon.leidoAt).toBeGreaterThanOrEqual(antes);

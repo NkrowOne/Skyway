@@ -895,7 +895,7 @@ function ClavesCaptacion() {
 // ---------- Buzones de captación y soporte ----------
 
 interface BuzonCaptacion {
-  uso: 'captacion' | 'soporte' | 'envio';
+  uso: 'captacion' | 'soporte' | 'clientes' | 'envio';
   buzon: string | null;
   leidoAt: number | null;
   error: string | null;
@@ -904,12 +904,13 @@ interface BuzonCaptacion {
 
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
   captacion: { titulo: 'Buzón de captación', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
-  soporte: { titulo: 'Buzón de soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
+  soporte: { titulo: 'Buzón general', texto: 'Los correos de cualquier persona. La copia de las respuestas de los negocios no se cuenta dos veces.' },
+  clientes: { titulo: 'Buzón de clientes', texto: 'Cambios, facturas y soporte, para Atención al cliente. Es opcional.' },
   envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos. Si llega alguno, el envío de propuestas se detiene ese día.' },
 };
 
 /**
- * Los tres buzones que Skyway lee en solo lectura. Basta la dirección: la
+ * Los buzones que Skyway lee en solo lectura. Basta la dirección: la
  * contraseña de aplicación la crea Skyway en Mailway y no la ve nadie.
  */
 function BuzonesCaptacion() {
@@ -1056,7 +1057,7 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
             ? 'Las respuestas a las propuestas dejarán de leerse y ninguna propuesta se cerrará por falta de respuesta.'
             : b.uso === 'envio'
               ? 'Skyway dejará de detectar los correos devueltos. Antes de cada envío habrá que revisar el buzón manualmente.'
-              : 'Los correos de soporte dejarán de verse en Skyway. Seguirán en el buzón.'
+              : 'Los correos de este buzón dejarán de verse en Skyway. Seguirán en el buzón.'
         }
         confirmLabel="Desconectar"
         loading={quitar.isPending}

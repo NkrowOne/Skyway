@@ -46,6 +46,7 @@ import {
   updateProduct,
   updateWorkspace,
 } from '../src/db';
+import { paradasVivas } from '../src/enviocomercialparadas';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { getQuote } from '../src/quotes';
 import { randomToken } from '../src/util';
@@ -83,6 +84,9 @@ interface CorreoFalso {
   at: number;
   auto?: string;
   dmarc?: boolean;
+  para?: string[];
+  /** El mismo mensaje en dos buzones lleva el mismo. */
+  mensaje?: string;
 }
 const jmap = { correos: [] as CorreoFalso[], metodos: [] as string[], caido: false };
 
@@ -110,9 +114,10 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
       .map((c) => ({
         id: c.id,
         from: [{ email: c.de }],
+        to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
-        messageId: [`${c.id}@cliente.es`],
+        messageId: [`${c.mensaje ?? c.id}@cliente.es`],
         references: ['propuesta@web.nubimio.test'],
         hasAttachment: false,
         textBody: [{ partId: '1' }],
@@ -683,6 +688,46 @@ describe('cierre', () => {
     expect(o.gmail).toMatchObject({ ofertaSugerida: 'correo', quote: { status: 'draft' } });
     expect(o['con-presupuesto'].alta).toEqual({ id: 'alw_1', estado: 'hecho' });
     expect(o.reciente.datos).toBeUndefined();
+  });
+
+  it('el buzón de clientes es opcional, y lo que llega a él se trata como soporte, aparte del general', async () => {
+    const usos = async () => (await call('GET', '/api/captacion/respuestas', con(claveLee))).json.buzones.map((b: Json) => b.uso);
+    expect(await usos()).toEqual(['captacion', 'soporte']);
+    expect((await call('GET', '/api/captacion-admin/buzones', admin())).json.buzones.map((b: Json) => b.uso)).toEqual(['captacion', 'soporte', 'clientes', 'envio']);
+    mw.mailboxes.push({ id: 'mbx_clientes', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'clientes', email: 'clientes@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+    expect((await call('POST', '/api/captacion-admin/buzones/clientes/conectar', admin(), { buzon: 'clientes@nubimio.test' })).status).toBe(200);
+    expect(await usos()).toEqual(['captacion', 'soporte', 'clientes']);
+    // El mismo identificador en dos buzones son dos mensajes.
+    const id = llega({ de: 'ana@cliente.es', buzon: SOPORTE, texto: 'Una consulta.' });
+    llega({ id, de: 'ana@cliente.es', buzon: 'clientes@nubimio.test', asunto: 'baja', texto: 'Quiero la baja de un buzón', para: ['web@nubimio.test'] });
+    const r = (await pendientes()).filter((x) => x.slug === null && x.tipo === 'soporte');
+    expect(r.map((x) => x.uso).sort()).toEqual(['clientes', 'soporte']);
+    expect(existeCaptacionBaja('correo', huellaBaja('correo', 'ana@cliente.es'))).toBe(false);
+    for (const x of r) await call('POST', `/api/captacion/respuestas/${x.id}/atendida`, con(claveLee), {});
+  });
+
+  it('la copia en el buzón general de la respuesta de un negocio no se cuenta dos veces', async () => {
+    mw.domains.push({ id: 'dom_w', clientId: 'cli_n', domain: 'web.nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
+    mw.mailboxes.push({ id: 'mbx_w', domainId: 'dom_w', domain: 'web.nubimio.test', localPart: 'respuestas', email: 'respuestas@web.nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+    expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', admin(), { buzon: 'respuestas@web.nubimio.test' })).status).toBe(200);
+    oportunidad('copia', 'presentada', {}, DIA);
+    const suyas = async () => (await pendientes()).filter((x) => x.slug === 'copia').map((x) => x.uso).sort();
+    const para = ['propuestas@web.nubimio.test'];
+    llega({ de: 'hola@copia.es', buzon: 'respuestas@web.nubimio.test', para, mensaje: 'copia-1' });
+    llega({ de: 'hola@copia.es', buzon: SOPORTE, para, mensaje: 'copia-1' });
+    expect(await suyas()).toEqual(['captacion']);
+    // Dirigido también al buzón general, o a él solo: es un mensaje suyo.
+    llega({ de: 'hola@copia.es', buzon: SOPORTE, para: [...para, SOPORTE] });
+    llega({ de: 'hola@copia.es', buzon: SOPORTE });
+    expect(await suyas()).toEqual(['captacion', 'soporte', 'soporte']);
+    // Con ese dominio en el «Para», pero sin que haya llegado a captación: una queja a abuse@ no se da por atendida.
+    llega({ de: 'abuse@proveedor.example', buzon: SOPORTE, para: ['abuse@web.nubimio.test'], asunto: 'Abuse report', texto: 'Feedback-Type: abuse' });
+    expect((await pendientes()).filter((x) => x.uso === 'soporte' && x.slug === null)).toHaveLength(1);
+    expect(paradasVivas(Date.now()).map((p) => p.causa)).toContain('queja');
+    // Sin poder leer el de captación, nada se da por copia.
+    await call('DELETE', '/api/captacion-admin/buzones/captacion', admin());
+    llega({ de: 'hola@copia.es', buzon: SOPORTE, para });
+    expect(await suyas()).toEqual(['captacion', 'soporte', 'soporte', 'soporte']);
   });
 
   it('quitar un buzón revoca su contraseña', async () => {

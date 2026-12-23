@@ -342,10 +342,10 @@ const FICHAS: readonly Ficha[] = [
   },
 ];
 
-/** Los dos buzones que se leen cada diez minutos: su estado ya lo lleva `captacionrespuestas.ts`. */
+/** Los buzones que se leen cada diez minutos: su estado ya lo lleva `captacionrespuestas.ts`. */
 function vistaDeBuzones(): Ficha[] {
-  const textos = { captacion: ['Buzón de captación', 'Respuestas de los negocios'], soporte: ['Buzón de soporte', 'Mensajes de los clientes'] } as const;
-  return (['captacion', 'soporte'] as const).map((uso) => ({
+  const textos = { captacion: ['Buzón de captación', 'Respuestas de los negocios'], soporte: ['Buzón general', 'Mensajes de cualquier persona'], clientes: ['Buzón de clientes', 'Cambios, facturas y soporte'] } as const;
+  return (['captacion', 'soporte', 'clientes'] as const).map((uso) => ({
     id: `buzon_${uso}`,
     grupo: 'correo',
     nombre: textos[uso][0],

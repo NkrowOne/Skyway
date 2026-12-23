@@ -55,8 +55,12 @@ import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto,
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
-export type UsoBuzon = 'captacion' | 'soporte';
-export const USOS_BUZON: readonly UsoBuzon[] = ['captacion', 'soporte'];
+/**
+ * `captacion`: lo que contestan los negocios. `soporte`: el buzón general (hola@), abierto a cualquiera.
+ * `clientes`: el que se da a los clientes (soporte@, con web@ y facturas@); es opcional y se trata como el general.
+ */
+export type UsoBuzon = 'captacion' | 'soporte' | 'clientes';
+export const USOS_BUZON: readonly UsoBuzon[] = ['captacion', 'soporte', 'clientes'];
 /** `envio`: el buzón que envía las propuestas (`captacionrebotes.ts`). Se conecta igual, pero no se contesta desde él. */
 export type UsoLeido = UsoBuzon | 'envio';
 export type TipoRespuesta = 'respuesta' | 'baja' | 'automatica' | 'sin_identificar' | 'soporte';
@@ -128,10 +132,12 @@ function vistaBuzon<U extends UsoLeido>(uso: U): VistaBuzon<U> {
   const a = ajuste(uso);
   return { uso, buzon: a?.buzon ?? null, leidoAt: a?.leidoAt ?? null, error: a?.error ?? null, puedeEnviar: !!a?.envio };
 }
-export const vistaBuzones = (): VistaBuzon[] => USOS_BUZON.map((uso) => vistaBuzon(uso));
+export const vistaBuzones = (): VistaBuzon[] =>
+  // El de clientes es opcional: sin conectar no es un fallo, y un panel anterior no lo conoce.
+  USOS_BUZON.map((uso) => vistaBuzon(uso)).filter((b) => b.uso !== 'clientes' || b.buzon);
 
-/** Para el panel de Skyway, también el de envío. El de Nubimio solo conoce los otros dos. */
-export const vistaBuzonesConEnvio = (): VistaBuzon<UsoLeido>[] => [...vistaBuzones(), vistaBuzon('envio')];
+/** Para el panel de Skyway: todos, también el de envío y los que faltan por conectar. */
+export const vistaBuzonesConEnvio = (): VistaBuzon<UsoLeido>[] => [...USOS_BUZON, 'envio' as const].map((uso) => vistaBuzon(uso));
 
 /** Credencial que ya no usa Skyway y sigue activa en Mailway: hay que revocarla allí. */
 export type SinRevocar = 'contrasena' | 'clave';
@@ -730,7 +736,7 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
   // Las reclamaciones y las peticiones de datos conservan su aviso, aunque lleven un código.
   const codigo = f.solicitud_id && !f.ia_motivo ? getRequest(f.solicitud_id)?.referencia : null;
   if (codigo) return { titulo: `Correo nuevo de la petición ${codigo}`, mensaje: `El cliente ha enviado un correo para su petición de cambio. El mensaje y sus archivos están ${EN_EL_PANEL}.` };
-  if (f.uso === 'soporte') return { titulo: 'Correo nuevo en el buzón de soporte', mensaje: `Está pendiente de respuesta. El mensaje y la respuesta sugerida están ${EN_EL_PANEL}.` };
+  if (f.uso !== 'captacion') return { titulo: `Correo nuevo en el buzón ${f.uso === 'clientes' ? 'de clientes' : 'general'}`, mensaje: `Está pendiente de respuesta. El mensaje y la respuesta sugerida están ${EN_EL_PANEL}.` };
   if (!nombre) {
     return {
       titulo: 'Respuesta sin identificar en el buzón de captación',
@@ -803,11 +809,11 @@ const claveSinLeer = (uso: UsoLeido) => `captacion:buzon_sin_leer:${uso}`;
 
 /** Sin leer el buzón, lo que llega no avisa a nadie: es la avería que hay que contar. */
 function avisarSinLeer(uso: UsoBuzon): void {
-  const cual = uso === 'soporte' ? 'soporte' : 'captación';
+  const cual = { captacion: 'de captación', soporte: 'general', clientes: 'de clientes' }[uso];
   fireAlert({
     severity: 'warning',
     type: 'captacion_buzon_sin_leer',
-    title: `No se puede leer el buzón de ${cual}`,
+    title: `No se puede leer el buzón ${cual}`,
     message: 'Skyway lleva más de una hora sin poder leerlo. Los mensajes que lleguen no generan ningún aviso hasta que se recupere.',
     explanation: 'Consulta el buzón directamente. El motivo figura en «Área de clientes» → «Buzones de respuestas», donde se puede volver a conectar. El aviso se cierra automáticamente con la primera lectura correcta.',
     dedupeKey: claveSinLeer(uso),
@@ -854,15 +860,35 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
   auditSystem('captacion_baja', `pedida por correo${c.autenticado ? '' : ' (remitente sin comprobar)'}`, { type: 'captacion_baja', id: slug ?? '-' });
 }
 
+/**
+ * La copia, en el buzón general, de lo que un negocio contesta a su propuesta. El «Responder a» de las propuestas
+ * es un alias del dominio de captación con dos destinos, el buzón de captación y el general, para que se pueda leer
+ * también a mano. Allí ya se trata: contarlo otra vez daría dos avisos y dos respuestas pendientes.
+ *
+ * El «Para» lo escribe quien envía, y al general llega también lo de otras direcciones de ese dominio (abuse@,
+ * postmaster@): solo es copia lo que ya se ha leído en captación (`leidos`, sus Message-ID). Sin esa prueba, o si va
+ * dirigido además al dominio del buzón general, se trata como cualquier otro: mejor dos veces que ninguna.
+ */
+function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlySet<string>): boolean {
+  const captacion = ajuste('captacion');
+  const general = ajuste('soporte');
+  if (uso !== 'soporte' || !captacion || captacion.error || !general || !c.messageId || !leidos.has(c.messageId)) return false;
+  const [suyo, nuestro] = [dominioDe(captacion.buzon), dominioDe(general.buzon)];
+  if (suyo === nuestro) return false;
+  const dominios = c.para.map(dominioDe);
+  return dominios.includes(suyo) && !dominios.includes(nuestro);
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo): void {
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlySet<string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
+  if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
   if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
   if (nuestra && esRemitentePropio(c.de) && apuntarAtendido(uso, c, () => consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt }))) return;
   // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
-  if (uso === 'soporte' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
+  if (uso !== 'captacion' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
   const solicitud = !nuestra && !c.automatico ? solicitudDelCorreo(c) : null;
@@ -956,7 +982,7 @@ let lecturaEnCurso: Promise<void> | null = null;
 let lecturaSiguiente: Promise<void> | null = null;
 
 /**
- * Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. Quien la pide mientras
+ * Lee lo nuevo de los buzones. Nunca lanza ni se solapa. Quien la pide mientras
  * hay otra en marcha espera y lee de nuevo: necesita lo que ha llegado hasta ahora.
  */
 export function respuestasCaptacionTick(now?: number): Promise<void> {
@@ -969,13 +995,18 @@ export function respuestasCaptacionTick(now?: number): Promise<void> {
 
 async function leerBuzones(now: number): Promise<void> {
   try {
+    // Captación va la primera en `USOS_BUZON`: al llegar al general ya se sabe qué ha entrado allí.
+    const enCaptacion = new Set<string>();
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
       if (!a) continue;
       try {
         await cerrarAvisosAnteriores(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
-        for (const c of correos) tratar(uso, c);
+        for (const c of correos) {
+          tratar(uso, c, enCaptacion);
+          if (uso === 'captacion' && c.messageId) enCaptacion.add(c.messageId);
+        }
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));
       } catch (err) {
@@ -1144,7 +1175,7 @@ export function bajaLeidaPorIa(f: FilaRespuesta, c: Correo): boolean {
   const de = normalizarCorreo(c.de);
   const slug = f.slug ?? (de ? oportunidadDe(de) : null);
   // A soporte también escriben clientes con otra dirección: sin un negocio con propuesta, no se toca.
-  if (!de || esCliente(slug, de) || enConversacion(slug) || (f.uso === 'soporte' && !slug)) return false;
+  if (!de || esCliente(slug, de) || enConversacion(slug) || (f.uso !== 'captacion' && !slug)) return false;
   // La que ya se registró al llegar esperaba solo a saber si era una queja.
   if (f.tipo !== 'baja' || !f.slug) {
     registrarBajaDe(slug, de);

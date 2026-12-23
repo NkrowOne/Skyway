@@ -56,6 +56,7 @@ import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
 import { crearTablasDeResenas } from './resenasgoogleesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
+import { admitirBuzonDeClientes } from './captacionesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
 import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
@@ -6475,7 +6476,7 @@ function ensureCaptacionSchema(): void {
     );
     CREATE TABLE IF NOT EXISTS captacion_respuestas (
       id TEXT PRIMARY KEY,
-      uso TEXT NOT NULL CHECK (uso IN ('captacion', 'soporte')),
+      uso TEXT NOT NULL CHECK (uso IN ('captacion', 'soporte', 'clientes')),
       jmap_id TEXT NOT NULL,
       slug TEXT,
       tipo TEXT NOT NULL CHECK (tipo IN ('respuesta', 'baja', 'automatica', 'sin_identificar', 'soporte')),
@@ -6551,6 +6552,7 @@ function ensureCaptacionSchema(): void {
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
+  admitirBuzonDeClientes(db);
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');
   // Cada vez que un agente abre un mensaje (`correoagentes.ts`): solo cuándo, para el tope por hora y por día.
   db.exec('CREATE TABLE IF NOT EXISTS correo_aperturas (at INTEGER NOT NULL)');
