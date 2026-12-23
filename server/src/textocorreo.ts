@@ -283,7 +283,8 @@ function enlace(url: string): string {
 }
 
 /** Una cadena sin espacios que parece un código, una clave o un identificador. */
-function pareceClave(t: string): boolean {
+function pareceClave(entera: string): boolean {
+  const t = entera.slice(0, 200);
   const s = t.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
   if (s.length < 6) return false;
   const letra = /\p{L}/u.test(s);
@@ -348,6 +349,7 @@ export function taparAccesos(texto: string): string {
 }
 
 const getDomainDe = (p: string): string | null => {
+  if (p.length > 200) return null;
   const s = p.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
   return /^(?:[a-z\d-]+\.)+[a-z]{2,24}$/i.test(s) && s.length <= 60 ? getDomain(s) : null;
 };
@@ -357,7 +359,7 @@ const getDomainDe = (p: string): string | null => {
 const VIA = '(?:calle|c/|cl\\.|avenida|avda\\.?|av\\.|plaza|plza\\.?|pza\\.?|paseo|pº|camino|carretera|ctra\\.?|ronda|travesia|travesía|urbanizacion|urbanización|poligono|polígono|glorieta|callejon|callejón|cuesta de|cuesta del|rua|rúa|carrer|rambla)';
 
 /** «28901 Getafe», «D-76185 Karlsruhe» o «Getafe (28901)». */
-const POBLACION = /(?<![\p{L}\d.,/:-])(?:[A-Z]{1,2}-)?\d{5}[ ,-]{1,3}(?!(?:EUR|USD|GB|MB|KB|TB)\b)\p{Lu}[\p{L}'’-]{2,}|\p{Lu}[\p{L}'’-]{2,}[ ,]{1,2}\(?\d{5}\)?\s*$/u;
+const POBLACION = /(?<![\p{L}\d.,/:-])(?:[A-Z]{1,2}-)?\d{5}[ ,-]{1,3}(?!(?:EUR|USD|GB|MB|KB|TB)\b)\p{Lu}[\p{L}'’-]{2,}|(?<![\p{L}'’-])\p{Lu}[\p{L}'’-]{2,}[ ,]{1,2}\(?\d{5}\)?\s*$/u;
 const SOLO_POSTAL = /^\s*(?:[A-Z]{1,2}-)?\d{5}(?:[ ,-]+\p{L}[\p{L} '’()-]{0,60})?\s*$/iu;
 
 /**
