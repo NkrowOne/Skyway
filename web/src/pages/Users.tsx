@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { coincide } from '../busqueda';
-import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
+import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, MenuFila, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, useToast } from '../components/ui';
 import { Columna, ordenarPor } from '../orden';
 import { Me, UserRole, UserSummary, Workspace } from '../types';
@@ -60,42 +60,6 @@ function llavesDe(u: UserSummary): string {
 }
 
 const REJILLA = 'lg:grid-cols-[minmax(0,1.15fr)_128px_minmax(0,1fr)_104px_36px] lg:gap-x-4';
-
-/** Las acciones de un usuario, en un menú: tres iconos por fila llenaban la lista, con «Eliminar» a un toque. */
-function MenuUsuario({ u, acciones }: { u: UserSummary; acciones: { texto: string; icono: React.ReactNode; onClick: () => void; peligro?: boolean; disabled?: boolean }[] }) {
-  const [abierto, setAbierto] = useState(false);
-  return (
-    <div className="relative shrink-0 lg:-mr-2 lg:justify-self-end">
-      <button
-        type="button"
-        onClick={() => setAbierto((v) => !v)}
-        className="press inline-flex rounded-md p-2 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-        aria-label={`Acciones de ${u.email}`}
-        aria-haspopup="menu"
-        aria-expanded={abierto}
-      >
-        <MoreHorizontal size={16} />
-      </button>
-      <Menu open={abierto} onClose={() => setAbierto(false)} className="w-[230px]">
-        {acciones.map((a) => (
-          <MenuItem
-            key={a.texto}
-            icon={a.icono}
-            danger={a.peligro}
-            disabled={a.disabled}
-            className="max-sm:py-2.5"
-            onClick={() => {
-              setAbierto(false);
-              a.onClick();
-            }}
-          >
-            {a.texto}
-          </MenuItem>
-        ))}
-      </Menu>
-    </div>
-  );
-}
 
 export default function UsersPage() {
   const toast = useToast();
@@ -307,8 +271,9 @@ export default function UsersPage() {
                       {acceso}
                     </span>
                     <span className="tnum whitespace-nowrap text-sub max-lg:hidden">{fmtDate(u.created_at)}</span>
-                    <MenuUsuario
-                      u={u}
+                    <MenuFila
+                      de={u.email}
+                      className="lg:-mr-2 lg:justify-self-end"
                       acciones={[
                         { texto: 'Editar', icono: <Pencil size={14} />, onClick: editar },
                         ...(conEnlace ? [{ texto: 'Enviar enlace de contraseña', icono: <Mail size={14} />, onClick: () => sendLink.mutate(u), disabled: enviandoA === u.id }] : []),

@@ -273,6 +273,50 @@ export function AccionesSecundarias({ acciones }: { acciones: Accion[] }) {
   );
 }
 
+export interface AccionDeFila extends Accion {
+  peligro?: boolean;
+  disabled?: boolean;
+  /** La acción tiene su botón en el ordenador: solo sale en el menú del móvil. */
+  soloMovil?: boolean;
+}
+
+/** Las acciones de una fila, en un menú: tres iconos por fila llenan la lista y dejan «Eliminar» a un toque. */
+export function MenuFila({ de, acciones, className }: { /** De quién son («Acciones de …»). */ de: string; acciones: AccionDeFila[]; className?: string }) {
+  const [abierto, setAbierto] = useState(false);
+  if (acciones.length === 0) return null;
+  return (
+    <div className={cx('relative shrink-0', acciones.every((a) => a.soloMovil) && 'sm:hidden', className)}>
+      <button
+        type="button"
+        onClick={() => setAbierto((v) => !v)}
+        className="press inline-flex rounded-md p-2 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
+        aria-label={`Acciones de ${de}`}
+        aria-haspopup="menu"
+        aria-expanded={abierto}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+      <Menu open={abierto} onClose={() => setAbierto(false)} className="w-[230px]">
+        {acciones.map((a) => (
+          <MenuItem
+            key={a.texto}
+            icon={a.icono}
+            danger={a.peligro}
+            disabled={a.disabled}
+            className={cx('max-sm:py-2.5', a.soloMovil && 'sm:hidden')}
+            onClick={() => {
+              setAbierto(false);
+              a.onClick();
+            }}
+          >
+            {a.texto}
+          </MenuItem>
+        ))}
+      </Menu>
+    </div>
+  );
+}
+
 /** Un parámetro de la dirección; vacío, se retira. */
 export function useParametro(nombre: string): [string, (valor: string) => void] {
   const [params, setParams] = useSearchParams();
@@ -325,4 +369,23 @@ export function useOrden<T>(columnas: readonly Columna<T>[], inicial: string): [
   const [pedido, poner] = useParametro('orden');
   const orden = useMemo(() => leerOrden(pedido, columnas, inicial), [pedido, columnas, inicial]);
   return [orden, (valor) => poner(valor === inicial ? '' : valor)];
+}
+
+/**
+ * Los datos de una fila en una línea, separados por un punto. El punto lo lleva delante cada dato y se
+ * recorta al empezar línea: si no caben en una, ninguna empieza ni acaba con un punto suelto. Los vacíos
+ * no salen, y un dato corto (una fecha, un importe) no se parte. Igual que en los paneles de Nubimio y Mailway.
+ */
+export function EnLinea({ datos }: { datos: readonly React.ReactNode[] }) {
+  return (
+    <span className="-ml-[1em] flex flex-wrap [clip-path:inset(0_0_0_1em)]">
+      {datos
+        .filter((d) => d !== null && d !== undefined && d !== false && d !== '')
+        .map((d, i) => (
+          <span key={i} className="relative min-w-0 pl-[1em] [overflow-wrap:anywhere] before:absolute before:left-[0.36em] before:content-['·']">
+            {typeof d === 'string' && d.length <= 24 ? d.replace(/ /g, '\u00a0') : d}
+          </span>
+        ))}
+    </span>
+  );
 }

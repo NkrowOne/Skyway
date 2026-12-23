@@ -107,6 +107,12 @@ try {
     await api('PATCH', `/api/users/${users.find((u) => u.email === c.correo).id}`, { password: CLAVE });
     await api('POST', `/api/workspaces/${workspace.id}/subscriptions`, { productId: product.id });
     await api('POST', `/api/workspaces/${workspace.id}/charges`, { label: `Trabajos en ${c.web}`, amountCents: c.unidad });
+    // Una factura en cada estado: borrador, emitida y cobrada.
+    for (const estado of [null, 'issued', 'paid']) {
+      const { invoice } = await api('POST', `/api/workspaces/${workspace.id}/invoices`, { lines: [{ label: `Web de ${c.web}.test`, unitCents: c.unidad, taxRate: 21 }] });
+      if (estado) await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'issued' });
+      if (estado === 'paid') await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'paid', paymentMethod: 'bank_transfer' });
+    }
     const { project } = await api('POST', '/api/projects', { name: c.web, workspaceId: workspace.id });
     await api('POST', `/api/projects/${project.id}/services`, { name: c.web.slice(0, 40), type: 'image', image: `registro.${c.web}.test/web:1.27-alpine` });
     await api('POST', `/api/projects/${project.id}/services`, { name: 'base-de-datos', type: 'database', template: 'postgres' });

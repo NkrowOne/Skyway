@@ -11,6 +11,7 @@ import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
+import { EnLinea } from '../components/listas';
 
 /*
  * Ajustes del «Área de clientes»: la conexión con la web pública (URL y claves
@@ -481,7 +482,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
                     <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activa' : 'Revocada'} />
                   </p>
                   <p className="text-xs text-subtle">
-                    Creada el {fecha(k.createdAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
                   </p>
                 </div>
                 {activa && (
@@ -623,7 +624,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
                     <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activa' : 'Revocada'} />
                   </p>
                   <p className="text-xs text-subtle">
-                    Creada el {fecha(k.createdAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
                   </p>
                 </div>
                 {activa && (
@@ -790,7 +791,7 @@ function ClavesCaptacion() {
                     {k.readsReplies && <StatusBadge tone="neutral" label="Lee las respuestas" />}
                   </p>
                   <p className="text-xs text-subtle">
-                    Creada el {fecha(k.createdAt)} · caduca el {fecha(k.expiresAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                    <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, `caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
                   </p>
                 </div>
                 {k.status === 'active' && (
