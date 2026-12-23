@@ -74,6 +74,8 @@ export interface FireAlertInput {
   repetirTrasMs?: number;
   /** No enviar a canales externos (solo campana in-app). */
   quiet?: boolean;
+  /** Enviarla también con el servidor en espera (`espera.ts`). */
+  aunEnEspera?: boolean;
   /**
    * Despliegue correcto al que volvía el despliegue fallido o interrumpido: la
    * alerta ofrece «Volver a esta versión» en vez de «Desplegar» (la cabeza).
@@ -113,6 +115,7 @@ export function fireAlert(input: FireAlertInput): boolean {
       explanation: input.explanation,
       project: project?.name ?? null,
       service: service?.name ?? null,
+      aunEnEspera: input.aunEnEspera,
     });
   }
   return true;

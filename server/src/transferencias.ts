@@ -23,6 +23,7 @@ import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
 import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { siActivo } from './esperavigia';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
@@ -506,7 +507,7 @@ export function programarLecturaQonto(): void {
 }
 
 export function iniciarRepasoQonto(): void {
-  setInterval(() => void sincronizarQonto().catch(() => undefined), REPASO_MS).unref();
+  setInterval(() => void siActivo(() => sincronizarQonto()).catch(() => undefined), REPASO_MS).unref();
 }
 
 /** Los últimos ingresos procesados, para la pantalla de ajustes. */
