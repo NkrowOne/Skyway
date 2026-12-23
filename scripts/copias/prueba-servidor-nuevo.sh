@@ -273,10 +273,6 @@ services:
   traefik:
     dns: ["127.0.0.1"]
 YAML
-  # Solo en las máquinas de GitHub que ya tienen ocupado el 443 (.github/puerto-443.sh):
-  # la entrada escucha en esta dirección y no en todas.
-  [[ -z "${PRUEBA_ENTRADA:-}" ]] || printf '    ports: !override ["%s:80:80", "%s:443:443", "%s:443:443/udp"]\n' \
-    "$PRUEBA_ENTRADA" "$PRUEBA_ENTRADA" "$PRUEBA_ENTRADA" >> "$SRV/Skyway/docker-compose.override.yml"
 }
 descargar_skyway
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"

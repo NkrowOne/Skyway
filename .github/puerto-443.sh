@@ -19,6 +19,3 @@ sed -i -E 's/^( *- ")0\.0\.0\.0:/\1127.0.0.1:/' docker-compose.yml
 ss_real="$(command -v ss)"
 printf '#!/bin/sh\n%s "$@" | grep -v "127[.]0[.]0[.]2:443 "\n' "$ss_real" | sudo tee /usr/local/bin/ss
 sudo chmod 755 /usr/local/bin/ss
-# La entrada de las webs dice su dirección en el docker-compose.yml y ese ajuste
-# de Docker no la cambia: la prueba la escribe en los ajustes locales de Compose.
-echo 'PRUEBA_ENTRADA=127.0.0.1' >> "$GITHUB_ENV"
