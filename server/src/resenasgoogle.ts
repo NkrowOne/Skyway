@@ -21,6 +21,9 @@ export const TOPE_DIARIO = 200;
 const DIAS_RECUENTO = 62;
 export const RUTA_RESENAS = '/.nubimio/resenas';
 
+/** La web muestra las reseñas ahora: las admite y el negocio ha elegido su ficha. */
+export const muestraResenas = (s: ServiceRow): boolean => admiteResenas(s) && fichaDe(s.id) !== undefined;
+
 /** Una clave de Google Maps. Solo se comprueba la forma: probarla gastaría un uso. */
 export const CLAVE_MAPS_RE = /^AIza[A-Za-z0-9_-]{35}$/;
 

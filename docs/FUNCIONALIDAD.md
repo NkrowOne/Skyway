@@ -4373,10 +4373,21 @@ seguir: repetir no duplica nada.
   el correo le enseñan antes la maqueta y le ofrecen la ronda de ajustes que
   incluyen las condiciones: se aplican en la maqueta, de la que se copia. Hasta
   entonces tampoco recibe los registros A y CNAME. Una maqueta con formularios,
-  marcos, cookies o cualquier recurso de otra web (programas, imágenes, letras o
+  marcos (salvo el del mapa tras su botón), cookies o cualquier recurso de otra web (programas, imágenes, letras o
   estilos, también desde una hoja CSS) no encaja en el modelo: el alta pasa a
   `atencion`. Confirmar el aviso reanuda el alta solo si se detuvo por ese motivo. `CUENTA_VISITAS` añade el párrafo de estadísticas y va siempre a la
   par de `visitas` en `asegurarWeb`.
+- **Aviso de cookies** (`cookiesweb.ts`): solo en las webs que lo necesitan. Si una
+  página lleva un bloque `data-cookies-bloque` (un mapa de Google, o las reseñas con
+  la ficha ya elegida), se añaden el aviso, los enlaces del pie, `cookies.html`, el
+  programa `aviso-cookies.js` y los párrafos del aviso legal, y se activa
+  `config.pruebaCookies`. Todo va entre marcas `nubimio:cookies`, así que repetirlo no
+  duplica nada. `rehacerCookies` lo pone al día y despliega la web cuando el negocio
+  elige o quita su ficha, o la administración apaga las reseñas. Con una profesión
+  regulada no hay aviso al entrar: el mapa solo se carga con su botón, y no caben las
+  reseñas. La pieza y sus textos son del kit de skyway-tools (`server/cookies/ORIGEN.json`
+  dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
+  Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del

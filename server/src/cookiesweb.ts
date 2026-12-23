@@ -29,6 +29,8 @@ const COMPROBADAS: Partial<Record<Herramienta, { fecha: string; cookies: Cookie[
 };
 
 const BLOQUE = /\bdata-cookies-bloque="([^"]*)"/g;
+const bloquesDe = (paginas: string[]): string[] => [...new Set(paginas.flatMap((p) => [...p.matchAll(BLOQUE)].map((m) => m[1])))];
+export const tieneResenas = (paginas: string[]): boolean => bloquesDe(paginas).includes('resenas');
 const INICIO = '<!--nubimio:cookies-->';
 const FIN = '<!--/nubimio:cookies-->';
 const marcado = (html: string): string => `${INICIO}${html}${FIN}`;
@@ -43,7 +45,7 @@ export const sinAvisoDeCookies = (html: string): string => html.split(INICIO).ma
  * elegido su ficha de Google; sin ella, su apartado no se enseña y no hay permiso que pedir.
  */
 export function ajustesDeCookies(paginas: string[], o: { delicada: boolean; resenas: boolean }): AjustesCookies | null {
-  const usadas = [...new Set(paginas.flatMap((p) => [...p.matchAll(BLOQUE)].map((m) => m[1])))].filter((id) => id !== 'resenas' || o.resenas).sort() as Herramienta[];
+  const usadas = bloquesDe(paginas).filter((id) => id !== 'resenas' || o.resenas).sort() as Herramienta[];
   if (usadas.length === 0) return null;
   const miradas = usadas.map((id) => COMPROBADAS[id]);
   const falta = usadas.find((_, i) => !miradas[i]);

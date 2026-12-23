@@ -125,6 +125,7 @@ import { MAILWAY_SETTING, ensureClient, resetMailwayCaches, workspaceExternalRef
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
+import { guardarFicha, quitarFicha } from '../src/resenasgoogle';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
@@ -787,7 +788,6 @@ describe('aviso legal de la web', () => {
     expect(fueraDelModelo('<iframe src="https://mapa.test">')).toContain('incrustado');
     expect(fueraDelModelo('<script src="https://otra.test/a.js"></script>')).toContain('otra web');
     expect(fueraDelModelo('document.cookie = "a=1"')).toContain('cookies');
-    expect(fueraDelModelo('<section data-cookies-bloque="resenas" hidden>')).toContain('aviso de cookies');
     expect(fueraDelModelo('<script src="sitio.js" defer></script><a href="https://otra.test">x</a>')).toBeNull();
     // Lo que se descarga de otra web le da la IP del visitante, venga de donde venga.
     for (const externo of [
@@ -871,22 +871,26 @@ describe('aviso de cookies de la web', () => {
     const antes = await leer(id, 'index.html');
     expect(antes).not.toContain('data-cookies-ajustes');
     expect(getService(id)!.config).not.toHaveProperty('pruebaCookies');
+    expect(getService(id)!.config).toMatchObject({ resenasGoogle: true });
     expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
 
     const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
     const previos = despliegue();
-    expect(await rehacerCookies(id, { resenas: true })).toBe(true);
-    expect(await rehacerCookies(id, { resenas: true })).toBe(false);
+    guardarFicha(id, 'ChIJN1t_tDeuEmsRUsoyG83frY4');
+    expect(await rehacerCookies(id)).toBe(true);
+    expect(await rehacerCookies(id)).toBe(false);
     expect(despliegue()).toBe(previos + 1);
     expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
     expect(await leer(id, 'cookies.html')).toContain('Google');
     expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
 
-    expect(await rehacerCookies(id, { resenas: false })).toBe(true);
+    quitarFicha(id);
+    expect(await rehacerCookies(id)).toBe(true);
     expect(await leer(id, 'index.html')).toBe(antes);
     expect(await rutas(id)).not.toContain('cookies.html');
     expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
-    await expect(rehacerCookies('svc_0000000000000000', { resenas: true })).rejects.toThrow('todavía no está publicada');
+    // Una web que no viene de un alta lleva su propio aviso.
+    expect(await rehacerCookies(maquetaId)).toBe(false);
   });
 });
 

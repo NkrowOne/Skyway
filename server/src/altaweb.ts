@@ -50,7 +50,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { AjustesCookies } from './cookies/kit';
-import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos } from './cookiesweb';
+import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos, tieneResenas } from './cookiesweb';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { aplicarDnsDominios } from './cloudflaredns';
@@ -126,6 +126,7 @@ import {
 } from './registrador';
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
 import { redireccionesGuardadas } from './redireccionesweb';
+import { muestraResenas } from './resenasgoogle';
 import { borrarRuta, escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { webResponde } from './sondaweb';
 import { esProveedorDeCorreo } from './proveedorescorreo';
@@ -1285,7 +1286,7 @@ function maquetaDe(a: AltaRow): ServiceRow {
 }
 
 /** El servicio de la web, sin archivos todavía, en el proyecto del cliente. */
-function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow): ServiceRow {
+function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow, resenasGoogle: boolean): ServiceRow {
   const dominio = a.dominio!;
   // La misma regla que para un cliente: nunca un nombre de Mailway ni uno reservado por el operador.
   const claim = { projectId: proyectoId, serviceId: null, isAdmin: false };
@@ -1300,6 +1301,8 @@ function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow): 
     port: 80,
     staticSite: redirecciones.length > 0 ? { redirecciones } : {},
     visitas: CUENTA_VISITAS ? 'auto' : false,
+    // Con esto el negocio puede elegir su ficha en el Área de clientes.
+    resenasGoogle: resenasGoogle || undefined,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
@@ -1359,7 +1362,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     proyectoId = a.proyecto_id!;
   }
   // Si un corte la dejó a mitad, se continúa en la misma: los archivos se vuelven a copiar enteros.
-  const servicio = creada ?? crearServicioWeb(a, proyectoId, maqueta);
+  const servicio = creada ?? crearServicioWeb(a, proyectoId, maqueta, tieneResenas(paginasHtml));
   a = getAlta(a.id)!;
   guardarPrueba(servicio, cookies);
   const { domains, staticSite } = servicio.config as ImageConfig;
@@ -1426,17 +1429,18 @@ async function escribirLegales(servicioId: string, negocio: string, aviso: Datos
 }
 
 /**
- * Pone el aviso de cookies al día en una web ya publicada, cuando el negocio elige o quita su ficha de Google, y la
- * vuelve a desplegar. Si no cambia nada, no hace nada. `resenas`: hay una ficha elegida.
+ * Pone el aviso de cookies al día en una web ya publicada, cuando el negocio elige o quita su ficha de Google o la
+ * administración apaga las reseñas, y la vuelve a desplegar. No hace nada si no cambia nada, ni en una web que no se
+ * publicó desde un alta: esa lleva su propio aviso (`docs/cookies.md` de skyway-tools).
  */
-export async function rehacerCookies(servicioId: string, o: { resenas: boolean }): Promise<boolean> {
+export async function rehacerCookies(servicioId: string): Promise<boolean> {
   const servicio = getService(servicioId);
   const a = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE servicio_id = ?', servicioId);
-  if (!servicio || !a?.web_at) throw new AltaError(409, 'web_sin_publicar', 'La web todavía no está publicada.');
+  if (!servicio || !a?.web_at) return false;
   if (enCurso.has(a.id)) throw new AltaError(409, 'web_ocupada', 'La web se está publicando. Prueba de nuevo en un minuto.');
   enCurso.add(a.id);
   try {
-    return await cambiarCookies(a, servicio, o.resenas);
+    return await cambiarCookies(a, servicio, muestraResenas(servicio));
   } finally {
     enCurso.delete(a.id);
   }

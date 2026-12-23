@@ -7,6 +7,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { guardarSecreto, secretoIlegible } from '../ajustessecretos';
 import { audit } from '../audit';
+import { AltaError, rehacerCookies } from '../altaweb';
 import { requireAdmin, requireSession } from '../auth';
 import { listWorkspaceProjects } from '../db';
 import { FalloEnlace, placeIdDeEnlace } from '../enlacegoogle';
@@ -71,7 +72,16 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
     if ('fallo' in r) return portalError(reply, r.fallo === 'sin_respuesta' ? 502 : 400, r.fallo === 'sin_respuesta' ? 'google_unreachable' : 'link_invalid', FALLO[r.fallo]);
     // Se ha esperado a Google: la web puede haberse eliminado mientras tanto.
     if (!suya(req)) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
+    const anterior = fichaDe(web.id);
     guardarFicha(web.id, r.placeId);
+    try {
+      // Sin su aviso de cookies, la web no puede enseñar nada de Google.
+      await rehacerCookies(web.id);
+    } catch (err) {
+      if (!anterior) quitarFicha(web.id);
+      if (err instanceof AltaError) return portalError(reply, err.status, err.code, err.message);
+      throw err;
+    }
     portalAudit(req, 'portal_resenas_elegida', { type: 'service', id: web.id, detail: web.name });
     return vista(web);
   });
@@ -79,7 +89,11 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
   app.delete(`${base}/:id`, { preHandler: requirePortalOwner }, async (req, reply) => {
     const web = suya(req);
     if (!web) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
-    if (quitarFicha(web.id)) portalAudit(req, 'portal_resenas_quitada', { type: 'service', id: web.id, detail: web.name });
+    if (quitarFicha(web.id)) {
+      portalAudit(req, 'portal_resenas_quitada', { type: 'service', id: web.id, detail: web.name });
+      // La ficha ya no se usa: si el aviso no se puede quitar ahora, la web sigue siendo correcta.
+      await rehacerCookies(web.id).catch((err) => req.log.warn({ err }, 'El aviso de cookies de la web no se ha actualizado'));
+    }
     return vista(web);
   });
 }

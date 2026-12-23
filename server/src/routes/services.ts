@@ -11,6 +11,7 @@ import {
   requireAuth,
   requireSession,
 } from '../auth';
+import { rehacerCookies } from '../altaweb';
 import { audit } from '../audit';
 import { cloudflareConfigurado } from '../cloudflareconfig';
 import { rechazarSiCortado } from '../cortado';
@@ -1218,6 +1219,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     }
     if (!!newCfg.resenasGoogle !== !!oldCfg.resenasGoogle) {
       audit(req, 'service_resenas', { type: 'service', id, detail: `${updated.name}: ${newCfg.resenasGoogle ? 'activadas' : 'desactivadas'}` });
+      await rehacerCookies(id).catch((err) => req.log.warn({ err }, 'El aviso de cookies de la web no se ha actualizado'));
     }
     if (cambiaOrigenGit) {
       audit(req, 'service_git_origin', {

@@ -29,7 +29,7 @@ export type Categoria = keyof typeof CATEGORIAS;
 const HERRAMIENTAS = {
   medicion: { categoria: "analitica", nombre: "", origenes: [] },
   mapa: { categoria: "externo", nombre: "Google Maps", que: "el mapa", quien: "Google", boton: "Ver el mapa", enlace: "Abrir en Google Maps", origenes: ["https://www.google.com"] },
-  resenas: { categoria: "externo", nombre: "Google Maps", que: "las reseñas", origenes: ["https://maps.googleapis.com", "https://places.googleapis.com"] },
+  resenas: { categoria: "externo", nombre: "Google Maps", que: "las reseñas", origenes: ["https://maps.googleapis.com", "https://places.googleapis.com", "https://fonts.googleapis.com", "https://fonts.gstatic.com", "https://lh3.googleusercontent.com", "https://maps.gstatic.com"] },
   youtube: { categoria: "externo", nombre: "YouTube", que: "los vídeos", quien: "YouTube, de Google", boton: "Ver el vídeo", enlace: "Ver en YouTube", origenes: ["https://www.youtube-nocookie.com"] },
 } as const satisfies Record<string, { categoria: Categoria; nombre: string; origenes: readonly string[]; que?: string; quien?: string; boton?: string; enlace?: string }>;
 export type Herramienta = keyof typeof HERRAMIENTAS;
@@ -164,17 +164,17 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
   const tabla: Cookie[] = [
     ...(delicada ? [] : [{ nombre: CLAVE, gestiona: negocio, finalidad: "Guarda la elección hecha en el aviso de cookies", duracion: `${MESES} meses` }]),
     ...(herramientas.includes("medicion")
-      ? [{ nombre: "nubimio_visitante", gestiona: negocio, finalidad: "Contiene un número al azar que permite contar visitantes únicos y conocer las páginas que recorren, su orden y el tiempo en cada una", duracion: `${MESES} meses desde que se acepta` }]
+      ? [{ nombre: "nubimio_visitante", gestiona: negocio, finalidad: "Contiene un número aleatorio que permite contar visitantes únicos y conocer las páginas que recorren, su orden y el tiempo en cada una", duracion: `${MESES} meses desde que se acepta` }]
       : []),
     ...tecnicas,
     ...detectadas,
   ];
   return [
     {
-      titulo: "Qué son",
+      titulo: "Definición",
       parrafos: [["Las cookies son pequeños archivos que una web guarda en el navegador. Esta política se aplica también a sistemas parecidos, como el almacenamiento del navegador."]],
     },
-    ...(tabla.length || sinDetectar.length ? [{ titulo: "Cuáles utiliza esta web", parrafos: sinDetectar, tabla }] : []),
+    ...(tabla.length || sinDetectar.length ? [{ titulo: "Cookies de esta web", parrafos: sinDetectar, tabla }] : []),
     ...(externas.length
       ? [
           {
@@ -192,12 +192,12 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
         ]
       : []),
     {
-      titulo: delicada ? "Cómo elegir" : "Cómo aceptar, rechazar o cambiar la elección",
+      titulo: delicada ? "Elección" : "Aceptación, rechazo y cambio de la elección",
       parrafos: [
         [
           delicada
             ? "El contenido de otras empresas no se carga hasta que se pulsa su botón, y el permiso vale solo para esa visita a la página. Las cookies que esas empresas ya hayan guardado se eliminan en los ajustes del navegador."
-            : `Las cookies que necesitan permiso no se utilizan hasta que se aceptan en el aviso. La elección se conserva ${MESES} meses y puede cambiarse en cualquier momento en «Preferencias de cookies», al pie de la página. Al retirar el permiso, esta web elimina sus propias cookies${externas.length ? " y deja de cargar el contenido de otras empresas. Las que esas empresas ya hayan guardado se eliminan en los ajustes del navegador." : ". Los recorridos guardados se eliminan en un máximo de 24 horas."}`,
+            : `Las cookies que necesitan permiso no se utilizan hasta que se aceptan en el aviso. La elección se conserva ${MESES} meses y puede cambiarse en cualquier momento en «Preferencias de cookies», al pie de la página. Al retirar el permiso, esta web elimina sus propias cookies${externas.length ? " y deja de cargar el contenido de otras empresas. Las cookies que esas empresas ya hayan guardado se eliminan en los ajustes del navegador." : ". Los recorridos guardados se eliminan en un máximo de 24 horas."}`,
         ],
       ],
     },
@@ -205,7 +205,7 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
       titulo: "Prueba de la elección",
       parrafos: [
         [
-          `${delicada ? "Cuando se pulsa el botón de un contenido" : "Cuando se aceptan"}, se guarda un número al azar, la fecha, la versión del ${delicada ? "texto" : "aviso"} y las opciones elegidas, sin la dirección IP. Se conserva mientras el permiso sea válido y durante 3 años más, para poder demostrarlo.`,
+          `${delicada ? "Cuando se pulsa el botón de un contenido" : "Cuando se aceptan las cookies"}, se guardan un número aleatorio, la fecha, la versión del ${delicada ? "texto" : "aviso"} y las opciones elegidas, sin la dirección IP. Se conserva mientras el permiso sea válido y durante 3 años más, para poder demostrarlo.`,
         ],
         [`Última actualización: ${fecha}.`],
       ],
@@ -231,7 +231,7 @@ export function parrafosLegales(ajustes: AjustesCookies): { privacidad: Apartado
               titulo: "Estadísticas detalladas",
               parrafos: [
                 [
-                  `Solo si lo ${deTu ? "aceptas" : "acepta"} en el aviso de cookies, esta web utiliza un número al azar, guardado en una cookie propia, para contar visitantes únicos y conocer las páginas que recorren, su orden y el tiempo en cada una, la procedencia, el tipo de dispositivo, el navegador, el idioma, el país y la provincia aproximados y el uso de los botones de contacto. No se guarda la dirección IP con ese fin, no se registra lo que ${deTu ? "escribes" : "escribe"} y no se une a ${su} nombre. ${consentimiento(retirar)} Los recorridos se conservan 13 meses y la prueba de ${su} consentimiento, hasta 3 años después de que termine.`,
+                  `Solo si lo ${deTu ? "aceptas" : "acepta"} en el aviso de cookies, esta web utiliza un número aleatorio, guardado en una cookie propia, para contar visitantes únicos y conocer las páginas que recorren, su orden y el tiempo en cada una, la procedencia, el tipo de dispositivo, el navegador, el idioma, el país y la provincia aproximados y el uso de los botones de contacto. No se guarda la dirección IP con ese fin, no se registra lo que ${deTu ? "escribes" : "escribe"} y no se une a ${su} nombre. ${consentimiento(retirar)} Los recorridos se conservan 13 meses y la prueba de ${su} consentimiento, hasta 3 años después de que termine.`,
                 ],
               ],
             },
