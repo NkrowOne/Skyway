@@ -112,7 +112,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview` |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `account.contractEnd` es `null` o `{ at, ended, downloadUntil }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended` |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
@@ -549,7 +549,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
-    el presupuesto pendiente. Nunca ids internos.
+    el presupuesto pendiente. Nunca ids internos. Con el contrato terminado,
+    `contratoTerminado: true`, estado `cancelada` y ninguna acción; las rutas
+    siguientes responden `409 alta_cerrada`.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio, buzones? }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada

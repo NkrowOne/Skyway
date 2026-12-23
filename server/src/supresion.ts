@@ -5,10 +5,11 @@
  * `/mnt/project-files/plataforma/rgpd2-diseno.md` del proyecto.
  *
  * Dos pasos, los dos del administrador con la sesión del navegador:
- * 1. **Terminar el contrato** (`terminarContrato`): anota el fin en
- *    `contratos_fin` (desde ahí cuentan los 5 años de las aceptaciones) y
- *    avisa al cliente de que puede descargar sus datos y pedir el
- *    código de traslado de sus dominios antes de la supresión.
+ * 1. **Terminar el contrato** (`fincontrato.ts`): en la fecha que se elija,
+ *    anota el fin en `contratos_fin` (desde ahí cuentan los 5 años de las
+ *    aceptaciones), retira la web y el acceso al correo sin borrar nada y
+ *    avisa al cliente de que puede descargar sus datos y pedir el código de
+ *    traslado de sus dominios antes de la supresión.
  * 2. **Suprimir** (`pedirSupresion`): exige el contrato terminado, la entrega
  *    de los datos (una exportación descargada por el cliente) o su renuncia por
  *    escrito, la vía por la que lo pidió el cliente y ningún alta en marcha.
@@ -100,7 +101,7 @@ import { PurgeBlockedError, purgeProject } from './purge';
 import { suprimirRecomendaciones } from './recomendaciones';
 import { hayDeclaraciones, suprimirContenidos } from './contenidos';
 import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from './documentos';
-import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
+import { DIAS_DESCARGA, DOCUMENTO_CONFORMIDAD, finDeContrato, finDeDescarga, reanudarContratos } from './legal';
 import { getStripeSecretKey } from './company';
 import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripeficha';
 import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
@@ -110,8 +111,6 @@ import { id as newId } from './util';
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
 export const DIAS_COPIAS = 210;
-/** Días que tiene el cliente para descargar sus datos tras el fin del contrato (cláusula 13). */
-export const DIAS_DESCARGA = 30;
 /** Pasada la descarga, días que tiene Nubimio para suprimir (cláusula 13): se dice en el aviso. */
 export const DIAS_PARA_SUPRIMIR = 30;
 /** Plazos del contacto (Legal, 22-12-2026; RGPD, arts. 12.3 y 5.1.e): tras enviar el certificado… */
@@ -215,17 +214,8 @@ export function vistaSupresion(s: SupresionRow) {
   };
 }
 
-/**
- * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
- * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
- */
-export function finDeDescarga(workspaceId: string): number | null {
-  if (finDeContrato(workspaceId) === null) return null;
-  const c = negocioGet<{ fin_at: number; aviso_at: number | null }>('SELECT fin_at, aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
-  return c ? Math.max(c.fin_at, c.aviso_at ?? 0) + DIAS_DESCARGA * DAY_MS : null;
-}
-
-function avisoDeFin(workspaceId: string): number | null {
+/** Cuándo se avisó al cliente del fin de su contrato; null si el aviso no ha salido. */
+export function avisoDeFin(workspaceId: string): number | null {
   return negocioGet<{ aviso_at: number | null }>('SELECT aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId)?.aviso_at ?? null;
 }
 
@@ -272,61 +262,13 @@ export function contactoDe(ws: WorkspaceRow): string | null {
   return (ws.billing_email || owner || '').trim() || null;
 }
 
-function fechaEs(ms: number): string {
+/** «15 de enero de 2027», en Madrid. */
+export function fechaEs(ms: number): string {
   return new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
 }
 
 // ---------------------------------------------------------------------------
-// Paso 1: terminar el contrato
-// ---------------------------------------------------------------------------
-
-/**
- * Anota el fin del contrato, cancela sus suscripciones y avisa al cliente (una vez): puede descargar sus
- * datos y pedir el código de traslado de sus dominios, que son suyos. Si el
- * aviso no salió, repetir la acción lo vuelve a intentar.
- */
-export async function terminarContrato(workspaceId: string, at = Date.now()): Promise<{ finAt: number; avisado: boolean }> {
-  const ws = getWorkspace(workspaceId);
-  if (!ws) throw new ErrorSupresion('La cuenta no existe.', 404, 'workspace_not_found');
-  registrarFinContrato(workspaceId, at); // si ya estaba y no ha vuelto, se queda la primera fecha
-  const finAt = finDeContrato(workspaceId) ?? at;
-  // Terminar es terminar: nada sigue facturándose ni cuenta como servicio en marcha.
-  negocioRun(
-    "UPDATE workspace_subscriptions SET status = 'cancelled', cancelled_at = ?, status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status <> 'cancelled'",
-    at,
-    at,
-    workspaceId,
-  );
-  if (avisoDeFin(workspaceId)) return { finAt, avisado: false };
-  const contacto = contactoDe(ws);
-  let avisado = false;
-  if (contacto && mailReady()) {
-    const base = portalPublicUrl();
-    const r = await sendBrandMail({
-      to: contacto,
-      kind: 'legal_fin_contrato',
-      workspaceId,
-      subject: 'Fin de los servicios y tus datos',
-      heading: 'Fin de los servicios',
-      paragraphs: [
-        `Los servicios de tu cuenta han terminado el ${fechaEs(finAt)}.`,
-        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
-        'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
-        ...dominiosDeCuenta(workspaceId).map((d) => `Tu dominio ${d.dominio} caduca el ${fechaEs(d.expira_at)} y no se renovará si no contratas su renovación.`),
-      ],
-      action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
-      footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
-      idempotencyKey: `fin-contrato:${workspaceId}:${finAt}`,
-    });
-    avisado = r.ok;
-    if (r.ok) negocioRun('UPDATE contratos_fin SET aviso_at = ? WHERE workspace_id = ?', Date.now(), workspaceId);
-  }
-  auditSystem('contrato_terminado', avisado ? 'aviso enviado' : 'sin aviso', { type: 'workspace', id: workspaceId });
-  return { finAt, avisado };
-}
-
-// ---------------------------------------------------------------------------
-// Paso 2: pedir la supresión
+// Pedir la supresión
 // ---------------------------------------------------------------------------
 
 export interface PeticionSupresion {
@@ -614,6 +556,8 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
   negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL WHERE workspace_id = ?", ws);
+  // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
+  negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
   negocioRun('UPDATE altas_web SET dominio = NULL WHERE workspace_id = ? AND dominio NOT IN (SELECT dominio FROM registros_dominio WHERE workspace_id = ?)', ws, ws);
   // Su historial nombra el negocio, las direcciones de correo y lo que contestó el cliente.

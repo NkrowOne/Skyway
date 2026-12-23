@@ -4,11 +4,12 @@ import { api } from '../../api';
 import { Button, ConfirmModal, useToast } from '../ui';
 
 /**
- * El aviso de impago ha vuelto sin entregar: la suspensión o el fin del contrato
- * esperan a que salga a otra dirección o a que alguien confirme que el cliente
- * está avisado. Confirmar pone fecha al paso siguiente, por eso se pregunta.
+ * El cliente no tiene el aviso de impago, porque su correo lo ha devuelto o es un
+ * buzón de la cuenta y está cerrado: la suspensión o el fin del contrato esperan
+ * a que salga a otra dirección o a que alguien confirme que está avisado.
+ * Confirmar pone fecha al paso siguiente, por eso se pregunta.
  */
-export function AvisoDevuelto({ workspaceId, etapa, onChanged }: { workspaceId: string; etapa: number; onChanged: () => void }) {
+export function AvisoDevuelto({ workspaceId, etapa, motivo, onChanged }: { workspaceId: string; etapa: number; motivo: 'devuelto' | 'buzon_cerrado'; onChanged: () => void }) {
   const [abierto, setAbierto] = useState(false);
   const toast = useToast();
   const confirmar = useMutation({
@@ -24,8 +25,9 @@ export function AvisoDevuelto({ workspaceId, etapa, onChanged }: { workspaceId: 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-err/40 bg-err/[.10] px-4 py-3 text-sm sm:flex-row sm:items-center sm:gap-5">
       <p className="min-w-0 flex-1 text-sub">
-        <span className="font-semibold text-err">El aviso de impago no ha llegado al cliente: su correo ha sido devuelto.</span>{' '}
-        {suspendida ? 'El fin del contrato' : 'La suspensión'} queda en espera. Corrige el correo de facturación y el aviso se enviará de nuevo.
+        <span className="font-semibold text-err">El aviso de impago no ha llegado al cliente: su correo {motivo === 'devuelto' ? 'ha sido devuelto' : 'es un buzón de la cuenta y está cerrado'}.</span>{' '}
+        {etapa < 3 && `${suspendida ? 'El fin del contrato' : 'La suspensión'} queda en espera. `}
+        {motivo === 'devuelto' ? 'Corrige' : 'Cambia'} el correo de facturación y el aviso se enviará de nuevo.
       </p>
       <Button variant="secondary" size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setAbierto(true)}>
         Confirmar aviso al cliente
@@ -35,9 +37,13 @@ export function AvisoDevuelto({ workspaceId, etapa, onChanged }: { workspaceId: 
         onClose={() => setAbierto(false)}
         onConfirm={() => confirmar.mutate()}
         title="Confirmar que el cliente está avisado"
-        message={`Confirma solo si el cliente ya conoce la deuda y la fecha por otra vía. Si no paga, ${
-          suspendida ? 'el contrato podrá terminar a partir de 30 días' : 'el servicio podrá suspenderse a partir de 7 días'
-        } desde hoy.`}
+        message={
+          etapa >= 3
+            ? 'Confirma solo si el cliente ya sabe, por otra vía, que su contrato ha terminado y hasta cuándo puede pedir sus datos.'
+            : `Confirma solo si el cliente ya conoce la deuda y la fecha por otra vía. Si no paga, ${
+                suspendida ? 'el contrato podrá terminar a partir de 30 días' : 'el servicio podrá suspenderse a partir de 7 días'
+              } desde hoy.`
+        }
         confirmLabel="Confirmar"
         confirmVariant="primary"
         loading={confirmar.isPending}

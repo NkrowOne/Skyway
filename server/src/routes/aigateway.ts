@@ -83,6 +83,7 @@ import {
   allowAvailableModels, catalogDates, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getListUsd, getPricesConfig, getSyncState, loadAnthropicTariff,
   setPricesConfig, syncAiModelPrices, syncPricesInBackground,
 } from '../aiprices';
+import { corteDeCuenta } from '../cortado';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
 import { randomToken, safeParse } from '../util';
 
@@ -194,6 +195,11 @@ export function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key
   // con emitir una clave nueva (nace 'active') para seguir consumiendo sin pagar.
   if (ws.ai_suspended) {
     gwError(req, reply, 403, 'Cuenta suspendida por impago. Regulariza el pago para reanudar el servicio.');
+    return null;
+  }
+  // Terminado el contrato, lo que gastara la clave se facturaría a quien ya no es cliente.
+  if (corteDeCuenta(ws.id) === 'contrato') {
+    gwError(req, reply, 403, 'El contrato de la cuenta ha terminado.');
     return null;
   }
   touchWorkspaceApiKey(key.id, key.last_used_at);
@@ -1020,6 +1026,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // mientras la cuenta esté suspendida (el proxy también lo comprueba).
       if (ws.ai_suspended) {
         return reply.code(409).send({ error: 'La cuenta está suspendida por impago: no se pueden emitir claves nuevas hasta regularizar el pago.' });
+      }
+      if (corteDeCuenta(ws.id) === 'contrato') {
+        return reply.code(409).send({ error: 'El contrato de la cuenta ha terminado: no se pueden emitir claves nuevas.', code: 'contract_ended' });
       }
       const body = z
         .object({

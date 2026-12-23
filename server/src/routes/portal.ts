@@ -47,6 +47,7 @@ import {
 import { productInterval, quotableProduct } from './launch';
 import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
+import { finParaCliente } from '../fincontrato';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
@@ -143,6 +144,8 @@ export function portalAccount(ws: WorkspaceRow) {
     contactPhone: w.contact_phone ?? '',
     planName: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
     since: ws.created_at,
+    // Fin del contrato, ya cumplido (`ended`) o con fecha, y hasta cuándo puede descargar sus datos. Null si sigue activo.
+    contractEnd: finParaCliente(ws.id),
   };
 }
 

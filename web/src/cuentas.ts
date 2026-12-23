@@ -1,15 +1,17 @@
 import { coincide } from './busqueda';
 import { Columna } from './orden';
 import { Workspace } from './types';
+import { fmtDate } from './utils';
 
 // La lista de «Cuentas y clientes»: buscar, filtrar por estado y ordenar.
 
-export type FiltroCuenta = '' | 'activas' | 'suspendidas' | 'cuota';
+export type FiltroCuenta = '' | 'activas' | 'suspendidas' | 'terminadas' | 'cuota';
 
 export const FILTROS_CUENTA: { key: FiltroCuenta; label: string }[] = [
   { key: '', label: 'Todas' },
   { key: 'activas', label: 'Activas' },
   { key: 'suspendidas', label: 'Suspendidas' },
+  { key: 'terminadas', label: 'Terminadas' },
   { key: 'cuota', label: 'Sobre la cuota' },
 ];
 
@@ -17,9 +19,20 @@ export function filtroCuentaDe(valor: string | null): FiltroCuenta {
   return FILTROS_CUENTA.some((f) => f.key === valor) ? (valor as FiltroCuenta) : '';
 }
 
+const terminada = (w: Workspace): boolean => w.contract_end?.ended === true;
+
+/** El estado de la cuenta, igual en la lista y en la ficha. `normal`: no hay nada que señalar. */
+export function estadoDeCuenta(w: Workspace): { tone: 'ok' | 'warn' | 'err' | 'neutral'; label: string; normal: boolean } {
+  if (terminada(w)) return { tone: 'neutral', label: 'Contrato terminado', normal: false };
+  if (w.status === 'suspended') return { tone: 'err', label: 'Suspendida', normal: false };
+  if (w.contract_end) return { tone: 'warn', label: `Termina el ${fmtDate(w.contract_end.at)}`, normal: false };
+  return { tone: 'ok', label: 'Activa', normal: true };
+}
+
 const pasa = (w: Workspace, filtro: FiltroCuenta): boolean => {
-  if (filtro === 'activas') return w.status === 'active';
-  if (filtro === 'suspendidas') return w.status === 'suspended';
+  if (filtro === 'activas') return w.status === 'active' && !terminada(w);
+  if (filtro === 'suspendidas') return w.status === 'suspended' && !terminada(w);
+  if (filtro === 'terminadas') return terminada(w);
   if (filtro === 'cuota') return Object.values(w.over).some(Boolean);
   return true;
 };
@@ -32,7 +45,7 @@ export const filtrarCuentas = (cuentas: readonly Workspace[], filtro: FiltroCuen
 
 export function contarCuentas(cuentas: readonly Workspace[]): Record<FiltroCuenta, number> {
   const cuantas = (f: FiltroCuenta) => filtrarCuentas(cuentas, f).length;
-  return { '': cuentas.length, activas: cuantas('activas'), suspendidas: cuantas('suspendidas'), cuota: cuantas('cuota') };
+  return { '': cuentas.length, activas: cuantas('activas'), suspendidas: cuantas('suspendidas'), terminadas: cuantas('terminadas'), cuota: cuantas('cuota') };
 }
 
 /** Los tres recursos de una cuenta: lo reservado frente al tope real (la cuota, o el techo si es ampliable). */
@@ -57,5 +70,5 @@ export const COLUMNAS_CUENTAS: readonly Columna<Workspace>[] = [
   { clave: 'uso', texto: 'Uso de la cuota', tipo: 'numero', valor: (w) => recursoMasLleno(w).pct },
   { clave: 'proyectos', texto: 'Proyectos', tipo: 'numero', valor: (w) => w.allocation.projects },
   { clave: 'alta', texto: 'Alta', tipo: 'fecha', valor: (w) => w.created_at },
-  { clave: 'estado', texto: 'Estado', tipo: 'numero', sentidos: ['suspendidas primero', 'activas primero'], valor: (w) => (w.status === 'suspended' ? 1 : 0) },
+  { clave: 'estado', texto: 'Estado', tipo: 'numero', sentidos: ['suspendidas primero', 'activas primero'], valor: (w) => (terminada(w) ? -1 : w.status === 'suspended' ? 1 : 0) },
 ];

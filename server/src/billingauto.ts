@@ -11,11 +11,12 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
+import { avisoSinRecibir, claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { pagoPorConfirmar } from './cobroporconfirmar';
 import { programarCorte } from './corteimpago';
+import { corteDeCuenta } from './cortado';
 import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
 import { BillingError, enviarFacturasPendientes, generateCycleDraft, issueInvoice, pendingPeriods, programarEnvioFactura } from './routes/billing';
 import {
@@ -148,6 +149,12 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId));
   resolveAlertsByDedupe(`ws:${workspaceId}:suspended`);
   resolveAlertsByDedupe(`ws:${workspaceId}:cancelled`);
+  if (corteDeCuenta(workspaceId) === 'contrato') {
+    // No vuelve nada: ni la web ni las cuotas. Decir lo contrario confundiría a quien solo ha saldado su deuda.
+    auditSystem('contrato_pago_recibido', ws.name, { type: 'workspace', id: workspaceId });
+    return;
+  }
+  if (stage === 1) return; // solo estaba avisada: no se había suspendido nada que reactivar
   if (wasCancelled) {
     fireWorkspaceAlert({
       severity: 'warning',
@@ -220,24 +227,32 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
   const masAntigua = overdue[0]; // `overdueBalance` las devuelve por vencimiento
   const oldestDue = invoiceDueMs(masAntigua, termsDays);
   const daysOverdue = Math.floor((nowMs - oldestDue) / DAY);
+  // Con el contrato terminado no queda nada que suspender ni que cancelar: la
+  // factura se sigue reclamando, sin anunciar un corte que ya ha ocurrido.
+  const terminado = corteDeCuenta(workspaceId) === 'contrato';
   let porPlazo: EtapaImpago = 1; // vencida (aviso)
-  if (daysOverdue >= cancelDays) porPlazo = 3; // cancelación
+  if (terminado) porPlazo = 1; // nada más allá del aviso
+  else if (daysOverdue >= cancelDays) porPlazo = 3; // cancelación
   else if (daysOverdue >= graceDays) porPlazo = 2; // suspensión
   const stage: 0 | EtapaImpago = ws.dunning_stage ?? 0;
-  if (stage >= 3) return; // terminal
   const avisarCliente = getBillingAutomation().emailOnOverdue;
   const avisar = (etapa: EtapaImpago): void => {
     if (!avisarCliente) return;
-    const paso = etapa === 1 ? oldestDue + graceDays * DAY : etapa === 2 ? oldestDue + cancelDays * DAY : null;
+    const paso = terminado ? null : etapa === 1 ? oldestDue + graceDays * DAY : etapa === 2 ? oldestDue + cancelDays * DAY : null;
     pedirAviso({ workspaceId, etapa, vencidas: overdue, saldoCents, vencioMs: oldestDue }, paso, nowMs);
   };
+  if (stage >= 3) {
+    // Terminal. Solo se repite el aviso del fin que no pudo salir porque su buzón está cerrado.
+    if (avisoSinRecibir(workspaceId, 3) === 'buzon_cerrado') avisar(3);
+    return;
+  }
 
   if (stage !== 0) {
     const aviso = estadoAviso(workspaceId, stage, masAntigua.id, nowMs);
     if (porPlazo <= stage || aviso !== 'cumplido') {
-      avisar(stage); // reintenta el que no salió, o avisa de una factura nueva
-      if (stage === 1 && avisarCliente) pedirRecordatorio({ workspaceId, vencidas: overdue, saldoCents, vencioMs: oldestDue }, nowMs);
-      if (porPlazo > stage && (aviso === 'sin_enviar' || aviso === 'devuelto')) alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente, aviso === 'devuelto');
+      avisar(terminado ? 1 : stage); // reintenta el que no salió, o avisa de una factura nueva
+      if (stage === 1 && avisarCliente && !terminado) pedirRecordatorio({ workspaceId, vencidas: overdue, saldoCents, vencioMs: oldestDue }, nowMs);
+      if (porPlazo > stage && aviso !== 'en_plazo' && aviso !== 'cumplido') alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente, aviso);
       return;
     }
   }
@@ -261,7 +276,9 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       type: 'ws_invoice_overdue',
       title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
-      explanation: avisarCliente
+      explanation: terminado
+        ? 'El contrato ha terminado y sus servicios ya están retirados: el impago no cambia nada más.'
+        : avisarCliente
         ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las cuotas.`
         : 'El aviso al cliente por correo está desactivado: el servicio no se suspenderá de forma automática.',
       dedupeKey: `ws:${workspaceId}:overdue`,
@@ -326,7 +343,7 @@ function alertarPagoPorConfirmar(workspaceId: string, nombre: string, target: Et
 }
 
 /** El plazo se ha cumplido, pero el cliente no ha recibido el aviso: no se corta y se dice por qué. */
-function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean, devuelto: boolean): void {
+function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean, aviso: 'sin_enviar' | 'devuelto' | 'buzon_cerrado'): void {
   const paso = stage === 1 ? 'suspendido' : 'cancelado';
   fireWorkspaceAlert({
     severity: 'warning',
@@ -334,8 +351,8 @@ function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaI
     type: 'overdue_held',
     title: `Impago sin aviso enviado — ${nombre}`,
     message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${paso}: el cliente no ha recibido el aviso previo.`,
-    explanation: devuelto
-      ? `El correo del cliente ha devuelto el aviso. Corrige el correo de facturación y el aviso saldrá de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
+    explanation: aviso !== 'sin_enviar'
+      ? `${aviso === 'devuelto' ? 'El correo del cliente ha devuelto el aviso' : 'El correo del cliente es uno de los buzones de su cuenta, que están cerrados'}. Corrige el correo de facturación y el aviso se enviará de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
       : avisarCliente
         ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
         : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',

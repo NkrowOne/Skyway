@@ -45,7 +45,8 @@ import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { recordatoriosRenovacionTick, renovacionesDominioTick, renovacionesTick } from '../src/renovaciones';
 import { listarPendientes } from '../src/pendientes';
-import { getSupresion, pedirSupresion, supresionesTick, terminarContrato } from '../src/supresion';
+import { getSupresion, pedirSupresion, supresionesTick } from '../src/supresion';
+import { terminarContrato } from '../src/fincontrato';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
