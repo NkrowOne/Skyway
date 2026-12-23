@@ -603,6 +603,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   connector_created: 'Conector creado',
   connector_deleted: 'Conector eliminado',
   copias_externas_ajustes: 'Ajustes de las copias externas cambiados',
+  copias_externas_repositorios: 'Otros repositorios de las copias externas cambiados',
   copias_externas_configuracion: 'Destino de las copias externas configurado',
   copias_externas_kit_descargado: 'Kit de copias externas descargado',
   copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
