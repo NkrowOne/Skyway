@@ -382,8 +382,6 @@ const PIDE_BAJA: readonly RegExp[] = [
   `^(?:deja|dejad|deje|dejen) de molestar(?:me|nos)?${COLA}`,
   `^no (?:quiero|queremos) saber nada(?: mas)?(?: de (?:esto|vosotros|ustedes))?(?: no (?:me|nos) ${VERBO_CONTACTO}(?: mas)?)?$`,
   '^(?:quit|sac|saqu|borr|elimin|suprim)(?:a|e|ad|en)?(?:me|nos) de (?:vuestr[ao]s?|su|sus|la|las|tu|est[ao]s?) (?:listas?|base de datos|envios)\\b',
-  // «Borradme» a secas pide además que se supriman sus datos: se da de baja y la lee una persona (`DERECHOS`).
-  '^(?:(?:borr|elimin|olvid)(?:a|e|ad|en)(?:me|nos)|olvida(?:os|te) de (?:mi|nosotr[oa]s)|no insist(?:a|an|as|ais)(?: mas)?)(?: (?:por favor|gracias))*$',
   '^(?:borr|elimin|suprim)\\w* (?:todos )?(?:mis|nuestros|los) datos\\b',
 ].map((x) => new RegExp(x));
 
@@ -393,42 +391,59 @@ const NO_A_ESTE_CORREO = new RegExp(
 );
 const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme|irme|irnos)|envi(?:arme|arnos)|al otr[oa]|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
 
-/** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
-const RECHAZO =
-  /^(?:(?:no )?gracias |ya (?:tengo|tenemos)(?: una?)? (?:web|pagina(?: web)?) )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu|ninguna) (?:propuesta|oferta|web|pagina(?: web)?))?(?: (?:en absoluto|para nada|nada))?|no (?:estoy|estamos) interesad[oa]s?|no (?:necesito|necesitamos) nada|no gracias|paso gracias|not interested)(?: gracias(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes)))?| thanks| thank you)?$/;
 const GRACIAS = '(?:(?:muchas |muchisimas |mil |moltes |moitas )?(?:gracias|gracies|grazas)|eskerrik asko|thanks|thank you)';
 const WEB = '(?:web|pagina(?: web)?|sitio web)';
+const AGRADECE = `${GRACIAS}(?: por (?:escribir(?:me|nos)?|contactar(?:me|nos)?|pensar en (?:mi|nosotr[oa]s)|todo|(?:el|la|tu|su|vuestr[oa]) (?:correo|mensaje|interes|tiempo|trabajo|propuesta|oferta|informacion|ofrecimiento|atencion)))?(?: (?:de todos modos|de todas (?:formas|maneras)|igualmente))?`;
+const DISCULPA = 'lo siento|lo sentimos|disculpad?|disculpe|disculpen|perdon|perdona|perdonad';
 /**
- * Otras formas de decir que no, casi siempre corteses. Son frases enteras, y al ser más abiertas que
- * `RECHAZO` solo valen si en lo demás que escribe no hay nada que pueda ser interés (`PUEDE_INTERESAR`).
- * Fuera a propósito, porque los lee la IA o una persona: «de momento no», que no es rotundo; «no lo
- * vemos», que puede ser un enlace que no se abre; «no queremos cambiar nada», que puede ser un sí; y
- * «esto es spam» o «no he pedido esto», que son una queja y hay que saber que ha llegado.
+ * Un «no» a la propuesta es también una baja: la respuesta que le toca promete no volver a escribir.
+ * Son frases enteras y solo valen si todo lo demás que escribe es conocido (`rechaza`). Fuera a
+ * propósito, porque los lee la IA o una persona: «de momento no», que no es rotundo; «no lo vemos»,
+ * que puede ser un enlace que no se abre; «no queremos cambiar nada», que puede ser un sí; y «esto es
+ * spam» o «no he pedido esto», que son una queja y hay que saber que ha llegado.
  */
-const RECHAZO_CORTES = new RegExp(
-  `^(?:(?:${GRACIAS}|lo siento|lo sentimos|pero) )*(?:${[
-    `no ${GRACIAS}`,
-    `nada ${GRACIAS}`,
-    `(?:${GRACIAS}|lo siento|lo sentimos) (?:pero )?no`,
-    'no no(?: no)*(?: y no)?|que no|va a ser que no|mejor no',
+const RECHAZO = new RegExp(
+  `^(?:(?:${AGRADECE}|${DISCULPA}|(?:os |se |te |le |les )?lo agrade(?:zco|cemos)|pero|no|ya (?:tengo|tenemos)(?: una?)? ${WEB}) )*(?:${[
+    `no(?: y no)?|(?:non|ez|nada|paso) ${GRACIAS}|${GRACIAS} (?:pero non?|baina ez)`,
+    'que no|va a ser que no|mejor no|not interested',
+    `no (?:me|nos) interesa(?: (?:la|su|vuestra|tu|ninguna) (?:propuesta|oferta|${WEB}))?(?: (?:en absoluto|para nada|nada))?`,
+    'no (?:estoy|estamos) interesad[oa]s?',
     `no (?:me|nos) hacen? falta(?: nada| (?:la |una |otra |ninguna )?${WEB})?`,
-    `no (?:necesito|necesitamos|quiero|queremos) (?:nada|(?:la |una |otra |ninguna |vuestra |su |tu )?(?:${WEB}|propuesta|oferta)|cambiar de ${WEB})`,
+    `no (?:necesito|necesitamos|quiero|queremos) (?:nada|(?:una |otra |ninguna |vuestra |su |tu )?${WEB}|(?:la |ninguna |vuestra |su |tu )?(?:propuesta|oferta)|cambiar de ${WEB})`,
     `ya (?:tengo|tenemos) quien (?:me|nos) (?:lleva|hace|gestiona) (?:la|nuestra|mi) ${WEB}`,
-    `(?:estoy|estamos) content[oa]s con (?:la|nuestra|mi) (?:${WEB}(?: actual| que (?:tengo|tenemos))?|actual|que (?:tengo|tenemos))`,
+    `(?:estoy|estamos) content[oa]s? con (?:(?:nuestra|mi) ${WEB}(?: actual)?|la (?:${WEB} )?(?:actual|nuestra|mia|que (?:tengo|tenemos)))`,
     'no es para (?:mi|nosotr[oa]s)',
     '(?:lo (?:he|hemos) (?:hablado|pensado|valorado) y )?(?:no (?:voy|vamos) a|(?:he|hemos) decidido no) (?:seguir(?: adelante)?|hacerlo|contratar(?:lo|la|os)?)',
     '(?:declin|rechaz)(?:o|amos) (?:la|su|vuestra|tu) (?:oferta|propuesta)',
     "no (?:ens |m')interessa|non (?:me|nos) interesa|ez zai(?:gu|t) interesatzen",
-  ].join('|')})(?: (?:${GRACIAS}(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes|tiempo)|todo))?|lo siento|un saludo|saludos))*$`,
+    // «Borradme» a secas pide además que se supriman sus datos: se da de baja y la lee una persona (`DERECHOS`).
+    '(?:borr|elimin|olvid)(?:a|e|ad|en)(?:me|nos)|olvida(?:os|te) de (?:mi|nosotr[oa]s)|no insist(?:a|an|as|ais)(?: mas)?',
+  ].join('|')})(?: (?:${AGRADECE}|${DISCULPA}|ya (?:tengo|tenemos)(?: una?)? ${WEB}|por favor|un saludo|saludos))*$`,
 );
-/** Lo que puede ser interés en cualquier parte del mensaje: con esto, un «no» cortés lo lee la IA o una persona. */
+/** Lo que acompaña a un «no» sin cambiarlo. Con cualquier otra frase lo lee la IA o una persona. */
+const ACOMPANA = new RegExp(`^(?:(?:${AGRADECE}|${DISCULPA}|(?:os |se |te |le |les )?(?:lo )?agrade(?:zco|cemos)(?: (?:el interes|el correo|el mensaje|la propuesta|la oferta))?|ya (?:tengo|tenemos)(?: una?| nuestra)? ${WEB}(?: propia)?|por favor)(?: |$))+$`);
+/** Quien dice que no y después añade «P. D.: …» puede pedir otra cosa. */
+const POSDATA = /(?:^|\n)[ \t]*(?:p\.? ?[ds]\b|posdata)/i;
+/** El final de lo que escribe: después solo puede ir la firma (`esFirma`). «Un saludo y hablamos» no lo es. */
+const DESPEDIDA = /^(?:(?:un|muchos|recibid?|recibe|reciban?)\s+)*(?:(?:cordial(?:es)?|fuerte)\s+)?(?:saludos?|abrazos?)(?:\s+(?:cordial(?:es)?|a tod[oa]s))?|^(?:cordialmente|atentamente|feliz navidad|felices fiestas|feliz a[nñ]o(?: nuevo)?|buen a[nñ]o|feliz d[ií]a|buen d[ií]a)/i;
+const ENVIADO_DESDE = /^enviado (?:desde|con) /;
+const AVISO_LEGAL = /^\W*(?:aviso|confidencial|clausula|este (?:mensaje|correo|e-?mail)|la informacion|en cumplimiento|de (?:conformidad|acuerdo) con|conforme a|(?:politica de )?(?:proteccion de datos|privacidad)|informacion basica|(?:le|les|te|os) informamos|responsable|antes de imprimir|this (?:message|e-?mail)|disclaimer)/;
+/** El teléfono, la calle, el correo o la web de una firma. */
+const CONTACTO = /^\W*(?:(?:tel|tfno|tlf|telf|telefono|movil|fax|whatsapp)\b[\s.:]*)?\+?\d[\d\s().-]{6,}$|^\W*(?:c\/|calle|avda|avenida|plaza|paseo|carretera|poligono)\b[^?]{0,80}$|^\d{5}\s+[a-z\s()]{2,40}$|^\W*(?:(?:e-?mail|correo|web)\s*:?\s*)?(?:\S+@\S+\.[a-z]+|(?:https?:\/\/|www\.)\S+)$/;
+/** «Ana López», «Bar López»: cada palabra con mayúscula, salvo las de enlace. «Firmamos» no es un nombre. */
+const NOMBRE = /^(?!(?!Ramos$).*[aei]mos$)[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñç'’]+$/;
+const ENLACE = /^(?:de|del|la|las|los|y|e|i)$/;
+/** Una línea de firma es corta. Con una larga no se prueba nada: un correo preparado a propósito detendría el servidor. */
+const MAX_FIRMA = 120;
+const esContacto = (llana: string): boolean => llana.length <= MAX_FIRMA && CONTACTO.test(llana);
+function esNombre(t: string, minimo: number): boolean {
+  if (t.length > MAX_FIRMA) return false;
+  const p = t.replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, ' ').split(/[^\p{L}\d'’]+/u).filter(Boolean);
+  return p.length <= 8 && p.filter((x) => NOMBRE.test(x)).length >= minimo && p.every((x) => NOMBRE.test(x) || ENLACE.test(x));
+}
+/** Un segundo control, en la firma: lo que pueda ser interés deja el mensaje para la IA o una persona. */
 const PUEDE_INTERESAR =
-  /\?|\b(?:si|pero|aunque|sin embargo|solo|solamente|salvo|excepto|mejor|precio|presupuesto|cuant[oa]s?|(?:me|nos) interesa|gust\w*|encant\w*|perfect\w*|adelante|espera\w*|quiero|queremos|quisier\w*|querria\w*|necesit\w*|llam\w*|hablamos|mandad\w*|enviad\w*|contad\w*|escribid\w*|es para|(?:os|le|les|te) paso)\b/;
-/** Lo que se mira alrededor de un «no» cortés: más allá van la firma y los avisos legales. */
-const FRASES_ALREDEDOR = 6;
-
-/** Con algo de esto detrás, el «no» no es rotundo: lo lee una persona. */
-const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me interesa|nos interesa|mas adelante)\b/;
+  /\?|\b(?:si|pero|aunque|sin embargo|solo|solamente|salvo|excepto|mejor|precio|presupuesto|cuant[oa]s?|(?:me|nos) interesa|gust\w*|encant\w*|perfect\w*|acept\w*|adelante|vale|espera\w*|quiero|queremos|quisier\w*|querria\w*|necesit\w*|llam\w*|hablamos|mandad\w*|enviad(?!o (?:desde|con))\w*|contad\w*|escribid\w*)\b/;
 
 /**
  * Las primeras frases de lo que escribe, sin saludos ni tildes. Solo las primeras: más abajo van la
@@ -436,18 +451,18 @@ const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me 
  */
 const primerasFrases = (texto: string): string[] => enFrases(texto).slice(0, 3);
 
+const EN_FRASES = /[.!;:\n¿]+|(?<=\?)/;
+const enLlanas = (texto: string): string => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 function enFrases(texto: string): string[] {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .split(/[.!;:\n¿]+|(?<=\?)/)
+  return enLlanas(texto)
+    .split(EN_FRASES)
     .map((f) =>
       f
         .replace(/[,¡¿"«»]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .replace(/^(?:(?:hola|buenas tardes|buenas noches|buenas|buenos dias|por favor|asi que) ?)+/, ''),
+        .replace(/^(?:(?:hola|buenas tardes|buenas noches|buenas|buenos dias|por favor|asi que)(?: (?:eduardo|nubimio)\b)? ?)+/, ''),
     )
     .filter((f) => f && !/^(?:saludos|estimad\w+(?: \w+){0,3}|apreciad\w+(?: \w+){0,3}|senor(?:es)?)$/.test(f));
 }
@@ -464,8 +479,12 @@ const SOBRE_LA_BAJA = new RegExp(
   ].join('|'),
 );
 
-/** ¿La frase solo habla de la baja o de sus datos? Con una pregunta sobre otra cosa, el «no» no es rotundo. */
+/**
+ * ¿La frase solo habla de la baja o de sus datos? Con una pregunta sobre otra cosa, el «no» no es rotundo.
+ * Una frase larguísima no se prueba: `confirm\w*.*` repetido miles de veces detendría el servidor.
+ */
 const sobreLaBaja = (f: string): boolean =>
+  f.length <= 400 &&
   !/\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto cuesta|interesa)\b/.test(f) && (SOBRE_LA_BAJA.test(f) || DERECHOS.test(f) || PREGUNTA_ORIGEN.test(f));
 
 /**
@@ -480,14 +499,58 @@ function pideNoEscribir(asunto: string, texto: string): boolean {
   return frases.some((f, i) => NO_A_ESTE_CORREO.test(f) && !DA_OTRA_VIA.test(frases.slice(i + 1).join(' . ')));
 }
 
-/** ¿Dice que no, sin matices? Un «no» a secas, sin nada más escrito, o una frase de rechazo. */
+/** Una frase que habla de la baja y no de cuándo o por dónde escribirle: «no me llaméis por la tarde» no es una baja. */
+const hablaDeLaBaja = (f: string): boolean => sobreLaBaja(f) && /\?$|\b(?:confirm\w*|baja|listas?|datos)\b/.test(f);
+
+/**
+ * ¿Dice que no, sin nada más? Una frase de rechazo, y alrededor solo lo que se conoce: el saludo, las
+ * gracias, otro «no», la pregunta por la baja, la despedida y la firma. Cualquier otra frase puede ser un
+ * sí («No necesito nada. La compro.»), y entonces lo lee la IA o una persona (Auditoría, A-33): una baja
+ * de más retira la propuesta sin que nadie lo vea; una de menos solo espera a que se lea.
+ */
 function rechaza(texto: string): boolean {
-  const frases = primerasFrases(texto);
-  if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
-  if (frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).filter((x) => !sobreLaBaja(x)).join(' . ')))) return true;
-  if (!frases.some((f) => RECHAZO_CORTES.test(f))) return false;
-  const esUnNo = (f: string) => RECHAZO.test(f) || RECHAZO_CORTES.test(f) || PIDE_BAJA.some((r) => r.test(f)) || sobreLaBaja(f);
-  return !enFrases(texto).slice(0, FRASES_ALREDEDOR).some((f) => !esUnNo(f) && PUEDE_INTERESAR.test(f));
+  if (POSDATA.test(texto)) return false;
+  const lineas = texto.split('\n');
+  let dice = false;
+  for (const [i, linea] of lineas.entries()) {
+    if (ENVIADO_DESDE.test(enLlanas(linea).trim())) return dice;
+    // Firma sin despedirse: «No, gracias.» y debajo «Ana López». Una sola palabra puede ser «Acepto».
+    if (dice && esNombre(linea, 2)) return esFirma(lineas.slice(i));
+    const trozos = linea.split(EN_FRASES);
+    for (const [k, crudo] of trozos.entries()) {
+      const [f] = enFrases(crudo);
+      if (!f) continue;
+      if (RECHAZO.test(f) || PIDE_BAJA.some((r) => r.test(f))) dice = true;
+      else if (!ACOMPANA.test(f) && !hablaDeLaBaja(f)) return dice && seDespide(crudo) && trozos.slice(k + 1).every((x) => vaEnFirma(x, 2)) && esFirma(lineas.slice(i + 1));
+    }
+  }
+  return dice;
+}
+
+/** «Un saludo», «Felices fiestas, Marta»: detrás, un nombre o nada. */
+function seDespide(crudo: string): boolean {
+  const t = crudo.trim();
+  const adios = DESPEDIDA.exec(t)?.[0];
+  return adios !== undefined && (!/[\p{L}\d]/u.test(t.slice(adios.length)) || esNombre(t.slice(adios.length), 1));
+}
+
+/** Un trozo de la firma. En la misma línea que otra cosa, un nombre lleva dos palabras o más. */
+function vaEnFirma(crudo: string, minimo: number): boolean {
+  if (!/[\p{L}\d]/u.test(crudo)) return true;
+  const f = enFrases(crudo)[0] ?? '';
+  return !PUEDE_INTERESAR.test(f) && (f === '' || esNombre(crudo, minimo) || esContacto(enLlanas(crudo).trim()) || ACOMPANA.test(f) || RECHAZO.test(f) || seDespide(crudo));
+}
+
+/** ¿Lo que queda es solo la firma, hasta el aviso legal? */
+function esFirma(lineas: readonly string[]): boolean {
+  for (const linea of lineas) {
+    const l = enLlanas(linea).trim();
+    if (AVISO_LEGAL.test(l) || ENVIADO_DESDE.test(l)) return true;
+    if (esContacto(l)) continue;
+    const trozos = linea.split(EN_FRASES).filter((x) => /[\p{L}\d]/u.test(x));
+    if (!trozos.every((x) => vaEnFirma(x, trozos.length > 1 ? 2 : 1))) return false;
+  }
+  return true;
 }
 
 /** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
