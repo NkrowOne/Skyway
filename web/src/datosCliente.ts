@@ -50,8 +50,8 @@ export interface EstadoDatos {
   servicios: { web: boolean; correo: boolean; ia: boolean };
   /** El fin ya ha retirado la web y el correo. */
   retirados: boolean;
-  /** Con el acceso al correo cerrado: desde cuándo sus buzones tampoco reciben (null, siguen recibiendo) y si Mailway ya lo ha aplicado. */
-  recepcion: { cerradaAt: number | null; aplicada: boolean } | null;
+  /** Con el acceso al correo cerrado: desde cuándo sus buzones tampoco reciben (null, siguen recibiendo) y si Mailway ya lo ha aplicado. `cierreAt`: sus dominios ya reciben en otro proveedor, y ese día se cierran. */
+  recepcion: { cerradaAt: number | null; aplicada: boolean; cierreAt?: number | null } | null;
   /** El cliente ha recibido el correo del fin (o de su fecha). */
   avisado: boolean;
   /** Hasta qué día tiene pagado el cliente, AAAA-MM-DD. */
@@ -149,15 +149,22 @@ export function textoFin(e: EstadoDatos): string {
   if (e.finContrato === null) return 'El contrato sigue activo.';
   const fin = `Contrato terminado el ${fmtDate(e.finContrato)}.`;
   const servicios = e.retirados ? '' : hayServicios(e) ? ' Los servicios siguen activos.' : '';
-  const plazo = e.descargaHasta === null ? '' : ` Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.`;
+  const plazo =
+    e.descargaHasta === null ? '' : e.avisado ? ` Plazo de descarga del cliente: hasta el ${fmtDate(e.descargaHasta)}.` : ' El plazo de descarga empieza cuando el cliente reciba el aviso.';
   return `${fin}${servicios}${plazo}${textoRecepcion(e)}`;
 }
 
 /** Si los buzones de un contrato terminado siguen recibiendo correo. */
-function textoRecepcion({ recepcion: r, descargaHasta }: EstadoDatos): string {
+function textoRecepcion({ recepcion: r, descargaHasta, avisado }: EstadoDatos): string {
   if (!r) return '';
-  if (r.cerradaAt === null) return !r.aplicada ? ' La recepción de correo se está abriendo.' : descargaHasta === null ? '' : ' Sus buzones reciben correo hasta esa fecha.';
-  return r.aplicada ? ` Sus buzones no reciben correo desde el ${fmtDate(r.cerradaAt)}.` : ' La recepción de correo se está cerrando.';
+  const fuera = r.cierreAt ?? null;
+  if (r.cerradaAt === null) {
+    if (!r.aplicada) return ' La recepción de correo se está abriendo.';
+    if (fuera !== null && (descargaHasta === null || fuera <= descargaHasta)) return ` Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir el ${fmtDate(fuera)}.`;
+    return descargaHasta === null ? '' : avisado ? ' Sus buzones reciben correo hasta esa fecha.' : ' Sus buzones reciben correo hasta que termine.';
+  }
+  if (!r.aplicada) return ' La recepción de correo se está cerrando.';
+  return ` Sus buzones no reciben correo desde el ${fmtDate(r.cerradaAt)}${fuera !== null && r.cerradaAt >= fuera ? ', porque su dominio ya usa otro proveedor' : ''}.`;
 }
 
 /** Qué se puede hacer con la recepción de correo durante el plazo de descarga; después se cierra automáticamente. */
@@ -168,7 +175,13 @@ export function accionRecepcion(e: EstadoDatos, ahora = Date.now()): 'cerrar' | 
 
 /** Qué cambia para el cliente y para quien le escribe: se lee antes de confirmar. */
 export function efectosDeLaRecepcion(accion: 'cerrar' | 'abrir', e: EstadoDatos): string[] {
-  if (accion === 'abrir') return [`Los buzones vuelven a recibir correo hasta el ${fmtDate(e.descargaHasta!)}, para entregarlo al cliente.`, 'Los mensajes rechazados hasta ahora no se recuperan.'];
+  if (accion === 'abrir') {
+    return [
+      `Los buzones vuelven a recibir correo hasta el ${fmtDate(e.descargaHasta!)}, para entregarlo al cliente.`,
+      ...((e.recepcion?.cierreAt ?? null) !== null ? ['Si su dominio sigue en otro proveedor, dejarán de recibirlo de nuevo a los tres días.'] : []),
+      'Los mensajes rechazados hasta ahora no se recuperan.',
+    ];
+  }
   return ['Los buzones rechazan el correo que llegue y las personas que escriban recibirán un aviso de error.', 'Los mensajes ya recibidos se conservan y se entregan al cliente.'];
 }
 
@@ -177,7 +190,8 @@ export const hayServicios = (e: EstadoDatos): boolean => e.servicios.web || e.se
 const mayuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 /** Terminado y avisado, el plazo ya corre desde entonces; si no, desde el día elegido. */
 function descargaTrasElFin(e: EstadoDatos, fecha: number, ahora: number): string {
-  if (e.finContrato === null || !e.avisado || e.descargaHasta === null) return `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + DIAS_DESCARGA * DIA)}.`;
+  // Con fecha, el contrato termina al acabar ese día y los 30 cuentan desde el siguiente.
+  if (e.finContrato === null || !e.avisado || e.descargaHasta === null) return `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + (DIAS_DESCARGA + (diaMadrid(fecha) > diaMadrid(ahora) ? 1 : 0)) * DIA)}.`;
   return e.descargaHasta > ahora ? `El cliente puede descargar sus datos hasta el ${fmtDate(e.descargaHasta)}.` : `El plazo del cliente para descargar sus datos terminó el ${fmtDate(e.descargaHasta)}.`;
 }
 

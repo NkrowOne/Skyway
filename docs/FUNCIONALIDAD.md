@@ -1449,13 +1449,19 @@ supresión, en ese orden:
   `{ confirm, closed, request }` la cierra o la vuelve a abrir, y `request` (fecha y vía)
   queda en la actividad (`contrato_recepcion_admin`). Lo aplica Mailway
   (`receptionClosed`, si declara `features.receptionClosed`) y se repite cada 10 minutos
-  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Al deshacer el
+  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Si todos los
+  dominios de la cuenta ya reciben en otro proveedor (`recepcionExterna`, que mide Mailway),
+  se cierra a los tres días (`cerrarSiRecibeFuera`, cada hora; desde cuándo, en
+  `correo_fuera_at`): con los buzones abiertos, lo que otros clientes escriban a esa
+  dirección se quedaría aquí. Si uno vuelve, o al abrirla una persona, se cuenta de nuevo; si
+  Mailway no responde, no se cierra. Al deshacer el
   fin vuelve a abrirse, también si la cuenta queda suspendida por impago.
 - **Qué cuenta como volver**: un presupuesto aceptado o una cuota contratada después del fin
   (`HA_VUELTO`, en `legal.ts`). Aceptar un documento legal suelto, no: con el contrato
   terminado ni se ofrece ni se admite (`409 contract_ended`).
 - El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
-  descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
+  descargar sus datos (cuentan desde el aviso, que sale al empezar el día siguiente al fin; es la
+  misma fecha que se anunció, `descargaPrevista`), cómo pedir los mensajes de sus buzones y el código de traslado de
   sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
   antes si lo pide por escrito. Un aviso que no sale se repite cada hora
   (`contratos_fin.aviso_at`) y, pasada la primera, está en «Pendiente» (`fin_contrato_sin_aviso`).

@@ -329,6 +329,13 @@ export function finDeContrato(workspaceId: string): number | null {
 export const DIAS_DESCARGA = 30;
 
 /**
+ * El plazo de descarga de un fin con fecha, antes de que llegue. El contrato
+ * termina al acabar ese día y el aviso sale cuando empieza el siguiente: los 30
+ * días cuentan desde entonces. Así el cliente ve la misma fecha antes y después.
+ */
+export const descargaPrevista = (finAt: number): number => finAt + 1 + DIAS_DESCARGA * 86_400_000;
+
+/**
  * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
  * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
  */

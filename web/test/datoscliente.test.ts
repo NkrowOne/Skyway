@@ -63,6 +63,10 @@ describe('pestaña «Datos» de la cuenta', () => {
   it('el texto del contrato dice si sigue activo o hasta cuándo se descarga', () => {
     expect(textoFin(estado({ finContrato: null, descargaHasta: null }))).toBe('El contrato sigue activo.');
     expect(textoFin(estado())).toMatch(/terminado el .+ hasta el /);
+    // Sin el aviso, el plazo del cliente no ha empezado: una fecha sería falsa.
+    const sinAvisar = textoFin(estado({ avisado: false, recepcion: { cerradaAt: null, aplicada: true } }));
+    expect(sinAvisar).toContain('El plazo de descarga empieza cuando el cliente reciba el aviso.');
+    expect(sinAvisar).not.toContain('hasta el');
   });
 
   it('con fecha de fin, o terminado con los servicios en marcha, el estado lo dice', () => {
@@ -89,6 +93,10 @@ describe('pestaña «Datos» de la cuenta', () => {
     const plazo = (e: Partial<EstadoDatos>) => efectosDelFin(estado({ retirados: false, ...e }), null, AHORA).find((t) => t.includes('descargar'));
     expect(plazo({ descargaHasta: AHORA + 5 * DIA })).toBe(`El cliente puede descargar sus datos hasta el ${fmtDate(AHORA + 5 * DIA)}.`);
     expect(plazo({ descargaHasta: AHORA - 10 * DIA })).toBe(`El plazo del cliente para descargar sus datos terminó el ${fmtDate(AHORA - 10 * DIA)}.`);
+    // Con fecha, el contrato termina al acabar ese día y los 30 cuentan desde el siguiente. La de hoy termina ahora.
+    const conFecha = (dia: string) => efectosDelFin(estado({ finContrato: null, retirados: false, avisado: false, descargaHasta: null }), dia, AHORA - 3 * 3_600_000).find((t) => t.includes('descargar'));
+    expect(conFecha('2027-01-25')).toContain(fmtDate(Date.UTC(2027, 1, 25)));
+    expect(conFecha('2027-01-20')).toContain(fmtDate(Date.UTC(2027, 1, 19)));
     // Sin avisar, los 30 días cuentan desde el aviso, que sale ahora.
     expect(plazo({ avisado: false, descargaHasta: AHORA - 10 * DIA })).toBe(`El cliente puede descargar sus datos hasta el ${fmtDate(AHORA + 30 * DIA)}.`);
   });
@@ -123,6 +131,16 @@ describe('pestaña «Datos» de la cuenta', () => {
     expect(textoFin(con(null, false))).toContain('se está abriendo');
     expect(efectosDeLaRecepcion('cerrar', con(null))[0]).toContain('recibirán un aviso de error');
     expect(efectosDeLaRecepcion('abrir', con(AHORA))[0]).toContain(fmtDate(AHORA + 29 * DIA));
+    // Con el dominio ya en otro proveedor, dice cuándo se cierran o por qué se cerraron.
+    const fuera = (cerradaAt: number | null) => estado({ recepcion: { cerradaAt, aplicada: true, cierreAt: AHORA } });
+    expect(textoFin(fuera(null))).toContain(`Su dominio ya recibe el correo en otro proveedor: sus buzones dejarán de recibir el ${fmtDate(AHORA)}.`);
+    expect(textoFin(fuera(AHORA))).toContain(`desde el ${fmtDate(AHORA)}, porque su dominio ya usa otro proveedor.`);
+    // Si el plazo de descarga acaba antes, manda el plazo.
+    expect(textoFin(estado({ recepcion: { cerradaAt: null, aplicada: true, cierreAt: AHORA + 30 * DIA } }))).toContain('Sus buzones reciben correo hasta esa fecha.');
+    // Cerrados antes a petición del cliente: el motivo es otro.
+    expect(textoFin(fuera(AHORA - DIA))).not.toContain('proveedor');
+    expect(efectosDeLaRecepcion('abrir', fuera(AHORA)).join(' ')).toContain('a los tres días');
+    expect(efectosDeLaRecepcion('abrir', con(AHORA)).join(' ')).not.toContain('a los tres días');
   });
 
   it('pasados los 30 días del traslado, dice cuántos paga el cliente y cuánto', () => {

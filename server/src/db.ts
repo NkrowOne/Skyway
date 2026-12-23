@@ -6743,6 +6743,8 @@ function ensureRenovacionesSchema(): void {
   // Contrato terminado: desde cuándo sus buzones rechazan el correo que llega (NULL, lo reciben) y si Mailway ya lo tiene así.
   ensureColumn('cortes_impago', 'recepcion_at', 'INTEGER');
   ensureColumn('cortes_impago', 'recepcion_hecho', 'INTEGER NOT NULL DEFAULT 1');
+  // Desde cuándo todos sus dominios reciben el correo en otro proveedor (NULL, alguno sigue aquí).
+  ensureColumn('cortes_impago', 'correo_fuera_at', 'INTEGER');
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.

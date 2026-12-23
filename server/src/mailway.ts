@@ -1142,6 +1142,13 @@ export async function getSummary(clientId: string, opts: { timeoutMs?: number } 
   };
 }
 
+/** Dominios de un cliente, con lo último que Mailway ha medido de su correo. */
+export async function listClientDomains(clientId: string): Promise<MailwayDomain[]> {
+  const res = await mailwayFetch<{ domains?: MailwayDomain[] }>(`/api/domains?clientId=${enc(clientId)}`);
+  if (!Array.isArray(res.domains)) throw new MailwayError('http', 'La respuesta de Mailway no es válida: faltan los dominios.');
+  return res.domains;
+}
+
 /** Buzones de un cliente, con su fecha de configuración. */
 export async function listClientMailboxes(clientId: string): Promise<MailwayMailbox[]> {
   const res = await mailwayFetch<{ mailboxes?: MailwayMailbox[] }>(`/api/mailboxes?clientId=${enc(clientId)}`);
