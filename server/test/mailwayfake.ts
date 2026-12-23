@@ -856,6 +856,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     // Con cliente, el MX no demuestra nada: pudo dejarlo así quien se fue.
     return json(200, { domain, record, verified: dns ? txtPublicado(dns, record) || (!clientId && !!dns.mx) : !mw.requireOwnership });
   }
+  if (path === '/api/domains' && method === 'GET') {
+    const clientId = url.searchParams.get('clientId');
+    return json(200, { domains: mw.domains.filter((d) => !clientId || d.clientId === clientId) });
+  }
   if (path === '/api/domains' && method === 'POST') {
     const soloCliente = url.searchParams.get('soloCliente') === '1';
     // Como Mailway: el plan se mira antes que el nombre, y el dominio que ya está también cuenta.

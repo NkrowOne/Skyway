@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MailCheck } from 'lucide-react';
 import { api } from '../../api';
 import { fmtDate } from '../../utils';
 import { ConfirmModal, ErrorState, Skeleton, Toggle, useToast } from '../ui';
@@ -39,9 +38,7 @@ export function CertificadosSupresion() {
   return (
     <section id="certificados" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <MailCheck size={15} className="text-acc-soft" aria-hidden /> Certificados de supresión
-        </h2>
+        <h2 className="text-base font-semibold">Certificados de supresión</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">Correo que confirma al cliente la supresión de sus datos.</p>
       </div>
       {q.isError ? (

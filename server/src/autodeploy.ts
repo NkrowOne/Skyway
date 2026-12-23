@@ -109,7 +109,7 @@ export interface AutoDeployStatus {
   lastSeenSha: string | null;
 }
 
-/** Estado del sondeo de un servicio, para Ajustes → Despliegue automático. */
+/** Estado del sondeo de un servicio, para Ajustes del servicio → Despliegue automático. */
 export function autoDeployStatus(serviceId: string): AutoDeployStatus {
   const row = getAutoDeployState(serviceId);
   return {

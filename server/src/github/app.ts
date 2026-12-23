@@ -142,7 +142,7 @@ function appJwt(cfg: GithubAppConfig): string {
     return jwt.sign({ iat: nowSec - 60, exp: nowSec + 540, iss: cfg.appId }, cfg.privateKey, { algorithm: 'RS256' });
   } catch (err: any) {
     throw new GithubError(
-      `La clave privada de la GitHub App no es válida (${err?.message || 'error al firmar'}). Vuelve a conectar la App desde Ajustes.`,
+      `La clave privada de la GitHub App no es válida (${err?.message || 'error al firmar'}). Vuelve a conectar la App desde Ajustes → GitHub.`,
     );
   }
 }
@@ -161,7 +161,7 @@ async function appFetch(cfg: GithubAppConfig, path: string, req: Omit<GhRequest,
     if (err instanceof GithubError && err.status === 401) {
       throw new GithubError(
         `GitHub rechazó la firma de la App (${err.message}). Suele deberse a un desfase en el reloj del servidor (comprueba NTP) ` +
-          'o a una clave privada que ya no es válida: en ese caso, vuelve a conectar la App desde Ajustes.',
+          'o a una clave privada que ya no es válida: en ese caso, vuelve a conectar la App desde Ajustes → GitHub.',
         401,
       );
     }
@@ -351,7 +351,7 @@ export async function convertManifestCode(code: string): Promise<GithubAppConfig
     // Es lo que devuelve GitHub cuando el código ya se canjeó (recarga de la
     // página de retorno) o pasó su hora de vida.
     await res.text().catch(() => '');
-    throw new GithubError('El código de creación de la App ya se ha utilizado o ha caducado: vuelve a crearla desde Ajustes.', 404);
+    throw new GithubError('El código de creación de la App ya se ha utilizado o ha caducado: vuelve a crearla desde Ajustes → GitHub.', 404);
   }
   const body: any = await res.json().catch(() => ({}));
   if (!body?.id || !body?.pem || !body?.slug) {

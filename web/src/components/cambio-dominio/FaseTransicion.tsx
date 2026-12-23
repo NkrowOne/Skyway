@@ -230,9 +230,8 @@ export default function FaseTransicion({
             ))}
           </ul>
           <p className="mt-1.5 text-xs leading-5 text-subtle">
-            Son variables que Skyway no gestiona (configuradas manualmente, con otro nombre o que toman el usuario de otra variable). «Actualizar y
-            desplegar» actualiza el usuario del buzón, las cambia al usuario nuevo y vuelve a desplegar los servicios que las usan con la
-            versión en marcha. La baja de {m.fromDomain} lo hace también.
+            Skyway no gestiona estas variables. «Actualizar y desplegar» pasa el buzón y las variables al usuario nuevo y vuelve a desplegar los
+            servicios que las usan, con la versión en marcha. También se hace al dar de baja {m.fromDomain}.
           </p>
         </Bloque>
       )}

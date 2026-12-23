@@ -33,6 +33,8 @@ import { issueInvoice } from '../src/routes/billing';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import type { PlanRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
+import { sincronizarQonto } from '../src/transferencias';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -619,12 +621,21 @@ describe('pedidos aceptados sin pagar', () => {
       pedidosImpagadosTick(ahora);
       expect(getQuote(q.id)!.status).toBe('accepted');
       expect(retenidos()).toHaveLength(1);
+      // Leído hace poco, pero antes de arrancar: pudo pagar con el servidor parado.
       setSetting('qontoUltimaLectura', String(ahora - 600_000));
       pedidosImpagadosTick(ahora);
-      expect(getQuote(q.id)!.status).toBe('cancelled');
+      expect(getQuote(q.id)!.status).toBe('accepted');
       expect(retenidos()).toHaveLength(0);
+      guardarClaveQonto('clave-secreta-qonto');
+      fijarFetchQontoParaPruebas(async () => new Response(JSON.stringify({ transactions: [], meta: { next_page: null } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      vi.useFakeTimers({ toFake: ['Date'], now: ahora });
+      expect((await sincronizarQonto()).error).toBeNull();
+      pedidosImpagadosTick(ahora);
+      expect(getQuote(q.id)!.status).toBe('cancelled');
     } finally {
-      for (const k of ['qontoLogin', 'qontoBankAccountId', 'qontoUltimaLectura']) setSetting(k, null);
+      vi.useRealTimers();
+      fijarFetchQontoParaPruebas(null);
+      for (const k of ['qontoLogin', 'qontoSecretKey', 'qontoBankAccountId', 'qontoUltimaLectura']) setSetting(k, null);
     }
   });
 

@@ -32,6 +32,7 @@ const POR_TIPO: Record<string, string> = {
   captacion_rebote: '/client-area#buzones',
   captacion_respuesta: '/client-area#buzones',
   copias_externas_atrasadas: '/settings#copias-externas',
+  copias_externas_contrasena: '/settings#copias-externas',
   copias_externas_fallidas: '/settings#copias-externas',
   // Se arreglan en Mailway: el salto abre su panel con la misma cuenta.
   correo_incidencia: '/cuenta/mailway',

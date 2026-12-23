@@ -66,8 +66,8 @@ export default class ErrorBoundary extends Component<Props, State> {
         <div>
           <p className="text-sm font-semibold">Se ha producido un error al mostrar {this.props.scope ?? 'esta sección'}</p>
           <p className="mx-auto mt-1.5 max-w-md text-xs text-sub">
-            El resto del panel sigue funcionando. Si el error se repite en la misma sección, se trata de un fallo de Skyway
-            y no de tus datos; el detalle está disponible en la consola del navegador.
+            El resto del panel sigue funcionando. Si se repite en la misma sección, es un fallo de Skyway y no de tus datos: el
+            detalle está en la consola del navegador.
           </p>
         </div>
         <p className="max-w-lg break-words rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-subtle">

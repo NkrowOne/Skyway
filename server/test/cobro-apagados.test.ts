@@ -28,6 +28,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import { solicitudesTick } from '../src/requests';
+import { leerCobros } from '../src/scheduler';
 import { sincronizarQonto } from '../src/transferencias';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { arrancarCon, contenido, cortesDe, diferencias } from './apagados';
@@ -140,6 +141,7 @@ async function tareas(): Promise<void> {
   await espera();
   for (const pausa of [11 * 60_000, 7 * 3_600_000]) {
     vi.setSystemTime(Date.now() + pausa);
+    await leerCobros();
     await finesDeContratoTick(Date.now());
     billingAutomationTick(new Date());
     await espera();
@@ -158,6 +160,7 @@ const correoRepetido = (d: string) => /^sobra en (mail_log|altas_web_eventos): .
 async function probar(preparar: () => Promise<unknown>, operacion: () => Promise<{ status: number }>): Promise<{ cortes: number; fallos: string[] }> {
   arrancarCon(inicial);
   vi.setSystemTime(COMIENZO);
+  movimientos = [];
   await preparar();
   const cuando = Date.now();
   let estado = 0;
@@ -211,8 +214,9 @@ async function transferencia(quote: string): Promise<{ status: number }> {
   ];
   return { status: (await sincronizarQonto()).error ? 500 : 200 };
 }
-/** La tarea de facturación, sola. */
+/** La tarea de facturación, sola, después de leer los cobros. */
 async function ciclo(): Promise<{ status: number }> {
+  await leerCobros();
   billingAutomationTick(new Date());
   return { status: 200 };
 }

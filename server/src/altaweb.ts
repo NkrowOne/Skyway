@@ -863,7 +863,7 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
     const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
-    if (a.extension ? !registradorConfigurado(a.extension) : !registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
+    if (a.extension ? !registradorConfigurado(a.extension) : !registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Compra de dominios).', true);
     const disp = await comprobarDominios(candidatos);
     const opciones = elegirOpciones(disp, topeDominioCents() + a.sobrecoste_pagado_cents);
     if (opciones.length > 0) {

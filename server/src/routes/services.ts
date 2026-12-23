@@ -524,21 +524,21 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const workspace = workspaceOfProject(projectId);
     if (workspace) {
       if (!isWorkspaceActive(workspace)) {
-        return reply.code(403).send({ error: 'El workspace está suspendido: no se pueden crear servicios.' });
+        return reply.code(403).send({ error: 'La cuenta está suspendida: no se pueden crear servicios.' });
       }
       const quota = effectiveQuota(workspace, workspacePlan(workspace));
       if (countWorkspaceServices(workspace.id) >= quota.maxServices) {
         return reply.code(409).send({
-          error: `El workspace ha alcanzado su límite de ${quota.maxServices} servicios. Un administrador puede ampliar la cuota.`,
+          error: `La cuenta ha alcanzado su límite de ${quota.maxServices} servicios. Un administrador puede ampliar la cuota.`,
         });
       }
     }
     if (base.type === 'database' && !moduleAllowedForProject(projectId, 'databases', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Bases de datos» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Bases de datos» no está activo en esta cuenta.' });
     }
     const reqDomains = (req.body as { domains?: unknown })?.domains;
     if (Array.isArray(reqDomains) && reqDomains.length > 0 && !moduleAllowedForProject(projectId, 'domains', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en esta cuenta.' });
     }
     // Los dominios que pide ESTA alta, con la pareja con o sin www de cada
     // uno: los únicos que pasan por el DNS automático.
@@ -606,7 +606,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     } else if (base.type === 'git') {
       const body = createGitSchema.parse(req.body);
       if (body.connectorId && getGithubConnector(body.connectorId)?.project_id !== projectId) {
-        return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+        return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
       }
       if (body.githubInstallationId && !installationVisibleFrom(body.githubInstallationId, projectId)) {
         return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });
@@ -819,7 +819,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
     const body = patchSchema.parse(req.body);
     if (body.config?.connectorId && getGithubConnector(body.config.connectorId)?.project_id !== found.project.id) {
-      return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+      return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
     }
     if (body.config?.githubInstallationId && !installationVisibleFrom(body.config.githubInstallationId, found.project.id)) {
       return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });
@@ -1091,7 +1091,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const workspace = workspaceOfProject(found.project.id);
     if (workspace) {
       if ((newCfg.replicas ?? 1) > 1 && !moduleAllowedForProject(found.project.id, 'replicas', isAdmin)) {
-        return reply.code(403).send({ error: 'El módulo «Escalado horizontal» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Escalado horizontal» no está activo en esta cuenta.' });
       }
       // Solo se bloquea AÑADIR dominios o ACTIVAR backups programados (no conservar los existentes).
       const oldDomains = new Set<string>(oldDomainList);
@@ -1100,10 +1100,10 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         (newCfg.domains as string[]).some((d) => !oldDomains.has(d)) &&
         !moduleAllowedForProject(found.project.id, 'domains', isAdmin)
       ) {
-        return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en esta cuenta.' });
       }
       if (newCfg.backupSchedule && !oldCfg.backupSchedule && !moduleAllowedForProject(found.project.id, 'backups', isAdmin)) {
-        return reply.code(403).send({ error: 'El módulo «Copias de seguridad» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Copias de seguridad» no está activo en esta cuenta.' });
       }
       // Se rechaza CUALQUIER dimensión que SUBA su reserva por encima de la cuota;
       // se comprueban las tres (no solo la primera): subir la RAM no debe colarse
@@ -1148,10 +1148,10 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (comandoNuevo !== undefined && comandoCambia) {
       const ws = workspaceOfProject(found.project.id);
       if (ws && !isAdmin && !isWorkspaceActive(ws)) {
-        return reply.code(403).send({ error: 'El workspace está suspendido: las operaciones están detenidas hasta reactivarlo.' });
+        return reply.code(403).send({ error: 'La cuenta está suspendida: las operaciones están detenidas hasta reactivarla.' });
       }
       if (!moduleAllowedForProject(found.project.id, 'exec', isAdmin)) {
-        return reply.code(403).send({ error: 'El comando al parar requiere el módulo «Terminal de comandos», que no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El comando al parar requiere el módulo «Terminal de comandos», que no está activo en esta cuenta.' });
       }
     }
 
@@ -1421,7 +1421,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: 'Solo se puede compartir con otros proyectos de la misma empresa', code: 'invalid_project' });
       }
       if (!canManageProject(user, destino)) {
-        return reply.code(403).send({ error: 'Requiere ser administrador o propietario del workspace' });
+        return reply.code(403).send({ error: 'Requiere ser administrador o propietario de la cuenta' });
       }
       destinos.push(destino);
     }

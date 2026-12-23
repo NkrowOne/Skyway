@@ -26,7 +26,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
-import { getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { alertaAbierta, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
@@ -39,6 +39,8 @@ const REPASO_MS = 15 * 60_000;
 const VIGENCIA_MS = 60_000;
 /** Con la web sin leer este tiempo, los clientes no pueden aceptar: se avisa una vez al día. */
 const AVISO_SIN_LEER_MS = 60 * 60_000;
+/** Lo que una alerta que no pide nada sigue a la vista. */
+const NOTICIA_MS = 24 * 3_600_000;
 const MAX_JSON = 100_000;
 const MAX_PAGINA = 1_000_000;
 
@@ -72,9 +74,14 @@ function guardarAjuste(cambios: Guardado): void {
   setSetting(AJUSTE, JSON.stringify({ ...leerAjuste(), ...cambios }));
 }
 
+const SIN_DIRECCIONES = 'Falta la dirección de la web o la de algún documento';
+const faltanDirecciones = () => !getPortalSettings().publicUrl || getDocumentosLegales().some((d) => !d.version || !d.url);
+
 export function estadoLegalWeb(): EstadoLegalWeb {
   const g = leerAjuste();
-  return { activo: g.activo !== false, enlazada: g.enlazada === true, leidaAt: g.leidaAt ?? null, error: g.error || null };
+  // Lo que faltaba puede estar ya escrito: no se sigue pidiendo hasta la lectura siguiente.
+  const error = g.error === SIN_DIRECCIONES && !faltanDirecciones() ? '' : g.error;
+  return { activo: g.activo !== false, enlazada: g.enlazada === true, leidaAt: g.leidaAt ?? null, error: error || null };
 }
 
 export function activarLegalWeb(activo: boolean): EstadoLegalWeb {
@@ -329,13 +336,18 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
 /**
  * Tras una lectura buena solo queda abierto lo que la web dice ahora. Lo de una
  * versión o un texto anteriores y lo de una lectura que falló ya no es verdad.
+ * Una versión nueva sin clientes que avisar no pide nada: a las 24 horas pasa al historial.
  */
 function cerrarSuperados(leidos: Leido[]): void {
   const vigentes = new Set(leidos.flatMap((l) => [claveVersion(l), claveTexto(l)]));
-  const abiertas = negocioAll<{ dedupe_key: string }>(
-    "SELECT dedupe_key FROM alerts WHERE resolved_at IS NULL AND type = 'legal_version' AND dedupe_key LIKE 'legal:%'",
+  const sinNadaQueHacer = new Set(leidos.filter((l) => cuentasConOtraVersion(l.doc.id, l.version) === 0).map(claveVersion));
+  const abiertas = negocioAll<{ dedupe_key: string; ts: number }>(
+    "SELECT dedupe_key, ts FROM alerts WHERE resolved_at IS NULL AND type = 'legal_version' AND dedupe_key LIKE 'legal:%'",
   );
-  for (const { dedupe_key } of abiertas) if (!vigentes.has(dedupe_key)) resolveAlertsByDedupe(dedupe_key);
+  for (const a of abiertas) {
+    const noticia = sinNadaQueHacer.has(a.dedupe_key) && Date.now() - a.ts > NOTICIA_MS;
+    if (noticia || !vigentes.has(a.dedupe_key)) resolveAlertsByDedupe(a.dedupe_key);
+  }
 }
 
 // ---------- sincronizar ----------
@@ -343,25 +355,27 @@ function cerrarSuperados(leidos: Leido[]): void {
 let ultima: { at: number; ok: boolean } | null = null;
 let enCurso: Promise<boolean> | null = null;
 
+/** La lectura se repite cada pocos minutos y falla igual: el correo sale una vez, no en cada una. La alerta la cierra la primera que salga bien. */
+function avisarFallo(clave: string, titulo: string, parrafos: string[]): void {
+  if (alertaAbierta(clave)) return;
+  void notifyAdmin({ type: 'legal_version', dedupeKey: clave, subject: titulo, soloSkyway: true, heading: titulo, paragraphs: parrafos });
+}
+
 /** Un corte de la web se arregla en la siguiente lectura. Si dura, los clientes no pueden aceptar y nadie lo sabría. */
 function avisarSiLlevaRato(error: string): void {
   const { enlazada, leidaAt } = estadoLegalWeb();
   if (!enlazada || !leidaAt || Date.now() - leidaAt < AVISO_SIN_LEER_MS) return;
-  void notifyAdmin({
-    type: 'legal_version',
-    dedupeKey: `legal:sin-leer:${new Date().toISOString().slice(0, 10)}`,
-    subject: 'No se pueden leer los documentos legales de la web',
-    soloSkyway: true,
-    heading: 'No se pueden leer los documentos legales de la web',
-    paragraphs: [`${error.replace(/\.$/, '')}.`, 'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.'],
-  });
+  avisarFallo(`legal:sin-leer:${new Date().toISOString().slice(0, 10)}`, 'No se pueden leer los documentos legales de la web', [
+    `${error.replace(/\.$/, '')}.`,
+    'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.',
+  ]);
 }
 
 async function leerYGuardar(): Promise<boolean> {
   try {
     const base = getPortalSettings().publicUrl;
     const docs = getDocumentosLegales();
-    if (!base || docs.some((d) => !d.version || !d.url)) throw new Error('Falta la dirección de la web o la de algún documento');
+    if (faltanDirecciones()) throw new Error(SIN_DIRECCIONES);
     const origen = new URL(base);
     if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
     const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));
@@ -377,14 +391,10 @@ async function leerYGuardar(): Promise<boolean> {
     const error = err instanceof z.ZodError || err instanceof SyntaxError ? '/publicado.json no tiene el formato esperado' : err instanceof Error ? err.message : String(err);
     guardarAjuste({ error: error.replace(/\.$/, '').slice(0, 300) });
     if (err instanceof Incoherencia) {
-      void notifyAdmin({
-        type: 'legal_version',
-        dedupeKey: `legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`,
-        subject: 'Los documentos legales de la web no cuadran con Skyway',
-        soloSkyway: true,
-        heading: 'Los documentos legales de la web no cuadran con Skyway',
-        paragraphs: [`${error.replace(/\.$/, '')}.`, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
-      });
+      avisarFallo(`legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`, 'Los documentos legales de la web no cuadran con Skyway', [
+        `${error.replace(/\.$/, '')}.`,
+        'Mientras no se corrija, los clientes no pueden aceptar presupuestos.',
+      ]);
     } else {
       avisarSiLlevaRato(error);
     }

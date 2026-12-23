@@ -304,7 +304,7 @@ export default function SitesPage() {
             <span className="tnum font-semibold text-txt">{withDomain}</span> con dominio
           </Chip>
           {!sites.data.tls && withDomain > 0 && (
-            <Link to="/settings" title="Configurar el correo electrónico de Let's Encrypt en Ajustes">
+            <Link to="/settings#dominios-tls" title="Configurar el correo electrónico de Let's Encrypt en Ajustes">
               <Chip tone="warn" icon={<Unlock size={11} aria-hidden />}>
                 TLS sin configurar
               </Chip>

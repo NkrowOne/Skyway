@@ -211,7 +211,7 @@ servidor se apagó a mitad de una copia (`skyway-copias-arranque`, §2.3).
 ### 1.4 Avisos
 
 - Si una copia falla o queda incompleta, se avisa por los canales de Ajustes
-  → Alertas, y el panel muestra el fallo.
+  → Canal de avisos, y el panel muestra el fallo.
 - El panel avisa además si la última copia correcta tiene **más de 26 horas**
   (alerta `copias_externas_atrasadas`): cubre el caso de que el temporizador
   deje de funcionar sin decir nada.
@@ -302,7 +302,7 @@ en lo que crea él (`drive.readonly` y `drive.file`, en
 - **Avisos.** Si en tres días no llega ninguna copia nueva, o hay algo que
   borrar sin autorización, avisa por correo a la cuenta que lo ejecuta y a
   `AVISAR_TAMBIEN` (el buzón de Programación). Google avisa si el script
-  falla. El panel avisa además por Ajustes → Alertas si las copias se atrasan.
+  falla. El panel avisa además por Ajustes → Canal de avisos si las copias se atrasan.
 - **Prueba antes de usarlo.** Crea a mano una carpeta `prueba-copias` con
   algún fichero, pon `ORIGEN = 'prueba-copias'`, `ARCHIVO =
   'prueba-archivo'` y `ROTAR_CADA_DIAS = 0`, y ejecuta `archivarCopias` dos
@@ -445,15 +445,17 @@ guarda cada repositorio entero en un paquete de git (`git bundle`).
   los que se añaden en Ajustes → Copias externas → «Otros repositorios» (código de la
   empresa que no despliega ningún servicio).
 - **Con qué conexión:** solo la del operador (la aplicación de GitHub, el token del
-  servidor o un conector que creó la administración). Un repositorio que se descarga con
-  la cuenta de GitHub que conectó un cliente, o que puso el cliente, **no se guarda**:
-  la copia lo anota como omitido, con el motivo (`skyway copias ver <copia>`).
+  servidor o un conector que creó la administración). Lo que cuenta es quién la
+  conectó, no de quién es el repositorio: si se descarga con la cuenta de GitHub que
+  conectó un cliente, **no se guarda** y la copia lo anota como omitido, con el motivo
+  (`skyway copias ver <copia>`).
 - **Cómo:** el panel lo descarga dentro de su contenedor y lo entrega directamente a la
   copia (`tools/copias.ts repositorio`). La credencial no aparece en la orden, en el
   registro ni en el paquete, y el código no se queda en el servidor. Antes de descargar se
   comprueban el tamaño (2 GB como máximo) y que queden 5 GB libres.
 - **Si uno falla,** la copia de los datos termina bien, con un aviso.
-- **Un proyecto excluido** no guarda su código, y «retirar» lo borra también (§8.1).
+- **Un proyecto excluido** no guarda su código, y «retirar» lo borra también, salvo que
+  el repositorio esté además en «Otros repositorios» (§8.1).
 - **La copia final de un traslado** ([MUDANZA.md](MUDANZA.md)) no lo lleva: se hace con todo
   detenido y no puede esperar a GitHub. Está en la última copia diaria.
 
@@ -704,13 +706,14 @@ la última correcta, la próxima, la última comprobación y lo que está en
 curso; permite «Hacer copia ahora», «Comprobar copias» y preparar, descargar
 o borrar un kit (de todo, solo de Skyway, solo del correo o de un proyecto); y
 enseña, por cada copia, las órdenes para restaurarla. En «Otros repositorios» se
-añade el código que no despliega ningún servicio (§2.4).
+añade el código que no despliega ningún servicio (§2.4), y en «Segunda contraseña»,
+otra que abre las mismas copias (§9.4).
 
 El panel **nunca ejecuta nada en el servidor**: lee el estado que escribe el
 script en `<datos de Skyway>/copias/` y deja peticiones en
 `copias/peticiones/`, que atiende la unidad `skyway-copias-peticiones` (copia,
-comprobación, kit, configuración del destino y ajustes; restaurar se hace
-siempre desde la terminal).
+comprobación, ensayo, kit, configuración del destino, ajustes y segunda contraseña;
+restaurar se hace siempre desde la terminal).
 Detalle de las rutas en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §7.8.
 
 ## 7. Versiones y compatibilidad
@@ -801,6 +804,10 @@ proyecto depende solo de las copias locales, en el mismo disco.
 - Las copias locales de sus bases que ya iban dentro de los datos del panel en
   copias anteriores: caducan con ellas, en 7 meses como máximo.
 - El correo: los buzones de todos los clientes comparten almacén.
+- Un repositorio suyo que esté también en Ajustes → Copias externas → «Otros
+  repositorios»: ahí va sin proyecto, así que se sigue copiando y «retirar» no lo borra.
+  Quítalo de esa lista antes de excluir el proyecto; lo ya copiado caduca con sus
+  copias, en 7 meses como máximo.
 
 ### 8.2 Ensayo de restauración
 
@@ -1066,6 +1073,48 @@ cómo se hace: `docs/SEGURIDAD.md` de su repositorio, «Borrado real».
   claves van en la copia; descifrar un dato con cada una (por ejemplo,
   consultar una baja) llega cuando la captación esté en Skyway.
 
+### 9.4 La segunda contraseña
+
+Sin la contraseña, las copias no se pueden leer y nadie puede recuperarla. Una segunda
+contraseña abre las mismas copias: si se pierde una de las dos, la otra sigue sirviendo.
+Se pone en Ajustes → Copias externas → «Segunda contraseña» y no hace falta volver a
+subir nada. Vale desde que esa pantalla dice «Activada»: antes, el servidor comprueba que
+abre las copias.
+
+- **Dónde se guarda:** en un sitio distinto de la primera (otro sobre, otra persona de
+  confianza). Juntas no protegen de nada. El servidor no la guarda, solo su etiqueta.
+- **Qué hace falta además:** poder entrar en el almacenamiento (la cuenta de Backblaze o
+  los datos de recuperación). La contraseña sola no da acceso al bucket, ni al revés.
+- **Cómo se usa:** en `restaurar.sh`, cuando pide la contraseña de las copias, vale
+  cualquiera de las dos. El servidor restaurado se queda con la que se escriba, y el
+  panel enseña la otra como segunda.
+- **Quién puede cambiarla:** la administración, con la sesión del navegador y la
+  contraseña de su cuenta. Ninguna clave de API puede. Cada cambio queda en la
+  auditoría y envía un aviso por los canales.
+- **Dos como máximo:** la del servidor, que desde el panel no se puede cambiar ni
+  quitar, y esta.
+
+**Lo que no abre:**
+
+- El kit descargado (§5): se crea con la contraseña del servidor.
+- Los paquetes anuales de facturas (§9.1): se cifran con la contraseña del servidor.
+  Las mismas facturas están también dentro de las copias, mientras se conservan.
+
+**Lo que quitarla no arregla:**
+
+- **La baja no es efectiva hasta unos 31 días después.** Con el bloqueo del bucket, el
+  fichero que abre esa contraseña sigue en una versión anterior hasta que caduca: quien
+  tenga la contraseña y acceso al bucket con sus versiones podría usarlo mientras tanto.
+- **No sirve para arreglar una filtración.** Quien haya tenido una de las dos y acceso al
+  bucket pudo sacar la clave maestra, así que quitarla sirve para una pérdida, no para
+  arreglar una filtración (eso pide repositorio nuevo): configura un destino nuevo
+  (§1.0), con otra contraseña si la filtrada es la del servidor, haz una copia completa
+  y borra el anterior cuando ya no haga falta.
+
+En el servidor lo hace `scripts/copias/segunda-contrasena.sh`: recibe la contraseña
+cifrada, se la pasa a restic por la entrada estándar, comprueba que abre las copias y
+solo entonces retira la anterior.
+
 ## 10. Configuración
 
 `/etc/skyway-copias/config`, una clave por línea (`CLAVE=valor`, sin
@@ -1139,6 +1188,7 @@ en el minuto 20.
 - `scripts/copias/restaurar.sh`: arranque en limpio, mínimo y estable.
 - `scripts/copias/repositorios.sh`: el código de las webs (§2.4). Qué repositorios y con qué
   conexión, en `server/src/copiasrepositorios.ts`; la descarga, en `server/src/deploy/paqueterepo.ts`.
+- `scripts/copias/segunda-contrasena.sh`: la segunda contraseña (§9.4).
 - `scripts/copias/kit/`: plantillas del kit (`descodificar.*`, `LEEME.txt`).
 - `server/src/tools/copias.ts`: `inventario` (proyectos, servicios,
   volúmenes, órdenes de volcado, despliegue en marcha) y `repuntar` (cambio

@@ -29,7 +29,7 @@ import { negocioErrorHandler, parseBody } from './quotes';
 const ajustesSchema = z
   .object({
     activo: z.boolean().optional(),
-    productosWeb: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    productosWeb: z.array(z.string().trim().min(1).max(60)).max(100).optional(),
     productoRenovacion: z.string().trim().min(1).max(60).nullable().optional(),
     descuentoCents: z.number().int().min(100).max(100_000).optional(),
     condiciones: z
@@ -65,7 +65,14 @@ function vistaAjustes() {
     enMarcha: programaActivo(a),
     productos: listProducts(false)
       .filter((p) => p.active === 1)
-      .map((p) => ({ id: p.id, nombre: p.name, centimos: p.price_cents, anual: p.interval === 'yearly' })),
+      .map((p) => ({
+        id: p.id,
+        nombre: p.name,
+        centimos: p.price_cents,
+        anual: p.interval === 'yearly',
+        web: p.category === 'web',
+        servicio: p.service_group || p.name,
+      })),
   };
 }
 

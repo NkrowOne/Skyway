@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, ChevronDown, CloudUpload, Download, FileArchive, KeyRound, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { cx, fmtBytes, timeAgo, Tone } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
+import { ContrasenaParaGuardar, generarContrasena, SECRETO } from './ContrasenaCopias';
+import { SegundaContrasena, type EstadoSegundaContrasena } from './SegundaContrasena';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
 
 // ---------- lo que devuelve /system/copias-externas ----------
@@ -46,6 +49,8 @@ interface EstadoCopias {
   borradoCorreo?: boolean | null;
   /** El servidor ya guarda la contraseña de las copias: no se puede cambiar desde el panel. */
   contrasenaGuardada: boolean | null;
+  /** Ausente con unas herramientas del servidor anteriores. */
+  segundaContrasena?: EstadoSegundaContrasena | null;
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
@@ -181,6 +186,7 @@ const ACCION: Record<string, string> = {
   mantenimiento: 'Mantenimiento',
   configurar: 'Configuración del destino',
   ajustes: 'Cambio de ajustes',
+  'segunda-contrasena': 'Cambio de la segunda contraseña',
   ensayo: 'Ensayo de restauración',
 };
 
@@ -350,23 +356,6 @@ function ChipResultado({ resultado }: { resultado: string | null }) {
   );
 }
 
-/** Contraseña de las copias generada en el navegador: 32 bytes aleatorios en hexadecimal, en grupos de 8. */
-function generarContrasena(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return hex.match(/.{8}/g)!.join('-');
-}
-
-/** Atributos de un campo secreto: sin autocompletar, sin corrector y sin sugerencias del gestor de contraseñas. */
-const SECRETO = {
-  autoComplete: 'off',
-  autoCorrect: 'off',
-  autoCapitalize: 'off',
-  spellCheck: false,
-  'data-1p-ignore': true,
-  'data-lpignore': 'true',
-} as const;
-
 /** El servidor aún no ha publicado su clave pública: no se le puede enviar la configuración. */
 function SinReceptor() {
   return (
@@ -424,6 +413,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   const [huellaComprobada, setHuellaComprobada] = useState(false);
   const [contrasena] = useState(() => (guardada ? '' : generarContrasena()));
   const [contrasenaAnotada, setContrasenaAnotada] = useState(false);
+  useSinGuardar(!!(claveId || claveSecreta || driveToken || clienteId || clienteSecreto));
 
   const enviar = useMutation({
     mutationFn: (cuerpo: Record<string, unknown>) =>
@@ -638,28 +628,10 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           Se mantiene la contraseña actual de las copias: cambiarla dejaría ilegibles las copias ya guardadas.
         </p>
       ) : (
-        <div className="rounded-lg border border-warn/30 bg-warn/[.06] px-3.5 py-3 text-xs leading-5 text-sub">
-          <p className="flex items-center gap-1.5 font-medium text-txt">
-            <KeyRound size={13} aria-hidden className="text-warn" /> Contraseña de las copias
-          </p>
-          <p className="mt-1">
-            Las copias se cifran con esta contraseña, generada en tu navegador. Sin ella no se pueden leer ni restaurar, y nadie
-            puede recuperarla: guárdala ahora fuera del servidor, por ejemplo en tu gestor de contraseñas.
-          </p>
-          <div className="mt-2 flex items-start gap-1 rounded-md border border-line bg-term py-1 pl-2.5 pr-1">
-            <code className="min-w-0 flex-1 break-all py-0.5 font-mono text-xs leading-5 text-txt">{contrasena}</code>
-            <CopyButton value={contrasena} title="Copiar contraseña" className="shrink-0" />
-          </div>
-          <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sub">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
-              checked={contrasenaAnotada}
-              onChange={(e) => setContrasenaAnotada(e.target.checked)}
-            />
-            He guardado la contraseña fuera del servidor
-          </label>
-        </div>
+        <ContrasenaParaGuardar titulo="Contraseña de las copias" valor={contrasena} guardada={contrasenaAnotada} onGuardada={setContrasenaAnotada}>
+          Las copias se cifran con esta contraseña, generada en tu navegador. Sin ella no se pueden leer ni restaurar, y nadie puede
+          recuperarla: guárdala ahora fuera del servidor, por ejemplo en tu gestor de contraseñas.
+        </ContrasenaParaGuardar>
       )}
 
       {datos.instalada && (
@@ -737,6 +709,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
     retencion.mensuales !== retencionActual.mensuales;
   const url = avisoUrl.trim();
   const sinCambios = !cambiaHora && !cambiaRetencion && !url;
+  useSinGuardar(!sinCambios);
   const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
   const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
   const cambiandoBorrado = enviar.isPending && enviar.variables?.borradoCorreo !== undefined;
@@ -872,13 +845,14 @@ function OtrosRepositorios({ repositorios }: { repositorios: string[] }) {
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const escrito = nuevo.trim();
+  useSinGuardar(!!escrito);
 
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold">Otros repositorios</h3>
       <p className="mb-2.5 text-xs leading-5 text-subtle">
         La copia diaria guarda el código de las webs que se despliegan desde GitHub. Añade aquí los repositorios de la empresa que no
-        despliega ningún servicio.
+        despliega ningún servicio. Se guardan aunque su proyecto esté excluido de las copias.
       </p>
       <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3.5">
         {repositorios.length > 0 && (
@@ -950,6 +924,12 @@ function SinInstalar({ datos }: { datos: SituacionCopias }) {
   );
 }
 
+const APLICADA: Record<string, string> = {
+  configurar: 'Se ha configurado el destino de las copias',
+  ajustes: 'Se han aplicado los ajustes de las copias',
+  'segunda-contrasena': 'Se ha aplicado el cambio de la segunda contraseña',
+};
+
 /** Operación en marcha, peticiones sin recoger y el resultado de la última petición. */
 function Actividad({ datos }: { datos: SituacionCopias }) {
   const estado = datos.estado;
@@ -957,11 +937,12 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
   const ultimaPeticion = estado?.ultimaPeticion ?? null;
   const fallo = ultimaPeticion?.resultado === 'fallida' ? ultimaPeticion : null;
   const fechaPeticion = instante(ultimaPeticion?.fecha);
-  // El resultado de configurar o de cambiar ajustes no se ve en otro sitio: se confirma durante un día.
+  // El resultado de cambiar la configuración no se ve en otro sitio: se confirma durante un día.
   const aplicada =
     !fallo &&
     ultimaPeticion?.resultado &&
-    (ultimaPeticion.accion === 'configurar' || ultimaPeticion.accion === 'ajustes') &&
+    ultimaPeticion.accion !== null &&
+    ultimaPeticion.accion in APLICADA &&
     fechaPeticion !== null &&
     Date.now() - fechaPeticion < RESULTADO_VISIBLE_MS
       ? ultimaPeticion
@@ -1013,7 +994,7 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
       {aplicada && datos.peticiones.length === 0 && (
         <Aviso tono="info" icono={<CheckCircle2 size={13} aria-hidden />}>
           <span className="font-medium text-txt">
-            {aplicada.accion === 'configurar' ? 'Se ha configurado el destino de las copias' : 'Se han aplicado los ajustes de las copias'}
+            {APLICADA[aplicada.accion ?? '']}
           </span>
           {fmtFecha(aplicada.fecha) ? ` (${fmtFecha(aplicada.fecha)})` : ''}.
           {aplicada.detalle && <span className="block break-words text-subtle">{aplicada.detalle}</span>}
@@ -1657,6 +1638,8 @@ export default function CopiasExternas() {
           <FormAjustes key={`${programacion?.hora ?? ''}-${estado.retencion?.diarias ?? ''}-${estado.retencion?.semanales ?? ''}-${estado.retencion?.mensuales ?? ''}`} datos={datos} />
         </div>
       )}
+
+      {datos.receptor && estado.segundaContrasena && <SegundaContrasena estado={estado.segundaContrasena} bloqueo={bloqueo} />}
 
       <OtrosRepositorios repositorios={datos.repositorios ?? []} />
 

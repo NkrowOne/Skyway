@@ -9,7 +9,7 @@ import { guardarAjustesRespuestas, vistaAjustesRespuestas } from '../respuestasc
 import { ConexionRespuestasError, conectarRespuestasConMailway } from '../respuestasmailway';
 
 /**
- * Ajustes → Registradores: claves de Cloudflare Registrar y Dondominio, tope
+ * Ajustes → Compra de dominios: claves de Cloudflare Registrar y Dondominio, tope
  * por dominio y buzón de respuestas (JMAP) del alta automática de la web.
  *
  * Todo es de administrador; cambiar algo exige además sesión de navegador: con

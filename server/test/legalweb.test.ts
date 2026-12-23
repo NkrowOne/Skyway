@@ -9,7 +9,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
 import { aceptacionesDe, documentoLegal, guardarDocumentoLegal } from '../src/legal';
 import { huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
 import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../src/legalweb';
@@ -17,6 +17,7 @@ import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
+import { cuentaAceptaLegal } from './legal-helper';
 
 const RUTAS = { encargo: '/contrato-encargo', dominios: '/condiciones-dominios' } as const;
 type Id = keyof typeof RUTAS;
@@ -184,6 +185,20 @@ describe('leer la versión de la web', () => {
     expect(abiertas()).toEqual(['dominios:1.1', 'dominios:1.1:…', 'emisor', 'encargo:1.2']);
   });
 
+  it('una versión nueva sin clientes que avisar pasa al historial al día siguiente', async () => {
+    const ws = createWorkspaceRow('Clínica PRUEBA');
+    cuentaAceptaLegal(ws.id);
+    web.versiones = { encargo: '1.1', dominios: '1.0' };
+    await sincronizarLegalWeb();
+    negocioRun('UPDATE alerts SET ts = ts - ?', 25 * 3_600_000);
+    await sincronizarLegalWeb();
+    // El cliente tiene la 1.0: falta avisarle.
+    expect(abiertas()).toEqual(['encargo:1.1']);
+    cuentaAceptaLegal(ws.id);
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual([]);
+  });
+
   it('lo que no cuadraba se cierra al corregirlo, y no antes', async () => {
     web.versiones = { encargo: '9.0', dominios: '1.0' };
     await sincronizarLegalWeb();
@@ -197,6 +212,18 @@ describe('leer la versión de la web', () => {
     web.versiones = { encargo: '1.0', dominios: '1.0' };
     await sincronizarLegalWeb();
     expect(abiertas()).toEqual([]);
+  });
+
+  it('al escribir la dirección que faltaba, deja de pedirla sin esperar a la lectura siguiente', async () => {
+    savePortalSettings({ publicUrl: '' });
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toMatch(/^Falta la dirección/);
+    savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+    expect(estadoLegalWeb().error).toBeNull();
+    // Cualquier otro error se queda hasta que una lectura salga bien.
+    web.caida = true;
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toBeTruthy();
   });
 
   it('una lectura a la vez, y el resultado vale un minuto para quien lo pide así', async () => {

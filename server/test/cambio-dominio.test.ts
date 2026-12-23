@@ -1266,7 +1266,7 @@ describe('arranque y módulo del correo', () => {
     expect(r.status, r.raw).toBe(200);
     expect(r.json.correoDisponible).toBe('no_vinculado');
     expect(r.json.avisos).toContain(
-      'Solo la web: el módulo «Correo» no está activo en este workspace, por lo que el correo de sincorreo.es no se cambia.',
+      'Solo la web: el módulo «Correo» no está activo en esta cuenta, por lo que el correo de sincorreo.es no se cambia.',
     );
   });
 });

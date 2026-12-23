@@ -229,8 +229,7 @@ function Desactivada({
       <div className="flex items-start gap-3">
         <Sparkles size={18} className="mt-0.5 shrink-0 text-acc-soft" aria-hidden />
         <p className="text-sm text-sub">
-          La IA del proyecto crea una clave propia para este proyecto. Skyway la inyecta en sus servicios como variables de entorno, mide su
-          uso por separado y lo factura{d.account ? <> a la cuenta <span className="font-medium text-txt">{d.account.name}</span></> : ' a la cuenta del proyecto'} con las tarifas vigentes.
+          El proyecto tendrá su propia clave de IA. Sus servicios la reciben como variable de entorno y su uso se factura{d.account ? <> a la cuenta <span className="font-medium text-txt">{d.account.name}</span></> : ' a la cuenta del proyecto'} con las tarifas vigentes.
         </p>
       </div>
       <EstadoProveedores d={d} />

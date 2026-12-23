@@ -538,7 +538,7 @@ describe('herramienta aviso: un mensaje por los canales de alertas', () => {
     const r = await aviso(['--nivel', 'info', '--mensaje', 'Skyway se ha actualizado.']);
     expect(r.code).toBe(0);
     expect(r.out.map((l) => JSON.parse(l))).toEqual([{ ok: true, channels: [], failures: [] }]);
-    expect(r.err.join('\n')).toMatch(/No hay ningún canal de notificación configurado \(Ajustes → Alertas\)/);
+    expect(r.err.join('\n')).toMatch(/No hay ningún canal de notificación configurado \(Ajustes → Canal de avisos\)/);
     expect(enviados).toEqual([]);
   });
 

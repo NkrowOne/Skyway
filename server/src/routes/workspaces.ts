@@ -228,7 +228,7 @@ const limiteEnlacesPersona = rateLimit({
 });
 
 /**
- * El autoservicio del equipo (Ajustes → Área de clientes) rige también el panel
+ * El autoservicio del equipo («Área de clientes») rige también el panel
  * para quien no es administrador: apagarlo en el Área de clientes y dejar la
  * misma puerta abierta en el panel no lo apagaba. La administración no cambia.
  */
@@ -279,7 +279,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     const projects = listWorkspaceProjects(id).map((p) => ({
       id: p.id,
@@ -311,7 +311,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/workspaces/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = patchWorkspaceSchema.parse(req.body);
     // `forzar` aplica límites de RAM a contenedores en marcha y puede tumbarlos.
     // La clave de gestión (`skg_`) no controla Docker: nunca lo fuerza.
@@ -470,7 +470,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/workspaces/:id/offers', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = ofertasSchema.parse(req.body);
     exigirCuentaViva(id);
     if (body.rejected) anotarSinOfertas(id);
@@ -485,7 +485,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/overdue-notice/confirm', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!confirmarAvisado(id, Date.now())) return reply.code(409).send({ error: 'No hay ningún aviso de impago pendiente de confirmar.', code: 'nothing_to_confirm' });
     audit(req, 'overdue_notice_confirmed', { type: 'workspace', id, detail: ws.name });
     return { workspace: publicWorkspace(getWorkspace(id)!, true) };
@@ -496,7 +496,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/consumption/preview', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = consumoSchema.parse(req.body ?? {});
     if (body.planId && !getPlan(body.planId)) return reply.code(400).send({ error: 'Plan desconocido' });
     const consumo = planificarConsumo(ws, body);
@@ -517,7 +517,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/workspaces/:id/modules', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     const body = z.object({ disabled: z.array(z.string()).max(50) }).parse(req.body);
     // Solo se pueden acotar módulos que estén concedidos: intersección con la concesión.
@@ -531,7 +531,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/workspaces/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     // Conservación fiscal: una cuenta con facturas emitidas NO se borra (la BD
     // las eliminaría en cascada). Debe suspenderse para preservar el histórico.
     if (workspaceHasInvoices(id, true)) {
@@ -568,7 +568,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/usage', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(req.query);
     const nowHour = Math.floor(Date.now() / HOUR_MS);
@@ -591,7 +591,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/usage/now', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     if (!(await dockerAvailable())) return { available: false, cpuCores: 0, memoryMb: 0, running: 0 };
     const snap = await dockerSnapshot(15_000, { stats: true });
@@ -617,7 +617,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/usage/series', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(req.query);
     const nowHour = Math.floor(Date.now() / HOUR_MS);
@@ -639,7 +639,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/alerts', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     // Los avisos de negocio (presupuestos, solicitudes, transferencias) se
     // guardan en la cuenta pero son para el operador: el propietario no los ve.
@@ -665,7 +665,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/members', { preHandler: requireSession }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     if (!autoservicioEquipo(req, reply)) return reply;
     const body = memberSchema.parse(req.body);
@@ -681,11 +681,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
 
     const summary = workspaceQuotaSummary(ws);
     if (countWorkspaceMembers(id) >= summary.quota.maxMembers) {
-      return reply.code(409).send({ error: `El workspace ha alcanzado su límite de ${summary.quota.maxMembers} usuarios. Un administrador puede ampliarlo.` });
+      return reply.code(409).send({ error: `La cuenta ha alcanzado su límite de ${summary.quota.maxMembers} usuarios. Un administrador puede ampliarlo.` });
     }
     if (role === 'member' && body.projectIds.length > 0) {
       const check = projectsBelongToWorkspace(body.projectIds, id);
-      if (!check.ok) return reply.code(400).send({ error: 'Solo es posible asignar proyectos de este workspace' });
+      if (!check.ok) return reply.code(400).send({ error: 'Solo es posible asignar proyectos de esta cuenta' });
     }
 
     const user = createUser(email, await hashPasswordAsync(body.password), role, id);
@@ -698,13 +698,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/workspaces/:id/members/:userId', async (req, reply) => {
     const { id, userId } = req.params as { id: string; userId: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     if (!autoservicioEquipo(req, reply)) return reply;
     const target = getUser(userId);
     // Un miembro/propietario solo se gestiona dentro de SU propio workspace.
     if (!target || target.workspace_id !== id || target.role === 'admin') {
-      return reply.code(404).send({ error: 'Usuario no encontrado en este workspace' });
+      return reply.code(404).send({ error: 'Usuario no encontrado en esta cuenta' });
     }
     const me = currentUser(req)!;
     if (target.id === me.id) return reply.code(400).send({ error: 'No es posible modificar tu propia cuenta desde este apartado' });
@@ -723,7 +723,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const nextRole = requestedRole ?? (target.role as 'owner' | 'member');
     if (body.projectIds && nextRole === 'member') {
       const check = projectsBelongToWorkspace(body.projectIds, id);
-      if (!check.ok) return reply.code(400).send({ error: 'Solo es posible asignar proyectos de este workspace' });
+      if (!check.ok) return reply.code(400).send({ error: 'Solo es posible asignar proyectos de esta cuenta' });
     }
 
     // El hash (scrypt) se calcula antes, en el pool de hilos: la transacción de
@@ -753,12 +753,12 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/workspaces/:id/members/:userId', async (req, reply) => {
     const { id, userId } = req.params as { id: string; userId: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     if (!autoservicioEquipo(req, reply)) return reply;
     const target = getUser(userId);
     if (!target || target.workspace_id !== id || target.role === 'admin') {
-      return reply.code(404).send({ error: 'Usuario no encontrado en este workspace' });
+      return reply.code(404).send({ error: 'Usuario no encontrado en esta cuenta' });
     }
     const me = currentUser(req)!;
     if (target.id === me.id) return reply.code(400).send({ error: 'No es posible eliminar tu propia cuenta' });
@@ -779,11 +779,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     async (req, reply) => {
       const { id, userId } = req.params as { id: string; userId: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado', code: 'not_found' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada', code: 'not_found' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const target = getUser(userId);
       if (!target || target.workspace_id !== id || target.role === 'admin') {
-        return reply.code(404).send({ error: 'Usuario no encontrado en este workspace', code: 'member_not_found' });
+        return reply.code(404).send({ error: 'Usuario no encontrado en esta cuenta', code: 'member_not_found' });
       }
       const me = currentUser(req)!;
       if (me.role !== 'admin' && target.role === 'owner' && target.id !== me.id) {

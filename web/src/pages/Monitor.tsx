@@ -543,8 +543,8 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </div>
         <p className="border-t border-line px-4 py-2.5 text-micro leading-relaxed text-subtle">
-          Se miden los volúmenes y la capa de escritura del contenedor (y los registros, si son legibles). La cuota se asigna
-          en Ajustes del servicio → Recursos; al superarla se genera una alerta.
+          Suma los volúmenes y los datos que escribe cada contenedor. La cuota se asigna en Ajustes del servicio → Recursos; al superarla
+          se genera una alerta.
         </p>
       </div>
     </div>

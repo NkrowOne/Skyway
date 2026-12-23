@@ -77,7 +77,7 @@ function cargar(req: FastifyRequest, reply: FastifyReply): Encontrado | null {
 function suspendido(reply: FastifyReply, project: ProjectRow): boolean {
   const ws = workspaceOfProject(project.id);
   if (ws && !isWorkspaceActive(ws)) {
-    reply.code(403).send({ error: 'El workspace está suspendido: las operaciones están detenidas hasta reactivarlo.' });
+    reply.code(403).send({ error: 'La cuenta está suspendida: las operaciones están detenidas hasta reactivarla.' });
     return true;
   }
   return false;

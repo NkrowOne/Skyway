@@ -221,7 +221,7 @@ Notas del resumen (`overview`):
 ### Gestión por el cliente
 
 La web puede dejar que el propietario gestione tres áreas. Cada una tiene su
-interruptor en Ajustes → Área de clientes (`selfService`: `ai`, `mail` y `team`,
+interruptor en «Área de clientes» (`selfService`: `ai`, `mail` y `team`,
 todos activos por defecto); la web lo lee en `features.selfService` del ping y en
 el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
 con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
@@ -413,8 +413,8 @@ cobrar: el buzón se puede crear cuando está pagado.
 (`none`, `hosting_plan`, `resources`, `mail`, `mailboxes` o `ai`), nunca sus detalles ni costes.
 `serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
 null si el producto es un servicio por sí mismo.
-`autoQuote` dice si la petición genera sola un presupuesto
-(`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
+`autoQuote` dice si la petición de esta cuenta genera sola un presupuesto
+(`autoQuoteUpgrades`, con la cuenta al corriente y sin agotar su cupo del día). `POST …/upgrades` guarda una solicitud de cambio
 (idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si
 `autoQuote` está activo, crea y envía el presupuesto de la cuenta:
 
@@ -482,7 +482,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   ya emitida. Con la factura del pago al aceptar en borrador, la ruta responde
   `card_payment_not_ready` y `cardPayment` es `false`; el cliente puede pagar
   por transferencia o esperar a que la administración la emita. **Para que el
-  cobro con tarjeta sea automático** al aceptar, pon en Ajustes → Área de
+  cobro con tarjeta sea automático** al aceptar, pon en Área de
   clientes → Presupuestos «Al aceptar el cliente: Emitir factura»
   (`onAccept: 'issue'` en los ajustes de presupuestos, ver PRESUPUESTOS.md): la
   factura nace emitida y el botón sale solo. Si faltan datos fiscales, se queda
@@ -498,8 +498,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   (`checkout.session.async_payment_failed`). Mientras está puesta,
   `cardPayment` es `false`: las lecturas no consultan a Stripe.
 - El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
-  Si el aviso no llega, un repaso cada 15 minutos (`repasarPagosStripe`)
-  pregunta por las sesiones de las facturas sin cobrar y concilia las pagadas.
+  Si el aviso no llega, un repaso al arrancar, antes de cada ciclo de
+  facturación y cada 15 minutos (`repasarPagosStripe`) pregunta por las sesiones
+  de las facturas sin cobrar y concilia las pagadas.
 - El importe es siempre lo pendiente. Al emitir una rectificativa se cierra la
   sesión abierta de la original, y una sesión abierta con otro importe se
   cierra y se sustituye al pedir el enlace. Si aun así se paga el importe
@@ -512,8 +513,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   cuando está configurada, porque la reutiliza el cliente; solo sin URL
   configurada vuelve al panel.
 - Vuelta: `vuelta` es la página de la web a la que vuelve la persona. Solo se
-  admite el origen de la URL pública del Área de clientes (Ajustes → Área de
-  clientes), en https (http solo en `localhost`), sin usuario ni contraseña:
+  admite el origen de la URL pública del Área de clientes (Área de clientes →
+  Conexión con la web pública), en https (http solo en `localhost`), sin usuario ni contraseña:
   nada de redirección abierta. Stripe vuelve a ella con `?pago=ok` o
   `?pago=cancelado`. Sin `vuelta`, la del presupuesto (`/presupuesto/<token>`)
   o `/clientes/facturas`. Una sesión que se reutiliza conserva la vuelta con la
@@ -648,7 +649,7 @@ automática (`docs/DOCUMENTOS.md`). Si algo no cuadra, avisa a la administració
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
 versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
-leer, se avisa a la administración una vez al día.
+leer, se avisa a la administración una vez por corte, y otra cada día que siga.
 
 Si la web publica la huella de cada texto (`huella` y `huellaPartes`; formato en
 `docs/PLATAFORMA.md` de Nubimio, «Huella de los textos legales»), Skyway la
