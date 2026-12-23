@@ -30,6 +30,8 @@ const RECIEN_ACTIVO_MS = HORA;
 /** Entre la activación de un dominio y la del siguiente. */
 export const ENTRE_ACTIVACIONES_MS = HORA;
 const PAUSA_TRAS_FALLO_MS = 7 * DAY;
+/** Una activación normal termina en horas; pasado esto se avisa, porque puede tener esperando a los demás dominios. */
+const ATASCADO_MS = 3 * DAY;
 const AJUSTE_FALLO = 'dnssec.falloAt';
 const AJUSTE_INICIO = 'dnssec.inicioAt';
 const AJUSTE_AVISO = 'dnssec.avisoAt';
@@ -44,10 +46,11 @@ interface FilaDnssec {
   dnssec_estado: EstadoDnssec | 'error' | null;
   dnssec_at: number | null;
   dnssec_activo_at: number | null;
+  dnssec_activando_at: number | null;
   registrador: string | null;
 }
 
-const COLUMNAS = 'id, dominio, workspace_id, expira_at, titular_correo, dnssec_quiere, dnssec_estado, dnssec_at, dnssec_activo_at, registrador';
+const COLUMNAS = 'id, dominio, workspace_id, expira_at, titular_correo, dnssec_quiere, dnssec_estado, dnssec_at, dnssec_activo_at, dnssec_activando_at, registrador';
 const VIGENTES = "estado = 'hecho' AND trasladado_at IS NULL";
 
 /** Lo que ve el cliente. */
@@ -161,6 +164,20 @@ async function atender(f: FilaDnssec, ahora: number): Promise<void> {
   }
   if (estado === 'activo' && f.dnssec_activo_at === null) negocioRun('UPDATE registros_dominio SET dnssec_activo_at = ? WHERE id = ?', ahora, f.id);
   if (estado === 'quitado') negocioRun('UPDATE registros_dominio SET dnssec_activo_at = NULL WHERE id = ?', f.id);
+  if (estado === 'activando') {
+    const desde = f.dnssec_activando_at ?? ahora;
+    if (f.dnssec_activando_at === null) negocioRun('UPDATE registros_dominio SET dnssec_activando_at = ? WHERE id = ?', ahora, f.id);
+    const clave = `${AJUSTE_AVISO}:atascado:${f.id}`;
+    if (ahora - desde >= ATASCADO_MS && ahora - horaDe(clave) > 7 * DAY) {
+      setSetting(clave, String(ahora));
+      await avisar(f, 'DNSSEC sin terminar', [
+        `La activación de DNSSEC en ${f.dominio} empezó hace más de tres días y no ha terminado. El dominio sigue funcionando.`,
+        'Si es el primero de su registrador, los demás no se activan hasta que este termine. Revisa si el registro DS está publicado en el registrador.',
+      ]);
+    }
+  } else if (estado !== 'error' && f.dnssec_activando_at !== null) {
+    negocioRun('UPDATE registros_dominio SET dnssec_activando_at = NULL WHERE id = ?', f.id);
+  }
   // Un error conserva el estado anterior: es lo último que se sabe de verdad.
   if (estado === 'error') negocioRun('UPDATE registros_dominio SET dnssec_estado = COALESCE(dnssec_estado, ?), dnssec_at = ? WHERE id = ?', estado, siguiente, f.id);
   else negocioRun('UPDATE registros_dominio SET dnssec_estado = ?, dnssec_at = ? WHERE id = ?', estado, ahora, f.id);

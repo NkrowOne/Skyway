@@ -156,6 +156,22 @@ describe('activar', () => {
     expect(ordenes.filter((o) => o.startsWith('firma'))).toHaveLength(2);
   });
 
+  it('si el primero no termina en tres días se avisa una vez por semana', async () => {
+    const d = dominio('cloudflare');
+    await pasar(0);
+    await pasar(2 * DAY);
+    expect(avisos).toEqual([]);
+    await pasar(DAY);
+    await pasar(HORA);
+    expect(avisos.map((a) => a.heading)).toEqual(['DNSSEC sin terminar']);
+    await pasar(8 * DAY);
+    expect(avisos).toHaveLength(2);
+    zonas.get(d.nombre)!.estado = 'active';
+    await pasar(HORA);
+    expect(estadoDe(d).estado).toBe('activo');
+    expect(negocioGet<{ a: number | null }>('SELECT dnssec_activando_at a FROM registros_dominio WHERE id = ?', d.id)!.a).toBeNull();
+  });
+
   it('el primer día se comprueba cada hora, y después cada día', async () => {
     const d = dominio('cloudflare');
     await pasar(0);
