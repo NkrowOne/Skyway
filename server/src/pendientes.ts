@@ -892,23 +892,33 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
 // Correo
 // ---------------------------------------------------------------------------
 
+/**
+ * Falló y nadie lo ha recibido. No cuenta si después salió el mismo correo a la misma dirección, ni un aviso interno
+ * si después salió otro: los que no salen se repiten, y varios van juntos en uno (`avisosTick`).
+ */
+const SIN_ENTREGAR = `m.status = 'failed' AND m.devuelto_at IS NULL AND NOT EXISTS (
+  SELECT 1 FROM mail_log o WHERE o.status = 'sent' AND o.ts > m.ts AND o.to_addr = m.to_addr
+     AND (o.subject = m.subject OR (o.kind = 'admin_notice' AND m.kind = 'admin_notice')))`;
+
 function recogerCorreo(ahora: number): Borrador[] {
   const resumen = negocioGet<{ n: number; ultimo: number | null }>(
-    "SELECT COUNT(*) AS n, MAX(ts) AS ultimo FROM mail_log WHERE status = 'failed' AND devuelto_at IS NULL AND ts > ?",
+    `SELECT COUNT(*) AS n, MAX(m.ts) AS ultimo FROM mail_log m WHERE ${SIN_ENTREGAR} AND m.ts > ?`,
     ahora - DIAS_CORREO_FALLIDO * DIA,
   );
   if (!resumen || resumen.n === 0 || resumen.ultimo == null) return [];
   const ultimoFallo = negocioGet<{ to_addr: string; subject: string; error: string | null }>(
-    "SELECT to_addr, subject, error FROM mail_log WHERE status = 'failed' AND devuelto_at IS NULL ORDER BY ts DESC LIMIT 1",
+    `SELECT m.to_addr, m.subject, m.error FROM mail_log m WHERE ${SIN_ENTREGAR} AND m.ts = ? LIMIT 1`,
+    resumen.ultimo,
   );
   // Si lo último que se intentó también falló, el correo está parado ahora mismo. Uno devuelto sí salió.
   const ultimoEnvio = negocioGet<{ status: string }>("SELECT CASE WHEN devuelto_at IS NULL THEN status ELSE 'sent' END AS status FROM mail_log ORDER BY ts DESC LIMIT 1");
   const parado = ultimoEnvio?.status === 'failed';
+  // Al omitirlo se da por revisado todo lo anterior: si uno de esos sale después, los demás no vuelven a la lista.
+  const revisadoHasta = Math.max(0, ...idsOmitidos().map((x) => Number(/^correo:fallidos:(\d+)$/.exec(x)?.[1] ?? 0)));
   return [
     {
-      // La marca de tiempo va en el id: al omitirlo se da por revisado lo que
-      // hay, y un fallo nuevo vuelve a traerlo.
-      id: `correo:fallidos:${resumen.ultimo}`,
+      // La marca de tiempo va en el id: un fallo nuevo vuelve a traerlo.
+      id: `correo:fallidos:${Math.max(resumen.ultimo, revisadoHasta)}`,
       tipo: 'correo_fallido',
       grupo: 'correo',
       gravedad: parado ? 'urgente' : 'atencion',

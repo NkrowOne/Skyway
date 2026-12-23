@@ -1,6 +1,7 @@
 // Las pestañas de Área de clientes, que son las mismas de Ajustes (PaginaPestanas): lo escrito sin guardar
 // sigue ahí al ir a otra y volver, y pulsar «Atrás» con una ventana abierta no la deja encima de otra pestaña.
-// Y lo que se está usando no se mueve: ni la casilla que se marca ni el campo plegado que se vacía.
+// Y lo que se está usando no se mueve: ni la casilla que se marca, ni el campo plegado que se vacía, ni la marca de
+// la pestaña abierta cuando otra gana o pierde su punto.
 import { abrirNavegador } from './recorrer.mjs';
 
 /** `entrar(pagina)` abre la sesión de la administración. Devuelve los fallos, uno por línea. */
@@ -45,6 +46,20 @@ export async function pestanasDeAjustes(base, entrar) {
     await repositorio.fill('');
     // Se cerraría con una animación: se le da tiempo antes de darlo por bueno.
     await repositorio.waitFor({ state: 'hidden', timeout: 500 }).then(() => fallos.push('/settings: al vaciar un campo plegado, su apartado se cierra.'), () => undefined);
+
+    // El punto ensancha su pestaña y desplaza las siguientes: la marca sigue bajo la abierta.
+    await repositorio.fill('empresa/avisos');
+    await abrir('Copias');
+    await pagina.getByRole('button', { name: 'Descartar' }).click();
+    await pagina.getByRole('img', { name: '(cambios sin guardar)' }).waitFor({ state: 'detached' });
+    const enSuSitio = () => {
+      const abierta = document.querySelector('main [role=tab][aria-selected=true]');
+      const texto = document.createRange();
+      texto.selectNodeContents(abierta.firstChild);
+      const raya = abierta.parentElement.querySelector(':scope > [aria-hidden]');
+      return Math.abs(raya.getBoundingClientRect().left - texto.getBoundingClientRect().left) < 1;
+    };
+    await pagina.waitForFunction(enSuSitio, null, { timeout: 1_000 }).catch(() => fallos.push('/settings: al quitarse el punto de una pestaña, la marca de la abierta se queda atrás.'));
   } finally {
     await navegador.close();
   }

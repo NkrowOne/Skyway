@@ -2805,7 +2805,7 @@ publicar hasta pulsar «Publicar».
   cuota de disco, deploy y backup fallidos, copias externas atrasadas
   (`copias_externas_atrasadas`: la última correcta tiene más de 26 h con la
   copia diaria activa) o fallidas (`copias_externas_fallidas`, una vez por
-  copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
+  copia) y cada cambio de su segunda contraseña (`copias_externas_contrasena`); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
   clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
   nunca se devuelve.
   - **Una alerta por problema**: mientras dura, no se repite. La de CPU o memoria
@@ -2813,11 +2813,16 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
     ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+    El correo que falla a ratos sigue la misma regla, con una hora desde que se
+    cerró (`reabrirAlerta`). Lo que se comprueba cada pocos minutos y avisa por
+    correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
+    incidencia, no uno por comprobación.
   - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
     5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
-    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+    texto las dejan atrás, o cuando la web se vuelve a leer bien; la de una versión
+    nueva sin clientes que avisar, a las 24 horas.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
@@ -4433,7 +4438,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, buzones que no
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que
+  vuelve sin entregar (el que falló y salió después no cuenta), buzones que no
   cuadran con los contratados (§6.6), IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
@@ -4738,8 +4744,11 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
-    repite cada 6 horas. Pasados 30 días de la caducidad, la cuota se cancela y se avisa de la factura que
-    sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
+    repite cada 6 horas. Terminado el plazo de recuperación (10 días tras caducar en
+    los `.es`, 30 en los `.com`), la cuota se cancela y se avisa de la factura que
+    sigue sin cobrar. Si solo cobra ese dominio (`esFacturaDeUnDominio`), no se
+    reclama: la administración emite su rectificativa, como dice el correo al cliente
+    (Legal, 23-12-2026). Si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -4780,9 +4789,20 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     mano en su panel (hasta 40 días después de caducar).
   - Sin cobro, nada se renueva. A 15 días de caducar se avisa una vez a la
     administración (`notifyAdmin`: alerta y correo). Si
-    el pago llega antes de caducar o en los 30 días siguientes, se renueva (en
+    el pago llega antes de caducar o dentro del plazo de recuperación, se renueva (en
     Cloudflare, a mano desde la víspera);
-    después, el periodo queda `caducado` y la alerta se cierra.
+    después, el periodo queda `caducado` y la alerta se cierra. El plazo es de 10
+    días en los `.es` (Dondominio): después el registro elimina el dominio y queda
+    libre. En los `.com` (Cloudflare) es de 30, cuando deja de funcionar.
+  - Antes de reclamar el pago o de dar el dominio por perdido se leen los cobros
+    (`lecturaDeCobros`): el cliente pudo pagar con el servidor parado.
+  - Al caducar sin cobrar, un correo al cliente con la fecha límite para pagar, un
+    día antes de que termine el plazo (`caducado_avisado_at`). Antes se pregunta al
+    registrador: si ya consta renovado o trasladado, no se le dice que ha caducado.
+    Va a una dirección que no sea del propio dominio, porque deja de recibir, ni un
+    buzón cerrado por impago; lo segundo vale también para el aviso de los 15 días.
+    Si no se le puede avisar, lo sabe la administración, una vez. Con los servicios
+    terminados no sale: ya tuvo sus dos avisos y no hay factura que pagar.
   - Con los servicios terminados (baja o impago), dos avisos al titular, a 45 y a
     15 días de caducar (Legal: con 15 no da tiempo a trasladarlo), sin precios ni
     otros servicios; con facturas sin cobrar, dicen que puede trasladarlo igual.
@@ -5547,7 +5567,11 @@ o arrancado a mano durante la suspensión, no se toca), y solo se reactiva un
 cliente de Mailway que suspendió el impago. Si el contenedor ya no existe (alguien
 ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
 (despliegue `sin-contenedor`, desde su imagen o, si también falta, desde su
-commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
+commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`.
+Cuando ya ha vuelto todo, el cliente recibe un correo que se lo dice (con
+`emailOnOverdue`, como los avisos que cierra; `cortes_impago.vuelta_at`): si no
+sale, se repite cada hora durante un día. Tras una cancelación no se envía, porque
+el contrato ha terminado y lo que sigue lo acuerda una persona. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
 (`contract_ended` si el corte es por fin de contrato, §3.3; la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
@@ -6023,6 +6047,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. Con `drive`, `driveToken`, `driveClienteId` y `driveClienteSecreto` son obligatorios (cliente de Google propio, docs/COPIAS.md §1.6). La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
 | POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?, borradoCorreo?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |
+| POST | `/system/copias-externas/segunda-contrasena` | admin + session | `{operacion: 'anadir'\|'cambiar', contrasena, etiqueta, actual}` o `{operacion: 'quitar', actual}` → 202 `{ok, peticion}`: otra contraseña que abre las mismas copias (docs/COPIAS.md §9.4). `actual` es la de la cuenta de quien lo pide; `contrasena`, de 20 a 128 caracteres, viaja cifrada para el host, que no la guarda. El resultado, en `estado.segundaContrasena` (`{otras, etiqueta, desde}`) y en `estado.ultimaPeticion`. Límite de 10 cada 15 minutos. 400 `peticion_no_valida` o `invalid_password`; 409 `segunda_contrasena` (ya hay una, o no hay ninguna), `copias_no_instaladas`, `copias_no_preparadas` o `copias_ocupadas`. Audita `copias_externas_segunda_contrasena` (o `…_segunda_rechazada`) y crea la alerta `copias_externas_contrasena` |
 | PUT | `/system/copias-externas/repositorios` | admin + session | `{repositorios: ['propietario/repositorio', …]}` (20 como máximo) → `{ok, repositorios}`: los que guarda la copia diaria además de los que se despliegan (docs/COPIAS.md §2.4). Los nuevos se comprueban con la conexión de GitHub del operador. 400 `repositorios_no_validos` o `repositorio_sin_acceso`. Audita `copias_externas_repositorios` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
 | GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |

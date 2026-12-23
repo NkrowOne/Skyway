@@ -47,6 +47,12 @@ vi.mock('../src/mailer', async (importOriginal) => {
     },
   };
 });
+/** Sin Docker, salvo en los casos que lo piden: no hay ningún contenedor que tocar. */
+const docker = vi.hoisted(() => ({ disponible: false }));
+vi.mock('../src/docker/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/docker/client')>()),
+  dockerAvailable: async () => docker.disponible,
+}));
 
 const DIA = 86_400_000;
 const COMIENZO = Date.UTC(2027, 1, 10, 10);
@@ -446,6 +452,27 @@ describe('Skyway se apaga a mitad de la facturación y del impago', () => {
     expect(r.fallos).toEqual([]);
     expect(cuenta(ia)).toMatchObject({ dunning_stage: 0, ai_suspended: 0 });
     expect(negocioGet('SELECT objetivo FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id)).toEqual({ objetivo: 'activo' });
+  });
+  it('sus servicios vuelven y el correo que se lo dice llega', async () => {
+    docker.disponible = true;
+    try {
+      const avisos = () => negocioAll("SELECT 1 FROM mail_log WHERE kind = 'services_active' AND subject LIKE 'Servicio reactivado%' AND status = 'sent'").length;
+      let vencida = '';
+      const r = await probar(
+        async () => {
+          await activo(ia, DIAS_HASTA_SUSPENDER + 1)();
+          await cortesImpagoTick();
+          vencida = pendiente(ia);
+        },
+        () => api('PATCH', `/api/invoices/${vencida}`, { status: 'paid', paymentMethod: 'bank_transfer' }),
+      );
+      expect(r.fallos).toEqual([]);
+      expect(r.cortes).toBeGreaterThan(5);
+      expect(avisos()).toBeGreaterThan(0);
+      expect(negocioAll('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id)).toHaveLength(0);
+    } finally {
+      docker.disponible = false;
+    }
   });
 });
 

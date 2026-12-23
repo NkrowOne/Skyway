@@ -2,6 +2,9 @@ import fs from 'fs';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { rateLimit } from '../ratelimit';
+import { PASSWORD_MAX } from '../passwordlinks';
+import { verifyPasswordAsync } from '../util';
 import { audit } from '../audit';
 import {
   RE_EJECUCION,
@@ -10,6 +13,7 @@ import {
   RE_PROYECTO,
   RE_WEB,
   abrirZipKit,
+  avisarSegundaContrasena,
   cifrarParaHost,
   CifradoCopias,
   eliminarKit,
@@ -23,7 +27,7 @@ import {
   situacionCopias,
 } from '../copiasexternas';
 import { comprobarAccesoOperador, guardarRepositoriosAdicionales, repositoriosAdicionales, repositoriosSchema } from '../copiasrepositorios';
-import { getProject, getService, listProjects } from '../db';
+import { getProject, getService, getUser, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
 const MENSAJE_BUZON = 'Indica la dirección completa del buzón, en minúsculas.';
@@ -242,6 +246,43 @@ const ajustesSchema = z
     (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso || d.borradoCorreo !== undefined,
     'Indica al menos un ajuste que cambiar.',
   );
+
+const actualSchema = z
+  .string({ required_error: 'Indica la contraseña de tu cuenta.', invalid_type_error: 'La contraseña de tu cuenta no es válida.' })
+  .min(1, 'Indica la contraseña de tu cuenta.')
+  .max(PASSWORD_MAX, 'La contraseña de tu cuenta no es válida.');
+
+/** La que añade o sustituye: con su etiqueta, para saber cuál es sin guardar la contraseña. */
+const segundaNueva = {
+  contrasena: z
+    .string({ required_error: 'Indica la segunda contraseña.', invalid_type_error: 'La segunda contraseña no es válida.' })
+    // Quien consiga el fichero de la clave puede probar contraseñas sin límite (Ciberseguridad).
+    .min(20, 'La segunda contraseña debe tener al menos 20 caracteres.')
+    .max(128, 'La segunda contraseña admite como mucho 128 caracteres.')
+    .refine((s) => !RE_CONTROL.test(s), 'La segunda contraseña no puede contener caracteres de control.')
+    // restic quita los espacios de los extremos: no sería la que se ha guardado.
+    .refine((s) => s === s.trim(), 'La segunda contraseña no puede empezar ni terminar con un espacio.'),
+  etiqueta: z
+    .string({ required_error: 'Indica una etiqueta.', invalid_type_error: 'La etiqueta no es válida.' })
+    .trim()
+    .min(1, 'Indica una etiqueta.')
+    .max(60, 'La etiqueta admite como mucho 60 caracteres.')
+    .refine((s) => !RE_CONTROL.test(s), 'La etiqueta no puede contener caracteres de control.'),
+  actual: actualSchema,
+};
+const MENSAJE_SEGUNDA = 'La petición contiene campos que no corresponden a esta operación.';
+const segundaSchema = z.discriminatedUnion(
+  'operacion',
+  [
+    z.object({ operacion: z.literal('anadir'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
+    z.object({ operacion: z.literal('cambiar'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
+    z.object({ operacion: z.literal('quitar'), actual: actualSchema }).strict(MENSAJE_SEGUNDA),
+  ],
+  { errorMap: () => ({ message: 'Indica la operación: «anadir», «cambiar» o «quitar».' }) },
+);
+
+/** Como los códigos de recuperación: pide la contraseña de la cuenta, y nadie la adivina a base de intentos. */
+const limiteSegunda = rateLimit({ max: 10, windowMs: 15 * 60_000, code: 'rate_limited' });
 
 /** Mensajes de validación: los de zod nunca incluyen aquí el valor recibido de un secreto. */
 function mensajeValidacion(error: z.ZodError): string {
@@ -554,6 +595,92 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
       reply.code(202);
       return { ok: true, peticion: { id: escrita.id, accion: 'ajustes' } };
     });
+
+    /**
+     * Añade, cambia o quita la segunda contraseña de las copias. Solo con la
+     * sesión del navegador y la contraseña de la cuenta (condiciones de
+     * Ciberseguridad): quien la añade puede leer todas las copias. Viaja cifrada
+     * para el host, que no la guarda; cada petición se audita y se avisa.
+     */
+    secured.post(
+      '/api/system/copias-externas/segunda-contrasena',
+      { preHandler: [requireAdmin, requireSession, limiteSegunda] },
+      async (req, reply) => {
+        const parsed = segundaSchema.safeParse(req.body ?? {});
+        if (!parsed.success) return reply.code(400).send({ error: mensajeValidacion(parsed.error), code: 'peticion_no_valida' });
+        const body = parsed.data;
+        const user = currentUser(req)!;
+        if (!(await verifyPasswordAsync(body.actual, user.password_hash))) {
+          audit(req, 'copias_externas_segunda_rechazada', { type: 'system', id: 'copias-externas', detail: 'contraseña de la cuenta incorrecta' });
+          // Nunca 401: el panel lo toma por una sesión caducada y la cierra.
+          return reply.code(400).send({ error: 'La contraseña de tu cuenta no es correcta.', code: 'invalid_password' });
+        }
+        // La cuenta pudo cambiar mientras se verificaba la contraseña.
+        const vigente = getUser(user.id);
+        if (!vigente || vigente.session_epoch !== user.session_epoch) return reply.code(401).send({ error: 'No autenticado' });
+
+        // De aquí a escribir la petición no hay ningún `await` (ver /peticiones).
+        const situacion = situacionCopias();
+        if (!situacion.instalada) {
+          return reply.code(409).send({
+            error: 'Las copias externas no están configuradas. Configura primero el destino.',
+            code: 'copias_no_instaladas',
+          });
+        }
+        const segunda = situacion.estado?.segundaContrasena;
+        if (!segunda) {
+          return reply.code(409).send({
+            error: 'El servidor todavía no admite una segunda contraseña. Actualiza Skyway y vuelve a intentarlo.',
+            code: 'copias_no_preparadas',
+          });
+        }
+        if (body.operacion === 'anadir' ? (segunda.otras ?? 0) > 0 : segunda.otras === 0) {
+          return reply.code(409).send({
+            error:
+              body.operacion === 'anadir'
+                ? 'Las copias ya tienen una segunda contraseña. Cámbiala o quítala.'
+                : 'Las copias no tienen una segunda contraseña.',
+            code: 'segunda_contrasena',
+          });
+        }
+        const clave = leerClavePublicaCopias();
+        if (!clave) return reply.code(409).send({ error: MENSAJE_SIN_RECEPTOR, code: 'copias_no_preparadas' });
+        if (situacion.ocupada) {
+          return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
+        }
+
+        const etiqueta = body.operacion === 'quitar' ? null : body.etiqueta;
+        const peticion: PeticionCopias =
+          body.operacion === 'quitar'
+            ? { accion: 'segunda-contrasena', operacion: 'quitar' }
+            : {
+                accion: 'segunda-contrasena',
+                operacion: body.operacion,
+                etiqueta: body.etiqueta,
+                cifrado: { contrasena: cifrarParaHost(clave, body.contrasena) },
+              };
+        let escrita: ReturnType<typeof escribirPeticion>;
+        try {
+          escrita = escribirPeticion(peticion, user.email);
+        } catch (err) {
+          req.log.error({ err: (err as Error).message }, 'No se ha podido escribir la petición de la segunda contraseña de las copias');
+          return reply.code(500).send({
+            error: 'No se ha podido registrar el cambio en la carpeta de copias del servidor.',
+            code: 'peticion_no_registrada',
+          });
+        }
+        audit(req, 'copias_externas_segunda_contrasena', {
+          type: 'system',
+          id: 'copias-externas',
+          detail: [`${escrita.id}: ${body.operacion === 'anadir' ? 'añadir' : body.operacion}`, etiqueta && `etiqueta «${etiqueta}»`]
+            .filter(Boolean)
+            .join(' · '),
+        });
+        avisarSegundaContrasena(body.operacion, user.email, etiqueta);
+        reply.code(202);
+        return { ok: true, peticion: { id: escrita.id, accion: 'segunda-contrasena', operacion: body.operacion } };
+      },
+    );
 
     /**
      * Repositorios que la copia diaria guarda además de los que se despliegan.

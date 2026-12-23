@@ -136,6 +136,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
   cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
   orden, un mensaje de error ni el registro.
+- **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
+  `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
+  nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
+  restic por la entrada estándar. La que usa el servidor no se quita desde ahí.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).

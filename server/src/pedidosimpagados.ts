@@ -57,7 +57,7 @@ export function pedidosImpagadosTick(now = Date.now()): void {
       now - dias * DAY,
     );
     if (!transferenciasAlDia(now)) {
-      retener(candidatos.filter(sePuedeCancelar).length, 'hace más de un día que no se leen bien los ingresos de Qonto');
+      retener(candidatos.filter(sePuedeCancelar).length, 'la lectura de los ingresos de Qonto falla desde hace más de un día');
       return;
     }
     let sinStripe = 0;
@@ -73,7 +73,7 @@ export function pedidosImpagadosTick(now = Date.now()): void {
         auditSystem('quote_unpaid_cancel_error', `${q.number}: ${err instanceof Error ? err.message.slice(0, 200) : 'error'}`, { type: 'quote', id: q.id });
       }
     }
-    if (sinStripe) retener(sinStripe, 'Stripe lleva más de un día sin contestar');
+    if (sinStripe) retener(sinStripe, 'Stripe no responde desde hace más de un día');
     else resolveAlertsByDedupe(CLAVE_RETENIDOS);
   } catch {
     /* aislado: no debe tumbar el resto del ciclo */
@@ -87,8 +87,8 @@ function retener(pedidos: number, motivo: string): void {
     severity: 'warning',
     type: 'quote_unpaid_held',
     title: 'Pedidos sin pagar pendientes de cancelar',
-    message: `Hay ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} con el plazo de pago cumplido y no se ${pedidos === 1 ? 'cancela' : 'cancelan'}: ${motivo}.`,
-    explanation: 'Un cliente puede haber pagado sin que conste. Revisa las conexiones con Qonto y con Stripe en Contabilidad → Ajustes. La cancelación continuará cuando se lean los cobros.',
+    message: `Hay ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} con el plazo de pago vencido. No se ${pedidos === 1 ? 'cancela' : 'cancelan'} porque ${motivo}.`,
+    explanation: 'Es posible que un cliente haya pagado y el cobro no figure. Revisa las conexiones con Qonto y con Stripe en Contabilidad → Ajustes. La cancelación continuará cuando se recuperen los datos de los cobros.',
     dedupeKey: CLAVE_RETENIDOS,
   });
 }

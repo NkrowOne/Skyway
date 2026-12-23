@@ -731,7 +731,7 @@ describe('impago con un pago por confirmar', () => {
       await llega();
       dunningTick(Date.now());
       expect(etapa(a.id)).toBe(1);
-      expect(alertas('overdue_unconfirmed').some((x) => x.message.includes(`no se sabe si la factura ${a.number} está pagada`))).toBe(true);
+      expect(alertas('overdue_unconfirmed').some((x) => x.message.includes(`no es posible comprobar si la factura ${a.number} está pagada`))).toBe(true);
     });
     it('una lectura de hace más de un cuarto de hora no vale: también si es la red lo que ha fallado', async () => {
       const a = aPuntoDeSuspender();

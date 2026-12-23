@@ -174,6 +174,10 @@ export function esFacturaSoloDeDominio(inv: { lines: string }): boolean {
   return lineas.length > 0 && lineas.every((l) => l.annualFee?.domain === true);
 }
 
+/** Factura de un solo dominio: quien no quiere conservarlo no la debe. Con dos que vencen a la vez, el otro sigue en ella. */
+export const esFacturaDeUnDominio = (inv: { lines: string }): boolean =>
+  esFacturaSoloDeDominio(inv) && lineasDe(inv).filter((l) => l.kind !== 'discount').length === 1;
+
 /**
  * ¿Ha tenido ya esa anualidad alguna factura, aunque esté anulada? Una anulada
  * es una decisión de la administración: volver a emitirla cada diez minutos la
