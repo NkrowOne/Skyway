@@ -51,6 +51,8 @@ import {
   vistaConversacion,
   vistaNumero,
 } from '../whatsapp';
+import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } from '../whatsappservicios';
+import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
@@ -250,6 +252,9 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         topeIaDiario: a.topeIaDiario,
         topeIaPorNumero: a.topeIaPorNumero,
         topeAccionesDiario: a.topeAccionesDiario,
+        // La web y el correo de ayuda, para los botones con enlace: el bot nunca los lleva escritos.
+        webUrl: portalPublicUrl() || null,
+        correoAyuda: supportEmail() || null,
       };
     });
 
@@ -310,6 +315,43 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       return ficha;
+    });
+
+    /** La cuenta del número verificado; sin ella, `no_verificado`. */
+    const cuentaDe = (numero: string) => {
+      const ws = cuentaDeNumero(numero);
+      if (!ws) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
+      return ws;
+    };
+
+    bot.post('/api/whatsapp/bot/historial', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      cuentaDe(b.waId);
+      return { mensajes: historialDe(b.waId, b.wamid) };
+    });
+
+    // También para quien no es cliente: sin cuenta, los servicios para empezar, con los precios públicos.
+    bot.post('/api/whatsapp/bot/servicios', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      return { servicios: serviciosOfrecidos(cuentaDeNumero(b.waId) ?? null) };
+    });
+
+    bot.post('/api/whatsapp/bot/visitas', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      return visitasDeCuenta(cuentaDe(b.waId));
+    });
+
+    bot.post('/api/whatsapp/bot/documento', async (req) => {
+      const b = parse(z.object({ ...conPrueba, tipo: z.enum(['factura', 'presupuesto']), id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, 'El identificador no es válido.') }).strict(), req.body);
+      // Un PDF por mensaje del cliente.
+      probar(b, 'documento');
+      const doc = await documentoDeCuenta(cuentaDe(b.waId), b.tipo, b.id);
+      if (!doc) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
+      anotar(req, 'whatsapp_documento', { type: b.tipo === 'factura' ? 'invoice' : 'quote', id: b.id });
+      return doc;
     });
 
     bot.post('/api/whatsapp/bot/ia', async (req) => {
