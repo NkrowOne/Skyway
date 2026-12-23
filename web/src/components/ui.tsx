@@ -1086,8 +1086,9 @@ export function Tabs({
   const listRef = useRef<HTMLDivElement>(null);
   const mascara = useDesborde(listRef);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
-  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian.
-  const tabKeys = tabs.map((t) => t.key).join('|');
+  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian. El punto de «sin guardar»
+  // ensancha la suya y desplaza las siguientes.
+  const tabKeys = tabs.map((t) => (t.pendiente ? `${t.key}*` : t.key)).join('|');
 
   useLayoutEffect(() => {
     const c = listRef.current;
@@ -1104,11 +1105,11 @@ export function Tabs({
     };
     colocar();
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
-    // con muchas pestañas), sin arrastrar el scroll de la página.
-    const left = el.offsetLeft;
-    const right = left + el.offsetWidth;
-    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
-    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth + 12, behavior: 'smooth' });
+    // con muchas pestañas), sin arrastrar el scroll de la página. Con 12 px a cada lado, fuera del borde desvanecido.
+    const left = el.offsetLeft - 12;
+    const right = el.offsetLeft + el.offsetWidth + 12;
+    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth, behavior: 'smooth' });
     // En la primera visita la fuente llega después de pintar y mueve las pestañas: la marca va detrás.
     const cambios = new ResizeObserver(colocar);
     cambios.observe(el);

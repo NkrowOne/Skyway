@@ -132,15 +132,19 @@ identificador nuevo se apunta en `SEGMENTOS`.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Código de las webs en las copias** (`copiasrepositorios.ts`, `docs/COPIAS.md` §2.4):
+  solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
+  cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
+  orden, un mensaje de error ni el registro.
 - **Escudo de las webs** ([docs/ESCUDO.md](docs/ESCUDO.md)): las webs van sin
   el proxy de Cloudflare (los bloqueos de LaLiga lo tumban) y las protegen un
   tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
   aplica a todo el 443: nada de lo que falle en él puede cerrar la entrada
   de las webs (`escudo/arranque-traefik.sh`). Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
-- **Código de las webs en las copias** (`copiasrepositorios.ts`, `docs/COPIAS.md` §2.4):
-  solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
-  cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
-  orden, un mensaje de error ni el registro.
+- **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
+  `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
+  nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
+  restic por la entrada estándar. La que usa el servidor no se quita desde ahí.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
@@ -271,7 +275,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
   cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
-  antes de llamar a Mailway. Si tocas la lista, actualiza
+  antes de llamar a Mailway. Lo que se ofrece para contratar está en
+  `whatsappservicios.ts`, siempre con el precio del catálogo. Si tocas la lista, actualiza
   `server/test/whatsapp.test.ts`.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
