@@ -50,6 +50,9 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/metricas': 'nadie',
   'GET /api/agentes/copias': 'nadie',
   'GET /api/agentes/configuracion': 'nadie',
+  'GET /api/agentes/conexiones': 'nadie',
+  'GET /api/agentes/visitas': 'nadie',
+  'GET /api/agentes/captacion': 'nadie',
   'GET /api/agentes/planes': 'nadie',
   'GET /api/agentes/catalogo': 'nadie',
   'POST /api/agentes/catalogo': 'nadie',
@@ -84,6 +87,7 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/solicitudes': 'clientes',
   'GET /api/agentes/altas': 'clientes',
   'GET /api/agentes/trabajos': 'clientes',
+  'GET /api/agentes/actividad': 'clientes',
   'GET /api/agentes/encargos': 'clientes',
   'POST /api/agentes/encargos': 'clientes',
 } as const satisfies Record<string, ClaseRuta>;
