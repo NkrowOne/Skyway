@@ -13,6 +13,7 @@ import {
   getEnv,
   getProject,
   getService,
+  lastSuccessfulDeployment,
   lastSuccessfulImage,
   reusableBuild,
   reusableStaticBuild,
@@ -445,16 +446,19 @@ export async function awaitDeployment(
   }
 }
 
+/** Vuelve a crear lo que había porque el contenedor (o su red) ya no está en Docker. */
+const TRIGGER_SIN_CONTENEDOR = 'sin-contenedor';
+
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde']);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
  * que tome otras variables (el usuario o la credencial de correo) u otra red
- * de borde (`aislamientored.ts`): no son una vuelta atrás y el registro no
+ * de borde (`aislamientored.ts`), o porque su contenedor ya no existe: no son una vuelta atrás y el registro no
  * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde']);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -530,10 +534,31 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
  * Al pagar: lo que llegó durante el corte por impago se despliega una vez por
  * servicio. Si algo de lo retenido traía código nuevo, se construye; si todo
  * era la misma versión con otras variables, se repite el último tal cual.
+ *
+ * `sinContenedor`: servicios que no se han podido arrancar porque su contenedor
+ * o su red ya no existen (alguien limpió Docker durante el corte). Primero se
+ * recrea la versión que había, con su imagen o, si tampoco está, con su commit:
+ * la cabeza de la rama puede traer cambios que nadie ha publicado.
  */
-export function desplegarRetenidos(workspaceId: string): number {
+export async function desplegarRetenidos(workspaceId: string, sinContenedor: string[] = []): Promise<number> {
+  const recrear: { serviceId: string; opts: { imageTag?: string; targetCommit?: string } }[] = [];
+  for (const serviceId of sinContenedor) {
+    const service = getService(serviceId);
+    const ultimo = lastSuccessfulDeployment(serviceId);
+    if (!service || !ultimo?.image_tag) continue; // nunca se desplegó: no hay nada que recrear
+    const propia = service.type === 'git' || esWebSubida(service);
+    if (propia && (await imageExists(ultimo.image_tag))) recrear.push({ serviceId, opts: { imageTag: ultimo.image_tag } });
+    else recrear.push({ serviceId, opts: { targetCommit: (service.type === 'git' && ultimo.commit_sha) || undefined } });
+  }
+  // Se leen antes de recrear nada: uno retenido solo vale si es el último del servicio.
+  const retenidos = retenidosDeCuenta(workspaceId);
   let lanzados = 0;
-  for (const { serviceId, filas, vigente } of retenidosDeCuenta(workspaceId)) {
+  for (const { serviceId, opts } of recrear) {
+    markManualAction(serviceId);
+    triggerDeploy(serviceId, TRIGGER_SIN_CONTENEDOR, opts);
+    lanzados += 1;
+  }
+  for (const { serviceId, filas, vigente } of retenidos) {
     if (vigente) {
       const conImagen = (f: (typeof filas)[number]) => !!f.image_tag && CON_IMAGEN_AL_REINTENTAR.has(f.trigger);
       const conCodigo = filas.filter((f) => !conImagen(f));

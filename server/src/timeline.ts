@@ -612,6 +612,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   domain_migration_switched: 'Paso al dominio nuevo',
   domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
   dunning_error: 'Error en la gestión de impagos',
+  dunning_service_recreated: 'Servicio desplegado de nuevo tras el pago: faltaba su contenedor',
   dunning_service_started: 'Servicio arrancado tras el pago',
   dunning_service_stopped: 'Servicio parado por impago',
   file_deleted: 'Archivo eliminado',

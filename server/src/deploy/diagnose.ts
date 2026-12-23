@@ -160,7 +160,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'no space left on device'),
     title: 'Sin espacio en disco',
     cause: 'El disco del servidor está lleno: no es posible escribir capas de imagen ni volúmenes.',
-    fix: 'Libera espacio: `docker system prune -a` elimina imágenes y capas sin usar (comprueba antes qué elimina). Skyway ya purga imágenes antiguas, pero otros contenedores o registros pueden estar ocupando disco.',
+    fix: 'Libera espacio con el botón «Liberar espacio» del Monitor o con `docker builder prune`, que elimina la caché de compilación. No uses `docker system prune`: elimina también los contenedores de los servicios detenidos, sus redes y las imágenes para volver a una versión anterior. Skyway ya purga imágenes antiguas; los registros u otros programas pueden estar ocupando disco.',
   },
   {
     id: 'registry-rate-limit',
