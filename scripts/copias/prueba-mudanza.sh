@@ -195,7 +195,7 @@ parte_cortes() {
   echo '- El almacén de las copias deja de responder durante la copia final'
   trasladar "$A" "$D" "$IP_DESPUES"
   llega_a pasar 'Copia final' && docker stop -t 1 "$S3" >/dev/null
-  comprobar "  El primero lo recupera sin él" termina pasar 600 1
+  comprobar "  El primero lo recupera sin él" termina pasar 1000 1
   sigue_aqui
   docker start "$S3" >/dev/null
   cortar "$D" INT recibir

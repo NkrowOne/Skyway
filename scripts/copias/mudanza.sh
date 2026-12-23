@@ -569,7 +569,7 @@ reabrir_pieza() {
 
 copia_final() {
   local alcance="$1" id
-  COPIAS_CERROJO_HEREDADO=1 bash "$SELF" copia --alcance "$alcance" --motivo mudanza >&2 || return 1
+  COPIAS_CERROJO_HEREDADO=1 COPIAS_LIMITE_ACCESO=60 bash "$SELF" copia --alcance "$alcance" --motivo mudanza >&2 || return 1
   id="$(jq -r 'select(.ultima.resultado != "fallida") | .ultima.id // empty' "$ESTADO_DIR/estado.json")"
   [[ -n "$id" ]] && printf '%s' "$id"
 }

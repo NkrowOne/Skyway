@@ -163,7 +163,8 @@ Si el servidor actual ya no responde, no hay cierre: `sudo bash restaurar.sh` co
 
 | Qué pasa | Cómo queda |
 |---|---|
-| Se corta `pasar` antes de la copia final, o no se llega al almacenamiento de las copias | El servidor actual vuelve a arrancar la pieza |
+| Se corta `pasar` antes de la copia final | El servidor actual vuelve a arrancar la pieza |
+| No se llega al almacenamiento de las copias | Igual, al cabo de un minuto; si falla con la copia ya empezada, restic insiste hasta 15 minutos |
 | La pieza no arranca en el nuevo, o no responde igual | El nuevo la detiene y avisa; el actual la vuelve a arrancar |
 | Se corta `recibir` con Ctrl-C | Igual |
 | El nuevo desaparece con la copia ya entregada | Nada arranca en ninguno hasta que una persona lo decide: `parar` en el nuevo y `volver` en el actual |

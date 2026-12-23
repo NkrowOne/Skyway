@@ -374,8 +374,10 @@ entorno_proxy() {
 }
 
 # restic en su contenedor. Uso: restic_ [opciones de docker run] -- [argumentos de restic]
+# Con RESTIC_LIMITE, se interrumpe pasados esos segundos.
 restic_() {
-  local -a dopts=() proxy=() entrada=()
+  local -a dopts=() proxy=() entrada=() tope=()
+  [[ -z "${RESTIC_LIMITE:-}" ]] || tope=(timeout -k 10 "$RESTIC_LIMITE")
   while [[ $# -gt 0 && "$1" != "--" ]]; do dopts+=("$1"); shift; done
   [[ "${1:-}" == "--" ]] && shift
   mapfile -t proxy < <(entorno_proxy)
@@ -398,7 +400,7 @@ restic_() {
   fi
   # Sin registro: Docker guardaría en un fichero suyo lo que restic saca por la
   # salida (el .env, los certificados, el volcado de una base).
-  docker run --rm --log-driver none ${entrada[@]+"${entrada[@]}"} --network host \
+  ${tope[@]+"${tope[@]}"} docker run --rm --log-driver none ${entrada[@]+"${entrada[@]}"} --network host \
     "${origen_repo[@]}" \
     -e RESTIC_PASSWORD_FILE=/run/skyway-copias/contrasena \
     -e RESTIC_CACHE_DIR=/cache \
@@ -1540,12 +1542,15 @@ escribir_manifiesto() {
 # Inicia el repositorio si aún no existe (la primera copia tras configurar).
 asegurar_repositorio() {
   local salida codigo=0
-  salida="$(restic_ -- cat config 2>&1 >/dev/null)" || codigo=$?
+  # Si el almacén no responde, restic insiste 15 minutos. En un traslado, con la
+  # pieza ya detenida, se deja antes (COPIAS_LIMITE_ACCESO) para volver a arrancarla.
+  salida="$(RESTIC_LIMITE="${COPIAS_LIMITE_ACCESO:-}" restic_ -- cat config 2>&1 >/dev/null)" || codigo=$?
   case "$codigo" in
     0) return 0;;
     10) info "Iniciando el repositorio de copias en el bucket…"
         restic_ -- init >/dev/null || die "No se ha podido iniciar el repositorio de copias."
         return 0;;
+    124|137) die "El almacenamiento de las copias no responde.";;
     12) die "La contraseña de las copias no abre el repositorio del bucket. ¿Se cambió $CONFIG_DIR/contrasena?";;
     *) die "No se puede acceder al repositorio de copias (código $codigo): ${salida%%$'\n'*}";;
   esac
