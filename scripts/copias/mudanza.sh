@@ -643,7 +643,7 @@ cmd_mudanza_pasar() {
 
   # 2. Cierre y copia final. Un fallo hasta la copia vuelve a arrancar aquí la pieza.
   local antes t0=$SECONDS panel='' datos
-  antes="$(respuestas_de_aqui ${lista[@]+"${lista[@]}"})"
+  antes="$(respuestas_de_referencia ${lista[@]+"${lista[@]}"})"
   guardar_mudanza '{pieza: $p, id: $id, intento: $i, ip: $ip, ipv6: $v6, desde: $d, cambios: []}' --arg p "$PIEZA" --arg id "$PIEZA_ID" --arg i "$INTENTO" --arg ip "$ip" --arg v6 "$ipv6" --arg d "$(ahora_iso)"
   MUDANZA_SI_FALLA=reabrir
   titulo "Detener en este servidor"
@@ -708,6 +708,21 @@ volver_por_fallo() {
 respuestas_de_aqui() {
   respuestas_en 127.0.0.1 "$@"
   [[ "$PIEZA" != correo ]] || respuestas_del_correo
+}
+# respuestas_de_referencia <nombre…>: las de aquí justo antes de detener la pieza.
+# Una copia o un despliegue recién terminados dejan alguna dirección con un error
+# unos segundos: tomado como referencia, el servidor nuevo quedaría descartado por
+# responder bien. Se espera hasta un minuto, con todo en marcha todavía.
+respuestas_de_referencia() {
+  local i r='' con_error=''
+  for ((i = 0; i <= 12; i++)); do
+    if (( i == 1 )); then info "Aquí no responde bien ahora mismo: $con_error. Se espera hasta un minuto, sin detener nada."; fi
+    (( i == 0 )) || sleep 5
+    r="$(respuestas_de_aqui "$@")"
+    con_error="$(awk '/ (000|404|50[234]|cerrado)$/ { printf "%s%s (%s)", sep, $1, $2; sep = ", " }' <<< "$r")"
+    [[ -n "$con_error" ]] || break
+  done
+  printf '%s\n' "$r"
 }
 respuestas_de_alli() {
   respuestas_en "$@"

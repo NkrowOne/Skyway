@@ -9,17 +9,18 @@
 # no puede faltar ni cambiar un mensaje, ni salir dos veces el que estaba en la cola.
 # Al final pasa el servidor entero a uno vacío, y también vuelve.
 #
-#   sudo bash scripts/copias/prueba-mudanza-correo.sh --mailway <carpeta del repositorio de Mailway> [correo|servidor]
+#   sudo bash scripts/copias/prueba-mudanza-correo.sh --mailway <carpeta del repositorio de Mailway> [cortes|correo|servidor]
 #
-# Con «correo» o «servidor» hace solo esa parte. Las dos a la vez en una máquina,
-# con ENSAYO y SUBRED distintos.
+# Con el nombre de una parte hace solo esa: «cortes» (traslados interrumpidos),
+# «correo» (ida, regreso y vuelta atrás) o «servidor» (el servidor entero). Las
+# tres a la vez en una máquina, con ENSAYO y SUBRED distintos.
 # Nada sale de la máquina, salvo las imágenes que haya que descargar.
 # COPIAS_PRUEBA_CONSERVAR=1 deja los dos servidores en marcha al terminar.
 set -euo pipefail
 
 [[ "${1:-}" == --mailway && -f "${2:-}/deploy/instalar.sh" ]] || { echo 'Indica la carpeta de Mailway con --mailway.' >&2; exit 2; }
-PARTES="${3:-correo servidor}"
-[[ "$PARTES" =~ ^(correo|servidor|correo\ servidor)$ ]] || { echo 'La parte es «correo» o «servidor».' >&2; exit 2; }
+PARTES="${3:-cortes correo servidor}"
+[[ "$PARTES" =~ ^(cortes|correo|servidor|cortes\ correo\ servidor)$ ]] || { echo 'La parte es «cortes», «correo» o «servidor».' >&2; exit 2; }
 REPO_MAILWAY="$(cd "$2" && pwd)"
 ENSAYO="${ENSAYO:-mudanza-correo}" SUBRED="${SUBRED:-10.89.0}"
 export DOCKER_CLI_HINTS=false
@@ -225,7 +226,17 @@ sondear() {
 }
 sondear & PID_SONDA=$!
 
-parte_correo() {
+# ninguno_dos_veces: cada mensaje enviado ha llegado una sola vez, y desde donde tocaba.
+declare -A SALIDAS=()
+ninguno_dos_veces() {
+  local m
+  sleep 20
+  for m in "${!SALIDAS[@]}"; do igual "El mensaje $m ha salido una sola vez" "${SALIDAS[$m]}" "$(llegadas "$m")"; done
+}
+
+preparar_segundo() {
+  [[ -z "${PREPARADO:-}" ]] || return 0
+  PREPARADO=1
   seccion "Preparar el segundo servidor"
   if ! copia "$A" > "$TMP/copia.log" 2>&1; then tail -n 30 "$TMP/copia.log" >&2; abortar "La copia externa del primer servidor ha fallado."; fi
   datos_de_recuperacion "$A" copias | en "$D" tee /root/datos.txt >/dev/null
@@ -239,9 +250,12 @@ parte_correo() {
   igual "Nada del correo en marcha en el segundo" '' "$(correo_en_marcha "$D")"
   igual "El primero no ha dejado de responder" 0 "$(corte "$desde")"
   recibir_mensaje 4; MENSAJES=4
-  comprobar "Un mensaje para fuera se queda en la cola" enviar_fuera COLA
+}
 
+parte_cortes() {
+  preparar_segundo
   seccion "Traslados cortados"
+  comprobar "Un mensaje para fuera se queda en la cola" enviar_fuera COLA
   echo '- Ctrl-C en el segundo, con el correo arrancando y el servidor de fuera ya disponible'
   trasladar "$A" "$D" "$IP_DESPUES"
   llega_a recibir 'Copia final recibida' 600 && docker start "$ENSAYO-fuera" >/dev/null
@@ -253,6 +267,7 @@ parte_correo() {
   correo_en "$A" "$IP_ANTES"
   comprobar "  El mensaje de la cola llega" esperar 900 ha_llegado COLA
   igual "  Una sola vez y desde el primero" "$IP_ANTES" "$(llegadas COLA)"
+  SALIDAS[COLA]="$IP_ANTES"
 
   echo '- Corte de corriente en el primero, durante la copia final'
   trasladar "$A" "$D" "$IP_DESPUES"
@@ -260,10 +275,14 @@ parte_correo() {
   comprobar "  Volver en el primero" mudanza "$A" volver correo
   cortar "$D" INT recibir
   correo_en "$A" "$IP_ANTES"
+  ninguno_dos_veces
+}
 
+parte_correo() {
+  preparar_segundo
   seccion "Traslado"
-  docker stop -t 1 "$ENSAYO-fuera" >/dev/null
-  comprobar "Otro mensaje se queda en la cola" enviar_fuera VIAJA
+  docker stop -t 1 "$ENSAYO-fuera" >/dev/null 2>&1 || true
+  comprobar "Un mensaje para fuera se queda en la cola" enviar_fuera VIAJA
   desde=$(date +%s)
   trasladar "$A" "$D" "$IP_DESPUES"
   las_dos_bien
@@ -276,6 +295,7 @@ parte_correo() {
   comprobar "  sin el correo, y lo dice" grep -q "El correo está en $IP_DESPUES" "$TMP/copia.log"
   comprobar "  El mensaje de la cola sale desde el segundo" esperar 900 ha_llegado VIAJA
   igual "  Una sola vez" "$IP_DESPUES" "$(llegadas VIAJA)"
+  SALIDAS[VIAJA]="$IP_DESPUES"
 
   seccion "De vuelta con lo recibido en el segundo"
   recibir_mensaje 5; MENSAJES=5
@@ -298,8 +318,7 @@ parte_correo() {
   comprobar "Volver en el primero" mudanza "$A" volver correo
   correo_en "$A" "$IP_ANTES"
   printf '  · El correo ha dejado de responder %s s\n' "$(corte "$desde")"
-  sleep 20
-  igual "Ningún mensaje ha salido dos veces" "$IP_ANTES $IP_DESPUES" "$(llegadas COLA) $(llegadas VIAJA)"
+  ninguno_dos_veces
 }
 
 parte_servidor() {

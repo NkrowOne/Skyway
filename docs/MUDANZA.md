@@ -66,7 +66,8 @@ sudo skyway mudanza pasar mi-web --a 203.0.113.20 --ipv6 2001:db8::20
    curso se cancela: se repite después donde quede en marcha.
 2. El nuevo la baja, arranca las bases y luego las webs, con la misma versión que estaba en marcha.
 3. El actual compara lo que responde cada dirección en los dos. Si no es lo mismo, el proyecto se queda
-   donde estaba.
+   donde estaba. Si alguna da un error antes de empezar, la orden espera hasta un minuto a que se
+   recupere, con todo en marcha todavía.
 4. Cambia los registros A y AAAA en Cloudflare. Los que estén en otro proveedor se listan para
    cambiarlos allí.
 

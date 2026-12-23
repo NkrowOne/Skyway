@@ -15,7 +15,7 @@
 #   skyway update   --auto            Lo mismo sin preguntas: lo que ejecuta el temporizador nocturno
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
 #   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
-#   skyway reiniciar panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+#   skyway reiniciar panel | traefik | servidor  Reinicia esa pieza; «servidor», la máquina entera
 #   skyway parches  on | off          Parches de seguridad del sistema, sin tocar auto-update
 #   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
@@ -340,7 +340,7 @@ APT_CONF_DIR="${SKYWAY_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
 OS_RELEASE="${SKYWAY_OS_RELEASE:-/etc/os-release}"
 UNIDAD='skyway-auto-update'
 APT_SKYWAY='52skyway-actualizaciones'
-# Reinicio por parches: lo decide scripts/parches/reiniciar.sh, no unattended-upgrades.
+# Aviso de que un parche exige reiniciar (scripts/parches/reiniciar.sh). Reiniciar, solo si se pide.
 UNIDAD_REINICIO='skyway-reinicio-parches'
 
 # Comprobaciones tras actualizar: 36 intentos cada 5 s, unos 3 minutos. Las
@@ -695,15 +695,24 @@ tomar_cerrojo() {
   flock -n 9
 }
 
+# La máquina entera: la única vía por la que Skyway la reinicia (parches/reiniciar.sh).
+reiniciar_servidor() {
+  requiere_root servidor
+  need systemd-run; need jq
+  confirm "¿Reiniciar el servidor? Las webs, el correo y el panel dejarán de responder unos minutos. Si no volviera a arrancar, solo se puede encender en el panel del proveedor." || { info "Cancelado."; return 0; }
+  bash "$(cd "$(dirname "$SELF")" && pwd)/parches/reiniciar.sh" pedir || die "No se ha programado el reinicio del servidor."
+}
+
 # Reinicia el contenedor del panel o el de Traefik, sin recrearlo ni cambiar de
 # versión, y comprueba que responde como después de actualizar. El del panel
 # espera antes a los despliegues en curso, que el reinicio cortaría.
 cmd_reiniciar() {
   local pieza="$1" contenedor nombre h repo gitdir
+  if [[ "$pieza" == servidor ]]; then reiniciar_servidor; return; fi
   case "$pieza" in
     panel) contenedor=skyway; nombre='el panel de Skyway';;
     traefik) contenedor=skyway-traefik; nombre='Traefik';;
-    *) die "Uso: skyway reiniciar panel | traefik";;
+    *) die "Uso: skyway reiniciar panel | traefik | servidor";;
   esac
   for h in git docker curl; do need "$h"; done
   repo="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -1064,7 +1073,7 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF
   fi
-  ok "Parches de seguridad del sistema activados (unattended-upgrades): solo actualizaciones de seguridad y, si un parche lo exige, reinicio a las $1, cuando no haya copias ni actualizaciones en curso."
+  ok "Parches de seguridad del sistema activados (unattended-upgrades): solo actualizaciones de seguridad. Si un parche exige reiniciar el servidor, se avisa a las $1; el reinicio se pide con «sudo skyway reiniciar servidor»."
 }
 
 # Hora del reinicio ya programada, o nada.
@@ -1092,7 +1101,7 @@ cmd_parches() {
   sistema_on "$hora"
 }
 
-# Temporizador del reinicio, a la hora $1. Sin Persistent: con el servidor
+# Temporizador del aviso, a la hora $1. Sin Persistent: con el servidor
 # apagado a esa hora, encenderlo ya ha aplicado el parche.
 escribir_reinicio() {
   local script; script="$(cd "$(dirname "$SELF")" && pwd)/parches/reiniciar.sh"
@@ -1100,7 +1109,7 @@ escribir_reinicio() {
   escribir_fichero "$SYSTEMD_DIR/$UNIDAD_REINICIO.service" <<EOF
 # Generado por «skyway parches on». Para quitarlo: sudo skyway parches off
 [Unit]
-Description=Reinicio del servidor si un parche de seguridad lo exige
+Description=Aviso si un parche de seguridad exige reiniciar el servidor
 After=docker.service
 
 [Service]
@@ -1113,7 +1122,7 @@ EOF
   escribir_fichero "$SYSTEMD_DIR/$UNIDAD_REINICIO.timer" <<EOF
 # Generado por «skyway parches on».
 [Unit]
-Description=Reinicio por parches de seguridad (a las $1, solo si hace falta)
+Description=Aviso de un reinicio pendiente por parches de seguridad (a las $1)
 
 [Timer]
 OnCalendar=*-*-* $1:00
@@ -1147,9 +1156,8 @@ Unattended-Upgrade::Origins-Pattern {
         "origin=UbuntuESM,archive=\${distro_codename}-infra-security";
 };
 // Algunos parches (el núcleo, libc) solo surten efecto al reiniciar: en ese
-// caso, y solo en ese, reinicia $UNIDAD_REINICIO.timer, que espera a que
-// terminen las copias y las actualizaciones. Aquí queda apagado porque
-// unattended-upgrades reinicia a hora fija y las cortaría.
+// caso avisa $UNIDAD_REINICIO.timer. El servidor solo se reinicia si alguien
+// lo pide («sudo skyway reiniciar servidor»), nunca automáticamente.
 Unattended-Upgrade::Automatic-Reboot "false";
 // Listas de paquetes y parches cada día, aunque 20auto-upgrades diga otra cosa.
 APT::Periodic::Update-Package-Lists "1";
@@ -1250,7 +1258,9 @@ ${C_BOLD}skyway${C_RESET} — control de Skyway desde la terminal
   ${C_ACC}skyway ls${C_RESET}                        Lista los servicios accesibles
 
 En el servidor donde corre Skyway:
-  ${C_ACC}skyway reiniciar${C_RESET} panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+  ${C_ACC}skyway reiniciar${C_RESET} panel | traefik | servidor
+                                   Reinicia el panel o Traefik y comprueba que responden; «servidor»,
+                                   la máquina entera (con sudo y una copia completa reciente)
   ${C_ACC}skyway parches${C_RESET} on | off          Parches de seguridad del sistema (Debian y Ubuntu)
   ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
                                    Mailway (con sudo)
