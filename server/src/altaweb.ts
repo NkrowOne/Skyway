@@ -49,7 +49,9 @@ import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
-import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
+import { AjustesCookies } from './cookies/kit';
+import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos } from './cookiesweb';
+import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
@@ -69,6 +71,7 @@ import {
   resolveAlertsByDedupe,
   transaction,
   uniqueServiceSlug,
+  updateService,
   updateWorkspace,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
@@ -123,7 +126,7 @@ import {
 } from './registrador';
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
 import { redireccionesGuardadas } from './redireccionesweb';
-import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
+import { borrarRuta, escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { webResponde } from './sondaweb';
 import { esProveedorDeCorreo } from './proveedorescorreo';
 import { ImageConfig, ServiceRow } from './types';
@@ -1327,20 +1330,24 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     throw new FalloPaso(`La web no se puede publicar sin su aviso legal. Falta ${faltan.join(', ') || 'que el cliente lo revise'}. Completa los datos fiscales de la cuenta y pulsa «Reintentar».`, false);
   }
 
-  // Antes de crear nada: el aviso legal dice que no hay formularios ni cookies.
+  // Antes de crear nada: el aviso legal dice que no hay formularios, y cookies solo las del aviso.
   const { files } = await listarSitio(maqueta.id);
   let portada = '';
+  const paginasHtml: string[] = [];
   for (const f of files) {
     if (!/\.(html?|m?js|css)$/i.test(f.path)) continue;
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
+    if (/\.html?$/i.test(f.path)) paginasHtml.push(texto);
     if (/\.html?$/i.test(f.path) && sigueSiendoPropuesta(f.path, texto)) {
       throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
     }
-    const extra = fueraDelModelo(texto);
+    const extra = fueraDelModelo(sinMarcosPermitidos(texto));
     if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
   }
+  // Las reseñas no cuentan todavía: el negocio elige su ficha con la web publicada (`rehacerCookies`).
+  const cookies = cookiesDe(paginasHtml, aviso, false);
 
   let proyectoId = a.proyecto_id && getProject(a.proyecto_id) ? a.proyecto_id : null;
   if (!proyectoId) {
@@ -1354,6 +1361,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   // Si un corte la dejó a mitad, se continúa en la misma: los archivos se vuelven a copiar enteros.
   const servicio = creada ?? crearServicioWeb(a, proyectoId, maqueta);
   a = getAlta(a.id)!;
+  guardarPrueba(servicio, cookies);
   const { domains, staticSite } = servicio.config as ImageConfig;
 
   let copiados = 0;
@@ -1364,8 +1372,8 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
-      if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
-      let pagina = conEnlaceAlAviso(sinPropuesta(html));
+      if (esSoloPropuesta(html) || f.path === RUTA_AVISO || (cookies && f.path === RUTA_COOKIES)) continue;
+      let pagina = conAvisoDeCookies(conEnlaceAlAviso(sinPropuesta(html)), a.negocio, cookies);
       // La página de error no tiene dirección propia, y la que pide no salir en buscadores no se anuncia.
       if (f.path !== '404.html' && !NOINDEX.test(pagina)) {
         const url = urlDePagina(dominio, f.path);
@@ -1378,7 +1386,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
-  await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirLegales(servicio.id, a.negocio, aviso, portada, cookies);
   await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
@@ -1388,6 +1396,76 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     return actualizar(a.id, { web_at: Date.now() });
   });
   return asegurarDnsWeb(a, servicio);
+}
+
+/** Los ajustes del aviso de cookies de la web, o null si no lleva nada que lo necesite. */
+function cookiesDe(paginas: string[], aviso: DatosAviso, resenas: boolean): AjustesCookies | null {
+  try {
+    // Una profesión regulada es casi siempre sanitaria o jurídica: el mapa, solo con su botón, y nada más.
+    return ajustesDeCookies(paginas, { delicada: aviso.profesion !== null, resenas });
+  } catch (err) {
+    throw new FalloPaso(`El aviso de cookies de la web no se puede preparar: ${(err as Error).message}. Pide a Legal que lo revise.`, false);
+  }
+}
+
+/** Con aviso de cookies, Skyway guarda la prueba de cada decisión de sus visitantes. */
+function guardarPrueba(servicio: ServiceRow, cookies: AjustesCookies | null): void {
+  const config = servicio.config as ImageConfig;
+  const pruebaCookies = cookies ? true : undefined;
+  if (config.pruebaCookies !== pruebaCookies) updateService(servicio.id, servicio.name, { ...config, pruebaCookies });
+}
+
+/** El aviso legal y, si la web lleva aviso de cookies, su política y su programa. */
+async function escribirLegales(servicioId: string, negocio: string, aviso: DatosAviso, portada: string, cookies: AjustesCookies | null): Promise<void> {
+  const guardar = (ruta: string, contenido: string | Buffer) => escribirArchivo(servicioId, ruta, Buffer.from(contenido), { bytesSitio: MAX_BYTES_SITIO });
+  const legal = paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS, cookies: cookies ?? undefined }), negocio, portada);
+  await guardar(RUTA_AVISO, conAvisoDeCookies(legal, negocio, cookies));
+  if (!cookies) return;
+  await guardar(RUTA_COOKIES, paginaCookies(negocio, cookies, portada));
+  await guardar(RUTA_PROGRAMA_COOKIES, programaCookies());
+}
+
+/**
+ * Pone el aviso de cookies al día en una web ya publicada, cuando el negocio elige o quita su ficha de Google, y la
+ * vuelve a desplegar. Si no cambia nada, no hace nada. `resenas`: hay una ficha elegida.
+ */
+export async function rehacerCookies(servicioId: string, o: { resenas: boolean }): Promise<boolean> {
+  const servicio = getService(servicioId);
+  const a = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE servicio_id = ?', servicioId);
+  if (!servicio || !a?.web_at) throw new AltaError(409, 'web_sin_publicar', 'La web todavía no está publicada.');
+  if (enCurso.has(a.id)) throw new AltaError(409, 'web_ocupada', 'La web se está publicando. Prueba de nuevo en un minuto.');
+  enCurso.add(a.id);
+  try {
+    return await cambiarCookies(a, servicio, o.resenas);
+  } finally {
+    enCurso.delete(a.id);
+  }
+}
+
+async function cambiarCookies(a: AltaRow, servicio: ServiceRow, resenas: boolean): Promise<boolean> {
+  const leer = async (ruta: string) => (await leerArchivo(servicio.id, ruta, MAX_BYTES_SITIO)).toString('utf8');
+  const rutas = (await listarSitio(servicio.id)).files.map((f) => f.path);
+  const paginas = new Map<string, string>();
+  for (const ruta of rutas) if (/\.html?$/i.test(ruta) && ruta !== RUTA_AVISO && ruta !== RUTA_COOKIES) paginas.set(ruta, await leer(ruta));
+  const aviso = datosAviso(a);
+  let cookies: AjustesCookies | null;
+  try {
+    cookies = cookiesDe([...paginas.values()], aviso, resenas);
+  } catch (err) {
+    throw new AltaError(409, 'cookies_sin_preparar', (err as Error).message);
+  }
+  const cambiadas = [...paginas].map(([ruta, html]) => [ruta, conAvisoDeCookies(html, a.negocio, cookies)] as const).filter(([ruta, html]) => html !== paginas.get(ruta));
+  if (cambiadas.length === 0) return false;
+  // Antes que las páginas: ninguna pide permiso sin que se pueda guardar su prueba ni leer su política.
+  if (cookies) guardarPrueba(servicio, cookies);
+  await escribirLegales(servicio.id, a.negocio, aviso, sinAvisoDeCookies(paginas.get('index.html') ?? ''), cookies);
+  for (const [ruta, html] of cambiadas) await escribirArchivo(servicio.id, ruta, Buffer.from(html, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  if (!cookies) {
+    guardarPrueba(servicio, null);
+    for (const ruta of [RUTA_COOKIES, RUTA_PROGRAMA_COOKIES]) await borrarRuta(servicio.id, ruta);
+  }
+  triggerDeploy(servicio.id, 'cookies');
+  return true;
 }
 
 /** Dominio comprado por Nubimio: la zona es nuestra y el DNS de la web se pone aquí, hasta que esté entero. */

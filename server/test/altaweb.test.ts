@@ -94,7 +94,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -826,6 +826,66 @@ describe('aviso legal de la web', () => {
     const a = altaDe(quoteId);
     expect(a).toMatchObject({ estado: 'atencion', servicio_id: null, proyecto_id: null });
     expect(a.ultimo_error).toContain('Falta el NIF');
+  });
+});
+
+describe('aviso de cookies de la web', () => {
+  const cabeza = '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"></head><body><h1>Horno</h1>';
+  const mapa = '<div data-cookies-bloque="mapa"><button type="button" data-cookies-cargar hidden>Ver el mapa</button><template><iframe src="https://www.google.com/maps?q=Calle%20Mayor&output=embed" title="Mapa" loading="lazy"></iframe></template></div>';
+  const resenas = '<section data-cookies-bloque="resenas" hidden><template><h2>Reseñas</h2></template></section>';
+
+  async function publicar(negocio: string, dominio: string, contenido: string) {
+    const original = await leerArchivo(maquetaId, 'index.html', MAX_BYTES_SITIO);
+    await escribirArchivo(maquetaId, 'index.html', Buffer.from(`${cabeza}${contenido}<footer><p>Pie</p></footer></body></html>`), { bytesSitio: MAX_BYTES_SITIO });
+    try {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio });
+      const token = tokenDe(email);
+      dns.ok.add(dominio);
+      await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio });
+      await confirmarAviso(token);
+      await altasTick(Date.now() + DIA);
+      const a = altaDe(quoteId);
+      expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+      return a.servicio_id!;
+    } finally {
+      await escribirArchivo(maquetaId, 'index.html', original, { bytesSitio: MAX_BYTES_SITIO });
+    }
+  }
+  const leer = async (id: string, ruta: string) => (await leerArchivo(id, ruta, MAX_BYTES_SITIO)).toString('utf8');
+  const rutas = async (id: string) => (await listarSitio(id)).files.map((f) => f.path);
+
+  it('con un mapa: aviso, política, párrafos legales y prueba del permiso', async () => {
+    const id = await publicar('Horno Mapa', 'hornomapa.es', mapa);
+    expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
+    expect(await rutas(id)).toEqual(expect.arrayContaining(['aviso-cookies.js', 'cookies.html']));
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    const legal = await leer(id, 'aviso-legal.html');
+    expect(legal).not.toContain('Esta web no utiliza cookies');
+    expect(legal).toContain('href="/cookies.html"');
+    expect(await leer(id, 'sitemap.xml')).not.toContain('cookies');
+  });
+
+  it('las reseñas piden permiso solo mientras hay una ficha elegida', async () => {
+    const id = await publicar('Horno Reseñas', 'hornoresenas.es', resenas);
+    const antes = await leer(id, 'index.html');
+    expect(antes).not.toContain('data-cookies-ajustes');
+    expect(getService(id)!.config).not.toHaveProperty('pruebaCookies');
+    expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
+
+    const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
+    const previos = despliegue();
+    expect(await rehacerCookies(id, { resenas: true })).toBe(true);
+    expect(await rehacerCookies(id, { resenas: true })).toBe(false);
+    expect(despliegue()).toBe(previos + 1);
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    expect(await leer(id, 'cookies.html')).toContain('Google');
+    expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
+
+    expect(await rehacerCookies(id, { resenas: false })).toBe(true);
+    expect(await leer(id, 'index.html')).toBe(antes);
+    expect(await rutas(id)).not.toContain('cookies.html');
+    expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
+    await expect(rehacerCookies('svc_0000000000000000', { resenas: true })).rejects.toThrow('todavía no está publicada');
   });
 });
 
