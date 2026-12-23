@@ -170,8 +170,7 @@ export default function AccountPage() {
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Cada passkey queda vinculada al dominio en el que se creó (por ejemplo, <span className="font-mono">localhost</span> mediante túnel SSH,
-          o el dominio público). Si cambias de dominio, registra una nueva desde él.
+          Cada passkey solo sirve en el dominio donde se creó. Si cambias de dominio, registra una nueva desde él.
         </p>
       </Section>
 

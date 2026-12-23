@@ -1006,7 +1006,7 @@ function euros(cents: number): string {
 
 /**
  * Consulta el saldo de Dondominio y avisa a la administración si está por
- * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a
+ * debajo del umbral de «WhatsApp» (una vez, hasta que vuelva a
  * subir). También avisa si Dondominio rechaza la consulta o si lleva un día sin
  * poder leerse. Devuelve el saldo en céntimos, o null si no hay Dondominio o no
  * responde. Nunca lanza.

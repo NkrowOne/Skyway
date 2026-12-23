@@ -73,10 +73,10 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
     if (!getProject(projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
     if (!moduleAllowedForProject(projectId, 'github', currentUser(req)!.role === 'admin')) {
-      return reply.code(403).send({ error: 'El módulo «Conectores de GitHub» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en esta cuenta.' });
     }
     if (countGithubConnectors(projectId) >= MAX_CONNECTORS_PER_PROJECT) {
-      return reply.code(400).send({ error: `Máximo ${MAX_CONNECTORS_PER_PROJECT} conectores por proyecto` });
+      return reply.code(400).send({ error: `Máximo ${MAX_CONNECTORS_PER_PROJECT} cuentas de GitHub por proyecto` });
     }
     const body = createSchema.parse(req.body);
 
@@ -108,7 +108,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/connectors/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     const connector = getGithubConnector(id);
-    if (!connector) return reply.code(404).send({ error: 'Conector no encontrado' });
+    if (!connector) return reply.code(404).send({ error: 'Cuenta de GitHub no encontrada' });
     if (!assertProjectAccess(req, reply, connector.project_id)) return reply;
     deleteGithubConnector(id);
     // Los servicios que lo referencien vuelven al token global en el siguiente despliegue.
@@ -124,7 +124,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/connectors/:id/test', async (req, reply) => {
     const { id } = req.params as { id: string };
     const connector = getGithubConnector(id);
-    if (!connector) return reply.code(404).send({ error: 'Conector no encontrado' });
+    if (!connector) return reply.code(404).send({ error: 'Cuenta de GitHub no encontrada' });
     if (!assertProjectAccess(req, reply, connector.project_id)) return reply;
     try {
       const identity = await verifyGithubToken(connector.token);
@@ -139,7 +139,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/connectors/:id/repos', async (req, reply) => {
     const { id } = req.params as { id: string };
     const connector = getGithubConnector(id);
-    if (!connector) return reply.code(404).send({ error: 'Conector no encontrado' });
+    if (!connector) return reply.code(404).send({ error: 'Cuenta de GitHub no encontrada' });
     if (!assertProjectAccess(req, reply, connector.project_id)) return reply;
     try {
       return { repos: await listGithubRepos(connector.token) };
@@ -154,7 +154,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const query = z.object({ repo: z.string().trim().min(3).max(300) }).parse(req.query);
     const connector = getGithubConnector(id);
-    if (!connector) return reply.code(404).send({ error: 'Conector no encontrado' });
+    if (!connector) return reply.code(404).send({ error: 'Cuenta de GitHub no encontrada' });
     if (!assertProjectAccess(req, reply, connector.project_id)) return reply;
     const slug = parseGithubSlug(query.repo);
     if (!slug) return reply.code(400).send({ error: 'Introduce el repositorio como owner/repo o pega su URL de GitHub' });
@@ -174,7 +174,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
       .object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, 'Formato de repo inválido (owner/repo)') })
       .parse(req.query);
     const connector = getGithubConnector(id);
-    if (!connector) return reply.code(404).send({ error: 'Conector no encontrado' });
+    if (!connector) return reply.code(404).send({ error: 'Cuenta de GitHub no encontrada' });
     if (!assertProjectAccess(req, reply, connector.project_id)) return reply;
     const [owner, repo] = query.repo.split('/');
     try {

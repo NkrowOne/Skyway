@@ -2095,7 +2095,7 @@ export interface MailCloudflareResult {
   domain: MailDomain | null;
 }
 
-/** Ajustes → Dominios (`GET /api/registrador/ajustes`). Los secretos nunca vuelven: solo `configurado`. */
+/** Ajustes → Compra de dominios (`GET /api/registrador/ajustes`). Los secretos nunca vuelven: solo `configurado`. */
 export interface RegistradorAjustesView {
   topeCents: number;
   usdEurCents: number;

@@ -70,7 +70,7 @@ export default function RedPage() {
     <div className="mx-auto max-w-[960px] space-y-6 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Red de servidores"
-        description="Actualmente todo está alojado en este servidor. Si añades otros, aquí podrás consultar su estado y cada cuenta indicará dónde está alojada. Mover una cuenta de un servidor a otro sigue siendo un paso manual."
+        description="Todo está alojado en este servidor. Si añades otros, aquí se muestra su estado y cada cuenta indica en cuál está."
         actions={
           <Button onClick={() => setEditor('nuevo')}>
             <Plus size={14} /> Añadir servidor
@@ -104,7 +104,7 @@ export default function RedPage() {
               <EmptyState
                 icon={<Network />}
                 title="Solo hay este servidor"
-                description="Añade un segundo servidor Skyway o Mailway para supervisar su estado desde aquí y repartir cuentas entre servidores."
+                description="Añade otro servidor para supervisar su estado y repartir las cuentas."
                 action={
                   <Button onClick={() => setEditor('nuevo')}>
                     <Plus size={14} /> Añadir el primero

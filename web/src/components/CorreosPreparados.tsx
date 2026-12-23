@@ -31,6 +31,8 @@ export default function CorreosPreparados() {
       (p) => {
         if (id) p.set(PARAM, id);
         else p.delete(PARAM);
+        // La dirección pierde el ancla al cambiar: sin esto, Ajustes volvería a su primera pestaña.
+        p.set('tab', 'correo');
         return p;
       },
       { replace: true, preventScrollReset: true },

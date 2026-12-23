@@ -291,10 +291,8 @@ export default function MailModal({
         {account?.shared && <AccountNote account={account} />}
         {account?.ownClient && (
           <p role="note" className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs leading-5 text-sub">
-            <span className="font-medium text-txt">Este proyecto tiene su propio cliente en Mailway.</span> Los proyectos de una cuenta
-            comparten su cliente de correo, pero este proyecto ya tenía el suyo y la cuenta «{account.workspaceName}» tenía otro
-            («{account.ownClient.workspaceClientName}»): para no fusionarlos, se conserva y sigue funcionando igual. Para unificarlos,
-            un administrador debe trasladar sus dominios y buzones en Mailway.
+            <span className="font-medium text-txt">Este proyecto tiene su propio cliente en Mailway</span>, distinto del de la cuenta «{account.workspaceName}»
+            («{account.ownClient.workspaceClientName}»). Para unificarlos, un administrador debe trasladar sus dominios y buzones en Mailway.
           </p>
         )}
 

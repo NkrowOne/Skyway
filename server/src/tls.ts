@@ -1,7 +1,7 @@
 /**
  * ¿Hay TLS automático de verdad?
  *
- * El correo de Let's Encrypt que se escribe en Ajustes → Dominios solo decide
+ * El correo de Let's Encrypt que se escribe en Ajustes → Dominios y TLS solo decide
  * las etiquetas que Skyway pone a los contenedores (router HTTPS y redirección
  * 301 a https). El correo con el que Traefik se registra en Let's Encrypt es
  * OTRO: lo recibe Traefik al arrancar (`LETSENCRYPT_EMAIL` del `.env` o, si

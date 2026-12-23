@@ -82,7 +82,7 @@ orden_de() {
   esac
 }
 
-# Aviso por los canales de Ajustes → Alertas. Sin canales no envía nada, y un
+# Aviso por los canales de Ajustes → Canal de avisos. Sin canales no envía nada, y un
 # fallo al avisar no cambia el resultado.
 avisar() {
   timeout 60 docker exec skyway node server/dist/tools/aviso.js --nivel error --titulo 'Órdenes del servidor' --mensaje "$1" >/dev/null 2>&1 \

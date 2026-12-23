@@ -291,7 +291,7 @@ export async function requireManager(req: FastifyRequest, reply: FastifyReply): 
     return;
   }
   if (user.role !== 'admin' && !(user.role === 'owner' && user.workspace_id)) {
-    reply.code(403).send({ error: 'Requiere ser administrador o propietario de un workspace' });
+    reply.code(403).send({ error: 'Requiere ser administrador o propietario de una cuenta' });
   }
 }
 
@@ -346,7 +346,7 @@ export function accessibleProjectRows(user: UserRow, projects: ProjectRow[]): Pr
 export function assertProjectAccess(req: FastifyRequest, reply: FastifyReply, projectId: string): boolean {
   const user = currentUser(req)!;
   if (canAccessProject(user, projectId)) return true;
-  reply.code(403).send({ error: 'No tienes acceso a este workspace' });
+  reply.code(403).send({ error: 'No tienes acceso a esta cuenta' });
   return false;
 }
 
@@ -360,7 +360,7 @@ export function assertProjectManage(req: FastifyRequest, reply: FastifyReply, pr
   const project = getProject(projectId);
   if (project && canManageProject(user, project)) return true;
   if (!project && user.role === 'admin') return true;
-  reply.code(403).send({ error: 'Requiere ser administrador o propietario del workspace' });
+  reply.code(403).send({ error: 'Requiere ser administrador o propietario de la cuenta' });
   return false;
 }
 
@@ -377,7 +377,7 @@ export function canManageProject(user: UserRow, project: ProjectRow): boolean {
 export function assertWorkspaceAccess(req: FastifyRequest, reply: FastifyReply, workspaceId: string): boolean {
   const user = currentUser(req)!;
   if (canManageWorkspace(user, workspaceId)) return true;
-  reply.code(403).send({ error: 'No tienes acceso a este workspace' });
+  reply.code(403).send({ error: 'No tienes acceso a esta cuenta' });
   return false;
 }
 
@@ -398,7 +398,7 @@ export function moduleGate(moduleKey: ModuleKey) {
     const ws = workspaceOfProject(service.project_id);
     if (!ws) return;
     if (!moduleEnabled(ws, workspacePlan(ws), moduleKey)) {
-      reply.code(403).send({ error: `El módulo «${MODULE_LABEL[moduleKey]}» no está activo en este workspace.` });
+      reply.code(403).send({ error: `El módulo «${MODULE_LABEL[moduleKey]}» no está activo en esta cuenta.` });
     }
   };
 }

@@ -177,7 +177,7 @@ import { domainSchema } from './services';
 /** Mailway no ha creado el dominio: falta el TXT que demuestra que es del cliente, o su DNS no contesta. */
 const FALTA_PROPIEDAD = new Set(['domain_ownership_required', 'domain_ownership_unchecked']);
 
-const MODULO_INACTIVO = 'El módulo «Correo» no está activo en este workspace.';
+const MODULO_INACTIVO = 'El módulo «Correo» no está activo en esta cuenta.';
 
 /**
  * Lo que espera la vista del correo a la renovación automática de las

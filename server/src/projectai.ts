@@ -172,14 +172,14 @@ export type ProjectAiReason =
 
 const REASON_TEXT: Record<ProjectAiReason, string> = {
   no_gateway: 'Falta la clave de un proveedor de IA. Añádela en Contabilidad → IA de los clientes.',
-  no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Ajustes → Área de clientes.',
+  no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Área de clientes → Conexión con la web pública.',
   no_workspace: 'El proyecto no pertenece a ninguna cuenta de cliente: el consumo de IA no se podría facturar. Asígnalo a una cuenta para activar la IA.',
   forbidden: 'Solo la administración o el propietario de la cuenta pueden gestionar la IA del proyecto.',
   account_inactive: 'La cuenta está suspendida: no se puede activar la IA.',
   suspended: 'La cuenta está suspendida por impago: no se pueden emitir claves de IA hasta regularizar el pago.',
   self_service_disabled: 'La gestión de las claves de IA está desactivada. Solicítala a la administración.',
   not_enabled: 'La IA no está activada para esta cuenta. Solicita su activación a la administración.',
-  not_billable: 'Ningún modelo de IA tiene precio con el que cobrar a esta cuenta. Revisa los precios por modelo en Ajustes → IA.',
+  not_billable: 'Ningún modelo de IA tiene precio con el que cobrar a esta cuenta. Revisa los precios por modelo en Contabilidad → IA → Beneficio por modelo.',
 };
 
 export const reasonText = (reason: ProjectAiReason): string => REASON_TEXT[reason];

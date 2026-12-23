@@ -149,7 +149,7 @@ export async function resolveGitAuth(
       return {
         token: connector.token,
         source: 'connector',
-        detail: `Clonando con el conector de GitHub «${connector.name}» (@${connector.gh_login})`,
+        detail: `Clonando con el token de la cuenta de GitHub «${connector.name}» (@${connector.gh_login})`,
         warning: null,
         creadaPor: connector.created_by,
       };
@@ -158,7 +158,7 @@ export async function resolveGitAuth(
       token: globalToken,
       source: globalToken ? 'global' : 'none',
       detail: null,
-      warning: 'El conector de GitHub de este servicio ya no existe: se utiliza el token global si está configurado.',
+      warning: 'La cuenta de GitHub de este servicio ya no está conectada: se utiliza el token global si está configurado.',
       creadaPor: null,
     };
   }

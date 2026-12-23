@@ -5,7 +5,7 @@
  * Mismas reglas que `routes/portal.ts`: clave `skp_`, propietario comprobado en
  * cada petición (`requirePortalOwner`), errores `{ error, code }` y auditoría con
  * `portalAudit`. Además:
- * - Cada área se puede desactivar en Ajustes → Área de clientes
+ * - Cada área se puede desactivar en «Área de clientes»
  *   (`selfService`): la escritura responde `403 self_service_disabled`.
  * - Un id de otra cuenta responde 404 como si no existiera, y no cambia nada.
  * - Secretos (clave de IA, contraseña de buzón) solo en la respuesta que los

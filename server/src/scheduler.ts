@@ -91,7 +91,7 @@ export async function systemBackupTick(now: Date): Promise<void> {
       title: 'Backup del panel fallido',
       message: `El backup diario de la base de datos de Skyway falló: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copia de seguridad del panel.',
+        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
   }

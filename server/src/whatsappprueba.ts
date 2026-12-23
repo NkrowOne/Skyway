@@ -6,7 +6,7 @@
  * como la administración con cualquier `waId`. Por eso cada ruta que actúa en
  * nombre de un número exige además la prueba: el cuerpo crudo del webhook tal
  * como llegó de Meta (en base64) y su cabecera `X-Hub-Signature-256`. Skyway
- * tiene el secreto de la aplicación de Meta (Ajustes → WhatsApp, cifrado) y
+ * tiene el secreto de la aplicación de Meta («WhatsApp», cifrado) y
  * comprueba aquí:
  *
  * - el HMAC SHA-256 del cuerpo con ese secreto, en tiempo constante;

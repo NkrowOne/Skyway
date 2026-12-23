@@ -101,7 +101,7 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
                   />
                 </Field>
               ))}
-              <Field label="Modelos permitidos" hint="Separados por comas, de cualquier proveedor. Los modelos de imagen quedan excluidos. Los modelos nuevos con tarifa conocida se ofrecen en «Modelos disponibles».">
+              <Field label="Modelos permitidos" hint="Separados por comas, de cualquier proveedor, salvo los de imagen. Los nuevos con tarifa conocida están en «Modelos disponibles».">
                 <textarea
                   className="input min-h-16 font-mono text-xs"
                   value={d.modelos}

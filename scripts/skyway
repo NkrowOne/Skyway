@@ -487,7 +487,7 @@ esperar_salud() {
   return 1
 }
 
-# Aviso al operador por los canales de alertas del panel (Ajustes → Alertas),
+# Aviso al operador por los canales de alertas del panel (Ajustes → Canal de avisos),
 # solo en modo --auto: a mano, quien actualiza ya ve el resultado. Es un
 # extra: si no se puede enviar (el contenedor no está en marcha, no hay
 # canales…), el resultado de la actualización no cambia. El texto va como
@@ -503,7 +503,7 @@ avisar() {
     warn "No se ha podido enviar la notificación (código $codigo)."
     if [[ -n "$salida" ]]; then printf '%s\n' "$salida" | sed 's/^/    /' >&2; fi
   elif [[ "$salida" == *'"channels":[]'* ]]; then
-    info "No se ha enviado ninguna notificación: no hay canales configurados en Ajustes → Alertas."
+    info "No se ha enviado ninguna notificación: no hay canales configurados en Ajustes → Canal de avisos."
   else
     info "Notificación enviada."
   fi
@@ -1033,7 +1033,7 @@ EOF
   systemctl daemon-reload || die "No se ha podido recargar la configuración de systemd (systemctl daemon-reload)."
   systemctl enable --now "$UNIDAD.timer" || die "No se ha podido activar $UNIDAD.timer."
   ok "Actualización automática activada: cada día a las $hora, con hasta 10 minutos de margen aleatorio."
-  info "Consulta el resultado con «sudo skyway auto-update status». Con canales en Ajustes → Alertas, cada actualización y cada fallo se notifican por ellos."
+  info "Consulta el resultado con «sudo skyway auto-update status». Con canales en Ajustes → Canal de avisos, cada actualización y cada fallo se notifican por ellos."
   if [[ "$SISTEMA" == 1 ]]; then
     sistema_on "$(hora_reinicio "$hora")"
   elif [[ -f "$APT_CONF_DIR/$APT_SKYWAY" ]]; then

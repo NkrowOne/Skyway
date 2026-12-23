@@ -199,6 +199,18 @@ describe('leer la versión de la web', () => {
     expect(abiertas()).toEqual([]);
   });
 
+  it('al escribir la dirección que faltaba, deja de pedirla sin esperar a la lectura siguiente', async () => {
+    savePortalSettings({ publicUrl: '' });
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toMatch(/^Falta la dirección/);
+    savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+    expect(estadoLegalWeb().error).toBeNull();
+    // Cualquier otro error se queda hasta que una lectura salga bien.
+    web.caida = true;
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toBeTruthy();
+  });
+
   it('una lectura a la vez, y el resultado vale un minuto para quien lo pide así', async () => {
     await Promise.all([sincronizarLegalWeb(), sincronizarLegalWeb(), sincronizarLegalWeb(60_000)]);
     await sincronizarLegalWeb(60_000);

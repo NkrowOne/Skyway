@@ -255,7 +255,7 @@ const FIELD_LABEL: Record<QuotaField, string> = {
 /** Mensaje en español para una violación de cuota (para el 409). */
 export function quotaMessage(v: QuotaViolation): string {
   const unit = v.unit ? ` ${v.unit}` : '';
-  return `Supera la cuota del workspace para ${FIELD_LABEL[v.field]}: ${v.requested}${unit} solicitados de ${v.limit}${unit} disponibles. Un administrador puede ampliar la cuota.`;
+  return `Supera la cuota de la cuenta para ${FIELD_LABEL[v.field]}: ${v.requested}${unit} solicitados de ${v.limit}${unit} disponibles. Un administrador puede ampliar la cuota.`;
 }
 
 export function isWorkspaceActive(ws: WorkspaceRow): boolean {

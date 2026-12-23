@@ -167,9 +167,8 @@ export function DomainCard({
       {domain.ownershipPending && (
         <div className="border-t border-line/60 px-3.5 py-2.5 text-xs text-sub">
           <p>
-            Antes de crear buzones es necesario comprobar que el dominio es tuyo: añade el siguiente registro en el proveedor de DNS
-            del dominio y pulsa «Verificar ahora». Este registro no cambia dónde se recibe el correo; apuntar el MX a este servidor
-            también lo comprueba, pero traslada aquí todo el correo del dominio.
+            Antes de crear buzones es necesario comprobar que el dominio es tuyo: añade este registro en su proveedor de DNS y pulsa
+            «Verificar ahora». No cambia dónde se recibe el correo.
           </p>
           {domain.ownershipRecord && (
             <div className="mt-2 flex flex-col gap-1 rounded-md border border-line bg-surface px-3 py-2 sm:flex-row sm:items-start sm:gap-3">

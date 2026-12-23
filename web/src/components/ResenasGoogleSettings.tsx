@@ -4,6 +4,7 @@ import { ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { safeHref } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { Button, Chip, ConfirmModal, ErrorState, Skeleton, useToast } from './ui';
 
 interface Web {
@@ -51,6 +52,7 @@ function FilaWeb({ web }: { web: Web }) {
   const queryClient = useQueryClient();
   const [clave, setClave] = useState('');
   const [eliminar, setEliminar] = useState(false);
+  useSinGuardar(!!clave.trim());
   const ruta = `/google-reviews/${web.id}/key`;
   const alGuardar = (texto: string) => (estado: Estado) => {
     queryClient.setQueryData(CLAVE, estado);

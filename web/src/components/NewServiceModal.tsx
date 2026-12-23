@@ -824,7 +824,7 @@ export default function NewServiceModal({
           ) : (
             <Field
               label="Repositorio"
-              hint="URL completa o formato abreviado owner/repo. Para repositorios privados, conecta una cuenta de GitHub o configura el token en Ajustes."
+              hint="URL completa u owner/repo. Para un repositorio privado, conecta antes una cuenta de GitHub."
             >
               {/* type="text" y no "url" a propósito: el atajo «owner/repo» es
                   válido aquí y el navegador lo rechazaría como URL. */}
@@ -864,8 +864,8 @@ export default function NewServiceModal({
           {/* Que el servicio nace con el despliegue automático activado se decía
               solo en Ajustes, y no todo el mundo espera que un push despliegue. */}
           <p className="-mt-1 text-xs text-subtle">
-            Despliegue automático activado: cada push a <span className="font-mono">{branch || 'main'}</span> se despliega (al
-            instante con la GitHub App; si no, en un minuto como máximo). Se puede desactivar en Ajustes del servicio.
+            Cada push a <span className="font-mono">{branch || 'main'}</span> se despliega automáticamente. Se puede desactivar en Ajustes del
+            servicio.
           </p>
 
           {/* El plan se enseña antes de crear nada; cada recurso se puede
