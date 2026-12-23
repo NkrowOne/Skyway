@@ -39,7 +39,7 @@ export function imagenServidorWeb(): string {
  * Entra en la huella de cada publicación: al subirla, las webs se vuelven a
  * construir en su siguiente despliegue en vez de reutilizar la imagen anterior.
  */
-export const VERSION_GENERADOR = 3;
+export const VERSION_GENERADOR = 4;
 
 /** Usuario de la protección por contraseña: lo que admite un fichero htpasswd sin escapes. */
 export const USUARIO_WEB_RE = /^[A-Za-z0-9._@-]{1,64}$/;
@@ -289,6 +289,7 @@ export function confServidor(datos: DatosConf): string {
     '    }',
     '',
   ];
+  const alcance = opciones.auth ? 'private' : 'public';
   if (opciones.auth) {
     lineas.push('    auth_basic "Acceso restringido";', '    auth_basic_user_file /etc/nginx/skyway.htpasswd;', '');
   }
@@ -331,9 +332,10 @@ export function confServidor(datos: DatosConf): string {
     '        return 404;',
     '    }',
     '',
-    // Recursos con huella en el nombre: su contenido no cambia nunca.
+    // Recursos con huella en el nombre: su contenido no cambia nunca. En una web con contraseña solo los guarda el
+    // navegador de quien la ha escrito, nunca una caché compartida.
     `    location ~* "[.-][0-9a-f]{8,}\\.(?:${CON_HUELLA})$" {`,
-    '        add_header Cache-Control "public, max-age=31536000, immutable";',
+    `        add_header Cache-Control "${alcance}, max-age=31536000, immutable";`,
     '        add_header X-Content-Type-Options nosniff always;',
     `        try_files $uri ${siNoExiste};`,
     '    }',
@@ -341,14 +343,14 @@ export function confServidor(datos: DatosConf): string {
     // Imágenes y letras sin huella: diez minutos sin preguntar y, durante un día, la guardada mientras se pide la
     // nueva. Una foto sustituida con el mismo nombre se ve, como tarde, en la segunda visita.
     `    location ~* "\\.(?:${IMAGENES_Y_LETRAS})$" {`,
-    '        add_header Cache-Control "public, max-age=600, stale-while-revalidate=86400";',
+    `        add_header Cache-Control "${alcance}, max-age=600, stale-while-revalidate=86400";`,
     '        add_header X-Content-Type-Options nosniff always;',
     `        try_files $uri ${siNoExiste};`,
     '    }',
     '',
     // Lo demás se revalida siempre: lo que se publica se ve al momento.
     '    location / {',
-    '        add_header Cache-Control "public, max-age=0, must-revalidate";',
+    `        add_header Cache-Control "${alcance}, max-age=0, must-revalidate";`,
     '        add_header X-Content-Type-Options nosniff always;',
     `        try_files ${rutas};`,
     '    }',
@@ -357,7 +359,7 @@ export function confServidor(datos: DatosConf): string {
           '',
           '    location @redirecciones {',
           // Un navegador guarda un 301 sin plazo: con una hora, corregir una regla se nota.
-          '        add_header Cache-Control "public, max-age=3600";',
+          `        add_header Cache-Control "${alcance}, max-age=3600";`,
           '        if ($skyway_redireccion) {',
           '            return 301 $skyway_redireccion;',
           '        }',

@@ -25,6 +25,8 @@ const DAY = 24 * HORA;
 /** Cada cuánto se mira un dominio, según cómo está. */
 const EN_CURSO_MS = 15 * 60_000;
 const ESTABLE_MS = DAY;
+/** Durante el primer día activo se mira cada hora: es cuando se vería un fallo. */
+const RECIEN_ACTIVO_MS = HORA;
 /** Entre la activación de un dominio y la del siguiente. */
 export const ENTRE_ACTIVACIONES_MS = HORA;
 const PAUSA_TRAS_FALLO_MS = 7 * DAY;
@@ -41,9 +43,11 @@ interface FilaDnssec {
   dnssec_quiere: number;
   dnssec_estado: EstadoDnssec | 'error' | null;
   dnssec_at: number | null;
+  dnssec_activo_at: number | null;
+  registrador: string | null;
 }
 
-const COLUMNAS = 'id, dominio, workspace_id, expira_at, titular_correo, dnssec_quiere, dnssec_estado, dnssec_at';
+const COLUMNAS = 'id, dominio, workspace_id, expira_at, titular_correo, dnssec_quiere, dnssec_estado, dnssec_at, dnssec_activo_at, registrador';
 const VIGENTES = "estado = 'hecho' AND trasladado_at IS NULL";
 
 /** Lo que ve el cliente. */
@@ -139,7 +143,7 @@ async function atender(f: FilaDnssec, ahora: number): Promise<void> {
     estado = 'error';
     const motivo = err.message;
     // Tras un corte, en una hora.
-    if (err.code === 'red') siguiente = ahora - espera(f) + HORA;
+    if (err.code === 'red') siguiente = ahora - espera(f, ahora) + HORA;
     // Un corte de red se reintenta en silencio; lo demás (un token sin permiso) necesita a una persona, y afecta a
     // todos los dominios por igual: el mismo motivo se dice una vez a la semana.
     const clave = `${AJUSTE_AVISO}:${motivo.slice(0, 120)}`;
@@ -155,6 +159,8 @@ async function atender(f: FilaDnssec, ahora: number): Promise<void> {
   if (estado !== f.dnssec_estado && (estado === 'activo' || estado === 'quitado') && f.dnssec_estado !== null) {
     auditSystem(estado === 'activo' ? 'domain_dnssec_on' : 'domain_dnssec_off', f.dominio, destino(f));
   }
+  if (estado === 'activo' && f.dnssec_activo_at === null) negocioRun('UPDATE registros_dominio SET dnssec_activo_at = ? WHERE id = ?', ahora, f.id);
+  if (estado === 'quitado') negocioRun('UPDATE registros_dominio SET dnssec_activo_at = NULL WHERE id = ?', f.id);
   // Un error conserva el estado anterior: es lo último que se sabe de verdad.
   if (estado === 'error') negocioRun('UPDATE registros_dominio SET dnssec_estado = COALESCE(dnssec_estado, ?), dnssec_at = ? WHERE id = ?', estado, siguiente, f.id);
   else negocioRun('UPDATE registros_dominio SET dnssec_estado = ?, dnssec_at = ? WHERE id = ?', estado, ahora, f.id);
@@ -174,8 +180,15 @@ async function avisar(f: FilaDnssec, titulo: string, parrafos: string[], motivo?
 }
 
 /** Cuánto se espera para volver a mirarlo. */
-function espera(f: FilaDnssec): number {
-  return f.dnssec_estado === 'activando' || f.dnssec_estado === 'quitando' ? EN_CURSO_MS : ESTABLE_MS;
+function espera(f: FilaDnssec, ahora: number): number {
+  if (f.dnssec_estado === 'activando' || f.dnssec_estado === 'quitando') return EN_CURSO_MS;
+  return f.dnssec_estado === 'activo' && f.dnssec_activo_at !== null && ahora - f.dnssec_activo_at < DAY ? RECIEN_ACTIVO_MS : ESTABLE_MS;
+}
+
+/** El primer dominio de cada registrador termina de activarse antes de empezar el segundo: así un fallo afecta solo a uno. */
+function esperaAlPrimero(f: FilaDnssec): boolean {
+  const estados = negocioAll<{ e: string | null }>(`SELECT DISTINCT dnssec_estado AS e FROM registros_dominio WHERE registrador IS ? AND id <> ? AND ${VIGENTES}`, f.registrador, f.id).map((x) => x.e);
+  return estados.includes('activando') && !estados.includes('activo');
 }
 
 /** Hora guardada en un ajuste (0 si no hay). */
@@ -190,10 +203,10 @@ export async function dnssecTick(ahora: number): Promise<void> {
   try {
     const filas = negocioAll<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE ${VIGENTES} ORDER BY dnssec_at, created_at`);
     for (const f of filas) {
-      if (f.dnssec_at !== null && ahora - f.dnssec_at < espera(f)) continue;
+      if (f.dnssec_at !== null && ahora - f.dnssec_at < espera(f, ahora)) continue;
       const empieza = f.dnssec_quiere === 1 && (f.dnssec_estado === null || f.dnssec_estado === 'quitado' || f.dnssec_estado === 'error');
       if (empieza) {
-        if (ahora - horaDe(AJUSTE_INICIO) < ENTRE_ACTIVACIONES_MS || ahora - horaDe(AJUSTE_FALLO) < PAUSA_TRAS_FALLO_MS) continue;
+        if (ahora - horaDe(AJUSTE_INICIO) < ENTRE_ACTIVACIONES_MS || ahora - horaDe(AJUSTE_FALLO) < PAUSA_TRAS_FALLO_MS || esperaAlPrimero(f)) continue;
         setSetting(AJUSTE_INICIO, String(ahora));
       }
       await atender(f, ahora).catch((err) => auditSystem('domain_dnssec_failed', `${f.dominio}: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`, destino(f)));
