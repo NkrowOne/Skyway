@@ -4740,7 +4740,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
     repite cada 6 horas. Terminado el plazo de recuperación (10 días tras caducar en
     los `.es`, 30 en los `.com`), la cuota se cancela y se avisa de la factura que
-    sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
+    sigue sin cobrar. Si solo cobra ese dominio (`esFacturaDeUnDominio`), no se
+    reclama: la administración emite su rectificativa, como dice el correo al cliente
+    (Legal, 23-12-2026). Si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,

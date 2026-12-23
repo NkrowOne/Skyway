@@ -503,7 +503,7 @@ export async function avisarReactivacion(workspaceId: string, { conCorreo, clave
     heading: 'Servicio reactivado',
     paragraphs: [
       saludoCorreo(ws.contact_name || ws.name),
-      `Tu cuenta está al corriente de pago. Hemos reactivado la web${conCorreo ? ', el acceso al correo' : ''} y los demás servicios de la cuenta.`,
+      `Hemos reactivado la web${conCorreo ? ', el acceso al correo' : ''} y los demás servicios de tu cuenta.`,
       ...(conCorreo ? ['Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te pide la contraseña, introduce la misma que utilizabas antes.'] : []),
     ],
     action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,

@@ -260,7 +260,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Servicio reactivado',
       paragraphs: [
         'Hola, Laura Martín:',
-        'Tu cuenta está al corriente de pago. Hemos reactivado la web, el acceso al correo y los demás servicios de la cuenta.',
+        'Hemos reactivado la web, el acceso al correo y los demás servicios de tu cuenta.',
         'Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te pide la contraseña, introduce la misma que utilizabas antes.',
       ],
       action: { label: 'Acceder al Área de clientes', url: 'https://nubimio.com/clientes' },
@@ -454,6 +454,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         'No hemos recibido el pago de la renovación y tu dominio ha caducado. La web y el correo de ese dominio pueden dejar de funcionar.',
         '**Todavía puedes recuperar tu dominio** si recibimos el pago antes del **29 de enero de 2027**. Una transferencia puede tardar hasta dos días laborables en llegar.',
         'Después de esa fecha no podemos garantizar la recuperación y otra persona podrá registrar el dominio. Tus demás servicios no cambian.',
+        'Si no quieres conservar el dominio, no tienes que pagar esta factura. La anularemos cuando termine ese plazo.',
         'Si ya has realizado el pago, no es necesario que hagas nada.',
       ],
       details: [

@@ -278,8 +278,28 @@ describe('cliente que no paga', () => {
     // El primer día en que el correo vuelve a salir.
     expect(Math.floor((caducado(c)[0].at - c.expira) / DAY)).toBe(3);
     expect(listWorkspaceAlerts(c.ws.id).filter((a) => a.title.startsWith('Cliente sin avisar de la caducidad de su dominio') && !a.resolved_at)).toHaveLength(0);
+    // Quien no lo quiere no debe ese año, y la administración sabe que tiene que anular la factura.
+    expect(caducado(c)[0].text).toContain('no tienes que pagar esta factura');
+    expect(alAdmin(c).at(-1)!.text).toContain('No se reclama: emite su rectificativa.');
     // Sin otra renovación que facturar, no queda nada vivo.
     expect(alAdmin(c).at(-1)!.subject).toBe(`Dominio caducado sin pagar: ${c.dominio}`);
+  });
+
+  it('si la factura cobra además otro dominio, ningún aviso dice que se pueda dejar sin pagar', async () => {
+    const c = cliente();
+    await vivirHasta(c.expira - 20 * DAY, () => pagar(c, (f) => !esDominio(f)));
+    const f = facturas(c).find((x) => x.status === 'issued' && esDominio(x))!;
+    const lineas = JSON.parse(f.lines) as { annualFee?: { subscriptionId: string } }[];
+    lineas.push({ ...lineas[0], annualFee: { ...lineas[0].annualFee!, subscriptionId: 'sub_otro_dominio' } });
+    negocioRun('UPDATE workspace_invoices SET lines = ? WHERE id = ?', JSON.stringify(lineas), f.id);
+    await vivirHasta(c.expira + 15 * DAY, () => pagar(c, (x) => !esDominio(x)));
+    const avisos = [...correos(c, c.dominio)];
+    expect(avisos.map((e) => e.subject.replace(/ · .*/, ''))).toEqual([`Tu dominio ${c.dominio} está pendiente de pago`, `Tu dominio ${c.dominio} ha caducado`]);
+    for (const e of avisos) {
+      expect(e.text).toContain('Esta factura incluye también otros servicios de tu cuenta.');
+      expect(e.text).not.toMatch(/no tienes que pagar|demás servicios no cambian/);
+    }
+    expect(alAdmin(c).at(-1)!.text).toContain('Si no se va a reclamar, emite su rectificativa.');
   });
 
   it('quien paga antes de la fecha límite del aviso recupera su .es', async () => {

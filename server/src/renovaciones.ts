@@ -30,7 +30,7 @@ import { getBillingAutomation } from './billingsettings';
 import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
-import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
@@ -641,6 +641,10 @@ const detallesFactura = (f: InvoiceRow): { label: string; value: string }[] => [
   { label: 'Importe con IVA', value: importe(f.total_cents, f.currency) },
 ];
 
+/** Qué ocurre con lo demás si no se paga esa factura. Texto de Legal (23-12-2026). */
+const restoDeLaCuenta = (f: InvoiceRow): string =>
+  esFacturaDeUnDominio(f) ? 'Tus demás servicios no cambian.' : 'Esta factura incluye también otros servicios de tu cuenta.';
+
 const verFacturas = (): BrandMail['action'] => (portalPublicUrl() ? { label: 'Ver las facturas', url: `${portalPublicUrl()}/clientes/facturas` } : undefined);
 
 /**
@@ -657,7 +661,7 @@ async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<
     heading: 'La renovación de tu dominio está pendiente de pago',
     paragraphs: [
       'No nos consta el pago de la factura de renovación de tu dominio. **Sin ese pago, el dominio no se renovará.**',
-      'Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Tus demás servicios no cambian.',
+      `Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. ${restoDeLaCuenta(c.factura)}`,
       'Si ya has realizado el pago, no es necesario que hagas nada.',
     ],
     details: detallesFactura(c.factura),
@@ -681,7 +685,9 @@ async function avisarClienteCaducado(d: FilaDominio, expiraMs: number): Promise<
     paragraphs: [
       'No hemos recibido el pago de la renovación y tu dominio ha caducado. La web y el correo de ese dominio pueden dejar de funcionar.',
       `**Todavía puedes recuperar tu dominio** si recibimos el pago antes del **${limite}**. Una transferencia puede tardar hasta dos días laborables en llegar.`,
-      'Después de esa fecha no podemos garantizar la recuperación y otra persona podrá registrar el dominio. Tus demás servicios no cambian.',
+      `Después de esa fecha no podemos garantizar la recuperación y otra persona podrá registrar el dominio. ${restoDeLaCuenta(c.factura)}`,
+      // No ha tenido ese año de dominio: solo lo pierde (Legal, 23-12-2026).
+      ...(esFacturaDeUnDominio(c.factura) ? ['Si no quieres conservar el dominio, no tienes que pagar esta factura. La anularemos cuando termine ese plazo.'] : []),
       'Si ya has realizado el pago, no es necesario que hagas nada.',
     ],
     details: detallesFactura(c.factura),
@@ -916,10 +922,10 @@ async function darPorCaducado(d: FilaDominio, p: FilaRenovacion, expiraMs: numbe
   if (!termina) return;
   auditSystem('domain_fee_ended', `${d.dominio}: caducado sin pagar`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
   const facturaId = d.workspace_id && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'issued');
-  const numero = facturaId ? getInvoice(facturaId)?.number ?? facturaId : null;
+  const factura = facturaId ? getInvoice(facturaId) : undefined;
   await avisarAdministracion(d, expiraMs, 'Dominio caducado sin pagar', [
     'La renovación no se ha pagado y ha terminado el plazo para recuperarlo. Su cuota anual queda cancelada y no se volverá a facturar.',
-    ...(numero ? [`La factura ${numero} sigue emitida y sin cobrar. Si no se va a reclamar, emite su rectificativa.`] : []),
+    ...(factura ? [`La factura ${factura.number ?? factura.id} sigue emitida y sin cobrar. ${esFacturaDeUnDominio(factura) ? 'No se reclama: emite su rectificativa.' : 'Si no se va a reclamar, emite su rectificativa.'}`] : []),
   ], undefined, `dominio-caducado:${d.dominio}:${expiraMs}`);
 }
 
