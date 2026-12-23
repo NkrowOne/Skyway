@@ -171,6 +171,14 @@ describe('incidencias del correo', () => {
     expect(Math.max(...abiertas().map((a) => a.title.length))).toBe(600);
   });
 
+  it('un texto enorme no detiene el panel', async () => {
+    mw.incidencias = [incidencia(1, { message: 'a'.repeat(200_000), remedy: 'ana@x.es '.repeat(20_000) })];
+    const antes = performance.now();
+    await leer();
+    expect(performance.now() - antes).toBeLessThan(1000);
+    expect(JSON.stringify(abiertas())).not.toContain('@');
+  });
+
   it('sin Mailway conectado no pregunta y cierra lo que quedara', async () => {
     mw.incidencias = [incidencia(1)];
     await leer();

@@ -32,6 +32,8 @@ const NUNCA_MS = 10 * 365 * 24 * 3_600_000;
 const SIN_LEER_MS = 3_600_000;
 const SIN_LEER = 'correo:incidencias:sin-leer';
 const MAX_TEXTO = 600;
+/** El reemplazo de direcciones se encarece con el cuadrado del texto: se recorta antes de buscarlas. */
+const MAX_LEIDO = 5000;
 
 interface Incidencia {
   id: number;
@@ -47,7 +49,7 @@ interface Incidencia {
 const claveDe = (i: Incidencia): string => `correo:incidencia:${i.id}:${i.createdAt}`;
 
 const sinDirecciones = (texto: unknown): string =>
-  (typeof texto === 'string' ? texto : '').replace(/[^\s«»"'`(),:;<>]+@[^\s«»"'`(),:;<>]+[^\s«»"'`(),:;<>.]/g, 'un buzón').trim().slice(0, MAX_TEXTO);
+  (typeof texto === 'string' ? texto : '').slice(0, MAX_LEIDO).replace(/[^\s«»"'`(),:;<>]+@[^\s«»"'`(),:;<>]+[^\s«»"'`(),:;<>.]/g, 'un buzón').trim().slice(0, MAX_TEXTO);
 
 /** Lo que no tenga la forma esperada se descarta. Las informativas no son un problema: se quedan en Mailway. */
 function esIncidencia(x: unknown): x is Incidencia {

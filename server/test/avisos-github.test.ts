@@ -18,6 +18,8 @@ const CLAVE = 'github_pat_secreto_de_prueba';
 let app: FastifyInstance;
 let adminCookie = '';
 let abiertas: { number: number; title: string }[] = [];
+/** Lo que GitHub dice del repositorio. */
+let repositorio: Record<string, unknown> = {};
 const llamadas: { metodo: string; url: string; cuerpo: Json; auth: string | null }[] = [];
 
 function respuesta(cuerpo: unknown, estado = 200): Response {
@@ -45,12 +47,14 @@ afterAll(async () => {
 beforeEach(() => {
   llamadas.length = 0;
   abiertas = [];
+  repositorio = { private: true };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const metodo = init?.method ?? 'GET';
       const headers = new Headers(init?.headers);
       llamadas.push({ metodo, url, cuerpo: init?.body ? JSON.parse(String(init.body)) : null, auth: headers.get('authorization') });
+      if (/\/repos\/[^/]+\/[^/]+$/.test(url)) return respuesta(repositorio);
       if (metodo === 'GET') return respuesta(abiertas);
       return respuesta({ number: 99 }, 201);
     }),
@@ -149,7 +153,16 @@ describe('envío', () => {
     const r = await app.inject({ method: 'POST', url: '/api/settings/alerts/test', headers: admin() });
     expect(r.statusCode, r.body).toBe(200);
     const gh = llamadas.filter((l) => l.url.includes('api.github.com'));
-    expect(gh.map((l) => l.metodo)).toEqual(['GET']);
+    expect(gh.map((l) => l.metodo)).toEqual(['GET', 'GET']);
+  });
+
+  it.each([['público', { private: false }], ['sin decirlo', {}]])('en un repositorio %s no escribe nada, y la prueba de Ajustes lo dice', async (_, dice) => {
+    repositorio = dice;
+    for (const prueba of [undefined, true]) {
+      const fallos = await dispatchToChannelsDetailed({ ...aviso, prueba });
+      expect(fallos).toEqual([{ channel: 'github', error: 'el repositorio no es privado y los avisos pueden nombrar a clientes' }]);
+    }
+    expect(llamadas.filter((l) => l.metodo !== 'GET')).toEqual([]);
   });
 
   it('un error de GitHub sale como fallo del canal, sin la clave', async () => {
