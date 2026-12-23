@@ -3,7 +3,7 @@ import { apuntarCobroStripe } from '../stripecuadre';
 import { createHash } from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
+import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
 import { anotarRebaja, nombreFactura, rebajaDeFactura, rebajaDeRectificativa } from '../avisoprecios';
 import {
@@ -56,9 +56,11 @@ import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
-import { reactivateWorkspaceIfCurrent } from '../billingauto';
+import { plazosDeImpago, reactivateWorkspaceIfCurrent } from '../billingauto';
+import { CobroRetiradoRow, MOTIVOS_RETIRADA, cobrosRetiradosDe, registrarCobroRetirado, sesionRetirada, vencimientoImpreso } from '../cobroretirado';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
+import { fechaValida } from '../gastos';
 import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
@@ -487,7 +489,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     periodStart: inv.period_start,
     periodEnd: inv.period_end,
     // El congelado manda; las facturas anteriores a la columna caen al perfil vivo.
-    dueAt: inv.due_at ?? (inv.issued_at ? inv.issued_at + profile.paymentTermsDays * 86_400_000 : null),
+    dueAt: vencimientoImpreso(inv) ?? (inv.issued_at ? inv.issued_at + profile.paymentTermsDays * 86_400_000 : null),
     currency: inv.currency,
     issuer: {
       // Una factura emitida conserva la cabecera con la que salió: si se emitió
@@ -697,14 +699,17 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
   // Una rectificativa, o una factura ya cobrada o saldada, no se paga: sin formas de pago ni botón.
   const pendiente = pendienteDeFactura(getInvoice(inv.id) ?? inv);
   const aPagar = pendiente > 0 && inv.invoice_type !== 'rectificativa';
-  const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id);
   const transferencia = aPagar && !!profile.iban;
+  const retirado = aPagar ? cobrosRetiradosDe(inv.id).at(-1) : undefined;
+  // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
+  const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
   const rectificativa = inv.invoice_type === 'rectificativa';
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
   const corregida = !!opts.pago && !!negocioGet("SELECT 1 FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status IN ('issued', 'paid') LIMIT 1", inv.id);
   const forma = opts.pago && inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
   const facturas = opts.pago && portalPublicUrl() ? `${portalPublicUrl()}/clientes/facturas` : '';
+  const asunto = opts.pago ? `Pago recibido: factura ${numero}` : retirado ? `Pago devuelto de tu factura ${numero}` : titulo;
   try {
     // Sin el NIF ni la razón social en el cuerpo (van en el PDF adjunto); el titular de la cuenta, solo junto al IBAN.
     const r = await sendBrandMail({
@@ -712,20 +717,24 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
       kind: opts.pago ? 'invoice_paid' : 'invoice',
       workspaceId: inv.workspace_id,
       replyTo: profile.email || undefined,
-      subject: `${opts.pago ? `Pago recibido: factura ${numero}` : titulo} · ${brandName()}`,
+      subject: `${asunto} · ${brandName()}`,
       label: opts.pago ? 'Pago' : 'Factura',
-      preheader: opts.pago ? `Hemos recibido el pago de la factura ${numero}.` : rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
-      heading: opts.pago ? 'Hemos recibido tu pago' : titulo,
+      preheader: retirado ? `La factura ${numero} vuelve a estar pendiente.` : opts.pago ? `Hemos recibido el pago de la factura ${numero}.` : rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
+      heading: opts.pago ? 'Hemos recibido tu pago' : asunto,
       paragraphs: [
         saludoCorreo(ws?.contact_name || ws?.name),
-        opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
-        tarjeta && transferencia
-          ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
-          : tarjeta
-            ? 'Puedes pagarla con tarjeta desde el enlace de pago.'
-            : transferencia
-              ? 'Puedes pagarla por transferencia bancaria con los datos del resumen.'
-              : '',
+        ...(retirado
+          ? textoCobroRetirado(inv, retirado, dinero(pendiente), vencimiento, transferencia ? 'transferencia' : tarjeta ? 'tarjeta' : null)
+          : [
+              opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
+              tarjeta && transferencia
+                ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
+                : tarjeta
+                  ? 'Puedes pagarla con tarjeta desde el enlace de pago.'
+                  : transferencia
+                    ? 'Puedes pagarla por transferencia bancaria con los datos del resumen.'
+                    : '',
+            ]),
       ],
       details: [
         { label: 'Factura nº', value: numero },
@@ -756,6 +765,27 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
     // no hay nadie mirando, así que `fallo` alerta para que no pase inadvertido.
     return fallo(err instanceof MailError ? err.message : err?.message || 'error desconocido');
   }
+}
+
+/**
+ * Por qué se vuelve a pedir una factura que el cliente ya había pagado. El texto es
+ * de Legal (23-12-2026): no se quitan las fechas ni la frase para quien no esté de
+ * acuerdo. Las fechas solo faltan si ese impago no suspende nada.
+ */
+function textoCobroRetirado(inv: InvoiceRow, retirado: CobroRetiradoRow, importe: string, vencimiento: string, forma: 'transferencia' | 'tarjeta' | null): string[] {
+  const conceptos = safeParse<InvoiceLine[]>(inv.lines, []).filter((l) => l.kind !== 'discount');
+  const servicio = conceptos.length > 0 ? `, correspondiente a «${conceptos[0].label}»${conceptos.length > 1 ? ' y otros conceptos' : ''}` : '';
+  const factura = `la factura ${inv.number ?? inv.id}, de ${importe}${servicio}`;
+  const conTarjeta = retirado.motivo === 'reclamacion';
+  const plazos = plazosDeImpago(inv);
+  return [
+    `${conTarjeta ? `Tu banco nos ha retirado el pago con tarjeta de ${factura}` : `El banco nos ha retirado la transferencia con la que pagaste ${factura}`}. El servicio se ha prestado, así que la factura vuelve a estar pendiente.`,
+    `Puedes pagarla ${forma === 'transferencia' ? 'por transferencia ' : forma === 'tarjeta' ? 'con tarjeta ' : ''}hasta el ${vencimiento}${forma === 'transferencia' ? ' con los datos del resumen' : forma === 'tarjeta' ? ' desde el enlace de pago' : ''}.`,
+    `Si ${conTarjeta ? 'no reconoces el cobro o ' : ''}no estás de acuerdo con la factura, responde a este correo. Mientras lo revisamos, tu servicio seguirá activo.`,
+    plazos
+      ? `Si no recibimos el pago ni una respuesta, el ${fechaCorreo(plazos.suspension)} se detendrán tu web y el acceso a tu correo, y el ${fechaCorreo(plazos.fin)} terminará el contrato. Desde entonces tendrás 30 días para descargar tus datos.`
+      : '',
+  ];
 }
 
 function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
@@ -1233,6 +1263,7 @@ export type StripePaymentOutcome =
   | { result: 'cobro_duplicado'; invoice: InvoiceRow; detail: string }
   | { result: 'sin_factura' }
   | { result: 'anulada'; invoice: InvoiceRow }
+  | { result: 'retirada'; invoice: InvoiceRow }
   | { result: 'modo_prueba'; invoice: InvoiceRow }
   | { result: 'importe_no_cuadra'; invoice: InvoiceRow; detail: string };
 
@@ -1253,6 +1284,8 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
   if (!inv) return { result: 'sin_factura' };
   // Un pago de prueba no es dinero: no cobra la factura de un cliente ni activa sus servicios.
   if (!stripeAdmiteCuenta(inv.workspace_id)) return { result: 'modo_prueba', invoice: inv };
+  // Stripe sigue dando por pagada la sesión de un cobro que el banco devolvió: un reenvío no paga la factura otra vez.
+  if (sesionRetirada(session.id)) return { result: 'retirada', invoice: inv };
   if (inv.status === 'paid') {
     // Cortar por estado a secas escondía un cobro REAL: si la factura ya se saldó
     // por otra vía (transferencia marcada a mano) o con OTRA sesión de Stripe, este
@@ -1309,6 +1342,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
       // la comisión y el neto aún no estaban apuntados.
       apuntarCobroStripe(outcome.invoice.id, sessionId);
       break;
+    case 'retirada':
+      break; // ya está registrado: no hay dinero nuevo
     case 'anulada':
       auditSystem('invoice_paid_anulada', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
       fireWorkspaceAlert({
@@ -1925,6 +1960,7 @@ export async function enlaceStripeFactura(
             case 'modo_prueba':
             case 'importe_no_cuadra':
             case 'sin_factura':
+            case 'retirada':
               return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
           }
         }
@@ -2326,6 +2362,22 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const actual = getInvoice(id)!;
     anotarRebaja(req, nombreFactura(actual), rebajaDeFactura(inv, actual, cobro?.cents), { type: 'invoice', id });
     return { invoice: publicInvoice(actual) };
+  });
+
+  // El banco ha devuelto al cliente el dinero de una factura pagada: vuelve a estar
+  // pendiente. Lo registra una persona con su sesión; ni un token ni el aviso de Stripe.
+  app.post('/api/invoices/:id/withdrawn-payment', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const inv = getInvoice(id);
+    if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
+    const body = z
+      .object({ reason: z.enum(MOTIVOS_RETIRADA), amountCents: z.number().int().positive(), withdrawnOn: z.string().refine(fechaValida) })
+      .safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'Indica el motivo, el importe y la fecha.', code: 'validation' });
+    const r = registrarCobroRetirado(id, { motivo: body.data.reason, importeCents: body.data.amountCents, dia: body.data.withdrawnOn }, (cents) => enMoneda(cents, inv.currency));
+    if (!r.ok) return reply.code(r.status).send({ error: r.error, code: r.code });
+    if (!r.repetido) audit(req, 'invoice_payment_withdrawn', { type: 'invoice', id, detail: `${nombreFactura(r.invoice)} · ${enMoneda(body.data.amountCents, inv.currency)}` });
+    return { invoice: publicInvoice(r.invoice) };
   });
 
   // Solo se pueden borrar borradores; una factura emitida se conserva (se anula).

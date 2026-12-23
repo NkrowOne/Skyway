@@ -9,10 +9,13 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { dunningTick } from '../src/billingauto';
+import { estadoAviso } from '../src/avisosimpago';
+import { dunningTick, workspaceOverdueCents } from '../src/billingauto';
 import { savePortalSettings } from '../src/brandmail';
+import { cobrosRetiradosDe } from '../src/cobroretirado';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAlerts, listUsers, negocioRun, resolveAlert, setSetting, updateInvoice, updateWorkspace } from '../src/db';
+import { diaMadrid } from '../src/fechamadrid';
 import { generatePortalKey } from '../src/portalauth';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
@@ -28,6 +31,8 @@ type Json = any;
 
 let app: FastifyInstance;
 let admin: Record<string, string> = {};
+/** La misma persona con la sesión del navegador: hay acciones que no admiten un token. */
+let sesion: Record<string, string> = {};
 let portalKey = '';
 let movimientos: Record<string, unknown>[] = [];
 let n = 0;
@@ -101,8 +106,8 @@ function factura(total = 24200, ws = cuenta()) {
     workspace_id: ws.id, status: 'issued', number: `FRA-2027-${String(n).padStart(4, '0')}`, issued_at: Date.now(), due_at: Date.now() + 7 * 86_400_000,
   });
 }
-const api = async (method: 'POST' | 'PATCH', url: string, body: unknown = {}) => {
-  const r = await app.inject({ method, url, headers: { ...admin, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+const api = async (method: 'POST' | 'PATCH', url: string, body: unknown = {}, quien = admin) => {
+  const r = await app.inject({ method, url, headers: { ...quien, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
   return { status: r.statusCode, json: r.json() as Json };
 };
 /** Abono emitido de una factura: la deja en `queda` céntimos. */
@@ -176,6 +181,9 @@ beforeAll(async () => {
   savePortalSettings({ publicUrl: 'https://nubimio.test', supportEmail: 'hola@nubimio.test' });
   app = buildApp();
   await app.ready();
+  const sitio = { 'sec-fetch-site': 'same-origin' };
+  const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: sitio, payload: { email: u.email, password: 'contraseña-de-prueba-1' } });
+  sesion = { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...sitio };
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -619,5 +627,178 @@ describe('impago con un pago por confirmar', () => {
     await llega();
     dunningTick(Date.now());
     expect(etapa(a.id)).toBe(2);
+  });
+});
+
+describe('cobro que el banco devuelve al cliente', () => {
+  const retirar = (id: string, body: Json, quien = sesion) => api('POST', `/api/invoices/${id}/withdrawn-payment`, { withdrawnOn: diaMadrid(Date.now()), ...body }, quien);
+  const reclamada = (amountCents = 24200) => ({ reason: 'reclamacion', amountCents });
+  /** Factura pagada con tarjeta: su sesión de Stripe y su cargo. */
+  async function pagadaConTarjeta(inv = factura()) {
+    await enlace(inv.id);
+    const cs = getInvoice(inv.id)!.stripe_session_id!;
+    paga(cs);
+    expect(await webhook('checkout.session.completed', evento(cs))).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+    negocioRun('UPDATE stripe_cobros SET charge_id = ?, fee_cents = 60, amount_cents = 24200, net_cents = 24140 WHERE session_id = ?', `ch_${cs}`, cs);
+    return { inv: getInvoice(inv.id)!, cs };
+  }
+  /** Transferencia recibida hoy: la fecha de la devolución no puede ser anterior. */
+  const ingresoHoy = (importeCents: number, referencia: string) => ({ ...ingreso(importeCents, referencia), settled_at: new Date().toISOString() });
+  const perdida = (cs: string) => webhook('charge.dispute.closed', { id: `dp_${cs}`, charge: `ch_${cs}`, payment_intent: `pi_${cs}`, amount: 24200, currency: 'eur', reason: 'fraudulent', status: 'lost' });
+
+  it('la factura vuelve a estar pendiente siete días, con su número y su PDF; su aviso se resuelve', async () => {
+    const { inv, cs } = await pagadaConTarjeta();
+    await perdida(cs);
+    const aviso = () => alertas('stripe_disputa').find((a) => a.message.includes(inv.number!))!;
+    expect(aviso().resolved_at).toBeNull();
+    const pdf = textoPdf(await invoicePdf({ ...inv, status: 'issued', payment_method: null, paid_at: null }));
+    const r = await retirar(inv.id, reclamada());
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const ahora = getInvoice(inv.id)!;
+    expect(ahora).toMatchObject({ status: 'issued', number: inv.number, total_cents: 24200, lines: inv.lines, issued_at: inv.issued_at, paid_at: null, payment_method: null, stripe_session_id: null, stripe_url: null });
+    expect(Math.round((ahora.due_at! - Date.now()) / 86_400_000)).toBe(7);
+    expect(r.json.invoice.pending_cents).toBe(24200);
+    expect(aviso().resolved_at).not.toBeNull();
+    // El vencimiento impreso es el de siempre: el plazo nuevo no cambia la factura.
+    updateInvoice(inv.id, { due_at: Date.now() + 90 * 86_400_000 });
+    expect(textoPdf(await invoicePdf(getInvoice(inv.id)!))).toBe(pdf);
+  });
+
+  it('el mismo pago reenviado por Stripe no la da por pagada; un pago nuevo, sí, y sin aviso de duplicado', async () => {
+    const { inv, cs } = await pagadaConTarjeta();
+    await retirar(inv.id, reclamada());
+    expect(await webhook('checkout.session.completed', evento(cs))).toBe(200);
+    await repasarPagosStripe();
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+    const r = await enlace(inv.id);
+    const otra = getInvoice(inv.id)!.stripe_session_id!;
+    expect(r.status).toBe(200);
+    expect(otra).not.toBe(cs);
+    paga(otra);
+    await webhook('checkout.session.completed', evento(otra));
+    // El aviso antiguo, también después de volver a pagarla.
+    await webhook('checkout.session.completed', evento(cs));
+    expect(getInvoice(inv.id)).toMatchObject({ status: 'paid', payment_method: 'stripe', stripe_session_id: otra });
+    expect(alertas('stripe_cobro_duplicado').filter((a) => a.message.includes(inv.number!))).toHaveLength(0);
+  });
+
+  it('se vuelve a pagar por transferencia con el mismo número', async () => {
+    const a = factura();
+    await llega(ingresoHoy(24200, a.number!));
+    expect(getInvoice(a.id)!.status).toBe('paid');
+    expect((await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).status).toBe(200);
+    await llega(ingresoHoy(24200, a.number!));
+    expect(getInvoice(a.id)).toMatchObject({ status: 'paid', payment_method: 'bank_transfer' });
+    expect(alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!))).toHaveLength(0);
+  });
+
+  it('repetir la petición no la retira dos veces ni mueve el plazo', async () => {
+    const { inv } = await pagadaConTarjeta();
+    await retirar(inv.id, reclamada());
+    const vence = getInvoice(inv.id)!.due_at;
+    expect((await retirar(inv.id, reclamada())).status).toBe(200);
+    expect(getInvoice(inv.id)!.due_at).toBe(vence);
+    expect(cobrosRetiradosDe(inv.id)).toHaveLength(1);
+  });
+
+  it('solo lo que se cobró, como se cobró y con una fecha posible', async () => {
+    const { inv } = await pagadaConTarjeta();
+    const no = async (body: Json, code: string) => expect((await retirar(inv.id, { ...reclamada(), ...body })).json.code).toBe(code);
+    await no({ amountCents: 12000 }, 'amount_mismatch');
+    await no({ withdrawnOn: diaMadrid(Date.now() + 86_400_000) }, 'validation');
+    await no({ withdrawnOn: diaMadrid(Date.now() - 86_400_000) }, 'validation');
+    await no({ withdrawnOn: '2026-02-30' }, 'validation');
+    await no({ reason: 'otro' }, 'validation');
+    const sinCobrar = factura();
+    expect((await retirar(sinCobrar.id, reclamada())).json.code).toBe('invoice_not_paid');
+    const porBanco = factura();
+    markIssuedInvoicePaid(porBanco.id, 'bank_transfer');
+    expect((await retirar(porBanco.id, reclamada())).json.code).toBe('payment_method_mismatch');
+    const enEfectivo = factura();
+    markIssuedInvoicePaid(enEfectivo.id, 'cash');
+    expect((await retirar(enEfectivo.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).json.code).toBe('payment_method_mismatch');
+    expect([inv, porBanco, enEfectivo].map((f) => getInvoice(f.id)!.status)).toEqual(['paid', 'paid', 'paid']);
+  });
+
+  it('lo hace una persona con su sesión: ni un token de administración ni el cliente', async () => {
+    const { inv } = await pagadaConTarjeta();
+    expect((await retirar(inv.id, reclamada(), admin)).status).toBe(403);
+    expect((await retirar(inv.id, reclamada(), {})).status).toBe(401);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+  });
+
+  it('rectificada: se debe lo que se había pagado, también para el impago', async () => {
+    const ws = cuenta();
+    const a = factura(24200, ws);
+    const abono = await abonar(a.id, 14200);
+    await llega(ingresoHoy(14200, a.number!));
+    expect(getInvoice(abono.id)!.status).toBe('paid');
+    expect((await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).json.error).toContain('142,00');
+    expect((await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 14200 })).json.invoice.pending_cents).toBe(14200);
+    expect(workspaceOverdueCents(ws.id, Date.now() + 8 * 86_400_000)).toBe(14200);
+    await llega(ingresoHoy(14200, a.number!));
+    expect([a.id, abono.id].map((id) => getInvoice(id)!.status)).toEqual(['paid', 'paid']);
+  });
+
+  it('pagada entera y rectificada después: se debe la diferencia, y el abono ya no se devuelve', async () => {
+    const a = factura();
+    markIssuedInvoicePaid(a.id, 'bank_transfer');
+    const abono = await abonar(a.id, 14200);
+    expect((await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).json.invoice.pending_cents).toBe(14200);
+    const saldos = saldosDeFacturas([getInvoice(a.id)!, getInvoice(abono.id)!]);
+    expect([...saldos.porCobrar.values()]).toEqual([14200]);
+    expect(saldos.porDevolver.size).toBe(0);
+  });
+
+  it('el cliente la ve pendiente y puede pagarla; el historial conserva el pago y su devolución', async () => {
+    const { inv } = await pagadaConTarjeta();
+    await retirar(inv.id, reclamada());
+    const suya = await cliente(inv.workspace_id);
+    const [f] = (await suya.get('overview')).json.invoices;
+    expect(f).toMatchObject({ status: 'issued', pendingCents: 24200, paidAt: null, cardPayment: true, overdue: false });
+    const titulos = (await suya.get('activity')).json.items.map((i: Json) => i.title);
+    expect(titulos).toEqual(expect.arrayContaining([`Factura ${inv.number} pagada`, `Pago de la factura ${inv.number} devuelto por el banco`]));
+  });
+
+  it('la de un presupuesto: su página vuelve a pedir el pago y admite el aviso de otra transferencia', async () => {
+    const q = await presupuestoAceptado();
+    const inv = issueInvoice(q.deposit_invoice_id!)!;
+    const suya = await cliente(q.workspace_id!);
+    expect((await suya.post(`quotes/${q.id}/transfer-notice`)).status).toBe(200);
+    await llega(ingresoHoy(24200, q.number));
+    expect(paymentInstructions(getQuote(q.id)!)!.paidAt).not.toBeNull();
+    expect((await retirar(inv.id, { reason: 'transferencia_devuelta', amountCents: 24200 })).status).toBe(200);
+    expect(paymentInstructions(getQuote(q.id)!)).toMatchObject({ amountCents: 24200, paidAt: null, transferNotifiedAt: null, cardPayment: true, invoiceNumber: inv.number });
+    expect((await suya.post(`quotes/${q.id}/transfer-notice`)).status).toBe(200);
+    // El cliente usa otra vez el número del presupuesto como concepto.
+    await llega(ingresoHoy(24200, q.number));
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+    expect(paymentInstructions(getQuote(q.id)!)!.paidAt).not.toBeNull();
+  });
+
+  it('impago: no se avisa ni se suspende hasta que pasa el plazo nuevo', async () => {
+    const { inv } = await pagadaConTarjeta();
+    // Emitida hace dos meses: con el plazo anterior ya estaría suspendida.
+    updateInvoice(inv.id, { issued_at: Date.now() - 60 * 86_400_000, due_at: Date.now() - 53 * 86_400_000 });
+    // El aviso de aquel impago no sirve para suspender por este.
+    negocioRun('INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en, enviado_en, limite_en) VALUES (?, 1, ?, 1, 1, 2)', inv.workspace_id, inv.id);
+    await retirar(inv.id, reclamada());
+    const etapa = () => getWorkspace(inv.workspace_id)!.dunning_stage;
+    dunningTick(Date.now() + 6 * 86_400_000);
+    expect(etapa()).toBe(0);
+    dunningTick(Date.now() + 8 * 86_400_000);
+    expect(etapa()).toBe(1);
+    expect(estadoAviso(inv.workspace_id, 1, inv.id, Date.now() + 8 * 86_400_000)).toBe('sin_enviar');
+  });
+
+  it('el cuadre conserva el cobro y su comisión, y dice que se devolvió', async () => {
+    const { inv } = await pagadaConTarjeta();
+    const cuadre = async () => (await app.inject({ method: 'GET', url: `/api/accounting/stripe?year=${new Date().getFullYear()}`, headers: admin })).json() as Json;
+    const antes = (await cuadre()).totales[0].retirado;
+    await retirar(inv.id, reclamada());
+    const { cobros, totales } = await cuadre();
+    expect(cobros.find((c: Json) => c.invoiceId === inv.id)).toMatchObject({ amountCents: 24200, feeCents: 60, withdrawnAt: expect.any(Number) });
+    expect(totales[0].retirado - antes).toBe(24200);
   });
 });

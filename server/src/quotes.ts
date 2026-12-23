@@ -36,6 +36,7 @@ import {
   reservarPorConfirmar,
 } from './confirmaciones';
 import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import { cobrosRetiradosDe } from './cobroretirado';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
@@ -1145,6 +1146,9 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
       : inv.status === 'issued'
         ? pendienteDeFactura(inv)
         : inv.total_cents;
+  // Si el banco devolvió el pago, el presupuesto sigue cobrado (sus servicios ya empezaron), pero su factura se debe otra vez.
+  const devuelto = emitida?.status === 'issued' && cobrosRetiradosDe(emitida.id).length > 0;
+  const paidAt = devuelto ? null : (q.paid_at ?? emitida?.paid_at ?? null);
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1159,8 +1163,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && amount > 0 && stripeDisponible(emitida.workspace_id),
-    paidAt: q.paid_at ?? emitida?.paid_at ?? null,
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id),
+    paidAt,
     transferNotifiedAt: q.transfer_notified_at,
   };
 }

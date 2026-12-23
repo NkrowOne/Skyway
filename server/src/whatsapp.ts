@@ -26,6 +26,7 @@ import { auditSystem } from './audit';
 import { saludoCorreo, sendBrandMail } from './brandmail';
 import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
+import { cobrosRetiradosDe } from './cobroretirado';
 import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import {
   CODIGO_CLIENTE_RE,
@@ -1262,7 +1263,8 @@ export function escucharPagosWhatsapp(): void {
     if (!inv) return;
     const ws = getWorkspace(inv.workspace_id);
     avisarAdminWhatsapp({
-      clave: `pago:${inv.id}`,
+      // Un cobro que el banco devolvió y se vuelve a pagar es otro pago.
+      clave: `pago:${inv.id}${cobrosRetiradosDe(inv.id).length || ''}`,
       texto: `Pago recibido: factura ${inv.number ?? inv.id} de ${ws ? `${ws.client_code} ${ws.name}` : 'una cuenta'}, ${euros(inv.total_cents)}.`,
     });
   });

@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { crearEsquemaCobrosRetirados } from './cobroretiradoesquema';
 import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
@@ -1222,6 +1223,8 @@ export function initDb(): void {
   crearEsquemaAvisosPorEnviar(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
+  // Cobros que el banco ha devuelto al cliente (`cobroretirado.ts`).
+  crearEsquemaCobrosRetirados(db);
 
   // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
   ensureRenovacionesSchema();

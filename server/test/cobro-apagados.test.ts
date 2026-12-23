@@ -20,6 +20,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { cortesImpagoTick } from '../src/corteimpago';
 import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, setSetting, transaction, trasGuardar } from '../src/db';
+import { diaMadrid } from '../src/fechamadrid';
 import { contratosAutomaticosTick } from '../src/firmaautomatica';
 import { deshacerFin, finesDeContratoTick, ponerFinDeContrato } from '../src/fincontrato';
 import { finDeContrato } from '../src/legal';
@@ -47,6 +48,7 @@ const SIN = ['audit_log', 'api_tokens', 'tokens_administrador_uso', 'portal_keys
 let app: FastifyInstance;
 let admin: Record<string, string> = {};
 let portal: Record<string, string> = {};
+let sesion: Record<string, string> = {};
 let movimientos: Record<string, unknown>[] = [];
 /** Presupuestos enviados y sin aceptar: una web con su cuota, solo IA, y una web en dos pagos. */
 let web = '';
@@ -95,6 +97,9 @@ beforeAll(async () => {
   savePortalSettings({ publicUrl: 'https://nubimio.test', supportEmail: 'hola@nubimio.test' });
   app = buildApp();
   await app.ready();
+  const sitio = { 'sec-fetch-site': 'same-origin' };
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: sitio, payload: { email: u.email, password: 'contraseña-de-prueba-1' } });
+  sesion = { cookie: String([login.headers['set-cookie']].flat()[0]).split(';')[0], ...sitio };
 
   await bien(api('PUT', '/api/quotes/settings', { onAccept: 'issue' }));
   const producto = async (datos: Json): Promise<string> => (await bien(api('POST', '/api/products', { category: 'web', taxRate: 21, ...datos }))).product.id;
@@ -291,6 +296,30 @@ describe('Skyway se apaga a mitad del cobro', () => {
   });
   it('la administración registra el cobro del presupuesto', async () => {
     expect((await probar(aceptado(web), () => api('POST', `/api/quotes/${web}/paid`, {}))).fallos).toEqual([]);
+  });
+  // El banco devuelve al cliente lo que pagó: la factura vuelve a estar pendiente y se paga otra vez.
+  const retirar = (quote: string) => api('POST', `/api/invoices/${factura(quote).id}/withdrawn-payment`, { reason: 'reclamacion', amountCents: factura(quote).total_cents, withdrawnOn: diaMadrid(Date.now()) }, sesion);
+  const pagada = async (): Promise<void> => {
+    await aceptado(web)();
+    await avisoDeStripe(web);
+    await espera();
+  };
+  it('la administración registra que el banco ha retirado el cobro', async () => {
+    const r = await probar(pagada, () => retirar(web));
+    expect(r.fallos).toEqual([]);
+    expect(negocioAll('SELECT 1 FROM cobros_retirados')).toHaveLength(1);
+    expect(factura(web).status).toBe('issued');
+  });
+  it('se vuelve a pagar la factura de un cobro retirado', async () => {
+    const r = await probar(
+      async () => {
+        await pagada();
+        await bien(retirar(web));
+      },
+      () => transferencia(web),
+    );
+    expect(r.fallos).toEqual([]);
+    expect(factura(web)).toMatchObject({ status: 'paid', payment_method: 'bank_transfer' });
   });
   it('el cobro activa los servicios y el aviso de que están activos llega', async () => {
     const r = await probar(aceptado(ia), () => avisoDeStripe(ia));
