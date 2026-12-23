@@ -18,6 +18,7 @@ on:
       - 'server/src/deploy/paqueterepo.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
+      - '.github/puerto-443.sh'
   pull_request:
     paths:
       - 'scripts/copias/**'
@@ -29,6 +30,7 @@ on:
       - 'server/src/deploy/paqueterepo.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
+      - '.github/puerto-443.sh'
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
@@ -52,7 +54,9 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh
+        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh .github/puerto-443.sh
+      - name: El puerto 443 de la máquina
+        run: bash .github/puerto-443.sh
       - name: Con qué herramientas se restaura cada copia
         run: sudo bash scripts/copias/prueba-herramientas.sh
       - name: Ensayo de restauración (PostgreSQL y Stalwart de verdad)
@@ -82,6 +86,8 @@ jobs:
           repository: NkrowOne/Mailway
           path: .mailway
           persist-credentials: false
+      - name: El puerto 443 de la máquina
+        run: bash .github/puerto-443.sh
       - name: Restauración completa (Skyway, Traefik, PostgreSQL y una web de verdad)
         run: |
           opciones=()
