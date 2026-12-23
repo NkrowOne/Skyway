@@ -1256,8 +1256,7 @@ export function fijarLectorDiscoParaPruebas(lector: LectorDisco | null): void {
 function alertaYaCubierta(type: string): boolean {
   return (
     type === 'server_down' ||
-    // El disco del servidor ya sale por sus datos (`disco:srv_local`), y el tope de la IA por los suyos (`ia:tope_total`).
-    type === 'host_disk' ||
+    // El tope de la IA ya sale por sus datos (`ia:tope_total`).
     type === 'ia_tope_total' ||
     type === 'negocio' ||
     type === 'invoice_email_failed' ||

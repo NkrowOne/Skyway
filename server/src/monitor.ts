@@ -14,7 +14,6 @@ import {
   recordServiceMetrics,
   recordUptimeSample,
   recordWorkspaceQuotaHour,
-  resolveAlertsByDedupe,
   transaction,
 } from './db';
 import { diskUsageByService, hostDisk } from './disk';
@@ -381,40 +380,6 @@ export async function tick(): Promise<void> {
   }
 }
 
-/** Disco del servidor: aviso al 90 %, crítico al 95 %, y se cierran por debajo del 85 %. */
-export const DISCO_HOST_AVISO = 90;
-export const DISCO_HOST_CRITICO = 95;
-export const DISCO_HOST_CERRAR = 85;
-export const DEDUPE_DISCO_HOST = 'system:host_disk';
-export const DEDUPE_DISCO_HOST_CRITICO = 'system:host_disk_critico';
-
-/**
- * Avisa del disco del servidor. Pendientes ya lo enseña en la bandeja, pero eso
- * solo lo ve quien abre el panel: con el disco lleno fallan despliegues, copias
- * y bases de datos, así que tiene que llegar a los canales. Entre el 85 y el
- * 90 % no se abre ni se cierra nada, para que no parpadee alrededor del umbral.
- */
-export function vigilarDiscoHost(total: number, libre: number): void {
-  if (!(total > 0)) return;
-  const pct = Math.floor((1 - libre / total) * 100);
-  if (pct < DISCO_HOST_CERRAR) {
-    resolveAlertsByDedupe(DEDUPE_DISCO_HOST);
-    resolveAlertsByDedupe(DEDUPE_DISCO_HOST_CRITICO);
-    return;
-  }
-  if (pct < DISCO_HOST_AVISO) return;
-  const critico = pct >= DISCO_HOST_CRITICO;
-  fireAlert({
-    severity: critico ? 'critical' : 'warning',
-    type: 'host_disk',
-    title: `Disco del servidor al ${pct} %`,
-    message: `Quedan ${fmtBytesEs(libre)} libres de ${fmtBytesEs(total)}.`,
-    explanation:
-      'Con el disco lleno fallan los despliegues, las copias de seguridad y las bases de datos. Revisa qué crece en Monitor → Espacio (registros, imágenes antiguas, copias locales, volúmenes) y libera espacio desde Ajustes → Sistema; si crece por uso real, amplía el disco.',
-    dedupeKey: critico ? DEDUPE_DISCO_HOST_CRITICO : DEDUPE_DISCO_HOST,
-  });
-}
-
 /**
  * Vigila las cuotas de disco por servicio (config.diskMb): alerta al superar
  * la cuota y avisa antes (90%) para dar margen de reacción.
@@ -425,8 +390,8 @@ async function checkDiskQuotas(): Promise<void> {
   const hd = await hostDisk().catch(() => null);
   if (hd) {
     // Foto de disco del host para el histórico (una por cada ronda de disco, ~5 min).
+    // De que se llena avisa «Pendiente» (`sincronizarAlertas`): aquí saldría por duplicado.
     recordHostDisk(hd.total - hd.free, hd.total);
-    vigilarDiscoHost(hd.total, hd.free);
   }
   if (!(await dockerAvailable())) return;
   const usage = await diskUsageByService();

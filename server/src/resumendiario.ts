@@ -17,7 +17,7 @@ import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
 import { solicitudesDeDatos } from './captacionrespuestas';
-import { getSetting, negocioAll, reabrirAlerta, resolveAlertsByDedupe, setSetting } from './db';
+import { getSetting, negocioAll, negocioGet, negocioRun, reabrirAlerta, resolveAlertsByDedupe, setSetting } from './db';
 import { GrupoPendiente, listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
 import { skywayPublicUrl } from './sso';
 
@@ -184,8 +184,13 @@ const TIPOS_CON_ALERTA = new Set([
 /** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
 const MAX_CORREOS_POR_PASADA = 3;
 
-/** Un correo que sale a ratos cambia de «urgente» a «atención» en cada intento. Antes de esto es la misma incidencia. */
+/**
+ * Lo que se cierra y vuelve antes de esto es la misma incidencia: el correo que sale a ratos cambia de «urgente» a
+ * «atención» en cada intento, y el disco sube y baja del límite.
+ */
 const MISMA_INCIDENCIA_MS = 3_600_000;
+/** Lo que una persona da por resuelto y sigue igual vuelve a avisar al día siguiente. */
+const RECORDAR_MS = 24 * 3_600_000;
 
 /**
  * Clave de la alerta. Lleva la gravedad para que el paso de «atención» a
@@ -196,6 +201,13 @@ function claveAlerta(p: Pendiente, gravedad: Pendiente['gravedad'] = p.gravedad)
   // El id de los correos fallidos cambia con cada fallo; la alerta es una sola.
   const base = p.tipo === 'correo_fallido' ? 'correo:fallidos' : p.id;
   return `pendiente:${base}:${gravedad}`;
+}
+
+/** Una persona la dio por resuelta y no ha pasado nada nuevo. La de los correos sin entregar solo vuelve si falla otro. */
+function yaAtendida(clave: string, p: Pendiente): boolean {
+  const cerrada = negocioGet<{ dismissed_at: number | null }>('SELECT dismissed_at FROM alerts WHERE dedupe_key = ? ORDER BY ts DESC LIMIT 1', clave)?.dismissed_at;
+  if (!cerrada) return false;
+  return p.tipo === 'correo_fallido' ? (p.desde ?? 0) <= cerrada : Date.now() - cerrada < RECORDAR_MS;
 }
 
 /** Abre las alertas nuevas y cierra las de lo que ya no está pendiente. Devuelve cuántas ha abierto y cerrado. */
@@ -212,11 +224,10 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
     if (!TIPOS_CON_ALERTA.has(p.tipo) || p.gravedad === 'info' || p.omitido) continue;
     const clave = claveAlerta(p);
     vigentes.add(clave);
-    if (yaAbiertas.has(clave)) continue;
     // Se reabre la que se acaba de cerrar, sin enviar otro mensaje a los canales.
-    if (p.tipo === 'correo_fallido' && reabrirAlerta(clave, MISMA_INCIDENCIA_MS, p.titulo, p.detalle)) continue;
-    // Sin proyecto ni cuenta: solo la ve la administración, nunca el cliente.
-    fireAlert({
+    if (!yaAbiertas.has(clave) && (yaAtendida(clave, p) || reabrirAlerta(clave, MISMA_INCIDENCIA_MS, p.titulo, p.detalle))) continue;
+    // Si ya está abierta, solo cambia su texto. Sin proyecto ni cuenta: solo la ve la administración, nunca el cliente.
+    const nueva = fireAlert({
       severity: p.gravedad === 'urgente' ? 'critical' : 'warning',
       type: `pendiente_${p.tipo}`,
       title: p.titulo,
@@ -226,7 +237,7 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
       // De «urgente» a «atención» mejora: cambia en el panel, sin otro mensaje.
       quiet: p.gravedad !== 'urgente' && yaAbiertas.has(claveAlerta(p, 'urgente')),
     });
-    nuevas.push(p);
+    if (nueva) nuevas.push(p);
   }
   let cerradas = 0;
   // Con la lista recortada o a medias no se sabe si lo que falta sigue pendiente: no se cierra nada.
@@ -234,6 +245,13 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
     for (const clave of yaAbiertas) {
       if (!vigentes.has(clave)) cerradas += resolveAlertsByDedupe(clave).length;
     }
+    // Lo que termina y vuelve es otro problema, aunque una persona cerrara su alerta. Los correos llevan su propia cuenta.
+    negocioRun(
+      `UPDATE alerts SET dismissed_at = NULL
+        WHERE dismissed_at IS NOT NULL AND dedupe_key >= 'pendiente:' AND dedupe_key < 'pendiente;'
+          AND dedupe_key NOT LIKE 'pendiente:correo:fallidos:%' AND dedupe_key NOT IN (SELECT value FROM json_each(?))`,
+      JSON.stringify([...vigentes]),
+    );
   }
 
   // Lo urgente no espera al resumen de mañana. Un fallo del correo no se avisa
