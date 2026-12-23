@@ -420,8 +420,9 @@ export function Section({
  * Menú anclado. Había tres implementaciones a mano (Layout, LogViewer,
  * LogsTab), cada una con su forma de cerrarse —y ninguna cerraba con Esc.
  * Esta cierra al pulsar fuera, con Esc, y devuelve el foco al disparador. Las
- * flechas recorren las entradas y, si debajo no cabe, el menú se abre hacia
- * arriba: en las últimas filas de una lista quedaba fuera de la pantalla.
+ * flechas recorren las entradas. Si debajo no cabe, se abre hacia arriba (en
+ * las últimas filas de una lista quedaba fuera de la pantalla) y, si a lo
+ * ancho no cabe con su lado, se abre con el otro: `align` es el preferido.
  */
 export function Menu({
   open,
@@ -441,14 +442,23 @@ export function Menu({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const [arriba, setArriba] = useState(false);
+  const [lugar, setLugar] = useState({ lado: align, corre: 0 });
 
   useLayoutEffect(() => {
     const ancla = ref.current?.parentElement?.getBoundingClientRect();
     if (!open || !mounted || !ancla) return;
-    // La altura sin transformar: al medir, la animación de entrada ya lo encoge.
+    // Las medidas sin transformar: al medir, la animación de entrada ya lo encoge.
     const alto = ref.current!.offsetHeight + 12;
     setArriba(window.innerHeight - ancla.bottom < alto && ancla.top > alto);
-  }, [open, mounted]);
+    // Lo que se sale de la pantalla con cada lado, con 8 px de margen: con un botón a la izquierda
+    // en el móvil, un menú alineado por la derecha perdía los iconos.
+    const ancho = ref.current!.offsetWidth + 8;
+    const fuera = { right: ancho - ancla.right, left: ancla.left + ancho - document.documentElement.clientWidth };
+    const otro = align === 'right' ? 'left' : 'right';
+    const lado = fuera[align] > 0 && fuera[otro] < fuera[align] ? otro : align;
+    // Si tampoco cabe entero con ese, se corre lo que falte.
+    setLugar({ lado, corre: Math.max(0, fuera[lado]) });
+  }, [open, mounted, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -498,10 +508,10 @@ export function Menu({
     <div
       ref={ref}
       role="menu"
+      style={{ [lugar.lado]: -lugar.corre }}
       className={cx(
         'lit lit-alto absolute z-50 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
         arriba ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
-        align === 'right' ? 'right-0' : 'left-0',
         closing ? 'menu-out' : 'menu-in',
         className,
       )}
