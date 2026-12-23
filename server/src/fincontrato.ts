@@ -34,9 +34,10 @@ import { DIAS_DESCARGA, finDeContrato, finDeDescarga, registrarFinContrato } fro
 import { direccionDeAviso, seguiraAbierta } from './direccionaviso';
 import { mailwayProject } from './mailway';
 import { parseProvision } from './provision';
+import { cutoffAfter } from './routes/billing';
 import { DIAS_PARA_SUPRIMIR, ErrorSupresion, avisoDeFin, contactoDe, fechaEs, getSupresion } from './supresion';
 import { dominiosDeCuenta } from './titulardominio';
-import type { SubscriptionRow, WorkspaceRow } from './types';
+import type { ProductRow, SubscriptionRow, WorkspaceRow } from './types';
 import { safeParse } from './util';
 
 const DIA_MS = 86_400_000;
@@ -198,12 +199,13 @@ export function ampliaciones(workspaceId: string, finAt: number, pedidoAt: numbe
       if (!producto || venceAt === null || venceAt > finAt || parseProvision(producto.provision).kind === 'domain') return [];
       if (facturaDeAnualidad(workspaceId, s.id, venceAt)) return []; // ya está en una factura: la revisa quien pone la fecha
       const dias = Math.max(0, Math.round((finAt - venceAt) / DIA_MS) - DIAS_TRASLADO);
-      const anual = s.qty * (s.unit_cents ?? producto.price_cents * (1 - descuento / 100));
-      return [
-        { nombre: producto.name, venceAt, dias, cents: Math.round((anual * dias) / 365), taxRate: producto.tax_exempt ? 0 : producto.tax_rate, irpfRate: producto.irpf_rate || 0 },
-      ];
+      return [{ nombre: producto.name, venceAt, dias, cents: Math.round((anualDe(s, producto, descuento) * dias) / 365), ...impuestosDe(producto) }];
     });
 }
+
+/** Lo que paga la cuenta por un año de esa cuota, sin IVA y con su descuento. */
+const anualDe = (s: SubscriptionRow, p: ProductRow, descuento: number): number => s.qty * (s.unit_cents ?? p.price_cents * (1 - descuento / 100));
+const impuestosDe = (p: ProductRow): { taxRate: number; irpfRate: number } => ({ taxRate: p.tax_exempt ? 0 : p.tax_rate, irpfRate: p.irpf_rate || 0 });
 
 function cuentaViva(workspaceId: string): WorkspaceRow {
   const ws = getWorkspace(workspaceId);
@@ -395,7 +397,7 @@ async function resolverAviso(ws: WorkspaceRow, aviso: AvisoAlCliente): Promise<s
   const { correo, buzonPropio } = await direccionDeAviso(ws);
   if (correo === null && !aviso.via?.trim()) {
     const motivo = buzonPropio ? 'El cliente no podría leer el aviso, porque su correo se cierra con el contrato.' : 'La cuenta no tiene ningún correo para avisar al cliente.';
-    throw new ErrorSupresion(`${motivo} Indica otra dirección o anota cómo se le ha avisado.`, 409, 'notice_address_needed');
+    throw new ErrorSupresion(`${motivo} Indica otra dirección o anota la vía por la que se le ha avisado.`, 409, 'notice_address_needed');
   }
   return buzonPropio ? correo : null;
 }
@@ -495,7 +497,7 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
     }
     reanudarAltas(workspaceId, ahora);
     if (!fila) {
-      cobrarElAnio(workspaceId, previsto!.pedido_at, ahora);
+      cobrarElAnio(ws, previsto!.pedido_at, ahora);
       return vueltas;
     }
     // Corregido el mismo día, es como si no hubiera pasado. Después se cobra
@@ -528,7 +530,7 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
       const { id: _id, created_at: _creado, status: _estado, invoice_id: _factura, ...datos } = c;
       createPendingCharge({ ...datos, label: `Descuento: ${c.label}`.slice(0, 120), unit_cents: -c.unit_cents });
     }
-    if (fila.pedido_at !== null) cobrarElAnio(workspaceId, fila.pedido_at, ahora);
+    if (fila.pedido_at !== null) cobrarElAnio(ws, fila.pedido_at, ahora);
     if (correo && correo.ahora === (ws.billing_email ?? '').trim().toLowerCase()) updateWorkspace(workspaceId, { billing_email: correo.antes });
     negocioRun('DELETE FROM contratos_fin WHERE workspace_id = ?', workspaceId);
     levantarCorteDeContrato(workspaceId);
@@ -539,12 +541,39 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
   return { cuotas, avisado: await avisarAnulado(ws) };
 }
 
-/** Con el fin deshecho, la anualidad que venció sin cobrarse se cobra en este ciclo, como tras una pausa (`anualidadDelCiclo`). */
-function cobrarElAnio(workspaceId: string, pedidoAt: number, ahora: number): void {
-  for (const s of listSubscriptions(workspaceId)) {
+/**
+ * Con el fin deshecho, la anualidad que venció sin cobrarse se cobra en este
+ * ciclo, como tras una pausa (`anualidadDelCiclo`). El ciclo solo mira un
+ * vencimiento, el último: si el del año siguiente cae en el mismo, el anterior
+ * se cobra con un cargo aparte.
+ */
+function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
+  const cierre = cutoffAfter(ahora, ws.billing_day);
+  for (const s of listSubscriptions(ws.id)) {
     if (s.status !== 'active' || s.interval !== 'yearly' || s.created_at > pedidoAt) continue;
-    const vence = vencimientoTras(s, pedidoAt);
-    if (vence !== null && vence <= ahora) negocioRun('UPDATE workspace_subscriptions SET status_changed_at = ? WHERE id = ?', ahora, s.id);
+    const vencidas: number[] = [];
+    let siguiente = vencimientoTras(s, pedidoAt);
+    for (; siguiente !== null && siguiente <= ahora; siguiente = vencimientoTras(s, siguiente)) vencidas.push(siguiente);
+    if (vencidas.length === 0) continue;
+    const delCiclo = siguiente !== null && siguiente < cierre ? undefined : vencidas.pop();
+    if (delCiclo !== undefined) negocioRun('UPDATE workspace_subscriptions SET status_changed_at = ? WHERE id = ?', ahora, s.id);
+    const producto = getProduct(s.product_id);
+    // La renovación de un dominio lleva su propia factura (`cuotadominio.ts`).
+    if (!producto || parseProvision(producto.provision).kind === 'domain') continue;
+    for (const venceAt of vencidas) {
+      if (facturaDeAnualidad(ws.id, s.id, venceAt)) continue;
+      const { taxRate, irpfRate } = impuestosDe(producto);
+      createPendingCharge({
+        workspace_id: ws.id,
+        product_id: null,
+        label: `${producto.name}: año desde el ${fechaEs(venceAt)}`.slice(0, 120),
+        kind: 'custom',
+        qty: 1,
+        unit_cents: Math.round(anualDe(s, producto, ws.discount_pct ?? 0)),
+        tax_rate: taxRate,
+        irpf_rate: irpfRate,
+      });
+    }
   }
 }
 

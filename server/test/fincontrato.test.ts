@@ -408,9 +408,9 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
   }
   const enDias = (dias: number) => new Date(Date.now() + dias * DIA).toISOString().slice(0, 10);
   /** Pasan los días, con las tareas en marcha y el cliente al corriente de pago. */
-  async function pasar(dias: number) {
-    for (let d = 0; d < dias; d++) {
-      vi.setSystemTime(Date.now() + DIA);
+  async function pasar(veces: number, dias = 1) {
+    for (let d = 0; d < veces; d++) {
+      vi.setSystemTime(Date.now() + dias * DIA);
       await tareas();
       negocioRun("UPDATE workspace_invoices SET status = 'paid', paid_at = ? WHERE status = 'issued'", Date.now());
     }
@@ -477,6 +477,21 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
       expect(importes.reduce((x, y) => x + y, 0)).toBe(36500);
       if (facturados) expect(importes).toHaveLength(3);
     }
+  });
+
+  // La cuota vence un día 25 y el ciclo cierra el 1. Se anula el mismo mes, antes y después de la fecha de fin, y el mes anterior.
+  it.each([[360, 355], [340, 362], [360, 320]])('con el fin a %i días, si se anula a los %i paga los dos años, cada uno una vez', async (diasDeFin, anulaEl) => {
+    while (new Date(Date.now() + 370 * DIA).getDate() !== 25) vi.setSystemTime(Date.now() + DIA);
+    const c = await conAnual(5);
+    await fin(c, enDias(diasDeFin));
+    for (let d = 0; d < anulaEl; d += 5) await pasar(1, Math.min(5, anulaEl - d));
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await deshacer(c)).status).toBe(200);
+    await pasar(30, 3);
+    // Los días del final (y su descuento, si ya estaban en una factura) se compensan entre sí.
+    const importes = anuales(c).map((l) => l.amountCents as number);
+    expect(importes.reduce((x, y) => x + y, 0)).toBe(2 * 36500);
+    expect(importes.filter((x) => x === 36500)).toHaveLength(2);
   });
 
   it('cambiar la fecha después del vencimiento no convierte la baja en tardía', async () => {

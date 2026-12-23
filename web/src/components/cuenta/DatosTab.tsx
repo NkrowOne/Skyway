@@ -168,7 +168,7 @@ const ACCION_FIN: Record<AccionFin, { boton: string; peligro: boolean }> = {
   terminar: { boton: 'Terminar el contrato', peligro: true },
   retirar: { boton: 'Retirar los servicios', peligro: true },
   avisar: { boton: 'Enviar el aviso', peligro: false },
-  anular: { boton: 'Anular el fin', peligro: false },
+  anular: { boton: 'Anular el fin del contrato', peligro: false },
 };
 
 function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
@@ -204,7 +204,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   });
   const anular = useMutation({
     mutationFn: (confirm: string) => api.post<{ cuotas: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato/deshacer`, { confirm }),
-    onSuccess: (r) => hecho(r.avisado ? 'Fin anulado y cliente avisado por correo' : 'Fin anulado'),
+    onSuccess: (r) => hecho(r.avisado ? 'Fin del contrato anulado y cliente avisado por correo' : 'Fin del contrato anulado'),
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const conDireccion = pideDireccion(estado) || !!estado.aviso?.elegida;
@@ -223,7 +223,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
         <p className="min-w-0 text-sm text-sub">{textoFin(estado)}</p>
         <div className="flex flex-wrap gap-2">
           {acciones.map((a) => (
-            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro ? 'danger' : 'secondary'} onClick={() => abrir(a)}>
+            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro && !(a === 'terminar' && conFecha) ? 'danger' : 'secondary'} onClick={() => abrir(a)}>
               {a === 'terminar' && conFecha ? 'Cambiar la fecha' : ACCION_FIN[a].boton}
             </Button>
           ))}
@@ -236,12 +236,13 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
           title={abierta === 'terminar' && conFecha ? 'Cambiar la fecha de fin' : ACCION_FIN[abierta].boton}
           nombre={nombre}
           boton={abierta !== 'terminar' ? ACCION_FIN[abierta].boton : conFechaElegida ? 'Guardar la fecha' : 'Terminar ahora'}
-          peligro={ACCION_FIN[abierta].peligro}
+          // Una fecha se puede cambiar o quitar: en rojo, solo lo que retira los servicios en el momento.
+          peligro={ACCION_FIN[abierta].peligro && !conFechaElegida}
           loading={terminar.isPending || anular.isPending}
           onConfirm={(confirm) => (abierta === 'anular' ? anular : terminar).mutate(confirm)}
         >
           {abierta === 'terminar' && (
-            <Field label="Último día con servicio" hint={estado.pagadoHasta ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, termina ahora.' : 'Sin fecha, termina ahora. Como máximo, dentro de un año.'}>
+            <Field label="Último día con servicio" hint={estado.pagadoHasta ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, el contrato termina ahora.' : 'Sin fecha, el contrato termina ahora. Como máximo, dentro de un año.'}>
               <input type="date" className="input" value={dia} min={diaMadrid()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
             </Field>
           )}
@@ -254,7 +255,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
                 <input type="email" className="input" value={correo} onChange={(ev) => setCorreo(ev.target.value)} maxLength={200} required={viaAviso.trim().length < 5} />
               </Field>
               {correo.trim() === '' && (
-                <Field label="O cómo se le ha avisado" hint="Vía y fecha, por ejemplo: teléfono, 5 de enero.">
+                <Field label="Otra vía utilizada para avisar al cliente" hint="Vía y fecha, por ejemplo: teléfono, 5 de enero.">
                   <input className="input" value={viaAviso} onChange={(ev) => setViaAviso(ev.target.value)} minLength={5} maxLength={200} required />
                 </Field>
               )}

@@ -352,7 +352,7 @@ function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaI
     title: `Impago sin aviso enviado — ${nombre}`,
     message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${paso}: el cliente no ha recibido el aviso previo.`,
     explanation: aviso !== 'sin_enviar'
-      ? `${aviso === 'devuelto' ? 'El correo del cliente ha devuelto el aviso' : 'El correo del cliente es uno de los buzones de su cuenta, que están cerrados'}. Corrige el correo de facturación y el aviso saldrá de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
+      ? `${aviso === 'devuelto' ? 'El correo del cliente ha devuelto el aviso' : 'El correo del cliente es uno de los buzones de su cuenta, que están cerrados'}. Corrige el correo de facturación y el aviso se enviará de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
       : avisarCliente
         ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
         : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',

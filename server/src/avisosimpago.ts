@@ -417,7 +417,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       title: a.recordatorio ? `No se pudo enviar el segundo aviso de impago a ${ws.name}` : `No se pudo avisar del impago a ${ws.name}`,
       message: detalle.slice(0, 300),
       explanation: buzonCerrado
-        ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso saldrá, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
+        ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso se enviará, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
         : a.recordatorio
         ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
         : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',

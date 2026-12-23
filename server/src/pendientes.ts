@@ -1031,12 +1031,12 @@ const FIN_POR_REVISAR: Record<ContratoPorRevisar['motivo'], { tipo: string; titu
   sin_avisar: {
     tipo: 'fin_contrato_sin_aviso',
     titulo: 'Fin de contrato sin aviso al cliente',
-    detalle: (f) => `El cliente no ha recibido el aviso del fin de sus servicios, con fecha ${f}. Indica otra dirección o anota cómo se le ha avisado.`,
+    detalle: (f) => `El cliente no ha recibido el aviso del fin de sus servicios, con fecha ${f}. Indica otra dirección o anota la vía por la que se le ha avisado.`,
   },
   alta_a_medias: {
     tipo: 'fin_contrato_alta_a_medias',
     titulo: 'Contrato terminado con un alta sin terminar',
-    detalle: (f) => `El contrato terminó el ${f} y el alta que pagó el cliente está detenida. Devuelve la parte no entregada y cancela el alta, o anula el fin.`,
+    detalle: (f) => `El contrato terminó el ${f} y el alta que pagó el cliente está detenida. Devuelve la parte no entregada y cancela el alta, o anula el fin del contrato.`,
   },
 };
 

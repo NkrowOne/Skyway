@@ -232,7 +232,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   contrato_fin_avisado_otra_via: { cat: 'account', admin: 'Cliente avisado del fin del contrato por otra vía' },
   contrato_correo_cerrado: { cat: 'account', admin: 'Acceso al correo cerrado por el fin del contrato', cliente: fijo('Acceso al correo cerrado', 'Tu contrato ha terminado. Los mensajes se conservan durante el plazo de descarga.') },
   contrato_correo_abierto: { cat: 'account', admin: 'Acceso al correo restablecido', cliente: fijo('Acceso al correo restablecido') },
-  contrato_pago_recibido: { cat: 'billing', admin: 'Pago recibido con el contrato terminado', cliente: fijo('Pago regularizado') },
+  contrato_pago_recibido: { cat: 'billing', admin: 'Pago recibido con el contrato terminado', cliente: fijo('Pago recibido') },
   supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
   supresion_hecha: { cat: 'account', admin: 'Datos suprimidos' },
   supresion_borrado_real: { cat: 'account', admin: 'Borrado completo de los datos suprimidos comprobado' },

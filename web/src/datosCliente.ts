@@ -186,7 +186,7 @@ function textoAnualidad(a: Anualidad, dia: string): string {
   return `La cuota anual «${a.nombre}» ${vence}. No se factura otro año: tras ${DIAS_TRASLADO} días sin coste, el cliente paga ${dias === 1 ? '1 día' : `${dias} días`}, ${fmtMoney(Math.round((a.anualCents * dias) / 365))} + IVA.`;
 }
 
-/** Con el correo del cliente entre los buzones que se cierran, hay que decir a dónde escribirle o cómo se le ha avisado. */
+/** Con el correo del cliente entre los buzones que se cierran, hay que decir a dónde escribirle o por qué vía se le ha avisado. */
 export const pideDireccion = (e: EstadoDatos): boolean => !!e.aviso && !e.avisado && (e.aviso.buzonPropio || e.aviso.correo === null);
 
 /** El día en Madrid, AAAA-MM-DD: el mismo que cuenta el servidor. */

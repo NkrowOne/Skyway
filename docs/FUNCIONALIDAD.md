@@ -1436,7 +1436,9 @@ supresión, en ese orden:
   `{ at, ended, downloadUntil }`, la misma forma que `contractEnd` en el Área de clientes.
 - `POST /api/workspaces/:id/fin-contrato/deshacer` `{ confirm }` → `{ cuotas, avisado }`:
   quita la fecha o anula el fin, y vuelven el plan, las cuotas, la web y el correo. Deshecho
-  el mismo día se factura como si no hubiera terminado; después, desde ese momento. Con la
+  el mismo día se factura como si no hubiera terminado; después, desde ese momento. El año
+  que venció con la baja pedida se cobra entero (con un cargo aparte si el siguiente vence en
+  el mismo ciclo, que solo cobra un vencimiento). Con la
   cuenta suspendida por impago, los servicios esperan al pago. No se puede con la supresión
   pedida (`409 deletion_requested`). Se avisa solo a quien sabía que terminaba
   (`legal_fin_anulado`, pendiente en `contratos_fin_anulado` hasta que sale).
