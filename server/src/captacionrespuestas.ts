@@ -863,13 +863,16 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
 /**
  * La copia, en el buzón general, de lo que un negocio contesta a su propuesta. El «Responder a» de las propuestas
  * es un alias del dominio de captación con dos destinos, el buzón de captación y el general, para que se pueda leer
- * también a mano. Allí ya se trata: contarlo otra vez daría dos avisos y dos respuestas pendientes. Si el de
- * captación no se lee, o el mensaje va dirigido además al dominio del buzón general, no se da por copia.
+ * también a mano. Allí ya se trata: contarlo otra vez daría dos avisos y dos respuestas pendientes.
+ *
+ * El «Para» lo escribe quien envía, y al general llega también lo de otras direcciones de ese dominio (abuse@,
+ * postmaster@): solo es copia lo que ya se ha leído en captación (`leidos`, sus Message-ID). Sin esa prueba, o si va
+ * dirigido además al dominio del buzón general, se trata como cualquier otro: mejor dos veces que ninguna.
  */
-function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo): boolean {
+function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlySet<string>): boolean {
   const captacion = ajuste('captacion');
   const general = ajuste('soporte');
-  if (uso !== 'soporte' || !captacion || captacion.error || !general) return false;
+  if (uso !== 'soporte' || !captacion || captacion.error || !general || !c.messageId || !leidos.has(c.messageId)) return false;
   const [suyo, nuestro] = [dominioDe(captacion.buzon), dominioDe(general.buzon)];
   if (suyo === nuestro) return false;
   const dominios = c.para.map(dominioDe);
@@ -877,9 +880,9 @@ function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo): boolean {
 }
 
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo): void {
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlySet<string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
-  if (esCopiaDeCaptacion(uso, c) && apuntarAtendido(uso, c, () => true)) return;
+  if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
   if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
@@ -992,13 +995,18 @@ export function respuestasCaptacionTick(now?: number): Promise<void> {
 
 async function leerBuzones(now: number): Promise<void> {
   try {
+    // Captación va la primera en `USOS_BUZON`: al llegar al general ya se sabe qué ha entrado allí.
+    const enCaptacion = new Set<string>();
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
       if (!a) continue;
       try {
         await cerrarAvisosAnteriores(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
-        for (const c of correos) tratar(uso, c);
+        for (const c of correos) {
+          tratar(uso, c, enCaptacion);
+          if (uso === 'captacion' && c.messageId) enCaptacion.add(c.messageId);
+        }
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));
       } catch (err) {

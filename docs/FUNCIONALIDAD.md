@@ -4042,7 +4042,7 @@ clientes (uso `clientes`, soporte@ con sus alias web@ y facturas@), para que nin
 sesión de agente tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 El de clientes se trata como el general. El «Responder a» de las propuestas es un
 alias que entrega también en el general, para leerlas a mano (Eduardo, 23-12-2026):
-esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación.
+esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación. Solo cuenta como copia si ese mismo mensaje (su `Message-ID`) ya se ha leído en captación: el «Para» lo escribe quien envía.
 
 - Se conectan en «Área de clientes» → «Buzones de respuestas», con la sesión del
   navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
