@@ -1,6 +1,7 @@
 import { CheckCircle2, ChevronDown } from 'lucide-react';
 import { cx } from '../../utils';
 import { Chip } from '../ui';
+import { useSinGuardar } from './PaginaPestanas';
 
 /* Piezas de «Ajustes» y «Área de clientes»: la tarjeta de una sección, con su ancla, las etiquetas de su cabecera y lo que va plegado. */
 
@@ -47,6 +48,7 @@ export function SettingsSection({
   pending?: boolean;
   children: React.ReactNode;
 }) {
+  useSinGuardar(!!pending);
   return (
     <section id={id} className="card scroll-mt-6 p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">

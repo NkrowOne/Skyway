@@ -4,12 +4,12 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
-import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
+import { PaginaPestanas, PanelPestana, useSinGuardar } from '../components/ajustes/PaginaPestanas';
 import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
-import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Tabs, Toggle, useFlash, useToast } from '../components/ui';
+import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -30,15 +30,11 @@ export default function AreaClientesPage() {
   const claves = useQuery({ queryKey: ['portal-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/portal-admin/keys') });
   const gestion = useQuery({ queryKey: ['gestion-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/gestion-admin/keys') });
   const mailway = useQuery({ queryKey: ['mailwayConfig'], queryFn: () => api.get<MailwayConfigView>('/mailway/config'), staleTime: 60_000 });
-  const [pestana, abrir] = usePestana(PESTANAS_AREA_CLIENTES);
   useAncla();
 
   return (
-    <div className="mx-auto max-w-[880px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader title="Área de clientes" className="mb-5" />
-      <Tabs enPagina conPanel tabs={[...PESTANAS_AREA_CLIENTES]} active={pestana} onChange={abrir} className="mb-6" />
-
-      <PanelPestana clave="general" abierta={pestana}>
+    <PaginaPestanas titulo="Área de clientes" pestanas={PESTANAS_AREA_CLIENTES}>
+      <PanelPestana clave="general">
         <Comprobacion
           perfil={perfil.data}
           portal={portal.data}
@@ -51,28 +47,28 @@ export default function AreaClientesPage() {
         <Autoservicio q={portal} />
       </PanelPestana>
 
-      <PanelPestana clave="claves" abierta={pestana}>
+      <PanelPestana clave="claves">
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
       </PanelPestana>
 
-      <PanelPestana clave="correos" abierta={pestana}>
+      <PanelPestana clave="correos">
         <BuzonesCaptacion />
         <CorreosNegocios web={portal.data?.publicUrl} />
       </PanelPestana>
 
-      <PanelPestana clave="contratos" abierta={pestana}>
+      <PanelPestana clave="contratos">
         <DocumentosLegales />
         <FirmaAutomatica />
         <CertificadosSupresion />
       </PanelPestana>
 
-      <PanelPestana clave="presupuestos" abierta={pestana}>
+      <PanelPestana clave="presupuestos">
         <AjustesPresupuestos />
         <AjustesRecomendaciones />
       </PanelPestana>
-    </div>
+    </PaginaPestanas>
   );
 }
 
@@ -266,11 +262,10 @@ function LogoCorreos({ custom }: { custom: boolean }) {
 function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [d, setD] = useState<PortalSettings | null>(null);
+  // Solo lo que se ha cambiado: «Gestiones disponibles para el cliente» guarda en los mismos ajustes y lo escrito aquí no se pierde.
+  const [cambios, setCambios] = useState<Partial<PortalSettings>>({});
+  const d = q.data ? { ...q.data, ...cambios } : null;
   const [saved, flash] = useFlash();
-  useEffect(() => {
-    if (q.data) setD(q.data);
-  }, [q.data]);
 
   const esUrl = (v: string) => !v.trim() || /^https?:\/\/[^\s/]+[^\s]*$/.test(v.trim());
   const sinBarra = (v: string) => v.trim().replace(/\/+$/, '');
@@ -292,14 +287,16 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
     onSuccess: (r) => {
       if (r && typeof r === 'object' && 'publicUrl' in r) queryClient.setQueryData(['portal-settings'], r);
       queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      setCambios({});
       flash();
       toast('Ajustes del Área de clientes guardados', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(q.data);
-  const set = (patch: Partial<PortalSettings>) => setD((prev) => (prev ? { ...prev, ...patch } : prev));
+  const dirty = !!q.data && (Object.keys(cambios) as (keyof PortalSettings)[]).some((k) => (cambios[k] ?? '') !== (q.data[k] ?? ''));
+  useSinGuardar(dirty);
+  const set = (patch: Partial<PortalSettings>) => setCambios((antes) => ({ ...antes, ...patch }));
 
   return (
     <section id="portal" className="card scroll-mt-20">
@@ -372,7 +369,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
           </div>
           <div className="flex justify-end gap-2">
             {dirty && (
-              <Button variant="ghost" onClick={() => setD(q.data!)}>
+              <Button variant="ghost" onClick={() => setCambios({})}>
                 Descartar
               </Button>
             )}
@@ -983,6 +980,8 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(b.buzon ?? '');
+  useEffect(() => setBuzon(b.buzon ?? ''), [b.buzon]);
+  useSinGuardar(buzon.trim().toLowerCase() !== (b.buzon ?? ''));
   const [quitando, setQuitando] = useState(false);
   const { titulo, texto } = TEXTO_BUZON[b.uso];
   // Una credencial que sigue activa en Mailway no se puede callar: hay que revocarla allí.
@@ -1004,7 +1003,6 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
     mutationFn: () => api.del<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}`),
     onSuccess: (r) => {
       setQuitando(false);
-      setBuzon('');
       poner(r);
       avisar('Buzón desconectado', r.sinRevocar);
     },
@@ -1032,9 +1030,11 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
           if (buzon.trim()) conectar.mutate();
         }}
       >
-        <Field label="Buzón en Mailway">
-          <input className="input w-72 max-w-full" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-        </Field>
+        <div className="w-full sm:w-72">
+          <Field label="Buzón en Mailway">
+            <input className="input" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+          </Field>
+        </div>
         <Button type="submit" loading={conectar.isPending} disabled={!buzon.trim()}>
           {b.buzon ? 'Volver a conectar' : 'Conectar'}
         </Button>
@@ -1124,6 +1124,7 @@ function AjustesPresupuestos() {
   };
   const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.cancelUnpaidDays && !errs.notifyEmail;
   const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(aDraft(q.data));
+  useSinGuardar(dirty);
 
   const guardar = useMutation({
     mutationFn: () =>
@@ -1386,6 +1387,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
   const errVersion = version.trim() === '' || /^[0-9A-Za-z][0-9A-Za-z.-]{0,39}$/.test(version.trim()) ? null : 'Letras, números, puntos y guiones';
   const errUrl = url.trim() === '' || /^https:\/\/[^\s@]+$/.test(url.trim()) ? null : 'Debe empezar por https://';
   const dirty = version.trim() !== doc.version || url.trim() !== doc.url;
+  useSinGuardar(dirty);
   const valido = version.trim() !== '' && url.trim() !== '' && !errVersion && !errUrl;
   const refrescar = () => queryClient.invalidateQueries({ queryKey: ['legal-documentos'] });
 

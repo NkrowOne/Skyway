@@ -4,6 +4,7 @@ import { AlertTriangle, ExternalLink, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CloudflareConfigView, CloudflareDnsRecord, CloudflareTestResult } from '../types';
 import { cx, safeHref, timeAgo } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { Pasos } from './ajustes/Seccion';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
@@ -30,6 +31,7 @@ export default function CloudflareSettings() {
   const [removeOpen, setRemoveOpen] = useState(false);
   const [test, setTest] = useState<{ ok: true; result: CloudflareTestResult } | { ok: false; message: string } | null>(null);
   const [saved, flashSaved] = useFlash();
+  useSinGuardar(!!token.trim());
 
   const config = useQuery({
     queryKey: ['cloudflareConfig'],

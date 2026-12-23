@@ -7,7 +7,7 @@ import AislamientoRed from '../components/AislamientoRed';
 import CopiasPanel from '../components/ajustes/CopiasPanel';
 import CuentasGithub from '../components/ajustes/CuentasGithub';
 import { PESTANAS_AJUSTES } from '../components/ajustes/pestanas';
-import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
+import { PaginaPestanas, PanelPestana } from '../components/ajustes/PaginaPestanas';
 import { ErrPill, OkPill, Plegado, SettingsSection } from '../components/ajustes/Seccion';
 import Sistema from '../components/ajustes/Sistema';
 import RegistrosContenedores from '../components/RegistrosContenedores';
@@ -23,7 +23,7 @@ import OrphanData from '../components/OrphanData';
 import { useAncla } from '../components/useAncla';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
-import { Button, EditorBar, ErrorState, Field, PageHeader, Skeleton, Tabs, useFlash, useToast } from '../components/ui';
+import { Button, EditorBar, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
 import type { Conexion } from '../conexiones';
 import { cx } from '../utils';
 
@@ -98,7 +98,6 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
   // Vuelta de github.com tras crear la App o instalarla: se avisa y se limpia la URL.
   useGithubReturnNotice();
-  const [pestana, abrir] = usePestana(PESTANAS_AJUSTES);
   useAncla();
   const [rootDomain, setRootDomain] = useState('');
   const [letsencryptEmail, setLetsencryptEmail] = useState('');
@@ -218,7 +217,6 @@ export default function SettingsPage() {
     };
   }, [settings.data, githubToken, telegramToken, githubIssuesToken, githubRepo, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
   const dirty = pending.domains || pending.github || pending.alerts;
-  const conCambios = new Set([pending.domains && 'dominios', pending.alerts && 'correo', pending.github && 'claves']);
 
   const discardSettings = () => {
     const s = settings.data?.settings;
@@ -300,19 +298,16 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[880px] flex-col px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        title="Ajustes"
-        actions={
-          <Link to="/connections" className="tap text-sm font-medium text-acc-soft hover:underline">
-            Estado de las conexiones
-          </Link>
-        }
-        className="mb-5"
-      />
-      <Tabs enPagina conPanel tabs={PESTANAS_AJUSTES.map((p) => ({ ...p, pendiente: conCambios.has(p.key) }))} active={pestana} onChange={abrir} className="mb-6" />
-
-      <PanelPestana clave="dominios" abierta={pestana}>
+    <PaginaPestanas
+      titulo="Ajustes"
+      acciones={
+        <Link to="/connections" className="tap text-sm font-medium text-acc-soft hover:underline">
+          Estado de las conexiones
+        </Link>
+      }
+      pestanas={PESTANAS_AJUSTES}
+    >
+      <PanelPestana clave="dominios">
         {settingsReady ? (
           <SettingsSection
             id="dominios-tls"
@@ -415,7 +410,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana clave="correo" abierta={pestana}>
+      <PanelPestana clave="correo">
         <SettingsSection
           id="mailway"
           icon={<Mail size={15} />}
@@ -529,7 +524,7 @@ export default function SettingsPage() {
         )}
       </PanelPestana>
 
-      <PanelPestana clave="claves" abierta={pestana}>
+      <PanelPestana clave="claves">
         <SettingsSection
           id="github"
           icon={<ModuleLogo kind="github" size={15} />}
@@ -653,7 +648,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana clave="copias" abierta={pestana}>
+      <PanelPestana clave="copias">
         <CopiasPanel />
 
         {/* Al lado de la copia del panel, que solo cubre skyway.db y vive en el
@@ -669,7 +664,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana clave="servidor" abierta={pestana}>
+      <PanelPestana clave="servidor">
         <Sistema />
 
         <SettingsSection
@@ -718,6 +713,6 @@ export default function SettingsPage() {
       </PanelPestana>
 
       <EditorBar dirty={dirty} saving={save.isPending} saved={saved} onSave={() => save.mutate()} onDiscard={discardSettings} saveLabel="Guardar ajustes" />
-    </div>
+    </PaginaPestanas>
   );
 }

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { DisponibilidadDominio, RegistradorAjustesView } from '../types';
 import { cx } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { Pasos } from './ajustes/Seccion';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
@@ -99,6 +100,8 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const guardar = useGuardar('Límites guardados.', flash);
   const topeCents = eurosACents(tope);
   const cambioCents = eurosACents(cambio);
+  const sinCambios = topeCents === ajustes.topeCents && cambioCents === ajustes.usdEurCents;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -123,7 +126,7 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ topeCents, usdEurCents: cambioCents })}
           loading={guardar.isPending}
-          disabled={!topeCents || !cambioCents || (topeCents === ajustes.topeCents && cambioCents === ajustes.usdEurCents)}
+          disabled={!topeCents || !cambioCents || sinCambios}
           success={hecho}
         >
           Guardar límites
@@ -135,7 +138,9 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
 
 function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const cf = ajustes.cloudflare;
-  const [accountId, setAccountId] = useState(cf.accountId ?? '');
+  const guardado = cf.accountId ?? '';
+  const [accountId, setAccountId] = useState(guardado);
+  useEffect(() => setAccountId(guardado), [guardado]);
   const [token, setToken] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
@@ -145,6 +150,8 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
     flash();
   });
   const faltaToken = !cf.configurado && !token.trim();
+  const sinCambios = !token.trim() && accountId.trim() === guardado;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -199,7 +206,7 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ cloudflare: { accountId: accountId.trim(), ...(token.trim() ? { token: token.trim() } : {}) } })}
           loading={guardar.isPending && !quitar}
-          disabled={!accountId.trim() || faltaToken || (!token.trim() && accountId.trim() === cf.accountId)}
+          disabled={!accountId.trim() || faltaToken || sinCambios}
           success={hecho}
         >
           Guardar
@@ -216,7 +223,9 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
 
 function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const dd = ajustes.dondominio;
-  const [usuario, setUsuario] = useState(dd.usuario ?? '');
+  const guardado = dd.usuario ?? '';
+  const [usuario, setUsuario] = useState(guardado);
+  useEffect(() => setUsuario(guardado), [guardado]);
   const [clave, setClave] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
@@ -226,6 +235,8 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
     flash();
   });
   const faltaClave = !dd.configurado && !clave.trim();
+  const sinCambios = !clave.trim() && usuario.trim() === guardado;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -275,7 +286,7 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ dondominio: { usuario: usuario.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) } })}
           loading={guardar.isPending && !quitar}
-          disabled={!usuario.trim() || faltaClave || (!clave.trim() && usuario.trim() === dd.usuario)}
+          disabled={!usuario.trim() || faltaClave || sinCambios}
           success={hecho}
         >
           Guardar
@@ -298,6 +309,7 @@ function ConectarRespuestas({ actual, children }: { actual: string | null; child
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(actual ?? '');
+  useEffect(() => setBuzon(actual ?? ''), [actual]);
   const conectar = useMutation({
     mutationFn: () => api.post<{ ok: boolean; ajustes: RegistradorAjustesView }>('/registrador/respuestas/conectar', { buzon: buzon.trim() }),
     onSuccess: (res) => {
@@ -306,17 +318,20 @@ function ConectarRespuestas({ actual, children }: { actual: string | null; child
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  useSinGuardar(buzon.trim().toLowerCase() !== (actual ?? ''));
   return (
     <div className="flex flex-wrap items-end gap-2">
-      <Field
-        label={
-          <span className="flex flex-wrap items-center gap-1.5">
-            Buzón en Mailway <Configurado si={actual !== null} />
-          </span>
-        }
-      >
-        <input className="input w-72 max-w-full" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-      </Field>
+      <div className="w-full sm:w-72">
+        <Field
+          label={
+            <span className="flex flex-wrap items-center gap-1.5">
+              Buzón en Mailway <Configurado si={actual !== null} />
+            </span>
+          }
+        >
+          <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+        </Field>
+      </div>
       <Button onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim() || buzon.trim() === actual}>
         {actual ? 'Cambiar' : 'Conectar'}
       </Button>
@@ -330,6 +345,12 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const [sessionUrl, setSessionUrl] = useState(r.sessionUrl ?? '');
   const [usuario, setUsuario] = useState(r.usuario ?? '');
   const [buzon, setBuzon] = useState(r.buzon ?? '');
+  // Conectar el buzón de Mailway, o desconectarlo, cambia también estos datos.
+  useEffect(() => {
+    setSessionUrl(r.sessionUrl ?? '');
+    setUsuario(r.usuario ?? '');
+    setBuzon(r.buzon ?? '');
+  }, [r.sessionUrl, r.usuario, r.buzon]);
   const [clave, setClave] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
@@ -340,6 +361,8 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
   });
   const faltaClave = !r.configurado && !clave.trim();
   const completo = sessionUrl.trim() && usuario.trim() && buzon.trim() && !faltaClave;
+  const sinCambios = !clave.trim() && sessionUrl.trim() === (r.sessionUrl ?? '') && usuario.trim() === (r.usuario ?? '') && buzon.trim() === (r.buzon ?? '');
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -399,7 +422,7 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
                 })
               }
               loading={guardar.isPending && !quitar}
-              disabled={!completo}
+              disabled={!completo || sinCambios}
               success={hecho}
             >
               Guardar
@@ -429,16 +452,18 @@ export function ComprobarDominio() {
           if (dominio.trim()) comprobar.mutate();
         }}
       >
-        <Field label="Dominio">
-          <input
-            className="input w-72 max-w-full font-mono text-xs"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="negocio.es"
-            value={dominio}
-            onChange={(e) => setDominio(e.target.value)}
-          />
-        </Field>
+        <div className="w-full sm:w-72">
+          <Field label="Dominio">
+            <input
+              className="input font-mono text-xs"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="negocio.es"
+              value={dominio}
+              onChange={(e) => setDominio(e.target.value)}
+            />
+          </Field>
+        </div>
         <Button type="submit" variant="secondary" loading={comprobar.isPending} disabled={!dominio.trim()}>
           Comprobar
         </Button>

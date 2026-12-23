@@ -5,6 +5,7 @@ import { Gift } from 'lucide-react';
 import { api } from '../../api';
 import { fecha } from '../../negocio';
 import { fmtMoney } from '../../utils';
+import { useSinGuardar } from '../ajustes/PaginaPestanas';
 import { Plegado } from '../ajustes/Seccion';
 import { Button, ErrorState, Field, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 
@@ -70,23 +71,25 @@ export function AjustesRecomendaciones() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const q = useQuery({ queryKey: ['recomendaciones'], queryFn: () => api.get<Respuesta & { recomendaciones: Recomendacion[] }>('/recomendaciones') });
+  // Solo los ajustes: una recomendación nueva en la lista no deshace lo que se está cambiando.
+  const guardados = q.data?.ajustes;
   const [form, setForm] = useState<Ajustes | null>(null);
   useEffect(() => {
-    if (q.data) setForm(q.data.ajustes);
-  }, [q.data]);
+    if (guardados) setForm(guardados);
+  }, [guardados]);
   const guardar = useMutation({
     mutationFn: ({ desde: _desde, ...a }: Ajustes) => api.put<Respuesta>('/recomendaciones/ajustes', a),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recomendaciones'] });
       toast('Ajustes guardados', 'ok');
     },
-    onError: (err: Error) => {
-      toast(err.message, 'err');
-      if (q.data) setForm(q.data.ajustes);
-    },
+    onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  const cambia = !!form && !!q.data && JSON.stringify(form) !== JSON.stringify(q.data.ajustes);
+  // Sin el orden de las webs: quitar una y volver a marcarla no es un cambio.
+  const comparable = (a: Ajustes) => JSON.stringify({ ...a, productosWeb: [...a.productosWeb].sort() });
+  const cambia = !!form && !!guardados && comparable(form) !== comparable(guardados);
+  useSinGuardar(cambia);
   const lista = q.data?.recomendaciones ?? [];
   const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], form?.productosWeb ?? []);
   const casillas = (servicios: ServicioWeb[]) => (
@@ -142,7 +145,7 @@ export function AjustesRecomendaciones() {
           </label>
           <fieldset>
             <legend className="text-sm">Webs que cuentan al contratarlas</legend>
-            {casillas(webs)}
+            {webs.length > 0 ? casillas(webs) : <p className="mt-2 text-xs text-subtle">No hay ninguna web en el catálogo.</p>}
             {extras.length > 0 && (
               <Plegado titulo="Otros servicios de web" className="mt-3">
                 {casillas(extras)}

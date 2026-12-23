@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { DockerUsage, SystemInfo } from '../../types';
 import { fmtBytes, fmtNum } from '../../utils';
 import { Button, ErrorState, Field, Skeleton, useToast } from '../ui';
+import { useSinGuardar } from './PaginaPestanas';
 import { ErrPill, OkPill, SettingsSection } from './Seccion';
 
 function StatTile({ label, value, sub }: { label: string; value: string; sub: string }) {
@@ -52,6 +53,8 @@ export default function Sistema() {
   const guardadas = settings.data?.settings.keepImages ?? '';
   const [keepImages, setKeepImages] = useState(guardadas);
   useEffect(() => setKeepImages(guardadas), [guardadas]);
+  const cambia = keepImages.trim() !== guardadas;
+  useSinGuardar(cambia);
   const saveKeepImages = useMutation({
     mutationFn: () => api.put('/settings', { keepImages: keepImages.trim() }),
     onSuccess: () => {
@@ -134,7 +137,7 @@ export default function Sistema() {
               variant="secondary"
               onClick={() => saveKeepImages.mutate()}
               loading={saveKeepImages.isPending}
-              disabled={keepImages.trim() === (settings.data?.settings.keepImages ?? '')}
+              disabled={!cambia}
             >
               Guardar
             </Button>

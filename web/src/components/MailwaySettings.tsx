@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronDown, ExternalLink, Trash2, Unplug } from 'lucide
 import { api, listarProyectos } from '../api';
 import { MailPlan, MailwayConfigView, MailwayTestResult } from '../types';
 import { cx, fmtBytes, safeHref, timeAgo } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { OkPill, Pasos } from './ajustes/Seccion';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
@@ -66,6 +67,7 @@ export default function MailwaySettings() {
   const dirty =
     !!config.data &&
     (baseUrl.trim() !== savedBaseUrl || serviceId !== savedServiceId || defaultPlanId !== savedDefaultPlanId || !!token.trim());
+  useSinGuardar(dirty);
 
   const save = useMutation({
     mutationFn: (body: { baseUrl?: string; serviceId?: string; token?: string; defaultPlanId?: string }) =>
