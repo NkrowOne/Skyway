@@ -140,7 +140,8 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
     olvidarAvisos(workspaceId);
     // La web y el correo sí vuelven también tras una cancelación: no se borró
     // nada, solo se pararon. Solo se arranca lo que paró el impago.
-    programarCorte(workspaceId, 'activo');
+    // Tras una cancelación el contrato ha terminado: cómo sigue lo acuerda una persona con el cliente.
+    programarCorte(workspaceId, 'activo', 'impago', { avisar: !wasCancelled && getBillingAutomation().emailOnOverdue });
   });
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
