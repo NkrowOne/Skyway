@@ -69,7 +69,7 @@ describe('avisos a la administración', () => {
     });
     try {
       savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
-      for (const id of ['encargo', 'dominios']) guardarDocumentoLegal(id, { version: '1.0', url: `https://www.nubimio.test/${id}` });
+      for (const id of ['encargo', 'dominios'] as const) guardarDocumentoLegal(id, { version: '1.0', url: `https://www.nubimio.test/${id}` });
       activarLegalWeb(true);
       setSetting('legal_web', JSON.stringify({ enlazada: true, leidaAt: Date.now() - 2 * HORA }));
       const leer = async (veces: number) => {
