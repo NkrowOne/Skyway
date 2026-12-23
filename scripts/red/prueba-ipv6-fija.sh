@@ -34,8 +34,8 @@ bien() { echo "  ✓ $1"; }
 mal() { echo "  ✗ $1"; fallos=$((fallos + 1)); }
 comprobar() { local que="$1"; shift; if "$@"; then bien "$que"; else mal "$que"; fi; }
 hasta() { local i; for ((i = 0; i < 20; i++)); do if "$@"; then return 0; fi; sleep 1; done; return 1; }
-dir() { ip -6 -o addr show dev "$IF" scope global | grep "$1" | grep -q '2001:db8:5:'; }
-automatica() { dir ' dynamic' && ip -6 route show default dev "$IF" | grep -q 'proto ra'; }
+# Lista: ya recibida del router y comprobada por el núcleo (deja de ser provisional).
+automatica() { ip -6 -o addr show dev "$IF" scope global | grep '2001:db8:5:' | grep ' dynamic' | grep -qv ' tentative' && ip -6 route show default dev "$IF" | grep -q 'proto ra'; }
 fija() { ip -6 -o addr show dev "$IF" scope global | grep '2001:db8:5:' | grep -qv ' dynamic' && ip -6 route show default dev "$IF" | grep -q 'via fe80::1 '; }
 orden() { env SKYWAY_RED_INTERFAZ="$IF" SKYWAY_RED_PAUSA=1 bash scripts/red/ipv6-fija.sh "$@"; }
 
