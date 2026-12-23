@@ -643,6 +643,7 @@ export default function ProjectPage() {
               <button
                 type="button"
                 onClick={() => setMenuOpen((o) => !o)}
+                aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className="press flex h-11 min-w-11 items-center justify-center rounded-lg border border-line bg-surface2 text-txt sm:h-8 sm:min-w-8"
                 title="Más acciones del proyecto"
