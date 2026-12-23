@@ -19,6 +19,13 @@ vi.mock('../src/mailer', async (importOriginal) => {
   };
 });
 
+/** Dominios cuyo correo lleva la propia cuenta: con ella suspendida, sus buzones están cerrados. */
+const propios = vi.hoisted(() => new Set<string>());
+vi.mock('../src/cuentacorreo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/cuentacorreo')>()),
+  vistaCorreoCuenta: async () => ({ enabled: true, domains: [...propios].map((domain) => ({ domain })) }),
+}));
+
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
@@ -361,7 +368,7 @@ describe('aviso de impago al cliente', () => {
         ws,
       );
     const abierta = (ws: string) => listWorkspaceAlerts(ws, true).find((a) => a.type === 'overdue_held');
-    const ficha = async (ws: string): Promise<boolean> => (await call('GET', `/api/workspaces/${ws}`)).json.workspace.overdue_notice_returned;
+    const ficha = async (ws: string): Promise<string | null> => (await call('GET', `/api/workspaces/${ws}`)).json.workspace.overdue_notice_issue;
     const confirmar = async (ws: string, h: Record<string, string>): Promise<number> =>
       (await app.inject({ method: 'POST', url: `/api/workspaces/${ws}/overdue-notice/confirm`, headers: h })).statusCode;
 
@@ -370,9 +377,9 @@ describe('aviso de impago al cliente', () => {
       await facturaVencida(ws, 5000, 0);
       const t0 = Date.now();
       await ciclo(t0);
-      expect(await ficha(ws)).toBe(false);
+      expect(await ficha(ws)).toBeNull();
       expect(devolver(ws)).toBe(1);
-      expect(await ficha(ws)).toBe(true);
+      expect(await ficha(ws)).toBe('devuelto');
       // Ni el segundo aviso ni el primero vuelven a una dirección que no recibe.
       await ciclo(t0 + 8 * DAY);
       await ciclo(t0 + 20 * DAY);
@@ -384,7 +391,7 @@ describe('aviso de impago al cliente', () => {
       await ciclo(t0 + 21 * DAY);
       expect(avisosA('nuevo@devuelto.test')).toHaveLength(1);
       expect(String(avisosA('nuevo@devuelto.test')[0].msg.text)).toContain(`Suspensión prevista: ${dia(t0 + 28 * DAY)}`);
-      expect(await ficha(ws)).toBe(false);
+      expect(await ficha(ws)).toBeNull();
       await ciclo(t0 + 28 * DAY - 1);
       expect(getWorkspace(ws)?.dunning_stage).toBe(1);
       await ciclo(t0 + 28 * DAY);
@@ -404,10 +411,60 @@ describe('aviso de impago al cliente', () => {
       smtp.fallar = false;
       await ciclo(t0 + 15 * DAY + 1000);
       expect(avisosA('nuevo@devcaido.test')).toHaveLength(0);
-      expect(await ficha(ws)).toBe(true);
+      expect(await ficha(ws)).toBe('devuelto');
       await ciclo(t0 + 16 * DAY);
       expect(avisosA('nuevo@devcaido.test')).toHaveLength(1);
       expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    });
+
+    it('si su correo es uno de los buzones suspendidos, no se envía ahí: espera a otra dirección o a una persona', async () => {
+      const ws = await cuenta('Buzón propio', 'hola@buzonpropio.test');
+      propios.add('buzonpropio.test');
+      await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      // Con la web y el correo activos, su propio buzón vale.
+      expect(avisosA('hola@buzonpropio.test')).toHaveLength(1);
+      await ciclo(t0 + 14 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      const antes = avisosA('hola@buzonpropio.test').length;
+      expect(await ficha(ws)).toBe('buzon_cerrado');
+      // La administración lo sabe ese mismo día, no al cumplirse el plazo.
+      expect(listWorkspaceAlerts(ws, true).find((a) => a.type === 'overdue_notice_failed')?.explanation).toMatch(/^Los buzones de la cuenta están cerrados/);
+      await ciclo(t0 + 70 * DAY);
+      expect(abierta(ws)?.explanation).toMatch(/buzones de su cuenta/);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(avisosA('hola@buzonpropio.test')).toHaveLength(antes);
+
+      expect((await call('PATCH', `/api/workspaces/${ws}`, { billingEmail: 'personal@otro.test' })).status).toBe(200);
+      await ciclo(t0 + 71 * DAY);
+      expect(avisosA('personal@otro.test')).toHaveLength(1);
+      expect(await ficha(ws)).toBeNull();
+      await ciclo(t0 + 101 * DAY - 1);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      await ciclo(t0 + 101 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(3);
+    });
+
+    it('avisado por otra vía con el buzón cerrado: se confirma y cuentan 30 días', async () => {
+      const ws = await cuenta('Buzón propio y teléfono', 'hola@buzontel.test');
+      propios.add('buzontel.test');
+      await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      await ciclo(t0 + 14 * DAY);
+      expect(await ficha(ws)).toBe('buzon_cerrado');
+      const ahora = Date.now();
+      expect(await confirmar(ws, sesion)).toBe(200);
+      expect(await ficha(ws)).toBeNull();
+      const fila = negocioGet<{ limite_en: number }>('SELECT limite_en FROM avisos_impago WHERE workspace_id = ? AND etapa = 2', ws)!;
+      expect(fila.limite_en).toBeGreaterThanOrEqual(ahora + 30 * DAY);
+      await ciclo(Math.max(fila.limite_en, t0 + 44 * DAY));
+      expect(getWorkspace(ws)?.dunning_stage).toBe(3);
+      // El aviso de la cancelación tampoco llega: una persona lo ve y lo confirma.
+      expect(await ficha(ws)).toBe('buzon_cerrado');
+      expect(await confirmar(ws, sesion)).toBe(200);
+      expect(await ficha(ws)).toBeNull();
     });
 
     it('el fin del contrato también espera, y una persona lo confirma con 30 días por delante', async () => {
@@ -428,7 +485,7 @@ describe('aviso de impago al cliente', () => {
       expect(await confirmar(ws, headers)).toBe(403);
       const ahora = Date.now();
       expect(await confirmar(ws, sesion)).toBe(200);
-      expect(await ficha(ws)).toBe(false);
+      expect(await ficha(ws)).toBeNull();
       expect(await confirmar(ws, sesion)).toBe(409);
       const fila = negocioGet<{ limite_en: number }>('SELECT limite_en FROM avisos_impago WHERE workspace_id = ? AND etapa = 2', ws)!;
       expect(fila.limite_en).toBeGreaterThanOrEqual(ahora + 30 * DAY);

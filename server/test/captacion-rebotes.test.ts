@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { esperaPorAvisoDevuelto } from '../src/avisosimpago';
+import { avisoSinRecibir } from '../src/avisosimpago';
 import { rebotesTick } from '../src/captacionrebotes';
 import { respuestasCaptacionTick } from '../src/captacionrespuestas';
 import { tipoDeEntrega } from '../src/correosdevueltos';
@@ -312,10 +312,10 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
       Date.now() - DIA,
       Date.now() + 13 * DIA,
     );
-    expect(esperaPorAvisoDevuelto(cuenta, 1)).toBe(false);
+    expect(avisoSinRecibir(cuenta, 1)).toBeNull();
     vuelve();
     await respuestasCaptacionTick();
-    expect(esperaPorAvisoDevuelto(cuenta, 1)).toBe(true);
+    expect(avisoSinRecibir(cuenta, 1)).toBe('devuelto');
     expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/El corte por impago espera mientras tanto\.$/) });
     negocioRun('UPDATE workspaces SET dunning_stage = 0 WHERE id = ?', cuenta);
     negocioRun('DELETE FROM avisos_impago');

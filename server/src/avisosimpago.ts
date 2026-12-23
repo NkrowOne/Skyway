@@ -10,7 +10,8 @@
  * de la fecha que ese aviso le da. Mientras no salga, se reintenta y se alerta a
  * la administración. Un aviso que vuelve sin entregar no ha avisado a nadie: el
  * corte espera a que salga a otra dirección de la cuenta o a que una persona
- * confirme que el cliente está avisado (Legal, 23-12-2026). Nunca lanza ni
+ * confirme que el cliente está avisado (Legal, 23-12-2026). Con la cuenta
+ * suspendida, tampoco vale uno de sus buzones: están cerrados. Nunca lanza ni
  * detiene el ciclo.
  */
 import { auditSystem } from './audit';
@@ -19,6 +20,8 @@ import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail, s
 import { getBillingProfile } from './company';
 import { mailReady, ultimoEnvio } from './correo';
 import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
+import { corteDeCuenta } from './cortado';
+import { direccionDeAviso } from './direccionaviso';
 import { InvoiceLine, InvoiceRow } from './types';
 import { conceptoTransferencia, safeParse, titularCuenta } from './util';
 
@@ -65,11 +68,13 @@ interface FilaAviso {
   limite_en: number | null;
   /** Dirección que devolvió el aviso; null si no ha vuelto (`correosdevueltos.ts`). */
   devuelto_de: string | null;
+  /** No se pudo enviar: la única dirección del cliente es un buzón de su cuenta, y está cerrado. */
+  buzon_cerrado: number;
 }
 
 function filaAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string): FilaAviso | undefined {
   return negocioGet<FilaAviso>(
-    `SELECT a.intento_en, a.enviado_en, a.limite_en, m.to_addr AS devuelto_de
+    `SELECT a.intento_en, a.enviado_en, a.limite_en, a.buzon_cerrado, m.to_addr AS devuelto_de
        FROM avisos_impago a LEFT JOIN mail_log m ON m.id = a.correo_id AND m.devuelto_at IS NOT NULL
       WHERE a.workspace_id = ? AND a.etapa = ? AND a.invoice_id = ?`,
     workspaceId,
@@ -82,22 +87,24 @@ function filaAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string): 
  * En qué punto está el aviso que autoriza el paso siguiente. Va por factura: el
  * aviso de una factura ya pagada no vale para cortar por otra.
  */
-export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string, nowMs: number): 'sin_enviar' | 'devuelto' | 'en_plazo' | 'cumplido' {
+export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string, nowMs: number): 'sin_enviar' | 'buzon_cerrado' | 'devuelto' | 'en_plazo' | 'cumplido' {
   const f = filaAviso(workspaceId, etapa, invoiceId);
+  if (f?.buzon_cerrado) return 'buzon_cerrado';
   if (!f?.enviado_en || f.limite_en === null) return 'sin_enviar';
   if (f.devuelto_de !== null) return 'devuelto';
   return nowMs >= f.limite_en ? 'cumplido' : 'en_plazo';
 }
 
-/** Si el aviso de la etapa en la que está la cuenta ha vuelto sin entregar y el paso siguiente espera por eso. */
-export function esperaPorAvisoDevuelto(workspaceId: string, etapa: number): boolean {
-  if (etapa !== 1 && etapa !== 2) return false;
-  return !!negocioGet(
-    `SELECT 1 FROM avisos_impago a JOIN mail_log m ON m.id = a.correo_id
-      WHERE a.workspace_id = ? AND a.etapa = ? AND m.devuelto_at IS NOT NULL`,
+/** Por qué el cliente no tiene el aviso de la etapa en la que está su cuenta, si depende de una persona. */
+export function avisoSinRecibir(workspaceId: string, etapa: number): 'devuelto' | 'buzon_cerrado' | null {
+  const f = negocioGet<{ buzon_cerrado: number }>(
+    `SELECT a.buzon_cerrado FROM avisos_impago a LEFT JOIN mail_log m ON m.id = a.correo_id
+      WHERE a.workspace_id = ? AND a.etapa = ? AND (a.buzon_cerrado = 1 OR (a.etapa < 3 AND m.devuelto_at IS NOT NULL))
+      ORDER BY a.buzon_cerrado DESC LIMIT 1`,
     workspaceId,
     etapa,
   );
+  return f ? (f.buzon_cerrado ? 'buzon_cerrado' : 'devuelto') : null;
 }
 
 /**
@@ -107,7 +114,13 @@ export function esperaPorAvisoDevuelto(workspaceId: string, etapa: number): bool
  */
 export function confirmarAvisado(workspaceId: string, nowMs: number): boolean {
   return transaction(() => {
-    const confirmados = negocioRun(
+    const sinBuzon = negocioRun(
+      `UPDATE avisos_impago SET buzon_cerrado = 0, enviado_en = ?, limite_en = CASE etapa WHEN 2 THEN ? END WHERE workspace_id = ? AND buzon_cerrado = 1`,
+      nowMs,
+      nowMs + MARGEN_FIN_TRAS_DEVOLUCION_MS,
+      workspaceId,
+    );
+    const confirmados = sinBuzon + negocioRun(
       `UPDATE avisos_impago SET correo_id = NULL, limite_en = MAX(limite_en, ? + CASE etapa WHEN 2 THEN ? ELSE ? END)
         WHERE workspace_id = ? AND limite_en IS NOT NULL AND correo_id IN (SELECT id FROM mail_log WHERE workspace_id = ? AND devuelto_at IS NOT NULL)`,
       nowMs,
@@ -120,6 +133,7 @@ export function confirmarAvisado(workspaceId: string, nowMs: number): boolean {
     // La fecha ha cambiado: el segundo aviso, si toca, sale con la nueva.
     negocioRun('DELETE FROM recordatorios_impago WHERE workspace_id = ?', workspaceId);
     resolveAlertsByDedupe(claveCorteRetenido(workspaceId));
+    resolveAlertsByDedupe(`ws:${workspaceId}:overdue_notice_failed`);
     return true;
   });
 }
@@ -221,7 +235,7 @@ export function pedirAviso(a: Omit<AvisoImpago, 'limiteMs' | 'intentoMs'>, pasoS
     factura,
     nowMs,
   );
-  const margenMs = devueltoDe !== null && a.etapa === 2 ? MARGEN_FIN_TRAS_DEVOLUCION_MS : MARGEN_AVISO_MS;
+  const margenMs = (devueltoDe !== null || f?.buzon_cerrado) && a.etapa === 2 ? MARGEN_FIN_TRAS_DEVOLUCION_MS : MARGEN_AVISO_MS;
   const limiteMs = pasoSiguienteMs === null ? null : Math.max(pasoSiguienteMs, nowMs + margenMs);
   void enviarAvisoDeImpago({ ...a, limiteMs, intentoMs: nowMs })
     .then((enviado) => {
@@ -229,7 +243,7 @@ export function pedirAviso(a: Omit<AvisoImpago, 'limiteMs' | 'intentoMs'>, pasoS
       // Si entretanto ha pagado, la fila ya no está y no hay nada que anotar.
       transaction(() => {
         negocioRun(
-          'UPDATE avisos_impago SET enviado_en = ?, limite_en = ?, correo_id = ? WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND intento_en = ?',
+          'UPDATE avisos_impago SET enviado_en = ?, limite_en = ?, correo_id = ?, buzon_cerrado = 0 WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND intento_en = ?',
           nowMs,
           limiteMs,
           ultimoEnvio(a.workspaceId, TIPO_CORREO),
@@ -392,7 +406,8 @@ export function textoAvisoImpago(
 export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
   const ws = getWorkspace(a.workspaceId);
   if (!ws || a.vencidas.length === 0 || a.saldoCents <= 0) return false;
-  const destino = ws.billing_email?.trim() ?? '';
+  let destino = ws.billing_email?.trim() ?? '';
+  let buzonCerrado = false;
   const fallo = (detalle: string): false => {
     auditSystem('overdue_notice_failed', `${ws.name}: ${detalle.slice(0, 200)}`, { type: 'workspace', id: ws.id });
     fireWorkspaceAlert({
@@ -401,7 +416,9 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       type: 'overdue_notice_failed',
       title: a.recordatorio ? `No se pudo enviar el segundo aviso de impago a ${ws.name}` : `No se pudo avisar del impago a ${ws.name}`,
       message: detalle.slice(0, 300),
-      explanation: a.recordatorio
+      explanation: buzonCerrado
+        ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso saldrá, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
+        : a.recordatorio
         ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
         : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
       dedupeKey: a.recordatorio ? claveFalloRecordatorio(ws.id) : `ws:${ws.id}:overdue_notice_failed`,
@@ -413,6 +430,15 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     if (!mailReady()) return fallo('No hay correo saliente configurado.');
     // La forma de la dirección la valida `sendBrandMail`.
     if (!destino) return fallo('La cuenta no tiene correo de facturación.');
+    if (a.etapa >= 2 || corteDeCuenta(ws.id) !== null) {
+      const d = await direccionDeAviso(ws);
+      if (d.correo === null) {
+        buzonCerrado = true;
+        negocioRun('UPDATE avisos_impago SET buzon_cerrado = 1 WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND enviado_en IS NULL', ws.id, a.etapa, a.vencidas[0].id);
+        return fallo('El correo del cliente es uno de los buzones de su cuenta y no podría leer el aviso.');
+      }
+      if (d.buzonPropio) destino = d.correo;
+    }
     const profile = getBillingProfile();
     const marca = brandName();
     const texto = textoAvisoImpago(a, marca);

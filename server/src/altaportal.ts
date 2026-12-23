@@ -42,10 +42,10 @@ function pendienteDe(a: AltaRow): PendienteAlta[] {
   return p;
 }
 
-/** Las altas de la cuenta, de la más reciente a la más antigua; las canceladas no se enseñan. */
+/** Las altas de la cuenta, de la más reciente a la más antigua; las canceladas y las que detuvo el fin del contrato no se enseñan. */
 export function altasDeCuenta(workspaceId: string, ahora = Date.now()): AltaPortal[] {
   return listAltas({ workspaceId })
-    .filter((a) => a.estado !== 'cancelada')
+    .filter((a) => vistaPortal(a).estado !== 'cancelada')
     .slice(0, MAX_ALTAS)
     .map((a) => ({
       id: a.id,

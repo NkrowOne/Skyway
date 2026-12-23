@@ -14,7 +14,7 @@
  */
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { createInvoice, getPlan, getWorkspace, negocioAll } from './db';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
 import { parseProvision } from './provision';
 import { LineDraft, applyAccountDiscount, computeTotals, legalMention } from './routes/billing';
 import type { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
@@ -153,6 +153,14 @@ export function anualidadDeCaducidad(c: Pick<CuotaDominio, 'id' | 'started_at' |
   return null;
 }
 
+/**
+ * ¿Termina el contrato antes de que caduque el dominio? Entonces no se factura
+ * otro año y su titular recibe los avisos de caducidad. Si caduca antes, se
+ * renueva como siempre: la web y el correo lo necesitan hasta el último día.
+ */
+export const terminaAntesDeCaducar = (workspaceId: string, expiraMs: number): boolean =>
+  !!negocioGet('SELECT 1 FROM contratos_fin_previsto WHERE workspace_id = ? AND fin_at < ?', workspaceId, expiraMs);
+
 type LineaConCuota = Pick<InvoiceLine, 'label' | 'kind' | 'annualFee'>;
 
 const lineasDe = (inv: { lines: string }): LineaConCuota[] => {
@@ -190,7 +198,7 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     const d = dominios.get(c.id);
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
-    if (vence === null) continue;
+    if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;
     // Manda lo primero que llegue: el aniversario o la caducidad que da el registrador.
     const limite = caduca ? Math.min(vence, caduca) : vence;
     if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;

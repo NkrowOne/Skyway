@@ -37,7 +37,7 @@ import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { paradaIaInterna } from './iainterna';
 import { mailwayConfigured } from './mailway';
-import { contratosPorRevisar } from './fincontrato';
+import { ContratoPorRevisar, contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
@@ -1016,23 +1016,46 @@ function recogerContratosTerminados(ahora: number): Borrador[] {
   });
 }
 
-/** Contratos con fin que no se ha aplicado y que decide una persona (`contratosPorRevisar`). */
+const FIN_POR_REVISAR: Record<ContratoPorRevisar['motivo'], { tipo: string; titulo: string; detalle: (fecha: string) => string }> = {
+  en_marcha: {
+    tipo: 'contrato_con_servicios',
+    titulo: 'Contrato terminado con servicios activos',
+    detalle: (f) => `El contrato terminó el ${f} y la web o el correo siguen activos. Revisa la cuenta y retira los servicios si procede.`,
+  },
+  sin_aplicar: {
+    tipo: 'fin_contrato_sin_aplicar',
+    titulo: 'Fin de contrato sin aplicar',
+    detalle: (f) => `La fecha de fin era el ${f}, pero el cliente ha contratado otro servicio después. Termina el contrato o anula la fecha.`,
+  },
+  sin_avisar: {
+    tipo: 'fin_contrato_sin_aviso',
+    titulo: 'Fin de contrato sin aviso al cliente',
+    detalle: (f) => `El cliente no ha recibido el aviso del fin de sus servicios, con fecha ${f}. Indica otra dirección o anota cómo se le ha avisado.`,
+  },
+  alta_a_medias: {
+    tipo: 'fin_contrato_alta_a_medias',
+    titulo: 'Contrato terminado con un alta sin terminar',
+    detalle: (f) => `El contrato terminó el ${f} y el alta que pagó el cliente está detenida. Devuelve la parte no entregada y cancela el alta, o anula el fin.`,
+  },
+};
+
+/** Contratos con fin que decide una persona (`contratosPorRevisar`). */
 function recogerFinesPorRevisar(ahora: number): Borrador[] {
-  return contratosPorRevisar(ahora).map((c): Borrador => ({
-    id: `fin-contrato-revisar:${c.id}`,
-    tipo: c.motivo === 'en_marcha' ? 'contrato_con_servicios' : 'fin_contrato_sin_aplicar',
-    grupo: 'facturacion',
-    gravedad: 'atencion',
-    titulo: `${c.motivo === 'en_marcha' ? 'Contrato terminado con servicios activos' : 'Fin de contrato sin aplicar'}: ${c.nombre}`,
-    detalle:
-      c.motivo === 'en_marcha'
-        ? `El contrato terminó el ${fechaCorreo(c.desde)} y la web o el correo siguen activos. Revisa la cuenta y retira los servicios si procede.`
-        : `La fecha de fin era el ${fechaCorreo(c.desde)}, pero el cliente ha contratado otro servicio después. Termina el contrato o anula la fecha.`,
-    cuenta: { id: c.id, nombre: c.nombre },
-    enlace: `/workspaces/${c.id}?tab=datos`,
-    accion: 'Abrir la cuenta',
-    desde: c.desde,
-  }));
+  return contratosPorRevisar(ahora).map((c): Borrador => {
+    const t = FIN_POR_REVISAR[c.motivo];
+    return {
+      id: `fin-contrato-${c.motivo === 'sin_avisar' || c.motivo === 'alta_a_medias' ? c.motivo.replaceAll('_', '-') : 'revisar'}:${c.id}`,
+      tipo: t.tipo,
+      grupo: 'facturacion',
+      gravedad: 'atencion',
+      titulo: `${t.titulo}: ${c.nombre}`,
+      detalle: `${t.detalle(fechaCorreo(c.desde))}${c.dominio ? ` La compra de ${c.dominio} quedó sin confirmar: compruébala en el registrador.` : ''}`,
+      cuenta: { id: c.id, nombre: c.nombre },
+      enlace: `/workspaces/${c.id}?tab=datos`,
+      accion: 'Abrir la cuenta',
+      desde: c.desde,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

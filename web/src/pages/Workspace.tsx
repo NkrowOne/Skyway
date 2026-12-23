@@ -1057,10 +1057,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
       {dunLabel && (
         <div className={cx('flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
           <span className="font-semibold">{dunLabel}.</span>
-          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_returned ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
+          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_issue ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
         </div>
       )}
-      {isAdmin && ws.overdue_notice_returned && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} onChanged={invalidate} />}
+      {isAdmin && ws.overdue_notice_issue && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} motivo={ws.overdue_notice_issue} onChanged={invalidate} />}
       {alerts.length > 0 && (
         <section className="card overflow-hidden">
           <h2 className="border-b border-line px-4 py-2.5 eyebrow text-subtle">Avisos de la cuenta</h2>

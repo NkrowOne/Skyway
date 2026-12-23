@@ -61,6 +61,7 @@ import {
   insertPortalKey,
   listDeployments,
   listInvoices,
+  negocioGet,
   negocioRun,
   setSetting,
   setServiceStopped,
@@ -310,10 +311,11 @@ describe('datos extremos', () => {
 
   it('una cuenta sin servicios, sin cuotas y sin correo de facturación también termina', async () => {
     const ws = createWorkspaceRow(`Ñandú «Talleres & Hijos» ${'largo '.repeat(20)}`.trim(), { billing_day: 28 });
-    const r = await pedir('POST', `/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name });
-    expect([r.status, r.json]).toEqual([200, { finAt: Date.now(), avisado: false, previsto: false }]);
+    expect((await pedir('POST', `/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json).toMatchObject({ code: 'notice_address_needed', error: expect.stringMatching(/^La cuenta no tiene ningún correo/) });
+    const r = await pedir('POST', `/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name, noticeVia: 'En persona, hoy' });
+    expect([r.status, r.json]).toEqual([200, { finAt: Date.now(), avisado: true, previsto: false }]);
     await tareas();
-    expect((await pedir('GET', `/api/workspaces/${ws.id}/supresion`, admin())).json).toMatchObject({ avisado: false, servicios: { web: false, correo: false, ia: false } });
+    expect((await pedir('GET', `/api/workspaces/${ws.id}/supresion`, admin())).json).toMatchObject({ avisado: true, servicios: { web: false, correo: false, ia: false } });
     expect((await pedir('POST', `/api/workspaces/${ws.id}/fin-contrato/deshacer`, admin(), { confirm: ws.name })).json).toEqual({ cuotas: 0, avisado: false });
   });
 
@@ -342,7 +344,7 @@ describe('termina en una fecha', () => {
     expect([r.status, r.json]).toEqual([200, { finAt: Date.UTC(2028, 0, 25, 23) - 1, avisado: true, previsto: true }]);
     expect(correos(c, 'legal_fin_previsto')[0].paragraphs[0]).toBe('Los servicios de tu cuenta terminarán el 25 de enero de 2028. Hasta ese día, tu web y tu correo seguirán activos.');
     expect(await area(c)).toMatchObject({ at: r.json.finAt, ended: false });
-    expect(await ficha(c)).toMatchObject({ finContrato: null, finPrevisto: r.json.finAt, finMaximo: '2028-02-09', anualidades: [{ venceAt: new Date(2028, 0, 26).getTime() }] });
+    expect(await ficha(c)).toMatchObject({ finContrato: null, finPrevisto: r.json.finAt, finMaximo: '2029-01-09', pagadoHasta: '2028-01-25', anualidades: [{ venceAt: new Date(2028, 0, 26).getTime(), anualCents: 3900, facturada: null }] });
     vi.setSystemTime(Date.UTC(2028, 0, 25, 22, 50));
     await tareas();
     expect(estado(c)).toEqual(EN_MARCHA);
@@ -358,15 +360,15 @@ describe('termina en una fecha', () => {
     expect(listInvoices(c.ws.id).flatMap((f) => JSON.parse(f.lines)).filter((l: Json) => /anual/.test(l.label))).toEqual([]);
   });
 
-  it('solo de hoy a 30 días, y con el nombre de la cuenta', async () => {
+  it('de hoy al mismo día del año que viene, y con el nombre de la cuenta', async () => {
     const c = await cuenta();
     vi.setSystemTime(Date.UTC(2028, 1, 20, 10));
-    for (const date of ['2028-02-19', '2028-03-22', '2028-02-30']) expect([date, (await fin(c, date)).json.code]).toEqual([date, 'invalid_end_date']);
+    for (const date of ['2028-02-19', '2029-02-20', '2028-02-30']) expect([date, (await fin(c, date)).json.code]).toEqual([date, 'invalid_end_date']);
     expect((await pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato`, admin(), { confirm: 'otra', date: '2028-02-25' })).json.code).toBe('confirm_mismatch');
     expect((await pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato`, token, { confirm: c.nombre })).status).toBe(403);
     expect((await pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato/deshacer`, token, { confirm: c.nombre })).status).toBe(403);
     vi.setSystemTime(Date.now() + 61_000);
-    expect((await fin(c, '2028-03-21')).status).toBe(200);
+    expect((await fin(c, '2029-02-19')).status).toBe(200);
     // Hoy termina hoy.
     expect((await fin(c, '2028-02-20')).json.previsto).toBe(false);
   });
@@ -391,6 +393,148 @@ describe('termina en una fecha', () => {
     expect(estado(c)).toEqual(EN_MARCHA);
     const p = (await listarPendientes()).pendientes.filter((x) => x.cuenta?.id === c.ws.id && x.id.startsWith('fin-contrato'));
     expect(p.map((x) => x.tipo)).toEqual(['fin_contrato_sin_aplicar']);
+  });
+});
+
+describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026)', () => {
+  const anuales = (c: Cuenta) => listInvoices(c.ws.id).filter((f) => f.status !== 'void').flatMap((f) => JSON.parse(f.lines) as Json[]).filter((l) => /yearly/.test(l.label));
+  /** Una cuenta cuya cuota anual lleva casi un año: vence dentro de `faltan` días. */
+  async function conAnual(faltan: number, cents = 36500) {
+    const c = await cuenta();
+    vi.setSystemTime(Date.now() + 365 * DIA);
+    updateWorkspace(c.ws.id, { last_billed_period_end: Date.now() });
+    const id = c.cuota(cents, 'yearly', new Date(new Date(Date.now() + faltan * DIA).setFullYear(new Date(Date.now() + faltan * DIA).getFullYear() - 1)).getTime());
+    return { ...c, anual: id };
+  }
+  const enDias = (dias: number) => new Date(Date.now() + dias * DIA).toISOString().slice(0, 10);
+  /** Pasan los días, con las tareas en marcha y el cliente al corriente de pago. */
+  async function pasar(dias: number) {
+    for (let d = 0; d < dias; d++) {
+      vi.setSystemTime(Date.now() + DIA);
+      await tareas();
+      negocioRun("UPDATE workspace_invoices SET status = 'paid', paid_at = ? WHERE status = 'issued'", Date.now());
+    }
+  }
+
+  it('se propone el final de lo pagado; con el traslado dentro de los 30 días siguientes no se cobra nada', async () => {
+    const c = await conAnual(10);
+    const f = await ficha(c);
+    expect(f.pagadoHasta).toBe(enDias(9));
+    expect(f.anualidades).toMatchObject([{ dominio: false, anualCents: 36500 }]);
+    await fin(c, enDias(35));
+    expect(correos(c, 'legal_fin_previsto')[0].paragraphs.join(' ')).toMatch(/Tu cuota anual de «Cuota yearly \d+» vence el .+\. No te cobraremos otro año\. Si necesitas otra fecha/);
+    expect((await ficha(c)).anualidades).toHaveLength(1);
+    await pasar(45);
+    expect(finDeContrato(c.ws.id)).not.toBeNull();
+    expect(anuales(c)).toEqual([]);
+  });
+
+  it('pasados los 30 días, cobra solo los que faltan hasta el fin y el cliente lo sabe antes', async () => {
+    const c = await conAnual(5);
+    await fin(c, enDias(45));
+    expect(correos(c, 'legal_fin_previsto')[0].paragraphs.join(' ')).toMatch(/No te cobraremos otro año ni los 30 días siguientes\. Los 1[01] días restantes hasta la fecha de fin tienen un coste de 1[01],00\u00a0€ \+ IVA\./);
+    await pasar(80);
+    const lineas = anuales(c);
+    expect(lineas).toHaveLength(1);
+    expect(lineas[0].label).toMatch(/: 1[01] días hasta el fin del contrato$/);
+    expect([1000, 1100]).toContain(lineas[0].amountCents);
+  });
+
+  it('si el fin se anula antes de la fecha, el año que venció se cobra entero y una sola vez', async () => {
+    const c = await conAnual(5);
+    await fin(c, enDias(30));
+    await pasar(12);
+    expect(anuales(c)).toEqual([]);
+    expect((await deshacer(c)).status).toBe(200);
+    await pasar(60);
+    expect(anuales(c).map((l) => l.amountCents)).toEqual([36500]);
+  });
+
+  it('si se anula después del fin, los días ya facturados se descuentan del año', async () => {
+    const c = await conAnual(3);
+    await fin(c, enDias(50));
+    await pasar(52);
+    expect(finDeContrato(c.ws.id)).not.toBeNull();
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await deshacer(c)).status).toBe(200);
+    await pasar(60);
+    expect(anuales(c).map((l) => l.amountCents).sort((x, y) => x - y)).toEqual([-1800, 1800, 36500]);
+  });
+
+  it('cambiar la fecha después del vencimiento no convierte la baja en tardía', async () => {
+    const c = await conAnual(5);
+    await fin(c, enDias(10));
+    await pasar(7);
+    await fin(c, enDias(15));
+    await pasar(60);
+    expect(anuales(c)).toEqual([]);
+  });
+
+  it('sin pedir la baja, el año se cobra como siempre', async () => {
+    const c = await conAnual(5);
+    expect((await ficha(c)).anualidades).toHaveLength(1);
+    await pasar(45);
+    expect(anuales(c).map((l) => l.amountCents)).toEqual([36500]);
+  });
+});
+
+describe('a qué dirección se avisa (Legal, 23-12-2026)', () => {
+  const buzon = (c: Cuenta, nombre = 'hola') => `${nombre}@${c.nombre}.test`;
+  const a = (dir: string, kind: string) => correo.enviados.filter((m) => m.to === dir && m.kind === kind);
+  const pedirFin = (c: Cuenta, extra: object) => pedir('POST', `/api/workspaces/${c.ws.id}/fin-contrato`, admin(), { confirm: c.nombre, ...extra });
+
+  it('si el correo de la cuenta es uno de sus buzones, va al del titular, y desde el fin también las facturas', async () => {
+    const c = await cuenta();
+    updateWorkspace(c.ws.id, { billing_email: buzon(c) });
+    expect((await ficha(c)).aviso).toEqual({ correo: c.titular.email, buzonPropio: true, elegida: null });
+    expect((await fin(c)).json.avisado).toBe(true);
+    expect(a(buzon(c), 'legal_fin_contrato')).toEqual([]);
+    expect(a(c.titular.email, 'legal_fin_contrato')).toHaveLength(1);
+    expect(getWorkspace(c.ws.id)!.billing_email).toBe(c.titular.email);
+    await deshacer(c);
+    expect(getWorkspace(c.ws.id)!.billing_email).toBe(buzon(c));
+  });
+
+  it('sin ninguna otra, no termina hasta indicar una o anotar cómo se le ha avisado', async () => {
+    const c = await cuenta();
+    updateWorkspace(c.ws.id, { billing_email: buzon(c) });
+    negocioRun('UPDATE users SET email = ? WHERE id = ?', buzon(c, 'titular'), c.titular.id);
+    expect((await fin(c)).json.code).toBe('notice_address_needed');
+    expect((await pedirFin(c, { noticeEmail: buzon(c, 'otra') })).json.code).toBe('notice_address_closing');
+    expect((await pedirFin(c, { noticeEmail: 'no-es-un-correo' })).json.code).toBe('validation');
+    expect(finDeContrato(c.ws.id)).toBeNull();
+    const dia = new Date(Date.now() + 5 * DIA).toISOString().slice(0, 10);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await pedirFin(c, { date: dia, noticeEmail: 'Personal@Otro.test' })).json).toMatchObject({ avisado: true, previsto: true });
+    expect(a('personal@otro.test', 'legal_fin_previsto')).toHaveLength(1);
+    // Mientras los buzones siguen abiertos, las facturas van a donde siempre.
+    expect(getWorkspace(c.ws.id)!.billing_email).toBe(buzon(c));
+    vi.setSystemTime(Date.now() + 7 * DIA);
+    await tareas();
+    expect(a('personal@otro.test', 'legal_fin_contrato')).toHaveLength(1);
+    expect(getWorkspace(c.ws.id)!.billing_email).toBe('personal@otro.test');
+  });
+
+  it('avisado por teléfono: consta, termina y no se escribe a un buzón cerrado', async () => {
+    const c = await cuenta();
+    updateWorkspace(c.ws.id, { billing_email: buzon(c) });
+    negocioRun('UPDATE users SET email = ? WHERE id = ?', buzon(c, 'titular'), c.titular.id);
+    expect((await pedirFin(c, { noticeVia: 'Teléfono, 5 de enero' })).json).toMatchObject({ avisado: true, previsto: false });
+    vi.setSystemTime(Date.now() + 3 * DIA);
+    await tareas();
+    expect(correo.enviados.filter((m) => m.kind === 'legal_fin_contrato')).toEqual([]);
+    expect(contratosPorRevisar().filter((x) => x.id === c.ws.id)).toEqual([]);
+    expect(negocioGet<{ detail: string }>("SELECT detail FROM audit_log WHERE action = 'contrato_fin_avisado_otra_via' ORDER BY rowid DESC LIMIT 1")?.detail).toContain('Teléfono, 5 de enero');
+  });
+
+  it('si el aviso no sale en una hora, aparece en «Pendiente»', async () => {
+    const c = await cuenta();
+    correo.falla = true;
+    await fin(c);
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    await tareas();
+    const p = (await listarPendientes()).pendientes.filter((x) => x.cuenta?.id === c.ws.id && x.id.startsWith('fin-contrato'));
+    expect(p.map((x) => x.tipo)).toEqual(['fin_contrato_sin_aviso']);
   });
 });
 

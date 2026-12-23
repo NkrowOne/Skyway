@@ -547,7 +547,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
-    el presupuesto pendiente. Nunca ids internos.
+    el presupuesto pendiente. Nunca ids internos. Con el contrato terminado,
+    `contratoTerminado: true`, estado `cancelada` y ninguna acción; las rutas
+    siguientes responden `409 alta_cerrada`.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio, buzones? }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada

@@ -227,6 +227,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   contrato_fin_deshecho: { cat: 'account', admin: 'Fin del contrato anulado', cliente: fijo('Fin de tus servicios anulado') },
   contrato_fin_deshecho_admin: { cat: 'account', admin: 'Fin del contrato anulado por la administración' },
   contrato_fin_fallido: { cat: 'account', admin: 'Fin del contrato o su aviso pendiente de reintento' },
+  contrato_fin_avisado_otra_via: { cat: 'account', admin: 'Cliente avisado del fin del contrato por otra vía' },
   contrato_correo_cerrado: { cat: 'account', admin: 'Acceso al correo cerrado por el fin del contrato', cliente: fijo('Acceso al correo cerrado', 'Tu contrato ha terminado. Los mensajes se conservan durante el plazo de descarga.') },
   contrato_correo_abierto: { cat: 'account', admin: 'Acceso al correo restablecido', cliente: fijo('Acceso al correo restablecido') },
   contrato_pago_recibido: { cat: 'billing', admin: 'Pago recibido con el contrato terminado', cliente: fijo('Pago regularizado') },

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, efectosDeAnular, efectosDelFin, hayServicios, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, diaMadrid, efectosDeAnular, efectosDelFin, hayServicios, pasosDe, pideDireccion, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -176,10 +176,14 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   const queryClient = useQueryClient();
   const [abierta, setAbierta] = useState<AccionFin | null>(null);
   const [dia, setDia] = useState('');
+  const [correo, setCorreo] = useState('');
+  const [viaAviso, setViaAviso] = useState('');
   const cerrar = () => setAbierta(null);
   const abrir = (a: AccionFin) => {
-    // Al cambiar la fecha se parte de la que hay: vacía, terminaría en el momento.
-    setDia(a === 'terminar' && estado.finPrevisto !== null ? diaMadrid(estado.finPrevisto) : '');
+    // Se propone la fecha que ya tiene o el final de lo que el cliente ha pagado: vacía, terminaría en el momento.
+    setDia(a !== 'terminar' ? '' : estado.finPrevisto !== null ? diaMadrid(estado.finPrevisto) : (estado.pagadoHasta ?? ''));
+    setCorreo(estado.aviso?.elegida ?? (estado.aviso?.buzonPropio ? (estado.aviso.correo ?? '') : ''));
+    setViaAviso('');
     setAbierta(a);
   };
   const hecho = (texto: string) => {
@@ -190,7 +194,11 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   };
   const terminar = useMutation({
     mutationFn: (confirm: string) =>
-      api.post<{ finAt: number; avisado: boolean; previsto: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, { confirm, date: abierta === 'terminar' && dia ? dia : null }),
+      api.post<{ finAt: number; avisado: boolean; previsto: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, {
+        confirm,
+        date: abierta === 'terminar' && dia ? dia : null,
+        ...(conDireccion && correo.trim() ? { noticeEmail: correo.trim() } : conDireccion ? { noticeVia: viaAviso.trim() } : {}),
+      }),
     onSuccess: (r) => hecho(`${r.previsto ? 'Fecha de fin guardada' : 'Contrato terminado'}${r.avisado ? ' y cliente avisado por correo' : '. No se ha enviado ningún aviso nuevo.'}`),
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -199,6 +207,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
     onSuccess: (r) => hecho(r.avisado ? 'Fin anulado y cliente avisado por correo' : 'Fin anulado'),
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  const conDireccion = pideDireccion(estado) || !!estado.aviso?.elegida;
   const terminado = estado.finContrato !== null;
   const conFecha = estado.finPrevisto !== null;
   /** Con fecha posterior a hoy; sin ella, termina en el momento. */
@@ -232,9 +241,24 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
           onConfirm={(confirm) => (abierta === 'anular' ? anular : terminar).mutate(confirm)}
         >
           {abierta === 'terminar' && (
-            <Field label="Último día con servicio" hint="Sin fecha, termina ahora. Hasta 30 días, para que el cliente cambie de proveedor.">
+            <Field label="Último día con servicio" hint={estado.pagadoHasta ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, termina ahora.' : 'Sin fecha, termina ahora. Como máximo, dentro de un año.'}>
               <input type="date" className="input" value={dia} min={diaMadrid()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
             </Field>
+          )}
+          {abierta !== 'anular' && conDireccion && (
+            <>
+              <Field
+                label="Correo para avisar al cliente"
+                hint={estado.aviso?.buzonPropio ? 'El de la cuenta es uno de los buzones que se cierran. Desde el fin, también recibirá aquí sus facturas.' : 'La cuenta no tiene ningún correo.'}
+              >
+                <input type="email" className="input" value={correo} onChange={(ev) => setCorreo(ev.target.value)} maxLength={200} required={viaAviso.trim().length < 5} />
+              </Field>
+              {correo.trim() === '' && (
+                <Field label="O cómo se le ha avisado" hint="Vía y fecha, por ejemplo: teléfono, 5 de enero.">
+                  <input className="input" value={viaAviso} onChange={(ev) => setViaAviso(ev.target.value)} minLength={5} maxLength={200} required />
+                </Field>
+              )}
+            </>
           )}
           {abierta === 'avisar' ? (
             <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
@@ -250,9 +274,6 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
     </Section>
   );
 }
-
-/** El día en Madrid, AAAA-MM-DD: el mismo que cuenta el servidor. */
-const diaMadrid = (ms = Date.now()): string => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
 
 function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
   const toast = useToast();

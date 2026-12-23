@@ -1,6 +1,6 @@
 /** Fin del contrato, copia y supresión de los datos de una cuenta: lo que decide la pestaña «Datos» (`supresion.ts` del servidor). */
 import type { EstadoOfertas } from './types';
-import { fmtDate } from './utils';
+import { fmtDate, fmtMoney } from './utils';
 
 export interface Exportacion {
   id: string;
@@ -30,6 +30,16 @@ export interface Supresion {
   stripe: { eliminada: boolean; motivo: string | null } | null;
 }
 
+export interface Anualidad {
+  nombre: string;
+  venceAt: number;
+  dominio: boolean;
+  /** Un año, sin IVA. */
+  anualCents: number;
+  /** Número de su factura, si ya está emitida y sin cobrar. */
+  facturada: string | null;
+}
+
 export interface EstadoDatos {
   finContrato: number | null;
   /** Contrato con fecha de fin que aún no ha llegado. */
@@ -42,8 +52,12 @@ export interface EstadoDatos {
   retirados: boolean;
   /** El cliente ha recibido el correo del fin (o de su fecha). */
   avisado: boolean;
-  /** Cuotas anuales que vencen antes de la última fecha posible. */
-  anualidades: { nombre: string; venceAt: number }[];
+  /** Hasta qué día tiene pagado el cliente, AAAA-MM-DD. */
+  pagadoHasta: string | null;
+  /** A dónde irá el aviso del fin. `buzonPropio`: el correo de la cuenta es uno de los buzones que se cierran. */
+  aviso: { correo: string | null; buzonPropio: boolean; elegida: string | null } | null;
+  /** Cuotas anuales que vencen desde que se pidió la baja y antes de la última fecha posible. */
+  anualidades: Anualidad[];
   /** Suspendida por impago. */
   impago: boolean;
   descargaHasta: number | null;
@@ -123,6 +137,8 @@ export function avisoArchivados(n: number): string | null {
 const DIA = 86_400_000;
 /** Lo que tiene el cliente para descargar sus datos desde el fin (`DIAS_DESCARGA` del servidor). */
 const DIAS_DESCARGA = 30;
+/** Tras el vencimiento de una cuota anual, los días de traslado que no se cobran (`DIAS_TRASLADO` del servidor). */
+const DIAS_TRASLADO = 30;
 
 export function textoFin(e: EstadoDatos): string {
   if (e.finPrevisto !== null) return `El contrato termina el ${fmtDate(e.finPrevisto)}. Hasta ese día, los servicios siguen activos.`;
@@ -143,22 +159,47 @@ export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.n
   const fecha = dia === null ? ahora : Date.parse(`${dia}T12:00:00Z`);
   const retira = enumerar([...(web ? ['la web deja de estar publicada'] : []), ...(correo ? ['se cierra el acceso a los buzones'] : []), ...(ia ? ['las claves de IA dejan de funcionar'] : [])]);
   const cuando = dia === null ? 'ahora' : `al terminar el ${fmtDate(fecha)}`;
-  const anual = e.anualidades.filter((a) => dia !== null && a.venceAt < fecha);
   return [
     retira ? `${mayuscula(cuando)}, ${retira}. No se elimina nada.` : `El contrato termina ${cuando}. No se elimina nada.`,
     ...(correo ? ['Los buzones siguen recibiendo mensajes, para entregarlos al cliente.'] : []),
     `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + DIAS_DESCARGA * DIA)}.`,
     e.finContrato !== null ? '' : 'Se cancelan el plan y todas las cuotas, y el cliente recibe un correo con estas fechas.',
-    ...anual.map((a) => `La cuota anual «${a.nombre}» vence el ${fmtDate(a.venceAt)}: se factura completa si el contrato termina después.`),
+    ...(e.pagadoHasta !== null && (dia ?? diaMadrid(ahora)) < e.pagadoHasta
+      ? [`El cliente tiene pagado hasta el ${fmtDate(Date.parse(`${e.pagadoHasta}T12:00:00Z`))}. Termina antes solo si lo ha pedido por escrito.`]
+      : []),
+    ...e.anualidades.map((a) => textoAnualidad(a, dia ?? diaMadrid(ahora))),
   ].filter(Boolean);
 }
 
+/** Qué ocurre con una cuota anual según la fecha de fin. La baja se ha pedido antes de que venza. */
+function textoAnualidad(a: Anualidad, dia: string): string {
+  const vence = `vence el ${fmtDate(a.venceAt)}`;
+  const despues = diaMadrid(a.venceAt) > dia;
+  if (a.dominio) {
+    if (!despues) return `El dominio de la cuota «${a.nombre}» ${vence}: su renovación se factura, porque los servicios lo necesitan hasta la fecha de fin.`;
+    return a.facturada ? `La renovación de «${a.nombre}» ya está en la factura ${a.facturada}. Si el cliente no quiere conservar el dominio, emite la rectificativa.` : '';
+  }
+  if (despues) return '';
+  // El servicio llega hasta el final de ese día.
+  const dias = Math.round((Date.parse(`${dia}T23:59:59Z`) - a.venceAt) / DIA) - DIAS_TRASLADO;
+  if (dias <= 0) return `La cuota anual «${a.nombre}» ${vence}. No se factura, porque la baja se ha pedido antes.`;
+  return `La cuota anual «${a.nombre}» ${vence}. No se factura otro año: tras ${DIAS_TRASLADO} días sin coste, el cliente paga ${dias === 1 ? '1 día' : `${dias} días`}, ${fmtMoney(Math.round((a.anualCents * dias) / 365))} + IVA.`;
+}
+
+/** Con el correo del cliente entre los buzones que se cierran, hay que decir a dónde escribirle o cómo se le ha avisado. */
+export const pideDireccion = (e: EstadoDatos): boolean => !!e.aviso && !e.avisado && (e.aviso.buzonPropio || e.aviso.correo === null);
+
+/** El día en Madrid, AAAA-MM-DD: el mismo que cuenta el servidor. */
+export const diaMadrid = (ms = Date.now()): string => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
+
 /** Qué vuelve al anular el fin. */
 export function efectosDeAnular(e: EstadoDatos): string[] {
-  if (e.finPrevisto !== null) return ['El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.'];
+  const solo = 'Anula el fin solo si el cliente lo ha pedido o si la fecha se puso por error.';
+  if (e.finPrevisto !== null) return [solo, 'El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.', ...e.anualidades.filter((a) => a.venceAt <= Date.now() && !a.dominio).map((a) => `La cuota anual «${a.nombre}», que venció el ${fmtDate(a.venceAt)}, se factura completa.`)];
   const vuelve = [...(e.servicios.web ? ['la web'] : []), ...(e.servicios.correo ? ['el acceso al correo'] : [])];
   const verbo = vuelve.length > 1 ? 'vuelven' : 'vuelve';
   return [
+    solo,
     'Vuelven el plan y las cuotas que tenía la cuenta. Desde el segundo día, los días sin servicio no se facturan.',
     ...(!e.retirados || vuelve.length === 0
       ? []

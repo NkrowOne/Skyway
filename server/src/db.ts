@@ -6680,6 +6680,8 @@ function ensureRenovacionesSchema(): void {
   ensureColumn('cortes_impago', 'motivo', "TEXT NOT NULL DEFAULT 'impago'");
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
+  // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.
+  ensureColumn('avisos_impago', 'buzon_cerrado', 'INTEGER NOT NULL DEFAULT 0');
   // Avisos de cada periodo: cuándo salió cada uno y el último intento, para
   // repetir solo el que no llegó a salir.
   for (const c of ['primer_aviso_at', 'cliente_avisado_at', 'aviso_admin_at', 'ultimo_aviso_at', 'aviso_tarde_at', 'aviso_intento_at']) {
@@ -7108,6 +7110,7 @@ function ensureSupresionesSchema(): void {
   ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
   // El plan y las cuotas que canceló el fin del contrato, en JSON y como estaban, para poder deshacerlo.
   ensureColumn('contratos_fin', 'antes', 'TEXT');
+  ensureColumn('contratos_fin', 'pedido_at', 'INTEGER');
   // Fin con fecha: hasta ese día los servicios siguen en marcha. Al llegar pasa
   // a `contratos_fin`, que solo guarda contratos ya terminados.
   db.exec(`
@@ -7115,7 +7118,11 @@ function ensureSupresionesSchema(): void {
       workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
       fin_at INTEGER NOT NULL,
       aviso_at INTEGER,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      -- Cuándo se pidió la baja: cambiar la fecha no la mueve. Lo que vence después no se cobra.
+      pedido_at INTEGER NOT NULL,
+      -- Dónde escribir al cliente cuando sus buzones se cierren; null, a la de siempre.
+      aviso_correo TEXT
     );
     -- Fin deshecho cuyo aviso al cliente aún no ha salido: hasta entonces cree que se queda sin servicio.
     CREATE TABLE IF NOT EXISTS contratos_fin_anulado (

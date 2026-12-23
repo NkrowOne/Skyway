@@ -627,6 +627,13 @@ export async function alCobrarDominio(quoteId: string, _workspaceId: string): Pr
 // El circuito
 // ---------------------------------------------------------------------------
 
+/**
+ * Con el contrato terminado, el alta se queda donde está: no se compra nada, no
+ * se pide nada al cliente y no cambia de estado. Si el fin se deshace, sigue.
+ * Lo pagado y sin entregar sale en «Pendiente» (`contratosPorRevisar`).
+ */
+const detenidaPorFin = (a: Pick<AltaRow, 'workspace_id'>): boolean => finDeContrato(a.workspace_id) !== null;
+
 /** Un alta solo avanza en una ejecución a la vez (la tarea, una ruta y el aprovisionamiento se pueden cruzar). */
 const enCurso = new Set<string>();
 
@@ -637,7 +644,7 @@ export async function avanzarAlta(altaId: string): Promise<void> {
   try {
     for (let vuelta = 0; vuelta < 6; vuelta++) {
       const a = getAlta(altaId);
-      if (!a) return;
+      if (!a || detenidaPorFin(a)) return;
       const antes = a.estado;
       try {
         await paso(a);
@@ -747,7 +754,7 @@ async function avisarRetrasoAlCliente(now: number): Promise<void> {
   );
   for (const a of abiertas) {
     const desde = retrasadaDesde(a);
-    if (!retrasoNuestro(a) || desde == null || now - desde < RETRASO_CLIENTE_MS || finDeContrato(a.workspace_id) !== null) continue;
+    if (!retrasoNuestro(a) || desde == null || now - desde < RETRASO_CLIENTE_MS || detenidaPorFin(a)) continue;
     // Se marca antes de enviar: dos pasadas no mandan dos.
     if (negocioRun('UPDATE altas_web SET retraso_cliente_at = ? WHERE id = ? AND retraso_cliente_at IS NULL', now, a.id) !== 1) continue;
     const que = a.tipo === 'web' ? 'Tu web' : 'Tu correo';
@@ -1488,6 +1495,7 @@ function botonesDeBuzones(a: AltaRow): { label: string; url: string }[] {
 
 function asegurarAbierta(a: AltaRow): void {
   if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
+  if (detenidaPorFin(a)) throw new AltaError(409, 'alta_cerrada', 'El contrato ha terminado y esta alta está detenida.');
 }
 
 function dominioPropioValido(texto: string): string | null {
@@ -1877,7 +1885,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
 export async function reintentarAlta(altaId: string, motivo = 'Reintento pedido desde el panel.'): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
-  if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
+  asegurarAbierta(a);
   if (a.estado === 'atencion') {
     // Vuelve al paso que corresponde a lo que ya se tiene.
     const estado: EstadoAlta = a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
@@ -1993,8 +2001,31 @@ export function vistaPortal(a: AltaRow) {
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
     aviso: puedeConfirmarAviso(a) ? vistaAviso(a) : null,
+    /** El contrato terminó con el alta a medias: no se le pide nada más. */
+    contratoTerminado: false,
+    ...(a.estado !== 'hecho' && detenidaPorFin(a) ? ALTA_DETENIDA : {}),
   };
 }
+
+/** Lo que ve el cliente de un alta detenida: la web ya sabe enseñar una cancelada. */
+const ALTA_DETENIDA = {
+  estado: 'cancelada' as const,
+  opciones: [],
+  registros: [],
+  puedeElegir: false,
+  direccionesAlElegir: null,
+  faltaTitular: [],
+  puedeIndicarPropio: false,
+  puedeCorregirDominio: false,
+  puedeIndicarBuzones: false,
+  puedePedirNuevo: false,
+  nombrePerdido: null,
+  retrasada: false,
+  preciosDominio: [],
+  presupuestoUrl: null,
+  aviso: null,
+  contratoTerminado: true,
+};
 
 /** Lo que revisa el cliente antes de publicar: sus datos, si es una sociedad y el texto completo. */
 function vistaAviso(a: AltaRow) {
@@ -2416,6 +2447,7 @@ async function recordatorios(now: number): Promise<void> {
       AND (estado IN ('esperando_dominio', 'esperando_dns') OR (estado = 'publicando' AND aviso_pedido_at IS NOT NULL AND aviso_legal IS NULL))`,
   );
   for (const a of esperando) {
+    if (detenidaPorFin(a)) continue;
     const desde = a.recordatorio_at!;
     // Cada fase cuenta sus propios plazos: no se reclama hoy lo que se ha pedido hoy.
     const primero = a.fase_at ?? a.created_at;

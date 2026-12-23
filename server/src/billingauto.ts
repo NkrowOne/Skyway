@@ -11,7 +11,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
+import { avisoSinRecibir, claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { pagoPorConfirmar } from './cobroporconfirmar';
@@ -235,20 +235,24 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
   else if (daysOverdue >= cancelDays) porPlazo = 3; // cancelación
   else if (daysOverdue >= graceDays) porPlazo = 2; // suspensión
   const stage: 0 | EtapaImpago = ws.dunning_stage ?? 0;
-  if (stage >= 3) return; // terminal
   const avisarCliente = getBillingAutomation().emailOnOverdue;
   const avisar = (etapa: EtapaImpago): void => {
     if (!avisarCliente) return;
     const paso = terminado ? null : etapa === 1 ? oldestDue + graceDays * DAY : etapa === 2 ? oldestDue + cancelDays * DAY : null;
     pedirAviso({ workspaceId, etapa, vencidas: overdue, saldoCents, vencioMs: oldestDue }, paso, nowMs);
   };
+  if (stage >= 3) {
+    // Terminal. Solo se repite el aviso del fin que no pudo salir porque su buzón está cerrado.
+    if (avisoSinRecibir(workspaceId, 3) === 'buzon_cerrado') avisar(3);
+    return;
+  }
 
   if (stage !== 0) {
     const aviso = estadoAviso(workspaceId, stage, masAntigua.id, nowMs);
     if (porPlazo <= stage || aviso !== 'cumplido') {
       avisar(terminado ? 1 : stage); // reintenta el que no salió, o avisa de una factura nueva
       if (stage === 1 && avisarCliente && !terminado) pedirRecordatorio({ workspaceId, vencidas: overdue, saldoCents, vencioMs: oldestDue }, nowMs);
-      if (porPlazo > stage && (aviso === 'sin_enviar' || aviso === 'devuelto')) alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente, aviso === 'devuelto');
+      if (porPlazo > stage && aviso !== 'en_plazo' && aviso !== 'cumplido') alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente, aviso);
       return;
     }
   }
@@ -339,7 +343,7 @@ function alertarPagoPorConfirmar(workspaceId: string, nombre: string, target: Et
 }
 
 /** El plazo se ha cumplido, pero el cliente no ha recibido el aviso: no se corta y se dice por qué. */
-function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean, devuelto: boolean): void {
+function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaImpago, avisarCliente: boolean, aviso: 'sin_enviar' | 'devuelto' | 'buzon_cerrado'): void {
   const paso = stage === 1 ? 'suspendido' : 'cancelado';
   fireWorkspaceAlert({
     severity: 'warning',
@@ -347,8 +351,8 @@ function alertarCorteRetenido(workspaceId: string, nombre: string, stage: EtapaI
     type: 'overdue_held',
     title: `Impago sin aviso enviado — ${nombre}`,
     message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${paso}: el cliente no ha recibido el aviso previo.`,
-    explanation: devuelto
-      ? `El correo del cliente ha devuelto el aviso. Corrige el correo de facturación y el aviso saldrá de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
+    explanation: aviso !== 'sin_enviar'
+      ? `${aviso === 'devuelto' ? 'El correo del cliente ha devuelto el aviso' : 'El correo del cliente es uno de los buzones de su cuenta, que están cerrados'}. Corrige el correo de facturación y el aviso saldrá de nuevo, o confirma en la ficha de la cuenta que el cliente está avisado. Desde entonces dispone de al menos ${stage === 1 ? 7 : 30} días.`
       : avisarCliente
         ? 'El aviso se reintenta cada 6 horas. Una vez enviado, el cliente dispone de al menos 7 días antes del corte.'
         : 'El aviso al cliente por correo está desactivado en Contabilidad → Ajustes → «Vencimiento e impago». Actívalo para que las etapas de impago avancen.',

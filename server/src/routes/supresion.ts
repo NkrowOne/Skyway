@@ -9,7 +9,8 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdmin, requireAuth, requireSession, userIdFromRequest } from '../auth';
 import { getUser, getWorkspace } from '../db';
-import { DIAS_CAMBIO, anualidadesProximas, deshacerFin, finPrevisto, ponerFinDeContrato, serviciosDeCuenta } from '../fincontrato';
+import { direccionDeAviso } from '../direccionaviso';
+import { DIAS_MAXIMO, anualidadesProximas, deshacerFin, finPrevisto, pagadoHasta, ponerFinDeContrato, serviciosDeCuenta } from '../fincontrato';
 import { corteDeCuenta } from '../cortado';
 import { diaMadrid } from '../fechamadrid';
 import { finDeContrato, finDeDescarga } from '../legal';
@@ -30,7 +31,12 @@ import {
 } from '../supresion';
 
 const confirmar = z.object({ confirm: z.string().trim().min(1).max(200) });
-const finSchema = confirmar.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() });
+const finSchema = confirmar.extend({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  // Solo si el correo del cliente es uno de los buzones que se cierran (`direccionaviso.ts`).
+  noticeEmail: z.string().trim().email().max(200).nullable().optional(),
+  noticeVia: z.string().trim().min(5).max(200).nullable().optional(),
+});
 const supresionSchema = confirmar.extend({
   via: z.enum(['correo_cuenta', 'sesion_cliente', 'fin_contrato']),
   renuncia: z.string().trim().max(500).optional(),
@@ -77,12 +83,16 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
         finContrato: fin,
         finPrevisto: previsto?.fin_at ?? null,
         // Hasta qué día se puede aplazar, para el selector de fecha.
-        finMaximo: diaMadrid(Date.now() + DIAS_CAMBIO * 86_400_000),
+        finMaximo: diaMadrid(Date.now() + DIAS_MAXIMO * 86_400_000),
+        // Hasta qué día tiene pagado el cliente: es la fecha que se propone.
+        pagadoHasta: fin === null ? pagadoHasta(id) : null,
+        // A dónde irá el aviso; sin dirección, hay que pedir otra o anotar cómo se le ha avisado.
+        aviso: s ? null : { ...(await direccionDeAviso(getWorkspace(id)!)), elegida: previsto?.aviso_correo ?? null },
         servicios,
         // Terminado antes de que el fin los retirara: siguen en marcha hasta que alguien lo decida.
         retirados: corteDeCuenta(id) === 'contrato',
         avisado: fin === null ? previsto?.aviso_at != null : avisoDeFin(id) !== null,
-        anualidades: fin === null ? anualidadesProximas(id) : [],
+        anualidades: fin === null ? anualidadesProximas(id, Date.now(), previsto?.pedido_at) : [],
         impago: (getWorkspace(id)?.dunning_stage ?? 0) >= 2,
         descargaHasta: finDeDescarga(id),
         deuda: tieneDeuda(id), archivadosQueSeBorran: archivadosQueSeBorran(id),
@@ -95,9 +105,12 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
       const body = finSchema.safeParse(req.body);
       const ws = getWorkspace(id);
       if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
+      if (!body.success && body.error.issues.every((i) => String(i.path[0]).startsWith('notice'))) {
+        return reply.code(400).send({ error: 'Revisa la dirección del cliente o cómo se le ha avisado.', code: 'validation' });
+      }
       if (!body.success || body.data.confirm !== ws.name) return sinConfirmar(reply, ws.name);
       try {
-        const r = await ponerFinDeContrato(id, body.data.date ?? null);
+        const r = await ponerFinDeContrato(id, body.data.date ?? null, { correo: body.data.noticeEmail, via: body.data.noticeVia });
         audit(req, r.previsto ? 'contrato_fin_previsto_admin' : 'contrato_terminado_admin', { type: 'workspace', id, detail: ws.client_code ?? undefined });
         return r;
       } catch (err) {
