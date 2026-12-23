@@ -92,4 +92,4 @@ jobs:
         run: |
           opciones=()
           if [[ -d .mailway ]]; then mv .mailway "$RUNNER_TEMP/mailway"; opciones=(--mailway "$RUNNER_TEMP/mailway"); fi
-          sudo COPIAS_PRUEBA_SIN_CACHE=1 bash scripts/copias/prueba-servidor-nuevo.sh "${opciones[@]}"
+          sudo COPIAS_PRUEBA_SIN_CACHE=1 PRUEBA_ENTRADA="${PRUEBA_ENTRADA:-}" bash scripts/copias/prueba-servidor-nuevo.sh "${opciones[@]}"
