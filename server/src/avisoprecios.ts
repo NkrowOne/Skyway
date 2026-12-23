@@ -32,7 +32,7 @@ const ESPERA_MAXIMA_MS = 10 * 60_000;
 /** Líneas en el aviso; el resto se cuenta y se ve en la auditoría. */
 const MAX_LINEAS = 20;
 
-const importe = (cents: number, moneda: string) => `${(cents / 100).toFixed(2).replace('.', ',')} ${moneda}`;
+export const importe = (cents: number, moneda: string) => `${(cents / 100).toFixed(2).replace('.', ',')} ${moneda === 'EUR' ? '€' : moneda}`;
 const PERIODO: Record<string, string> = { monthly: 'al mes', yearly: 'al año' };
 const alMes = (cents: number, interval: string) => (interval === 'yearly' ? cents / 12 : cents);
 

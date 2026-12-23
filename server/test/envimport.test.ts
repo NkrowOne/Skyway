@@ -329,7 +329,7 @@ describe('importRepoEnv (checkout en disco)', () => {
     const alert = listAlerts({ openOnly: true }).find((a) => a.type === 'env_imported' && a.service_id === serviceId);
     expect(alert).toBeDefined();
     expect(alert!.severity).toBe('warning');
-    expect(alert!.message).not.toContain('supersecreto');
+    expect(alert!.message).toBe('Se han importado 3 variables de apps/api/.env (SHARED_FROM_ROOT, SMTP_HOST, SMTP_PASS). Pendientes de valor: API_KEY.');
     // Como hace un despliegue correcto al terminar.
     resolveAllServiceAlerts(serviceId);
   });
@@ -358,7 +358,7 @@ describe('importRepoEnv (checkout en disco)', () => {
     importRepoEnv({ service: getService(serviceId)!, workDir, contextDir: path.join(workDir, 'apps/api'), log: () => undefined });
     const [ultima, ...antes] = avisos();
     expect(antes).toHaveLength(1);
-    expect(ultima.message).toBe('2 pendientes de valor: API_KEY, OTRA_CLAVE.');
+    expect(ultima.message).toBe('API_KEY y OTRA_CLAVE.');
     expect(ultima.explanation).not.toContain('importadas');
   });
 

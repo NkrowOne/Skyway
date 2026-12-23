@@ -59,6 +59,9 @@ function recentManualAction(serviceId: string, windowMs = 3 * 60_000): boolean {
   return !!ts && Date.now() - ts < windowMs;
 }
 
+/** El de la réplica más cargada. Una medida puede pasarse del límite por poco: «el 101 % de su límite» parecería un error. */
+const porcentajeMayor = (pcts: number[]): number => Math.min(100, Math.round(Math.max(...pcts)));
+
 const enNucleos = (n: number): string => `${n.toLocaleString('es-ES', { maximumFractionDigits: 2 })} ${n === 1 ? 'núcleo' : 'núcleos'}`;
 
 function num(key: string, fallback: number): number {
@@ -260,17 +263,17 @@ export async function tick(): Promise<void> {
 
         const cpu = parado ? 'normal' : veredicto(uso.map((u) => u.entry.cpu), nowMs, sustainMs);
         if (cpu === 'alta') {
-          const pct = Math.round(Math.max(...uso.map((u) => u.cpuPct)));
+          const pct = porcentajeMayor(uso.map((u) => u.cpuPct));
           fireAlert({
             severity: 'warning',
             type: 'cpu_high',
             serviceId: service.id,
             title: `CPU alta: ${service.name}`,
-            message: `«${service.name}» lleva más de ${sustainMin} min al ${pct} % de su CPU (${cfg.cpus > 0 ? `límite: ${enNucleos(nucleos)}` : `sin límite, ${enNucleos(nucleos)} del servidor`}).`,
+            message: `«${service.name}» lleva más de ${sustainMin} min al ${pct} % de ${cfg.cpus > 0 ? 'su límite de CPU' : 'la CPU del servidor'} (${enNucleos(nucleos)}).`,
             explanation:
               cfg.cpus > 0
                 ? 'Aumenta su límite en Ajustes → Recursos o revisa el registro del servicio.'
-                : 'Sin límite puede dejar sin CPU a los demás servicios: establece uno en Ajustes → Recursos o revisa el registro.',
+                : 'No tiene límite y puede dejar sin CPU a los demás servicios. Establece uno en Ajustes → Recursos o revisa el registro del servicio.',
             dedupe: true,
             repetirTrasMs: REPETIR_USO_ALTO_MS,
           });
@@ -281,7 +284,7 @@ export async function tick(): Promise<void> {
         const conMemoria = uso.filter((u) => u.memPct !== null);
         const mem = parado ? 'normal' : veredicto(conMemoria.map((u) => u.entry.mem), nowMs, sustainMs);
         if (mem === 'alta') {
-          const pct = Math.round(Math.max(...conMemoria.map((u) => u.memPct!)));
+          const pct = porcentajeMayor(conMemoria.map((u) => u.memPct!));
           const conLimite = cfg.memoryMb > 0;
           fireAlert({
             severity: 'warning',
@@ -290,8 +293,8 @@ export async function tick(): Promise<void> {
             title: `Memoria alta: ${service.name}`,
             message: `«${service.name}» utiliza el ${pct} % de ${conLimite ? `su límite (${cfg.memoryMb} MB)` : 'la RAM del servidor'}.`,
             explanation: conLimite
-              ? 'Si llega al límite, el servicio se detiene. Aumenta su límite en Ajustes → Recursos o revisa si pierde memoria.'
-              : 'Sin límite puede dejar sin memoria a los demás servicios: establece uno en Ajustes → Recursos.',
+              ? 'Si llega al límite, el servicio se detiene. Aumenta su límite en Ajustes → Recursos o revisa el consumo de memoria.'
+              : 'No tiene límite y puede dejar sin memoria a los demás servicios. Establece uno en Ajustes → Recursos.',
             dedupe: true,
             repetirTrasMs: REPETIR_USO_ALTO_MS,
           });

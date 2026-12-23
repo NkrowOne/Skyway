@@ -64,10 +64,10 @@ interface Acciones {
 }
 
 /** Lo que se lee en el botón de una alerta, según adónde lleva. */
-function textoDestino(enlace: string): string {
+function textoDestino(enlace: string, type: string): string {
   if (enlace.startsWith('/projects/')) return enlace.includes('?s=') ? 'Ir al servicio' : 'Ir al proyecto';
   if (enlace.startsWith('/workspaces/')) return 'Abrir la cuenta';
-  return enlace === '/' ? 'Ver en Pendiente' : 'Revisar';
+  return type.startsWith('pendiente_') ? 'Ver en Pendiente' : 'Revisar';
 }
 
 /**
@@ -136,7 +136,7 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {alert.enlace && (
           <Link to={alert.enlace} className="tap text-xs font-semibold text-acc-soft hover:underline">
-            {textoDestino(alert.enlace)}
+            {textoDestino(alert.enlace, alert.type)}
           </Link>
         )}
         <BotonReintentar alert={alert} ocupada={reintentando} {...acciones} />

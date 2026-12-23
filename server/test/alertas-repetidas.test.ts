@@ -3,6 +3,7 @@
  * desplegaba a menudo mientras iba alto, enviaba decenas de mensajes al día: cada
  * lectura baja y cada despliegue cerraban la alerta y la siguiente era «nueva».
  */
+import { cpus } from 'node:os';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OutgoingAlert } from '../src/notify';
 import type { ReplicaSample, Snapshot } from '../src/docker/sampler';
@@ -99,7 +100,7 @@ describe('CPU y memoria altas', () => {
     expect(deTipo('cpu_high')).toHaveLength(0);
     await durante(s, 2, [{ cpu: 100 }]);
     expect(abiertas('cpu_high')).toHaveLength(1);
-    expect(abiertas('cpu_high')[0].message).toBe(`«${s.name}» lleva más de 5 min al 100 % de su CPU (límite: 1 núcleo).`);
+    expect(abiertas('cpu_high')[0].message).toBe(`«${s.name}» lleva más de 5 min al 100 % de su límite de CPU (1 núcleo).`);
 
     await ciclo(s, [{ cpu: 20 }]);
     await durante(s, 3, [{ cpu: 100 }]);
@@ -159,10 +160,19 @@ describe('CPU y memoria altas', () => {
     expect(abiertas('mem_high')).toHaveLength(0);
   });
 
-  it('medio núcleo se escribe con coma', async () => {
+  it('una medida que se pasa del límite por poco se queda en el 100 %, y medio núcleo se escribe con coma', async () => {
     const s = servicioNuevo({ cpus: 0.5 });
-    await durante(s, 7, [{ cpu: 50 }]);
-    expect(abiertas('cpu_high')[0].message).toContain('(límite: 0,5 núcleos)');
+    await durante(s, 7, [{ cpu: 50.6 }]);
+    expect(abiertas('cpu_high')[0].message).toBe(`«${s.name}» lleva más de 5 min al 100 % de su límite de CPU (0,5 núcleos).`);
+  });
+
+  it('sin límite, el porcentaje es el del servidor y se dice qué hacer', async () => {
+    const s = servicioNuevo({ cpus: 0 });
+    await durante(s, 7, [{ cpu: 95 * cpus().length, mem: 95 }]);
+    expect(abiertas('cpu_high')[0].message).toContain('al 95 % de la CPU del servidor (');
+    expect(abiertas('cpu_high')[0].explanation).toMatch(/^No tiene límite y puede dejar sin CPU/);
+    expect(abiertas('mem_high')[0].message).toContain('de la RAM del servidor.');
+    expect(abiertas('mem_high')[0].explanation).toMatch(/^No tiene límite y puede dejar sin memoria/);
   });
 });
 

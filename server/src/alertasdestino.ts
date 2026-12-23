@@ -50,10 +50,13 @@ const POR_TIPO: Record<string, string> = {
   quote_unpaid_held: '/quotes',
   red_borde_sin_aislar: '/settings#aislamiento-red',
   registros_contenedores: '/settings#registros-contenedores',
+  resenas: '/settings',
   secret_unreadable: '/connections',
   // Hoy, solo el tope de lectura del correo de los agentes.
   security: '/client-area#buzones',
   server_down: '/network',
+  // El aviso con su botón sale en todas las páginas.
+  servidor_en_espera: '/',
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
   system_backup_failed: '/settings#copias-panel',
