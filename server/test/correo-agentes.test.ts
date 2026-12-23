@@ -243,7 +243,9 @@ describe('avisos automáticos', () => {
     expect(r.json.texto).toContain('[enlace a cloudflare.com]');
     expect(r.json.texto).toMatch(/2026-12-22/);
     expect(r.json.texto).toContain('25 GB, 12,50 €');
-    expect(r.body).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
+    // Sin el identificador ni la hora: sus cifras cambian en cada prueba y pueden contener «913».
+    const { id: _id, recibidaAt: _hora, ...contenido } = r.json;
+    expect(JSON.stringify(contenido)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
     expect(ia.peticiones).toHaveLength(0);
   });
 
@@ -403,6 +405,8 @@ describe('los cambios de Legal (23-12-2026)', () => {
       ['Os pondré una reclamación en consumo', 'legal'],
       ['Tengo 15 años y quiero una web', 'menor'],
       ['No quiero que esto lo lea una inteligencia artificial', 'sin_ia'],
+      ['Tengo quince años y quiero una web', 'menor'],
+      ['Quiero hablar con un humano', 'sin_ia'],
     ]) {
       ia.peticiones.length = 0;
       const id = await llega({ texto });
@@ -410,6 +414,15 @@ describe('los cambios de Legal (23-12-2026)', () => {
       const r = await abrir(id);
       expect([r.status, r.json.motivo]).toEqual([423, motivo]);
       expect(ia.peticiones).toHaveLength(0);
+      // Tampoco lo cierra por la ruta de captación: dejaría de verse sin que nadie lo conteste.
+      const cierre = await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {});
+      expect([cierre.status, cierre.json.code]).toEqual([423, 'reservado']);
+      expect(negocioGet<Json>('SELECT atendida_at FROM captacion_respuestas WHERE id = ?', id)!.atendida_at).toBeNull();
+      expect((await call('POST', `/api/captacion-admin/respuestas/${id}/atendida`, persona(), {})).status).toBe(200);
+    }
+    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200]] as const) {
+      const id = await llega({ texto });
+      expect((await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {})).status).toBe(estado);
     }
   });
 
