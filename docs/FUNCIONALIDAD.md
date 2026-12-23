@@ -320,6 +320,7 @@ web/src/
   components/DeployBadge.tsx     señales de «hay una versión saliendo» (cinta y franja)
   components/DataMigrationModal.tsx  copia de datos desde una base externa
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
+  components/correo/             cada pestaña de `MailModal.tsx`, el webmail y los registros en Cloudflare
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
   conexiones.ts, pages/Conexiones.tsx  «Conexiones» (`/connections`, §6.10.1)
@@ -3928,6 +3929,12 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
+- Las formas corteses de decir que no («no, muchas gracias», «ya tenemos quien nos
+  lleva la web», también en catalán, gallego y euskera) son frases enteras
+  (`RECHAZO_CORTES`) y solo valen si nada de lo demás que escribe puede ser
+  interés (`PUEDE_INTERESAR`). Las leen la IA o una persona, a propósito: las que
+  no son rotundas («de momento no», «no lo vemos») y las quejas («esto es spam»,
+  «no he pedido esto»), que hay que conocer.
 - Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
   lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
   (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
@@ -5596,7 +5603,8 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/services/:id/metrics/history` | +access | histórico de consumo del servicio (`?hours=`): CPU/RAM (media y pico), red y disco |
 
 **Consola de logs** (`web/src/components/LogViewer.tsx`, la misma en Logs,
-Despliegues y la copia de datos). La lista de Despliegues enseña solo
+Despliegues y la copia de datos; la lectura de cada línea, la búsqueda y qué se
+pinta, en `components/registros/`). La lista de Despliegues enseña solo
 compilación y despliegue; la salida de la aplicación está en Logs («Aplicación»)
 y se llega desde cada versión con «Ver la salida de la aplicación de esta
 versión».
