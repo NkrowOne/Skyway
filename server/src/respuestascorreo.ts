@@ -177,14 +177,36 @@ export interface Respuesta {
   remitente: 'comprobado' | 'sin_resultado' | 'fallido';
 }
 
+/** Lo que se lee de un correo. Lo escribe cualquiera y puede venir en muchas partes: sin tope, uno solo pararía el proceso. */
+const MAX_CUERPO = 200_000;
+
+/**
+ * Cambia por `por` cada trozo desde `abre` hasta `cierre`, de una pasada: una
+ * expresión con «lo que sea hasta el cierre» recorre el resto del correo desde
+ * cada apertura que se queda sin cerrar.
+ */
+function sustituirTrozos(html: string, abre: RegExp, cierre: string, por: string): string {
+  const minus = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  let out = '';
+  let desde = 0;
+  for (const m of minus.matchAll(abre)) {
+    if (m.index < desde) continue;
+    const fin = minus.indexOf(cierre, m.index + m[0].length);
+    if (fin < 0) break;
+    out += html.slice(desde, m.index) + por;
+    desde = fin + cierre.length;
+  }
+  return out + html.slice(desde);
+}
+
 /** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
 export function textoDeHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '\n')
+  let t = sustituirTrozos(html, /<script/g, '</script>', '');
+  t = sustituirTrozos(t, /<style/g, '</style>', '');
+  t = sustituirTrozos(t, /<blockquote/g, '</blockquote>', '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n');
+  return sustituirTrozos(t, /<[^>]/g, '>', '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -202,7 +224,8 @@ export function quitarCita(texto: string): string {
   const lineas = texto.replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
   for (const l of lineas) {
-    const t = l.trim();
+    // Los espacios, de uno en uno: miles seguidos detrás de «escribió» se recorrerían desde cada uno.
+    const t = l.trim().replace(/\s+/g, ' ');
     if (t.startsWith('>')) break;
     if (/^(el|on)\b.*\b(escribi[oó]|wrote)\s*:?\s*$/i.test(t)) break;
     if (/^-{2,}\s*(mensaje original|original message)/i.test(t)) break;
@@ -224,7 +247,7 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   // En un correo que solo es HTML, `textBody` trae esa misma parte (RFC 8621): no es texto plano.
   const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
   const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
-  const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
+  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoDeHtml(html.slice(0, MAX_CUERPO)));
   const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
