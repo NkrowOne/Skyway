@@ -559,7 +559,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           <Field label="Tope diario de acciones" hint="Pagos, transferencias, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />
           </Field>
-          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Vacío, el correo de ayuda.">
+          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>

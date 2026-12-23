@@ -981,7 +981,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       } catch (err) {
         const url = enlaceAlta(a, String(p.dominio));
         if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
-        return { resultado: 'no_disponible', texto: 'Para registrar el dominio a tu nombre, necesitamos algunos datos más. Puedes completarlo y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
+        return { resultado: 'no_disponible', texto: 'Para registrar el dominio a tu nombre, necesitamos algunos datos más. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
       }
       return r.presupuestoUrl
         ? { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Para continuar, acepta y paga el presupuesto del coste adicional:`, url: r.presupuestoUrl, boton: 'Ver presupuesto' }
