@@ -31,6 +31,7 @@ import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
 import { rebotesTick } from './captacionrebotes';
 import { respuestasCaptacionTick } from './captacionrespuestas';
+import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
@@ -151,8 +152,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
-  // Correos de propuesta devueltos. Sin esperarlo y nunca lanza.
-  void rebotesTick(nowDate.getTime());
+  // Correos de propuesta devueltos y, con lo leído, el freno del envío a negocios. Sin esperarlos y nunca lanzan.
+  void rebotesTick(nowDate.getTime()).then(() => envioComercialTick(nowDate.getTime()));
   // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
   void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.

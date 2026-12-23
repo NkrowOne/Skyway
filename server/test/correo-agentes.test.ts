@@ -17,7 +17,7 @@ import { TOPE_DIA, TOPE_HORA, huellaPrueba } from '../src/correoagentes';
 import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, listAlerts, listAudit, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
 import { CASOS_COPIA } from '../src/pruebascopia';
 import { dmarcCorrecto } from '../src/respuestascorreo';
-import { restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
+import { hablaDeCodigo, restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -243,7 +243,9 @@ describe('avisos automáticos', () => {
     expect(r.json.texto).toContain('[enlace a cloudflare.com]');
     expect(r.json.texto).toMatch(/2026-12-22/);
     expect(r.json.texto).toContain('25 GB, 12,50 €');
-    expect(r.body).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
+    // Sin el identificador ni la hora: sus cifras cambian en cada prueba y pueden contener «913».
+    const { id: _id, recibidaAt: _hora, ...contenido } = r.json;
+    expect(JSON.stringify(contenido)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
     expect(ia.peticiones).toHaveLength(0);
   });
 
@@ -403,6 +405,8 @@ describe('los cambios de Legal (23-12-2026)', () => {
       ['Os pondré una reclamación en consumo', 'legal'],
       ['Tengo 15 años y quiero una web', 'menor'],
       ['No quiero que esto lo lea una inteligencia artificial', 'sin_ia'],
+      ['Tengo quince años y quiero una web', 'menor'],
+      ['Quiero hablar con un humano', 'sin_ia'],
     ]) {
       ia.peticiones.length = 0;
       const id = await llega({ texto });
@@ -410,6 +414,15 @@ describe('los cambios de Legal (23-12-2026)', () => {
       const r = await abrir(id);
       expect([r.status, r.json.motivo]).toEqual([423, motivo]);
       expect(ia.peticiones).toHaveLength(0);
+      // Tampoco lo cierra por la ruta de captación: dejaría de verse sin que nadie lo conteste.
+      const cierre = await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {});
+      expect([cierre.status, cierre.json.code]).toEqual([423, 'reservado']);
+      expect(negocioGet<Json>('SELECT atendida_at FROM captacion_respuestas WHERE id = ?', id)!.atendida_at).toBeNull();
+      expect((await call('POST', `/api/captacion-admin/respuestas/${id}/atendida`, persona(), {})).status).toBe(200);
+    }
+    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200], ['Son detalles menores de la portada', 200], ['Hay fotos de menores en la web', 423], ['Hay menores que salen en las fotos sin permiso', 423], ['Se ven menores a 14 años en las fotos', 423], ['Son precios menores que los vuestros', 200]] as const) {
+      const id = await llega({ texto });
+      expect((await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {})).status).toBe(estado);
     }
   });
 
@@ -623,5 +636,21 @@ describe('las piezas', () => {
     const ok = (h: string) => dmarcCorrecto([h], s, 'cloudflare.com');
     expect(ok('mail.example.com; spf=pass; dmarc=pass header.from=cloudflare.com policy.dmarc=reject')).toBe(true);
     for (const h of ['mail.example.com; dkim=pass; spf=pass', 'mail.example.com; dmarc=pass header.from=otro.com', 'mail.example.com; dmarc=fail; dmarc=pass', 'mail.example.com; spf=pass (dmarc=pass; dmarc=pass)', 'mail.example.com.malo.es; dmarc=pass']) expect(ok(h), h).toBe(false);
+  });
+
+  it('tampoco salen las contraseñas escritas de forma corta, en otras lenguas o en grupos (Auditoría, 23-12-2026)', () => {
+    for (const t of ['Pass: girasol', 'pwd=girasol', 'PW: girasol', 'La contrasenya és girasol', 'Contrasinal: girasol', 'Mot de passe : girasol', 'Passphrase: girasol azul', 'Tu CVV 123', 'cvc: 123', 'Your app password is abcd efgh ijkl mnop', 'Contraseña de aplicación\nabcd-efgh-ijkl-mnop']) {
+      expect(taparAccesos(t), t).toMatch(/\[oculto\]$/);
+      expect(taparAccesos(t), t).not.toMatch(/girasol|123|abcd|mnop/);
+    }
+    // Las palabras de una frase de recuperación son corrientes: el mensaje entero sale sin texto.
+    for (const t of ['Recovery phrase: apple river stone cloud', 'Tu frase de recuperación es\nmanzana río piedra nube', 'Seed phrase\napple river stone']) expect(hablaDeCodigo(t), t).toBe(true);
+    for (const t of ['Boarding pass for tomorrow', 'El CVV no se guarda nunca', 'Para este caso solo queda una copia', 'La frase del cartel dice abierto']) {
+      expect(taparAccesos(t)).toBe(t);
+      expect(hablaDeCodigo(t), t).toBe(false);
+    }
+    const inicio = performance.now();
+    for (const t of ['pass ', 'cvv ', 'abcd ', 'abcd-', 'recovery ', 'frase de ']) taparAccesos(t.repeat(4_000));
+    expect(performance.now() - inicio).toBeLessThan(2_000);
   });
 });

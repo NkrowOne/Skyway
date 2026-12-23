@@ -55,12 +55,19 @@ export function quitarAvisosDeCuenta(workspaceId: string): void {
   negocioRun('DELETE FROM avisos_por_enviar WHERE workspace_id = ?', workspaceId);
 }
 
+const correoDe = (f: { correo: string }): CorreoAviso => safeParse<CorreoAviso>(f.correo, { subject: 'Aviso', heading: 'Aviso', paragraphs: [] });
+
+/** Los que no llevan cuenta (Captación, altas): al suprimir un cliente se buscan por su contenido. */
+export function avisosSinCuenta(): { id: string; correo: CorreoAviso }[] {
+  return negocioAll<{ id: string; correo: string }>('SELECT id, correo FROM avisos_por_enviar WHERE workspace_id IS NULL').map((f) => ({ id: f.id, correo: correoDe(f) }));
+}
+
 /** Los que siguen sin salir, del más antiguo al más reciente. Olvida los de hace más de un mes. */
 export function avisosPorEnviar(ahora: number): { id: string; correo: CorreoAviso }[] {
   negocioRun('DELETE FROM avisos_por_enviar WHERE created_at < ?', ahora - PLAZO_MS);
   return negocioAll<{ id: string; correo: string }>('SELECT id, correo FROM avisos_por_enviar ORDER BY created_at, rowid LIMIT ?', POR_PASADA)
     .filter((f) => !enMarcha.has(f.id))
-    .map((f) => ({ id: f.id, correo: safeParse<CorreoAviso>(f.correo, { subject: 'Aviso', heading: 'Aviso', paragraphs: [] }) }));
+    .map((f) => ({ id: f.id, correo: correoDe(f) }));
 }
 
 /** Solo para pruebas: olvida lo que estaba en marcha, como un reinicio. */

@@ -1,7 +1,7 @@
 /**
  * Analítica completa de punta a punta: un Traefik de verdad con lo que publica
  * Skyway, el medidor en su propio proceso y una web detrás. Comprueba que solo
- * las dos rutas salen de la web y que el medidor caído no la afecta.
+ * sus rutas salen de la web y que el medidor caído no la afecta.
  *
  * Necesita el binario (`TRAEFIK_BIN`); la CI lo saca de la imagen del compose.
  */
@@ -28,7 +28,7 @@ import { setTraefikAcmeStateForTests } from '../src/tls';
 const BIN = process.env.TRAEFIK_BIN;
 const SECRETO = 'SESION-DE-LA-WEB-0123456789';
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
-const WEB = { id: 'svc_e2e', cuenta: null, hosts: ['web.test'], rutas: [] };
+const WEB = { id: 'svc_e2e', cuenta: null, hosts: ['web.test'], rutas: [], prueba: true as const };
 
 let conf = '';
 let web: http.Server;
@@ -105,15 +105,18 @@ describe.skipIf(!BIN)('analítica con Traefik y el medidor', () => {
     if (conf) fs.rmSync(conf, { recursive: true, force: true });
   });
 
-  it('solo las dos rutas llegan al medidor; lo demás, a la web', async () => {
+  it('solo sus rutas llegan al medidor; lo demás, a la web', async () => {
     llegadas.length = 0;
-    for (const [m, r] of [['GET', '/'], ['GET', '/.nubimio/m'], ['POST', '/.nubimio/medir.js'], ['GET', '/.nubimio/salud'], ['GET', '/salud'], ['POST', '/.nubimio/m/x']]) {
+    for (const [m, r] of [['GET', '/'], ['GET', '/.nubimio/m'], ['POST', '/.nubimio/medir.js'], ['GET', '/.nubimio/salud'], ['GET', '/salud'], ['POST', '/.nubimio/m/x'], ['GET', '/.nubimio/p']]) {
       expect((await pedir(m, r)).texto, `${m} ${r}`).toBe('la web');
     }
-    expect(llegadas).toHaveLength(6);
+    expect(llegadas).toHaveLength(7);
     expect((await enviar({ t: 'numero' })).texto).toBe('{"n":null}');
     expect((await pedir('POST', '/.nubimio/m', 'x'.repeat(5000))).status).toBe(413);
-    expect(llegadas).toHaveLength(6);
+    const permiso = (v: string) => pedir('POST', '/.nubimio/p', JSON.stringify({ t: 'si', n: 'b'.repeat(32), v, o: ['externo'] }));
+    expect(await permiso('0'.repeat(16))).toEqual({ status: 200, texto: '{"texto":true}', cookie: '' });
+    expect((await permiso('x'.repeat(9000))).status).toBe(413);
+    expect(llegadas).toHaveLength(7);
   });
 
   it('una visita aceptada queda guardada, sin IP, sin la sesión de la web y sin nada en los registros', async () => {

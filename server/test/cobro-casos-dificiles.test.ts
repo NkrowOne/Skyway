@@ -543,6 +543,23 @@ describe('cobro registrado a mano de una factura rectificada', () => {
     expect(getInvoice(rec.id)!.status).toBe('paid');
     expect(saldo(inv.id, rec.id)).toEqual([0, 0]);
   });
+
+  // Ese dinero no saldría en la contabilidad: la factura es lo único que lo recoge.
+  it('desde el presupuesto: con la factura anulada o compensada no se registra el cobro', async () => {
+    const anulado = await presupuestoAceptado();
+    expect((await api('PATCH', `/api/invoices/${issueInvoice(anulado.deposit_invoice_id!)!.id}`, { status: 'void' })).status).toBe(200);
+    const compensado = await presupuestoAceptado();
+    const inv = issueInvoice(compensado.deposit_invoice_id!)!;
+    await abonar(inv.id, 0);
+    for (const [q, code] of [[anulado, 'invoice_void'], [compensado, 'nothing_due']] as const) {
+      const r = await api('POST', `/api/quotes/${q.id}/paid`);
+      expect([r.status, r.json.code]).toEqual([409, code]);
+      expect(getQuote(q.id)).toMatchObject({ paid_at: null, recurring_activated_at: null });
+    }
+    // Lo pagó antes de corregirla: el cobro se registra en la factura y el presupuesto queda cobrado.
+    expect((await cobrar(inv.id, { paidCents: 24200 })).status).toBe(200);
+    expect(getQuote(compensado.id)!.paid_at).toBeTruthy();
+  });
 });
 
 describe('impago con un pago por confirmar', () => {

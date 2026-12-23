@@ -33,6 +33,7 @@ import {
   markInvoiceTransferNotified,
   updateWorkspace,
   getWorkspace,
+  transaction,
 } from '../db';
 import { brandName, esAvisoParaCliente, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
 import {
@@ -941,8 +942,10 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       }
       const pendiente = pendienteDeFactura(inv);
       if (pendiente <= 0) return portalError(reply, 409, 'invoice_not_open', 'La factura no tiene ningún importe pendiente.');
-      const mark = markInvoiceTransferNotified(inv.id);
-      if (mark.first) {
+      // La marca y el aviso se guardan juntos: al cliente ya no se le pide otra vez, así que nadie más lo diría.
+      const mark = transaction(() => {
+        const m = markInvoiceTransferNotified(inv.id);
+        if (!m.first) return m;
         const numero = inv.number ?? inv.id;
         const importe = fmtEur(pendiente, inv.currency);
         const panel = skywayPublicUrl();
@@ -965,7 +968,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           type: 'portal_invoice_transfer_notified',
           dedupeKey: `invoice:${inv.id}:transfer`,
         }).catch(() => undefined);
-      }
+        return m;
+      });
       return { ok: true, transferNotifiedAt: mark.at };
     });
 

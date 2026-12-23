@@ -266,6 +266,15 @@ describe('Skyway se apaga a mitad del cobro', () => {
     expect(r.fallos).toEqual([]);
     expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'admin_notice' AND status = 'sent'").length).toBeGreaterThan(0);
   });
+  it('el cliente avisa de la transferencia de una factura desde su Área', async () => {
+    const r = await probar(aceptado(web), () => {
+      const ws = cuenta(web).id;
+      const dueno = negocioGet<{ id: string }>("SELECT id FROM users WHERE workspace_id = ? AND role = 'owner'", ws)!.id;
+      return api('POST', `/api/portal/accounts/${ws}/invoices/${factura(web).id}/transfer-notice`, {}, { ...portal, 'x-portal-user': dueno });
+    });
+    expect(r.fallos).toEqual([]);
+    expect(negocioAll("SELECT 1 FROM alerts WHERE type = 'portal_invoice_transfer_notified'")).toHaveLength(1);
+  });
   it('paga con tarjeta', async () => {
     const r = await probar(aceptado(web), () => avisoDeStripe(web));
     expect(r.fallos).toEqual([]);

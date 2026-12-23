@@ -9,7 +9,7 @@ import { buildApp } from '../src/app';
 import * as avisoseguro from '../src/avisoseguro';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
+import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, textoAviso, vistaSegura } from '../src/captacionrespuestas';
 import {
   closeDb,
   createProduct,
@@ -326,6 +326,25 @@ describe('qué ve cada uno', () => {
     expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio\n/);
   });
 
+  it('la lista de una persona dice quién escribe si no es de un negocio conocido, y sale igual sin el buzón', async () => {
+    const [sin, suyo, borrado] = [await llega({ de: 'pilar@herbolario.example', texto: 'Me interesa' }), await llega({ slug: 'taller-sur', texto: 'Me interesa' }), await llega({ de: 'otra@tienda.example', texto: 'Me interesa' })];
+    correos.splice(correos.findIndex((c) => c.de === 'otra@tienda.example'), 1);
+    const lista = async () => {
+      const r = (await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[];
+      return [sin, suyo, borrado].map((id) => r.find((x) => x.id === id)?.de);
+    };
+    expect(await lista()).toEqual(['pilar@herbolario.example', null, null]);
+    // Un hilo no lo ve.
+    for (const h of [con(claveLee), con(tokenApi)]) expect((await call('GET', `${PENDIENTES}?todas=1`, h)).body).not.toContain('herbolario');
+    const buzon = getSetting('captacion.buzon.captacion')!;
+    setSetting('captacion.buzon.captacion', JSON.stringify({ ...JSON.parse(buzon), clave: 'rota' }));
+    try {
+      expect(await lista()).toEqual([null, null, null]);
+    } finally {
+      setSetting('captacion.buzon.captacion', buzon);
+    }
+  });
+
   it('salud, despachos y reclamaciones no pasan por la IA', async () => {
     const hechas = ia.peticiones.length;
     const casos: [Parameters<typeof llega>[0], string][] = [
@@ -563,6 +582,28 @@ describe('un «no» lo corta todo y solo se sigue con interés', () => {
     negocioRun("DELETE FROM captacion_respuestas WHERE uso = 'soporte'");
   });
 
+  it('una baja que dice algo más la lee la IA: si solo era una baja, se cierra sin repetirla; si es una queja, detiene los correos', async () => {
+    const detiene = (id: string) => negocioAll("SELECT 1 FROM envio_comercial_paradas WHERE causa = 'queja' AND clave = ?", `queja:captacion:${filaRespuesta(id)!.jmap_id}`).length === 1;
+    // Las pendientes de otras pruebas se leen también en esta pasada.
+    const bajas = (slug: string) => listAudit({ limit: 200 }).filter((a) => a.action === 'captacion_baja' && a.target_id === slug).length;
+    leida('baja');
+    const simple = await llega({ slug: 'baja-larga', texto: 'No me escribáis más. Ya lo lleva mi cuñada.' });
+    expect(await segura(simple)).toMatchObject({ tipo: 'baja', categoria: 'baja', atendidaAt: expect.any(Number) });
+    expect(bajas('baja-larga')).toBe(1);
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuesta:captacion:baja-larga')).toBe(false);
+    expect(detiene(simple)).toBe(false);
+
+    leida('queja');
+    const queja = await llega({ slug: 'baja-enfado', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+    expect(await segura(queja)).toMatchObject({ tipo: 'baja', categoria: 'queja', atendidaAt: null });
+    expect(borradorDe(queja)).toBeNull();
+    expect(bajas('baja-enfado')).toBe(1);
+    expect(getCaptacionOportunidad('baja-enfado')).toMatchObject({ no_contactar: 1 });
+    expect(detiene(queja)).toBe(true);
+    expect(textoAviso(filaRespuesta(queja)!)).toEqual({ titulo: 'Negocio baja-enfado ha enviado una queja', mensaje: expect.stringContaining('La baja ya está registrada.') });
+    negocioRun('DELETE FROM envio_comercial_paradas');
+  });
+
   it('sin un interés claro no se prepara ningún texto', async () => {
     for (const categoria of ['otro', 'queja', 'automatico']) {
       leida(categoria);
@@ -689,6 +730,18 @@ describe('se avisa antes de contestar', () => {
     return dichos;
   }
   const limpia = () => negocioRun('UPDATE captacion_respuestas SET aviso_at = COALESCE(aviso_at, 1), atendida_at = COALESCE(atendida_at, 1)');
+  /** Un mensaje ya apuntado en el buzón de soporte, que la IA lee en su pasada. */
+  async function llegaASoporte(texto: string, para = 'hola@nubimio.test'): Promise<void> {
+    const id = `s${++n}`;
+    correos.push({ id, de: 'avisos@servicio.example', asunto: 'Aviso', texto, at: Date.now(), dmarc: true, para });
+    negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at) VALUES (?, 'soporte', ?, NULL, 'soporte', ?, ?)", id, id, Date.now(), Date.now());
+    setSetting('captacion.buzon.soporte', getSetting('captacion.buzon.captacion'));
+    try {
+      await respuestasIaTick();
+    } finally {
+      setSetting('captacion.buzon.soporte', null);
+    }
+  }
   beforeEach(() => {
     limpia();
     // Sin correo configurado, un aviso anterior que no salió deja una espera antes del siguiente.
@@ -745,6 +798,26 @@ describe('se avisa antes de contestar', () => {
     const { pendientes } = await listarPendientes();
     expect(pendientes.find((p) => p.tipo === 'respuesta_por_aprobar')).toMatchObject({ titulo: 'Negocio quiere-saber pide información', enlace: `/client-area?respuesta=${id}#buzones` });
     expect(pendientes.some((p) => p.tipo === 'respuestas_sin_atender')).toBe(false);
+  });
+
+  it('«Pendiente» aparta lo automático: no cuenta como sin atender ni es urgente', async () => {
+    const deCorreo = async () => (await listarPendientes({ ahora: Date.now() + 72 * 3_600_000 })).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
+    ia.salida = { categoria: 'automatico', resumen: 'Envía un código.', borrador: '' };
+    for (const texto of ['Tu código es 1', 'Cuenta creada']) await llegaASoporte(texto);
+    expect(await deCorreo()).toMatchObject([{ id: 'respuestas:automaticas', titulo: '2 mensajes automáticos por revisar', gravedad: 'info', enlace: '/client-area?ver=soporte&clase=automaticas#buzones' }]);
+    ia.salida = { categoria: 'incidencia', resumen: 'No le llega el correo.', borrador: 'Hola:\n\nLo revisamos.' };
+    await llegaASoporte('No me llega el correo');
+    expect((await deCorreo()).map((p) => [p.titulo, p.gravedad, p.enlace])).toEqual([
+      ['1 mensaje de correo sin atender', 'urgente', '/client-area?ver=soporte#buzones'],
+      ['2 mensajes automáticos por revisar', 'info', '/client-area?ver=soporte&clase=automaticas#buzones'],
+    ]);
+  });
+
+  it('una denuncia de abuso se avisa aunque la envíe un programa', async () => {
+    ia.salida = { categoria: 'automatico', resumen: 'Informe automático.', borrador: '' };
+    const hechas = ia.peticiones.length;
+    expect(await avisos(() => llegaASoporte('Automated report: spam from your server', 'abuse@nubimio.test'))).toHaveLength(1);
+    expect(ia.peticiones).toHaveLength(hechas);
   });
 });
 

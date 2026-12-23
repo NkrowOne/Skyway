@@ -9,11 +9,12 @@ import { accessibleProjectRows, assertProjectAccess, currentUser, requireAdmin, 
 import { getService, getSetting, listProjects, listServicesForProjects } from '../db';
 import { dominioPrincipal } from '../dominioprincipal';
 import { borrarRecorridos } from '../medicion/almacen';
+import { pruebaDe, resumenDePruebas } from '../medicion/prueba';
 import { NUMERO_RE } from '../medicion/recogida';
 import { almacen, consultor } from '../medicion/webs';
 import type { ServiceRow } from '../types';
 import { MAX_DIAS_CONSULTA } from '../visitas';
-import { mideRecorridos } from '../visitasregla';
+import { guardaPruebaCookies, mideRecorridos } from '../visitasregla';
 
 const periodoSchema = z.object({ days: z.coerce.number().int().min(1).max(MAX_DIAS_CONSULTA).default(30) });
 const visitasSchema = periodoSchema.extend({
@@ -108,6 +109,23 @@ export async function analiticaRoutes(app: FastifyInstance): Promise<void> {
       await borrarRecorridos(r.a, 'numero = ?', number);
       audit(req, 'analitica_visitante_borrado', { type: 'service', id: r.service.id, detail: r.service.name });
       return { ok: true };
+    });
+
+    // La prueba del permiso de cookies. También con el registro desactivado o la web eliminada: lo guardado sigue siendo la prueba.
+    admin.get('/api/analytics/:id/consents', async (req, reply) => {
+      const q = z.object({ number: z.string().regex(NUMERO_RE).optional() }).safeParse(req.query);
+      if (!q.success) return reply.code(400).send({ error: REVISA });
+      const { id } = req.params as { id: string };
+      const service = getService(id);
+      const a = almacen();
+      const versions = a ? resumenDePruebas(a, id) : [];
+      const consent = a && q.data.number ? pruebaDe(a, id, q.data.number) : null;
+      if (!a || (!service && versions.length === 0 && !consent)) return reply.code(404).send({ error: 'No hay ningún registro de permisos de esta web.' });
+      if (service && !assertProjectAccess(req, reply, service.project_id)) return reply;
+      if (!q.data.number) return { recording: !!service && guardaPruebaCookies(service), versions };
+      if (!consent) return reply.code(404).send({ error: 'No hay ningún permiso con ese número.' });
+      audit(req, 'prueba_cookies_consultada', { type: 'service', id, detail: service?.name ?? consent.domain ?? '' });
+      return { consent };
     });
   });
 }

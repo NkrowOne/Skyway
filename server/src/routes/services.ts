@@ -407,6 +407,8 @@ const patchSchema = z.object({
         .optional(),
       // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
       analitica: z.enum(['propia']).nullable().optional(),
+      // La prueba del permiso de cookies, para webs con mapas, vídeos o reseñas: solo un administrador.
+      pruebaCookies: z.boolean().optional(),
       stopCommand: z.string().trim().max(1000, 'El comando al parar admite hasta 1000 caracteres.').nullable().optional(),
     })
     .optional(),
@@ -871,6 +873,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'analitica' && !isAdmin && (value ?? undefined) !== oldCfg.analitica) {
           return reply.code(403).send({ error: 'La analítica completa la activa un administrador.' });
         }
+        if (key === 'pruebaCookies' && !isAdmin && value !== (oldCfg.pruebaCookies ?? false)) {
+          return reply.code(403).send({ error: 'El registro del permiso de cookies lo activa un administrador.' });
+        }
         // Solo para webs propias: una cuenta con un contrato aceptado o firmado es la de un cliente.
         if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && esCuentaDeCliente(found.project.workspace_id)) {
           return reply.code(409).send({ error: 'Esta web es de la cuenta de un cliente. La analítica completa solo se activa en webs propias.' });
@@ -918,7 +923,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.
-        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica'].includes(key)) continue;
+        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica', 'pruebaCookies'].includes(key)) continue;
         if (found.service.type !== 'database' && ['backupSchedule', 'backupRetention'].includes(key)) continue;
         // Un servicio git siempre escucha en un puerto: null no lo borra.
         if (key === 'port' && value === null && found.service.type === 'git') continue;
@@ -1200,6 +1205,10 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (newCfg.analitica !== oldCfg.analitica) {
       audit(req, 'service_analitica', { type: 'service', id, detail: `${updated.name}: ${newCfg.analitica ? 'activada' : 'desactivada'}` });
       // Sin esperar al minuto siguiente. Si falla, lo repite la próxima vuelta.
+      void medicionTick().catch(() => undefined);
+    }
+    if ((newCfg.pruebaCookies ?? false) !== (oldCfg.pruebaCookies ?? false)) {
+      audit(req, 'service_prueba_cookies', { type: 'service', id, detail: `${updated.name}: ${newCfg.pruebaCookies ? 'activado' : 'desactivado'}` });
       void medicionTick().catch(() => undefined);
     }
     if (cambiaOrigenGit) {
@@ -1904,16 +1913,20 @@ export async function actuarSobreCopias(
  * Detiene o vuelve a arrancar un servicio sin petición de por medio (el corte
  * por impago). Como la ruta: el monitor no lo toma por una caída mientras dura
  * la parada, el panel lo pinta en gris al pararlo y la foto de Docker se
- * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo.
+ * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo, pero
+ * se dice: devuelve cuántas ha tocado y, al iniciar, 0 es que no queda ninguna
+ * que arrancar (`docker start` responde lo mismo si falta su red).
  */
-export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<void> {
+export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<number> {
   markManualAction(service.id);
   const latido = setInterval(() => markManualAction(service.id), 60_000);
   try {
     const r = await actuarSobreCopias(project, service, action, log);
     if (r.fallo) throw r.fallo instanceof Error ? r.fallo : new Error(String(r.fallo?.message ?? r.fallo));
-    setServiceStopped(service.id, action === 'stop');
+    // Iniciar sin ningún contenedor que arrancar no lo pone en marcha: sigue constando como parado.
+    if (action === 'stop' || r.tocadas > 0) setServiceStopped(service.id, action === 'stop');
     invalidateDockerSnapshot();
+    return r.tocadas;
   } finally {
     clearInterval(latido);
     markManualAction(service.id);

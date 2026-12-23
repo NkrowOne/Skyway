@@ -154,6 +154,8 @@ export interface GitConfig {
   visitasSolo?: string[];
   /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
   analitica?: 'propia';
+  /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
+  pruebaCookies?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -287,6 +289,8 @@ export interface ImageConfig {
   visitasSolo?: string[];
   /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
   analitica?: 'propia';
+  /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
+  pruebaCookies?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
