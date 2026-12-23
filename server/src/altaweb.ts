@@ -2052,7 +2052,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
       '**No lo compartas con nadie más**: permite trasladar el dominio.',
-      ...(conDnssec ? ['Se ha desactivado la protección DNSSEC del dominio, necesario para cambiar de proveedor. Espera 48 horas antes de cambiar sus servidores DNS: hasta entonces, la web y el correo podrían no funcionar.'] : []),
+      ...(conDnssec ? ['Hemos desactivado la protección DNSSEC del dominio para que puedas cambiar de proveedor. Espera 48 horas antes de cambiar los servidores DNS. Si los cambias antes, la web y el correo podrían dejar de funcionar.'] : []),
       ...(a.dominio.endsWith('.es')
         ? ['El código caduca a los 10 días. Cuando solicites el traslado, recibirás un correo de Dominios.es para confirmarlo. Acéptalo antes de 10 días: si no, se cancela.']
         : []),
