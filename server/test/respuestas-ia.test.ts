@@ -326,6 +326,25 @@ describe('qué ve cada uno', () => {
     expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio\n/);
   });
 
+  it('la lista de una persona dice quién escribe si no es de un negocio conocido, y sale igual sin el buzón', async () => {
+    const [sin, suyo, borrado] = [await llega({ de: 'pilar@herbolario.example', texto: 'Me interesa' }), await llega({ slug: 'taller-sur', texto: 'Me interesa' }), await llega({ de: 'otra@tienda.example', texto: 'Me interesa' })];
+    correos.splice(correos.findIndex((c) => c.de === 'otra@tienda.example'), 1);
+    const lista = async () => {
+      const r = (await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[];
+      return [sin, suyo, borrado].map((id) => r.find((x) => x.id === id)?.de);
+    };
+    expect(await lista()).toEqual(['pilar@herbolario.example', null, null]);
+    // Un hilo no lo ve.
+    for (const h of [con(claveLee), con(tokenApi)]) expect((await call('GET', `${PENDIENTES}?todas=1`, h)).body).not.toContain('herbolario');
+    const buzon = getSetting('captacion.buzon.captacion')!;
+    setSetting('captacion.buzon.captacion', JSON.stringify({ ...JSON.parse(buzon), clave: 'rota' }));
+    try {
+      expect(await lista()).toEqual([null, null, null]);
+    } finally {
+      setSetting('captacion.buzon.captacion', buzon);
+    }
+  });
+
   it('salud, despachos y reclamaciones no pasan por la IA', async () => {
     const hechas = ia.peticiones.length;
     const casos: [Parameters<typeof llega>[0], string][] = [

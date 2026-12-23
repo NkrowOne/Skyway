@@ -235,6 +235,9 @@ export function quitarCita(texto: string): string {
   return out.join('\n').trim();
 }
 
+/** La dirección de quien firma un correo («De»), en minúsculas; vacía si no la trae. */
+export const direccionDe = (e: any): string => (Array.isArray(e?.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '');
+
 /**
  * Un `Email` de JMAP como respuesta: texto sin la cita y si el servidor validó al
  * remitente. `sessionUrl` es la del buzón: su host es el nombre con el que nuestro
@@ -248,7 +251,7 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
   const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
   const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoDeHtml(html.slice(0, MAX_CUERPO)));
-  const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
+  const de = direccionDe(e);
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
   // recibió comprobó DMARC (o DKIM y SPF) del remitente. Ese servidor pone la
