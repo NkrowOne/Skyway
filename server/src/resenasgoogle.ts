@@ -1,14 +1,14 @@
 /**
  * Reseñas de Google en las webs (docs/RESENAS-GOOGLE.md). El recuadro es el de
  * Google y lo pinta el navegador de quien visita la web; aquí solo está qué
- * ficha es la de cada negocio, la clave de Google Maps y el recuento que impide
+ * ficha es la de cada negocio, la clave de cada web y el recuento que impide
  * pasar de los usos gratuitos.
  */
-import { leerSecreto } from './ajustessecretos';
 import { fireAlert } from './alerts';
 import { getProject, listProjects, listServicesForProjects, negocioAll, negocioGet, negocioRun } from './db';
 import { urlDeErrores } from './paginaerrortraefik';
 import type { ConfigTraefikMezclada } from './redirecciones';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { tlsEnabled } from './tls';
 import type { ProjectRow, ServiceRow } from './types';
 import { HOST_RE } from './visitasdatos';
@@ -27,7 +27,24 @@ export const muestraResenas = (s: ServiceRow): boolean => admiteResenas(s) && fi
 /** Una clave de Google Maps. Solo se comprueba la forma: probarla gastaría un uso. */
 export const CLAVE_MAPS_RE = /^AIza[A-Za-z0-9_-]{35}$/;
 
-export const hayClaveDeMapas = (): boolean => leerSecreto('google.mapsKey') !== null;
+/**
+ * Una clave por web, limitada en Google a su dominio (Finanzas y Legal): si una
+ * se copia, se anula sin tocar las demás, y no viaja con la web de quien se va.
+ * `null` si no hay o no se puede descifrar.
+ */
+export function claveDe(serviceId: string): string | null {
+  const fila = negocioGet<{ clave_enc: string }>('SELECT clave_enc FROM resenas_google_claves WHERE service_id = ?', serviceId);
+  return fila ? descifrarSecreto(fila.clave_enc) : null;
+}
+
+export function guardarClave(serviceId: string, clave: string): void {
+  negocioRun(
+    'INSERT INTO resenas_google_claves (service_id, clave_enc) VALUES (?, ?) ON CONFLICT(service_id) DO UPDATE SET clave_enc = excluded.clave_enc',
+    serviceId, cifrarSecreto(clave),
+  );
+}
+
+export const quitarClave = (serviceId: string): boolean => negocioRun('DELETE FROM resenas_google_claves WHERE service_id = ?', serviceId) > 0;
 
 // ---------- qué webs ----------
 
@@ -111,7 +128,7 @@ export function resenasParaLaWeb(host: string, ahora = Date.now()): { placeId?: 
   const h = host.toLowerCase().replace(/:\d+$/, '');
   const web = websConResenas().find((s) => hostsDe(s).includes(h));
   const ficha = web && fichaDe(web.id);
-  const key = leerSecreto('google.mapsKey');
+  const key = ficha ? claveDe(web.id) : null;
   if (!ficha || !key) return null;
   const url = enlaceDeFicha(ficha.place_id);
   return gastarUso(ahora) ? { placeId: ficha.place_id, key, url } : { url };
@@ -125,9 +142,9 @@ const NOMBRE = 'skyway-resenas';
 
 /** Una ruta exacta de cada web con la ficha elegida, hacia Skyway. */
 export function configuracionDeResenas(): ConfigTraefikMezclada {
-  if (!tlsEnabled() || !hayClaveDeMapas()) return {};
+  if (!tlsEnabled()) return {};
   const elegidas = new Set(negocioAll<{ service_id: string }>('SELECT service_id FROM resenas_google').map((f) => f.service_id));
-  const webs = websConResenas().filter((s) => elegidas.has(s.id));
+  const webs = websConResenas().filter((s) => elegidas.has(s.id) && claveDe(s.id) !== null);
   if (webs.length === 0) return {};
   const routers: Record<string, unknown> = {};
   for (const w of webs.sort((a, b) => a.id.localeCompare(b.id))) {

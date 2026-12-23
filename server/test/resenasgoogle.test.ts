@@ -5,13 +5,12 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { guardarSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, getSetting, initDb, insertApiToken, listAlerts, listAudit, negocioRun, setSetting } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, initDb, insertApiToken, listAlerts, listAudit, negocioAll, negocioRun, setSetting } from '../src/db';
 import { placeIdDeEnlace, placeIdDePar, usarFetchDeEnlaces } from '../src/enlacegoogle';
 import { mezclarConfiguracion } from '../src/redirecciones';
-import { TOPE_DIARIO, configuracionDeResenas, fichaDe, guardarFicha, resenasParaLaWeb, usosDeHoy } from '../src/resenasgoogle';
+import { TOPE_DIARIO, configuracionDeResenas, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, resenasParaLaWeb, usosDeHoy } from '../src/resenasgoogle';
 import { setTraefikAcmeStateForTests } from '../src/tls';
 import type { ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -143,27 +142,29 @@ describe('las webs', () => {
     guardarFicha(web.id, FICHA);
     expect(configuracionDeResenas()).toEqual({});
     expect((await deLaWeb('bar.test')).status).toBe(204);
-    expect((await pedir('GET', base(), portal)).json.available).toBe(false);
+    expect((await pedir('GET', base(), portal)).json.sites).toEqual([]);
     negocioRun('DELETE FROM resenas_google');
   });
 
   it('la clave se guarda cifrada con la sesión de un administrador y no se devuelve', async () => {
-    const url = '/api/google-reviews/key';
+    const url = `/api/google-reviews/${web.id}/key`;
     const sesion = { cookie, 'sec-fetch-site': 'same-origin' };
     expect((await pedir('PUT', url, bearer(admin), { key: CLAVE })).status).toBe(403);
     expect((await pedir('GET', '/api/google-reviews', bearer(tokenDuena))).status).toBe(403);
     expect((await pedir('PUT', url, sesion, { key: 'otra' })).status).toBe(400);
+    expect((await pedir('PUT', `/api/google-reviews/${apagada.id}/key`, sesion, { key: CLAVE })).status).toBe(404);
     const r = await pedir('PUT', url, sesion, { key: CLAVE });
-    expect(r).toMatchObject({ status: 200, json: { configured: true, usedToday: 0, dailyLimit: TOPE_DIARIO } });
+    expect(r).toMatchObject({ status: 200, json: { usedToday: 0, dailyLimit: TOPE_DIARIO } });
+    expect(r.json.sites.map((s: any) => [s.id, s.hasKey])).toEqual(expect.arrayContaining([[web.id, true], [ajena.id, false]]));
     expect(r.body).not.toContain(CLAVE);
-    expect(getSetting('google.mapsKey')).not.toContain(CLAVE);
+    expect(JSON.stringify(negocioAll('SELECT * FROM resenas_google_claves'))).not.toContain(CLAVE);
     expect(JSON.stringify(listAudit({ limit: 50 }))).not.toContain(CLAVE);
   });
 
   it('el cliente elige su negocio pegando el enlace, solo en sus webs activadas', async () => {
     red({});
     const lista = await pedir('GET', base(), portal);
-    expect(lista.json).toEqual({ available: true, sites: [{ id: web.id, name: 'web', domain: 'bar.test', listing: null }] });
+    expect(lista.json).toEqual({ sites: [{ id: web.id, name: 'web', domain: 'bar.test', listing: null }] });
     for (const id of [ajena.id, apagada.id, 'svc_nada']) {
       expect((await pedir('PUT', `${base()}/${id}`, portal, { link: LARGO })).status, id).toBe(404);
       expect((await pedir('DELETE', `${base()}/${id}`, portal)).status, id).toBe(404);
@@ -237,9 +238,11 @@ describe('las webs', () => {
     expect((await pedir('DELETE', `${base()}/${web.id}`, portal)).json.listing).toBeNull();
     expect(configuracionDeResenas()).toEqual({});
     guardarFicha(web.id, FICHA);
-    guardarSecreto('google.mapsKey', null);
+    quitarClave(web.id);
     expect(resenasParaLaWeb('bar.test')).toBeNull();
+    guardarClave(web.id, CLAVE);
     deleteService(web.id);
+    expect(claveDe(web.id)).toBeNull();
     expect(fichaDe(web.id)).toBeUndefined();
   });
 });

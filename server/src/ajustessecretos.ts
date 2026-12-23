@@ -22,7 +22,6 @@ export const NOMBRE_SECRETO = {
   'ai.geminiApiKey': 'la clave de Gemini',
   'ai.anthropicApiKey': 'la clave de Anthropic',
   'ai.openaiApiKey': 'la clave de OpenAI',
-  'google.mapsKey': 'la clave de Google Maps',
 } as const;
 export type AjusteSecreto = keyof typeof NOMBRE_SECRETO;
 export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];

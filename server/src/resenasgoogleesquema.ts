@@ -13,6 +13,11 @@ export function crearTablasDeResenas(db: Database.Database): void {
       place_id TEXT NOT NULL,
       elegida_at INTEGER NOT NULL
     ) WITHOUT ROWID;
+    -- La clave de Google Maps de cada web, limitada a su dominio. Cifrada (cifrarSecreto).
+    CREATE TABLE IF NOT EXISTS resenas_google_claves (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      clave_enc TEXT NOT NULL
+    ) WITHOUT ROWID;
     -- Usos del recuadro de Google de cada día, entre todas las webs.
     CREATE TABLE IF NOT EXISTS resenas_google_usos (
       dia TEXT PRIMARY KEY,

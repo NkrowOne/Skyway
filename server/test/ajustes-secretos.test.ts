@@ -117,7 +117,6 @@ describe('claves de cobro, correo, Mailway y Cloudflare', () => {
     'ai.geminiApiKey': 'clave-de-gemini-de-prueba',
     'ai.anthropicApiKey': 'sk-ant-secretoDePrueba',
     'ai.openaiApiKey': 'sk-secretoDePruebaDeOpenAI',
-    'google.mapsKey': 'clave-de-mapas-de-prueba',
   };
   const conCorreo = () => {
     setSetting('smtpHost', 'smtp.ejemplo.com');
