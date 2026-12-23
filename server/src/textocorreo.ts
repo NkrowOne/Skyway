@@ -16,6 +16,7 @@ const INVISIBLES = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u20
 
 export function limpiar(texto: string): string {
   return texto
+    .normalize('NFC')
     .replace(INVISIBLES, '')
     .replace(/\r\n?/g, '\n')
     // Las letras y cifras «anchas», a normales: si no, un código escrito así no se reconocería.
@@ -52,7 +53,12 @@ const SIN_TAMANO = new RegExp(`(?:^|;)(?:height|width):${CERO}`);
 /** La letra a cero se hereda, pero lo de dentro puede volver a darle tamaño: muchas plantillas lo hacen. */
 const LETRA = /(?:^|;)(?:font-size:|font:(?:[^;]*[^\d.;])?(?=[\d.]+(?:px|pt|em|rem|%)?[/ ]))([^;]*)/g;
 const LETRA_CERO = new RegExp(`^${CERO.replace('(?:;|$)', '(?:[/ ]|$)')}`);
-const llano = (css: string) => css.toLowerCase().replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*([:;,(!])\s*/g, '$1').trim();
+/** Los espacios, lo primero: cien mil seguidos harían que cada expresión los recorriera desde todos. */
+const llano = (css: string) => css.toLowerCase().replace(/\s+/g, ' ').replace(/\/\*[\s\S]*?\*\//g, '').replace(/ ?([:;,(!]) ?/g, '$1').trim();
+/** Ninguna plantilla escribe un estilo así de largo: cuenta como oculto. */
+const MAX_ESTILO = 2_000;
+/** Todo el HTML de un mensaje. Quien llama comprueba antes que no pasa. */
+export const MAX_HTML = 200_000;
 
 interface Efecto {
   oculto: boolean;
@@ -60,6 +66,7 @@ interface Efecto {
   sinLetra: boolean | null;
 }
 function efectoDe(css: string): Efecto {
+  if (css.length > MAX_ESTILO) return { oculto: true, sinLetra: null };
   const c = llano(css);
   const letra = [...c.matchAll(LETRA)].at(-1)?.[1];
   return {
@@ -71,17 +78,42 @@ function efectoDe(css: string): Efecto {
 /** Lo que la hoja del propio correo esconde siempre: `.clase`, `#id` o etiqueta. Lo de `@media` depende de la pantalla y no cuenta. */
 function reglasOcultas(html: string): Map<string, Efecto> {
   const out = new Map<string, Efecto>();
-  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
-    const base = css.replace(/@[^{};]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
-    for (const [, selector, reglas] of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  const minus = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  for (let i = minus.indexOf('<style'); i >= 0; ) {
+    const abre = minus.indexOf('>', i);
+    const cierra = abre < 0 ? -1 : minus.indexOf('</style', abre);
+    if (cierra < 0) break;
+    for (const [selector, reglas] of reglasDe(minus.slice(abre + 1, cierra))) {
       const e = efectoDe(reglas);
       if (!e.oculto && !e.sinLetra) continue;
       for (const uno of selector.split(',')) {
-        const ultimo = uno.trim().split(/[\s>+~]+/).at(-1)?.toLowerCase().replace(/:.*$/, '') ?? '';
+        const ultimo = uno.trim().split(/[\s>+~]+/).at(-1)?.replace(/:.*$/, '') ?? '';
         const marcas = ultimo.match(/[.#][\w-]+/g) ?? (/^[a-z][\w-]*$/.test(ultimo) ? [ultimo] : []);
         for (const m of marcas) out.set(m, e);
       }
     }
+    i = minus.indexOf('<style', cierra);
+  }
+  return out;
+}
+
+/** Selector y contenido de cada regla, de una pasada, sin lo que va dentro de `@media` y similares. */
+function reglasDe(css: string): [string, string][] {
+  const out: [string, string][] = [];
+  const base = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  let nivel = 0;
+  let desde = 0;
+  let selector = '';
+  for (const { 0: c, index } of base.matchAll(/[{};]/g)) {
+    if (c === '{') {
+      if (nivel++ === 0) {
+        selector = base.slice(desde, index).trim();
+        desde = index + 1;
+      }
+    } else if (c === '}') {
+      if (nivel > 0 && --nivel === 0 && !selector.startsWith('@')) out.push([selector, base.slice(desde, index)]);
+      if (nivel === 0) desde = index + 1;
+    } else if (nivel === 0) desde = index + 1;
   }
   return out;
 }
@@ -207,8 +239,38 @@ export function textoVisible(html: string): string {
 
 // ---------- lo que abre una cuenta ----------
 
-const SECRETO = '(?:contrasena|password|passwd|passcode|clave|codigo|code|pin|otp|token|secret|secreto|api key|access key|key id|one-time|un solo uso|verificacion|verification|confirmacion|confirmation|security code)';
-const HAY_SECRETO = new RegExp(`\\b${SECRETO}s?\\b`);
+/** Con y sin tildes: se busca en el texto tal cual, para saber dónde está. */
+const SECRETO =
+  '(?:contrase[ñn]a|password|passwd|passcode|passwort|kennwort|zugangsdaten|credenciales|credentials|clave|c[oó]digo|code|pin|otp|token|secret|secreto|api key|access key|key id|epp|auth-?code|one-time|un solo uso|verificaci[oó]n|verification|confirmaci[oó]n|confirmation)';
+const HAY_SECRETO = new RegExp(`(?<![\\p{L}\\d])${SECRETO}(?:e?s)?(?![\\p{L}\\d])`, 'iu');
+
+/** Lo que da paso a una cuenta: acceso, verificación, recuperación o traslado de un dominio. */
+const DE_ACCESO =
+  '(?:acces|access|acced|verific|verif|confirm|recuper|recover|backup|respaldo|segurid|security|traslad|transfer|log-?in|sign-?in|sign in|log in|inici|sesion|session|un solo uso|unico|one-time|auth|autenti|autoriz|2fa|dos pasos|two-factor|two-step|anmeld|bestatig|sicherheit|wiederherstell|zugang|umzug|einmal|domain|dominio)';
+const CODIGO = '(?:codigos?|codes?|pins?|tans?|claves? temporal(?:es)?)';
+const CON_CODIGO = new RegExp(
+  [
+    `\\b${CODIGO}\\b[^\\n]{0,40}\\b${DE_ACCESO}`,
+    `\\b${DE_ACCESO}\\w*[^\\n]{0,40}\\b${CODIGO}\\b`,
+    `\\b(?:tus?|sus?|este|estos|el siguiente|your|this|these|the following|ihre?n?|dein|diesen|folgenden) (?:\\w+ ){0,2}${CODIGO}\\b`,
+    `\\b(?:introduce|introduzca|escribe|ingresa|usa|utiliza|enter|use|type|geben sie|gib)\\b[^\\n]{0,20}\\b${CODIGO}\\b`,
+    '\\b\\w*(?:verifizierungs|bestatigungs|sicherheits|wiederherstellungs|anmelde|zugangs|einmal|transfer|backup|auth|freischalt)-?(?:codes?|passwort|pins?|info)\\b',
+    '\\b(?:epp|passcodes?|otp|magic link|enlace magico)\\b',
+    `\\b[a-z]-\\d{4,8}\\b`,
+  ].join('|'),
+);
+/**
+ * ¿Lleva o anuncia un código? Hay demasiadas formas de escribirlo (cifra a cifra,
+ * solo letras, una por celda) para taparlas todas: ese mensaje sale sin texto.
+ */
+export const hablaDeCodigo = (texto: string): boolean => CON_CODIGO.test(enLlano(limpiar(texto)));
+
+/** Claves que se reconocen por cómo empiezan, y los bloques de clave privada, también cortados. Antes que nada: otra regla podría tapar solo media. */
+export function taparClaves(texto: string): string {
+  return texto
+    .replace(/-----BEGIN [^\n-]{0,60}-----[\s\S]*?(?:-----END [^\n-]{0,60}-----|$)/gi, '[oculto]')
+    .replace(/(?<![\p{L}\d])(?:sky_|ska_|skg_|skc_|ske_|skp_|skw_|skai_|mwt_|mw_|sk-|sk_|pk_|rk_|whsec_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|re_|AKIA|ASIA|cfut_|cfat_|xox[a-z]-)[\w.-]{4,}/giu, '[oculto]');
+}
 
 function enlace(url: string): string {
   try {
@@ -239,33 +301,40 @@ export function taparAccesos(texto: string): string {
     .replace(/\b(?:javascript|data|tel|sms|otpauth|intent):[^\s<>"]+/gi, '[enlace]')
     // «sitio.com/ruta», sin esquema.
     .replace(/(?<![@\w.-])((?:[a-z\d-]+\.)+[a-z]{2,24})(?::\d+)?[/?#][^\s<>"«»]*/gi, (todo, host) => (getDomain(host, { allowPrivateDomains: false }) ? enlace(host) : todo));
-  const conSecreto = HAY_SECRETO.test(enLlano(t));
-  const marcada = new RegExp(`\\b${SECRETO}s?\\b`);
+  const conSecreto = HAY_SECRETO.test(t);
   const lineas = t.split('\n');
-  let espera = false;
+  /** `linea`: lo anunció «Contraseña:» y es la línea siguiente entera. `palabra`: puede estar debajo, ella sola. */
+  let espera: 'linea' | 'palabra' | null = null;
   t = lineas
     .map((l) => {
-      const plano = enLlano(l);
-      // Una línea que solo lleva un código, debajo de la que lo anuncia o en cualquier sitio si el mensaje da alguno.
       const sola = l.trim();
-      if (sola && !/\s/.test(sola) && !sola.startsWith('[enlace') && conSecreto && sola.length <= 128 && (espera || /\d/.test(sola) || (sola.length >= 4 && sola === sola.toUpperCase()))) {
-        espera = false;
-        return '[oculto]';
+      if (!sola) return l;
+      const antes = espera;
+      espera = null;
+      if (antes === 'linea') return '[oculto]';
+      // Una línea que solo lleva un código, debajo de la que lo anuncia o en cualquier sitio si el mensaje da alguno.
+      if (!/\s/.test(sola) && !sola.startsWith('[') && conSecreto && sola.length <= 128 && !/[:=]$/.test(sola) && (antes || /\d/.test(sola) || (sola.length >= 4 && sola === sola.toUpperCase()))) return '[oculto]';
+      const m = HAY_SECRETO.exec(l);
+      if (!m) return l;
+      // «Usuario: info, contraseña: lo que sea», desde ahí hasta el final: una contraseña puede llevar espacios.
+      const k = l.slice(m.index).search(/[:=]/);
+      if (k >= 0) {
+        const corte = m.index + k + 1;
+        if (l.slice(corte).trim()) return `${l.slice(0, corte)} [oculto]`;
+        espera = 'linea';
+        return l;
       }
-      if (sola) espera = false;
-      if (!marcada.test(plano)) return l;
-      // «Contraseña: lo que sea», hasta el final de la línea: una contraseña puede llevar espacios.
-      const i = l.search(/[:=]\s*\S/);
-      if (i >= 0 && marcada.test(enLlano(l.slice(0, i)))) return `${l.slice(0, i + 1)} [oculto]`;
-      espera = true;
+      espera = 'palabra';
       return l
         // «La contraseña es girasol», «con la contraseña girasol»: una contraseña puede ser una palabra corriente.
-        .replace(/((?:contraseñas?|password|passcode|clave|pin)(?:\s[^.:\n]{0,30}?)?\s(?:es|is|será)\s+)\S+/giu, '$1[oculto]')
-        .replace(/((?:contraseña|password)\s+)(?!(?:de|del|para|en|y|o|se|ha|no|que|con|a|es|al|la|el|su|tu|nueva|actual|anterior|temporal|segura|caduca|was|has|is|for|from|reset|change[ds]?|will|to|and|or|on|in|at|can|must|if|you|your|manager|expir\w*)(?![\p{L}\d]))[^\s[\].,;:]+/giu, '$1[oculto]')
+        .replace(/((?:contrase[ñn]as?|password|passcode|passwort|kennwort|clave|pin)(?:\s[^.:\n]{0,30}?)?\s(?:es|is|será|ist|lautet)\s+)\S+/giu, '$1[oculto]')
+        .replace(/((?:contrase[ñn]a|password|passwort|kennwort)\s+)(?!(?:de|del|para|en|y|o|se|ha|no|que|con|a|es|al|la|el|su|tu|nueva|actual|anterior|temporal|segura|caduca|was|has|is|for|from|reset|change[ds]?|will|to|and|or|on|in|at|can|must|if|you|your|manager|expir\w*|ist|wurde|für|zum|und|oder)(?![\p{L}\d]))[^\s[\].,;:]+/giu, '$1[oculto]')
         // «Tu código es ABCD», «usa la clave 482 913».
         .replace(/(?<=\s(?:es|is|son|clave|código|codigo|contraseña|code|password|pin|token)\s+)(?=\S*[\p{Lu}\d])[^\s.,;]*(?:\p{Lu}{2,}|\d)[^\s,;]*(?:[ -]\d{2,})*/giu, (p) => (/\d/.test(p) || (p.length >= 4 && p === p.toUpperCase()) ? '[oculto]' : p));
     })
     .join('\n');
+  // Una cifra por palabra, por celda o por línea.
+  t = t.replace(/(?<![\d\p{L}.,/:-])\d(?:\s\d){3,11}(?![\d\p{L}]|[.,/:]\d)/gu, '[oculto]');
   // Cifras agrupadas o seguidas: «123 456», «123-456», «48213907». No importes, porcentajes ni fechas.
   t = t.replace(/(?<![\d\p{L}.,/:€$-])(?:\p{L}{1,3}-)?\d{2,4}(?:[ -]\d{2,4}){1,5}(?![\d\p{L}]|[.,/:]\d|\s?[€$%])|(?<![\d\p{L}.,/:€$-])\d{4,}(?![\d\p{L}]|[.,/:]\d|\s?(?:[€$%]|euros?\b|eur\b|gb\b|mb\b))/giu, (n, pos: number, todo: string) => {
     if (/^(?:19|20)\d\d$/.test(n)) {
@@ -287,9 +356,51 @@ const getDomainDe = (p: string): string | null => {
 
 const VIA = '(?:calle|c/|cl\\.|avenida|avda\\.?|av\\.|plaza|plza\\.?|pza\\.?|paseo|pº|camino|carretera|ctra\\.?|ronda|travesia|travesía|urbanizacion|urbanización|poligono|polígono|glorieta|callejon|callejón|cuesta de|cuesta del|rua|rúa|carrer|rambla)';
 
+/** «28901 Getafe», «D-76185 Karlsruhe» o «Getafe (28901)». */
+const POBLACION = /(?<![\p{L}\d.,/:-])(?:[A-Z]{1,2}-)?\d{5}[ ,-]{1,3}(?!(?:EUR|USD|GB|MB|KB|TB)\b)\p{Lu}[\p{L}'’-]{2,}|\p{Lu}[\p{L}'’-]{2,}[ ,]{1,2}\(?\d{5}\)?\s*$/u;
+const SOLO_POSTAL = /^\s*(?:[A-Z]{1,2}-)?\d{5}(?:[ ,-]+\p{L}[\p{L} '’()-]{0,60})?\s*$/iu;
+
+/**
+ * Una dirección sin «calle» delante: la línea del código postal y la anterior, que
+ * es la de la vía; si es todo una línea, desde los dos puntos o la frase anterior.
+ * Una factura de un proveedor puede llevar el domicilio particular del titular.
+ */
+function taparPoblacion(texto: string): string {
+  const lineas = texto.split('\n');
+  const anterior = (i: number) => {
+    let k = i - 1;
+    while (k >= 0 && !lineas[k].trim()) k--;
+    return k;
+  };
+  for (let i = 0; i < lineas.length; i++) {
+    const l = lineas[i];
+    if (l.length > 2_000 && !/\d{5}/.test(l)) continue;
+    const m = POBLACION.exec(l);
+    if (!m && !SOLO_POSTAL.test(l)) continue;
+    const previo = m ? l.slice(0, m.index) : '';
+    const corte = Math.max(previo.lastIndexOf(':') + 1, ...['. ', '! ', '? ', '; '].map((f) => previo.lastIndexOf(f) + 1));
+    if (/[\p{L}\d]/u.test(previo.slice(corte))) {
+      // Hasta la frase siguiente: detrás puede ir la provincia.
+      const resto = l.slice(m!.index + m![0].length).replace(/^[^.;!?]*/, '');
+      lineas[i] = `${l.slice(0, corte)}${corte ? ' ' : ''}[dirección]${resto}`;
+      continue;
+    }
+    lineas[i] = '[dirección]';
+    let k = anterior(i);
+    // «3.º B» en su propia línea: la vía es la de más arriba.
+    if (k >= 0 && lineas[k].trim().length <= 12) {
+      lineas[k] = '[dirección]';
+      k = anterior(k);
+    }
+    if (k >= 0 && !/:\s*$/.test(lineas[k])) lineas[k] = '[dirección]';
+    if (/^\s*(?:[A-Z]{1,2}-)?\d{5}\s*$/i.test(l) && lineas[i + 1]?.trim()) lineas[i + 1] = '[dirección]';
+  }
+  return lineas.join('\n');
+}
+
 /** Tapa correos, teléfonos, documentos, cuentas bancarias, matrículas y direcciones. Va antes que `taparAccesos`: así cada dato dice qué era. */
 export function taparDatos(texto: string): string {
-  return limpiar(texto)
+  return taparPoblacion(taparClaves(limpiar(texto)))
     .replace(/<?(?<![\p{L}\d._%+'-])(?:[\p{L}\d-]{1,40} \. ?){0,3}[\p{L}\d._%+'-]{1,64}\s?(?:@|\[at\]|\(at\)|\(arroba\)|\sarroba\s)\s?[\p{L}\d-]{1,63}(?:\s?(?:\.|\[dot\]|\(punto\))\s?[\p{L}\d-]{1,63}){1,6}>?/giu, '[correo]')
     .replace(/(?<![\p{L}\d])[A-Z]{2}\d{2}(?:[ -]?[A-Z\d]{4}){3,7}(?:[ -]?[A-Z\d]{1,3})?(?![\p{L}\d])/giu, '[cuenta]')
     .replace(/(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{2}[ -]?\d{10}(?!\d)/g, '[cuenta]')
@@ -380,7 +491,7 @@ export function restosEnCopia(copia: string, prohibidas: ReadonlySet<string>): s
   const sinMarcas = t.replace(/\[(?:nombre|negocio|correo|teléfono|dirección|NIF|cuenta|web|matrícula|usuario|oculto|enlace)\]/g, ' ');
   const out: string[] = [];
   if (/[@＠]|\barroba\b/i.test(sinMarcas)) out.push('correo');
-  if (/https?:|www\.|\[enlace/i.test(sinMarcas) || (sinMarcas.match(/[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu) ?? []).some((d) => /\.[a-z]{2,}$/i.test(d) && getDomain(d, { validateHostname: true }) !== null && esSitio(d))) out.push('web');
+  if (/https?:|www\.|\[enlace/i.test(sinMarcas) || (sinMarcas.match(/(?<![\p{L}\d-])[\p{L}\d-]{1,63}(?:\.[\p{L}\d-]{1,63})+/gu) ?? []).some((d) => /\.[a-z]{2,}$/i.test(d) && getDomain(d, { validateHostname: true }) !== null && esSitio(d))) out.push('web');
   // Una fecha o una hora no son un teléfono.
   const sinFechas = sinMarcas.replace(/\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d\d-\d\d|\d{1,2}:\d\d(?::\d\d)?)\b/g, ' ; ');
   if (/\d(?:[\s.()/-]?\d){6,}/.test(sinFechas)) out.push('numero');

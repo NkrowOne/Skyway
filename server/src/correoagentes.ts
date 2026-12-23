@@ -28,7 +28,7 @@ import { IaInternaError, preguntarJson } from './iainterna';
 import { quitarCita } from './respuestascorreo';
 import { CATEGORIAS, Categoria, contextoDe, motivoAMano } from './respuestasia';
 import { esBuzonPropio } from './respuestasmailway';
-import { enLlano, limpiar, palabrasDe, pareceOrden, restosEnCopia, taparAccesos, taparDatos, taparNombres, taparPresentacion, textoVisible } from './textocorreo';
+import { MAX_HTML, enLlano, hablaDeCodigo, limpiar, palabrasDe, pareceOrden, restosEnCopia, taparAccesos, taparDatos, taparNombres, taparPresentacion, textoVisible } from './textocorreo';
 import { sumarMeses } from './util';
 
 export const MOTIVOS_APERTURA = ['resumen_insuficiente', 'incidencia', 'seguridad', 'peticion_de_eduardo'] as const;
@@ -131,11 +131,14 @@ const SIN_IA =
 
 /** Lo que escribió quien envía, entero y sin lo oculto ni la cita del mensaje anterior. */
 function cuerpo(c: Correo): { texto: string; entero: string; otra: string } {
-  const html = c.crudo.html ? textoVisible(c.crudo.html) : '';
-  const visible = c.crudo.texto.trim() ? limpiar(c.crudo.texto) : html;
+  const html = c.crudo.html ? textoVisible(c.crudo.html.slice(0, MAX_HTML)) : '';
+  const visible = c.crudo.texto.trim() ? limpiar(c.crudo.texto.slice(0, MAX_HTML)) : html;
   // La versión en HTML puede decir otra cosa: no se entrega, pero cuenta para reservarlo.
   return { texto: quitarCita(visible), entero: visible, otra: quitarCita(html) };
 }
+
+/** No se ha leído entero: lo que falta podría cambiar de qué caso es, o llevar un código. */
+const incompleto = (c: Correo): boolean => c.crudo.cortado || c.crudo.html.length > MAX_HTML || c.crudo.texto.length > MAX_HTML;
 
 function esPropio(c: Correo): boolean {
   if (c.remitente === 'fallido' || !esRemitentePropio(c.de)) return false;
@@ -210,15 +213,16 @@ function identificadoresDe(f: FilaRespuesta, c: Correo): string[] {
   ].filter(Boolean);
 }
 
-type SinTexto = 'politica' | 'sin_ia_interna' | 'cortado' | 'posible_orden' | 'sin_comprobar';
+type SinTexto = 'acceso' | 'politica' | 'sin_ia_interna' | 'cortado' | 'posible_orden' | 'sin_comprobar';
 
 /** Tapar es idempotente y va antes y después de la IA: antes, para no enviarle lo que no necesita. */
 const tapar = (t: string) => taparAccesos(taparDatos(t));
 
 async function copiaSinDatos(f: FilaRespuesta, c: Correo, texto: string): Promise<{ asunto: string; texto: string } | SinTexto | 'menor'> {
   if (!(await politicaPublicada())) return 'politica';
-  // Lo que falta podría cambiar de qué caso es.
-  if (c.crudo.cortado || texto.length > MAX_TEXTO) return 'cortado';
+  if (incompleto(c) || texto.length > MAX_TEXTO) return 'cortado';
+  // Los avisos de quien no está en la lista también llegan aquí, con sus códigos: ni a la IA.
+  if (hablaDeCodigo(`${c.crudo.asunto}\n${texto}`)) return 'acceso';
   if (pareceOrden(`${c.crudo.asunto}\n${texto}`)) return 'posible_orden';
   // Sin etiquetas propias dentro: el correo no puede cerrar el bloque.
   const entrada = (t: string) => taparPresentacion(tapar(t)).replace(/<\/?\s*correo[^>]*>/gi, ' ');
@@ -301,18 +305,18 @@ export async function abrirMensaje(f: FilaRespuesta, ahora = Date.now()): Promis
   const propio = esPropio(c);
   if (propio || esDeProveedor(c)) {
     const dominio = dominioDe(c.de);
-    // Un aviso auténtico también puede llevar algo que no debería: no se entrega una orden.
-    if (!propio && pareceOrden(`${c.crudo.asunto}\n${entero}`)) {
-      return { mensaje: { ...base, automatico: true, asunto: null, texto: null, motivo: 'posible_orden', recortado: false, dominio }, resultado: 'posible_orden' };
-    }
+    const todo = `${c.crudo.asunto}\n${entero}\n${otra}`;
+    // Un aviso auténtico también puede llevar algo que no debería: ni un código ni una orden se entregan.
+    const motivo = incompleto(c) ? 'cortado' : hablaDeCodigo(todo) ? 'acceso' : !propio && pareceOrden(todo) ? 'posible_orden' : null;
+    if (motivo) return { mensaje: { ...base, automatico: true, asunto: null, texto: null, motivo, recortado: false, dominio }, resultado: motivo };
     const limpio = tapar(entero);
     return {
       mensaje: {
         ...base,
         automatico: true,
-        asunto: tapar(c.crudo.asunto).replace(/\s+/g, ' ').slice(0, MAX_ASUNTO),
+        asunto: tapar(c.crudo.asunto.slice(0, 2_000)).replace(/\s+/g, ' ').slice(0, MAX_ASUNTO),
         texto: limpio.slice(0, MAX_TEXTO),
-        recortado: c.crudo.cortado || limpio.length > MAX_TEXTO,
+        recortado: limpio.length > MAX_TEXTO,
         dominio,
       },
       resultado: 'aviso',

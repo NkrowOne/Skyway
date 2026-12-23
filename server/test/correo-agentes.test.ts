@@ -3,6 +3,8 @@
  * entrega, qué se tapa, qué no sale nunca y que nada cambie en el buzón. Mailway,
  * JMAP, la web de Nubimio y Anthropic son dobles.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
@@ -230,9 +232,9 @@ describe('avisos automáticos', () => {
   it('salen literales, sin códigos, contraseñas ni la dirección completa de los enlaces', async () => {
     const id = await llega({
       ...cloudflare,
-      asunto: 'Your code is 482913',
+      asunto: 'New sign-in 482913',
       texto:
-        'A new sign-in was detected on 2026-12-22.\nYour verification code is 482 913.\nPassword: mi clave larga\nReset it at https://dash.cloudflare.com/reset?token=abcDEF123456789 now.\nKey ID: 0055c1f0a2b3d4e\nPlan: 25 GB, 12,50 €\nAccount owner: ana@nubimio.test, +34 600 123 123',
+        'A new sign-in was detected on 2026-12-22.\nReference 482 913.\nPassword: mi clave larga\nReset it at https://dash.cloudflare.com/reset?token=abcDEF123456789 now.\nKey ID: 0055c1f0a2b3d4e\nPlan: 25 GB, 12,50 €\nAccount owner: ana@nubimio.test, +34 600 123 123',
     });
     const r = await abrir(id);
     expect(r.json).toMatchObject({ automatico: true, dominio: 'notify.cloudflare.com', autenticado: true });
@@ -390,6 +392,64 @@ describe('lo que escribe una persona', () => {
     expect((await abrir(await llega({ de: 'noreply@cloudflare.com', texto: 'Renewed.' }))).json.texto).toBe('Renewed.');
     politica = '<p>También puede preparar una copia del contenido sin los datos\n    que identifican a quien escribe ni a otras personas.</p>';
     expect((await abrir(id)).json.texto).toBeTruthy();
+  });
+});
+
+describe('los casos de Ciberseguridad (casos-lectura.json)', () => {
+  type Caso = { n: string; asunto: string; texto?: string; html?: string; si?: string[]; no?: string[]; solo_copia?: boolean };
+  const { casos } = JSON.parse(readFileSync(path.join(__dirname, 'casos-lectura.json'), 'utf8').replaceAll('§', '')) as { casos: Caso[] };
+  const netcup = { de: 'mail@netcup.de', nombre: 'netcup' };
+
+  it.each(casos.filter((c) => !c.solo_copia))('aviso literal: $n', async (c) => {
+    const r = await abrir(await llega({ ...netcup, asunto: c.asunto, texto: c.texto, html: c.html }));
+    expect(r.status).toBe(200);
+    const sale = JSON.stringify([r.json.asunto, r.json.texto]);
+    for (const no of c.no ?? []) expect(sale).not.toContain(JSON.stringify(no).slice(1, -1));
+    for (const si of c.si ?? []) expect(sale).toContain(si);
+  });
+
+  // La IA simulada devuelve lo que recibe: lo peor que puede hacer.
+  it.each(casos)('copia, si la IA no quita nada: $n', async (c) => {
+    ia.responde = (m) => {
+      const t = (JSON.parse(m) as Json)[0].content;
+      const [, asunto, texto] = /Asunto: (.*)\n\n([\s\S]*)\n<\/correo>/.exec(typeof t === 'string' ? t : t[0].text)!;
+      return { menor: false, asunto, texto };
+    };
+    const r = await abrir(await llega({ de: 'marta.quintanilla@correo-prueba.test', nombre: 'Marta Quintanilla', asunto: c.asunto, texto: c.texto, html: c.html }));
+    if (r.status === 423) return;
+    const sale = JSON.stringify([r.json.asunto, r.json.texto]);
+    for (const no of c.no ?? []) expect(sale).not.toContain(JSON.stringify(no).slice(1, -1));
+    if (c.n === 'baja') expect(sale).toContain(c.si![0]);
+  });
+
+  const rep = (t: string, veces: number) => t.repeat(veces);
+  it.each<[string, Partial<Mensaje>]>([
+    ['espacios', { texto: `a${rep(' ', 200_000)}b` }],
+    ['<a', { html: rep('<a ', 200_000) }],
+    ['1', { texto: rep('1 ', 100_000) }],
+    ['http://', { texto: rep('http://', 100_000) }],
+    ['a@', { texto: rep('a@', 100_000) }],
+    ['&#', { html: rep('&#', 50_000) }],
+    ['contraseña:', { texto: rep('contraseña:', 20_000) }],
+    ['BEGIN', { texto: rep('-----BEGIN ', 20_000) }],
+    ['una palabra', { texto: rep('a', 500_000) }],
+    ['28901 A', { texto: rep('28901 A', 25_000) }],
+    ['código', { texto: rep('codigo ', 25_000) }],
+    ['líneas', { texto: rep('1\n', 100_000) }],
+    ['estilo', { html: `<p style="a${rep(' ', 100_000)}b">x</p>` }],
+    ['estilo en la hoja', { html: `<style>a{b${rep(' ', 100_000)}c}</style><p>x</p>` }],
+    ['hoja sin llaves', { html: `<style>${rep('a ', 90_000)}</style><p>x</p>` }],
+    ['muchas hojas', { html: rep('<style>', 28_000) }],
+    ['5 MB', { html: rep('<p style="color: red">hola</p>', 170_000) }],
+  ])('se abre en menos de un segundo: %s', async (_n, c) => {
+    for (const de of [netcup.de, 'x@correo-prueba.test']) {
+      // Solo este en el buzón: si no, cada caso volvería a leer los anteriores.
+      correos.length = 0;
+      const id = await llega({ de, ...c });
+      const inicio = performance.now();
+      expect((await abrir(id)).status).toBe(200);
+      expect(performance.now() - inicio).toBeLessThan(1_000);
+    }
   });
 });
 

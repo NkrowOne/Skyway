@@ -4028,7 +4028,7 @@ Qué se entrega, en este orden:
    datos, `plazo`. No pasa por la IA; lo abre una persona en el panel de Nubimio.
 3. **Lo demás**: una copia sin datos personales que hace la IA de uso interno al
    abrirlo y que el servidor comprueba sin IA. Si algo no pasa, `texto: null` y
-   `motivo` (`sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
+   `motivo` (`acceso`, si habla de un código, `sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
    `politica`, mientras la política de privacidad de la web no lo diga).
 
 Ni el texto ni la copia se guardan o se registran. Cada apertura y cada cambio,
