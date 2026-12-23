@@ -107,7 +107,9 @@ services:
     # imagen que ya tuviera el servidor: solo descarga las que faltan.
     image: traefik:v3.7.22
     container_name: skyway-traefik
-    restart: unless-stopped
+    # «always» y no «unless-stopped»: es la entrada de todas las webs y tiene que
+    # volver al reiniciar el servidor aunque Docker lo tenga por parado a mano.
+    restart: always
     logging: *registros
     command:
       - --providers.docker=true

@@ -155,7 +155,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
-  `files.ts`).
+  `files.ts`). Nunca envíes una señal a un contenedor con `kill` de Docker
+  (salvo para pararlo): lo marca como parado a mano y no vuelve tras un reinicio.
 - **Área de clientes** (`routes/portal.ts`, `portalauth.ts`): una clave `skp_`
   solo abre `/api/portal/*`, y cada ruta comprueba que el recurso es de la
   cuenta del propietario (`requirePortalOwner`). El cliente nunca ve costes ni

@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
@@ -15,6 +16,7 @@ import {
   negocioAll, negocioRun, updateService,
 } from '../src/db';
 import { savePortalSettings } from '../src/brandmail';
+import { docker } from '../src/docker/client';
 import { traefikLabels, traefikRouter } from '../src/docker/containers';
 import { purgarPlazos } from '../src/plazos';
 import { planDeRelevo } from '../src/relevotraefik';
@@ -22,7 +24,7 @@ import { setTraefikAcmeStateForTests } from '../src/tls';
 import { setSetting } from '../src/db';
 import type { ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { MAX_ORIGENES_DIA, MAX_PAGINAS_DIA, detalleDeWeb, leerVisitas, paginaVista } from '../src/visitas';
+import { MAX_ORIGENES_DIA, MAX_PAGINAS_DIA, abrirDeNuevo, detalleDeWeb, leerVisitas, paginaVista } from '../src/visitas';
 import { diaDe, origenDe, rutaPublica } from '../src/visitasdatos';
 import { mideVisitas } from '../src/visitasregla';
 
@@ -215,6 +217,40 @@ describe('recuento', () => {
     await expect(leerVisitas(carpeta, () => Promise.reject(new Error('sin Docker')))).rejects.toThrow('sin Docker');
     expect(await leerVisitas(carpeta, reabrir)).toBe(1);
     expect(await leerVisitas(path.join(carpeta, 'no-existe'), reabrir)).toBe(0);
+  });
+
+  // El 23-12-2026 Traefik no volvió al reiniciar el servidor: Docker apunta como
+  // parada manual cualquier señal que envía él, y no arranca lo que se paró a mano.
+  it('la señal a Traefik se envía desde dentro del contenedor, nunca con «docker kill»', async () => {
+    const ordenes: string[][] = [];
+    const kill = vi.fn();
+    let codigo = 0;
+    const espia = vi.spyOn(docker, 'getContainer').mockImplementation(((nombre: string) => ({
+      kill,
+      exec: async (o: { Cmd: string[] }) => {
+        ordenes.push([nombre, ...o.Cmd]);
+        return { start: async () => Readable.from([]), inspect: async () => ({ Running: false, ExitCode: codigo }) };
+      },
+    })) as never);
+    try {
+      await abrirDeNuevo();
+      expect(ordenes).toEqual([['skyway-traefik', 'sh', '-c', 'kill -USR1 1']]);
+      expect(kill).not.toHaveBeenCalled();
+      codigo = 1;
+      await expect(abrirDeNuevo()).rejects.toThrow('la señal a Traefik ha fallado');
+    } finally {
+      espia.mockRestore();
+    }
+  });
+
+  it('nada en el servidor envía señales con la API de Docker, y Traefik vuelve siempre tras un reinicio', () => {
+    const raiz = path.resolve(__dirname, '../..');
+    const src = path.join(raiz, 'server/src');
+    const conSenal = (fs.readdirSync(src, { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.ts') && /\.kill\(\s*\{/.test(fs.readFileSync(path.join(src, f), 'utf8')));
+    expect(conSenal).toEqual([]);
+    const traefik = fs.readFileSync(path.join(raiz, 'docker-compose.yml'), 'utf8').split('\n  traefik:\n')[1].split('\nnetworks:')[0];
+    expect(traefik).toMatch(/^ {4}restart: always$/m);
   });
 
   it('las rutas y procedencias inventadas acaban en «otras», sin perder el total', async () => {
