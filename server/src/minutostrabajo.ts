@@ -10,6 +10,8 @@
  * - No guarda datos del cliente; `detalle` dice qué se hizo, sin nombres. Al
  *   suprimir la cuenta, la fila se separa de ella y el detalle se vacía.
  * - `minutos_cargos`: qué tramos de qué mes cobra cada cargo (`minutoscuenta.ts`).
+ * - `minutos_incluidos`: los incluidos de un mes terminado, guardados antes de
+ *   cambiar una cuota o su producto (`guardarMesesTerminados`).
  * - Se conservan 24 meses (`plazos.ts`).
  */
 import type Database from 'better-sqlite3';
@@ -48,6 +50,12 @@ export function crearEsquemaMinutos(db: Database.Database): void {
       tramos INTEGER NOT NULL CHECK (tramos > 0)
     );
     CREATE INDEX IF NOT EXISTS idx_minutos_cargos_mes ON minutos_cargos(workspace_id, mes);
+    CREATE TABLE IF NOT EXISTS minutos_incluidos (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      mes TEXT NOT NULL,
+      minutos INTEGER NOT NULL CHECK (minutos > 0),
+      PRIMARY KEY (workspace_id, mes)
+    );
   `);
   const columnas = new Set((db.pragma('table_info(minutos_trabajo)') as { name: string }[]).map((c) => c.name));
   if (!columnas.has('motivo')) db.exec("ALTER TABLE minutos_trabajo ADD COLUMN motivo TEXT CHECK (motivo IN ('fallo', 'duda'))");

@@ -120,6 +120,25 @@ describe('minutos de la cuenta', () => {
     expect((await anotar(ws.id, 5, { dia: `${anterior}-32` })).status).toBe(400);
   });
 
+  it('cambiar la cuota o el catálogo no crea un exceso en un mes terminado', async () => {
+    const [actual, anterior, previo] = mesesHasta(Date.now(), 3);
+    const alta = await call('POST', '/api/products', { name: 'Web a medida, cuota', category: 'web', billingModel: 'subscription', priceCents: 9900, interval: 'monthly', changeMinutes: 60 });
+    const producto = alta.json.product.id as string;
+    const [a, b, c] = [cuenta(), cuenta(), cuenta()].map((ws) => ({ ws: ws.id, sub: contratar(ws.id, Date.parse(`${anterior}-10T10:00:00Z`), { product_id: producto, qty: 2 }).id }));
+    for (const x of [a, b, c]) expect((await anotar(x.ws, 110, { dia: `${anterior}-15` })).json.meses[1]).toMatchObject({ incluidos: 120, deMas: 0 });
+    const incluidos = (ws: string) => resumenMinutos(ws, [actual, anterior, previo]).map((m) => m.incluidos);
+
+    expect((await call('PATCH', `/api/subscriptions/${a.sub}`, { qty: 1 })).status).toBe(200);
+    expect(incluidos(a.ws)).toEqual([60, 120, 0]);
+    expect((await call('DELETE', `/api/subscriptions/${b.sub}`)).status).toBe(200);
+    expect(incluidos(b.ws)).toEqual([0, 120, 0]);
+    for (const [changeMinutes, ahora] of [[15, 30], [90, 180]]) {
+      expect((await call('PATCH', `/api/products/${producto}`, { changeMinutes })).status).toBe(200);
+      expect(incluidos(c.ws)).toEqual([ahora, 120, 0]);
+    }
+    expect((await cobrar(c.ws, anterior)).json.code).toBe('nothing_to_charge');
+  });
+
   it('una anualidad ya pagada en el presupuesto incluye sus minutos desde el alta, no desde la siguiente cuota', () => {
     const ws = cuenta();
     contratar(ws.id, Date.now() + 365 * 86_400_000, { interval: 'yearly' });

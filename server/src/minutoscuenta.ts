@@ -8,6 +8,8 @@
  * - Un fallo nuestro y una duda contestada en un correo se anotan, pero no
  *   gastan minutos ni se cobran. La construcción de una web tampoco: va en su
  *   presupuesto.
+ * - Un mes terminado conserva sus minutos incluidos aunque después cambien la
+ *   cuota o el catálogo.
  * - El exceso del mes se cobra por tramos de 30 minutos al precio de la hora de
  *   cambios del catálogo, y solo si se avisó del precio antes de empezar.
  *
@@ -73,6 +75,33 @@ function cuotasConMinutos(workspaceId: string): CuotaConMinutos[] {
   );
 }
 
+/** Los minutos que dan esas cuotas en un mes. */
+function incluidosEn(mes: string, cuotas: CuotaConMinutos[]): number {
+  const { desde, hasta } = limitesDeMes(mes);
+  return Math.floor(cuotas.filter((c) => c.inicio < hasta && (c.fin === null || c.fin >= desde)).reduce((n, c) => n + c.qty * c.minutos, 0));
+}
+
+/**
+ * Guarda los minutos incluidos de los meses ya terminados. Va antes de cambiar o
+ * eliminar una cuota y de cambiar los minutos de un producto: sin esto, el
+ * cambio se aplicaría también hacia atrás y aparecería un exceso en un mes en el
+ * que el cliente no se pasó. El primer valor guardado es el que vale.
+ */
+export function guardarMesesTerminados(workspaceId: string, ahora = Date.now()): void {
+  const cuotas = cuotasConMinutos(workspaceId);
+  if (cuotas.length === 0) return;
+  for (const mes of mesesHasta(ahora, MESES_VISIBLES).slice(1)) {
+    const minutos = incluidosEn(mes, cuotas);
+    if (minutos > 0) negocioRun('INSERT OR IGNORE INTO minutos_incluidos (workspace_id, mes, minutos) VALUES (?, ?, ?)', workspaceId, mes, minutos);
+  }
+}
+
+/** Lo mismo, en todas las cuentas que tienen contratado ese producto. */
+export function guardarMesesDeProducto(productId: string): void {
+  const cuentas = negocioAll<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM workspace_subscriptions WHERE product_id = ?', productId);
+  for (const c of cuentas) guardarMesesTerminados(c.workspace_id);
+}
+
 export interface MesDeMinutos {
   mes: string;
   incluidos: number;
@@ -88,9 +117,7 @@ export interface MesDeMinutos {
   tramosPorCobrar: number;
 }
 
-function calcularMes(mes: string, cuotas: CuotaConMinutos[], gasto: { cuentan: number; sin_cobro: number } | undefined, cobrados: number): MesDeMinutos {
-  const { desde, hasta } = limitesDeMes(mes);
-  const incluidos = Math.floor(cuotas.filter((c) => c.inicio < hasta && (c.fin === null || c.fin >= desde)).reduce((n, c) => n + c.qty * c.minutos, 0));
+function calcularMes(mes: string, incluidos: number, gasto: { cuentan: number; sin_cobro: number } | undefined, cobrados: number): MesDeMinutos {
   const gastados = gasto?.cuentan ?? 0;
   const deMas = Math.max(0, gastados - incluidos);
   return {
@@ -106,6 +133,9 @@ function calcularMes(mes: string, cuotas: CuotaConMinutos[], gasto: { cuentan: n
 
 export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinutos[] {
   const cuotas = cuotasConMinutos(workspaceId);
+  const guardados = new Map(
+    negocioAll<{ mes: string; minutos: number }>('SELECT mes, minutos FROM minutos_incluidos WHERE workspace_id = ?', workspaceId).map((f) => [f.mes, f.minutos]),
+  );
   const cobrados = new Map(
     negocioAll<{ mes: string; n: number }>(
       `SELECT m.mes, SUM(m.tramos) AS n FROM minutos_cargos m JOIN pending_charges c ON c.id = m.charge_id
@@ -124,7 +154,7 @@ export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinut
       desde,
       hasta,
     );
-    return calcularMes(mes, cuotas, gasto, cobrados.get(mes) ?? 0);
+    return calcularMes(mes, guardados.get(mes) ?? incluidosEn(mes, cuotas), gasto, cobrados.get(mes) ?? 0);
   });
 }
 

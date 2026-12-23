@@ -5,7 +5,7 @@ import { audit } from '../audit';
 import { esBuzonAdicional } from '../buzonescontratados';
 import { PRIMERA_CUOTA_MESES_MAX, buzonesPorUnidad, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
 import { anotarRebaja, formaDeCobro, rebajaDeProducto } from '../avisoprecios';
-import { MINUTOS_HORA, tarifaHoraCambios } from '../minutoscuenta';
+import { MINUTOS_HORA, guardarMesesDeProducto, tarifaHoraCambios } from '../minutoscuenta';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
@@ -322,6 +322,8 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
   const buzonesBad = buzonesError({ billingModel: modelo, mailboxes: body.mailboxes, extraId: body.extraMailboxProductId }, { ...p, ...fields } as ProductRow);
   if (buzonesBad) return reply.code(400).send({ error: buzonesBad, code: 'validation' });
   const tramosAntes = listTiers(id);
+  // Los minutos se leen del producto y solo en una cuota: cambiar cualquiera de los dos cambiaría los meses pasados.
+  if (body.changeMinutes !== undefined || modelo !== p.billing_model) guardarMesesDeProducto(id);
   updateProduct(id, fields);
   if (body.tiers !== undefined) replaceTiers(id, body.tiers);
   const updated = getProduct(id)!;

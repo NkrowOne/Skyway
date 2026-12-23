@@ -47,6 +47,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   minutos_cargos: ['se_conserva', 'Meses y tramos de los cargos por cambios, sin datos personales'],
+  minutos_incluidos: ['se_conserva', 'Minutos incluidos en cada mes, sin datos personales'],
   pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
   workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
   workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],

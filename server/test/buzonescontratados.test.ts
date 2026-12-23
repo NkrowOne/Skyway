@@ -42,9 +42,11 @@ import {
   negocioGet,
   negocioRun,
   setSetting,
+  updateProduct,
   updateSubscription,
 } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
+import { mesDe, resumenMinutos } from '../src/minutoscuenta';
 import { listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
@@ -500,7 +502,8 @@ describe('buzón adicional', () => {
     }
   });
 
-  it('un precio pactado sigue dando su buzón', async () => {
+  it('un precio pactado sigue dando su buzón y sus minutos de cambios', async () => {
+    updateProduct(prod.adicional, { change_minutes: 15 });
     const c = cuentaConCorreo(1);
     cuota(c, prod.web);
     const r = await call('POST', '/api/quotes', admin, {
@@ -511,6 +514,8 @@ describe('buzón adicional', () => {
     await call('POST', `/api/quotes/${r.json.quote.id}/send`, admin, { sendEmail: false });
     await pagar(r.json.quote.id);
     expect(buzonesContratados(c.ws.id)).toBe(2);
+    expect(resumenMinutos(c.ws.id, [mesDe(Date.now())])[0].incluidos).toBe(15);
+    updateProduct(prod.adicional, { change_minutes: 0 });
   });
 
   it('WhatsApp dice el precio y dónde pedirlo', async () => {
