@@ -36,6 +36,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
   aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC). La conformidad con una web lleva su presupuesto'],
   declaraciones_contenidos: ['se_conserva', '5 años desde el fin del contrato: prueba de los permisos de sus fotografías'],
+  resenas_google_peticiones: ['se_conserva', 'Prueba de que pidió mostrar sus reseñas de Google: quién (solo su identificador), cuándo y qué textos'],
   contratos_fin: ['se_conserva', 'Desde cuándo cuentan esos 5 años'],
   audit_log: ['se_conserva', '12 meses, por seguridad'],
   workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],
@@ -75,5 +76,5 @@ export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'id', 'workspace_id', 'quote_id', 'propuesta_slug', 'modo', 'estado', 'dominio', 'token_hash', 'extra_quote_id', 'registrador',
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
   'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
-  'primeros_pasos', 'primeros_pasos_at', 'web_at', 'dns_web_at', 'publicando_at', 'retraso_avisado_at', 'retraso_cliente_at', 'sobrecoste_pagado_cents',
+  'primeros_pasos', 'primeros_pasos_at', 'web_at', 'cookies_pendiente', 'dns_web_at', 'publicando_at', 'retraso_avisado_at', 'retraso_cliente_at', 'sobrecoste_pagado_cents',
 ];

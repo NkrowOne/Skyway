@@ -58,8 +58,8 @@ const MULETILLAS: { patron: RegExp; alternativa: string }[] = [
 /** Frases de las plantillas de Legal, que solo cambia Legal. */
 const DE_LEGAL = ['Lo que no figure en él se presupuesta aparte'];
 
-/** Títulos que sí pueden empezar así. Lista cerrada: los del aviso de privacidad, que solo cambia Legal. */
-const TITULOS_ADMITIDOS = ['Quién accede a los datos'];
+/** Títulos que sí pueden empezar así. Lista cerrada: los del aviso de privacidad y la política de cookies, que solo cambia Legal. */
+const TITULOS_ADMITIDOS = ['Quién accede a los datos', 'Qué son'];
 
 /** El texto sin comentarios, con las mismas líneas para que el número siga siendo el del fichero. */
 function sinComentarios(codigo: string): string {

@@ -210,6 +210,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   portal_document_signed: { cat: 'account', admin: 'Documento firmado por el cliente', cliente: fijo('Documento firmado') },
   portal_document_uploaded: { cat: 'account', admin: 'Documento firmado subido por el cliente', cliente: fijo('Documento firmado enviado') },
+  portal_resenas_elegida: { cat: 'account', admin: 'Ficha de Google elegida por el cliente', cliente: fijo('Reseñas de Google activadas en la web') },
+  portal_resenas_quitada: { cat: 'account', admin: 'Ficha de Google retirada por el cliente', cliente: fijo('Reseñas de Google retiradas de la web') },
   portal_document_rejected: { cat: 'account', admin: 'Documento rechazado por el cliente', cliente: fijo('Documento rechazado') },
   // Exportación de los datos de la cuenta (RGPD 1, `exportaciones.ts`).
   exportacion_pedida: { cat: 'account', admin: 'Exportación de datos pedida', cliente: fijo('Se ha pedido una copia de tus datos') },
@@ -818,6 +820,9 @@ export const TITULOS_ADMIN: Record<string, string> = {
   service_analitica: 'Analítica completa de una web cambiada',
   service_prueba_cookies: 'Registro del permiso de cookies de una web cambiado',
   prueba_cookies_consultada: 'Prueba de un permiso de cookies consultada',
+  service_resenas: 'Reseñas de Google de una web cambiadas',
+  resenas_clave_guardada: 'Clave de Google Maps guardada',
+  resenas_clave_eliminada: 'Clave de Google Maps eliminada',
   pruebas_cookies_borradas: 'Pruebas de permisos de cookies eliminadas al terminar la cuenta',
   analitica_descargada: 'Visitas de una web descargadas',
   analitica_visitante_consultado: 'Datos de un visitante consultados',
