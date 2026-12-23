@@ -141,7 +141,7 @@ export function crearServidor(o: OpcionesServidor): http.Server {
     return { ip: ipDe(req.socket.remoteAddress ?? '', String(req.headers['x-forwarded-for'] ?? ''), o.esProxy), cuerpo };
   };
 
-  /** Un envío descartado responde igual que uno guardado. */
+  /** Un envío descartado responde igual que uno guardado; la excepción, en `recibirPrueba`. */
   const contestar = (res: http.ServerResponse, json?: object, mas: http.OutgoingHttpHeaders = {}): void => {
     const cabeceras: http.OutgoingHttpHeaders = { 'Cache-Control': 'no-store', ...mas };
     if (json) res.writeHead(200, { ...cabeceras, 'Content-Type': 'application/json' }).end(JSON.stringify(json));
@@ -159,7 +159,8 @@ export function crearServidor(o: OpcionesServidor): http.Server {
   /** Sin cookies: ni las lee ni las crea. */
   const recibirPrueba = async (req: http.IncomingMessage, res: http.ServerResponse, web: WebMedida, host: string): Promise<void> => {
     const e = await envioPropio(req, host, TOPES.bytesPrueba);
-    const r = e ? o.prueba.recibir({ web, ...e }) : {};
+    const r = e ? o.prueba.recibir({ web, host, ...e }) : {};
+    if (r.repetir) return void res.writeHead(429, { 'Cache-Control': 'no-store' }).end();
     contestar(res, r.texto ? r : undefined);
   };
 
@@ -221,6 +222,7 @@ async function arrancar(): Promise<void> {
   const almacen = abrirAlmacen(carpeta);
   const en = (f: keyof typeof FICHEROS): string => path.join(carpeta, FICHEROS[f]);
   const recogida = new Recogida(almacen, SIN_ZONAS);
+  const prueba = new PruebaCookies(almacen, () => recogida.lleno);
   const webs = new WebsActivas(en('webs'));
   const proxy = new ProxyDeConfianza(process.env.MEDIDOR_PROXY || 'skyway-traefik');
   await proxy.leer();
@@ -247,7 +249,7 @@ async function arrancar(): Promise<void> {
   const cadaMinuto = (): void => {
     recogida.revisarTamano();
     releerZonas();
-    const estado = JSON.stringify({ at: Date.now(), lleno: recogida.lleno, descartados: recogida.descartados });
+    const estado = JSON.stringify({ at: Date.now(), lleno: recogida.lleno, descartados: recogida.descartados, enTope: prueba.websEnTope() });
     escribirCompartido(en('estado'), estado);
   };
   const tareas = [
@@ -261,7 +263,6 @@ async function arrancar(): Promise<void> {
     return setInterval(() => void fn(), ms);
   });
 
-  const prueba = new PruebaCookies(almacen, () => recogida.lleno);
   const servidor = crearServidor({ recogida, prueba, webDe: webs.de, esProxy: proxy.es, programa: fs.readFileSync(PROGRAMA) });
   servidor.listen(Number(process.env.PORT) || 4010, () => console.log('Medidor en marcha'));
 

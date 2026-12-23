@@ -16,7 +16,7 @@ const carpeta = vi.hoisted(() => {
 
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, initDb, insertApiToken, listAlerts, negocioRun, setSetting, updateService } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, deleteWorkspace, getService, initDb, insertApiToken, listAlerts, negocioAll, negocioRun, setSetting, updateService } from '../src/db';
 import { registrarAceptacionesLegales } from '../src/legal';
 import { cerrarAlmacen } from '../src/medicion/almacen';
 import { PruebaCookies, huellaDe } from '../src/medicion/prueba';
@@ -216,11 +216,11 @@ describe('la prueba del permiso de cookies', () => {
     const texto = 'Con su permiso, esta web muestra el mapa de Google.';
     const n = 'c'.repeat(32);
     const prueba = new PruebaCookies(almacen()!, () => false);
-    const envio = { web: websActivas().find((w) => w.id === s.id)!, ip: '1.1.1.1' };
+    const envio = { web: websActivas().find((w) => w.id === s.id)!, host: 'mapa.test', ip: '1.1.1.1' };
     prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'si', n, v: huellaDe(texto), o: ['externo'] }) });
     const ver = (token: string, q = '') => llamar('GET', `/api/analytics/${s.id}/consents${q}`, token);
     const fecha = expect.stringMatching(/^\d{4}-/);
-    const version = { version: huellaDe(texto), consents: 1, withdrawn: 0, first: fecha, last: fecha, text: null };
+    const version = { version: huellaDe(texto), domains: ['mapa.test'], consents: 1, withdrawn: 0, first: fecha, last: fecha, text: null };
     expect((await ver(admin)).json).toEqual({ recording: true, versions: [version] });
     prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'texto', v: huellaDe(texto), x: texto }) });
     prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'no', n }) });
@@ -228,15 +228,63 @@ describe('la prueba del permiso de cookies', () => {
     expect((await activar(s.id, admin, false)).status).toBe(200);
     expect(websActivas().some((w) => w.id === s.id)).toBe(false);
     expect((await ver(admin)).json).toEqual({ recording: false, versions: [{ ...version, withdrawn: 1, text: texto }] });
-    expect((await ver(admin, `?number=${n}`)).json).toEqual({ consent: { version: huellaDe(texto), options: ['externo'], once: false, at: fecha, withdrawnAt: fecha } });
+    expect((await ver(admin, `?number=${n}`)).json).toEqual({ consent: { domain: 'mapa.test', version: huellaDe(texto), options: ['externo'], once: false, at: fecha, withdrawnAt: fecha } });
     expect((await ver(admin, `?number=${'d'.repeat(32)}`)).status).toBe(404);
     expect((await ver(admin, '?number=x')).status).toBe(400);
     expect((await ver(duena)).status).toBe(403);
     expect((await ver('')).status).toBe(401);
-    // Al eliminar la web se borra también esto.
+    // Sin la web, la cuenta sigue respondiendo de esos permisos.
     deleteService(s.id);
     await medicionTick();
-    expect([existe('pruebas_cookies', s.id), existe('textos_aviso', s.id)]).toEqual([0, 0]);
+    expect((await ver(admin)).json).toEqual({ recording: false, versions: [{ ...version, withdrawn: 1, text: texto }] });
+    expect((await ver(admin, `?number=${n}`)).json.consent.domain).toBe('mapa.test');
+    expect((await ver(duena)).status).toBe(403);
+    expect((await llamar('GET', '/api/analytics/svc_ninguna/consents', admin)).status).toBe(404);
+  });
+
+  it('al terminar la cuenta se borran las suyas y queda el recuento; las de Nubimio se conservan', async () => {
+    const prueba = new PruebaCookies(almacen()!, () => false);
+    let i = 0;
+    const guardar = (id: string, cuenta: string | null, at = Date.now()) =>
+      prueba.recibir({ web: { id, cuenta, hosts: [], rutas: [] }, host: `${id}.test`, ip: '1.1.1.1', cuerpo: JSON.stringify({ t: 'si', n: `e${(i += 1)}`.padEnd(32, '0'), v: 'a'.repeat(16), o: ['externo'] }) }, at);
+    const recuentos = () => negocioAll<{ target_id: string; detail: string }>("SELECT target_id, detail FROM audit_log WHERE action = 'pruebas_cookies_borradas' ORDER BY rowid");
+    const [borrada, suprimida, activa] = ['Borrada', 'Suprimida', 'Activa'].map((n) => createWorkspaceRow(n).id);
+    guardar('svc_borrada', borrada);
+    guardar('svc_suprimida', suprimida, Date.UTC(2026, 0, 2));
+    guardar('svc_activa', activa);
+    guardar('svc_propia', null);
+    const suprimir = (estado: string, hecha: number | null) =>
+      negocioRun(
+        "INSERT INTO supresiones (id, workspace_id, estado, nombre, via, entrega, pedida_por, created_at, hecha_at) VALUES (?, ?, ?, 'x', 'fin_contrato', 'x', 'x', 1, ?)",
+        `sup_${estado}`, suprimida, estado, hecha,
+      );
+    const quedan = () => ['svc_borrada', 'svc_suprimida', 'svc_activa', 'svc_propia'].map((w) => existe('pruebas_cookies', w));
+    suprimir('pendiente', null);
+    await medicionTick();
+    expect([quedan(), recuentos()]).toEqual([[1, 1, 1, 1], []]);
+
+    deleteWorkspace(borrada);
+    // Con facturas la cuenta sigue, sin datos; lo posterior a la supresión es de un contrato nuevo.
+    suprimir('hecha', Date.UTC(2026, 0, 3));
+    guardar('svc_suprimida', suprimida);
+    await medicionTick();
+    expect(quedan()).toEqual([0, 1, 1, 1]);
+    expect(recuentos().map((r) => r.target_id).sort()).toEqual([borrada, suprimida].sort());
+    expect(recuentos().find((r) => r.target_id === suprimida)!.detail).toBe('svc_suprimida.test: 1 permisos, 0 retirados, del 2026-01-02 al 2026-01-02. Versiones (1): aaaaaaaaaaaaaaaa');
+    await medicionTick();
+    expect(recuentos()).toHaveLength(2);
+  });
+
+  it('avisa a la administración de las webs que han llegado a su máximo, y retira el aviso después', async () => {
+    const estado = (enTope: unknown) => fs.writeFileSync(path.join(carpeta, 'estado.json'), JSON.stringify({ at: Date.now(), lleno: false, enTope }));
+    const abiertas = () => listAlerts().filter((x) => x.title.startsWith('Hay permisos de cookies sin guardar') && !x.resolved_at);
+    estado([web.id, 'svc_inventado', 7]);
+    await medicionTick();
+    expect(abiertas().map((x) => x.message)).toEqual([expect.stringContaining('en: www.nubimio.test.')]);
+    estado('x');
+    await medicionTick();
+    expect(abiertas()).toEqual([]);
+    fs.rmSync(path.join(carpeta, 'estado.json'));
   });
 });
 
@@ -327,11 +375,15 @@ describe('las consultas van en otro hilo', () => {
   });
 });
 
-it('al eliminar una web se borra todo lo suyo, y nada de las demás', async () => {
+it('al eliminar una web se borran sus visitas y se conserva la prueba de sus permisos; nada cambia en las demás', async () => {
   expect([existe('visitas', ajena.id), existe('permisos', ajena.id), existe('totales_dia', ajena.id)]).toEqual([1, 1, 1]);
   const antes = existe('visitas', web.id);
+  await medicionTick();
   deleteService(ajena.id);
   await medicionTick();
-  expect([existe('visitas', ajena.id), existe('permisos', ajena.id), existe('totales_dia', ajena.id)]).toEqual([0, 0, 0]);
+  expect([existe('visitas', ajena.id), existe('permisos', ajena.id), existe('totales_dia', ajena.id)]).toEqual([0, 1, 0]);
+  const { numero, dominio } = almacen()!.medicion.prepare('SELECT numero, dominio FROM permisos WHERE web = ?').get(ajena.id) as { numero: string; dominio: string };
+  expect(dominio).toBe('www.otra.test');
+  expect((await llamar('GET', `/api/analytics/${ajena.id}/consents?number=${numero}`, admin)).json.consent).toMatchObject({ domain: 'www.otra.test', options: ['analitica'] });
   expect(existe('visitas', web.id)).toBe(antes);
 });

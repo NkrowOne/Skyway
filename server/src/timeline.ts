@@ -809,6 +809,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   service_analitica: 'Analítica completa de una web cambiada',
   service_prueba_cookies: 'Registro del permiso de cookies de una web cambiado',
   prueba_cookies_consultada: 'Prueba de un permiso de cookies consultada',
+  pruebas_cookies_borradas: 'Pruebas de permisos de cookies eliminadas al terminar la cuenta',
   analitica_descargada: 'Visitas de una web descargadas',
   analitica_visitante_consultado: 'Datos de un visitante consultados',
   analitica_visitante_borrado: 'Recorridos de un visitante eliminados',

@@ -111,18 +111,20 @@ export async function analiticaRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     });
 
-    // La prueba del permiso de cookies. También con el registro ya desactivado: lo guardado sigue siendo la prueba.
+    // La prueba del permiso de cookies. También con el registro desactivado o la web eliminada: lo guardado sigue siendo la prueba.
     admin.get('/api/analytics/:id/consents', async (req, reply) => {
       const q = z.object({ number: z.string().regex(NUMERO_RE).optional() }).safeParse(req.query);
       if (!q.success) return reply.code(400).send({ error: REVISA });
-      const service = getService((req.params as { id: string }).id);
+      const { id } = req.params as { id: string };
+      const service = getService(id);
       const a = almacen();
-      if (!service || !a) return reply.code(404).send({ error: 'No hay ningún registro de permisos de esta web.' });
-      if (!assertProjectAccess(req, reply, service.project_id)) return reply;
-      if (!q.data.number) return { recording: guardaPruebaCookies(service), versions: resumenDePruebas(a, service.id) };
-      const consent = pruebaDe(a, service.id, q.data.number);
+      const versions = a ? resumenDePruebas(a, id) : [];
+      const consent = a && q.data.number ? pruebaDe(a, id, q.data.number) : null;
+      if (!a || (!service && versions.length === 0 && !consent)) return reply.code(404).send({ error: 'No hay ningún registro de permisos de esta web.' });
+      if (service && !assertProjectAccess(req, reply, service.project_id)) return reply;
+      if (!q.data.number) return { recording: !!service && guardaPruebaCookies(service), versions };
       if (!consent) return reply.code(404).send({ error: 'No hay ningún permiso con ese número.' });
-      audit(req, 'prueba_cookies_consultada', { type: 'service', id: service.id, detail: service.name });
+      audit(req, 'prueba_cookies_consultada', { type: 'service', id, detail: service?.name ?? consent.domain ?? '' });
       return { consent };
     });
   });
