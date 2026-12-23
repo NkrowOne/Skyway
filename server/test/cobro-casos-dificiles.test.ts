@@ -722,6 +722,20 @@ describe('cobro que el banco devuelve al cliente', () => {
     expect(duplicados()).toHaveLength(1);
   });
 
+  it('pagada dos veces, una devuelta y las dos leídas tarde: la otra paga la factura', async () => {
+    const hace = (dias: number) => new Date(Date.now() - dias * 86_400_000).toISOString();
+    const a = factura();
+    const duplicados = () => alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!));
+    markIssuedInvoicePaid(a.id, 'bank_transfer', Date.now() - 5 * 86_400_000);
+    await retirar(a.id, { reason: 'transferencia_devuelta', amountCents: 24200 });
+    await llega({ ...ingreso(24200, a.number!), settled_at: hace(5) });
+    await llega({ ...ingreso(24200, a.number!), settled_at: hace(3) });
+    expect(getInvoice(a.id)!.status).toBe('paid');
+    expect(duplicados()).toHaveLength(0);
+    await llega(ingresoHoy(24200, a.number!));
+    expect(duplicados()).toHaveLength(1);
+  });
+
   it('repetir la petición no la retira dos veces ni mueve el plazo', async () => {
     const { inv } = await pagadaConTarjeta();
     await retirar(inv.id, reclamada());

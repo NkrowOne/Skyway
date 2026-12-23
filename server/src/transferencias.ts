@@ -178,33 +178,40 @@ function partesAnteriores(claves: string[]): IngresoRow[] {
   return ingresosPorResolver(claves[0]).filter((i) => i.facturas === claves.join(','));
 }
 
-/** Los ingresos que constan como el pago de este documento, también los que el banco devolvió después. */
-function ingresosDelCobro(clave: string): IngresoRow[] {
-  return negocioAll<IngresoRow>("SELECT * FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND (',' || facturas || ',') LIKE ?", `%,${clave},%`);
-}
-
 /** ¿Llegó este dinero a la cuenta antes del día en que el banco devolvió esa transferencia? El pago nuevo siempre es posterior. */
 function anteriorALaDevolucion(liquidadoEn: number | null, c: CobroRetiradoRow): boolean {
   return c.motivo === 'transferencia_devuelta' && liquidadoEn !== null && diaMadrid(liquidadoEn) < diaMadrid(c.retirado_at);
 }
 
-/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) La que el banco devolvió no lo es. */
-function cobradoPorOtroIngreso(clave: string, qontoId: string): boolean {
-  const retirada = cobrosRetiradosDe(clave).at(-1);
-  return ingresosDelCobro(clave).some(
-    (i) => i.qonto_id !== qontoId && !(retirada && (i.procesado_en <= retirada.created_at || anteriorALaDevolucion(i.liquidado_en, retirada))),
+/**
+ * Las transferencias que constan como el pago de este documento, sin las que el
+ * banco devolvió, y las devoluciones cuya transferencia aún no se ha leído (Qonto
+ * llevaba días sin responder y el cobro se había anotado a mano). Cada devolución
+ * se lleva un solo pago: si el cliente pagó dos veces, el otro sigue contando.
+ */
+function transferenciasDe(clave: string): { vigentes: IngresoRow[]; sinLeer: CobroRetiradoRow[] } {
+  let vigentes = negocioAll<IngresoRow>(
+    "SELECT * FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND (',' || facturas || ',') LIKE ? ORDER BY procesado_en, rowid",
+    `%,${clave},%`,
   );
+  const sinLeer: CobroRetiradoRow[] = [];
+  for (const c of cobrosRetiradosDe(clave)) {
+    const leidas = vigentes.filter((i) => i.procesado_en <= c.created_at);
+    const devueltas = leidas.length > 0 ? leidas : vigentes.filter((i) => anteriorALaDevolucion(i.liquidado_en, c)).slice(0, 1);
+    if (devueltas.length === 0) sinLeer.push(c);
+    vigentes = vigentes.filter((i) => !devueltas.includes(i));
+  }
+  return { vigentes, sinLeer };
 }
 
-/**
- * La transferencia que el banco devolvió, leída después de registrar su retirada
- * (Qonto llevaba días sin responder y el cobro se había anotado a mano). Ese
- * dinero ya no está: no puede cobrar otra vez la factura.
- */
+/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) */
+function cobradoPorOtroIngreso(clave: string, qontoId: string): boolean {
+  return transferenciasDe(clave).vigentes.some((i) => i.qonto_id !== qontoId);
+}
+
+/** La devolución de esta transferencia, si ya estaba registrada al leerla: ese dinero ya no está y no puede cobrar la factura. */
 function devueltaAntesDeLeerla(o: Objetivo, m: QontoMovimiento): CobroRetiradoRow | null {
-  const retirada = cobrosRetiradosDe(claveDe(o)).at(-1);
-  if (!retirada || !anteriorALaDevolucion(m.liquidadoEn, retirada)) return null;
-  return ingresosDelCobro(claveDe(o)).some((i) => i.procesado_en <= retirada.created_at) ? null : retirada;
+  return transferenciasDe(claveDe(o)).sinLeer.find((c) => anteriorALaDevolucion(m.liquidadoEn, c)) ?? null;
 }
 
 function fmt(cents: number, moneda: string): string {
