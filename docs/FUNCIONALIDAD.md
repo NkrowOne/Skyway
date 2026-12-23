@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.78.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.79.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -189,8 +189,9 @@ server/src/
                         los nombres creados y su limpieza (§7.13)
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
+  alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
-  monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
+  monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
   scheduler.ts          bucle 10 min: backups programados de BBDD + snapshot diario del panel + renovación de
                         las contraseñas de aplicación invalidadas por Mailway (`mailwayrenovacion.ts`) + aviso
                         de copias externas atrasadas o fallidas (`copiasexternas.ts`) + paquete anual de
@@ -1178,7 +1179,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `deployment_logs` | `deployment_id`, `logs` (compilación y despliegue), `runtime_logs` (salida archivada de la aplicación). Aparte de `deployments` para que leer un despliegue no recorra sus registros; `trasladoregistros.ts` pasa los antiguos en segundo plano |
 | `autodeploy_state` | por servicio git con auto-deploy: `last_seen_sha` (última cabeza de la rama ya tratada, la línea base del sondeo), `checked_at`/`ok_at` (última comprobación y última correcta), `error` y `failing_since` (racha de fallos al leer la rama). Se borra al desactivar el auto-deploy y cae en cascada con el servicio |
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` y `workspace_id` (la cuenta a la que pertenece la acción; la rellena `insertAudit` por el destino o por quien actúa y, para lo anterior, una migración única; índice `(workspace_id, ts)`; alimenta la actividad de la cuenta, §6.7) |
-| `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
+| `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `dismissed_at` (la cerró una persona), `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
 | `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
 | `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d). `cpu_ns` y `mem_byte_s`: consumo real del cubo (nanosegundos de CPU y bytes × segundos de RAM); null en los cubos anteriores a 0.46.0, que se leen con la fórmula antigua |
 | `workspace_quota_hourly` | `(workspace_id, hour)` → `mode`, `cpu_cores`, `memory_mb`: la cuota vigente de la cuenta en cada hora (la anota el monitor), contra la que se calcula el exceso de una cuenta `ampliable` |
@@ -2721,6 +2722,16 @@ publicar hasta pulsar «Publicar».
   copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
   clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
   nunca se devuelve.
+  - **Una alerta por problema**: mientras dura, no se repite. La de CPU o memoria
+    se abre tras `alertSustainMinutes` con el uso alto y se cierra con el mismo
+    tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
+    aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
+    ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+  - **Las variables pendientes** del repositorio se avisan una vez, no en cada
+    despliegue. Las de los documentos legales se cierran cuando otra versión u otro
+    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
+    apunta ahí (`server/test/alertas-destino.test.ts`).
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7
@@ -4371,12 +4382,12 @@ lleva una clave, ni entera ni en parte.
   comprobación gasta, envía ni cambia nada. Se repite cada seis horas, una hora
   después de un fallo y en cuanto cambia el ajuste, que se reconoce por una huella.
 - **Una clave rechazada abre una alerta** (`conexion`) que lleva a su casilla y se
-  cierra al arreglarla o quitarla. Un corte de red solo se ve aquí: se pasa con el
-  tiempo. Lo que ya avisa por su cuenta (copias, saldo de Dondominio, buzones, IA
-  interna) no avisa dos veces.
+  cierra al arreglarla o quitarla. Un corte de red o un límite de peticiones solo se
+  ve aquí: se pasa con el tiempo. Lo que ya avisa por su cuenta (copias, saldo de
+  Dondominio, buzones, IA interna) no avisa dos veces.
 - Con la aplicación de GitHub conectada, el token de Ajustes sale aparte
   (`github_token`, solo si hay uno guardado): uno caducado no tapa un fallo de la
-  aplicación, que es la que despliega.
+  aplicación, que es la que despliega, ni abre una alerta.
 - Una conexión nueva es una entrada en `FICHAS`: la lista, la comprobación y la alerta
   salen de ahí. Se llama igual que su ajuste y su enlace lleva a él
   (`web/test/enlaces-internos.test.ts`).
@@ -4711,7 +4722,8 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   pendiente (o a la suma de varias facturas nombradas), se cobra con
   `markIssuedInvoicePaid(…, 'bank_transfer', fecha de Qonto)` o
   `markQuotePaid`, lo que arranca el alta «al cobrar». Nunca se marca nada con
-  dudas: importe distinto, otra moneda, factura anulada o ya cobrada generan
+  dudas: importe distinto, otra moneda, factura anulada (también la de un
+  presupuesto anulada en borrador, sin número) o ya cobrada generan
   una alerta crítica (`qonto_importe_distinto`, `qonto_otra_moneda`,
   `qonto_cobro_duplicado`…) y se resuelven a mano. Un ingreso sin número solo
   avisa si su importe coincide con una factura pendiente
@@ -5778,7 +5790,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/security` | admin | hallazgos, nota y logins fallidos 24 h |
 | GET | `/audit` | admin | registro de auditoría (`?limit=&action=`, `action` de hasta 80 caracteres) |
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
-| GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`) |
+| GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
 | POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |

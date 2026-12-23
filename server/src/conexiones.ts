@@ -83,8 +83,10 @@ interface Prueba {
   hacer: () => Promise<unknown>;
   /** Los ajustes de los que depende: si cambian, el resultado anterior no vale. */
   ajustes: readonly string[];
-  /** Quien la usa ya avisa si se rechaza la clave. */
-  avisaAparte?: true;
+  /** Si se rechaza la clave no se avisa: ya lo hace quien la usa o no deja de funcionar nada. */
+  sinAviso?: true;
+  /** Qué hacer si se rechaza la clave, cuando no basta con decir que no vale. */
+  siRechaza?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +158,7 @@ const FICHAS: readonly Ficha[] = [
       if (parada?.code === 'sin_clave') return null;
       return { detalle: estadoIaInterna().origen === 'clientes' ? 'Con la clave de los clientes' : 'Con su propia clave', problema: parada?.message };
     },
-    prueba: { hacer: probarIaInterna, ajustes: [...AJUSTES_IA_INTERNA, ...ajustesDeProveedor('anthropic')], avisaAparte: true },
+    prueba: { hacer: probarIaInterna, ajustes: [...AJUSTES_IA_INTERNA, ...ajustesDeProveedor('anthropic')], sinAviso: true },
   },
   {
     id: 'stripe',
@@ -265,7 +267,7 @@ const FICHAS: readonly Ficha[] = [
     necesaria: siempre,
     leer: () => {
       const app = githubAppConfig();
-      return app || leerSecreto('githubToken') ? { detalle: app?.name ?? 'Con un token' } : null;
+      return app || leerSecreto('githubToken') ? { detalle: app?.name ?? 'Con el token global' } : null;
     },
     prueba: {
       hacer: async () => {
@@ -277,15 +279,21 @@ const FICHAS: readonly Ficha[] = [
   },
   {
     // Aparte: con la aplicación conectada, un token antiguo que ya no vale taparía un fallo de la aplicación.
+    // Tampoco avisa: sin él no deja de funcionar nada, y si un repositorio lo necesita, avisa su despliegue.
     id: 'github_token',
     grupo: 'plataforma',
     nombre: 'Token global de GitHub',
     para: 'Repositorios sin la aplicación de GitHub',
-    enlace: '/settings#github',
+    enlace: '/settings#github-token',
     necesaria: nunca,
     soloSiHay: true,
     leer: () => (githubAppConfig() && leerSecreto('githubToken') ? {} : null),
-    prueba: { hacer: () => verifyGithubToken(leerSecreto('githubToken') ?? ''), ajustes: ['githubAppId', 'githubToken'] },
+    prueba: {
+      hacer: () => verifyGithubToken(leerSecreto('githubToken') ?? ''),
+      ajustes: ['githubAppId', 'githubToken'],
+      sinAviso: true,
+      siRechaza: 'Ya no es válido. Si no lo necesitas, elimínalo.',
+    },
   },
   {
     id: 'avisos',
@@ -417,12 +425,12 @@ async function comprobar(f: Ficha, prueba: Prueba, ahora: number): Promise<void>
     await prueba.hacer();
   } catch (e) {
     rechazada = esRechazo(e);
-    error = (rechazada ? 'La clave no es válida o no tiene permiso.' : (e instanceof Error && e.message) || 'El servicio no ha respondido.').slice(0, MAX_TEXTO);
+    error = (rechazada ? (prueba.siRechaza ?? 'La clave no es válida o no tiene permiso.') : (e instanceof Error && e.message) || 'El servicio no ha respondido.').slice(0, MAX_TEXTO);
   }
   // Leer y escribir va seguido, sin esperas en medio: las que acaban a la vez no se pisan.
   setSetting(AJUSTE, JSON.stringify({ ...comprobaciones(), [f.id]: { huella: antes, at: ahora, error } satisfies Comprobacion }));
-  if (!error) resolveAlertsByDedupe(claveAviso(f.id));
-  else if (rechazada && !prueba.avisaAparte) {
+  if (!error || prueba.sinAviso) resolveAlertsByDedupe(claveAviso(f.id));
+  else if (rechazada) {
     fireAlert({ severity: 'warning', type: 'conexion', title: `Clave rechazada: ${f.nombre}`, message: `${f.para}: la clave no es válida o no tiene permiso.`, dedupeKey: claveAviso(f.id) });
   }
 }

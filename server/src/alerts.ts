@@ -67,6 +67,11 @@ export interface FireAlertInput {
   dedupe?: boolean;
   /** Clave de dedupe explícita para alertas sin servicio (p. ej. de sistema). */
   dedupeKey?: string;
+  /**
+   * Un problema que va y viene es una sola alerta: si vuelve antes de este
+   * tiempo se reabre la anterior y no se envía otra vez a los canales.
+   */
+  repetirTrasMs?: number;
   /** No enviar a canales externos (solo campana in-app). */
   quiet?: boolean;
   /**
@@ -96,8 +101,9 @@ export function fireAlert(input: FireAlertInput): void {
     explanation: input.explanation ?? null,
     dedupe_key: dedupeKey,
     rollback_to: input.rollbackTo ?? null,
+    repeat_after_ms: input.repetirTrasMs,
   });
-  if (!row) return; // ya había una alerta abierta idéntica
+  if (!row) return; // ya había una abierta idéntica, o se ha reabierto la anterior
 
   if (!input.quiet) {
     enviarACanales({

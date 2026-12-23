@@ -8,6 +8,7 @@ import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, useToast } 
 import { ApiToken, Me, Passkey } from '../types';
 import { fmtDate, timeAgo } from '../utils';
 import { passkeysSupported, registerPasskey } from '../webauthn';
+import { EnLinea } from '../components/listas';
 
 export default function AccountPage() {
   const toast = useToast();
@@ -145,8 +146,15 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{p.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    dominio <span className="font-mono">{p.rp_id}</span> · creada {timeAgo(p.created_at)}
-                    {p.last_used_at ? ` · último uso ${timeAgo(p.last_used_at)}` : ' · sin usar'}
+                    <EnLinea
+                      datos={[
+                        <>
+                          dominio <span className="font-mono">{p.rp_id}</span>
+                        </>,
+                        `creada ${timeAgo(p.created_at)}`,
+                        p.last_used_at ? `último uso ${timeAgo(p.last_used_at)}` : 'sin usar',
+                      ]}
+                    />
                   </p>
                 </div>
                 <button
@@ -200,9 +208,14 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{t.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    <span className="font-mono">{t.prefix}…</span> · creado {timeAgo(t.created_at)}
-                    {t.last_used_at ? ` · último uso ${timeAgo(t.last_used_at)}` : ' · sin usar'}
-                    {t.expires_at ? ` · caduca el ${fmtDate(t.expires_at)}` : ''}
+                    <EnLinea
+                      datos={[
+                        <span className="font-mono">{t.prefix}…</span>,
+                        `creado ${timeAgo(t.created_at)}`,
+                        t.last_used_at ? `último uso ${timeAgo(t.last_used_at)}` : 'sin usar',
+                        t.expires_at && `caduca el ${fmtDate(t.expires_at)}`,
+                      ]}
+                    />
                   </p>
                 </div>
                 <button

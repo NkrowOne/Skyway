@@ -107,6 +107,12 @@ try {
     await api('PATCH', `/api/users/${users.find((u) => u.email === c.correo).id}`, { password: CLAVE });
     await api('POST', `/api/workspaces/${workspace.id}/subscriptions`, { productId: product.id });
     await api('POST', `/api/workspaces/${workspace.id}/charges`, { label: `Trabajos en ${c.web}`, amountCents: c.unidad });
+    // Una factura en cada estado: borrador, emitida y cobrada.
+    for (const estado of [null, 'issued', 'paid']) {
+      const { invoice } = await api('POST', `/api/workspaces/${workspace.id}/invoices`, { lines: [{ label: `Web de ${c.web}.test`, unitCents: c.unidad, taxRate: 21 }] });
+      if (estado) await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'issued' });
+      if (estado === 'paid') await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'paid', paymentMethod: 'bank_transfer' });
+    }
     const { project } = await api('POST', '/api/projects', { name: c.web, workspaceId: workspace.id });
     await api('POST', `/api/projects/${project.id}/services`, { name: c.web.slice(0, 40), type: 'image', image: `registro.${c.web}.test/web:1.27-alpine` });
     await api('POST', `/api/projects/${project.id}/services`, { name: 'base-de-datos', type: 'database', template: 'postgres' });
@@ -119,7 +125,7 @@ try {
     presupuestos.push(`/quotes/${quote.id}/edit`);
   }
 
-  const { fallos, vistas } = await recorrer(base, [
+  const { fallos, vistas, menus } = await recorrer(base, [
     { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, ...presupuestos] },
     ...CLIENTES.map((c) => ({ nombre: c.web, entrar: entrarPor('/api/auth/login', { email: c.correo, password: CLAVE }), inicio: RUTAS })),
     { nombre: 'sin sesión', entrar: async () => undefined, inicio: ['/login', '/acceso', '/crear-contrasena'] },
@@ -128,7 +134,7 @@ try {
     codigo = 1;
     console.error(`${fallos.length} fallos en ${vistas} pantallas:`);
     for (const f of fallos) console.error(`  - ${f}`);
-  } else console.log(`${vistas} pantallas revisadas en el móvil y en la tableta: ninguna se rompe.`);
+  } else console.log(`${vistas} pantallas revisadas en el móvil y en la tableta, y ${menus} menús abiertos: ninguno se rompe.`);
 } catch (e) {
   codigo = 1;
   console.error(e.message, `\n${registro.join('').split('\n').filter((l) => /"level":[56]0/.test(l)).slice(-20).join('\n')}`);

@@ -27,7 +27,7 @@ let app: FastifyInstance;
 let cookie = '';
 let propietario = '';
 /** Lo que contesta cada servicio: por defecto, que la clave vale. */
-const responde = new Map<string, number | 'corte' | 'limitada'>();
+const responde = new Map<string, number | 'corte' | 'limitada' | 'agotada'>();
 const peticiones: { url: string; metodo: string; redireccion?: string }[] = [];
 
 const pedir = (method: 'GET' | 'POST', url: string, quien = cookie) => app.inject({ method, url, headers: { cookie: quien, ...SO } });
@@ -47,6 +47,7 @@ beforeAll(async () => {
       const estado = [...responde].find(([host]) => url.includes(host))?.[1] ?? 200;
       if (estado === 'corte') throw new TypeError('fetch failed');
       if (estado === 'limitada') return Response.json({ error: { message: 'Missing scopes: api.model.read.' } }, { status: 401 });
+      if (estado === 'agotada') return Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
       return Response.json({ id: 'claude-sonnet-5-6', data: [] }, { status: estado });
     }),
   );
@@ -57,7 +58,10 @@ beforeEach(() => {
   responde.clear();
   peticiones.length = 0;
   negocioRun('DELETE FROM alerts');
-  for (const ajuste of ['conexiones.comprobadas', 'ai.anthropicApiKey', 'ai.geminiApiKey', 'ai.openaiApiKey', 'alertTelegramToken', 'alertTelegramChat']) setSetting(ajuste, null);
+  for (const ajuste of [
+    'conexiones.comprobadas', 'ai.anthropicApiKey', 'ai.geminiApiKey', 'ai.openaiApiKey', 'alertTelegramToken', 'alertTelegramChat',
+    'githubToken', 'githubAppId', 'githubAppSlug', 'githubAppPrivateKey',
+  ]) setSetting(ajuste, null);
   guardarIaInterna({ clave: '', compartida: false });
 });
 afterAll(async () => {
@@ -179,32 +183,6 @@ describe('comprobar', () => {
     expect(alertas()).toHaveLength(0);
   });
 
-  it('un token de GitHub antiguo no tapa el estado de la aplicación, que es la que despliega', async () => {
-    const claveGithub = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
-    guardarSecreto('githubToken', 'ghp_antiguo');
-    // Sin la aplicación, el token es la conexión.
-    expect(listarConexiones().filter((c) => c.id.startsWith('github')).map((c) => c.id)).toEqual(['github']);
-    setSetting('githubAppId', '1');
-    setSetting('githubAppSlug', 'skyway');
-    setSetting('githubAppPrivateKey', claveGithub);
-    responde.set('api.github.com/user', 401);
-    await comprobarConexiones();
-    expect(conexion('github').estado).toBe('conectada');
-    expect(conexion('github_token').estado).toBe('error');
-    expect(alertas().map((a) => a.title)).toEqual(['Clave rechazada: Token global de GitHub']);
-    // Un fallo de la aplicación avisa aparte.
-    responde.set('api.github.com/app', 401);
-    await comprobarConexiones();
-    expect(alertas().map((a) => a.dedupe_key).sort()).toEqual(['conexion:github', 'conexion:github_token']);
-    responde.delete('api.github.com/app');
-    guardarSecreto('githubToken', null);
-    await comprobarConexiones();
-    await conexionesTick();
-    expect(alertas()).toEqual([]);
-    expect(conexion('github_token')).toBeUndefined();
-    for (const a of ['githubAppId', 'githubAppSlug', 'githubAppPrivateKey']) setSetting(a, null);
-  });
-
   it('la IA interna dice qué clave usa y no avisa dos veces de la misma', async () => {
     setAnthropicApiKey(CLAVES.anthropic);
     expect(conexion('ia_interna').estado).toBe('opcional');
@@ -218,6 +196,55 @@ describe('comprobar', () => {
     // Si la de los clientes cambia, lo dice sin preguntar a nadie.
     setAnthropicApiKey('sk-ant-otra');
     expect(conexion('ia_interna')).toMatchObject({ estado: 'error', detalle: expect.stringContaining('ha cambiado') });
+  });
+});
+
+describe('GitHub: la App y el token global', () => {
+  const conApp = () => {
+    setSetting('githubAppId', '1234');
+    setSetting('githubAppSlug', 'skyway-prueba');
+    setSetting('githubAppPrivateKey', generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } }).privateKey);
+  };
+
+  it('con la App, un token caducado no dice que GitHub no funciona ni avisa', async () => {
+    guardarSecreto('githubToken', 'ghp_token-antiguo');
+    conApp();
+    responde.set('api.github.com/user', 401);
+    await comprobarConexiones();
+    expect(conexion('github')).toMatchObject({ estado: 'conectada', detalle: 'skyway-prueba' });
+    expect(conexion('github_token')).toMatchObject({ estado: 'error', detalle: 'Ya no es válido. Si no lo necesitas, elimínalo.', enlace: '/settings#github-token' });
+    expect(alertas()).toHaveLength(0);
+    expect((await listarPendientes()).pendientes.filter((p) => p.tipo === 'alertas_abiertas')).toEqual([]);
+    // Al eliminarlo, su fila desaparece.
+    setSetting('githubToken', null);
+    expect(conexion('github_token')).toBeUndefined();
+    expect(conexion('github').estado).toBe('sin_comprobar');
+  });
+
+  it('la App rechazada sí avisa, aunque haya un token', async () => {
+    guardarSecreto('githubToken', 'ghp_token');
+    conApp();
+    responde.set('api.github.com/app', 401);
+    await comprobarConexiones();
+    expect(conexion('github').estado).toBe('error');
+    expect(alertas().map((a) => a.title)).toEqual(['Clave rechazada: GitHub']);
+  });
+
+  it('sin la App, el token es la conexión y no sale dos veces', async () => {
+    guardarSecreto('githubToken', 'ghp_token');
+    responde.set('api.github.com/user', 401);
+    await comprobarConexiones();
+    expect(conexion('github')).toMatchObject({ estado: 'error', detalle: 'La clave no es válida o no tiene permiso.' });
+    expect(conexion('github_token')).toBeUndefined();
+    expect(alertas()).toHaveLength(1);
+  });
+
+  it('un token sin peticiones disponibles no es un token rechazado', async () => {
+    guardarSecreto('githubToken', 'ghp_token');
+    responde.set('api.github.com/user', 'agotada');
+    await comprobarConexiones();
+    expect(conexion('github').detalle).toMatch(/^GitHub ha limitado las peticiones/);
+    expect(alertas()).toHaveLength(0);
   });
 });
 

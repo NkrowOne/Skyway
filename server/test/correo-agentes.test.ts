@@ -17,7 +17,7 @@ import { TOPE_DIA, TOPE_HORA, huellaPrueba } from '../src/correoagentes';
 import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, listAlerts, listAudit, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
 import { CASOS_COPIA } from '../src/pruebascopia';
 import { dmarcCorrecto } from '../src/respuestascorreo';
-import { restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
+import { hablaDeCodigo, restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -101,6 +101,8 @@ async function llega(c: Partial<Mensaje> & { slug?: string }): Promise<string> {
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
 }
 const abrir = (id: string, h = agente()) => call('GET', `${RUTA}/${id}?motivo=resumen_insuficiente`, h);
+/** Lo entregado sin el id ni la hora: son números al azar y pueden contener las cifras que se buscan. */
+const entregado = (r: { json: Json }) => JSON.stringify({ ...r.json, id: undefined, recibidaAt: undefined });
 /** Lo que quedó apuntado de la última apertura. */
 const apuntado = () => listAudit({ limit: 1 })[0] as Json;
 
@@ -189,7 +191,7 @@ describe('quién puede y con qué límites', () => {
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
     poner(TOPE_DIA - 1, 2 * 3_600_000);
     expect((await Promise.all([abrir(id), abrir(id)])).map((r) => r.status).sort()).toEqual([200, 429]);
-    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Tope de lectura'))).toHaveLength(2);
+    expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'security' && a.title.includes('Límite de lectura'))).toHaveLength(2);
     poner(TOPE_DIA, 25 * 3_600_000);
     expect((await abrir(id)).status).toBe(200);
   });
@@ -243,9 +245,7 @@ describe('avisos automáticos', () => {
     expect(r.json.texto).toContain('[enlace a cloudflare.com]');
     expect(r.json.texto).toMatch(/2026-12-22/);
     expect(r.json.texto).toContain('25 GB, 12,50 €');
-    // Sin el identificador ni la hora: sus cifras cambian en cada prueba y pueden contener «913».
-    const { id: _id, recibidaAt: _hora, ...contenido } = r.json;
-    expect(JSON.stringify(contenido)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
+    expect(entregado(r)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
     expect(ia.peticiones).toHaveLength(0);
   });
 
@@ -309,7 +309,7 @@ describe('lo que escribe una persona', () => {
     // La IA lo devuelve tal cual: no sale.
     ia.responde = () => ({ menor: false, asunto: 'Consulta de Marta', texto });
     const mala = await abrir(id);
-    expect(mala.body).not.toMatch(/Ruiz|Gómez|600|Mayor|28013|12345678|BCD|panaderiaruiz|@/i);
+    expect(entregado(mala)).not.toMatch(/Ruiz|Gómez|600|Mayor|28013|12345678|BCD|panaderiaruiz|@/i);
     // Lo que se envía a la IA ya va sin teléfonos, correos ni documentos.
     expect(ia.peticiones[0]).not.toMatch(/600 12|12345678Z|1234 BCD|marta\.ruiz@/);
     // Bien hecha: sale.
@@ -420,7 +420,7 @@ describe('los cambios de Legal (23-12-2026)', () => {
       expect(negocioGet<Json>('SELECT atendida_at FROM captacion_respuestas WHERE id = ?', id)!.atendida_at).toBeNull();
       expect((await call('POST', `/api/captacion-admin/respuestas/${id}/atendida`, persona(), {})).status).toBe(200);
     }
-    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200]] as const) {
+    for (const [texto, estado] of [['Quiero saber qué datos tenéis de mí', 423], ['Tenemos cambios menores en el horario', 200], ['Son detalles menores de la portada', 200], ['Hay fotos de menores en la web', 423], ['Hay menores que salen en las fotos sin permiso', 423], ['Se ven menores a 14 años en las fotos', 423], ['Son precios menores que los vuestros', 200]] as const) {
       const id = await llega({ texto });
       expect((await call('POST', `/api/captacion/respuestas/${id}/atendida`, agente(), {})).status).toBe(estado);
     }
@@ -636,5 +636,21 @@ describe('las piezas', () => {
     const ok = (h: string) => dmarcCorrecto([h], s, 'cloudflare.com');
     expect(ok('mail.example.com; spf=pass; dmarc=pass header.from=cloudflare.com policy.dmarc=reject')).toBe(true);
     for (const h of ['mail.example.com; dkim=pass; spf=pass', 'mail.example.com; dmarc=pass header.from=otro.com', 'mail.example.com; dmarc=fail; dmarc=pass', 'mail.example.com; spf=pass (dmarc=pass; dmarc=pass)', 'mail.example.com.malo.es; dmarc=pass']) expect(ok(h), h).toBe(false);
+  });
+
+  it('tampoco salen las contraseñas escritas de forma corta, en otras lenguas o en grupos (Auditoría, 23-12-2026)', () => {
+    for (const t of ['Pass: girasol', 'pwd=girasol', 'PW: girasol', 'La contrasenya és girasol', 'Contrasinal: girasol', 'Mot de passe : girasol', 'Passphrase: girasol azul', 'Tu CVV 123', 'cvc: 123', 'Your app password is abcd efgh ijkl mnop', 'Contraseña de aplicación\nabcd-efgh-ijkl-mnop']) {
+      expect(taparAccesos(t), t).toMatch(/\[oculto\]$/);
+      expect(taparAccesos(t), t).not.toMatch(/girasol|123|abcd|mnop/);
+    }
+    // Las palabras de una frase de recuperación son corrientes: el mensaje entero sale sin texto.
+    for (const t of ['Recovery phrase: apple river stone cloud', 'Tu frase de recuperación es\nmanzana río piedra nube', 'Seed phrase\napple river stone']) expect(hablaDeCodigo(t), t).toBe(true);
+    for (const t of ['Boarding pass for tomorrow', 'El CVV no se guarda nunca', 'Para este caso solo queda una copia', 'La frase del cartel dice abierto']) {
+      expect(taparAccesos(t)).toBe(t);
+      expect(hablaDeCodigo(t), t).toBe(false);
+    }
+    const inicio = performance.now();
+    for (const t of ['pass ', 'cvv ', 'abcd ', 'abcd-', 'recovery ', 'frase de ']) taparAccesos(t.repeat(4_000));
+    expect(performance.now() - inicio).toBeLessThan(2_000);
   });
 });

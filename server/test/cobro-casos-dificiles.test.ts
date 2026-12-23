@@ -286,6 +286,18 @@ describe('transferencias', () => {
     expect(getInvoice(a.id)!.status).toBe('paid');
     expect(getInvoice(rec.id)!.status).toBe('paid');
   });
+
+  // Con el número de la factura o, si se anuló en borrador y no llegó a tenerlo, con el del presupuesto.
+  it.each([true, false])('a un presupuesto con su factura anulada (emitida: %s): avisa y no marca nada', async (emitida) => {
+    const q = await presupuestoAceptado();
+    const id = q.deposit_invoice_id!;
+    if (emitida) issueInvoice(id);
+    expect((await api('PATCH', `/api/invoices/${id}`, { status: 'void' })).status).toBe(200);
+    const antes = alertas('qonto_factura_anulada').length;
+    await llega(ingreso(24200, q.number), ingreso(5000, q.number));
+    expect(alertas('qonto_factura_anulada')).toHaveLength(antes + 2);
+    expect(getQuote(q.id)!.paid_at).toBeNull();
+  });
 });
 
 describe('factura emitida después de cobrada', () => {

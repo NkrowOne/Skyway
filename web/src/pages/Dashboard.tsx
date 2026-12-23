@@ -280,6 +280,7 @@ export default function Dashboard() {
                   <button
                     type="button"
                     onClick={() => setMenuOpen((o) => !o)}
+                    aria-haspopup="menu"
                     aria-expanded={menuOpen}
                     className="press flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3"
                     title="Más acciones"

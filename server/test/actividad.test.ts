@@ -282,6 +282,13 @@ describe('línea de tiempo de la cuenta', () => {
     }
   });
 
+  it('el estado de una factura modificada se lee en español', async () => {
+    const ids = ['paid · 108,90 €', 'issued', 'edición'].map((detalle, i) => auditoria(wsT.id, T + 30 + i, 'invoice_updated', 'admin@test.local', detalle, ['invoice', IDS.inv]));
+    const r = await call('GET', `/api/workspaces/${wsT.id}/timeline?limit=100`, adminToken);
+    const detalles = ids.map((id) => r.json.items.find((i: Json) => i.id === id)?.detail);
+    expect(detalles).toEqual(['Cobrada · 108,90 €', 'Emitida', 'edición']);
+  });
+
   it('otra cuenta recibe 403 y un miembro no puede verla', async () => {
     const otro = tokenPara(ownerB);
     expect((await call('GET', `/api/workspaces/${wsT.id}/timeline`, otro)).status).toBe(403);

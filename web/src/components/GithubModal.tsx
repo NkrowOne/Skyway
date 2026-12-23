@@ -8,6 +8,7 @@ import { cx, timeAgo } from '../utils';
 import { ModuleLogo } from './ModuleIcon';
 import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, useToast } from './ui';
 import { useCreateGithubApp } from './useGithubApp';
+import { EnLinea } from './listas';
 
 /**
  * Cuentas de GitHub del proyecto.
@@ -172,9 +173,13 @@ export default function GithubModal({
                                 )}
                               </p>
                               <p className="mt-px text-xs text-subtle">
-                                {inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados'} ·
-                                conectada por {inst.createdBy} · {timeAgo(inst.createdAt)}
-                                {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin usar'}
+                                <EnLinea
+                                  datos={[
+                                    inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados',
+                                    `conectada por ${inst.createdBy} ${timeAgo(inst.createdAt)}`,
+                                    inst.lastUsedAt ? `último despliegue ${timeAgo(inst.lastUsedAt)}` : 'sin usar',
+                                  ]}
+                                />
                               </p>
                             </div>
                           </div>
@@ -317,9 +322,13 @@ export default function GithubModal({
                             {c.name} <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                           </p>
                           <p className="mt-px text-xs text-subtle">
-                            {c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token'} ·
-                            conectado por {c.created_by} · {timeAgo(c.created_at)}
-                            {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                            <EnLinea
+                              datos={[
+                                c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token',
+                                `conectado por ${c.created_by} ${timeAgo(c.created_at)}`,
+                                c.last_used_at ? `último despliegue ${timeAgo(c.last_used_at)}` : 'sin usar',
+                              ]}
+                            />
                           </p>
                         </div>
                       </div>

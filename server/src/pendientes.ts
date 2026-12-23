@@ -15,6 +15,7 @@
  *   al cliente (la IA, a precio de venta), y de las claves solo se sabe si
  *   existen.
  */
+import { destinoDeAlerta } from './alertasdestino';
 import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
@@ -30,7 +31,7 @@ import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
-import { enlaceDeConexion, vendeIa } from './conexiones';
+import { vendeIa } from './conexiones';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
@@ -46,6 +47,7 @@ import { pendienteDeFactura } from './saldofacturas';
 import { skywayPublicUrl } from './sso';
 import { DIAS_CONTACTO_SIN_CERTIFICADO, DIAS_PARA_SUPRIMIR, certificadosEnEspera, contratosPorCerrar, envioCertificados, peticionesFueraDePlazo } from './supresion';
 import { tlsBlocked } from './tls';
+import type { AlertRow } from './types';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
@@ -924,8 +926,8 @@ function recogerCorreo(ahora: number): Borrador[] {
 /** Correos que han vuelto sin entregar, uno por destinatario. Se quita al revisarlo o cuando el mismo aviso sale a otra dirección de la cuenta. */
 function recogerDevueltos(ahora: number): Borrador[] {
   // Con un solo MAX, SQLite toma las demás columnas de la fila del último devuelto: no añadas otro.
-  const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; n: number }>(
-    `SELECT m.id, m.workspace_id, w.name AS cuenta, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
+  const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
+    `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
             SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
@@ -937,7 +939,8 @@ function recogerDevueltos(ahora: number): Borrador[] {
     LIMITE,
   );
   return filas.map((f): Borrador => {
-    const cual = f.subject ? `«${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    const cual = f.subject ? `El correo «${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    const tampoco = f.n === 1 ? '' : f.n === 2 ? ' Tampoco ha llegado otro anterior.' : ` Tampoco han llegado otros ${f.n - 1} anteriores.`;
     return {
       // El del último envío devuelto: uno nuevo vuelve a traerlo aunque el anterior esté revisado.
       id: `correo:devuelto:${f.id}`,
@@ -945,7 +948,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
       grupo: 'correo',
       gravedad: f.urgente ? 'urgente' : 'atencion',
       titulo: f.cuenta ? `Correo devuelto: ${f.cuenta}` : 'Correo devuelto',
-      detalle: `${cual} no ha llegado al destinatario${f.n > 1 ? `, ni ${plural(f.n - 1, 'otro anterior', 'otros anteriores')}` : ''}. Contacta por otra vía y corrige la dirección de correo.${f.espera ? ' El corte por impago espera mientras tanto.' : ''}`,
+      detalle: `${cual} no ha llegado al destinatario.${tampoco} Contacta con el cliente por otra vía y corrige su dirección de correo.${f.espera ? ` ${(f.etapa ?? 0) >= 2 ? 'El fin del contrato' : 'La suspensión'} por impago queda en espera.` : ''}`,
       cuenta: f.workspace_id && f.cuenta ? { id: f.workspace_id, nombre: f.cuenta } : null,
       enlace: f.workspace_id && f.cuenta ? `/workspaces/${f.workspace_id}` : '/settings#correo',
       accion: f.workspace_id && f.cuenta ? 'Abrir la cuenta' : 'Ver los envíos',
@@ -1181,47 +1184,15 @@ const FAMILIAS: { casa: (type: string) => boolean; clave: string; varios: string
   { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', varios: 'cobros de Stripe por revisar' },
 ];
 
-interface AlertaAbierta {
-  id: string;
-  type: string;
-  severity: string;
-  title: string;
-  message: string;
-  dedupe_key: string | null;
-  service_id: string | null;
-  project_id: string | null;
-  ts: number;
-}
-
-/** Dónde se arregla una alerta: el ajuste o el servicio. Sin un sitio propio, la lista de alertas, que trae su explicación. */
-function destinoDeAlerta(a: AlertaAbierta): string {
-  if (a.service_id && a.project_id) return `/projects/${a.project_id}?s=${a.service_id}`;
-  if (a.type === 'conexion') return enlaceDeConexion(a.dedupe_key) ?? '/connections';
-  if (a.type.startsWith('copias_externas_')) return '/settings#copias-externas';
-  return DESTINOS[a.type] ?? '/alerts';
-}
-
-const DESTINOS: Record<string, string> = {
-  ia_interna: '/accounting?tab=ia#ia-interna',
-  secret_unreadable: '/connections',
-  dondominio_saldo: '/settings#dominios',
-  system_backup_failed: '/settings#copias-panel',
-  captacion_buzon_sin_leer: '/client-area#buzones',
-  // El panel de Nubimio cambia este enlace por el de su página, donde se reanuda.
-  envio_comercial: '/client-area#envio-comercial',
-  legal_emisor: '/client-area#documentos-legales',
-  qonto_lectura_fallida: '/accounting?tab=ajustes#qonto',
-  cpu_high: '/monitor',
-  mem_high: '/monitor',
-};
+type AlertaAbierta = Pick<AlertRow, 'id' | 'type' | 'severity' | 'title' | 'message' | 'dedupe_key' | 'service_id' | 'project_id' | 'ts'> & { workspace_id: string | null };
 
 /** Cada alerta en su fila, con lo que pasa y el sitio donde se arregla. */
 function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
   const abiertas = negocioAll<AlertaAbierta>(
-    `SELECT a.id, a.type, a.severity, a.title, a.message, a.dedupe_key, a.service_id, s.project_id, a.ts
-       FROM alerts a LEFT JOIN services s ON s.id = a.service_id
-      WHERE a.resolved_at IS NULL AND a.severity IN ('critical', 'warning')
-      ORDER BY CASE a.severity WHEN 'critical' THEN 0 ELSE 1 END, a.ts ASC
+    `SELECT id, type, severity, title, message, dedupe_key, service_id, project_id, workspace_id, ts
+       FROM alerts
+      WHERE resolved_at IS NULL AND severity IN ('critical', 'warning')
+      ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, ts ASC
       LIMIT 200`,
   );
   const grupos = new Map<string, AlertaAbierta[]>();
@@ -1241,7 +1212,7 @@ function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
       titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),
       detalle: familia ? lista(alertas.map((a) => recorta(a.title, 60))) : recorta(primera.message, 160),
       cuenta: null,
-      enlace: familia ? '/alerts' : destinoDeAlerta(primera),
+      enlace: (familia ? null : destinoDeAlerta(primera)) ?? '/alerts',
       accion: 'Revisar',
       desde: Math.min(...alertas.map((a) => a.ts)),
     };
