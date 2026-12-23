@@ -6438,6 +6438,8 @@ function ensureAltaWebSchema(): void {
  * - `envio_comercial_paradas` y `envio_comercial_permisos`: el freno del envío a
  *   negocios (`enviocomercial.ts`): por qué se detuvo y quién lo reanudó, y a qué
  *   negocio se ha dado permiso para escribir, desde qué servidor y cuándo.
+ * - `lista_robinson`: cada consulta a la Lista Robinson (`listarobinson.ts`), con la
+ *   huella de la dirección, el resultado y el comprobante cifrado. Nunca la dirección.
  */
 function ensureCaptacionSchema(): void {
   db.exec(`
@@ -6511,6 +6513,15 @@ function ensureCaptacionSchema(): void {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_envio_comercial_permisos_at ON envio_comercial_permisos(at);
+    CREATE TABLE IF NOT EXISTS lista_robinson (
+      id TEXT PRIMARY KEY,
+      huella TEXT NOT NULL,
+      inscrito INTEGER NOT NULL,
+      comprobante TEXT NOT NULL,
+      consultada_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_lista_robinson_huella ON lista_robinson(huella, consultada_at);
+    CREATE INDEX IF NOT EXISTS idx_lista_robinson_consultada ON lista_robinson(consultada_at);
     CREATE INDEX IF NOT EXISTS idx_captacion_resp_recibida ON captacion_respuestas(recibida_at);
     CREATE INDEX IF NOT EXISTS idx_quotes_propuesta ON quotes(propuesta_slug) WHERE propuesta_slug IS NOT NULL;
   `);

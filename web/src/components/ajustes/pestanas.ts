@@ -20,7 +20,7 @@ export const PESTANAS_AJUSTES: readonly PestanaAjustes[] = [
 export const PESTANAS_AREA_CLIENTES: readonly PestanaAjustes[] = [
   { key: 'general', label: 'General', secciones: ['portal', 'autoservicio'] },
   { key: 'claves', label: 'Claves', secciones: ['claves', 'panel-nubimio', 'captacion'] },
-  { key: 'correos', label: 'Correos', secciones: ['buzones', 'envio-comercial'] },
+  { key: 'correos', label: 'Correos', secciones: ['buzones', 'envio-comercial', 'lista-robinson'] },
   { key: 'contratos', label: 'Contratos', secciones: ['documentos-legales', 'firma-automatica', 'certificados'] },
   { key: 'presupuestos', label: 'Presupuestos', secciones: ['presupuestos', 'recomendaciones'] },
 ];

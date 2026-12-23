@@ -24,6 +24,7 @@ import { getSetting, negocioAll, negocioGet, resolveAlertsByDedupe, setSetting }
 import { githubAppConfig, probarGithubApp } from './github/app';
 import { verifyGithubToken } from './github/client';
 import { AJUSTES_IA_INTERNA, estadoIaInterna, paradaIaInterna, probarIaInterna } from './iainterna';
+import { estadoRobinson } from './listarobinson';
 import { MAILWAY_SETTING, getInfo, mailwayConfigured } from './mailway';
 import { channelsConfigured, probarCanales } from './notify';
 import { ClaveRechazada, probarClave } from './probarclave';
@@ -211,6 +212,19 @@ const FICHAS: readonly Ficha[] = [
     },
   },
   ...vistaDeBuzones(),
+  {
+    id: 'lista_robinson',
+    grupo: 'correo',
+    nombre: 'Lista Robinson',
+    para: 'Consulta antes de escribir a un negocio',
+    enlace: '/client-area#lista-robinson',
+    necesaria: nunca,
+    // Sin `prueba`: cada petición a este servicio se cobra. Vale lo que respondió a la última.
+    leer: () => {
+      const { configurada, problema, comprobadaEn } = estadoRobinson();
+      return configurada ? { problema, comprobadaEn } : null;
+    },
+  },
   {
     id: 'buzon_dominios',
     grupo: 'correo',
