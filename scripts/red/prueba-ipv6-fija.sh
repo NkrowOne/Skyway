@@ -43,6 +43,8 @@ orden() { env SKYWAY_RED_INTERFAZ="$IF" SKYWAY_RED_PAUSA=1 bash scripts/red/ipv6
 ip netns add router6
 ip link add "$IF" type veth peer name lan netns router6
 ip netns exec router6 sysctl -qw net.ipv6.conf.all.forwarding=1
+# Sin su dirección automática, anuncia la ruta con fe80::1, como un proveedor.
+ip netns exec router6 ip link set lan addrgenmode none
 ip netns exec router6 ip addr add fe80::1/64 dev lan nodad
 ip netns exec router6 ip addr add 198.51.100.254/24 dev lan
 ip netns exec router6 ip link set lan up
