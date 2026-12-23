@@ -91,7 +91,7 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
       const b = z
         .object({
           paradas: z.array(z.string().max(40)).min(1).max(100),
-          nota: z.string().trim().min(10, 'Explica qué se ha hecho, con al menos diez caracteres.').max(MAX_NOTA),
+          nota: z.string().trim().min(10, 'Describe la solución aplicada, con al menos 10 caracteres.').max(MAX_NOTA),
           conformes: z.array(z.enum(['legal', 'ciberseguridad'])).max(2).default([]),
         })
         .strict()

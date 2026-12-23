@@ -327,7 +327,7 @@ describe('pedir permiso', () => {
     expect((await permiso('bar-5')).json).toMatchObject({ ok: true, quedan: 0 });
     const r = await permiso('bar-6');
     expect(codigos(r)).toEqual(['tope']);
-    expect(r.json.error).toContain('5 hoy de 5');
+    expect(r.json.error).toContain('5 de 5 hoy');
     vi.setSystemTime(MARTES + DIA);
     for (let i = 6; i <= 10; i++) expect((await permiso(`bar-${i}`)).status).toBe(200);
     vi.setSystemTime(MARTES + 2 * DIA);
@@ -556,6 +556,10 @@ describe('correos devueltos y retrasos', () => {
     vuelve('bar-1');
     vuelve('bar-2');
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'devueltos', hasta: MARTES + 7 * DIA })]);
+    // La alerta dice la fecha como se lee, no «2027-01-19».
+    expect(listAlerts({ openOnly: true }).find((x) => x.type === 'envio_comercial')!.message).toBe(
+      'Se han devuelto dos de los últimos cuarenta correos. El envío seguirá detenido hasta el 19 de enero de 2027.',
+    );
     expect(await publico()).toEqual({ estado: 'detenido' });
     vi.setSystemTime(MARTES + 7 * DIA - 10 * MIN);
     expect(codigos(await permiso('bar-6'))).toEqual(['detenido']);

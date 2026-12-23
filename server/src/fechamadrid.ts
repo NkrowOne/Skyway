@@ -11,6 +11,11 @@ const HORA_MS = 3_600_000;
 /** El día en Madrid, AAAA-MM-DD. */
 export const diaMadrid = (ms: number): string => DIA_MADRID.format(ms);
 
+const FECHA_LARGA = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long' });
+
+/** «12 de enero de 2027», para un texto. */
+export const fechaLargaMadrid = (ms: number): string => FECHA_LARGA.format(ms);
+
 export const anioMadrid = (ms: number): number => Number(diaMadrid(ms).slice(0, 4));
 
 /** El instante en que empieza ese día en Madrid. `mes`, de 1 a 12. */
