@@ -34,6 +34,7 @@ const DOBLES: Record<string, string[]> = {
     '  "compose version") echo "Docker Compose version v2.29.7"; exit 0;;',
     // Con el panel parado, la copia de la base va con la imagen nueva (compose run).
     '  "compose run") if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then exit 1; fi; echo "skyway-2026-10-09T02-00-00.db"; exit 0;;',
+    '  "version --format") echo "${FALSO_DOCKER:-28.5.1}"; exit 0;;',
     '  "compose build") if [ -n "${FALSO_BUILD_FALLA:-}" ]; then echo "fallo simulado del build" >&2; exit 1; fi; exit 0;;',
     '  "compose up")',
     '    ups=$((ups + 1)); echo "$ups" > "$e/ups"',
@@ -105,8 +106,15 @@ const DOBLES: Record<string, string[]> = {
     'esac',
     'case "${@: -1}" in',
     '  */api/health) printf \'{"ok":true,"version":"%s"}\' "$desplegada";;',
+    // Traefik por su IPv6: contesta 404, porque no se le pide ninguna web.
+    '  "https://["*) if [ -n "${FALSO_IPV6_MUDA:-}" ]; then exit 7; fi; printf 404;;',
     '  *) exit 22;;',
     'esac',
+  ],
+  ip: [
+    'if [ -n "${FALSO_SIN_IPV6:-}" ]; then echo "2: eth0 inet6 fd00::5/64 scope global"; exit 0; fi',
+    'echo "2: eth0    inet6 2001:db8::aa/64 scope global temporary dynamic"',
+    'echo "2: eth0    inet6 2001:db8::5/64 scope global"',
   ],
   systemctl: [
     'printf \'systemctl %s\\n\' "$*" >> "$FALSO_DIR/llamadas"',
@@ -962,5 +970,44 @@ describe('skyway reiniciar', () => {
     expect(r.stderr).toMatch(/actualización de Skyway en curso/);
     expect(skyway(['reiniciar', 'otra', '--auto']).code).toBe(1);
     expect(reinicios()).toEqual([]);
+  });
+});
+
+describe('skyway ipv6', () => {
+  const extra = () => path.join(servidor, 'docker-compose.override.yml');
+  const recreaciones = () => llamadas().filter((l) => l === 'docker compose up -d --no-deps traefik').length;
+  beforeEach(() => {
+    fs.copyFileSync(path.resolve(__dirname, '../../docker-compose.ipv6.yml'), path.join(servidor, 'docker-compose.ipv6.yml'));
+  });
+
+  it('la activa con la dirección fija del servidor, la conserva y la quita', () => {
+    const r = skyway(['ipv6', 'on', '--yes']);
+    expect(r.code, r.salida).toBe(0);
+    expect(r.salida).toContain('activada en 2001:db8::5');
+    expect(leer(extra())).toContain('skyway-ipv6');
+    expect(recreaciones()).toBe(1);
+    expect(skyway(['ipv6', 'estado']).salida).toContain('Entrada por IPv6: activada.');
+    expect(skyway(['ipv6', 'off', '--yes']).code).toBe(0);
+    expect(fs.existsSync(extra())).toBe(false);
+    expect(recreaciones()).toBe(2);
+    expect(skyway(['ipv6', 'estado']).salida).toContain('Entrada por IPv6: desactivada.');
+  });
+
+  it('si no responde por IPv6, vuelve a dejar solo IPv4', () => {
+    const r = skyway(['ipv6', 'on', '--yes'], { FALSO_IPV6_MUDA: '1' });
+    expect(r.code).toBe(1);
+    expect(r.salida).toMatch(/Las webs siguen por IPv4/);
+    expect(fs.existsSync(extra())).toBe(false);
+    expect(recreaciones()).toBe(2);
+  });
+
+  it('no toca nada sin IPv6 pública, con un Docker antiguo, sin root o con otros cambios en el fichero', () => {
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_SIN_IPV6: '1' }).salida).toMatch(/ninguna IPv6 pública/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_DOCKER: '27.3.1' }).salida).toMatch(/Docker 28/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_UID: '1000' }).salida).toMatch(/sudo/);
+    fs.writeFileSync(extra(), 'services: {}\n');
+    expect(skyway(['ipv6', 'on', '--yes']).salida).toMatch(/otros cambios/);
+    expect(leer(extra())).toBe('services: {}\n');
+    expect(recreaciones()).toBe(0);
   });
 });

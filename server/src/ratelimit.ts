@@ -1,5 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { currentUser } from './auth';
+import { claveIp } from './claveip';
 
 /**
  * Limitador de peticiones en memoria, por clave, con ventana deslizante.
@@ -34,7 +35,7 @@ const MENSAJE = 'Demasiadas peticiones. Espera unos instantes';
 
 function claveDefecto(req: FastifyRequest): string {
   const user = currentUser(req);
-  return user ? `u:${user.id}` : `ip:${req.ip}`;
+  return user ? `u:${user.id}` : `ip:${claveIp(req.ip)}`;
 }
 
 /**
