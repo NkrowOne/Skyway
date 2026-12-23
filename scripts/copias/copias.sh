@@ -3582,6 +3582,7 @@ Persistent=true
 WantedBy=timers.target
 EOF
   instalar_unidades_peticiones "$exec"
+  instalar_unidad_arranque "$exec"
   systemctl daemon-reload || die "No se ha podido recargar systemd."
   systemctl enable --now "$UNIDAD.timer" >/dev/null || die "No se ha podido activar $UNIDAD.timer."
   instalar_unidad_horaria
@@ -3596,6 +3597,7 @@ EOF
 cmd_desactivar() {
   exigir_root
   quitar_unidad_horaria
+  quitar_unidad_arranque
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now "$UNIDAD.timer" "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || true
   fi
@@ -3815,6 +3817,7 @@ cmd_preparar() {
   publicar_clave_panel
   if hay_systemd; then
     instalar_unidades_peticiones "/bin/bash $(systemd_ruta "$SELF")"
+    instalar_unidad_arranque "/bin/bash $(systemd_ruta "$SELF")"
     if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]]; then escribir_servicio_diario "/bin/bash $(systemd_ruta "$SELF")"; fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
