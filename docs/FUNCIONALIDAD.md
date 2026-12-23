@@ -2801,7 +2801,8 @@ publicar hasta pulsar «Publicar».
     de un corte de menos de dos minutos ni de las informativas, envía como mucho
     cinco mensajes por lectura y no los envía de lo que ya llevaba más de un día
     abierto. Ninguna dirección de correo sale de Mailway y, si la incidencia es de
-    un cliente, solo viaja su título. Si no puede leerlas durante una hora, avisa.
+    un cliente, solo viaja su título. Si no puede leerlas durante una hora, avisa. No
+    pregunta un servidor en espera ni uno con `mailway.cuenta` en «no».
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7

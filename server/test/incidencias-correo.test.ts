@@ -50,6 +50,7 @@ beforeEach(async () => {
   negocioRun('DELETE FROM alerts');
   guardarSecreto('mailway.token', MW_TOKEN);
   setSetting('mailway.baseUrl', MW_BASE);
+  setSetting('mailway.cuenta', null);
   guardarSecreto('alertTelegramToken', '123456:token-del-canal');
   setSetting('alertTelegramChat', '42');
   mw.down = false;
@@ -179,10 +180,13 @@ describe('incidencias del correo', () => {
     expect(JSON.stringify(abiertas())).not.toContain('@');
   });
 
-  it('sin Mailway conectado no pregunta y cierra lo que quedara', async () => {
+  it.each([
+    ['sin Mailway conectado', () => guardarSecreto('mailway.token', null)],
+    ['en el Skyway que solo cuida el servidor del correo', () => setSetting('mailway.cuenta', 'no')],
+  ])('%s no pregunta y cierra lo que quedara', async (_, preparar) => {
     mw.incidencias = [incidencia(1)];
     await leer();
-    guardarSecreto('mailway.token', null);
+    preparar();
     mw.calls.length = 0;
     await leer();
     expect(mw.calls).toEqual([]);

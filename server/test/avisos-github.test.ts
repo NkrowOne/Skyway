@@ -160,7 +160,7 @@ describe('envío', () => {
     repositorio = dice;
     for (const prueba of [undefined, true]) {
       const fallos = await dispatchToChannelsDetailed({ ...aviso, prueba });
-      expect(fallos).toEqual([{ channel: 'github', error: 'el repositorio no es privado y los avisos pueden nombrar a clientes' }]);
+      expect(fallos).toEqual([{ channel: 'github', error: 'el repositorio no es privado y los avisos pueden incluir nombres de clientes' }]);
     }
     expect(llamadas.filter((l) => l.metodo !== 'GET')).toEqual([]);
   });

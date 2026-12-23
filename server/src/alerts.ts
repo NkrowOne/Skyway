@@ -123,7 +123,7 @@ export function fireAlert(input: FireAlertInput): boolean {
 
 /** Dice en los canales que ha terminado un problema grave que no es de un servicio. */
 export function avisarResuelto(titulo: string): void {
-  enviarACanales({ severity: 'info', title: `Resuelto: ${titulo}`, message: 'El problema avisado antes ya no está presente.' });
+  enviarACanales({ severity: 'info', title: `Resuelto: ${titulo}`, message: 'La incidencia ya está resuelta.' });
 }
 
 /** Crea una alerta ligada a una CUENTA de cliente (facturación, uso, morosidad). */

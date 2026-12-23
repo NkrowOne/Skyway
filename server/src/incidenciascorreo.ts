@@ -12,7 +12,7 @@
  * personas y se ve en Mailway. Ninguna dirección de correo sale de aquí.
  */
 import { avisarResuelto, fireAlert } from './alerts';
-import { negocioAll, resolveAlertsByDedupe } from './db';
+import { getSetting, negocioAll, resolveAlertsByDedupe } from './db';
 import { siActivo } from './esperavigia';
 import { mailwayConfigured, mailwayFetch } from './mailway';
 import { AlertSeverity } from './types';
@@ -65,8 +65,9 @@ const abiertas = (): { dedupe_key: string; severity: AlertSeverity; title: strin
 let sinLeerDesde: number | null = null;
 
 export async function leerIncidenciasCorreo(ahora = Date.now()): Promise<void> {
-  if (!mailwayConfigured()) {
-    // Sin correo conectado no hay nada que vigilar ni forma de saber cómo acabó.
+  // Con `mailway.cuenta` en «no», este Skyway solo cuida el servidor del correo: las incidencias las avisa el principal.
+  if (!mailwayConfigured() || getSetting('mailway.cuenta') === 'no') {
+    // Sin correo que vigilar, tampoco hay forma de saber cómo acabó lo que siga abierto.
     sinLeerDesde = null;
     for (const clave of [SIN_LEER, ...abiertas().map((a) => a.dedupe_key)]) resolveAlertsByDedupe(clave);
     return;
@@ -84,8 +85,8 @@ export async function leerIncidenciasCorreo(ahora = Date.now()): Promise<void> {
         severity: 'warning',
         type: TIPO,
         title: 'No se pueden leer las incidencias del correo',
-        message: 'Mailway no responde a Skyway desde hace más de una hora. Mientras dure, un fallo del correo no llega a estos avisos.',
-        explanation: 'Comprueba que el panel de Mailway abre y, en Ajustes → Correo (Mailway), que la conexión funciona.',
+        message: 'Mailway no responde a Skyway desde hace más de una hora. Hasta que se recupere la conexión, no recibirás avisos de fallos del correo.',
+        explanation: 'Comprueba que puedes abrir el panel de Mailway y revisa la conexión en Ajustes → Correo (Mailway).',
         dedupeKey: SIN_LEER,
       });
     }
@@ -114,7 +115,7 @@ export async function leerIncidenciasCorreo(ahora = Date.now()): Promise<void> {
       severity: i.severity,
       type: TIPO,
       title: sinDirecciones(i.title),
-      message: i.clientId ? 'Es del correo de un cliente. El detalle y cómo resolverlo están en Mailway, en «Avisos».' : sinDirecciones(i.message),
+      message: i.clientId ? 'Afecta al correo de un cliente. Consulta el detalle y la solución en Mailway, en «Avisos».' : sinDirecciones(i.message),
       explanation: (!i.clientId && sinDirecciones(i.remedy)) || null,
       dedupeKey: claveDe(i),
       repetirTrasMs: NUNCA_MS,
