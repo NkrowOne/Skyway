@@ -176,8 +176,7 @@ parte_cortes() {
 
   echo '- Corte de corriente en el segundo, mientras arranca'
   trasladar "$A" "$D" "$IP_DESPUES"
-  llega_a recibir 'Copia final recibida' && sleep 6 && cortar "$D" KILL recibir
-  sleep 5
+  llega_a recibir 'Copia final recibida' && sleep 6 && apagon "$D"
   igual "  El primero no arranca sin saber cómo está el otro" '' "$(servicio "$A" "$SVC_BASE")"
   cortar "$A" INT pasar
   comprobar "  Y dice cómo volver" llega_a pasar 'Para volver a este servidor' 60
@@ -187,7 +186,8 @@ parte_cortes() {
 
   echo '- Corte de corriente en el primero, durante la copia final'
   trasladar "$A" "$D" "$IP_DESPUES"
-  llega_a pasar 'Copia final' && sleep 2 && cortar "$A" KILL pasar
+  llega_a pasar 'Copia final' && sleep 2 && apagon "$A"
+  igual "  Sigue detenido al volver la luz" '' "$(servicio "$A" "$SVC_BASE")"
   comprobar "  Volver en el primero" mudanza "$A" volver "$SLUG"
   cortar "$D" INT recibir
   sigue_aqui

@@ -27,7 +27,9 @@ completa: [ANALITICA.md](ANALITICA.md).
 2. Traefik escribe en `registro-visitas`, un volumen en memoria (32 MB). Nunca
    toca el disco ni entra en las copias externas.
 3. Cada minuto, Skyway aparta el fichero, pide a Traefik que abra otro
-   (`SIGUSR1`), suma, guarda los totales en SQLite y lo borra.
+   (`SIGUSR1`), suma, guarda los totales en SQLite y lo borra. La señal se envía
+   desde dentro del contenedor, nunca con `docker kill`: Docker la apuntaría como
+   una parada manual y Traefik no volvería a arrancar tras un fallo o un reinicio.
 
 Si contar falla o el volumen se llena, se dejan de anotar visitas y las webs
 siguen igual.

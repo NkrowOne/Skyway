@@ -333,6 +333,8 @@ const TIPO_ALERTA: Record<string, string> = {
   ws_reactivated: 'Cuenta reactivada',
   server_down: 'Servidor sin respuesta',
   servidor_en_espera: 'Servidor en espera',
+  traefik_parado: 'Entrada de las webs parada',
+  tras_reinicio: 'Reinicio del servidor',
   pendiente_disco: 'Disco del servidor',
   pendiente_correo_fallido: 'Correo sin entregar',
   pendiente_ia_tope: 'Límite de IA del cliente',

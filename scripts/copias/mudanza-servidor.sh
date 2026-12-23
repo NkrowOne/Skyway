@@ -34,6 +34,13 @@ programas_en_marcha() {
     < <(docker exec skyway node server/dist/tools/copias.js inventario | jq -r '.proyectos[].servicios[] | select(.tipo != "database") | .id')
 }
 
+# Los que Docker arranca con el servidor aunque se hayan detenido a mano, como la
+# entrada de visitas. En un servidor cerrado no puede volver ninguno: al cerrarlo se
+# les quita, y al abrirlo se les devuelve.
+siempre_con_el_servidor() {
+  docker ps -aq | xargs -r docker inspect -f '{{if eq .HostConfig.RestartPolicy.Name "always"}}{{slice .Name 1}}{{end}}' | grep . || true
+}
+
 # Uno a medias arrancaría su programa después de detenerlos todos, durante la copia final.
 exigir_sin_despliegues() {
   local hay
@@ -55,13 +62,14 @@ cmd_mudanza_cerrar_servidor() {
 
   local id t0=$SECONDS temporizadores='' c
   if hay_systemd; then temporizadores="$(systemctl list-unit-files --state=enabled --no-legend 'skyway-*.timer' 'mailway-*.timer' 2>/dev/null | awk '{ print $1 }')"; fi
-  jq -n --arg d "$(ahora_iso)" --arg c "$(docker ps --format '{{.Names}}')" --arg t "$temporizadores" \
-    '{desde: $d, contenedores: ($c | split("\n") | map(select(. != ""))), temporizadores: ($t | split("\n") | map(select(. != "")))}' | escribir_atomico "$(fichero_cierre)" 600
+  jq -n --arg d "$(ahora_iso)" --arg c "$(docker ps --format '{{.Names}}')" --arg t "$temporizadores" --arg s "$(siempre_con_el_servidor)" \
+    '{desde: $d, siempre: ($s | split("\n") | map(select(. != ""))), contenedores: ($c | split("\n") | map(select(. != ""))), temporizadores: ($t | split("\n") | map(select(. != "")))}' | escribir_atomico "$(fichero_cierre)" 600
   # shellcheck disable=SC2034 # la lee mudanza_al_salir
   MUDANZA_SI_FALLA=reabrir-servidor
   # Primero lo que trabaja sin que nadie lo pida (cobros, renovaciones, correos) y la entrada de visitas.
   espera_ poner --motivo mudanza >/dev/null || die "Skyway no ha podido quedar en espera."
   for c in $temporizadores; do systemctl disable --now "$c" >/dev/null 2>&1 || true; done
+  for c in $(jq -r '.siempre[]' "$(fichero_cierre)"); do docker update --restart=no "$c" >/dev/null || die "«$c» volvería a arrancar con el servidor: no se ha podido cambiar."; done
   docker stop -t 30 skyway-traefik >/dev/null || die "No se ha podido detener la entrada de visitas."
   # Otra vez, ahora que ya no puede llegar ninguno más.
   exigir_sin_despliegues
@@ -80,6 +88,9 @@ cmd_mudanza_cerrar_servidor() {
 # Arranca lo que estaba en marcha. Lo usan la vuelta atrás y un cierre cortado.
 reabrir_servidor() {
   local nombre fallidos='' t
+  while IFS= read -r nombre; do
+    docker update --restart=always "$nombre" >/dev/null 2>&1 || fallidos+="$nombre "
+  done < <(jq -r '.siempre // [] | .[]' "$(fichero_cierre)")
   # El panel primero y la entrada de visitas al final.
   while IFS= read -r nombre; do
     docker start "$nombre" >/dev/null 2>&1 || fallidos+="$nombre "

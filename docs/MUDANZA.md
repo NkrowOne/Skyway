@@ -175,9 +175,10 @@ Si el servidor actual ya no responde, no hay cierre: `sudo bash restaurar.sh` co
 | Se corta `recibir` con Ctrl-C | Igual |
 | El nuevo desaparece con la copia ya entregada | Nada arranca en ninguno hasta que una persona lo decide: `parar` en el nuevo y `volver` en el actual |
 | Se pierde la conexión con el terminal del actual | Antes de la copia final, vuelve a arrancar; después, termina (`/var/lib/skyway-copias/mudanza.log`) |
+| Se va la luz en el actual durante la copia final | Al volver, la pieza sigue detenida, sin arrancar en ninguno: `volver` la arranca en el actual |
 | Cloudflare rechaza una dirección | La pieza queda en el nuevo y la orden lo dice: `sudo skyway mudanza dns <pieza>` repite solo ese paso |
 | El nuevo no recibe el aviso final, con las direcciones ya cambiadas | Allí, `sudo skyway mudanza confirmar <pieza>` |
-| Se corta `cerrar-servidor` | El servidor se vuelve a abrir, en espera: una persona pulsa **Activar este servidor** en su panel |
+| Se corta `cerrar-servidor` | El servidor se vuelve a abrir, en espera: una persona pulsa **Activar este servidor** en su panel. Si se va la luz, antes hay que abrirlo: `sudo skyway mudanza reabrir-servidor` |
 
 La regla es una: **la pieza nunca está en marcha en los dos sitios.** Ante la duda queda detenida y se
 dice qué hacer.

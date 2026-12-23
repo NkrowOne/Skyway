@@ -17,6 +17,7 @@ on:
       - 'server/src/puertoscorreo.ts'
       - 'server/src/trasladocertificados.ts'
       - 'server/src/trasladoproyecto.ts'
+      - 'server/src/trasreinicio.ts'
       - 'docker-compose.yml'
       - '.github/workflows/mudanza.yml'
   pull_request:

@@ -288,6 +288,7 @@ server/src/
   passwordlinks.ts      enlaces de un solo uso para crear o restablecer la contraseña del panel (§4, §6.6)
   recoverycodes.ts      códigos de recuperación de la cuenta: 8 de un solo uso, solo se guarda su hash (§4, §6.9)
   timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
+  trasreinicio.ts       lo que cayó con un reinicio y Docker no vuelve a encender; Traefik, siempre en marcha (§9.4)
   visitas.ts            visitas de las webs a partir del registro de accesos de Traefik ([VISITAS.md](VISITAS.md));
                         `visitasregla.ts`, qué webs y qué rutas se miden; `visitasesquema.ts`, sus dos tablas
   resenasgoogle.ts      reseñas de Google en las webs ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)); `enlacegoogle.ts`, el enlace
@@ -6856,3 +6857,31 @@ panel, `tools/espera.js activar` hace la misma comprobación desde la terminal; 
 **Al añadir un trabajo programado** que hable con clientes, bancos, registradores, GitHub o Mailway: va
 detrás de `siActivo` (los que se repiten) o de `cuandoActivo` (los del arranque). La prueba
 `server/test/espera.test.ts` falla si aparece un temporizador sin clasificar.
+
+### 9.4 Tras un reinicio del servidor
+
+Al reiniciar, Docker vuelve a encender lo que estaba en marcha, salvo lo que tiene por parado a
+propósito. Esa marca no solo la pone `docker stop`: también cualquier señal enviada con `docker kill`
+o con su API. El 23-12-2026 Traefik la llevaba (Skyway le pedía así un registro nuevo cada minuto) y
+el servidor volvió sin él: ninguna web respondió durante más de dos horas.
+
+`trasreinicio.ts` no depende de esa marca:
+
+- **40 segundos y 3 minutos después de arrancar** compara cada contenedor parado con la última parada
+  del propio Skyway. Los que se pararon a la vez (hasta tres minutos antes) y tienen la política `always` o
+  `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni un
+  servicio que alguien detuvo en el panel o por impago (`services.stopped_at`), ni lo que se está
+  trasladando a otro servidor (`enotroservidor.ts`, [MUDANZA.md](MUDANZA.md)): con un corte durante la
+  copia final, estaría en marcha en los dos.
+- **Cada 20 segundos** mira Traefik. Si lleva parado más de 45, lo enciende. Para mantenerlo parado
+  hay que detener antes Skyway.
+- **No enciende nada** con el servidor en espera (§9.3) ni con una restauración a medias. Con una copia
+  externa en marcha espera a que termine.
+
+Lo que enciende queda en Actividad y en Alertas (`tras_reinicio`, `traefik_parado`). Si algo no
+arranca, la alerta es crítica y sigue abierta. Con Traefik parado, ningún aviso puede salir por
+correo: por eso hace falta además una vigilancia externa.
+
+A un contenedor que deba seguir en marcha **nunca se le envía una señal con la API de Docker**: se
+envía desde dentro, con `execInContainer`. `scripts/reinicio/prueba-real.sh` reinicia Docker con
+Skyway y Traefik en marcha y comprueba que vuelve todo; la CI la ejecuta en cada cambio.

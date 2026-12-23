@@ -167,9 +167,10 @@ bien "S3, repositorios y DNS de prueba"
 # ---------- los dos servidores ----------
 
 # servidor_vacio <nombre> <IP>: con su Docker y las imágenes descargadas, nada más.
+# /run, en memoria como en un servidor de verdad: así vuelve también de un corte de corriente.
 servidor_vacio() {
   local s="$1"
-  docker run -d --privileged --name "$s" --hostname "$s" --network "$RED" --ip "$2" ${OPCIONES_SERVIDOR[@]+"${OPCIONES_SERVIDOR[@]}"} "$IMG_SERVIDOR" >/dev/null
+  docker run -d --privileged --tmpfs /run --name "$s" --hostname "$s" --network "$RED" --ip "$2" ${OPCIONES_SERVIDOR[@]+"${OPCIONES_SERVIDOR[@]}"} "$IMG_SERVIDOR" >/dev/null
   esperar 60 en "$s" docker info || return 1
   docker save "$MUDANZA_IMAGEN_SKYWAY" "$IMG_PG" "$IMG_NODE" "$IMG_HTTP" "$IMG_WEB" "$IMG_COPIAS" "$IMG_RESTIC" "$IMG_TRAEFIK" ${IMAGENES[@]+"${IMAGENES[@]}"} | en "$s" docker load -q >/dev/null || return 1
   en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-skyway
@@ -259,11 +260,17 @@ llega_a() {
   return 1
 }
 termina() { llega_a "$1" '^código ' "${2:-400}" && [[ "$(tail -n 1 "$TMP/$1.log")" == "código ${3:-0}" ]]; }
-# cortar <servidor> <señal> <orden>: la orden desaparece, como con Ctrl-C (INT) o un corte de corriente (KILL).
+# cortar <servidor> <señal> <orden>: la orden recibe la señal, como con Ctrl-C (INT) o al cerrar el terminal (HUP).
 # Con INT vuelve cuando ha terminado de recoger: hasta entonces, ese servidor no admite otra.
 cortar() {
   local pid
   pid="$(en "$1" pgrep -o -f "copias.sh mudanza $3")"
-  if [[ "$2" == KILL ]]; then en "$1" pkill -KILL -g "$pid"; else en "$1" kill "-$2" -- "-$pid"; fi
+  en "$1" kill "-$2" -- "-$pid"
   [[ "$2" != INT ]] || esperar 120 no en "$1" test -d "/proc/$pid" || mal "  La orden interrumpida no termina"
+}
+# apagon <servidor>: se va la luz y vuelve. Termina cuando Skyway ya ha encendido lo
+# que da por caído (trasreinicio.ts, a los 40 s): lo trasladado no puede estar entre eso.
+apagon() {
+  docker kill "$1" >/dev/null; docker start "$1" >/dev/null
+  if esperar 60 en "$1" docker info && esperar 180 panel_en_marcha "$1"; then sleep 50; else mal "  El servidor no vuelve tras el corte de corriente"; fi
 }

@@ -277,7 +277,8 @@ parte_cortes() {
 
   echo '- Corte de corriente en el primero, durante la copia final'
   trasladar "$A" "$D" "$IP_DESPUES"
-  llega_a pasar 'Copia final' 600 && sleep 2 && cortar "$A" KILL pasar
+  llega_a pasar 'Copia final' 600 && sleep 2 && apagon "$A"
+  igual "  Sigue detenido al volver la luz" '' "$(correo_en_marcha "$A")"
   comprobar "  Volver en el primero" mudanza "$A" volver correo
   cortar "$D" INT recibir
   correo_en "$A" "$IP_ANTES"
@@ -339,6 +340,9 @@ parte_servidor() {
   # El botón del panel, con la sesión de una persona. Con la autoridad de la prueba,
   # Skyway no puede comprobar por HTTPS quién atiende su nombre, y lo dice: se confirma.
   activar() { api "$1" POST /espera/activar '{"sinComprobar": true}' | jq -e '.ok'; }
+  # Con qué política vuelve la entrada de visitas al encender el servidor.
+  arranque_de_traefik() { en "$A" docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' skyway-traefik; }
+  local arranque; arranque="$(arranque_de_traefik)"
   # servidor_en <servidor> <IP>: las webs, las bases, el panel y el correo.
   servidor_en() {
     comprobar "  La web responde con su certificado" esperar 60 con_certificado "$2" "web.$ZONA"
@@ -362,6 +366,7 @@ parte_servidor() {
   comprobar "  Vuelve a abrirse" termina cerrar 600 130
   comprobar "  Una persona lo activa" esperar 60 activar "$A"
   servidor_en "$A" "$IP_ANTES"
+  igual "  La entrada de visitas arranca con el servidor igual que antes" "$arranque" "$(arranque_de_traefik)"
 
   echo '- El cambio'
   desde=$(date +%s)
@@ -384,6 +389,7 @@ parte_servidor() {
   if mudanza "$A" reabrir-servidor --desde "$IP_DESPUES" --ip "$IP_ANTES" > "$TMP/reabrir.log" 2>&1; then bien "  Abrir otra vez el primero"; else tail -n 40 "$TMP/reabrir.log" >&2; mal "  Abrir otra vez el primero"; fi
   comprobar "  Una persona lo activa" esperar 60 activar "$A"
   servidor_en "$A" "$IP_ANTES"
+  igual "  La entrada de visitas arranca con el servidor igual que antes" "$arranque" "$(arranque_de_traefik)"
 }
 
 for parte in $PARTES; do "parte_$parte"; done
