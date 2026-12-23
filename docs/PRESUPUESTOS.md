@@ -268,7 +268,7 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/accept` | Aceptación registrada por la administración → `{ quote, account }`. |
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
-| `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. |
+| `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. Si su factura no puede recoger el cobro, no se registra: `409 invoice_void` (anulada) o `409 nothing_due` (compensada entera por su rectificativa). |
 | `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |

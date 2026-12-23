@@ -2516,6 +2516,24 @@ function onInvoiceIssued(invoiceId: string): void {
 alEmitirFactura(onInvoiceIssued);
 
 /**
+ * Con la factura del presupuesto anulada, o compensada entera por su rectificativa,
+ * no hay ninguna que recoja el dinero: marcarlo como cobrado iniciaría los servicios
+ * y dejaría el ingreso fuera de la contabilidad sin que nadie lo viera. La factura
+ * suelta ya lo rechaza (`PATCH /api/invoices/:id`). Un presupuesto sin factura es
+ * otra cosa: los ajustes permiten no crearla.
+ */
+function exigirFacturaCobrable(q: QuoteRow): void {
+  const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  if (inv?.status === 'void') {
+    const servicios = awaitsPayment(q) ? ' Después, inicia los servicios desde el presupuesto.' : '';
+    throw new QuoteError(409, 'invoice_void', `La factura de este presupuesto está anulada y el cobro quedaría fuera de la contabilidad. Crea una factura nueva en la cuenta del cliente y registra en ella el cobro.${servicios}`);
+  }
+  if (inv?.status === 'issued' && inv.total_cents > 0 && pendienteDeFactura(inv) === 0) {
+    throw new QuoteError(409, 'nothing_due', 'La factura de este presupuesto no tiene nada por cobrar: su rectificativa la compensa. Si el cliente la pagó antes de corregirla, registra el cobro en la propia factura e indica su importe.');
+  }
+}
+
+/**
  * Registra el cobro del pago al aceptar (y marca la factura como pagada si está
  * emitida). Con «al cobrar», aquí empiezan las cuotas y los servicios.
  * Idempotente.
@@ -2528,6 +2546,7 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
   // cobraría y el cliente recibiría avisos de impago de algo que ha pagado.
   transaction(() => {
     if (!actual.paid_at) {
+      exigirFacturaCobrable(actual);
       // El presupuesto se marca ANTES que la factura: el aviso de «factura
       // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
       const t = Date.now();
