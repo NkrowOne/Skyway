@@ -2886,8 +2886,8 @@ publicar hasta pulsar «Publicar».
   primeros minutos, después cada minuto y hasta 30 minutos, solo con la pestaña
   visible y con el intervalo alargado según el número de dominios para no pasar
   de 20 comprobaciones por minuto (el tope del servidor es 30).
-  **Proxy de Cloudflare** (nube naranja), la forma recomendada de servir una
-  web: desde fuera, un dominio con el proxy solo resuelve a IP de Cloudflare.
+  **Proxy de Cloudflare** (nube naranja), para emergencias (lo normal es
+  ir directo al servidor, ver `docs/ESCUDO.md`): desde fuera, un dominio con el proxy solo resuelve a IP de Cloudflare.
   Para el administrador, si la zona está en su Cloudflare, se pregunta a la API
   (solo lectura) a dónde lleva el registro: si apunta a este servidor la fila
   dice «Configurado» con el proxy y, con HTTPS, se pide la portada a través de
@@ -6258,14 +6258,11 @@ hay token, para cada dominio que **escribe esa petición**:
    otro sitio → `conflict` (crear el A cambiaría a dónde va hoy el tráfico);
    si es el del padre y ya apunta a la IP → `kept`.
 4. Si no, se crea un A hacia la IP (TTL automático, comentario «Skyway») →
-   `created`. Con HTTPS configurado (correo de Let's Encrypt), con el proxy de
-   Cloudflare (`proxied: true`): Let's Encrypt valida igualmente porque
-   Cloudflare deja pasar `/.well-known/acme-challenge/` hasta el servidor. Sin
-   HTTPS, sin proxy (`proxied: false`): Cloudflare solo podría entregar la web
-   en el modo «Flexible». Tampoco en un nombre que no cubre el certificado
-   gratuito de Cloudflare (la zona y un nivel de subdominio):
-   `api.tienda.ejemplo.com` daría un error de certificado con el proxy
-   (`cubiertoPorCertificadoCloudflare`). Un A que ya existía no se toca, tenga o no el proxy
+   `created`. Siempre sin el proxy de Cloudflare (`proxied: false`,
+   `PROXY_AL_CREAR`): los bloqueos de LaLiga en España tumban las IP de
+   Cloudflare, que comparten muchas webs. La protección la pone el escudo de
+   Traefik (`docs/ESCUDO.md`) y el proxy se activa a mano en un dominio durante
+   un ataque. Un A que ya existía no se toca, tenga o no el proxy
    (`kept` lo dice).
 
 Sin IP del servidor (Ajustes o autodetectada) → `skipped` sin llamar a
@@ -6306,10 +6303,9 @@ registros, el proxy y los avisos; la confirmación
 responde 409 sin tocar nada. El cambio va en **un solo lote atómico** de
 Cloudflare (`/dns_records/batch`: borrados y alta, o nada). También se retiran
 los AAAA del hosting anterior (con ellos, los visitantes con IPv6 y Let's
-Encrypt seguirían llegando allí); el A nuevo sigue la regla del DNS automático
-(con el proxy de Cloudflare si la plataforma tiene HTTPS y el certificado
-gratuito de Cloudflare cubre el nombre; la revisión lo dice en `proxied`) y la
-revisión avisa si el anterior tenía el proxy y el nuevo no lo llevará. Nunca se reemplazan el
+Encrypt seguirían llegando allí); el A nuevo va sin el proxy de
+Cloudflare, como el del DNS automático (`proxied` en la revisión), y la
+revisión avisa si el anterior lo tenía. Nunca se reemplazan el
 dominio del panel (`SKYWAY_DOMAIN`), el `rootDomain`, los nombres de Mailway
 (actuales, anteriores, publicados o de marca blanca) ni un nombre reservado a
 otro proyecto; nunca MX, TXT ni otros nombres. Lo borrado se guarda en

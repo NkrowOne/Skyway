@@ -141,6 +141,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
   cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
   orden, un mensaje de error ni el registro.
+- **Escudo de las webs** ([docs/ESCUDO.md](docs/ESCUDO.md)): las webs van sin
+  el proxy de Cloudflare (los bloqueos de LaLiga lo tumban) y las protegen un
+  tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
+  aplica a todo el 443: nada de lo que falle en él puede cerrar la entrada
+  de las webs (`escudo/arranque-traefik.sh`). Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
 - **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
   `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
   nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
