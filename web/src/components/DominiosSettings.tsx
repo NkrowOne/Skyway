@@ -242,10 +242,10 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
         confirmLabel="Desconectar"
       />
       <Pasos puesta={dd.configurado} clave="la clave">
-        <li>En el panel de la API de Dondominio, crea la clave y autoriza la IP de este servidor: rechaza las peticiones de cualquier otra.</li>
-        <li>Pega aquí el usuario y la clave, y guarda.</li>
-        <li>Añade saldo a la cuenta: de ahí se pagan los dominios .es.</li>
-        <li>Conecta también Cloudflare: la zona DNS de cada .es se crea allí antes de comprarlo.</li>
+        <li>En el panel de la API de Dondominio, crea la clave y autoriza la IP de este servidor. Dondominio rechaza las peticiones de cualquier otra IP.</li>
+        <li>Pega aquí el usuario y la clave, y guarda los cambios.</li>
+        <li>Añade saldo a la cuenta. Los dominios .es se pagan con ese saldo.</li>
+        <li>Conecta también Cloudflare. La zona DNS de cada dominio .es se crea allí antes de la compra.</li>
       </Pasos>
       {dd.configurado && dd.saldo && (
         <p className="text-xs leading-5 text-sub">

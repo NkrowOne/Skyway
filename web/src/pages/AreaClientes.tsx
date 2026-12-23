@@ -1250,7 +1250,7 @@ function AjustesPresupuestos() {
           </Field>
           <Plegado titulo="Condiciones de correo y de dominios">
             <div className="flex flex-col gap-3.5">
-              <p className="text-xs text-subtle">Si dejas una vacía, vuelve el texto de Legal.</p>
+              <p className="text-xs text-subtle">Si dejas una vacía, se utiliza el texto predeterminado.</p>
               <Field label="Condiciones de «Solo correo»" hint="En los presupuestos de correo sin web, en lugar de las condiciones por defecto.">
                 <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
               </Field>
