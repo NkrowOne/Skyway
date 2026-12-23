@@ -995,6 +995,14 @@ describe('skyway ipv6', () => {
     expect(skyway(['ipv6', 'estado']).salida).toContain('Entrada por IPv6: desactivada.');
   });
 
+  it('fijar y soltar la dirección van en su propio script, sin tocar Traefik', () => {
+    fs.mkdirSync(path.join(servidor, 'scripts/red'), { recursive: true });
+    fs.writeFileSync(path.join(servidor, 'scripts/red/ipv6-fija.sh'), 'echo "red: $*"; exit 3\n');
+    expect(skyway(['ipv6', 'fijar'])).toEqual({ code: 3, salida: 'red: fijar\n' });
+    expect(skyway(['ipv6', 'soltar']).salida).toBe('red: soltar\n');
+    expect(recreaciones()).toBe(0);
+  });
+
   it('si no responde por IPv6, vuelve a dejar solo IPv4', () => {
     const r = skyway(['ipv6', 'on', '--yes'], { FALSO_IPV6_MUDA: '1' });
     expect(r.code).toBe(1);
