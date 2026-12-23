@@ -101,6 +101,8 @@ import { admitidaEnEspera, enEspera, RECHAZO_EN_ESPERA, REINTENTAR_EN_S } from '
 import { esperaRoutes } from './routes/espera';
 // Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
 import './tope';
+// Se apunta a los cobros: aviso a la administración y confirmación al cliente.
+import './pagorecibido';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';

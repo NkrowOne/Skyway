@@ -1103,6 +1103,7 @@ export const TIPO_CORREO: Record<string, string> = {
   quote_reminder: 'recordatorio de presupuesto',
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
+  invoice_paid: 'confirmación de un pago',
   invoice_overdue: 'aviso de pago pendiente',
   access_export: 'copia de tus datos lista',
   legal_fin_contrato: 'aviso de fin de los servicios',

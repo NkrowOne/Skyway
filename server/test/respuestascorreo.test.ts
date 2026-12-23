@@ -57,6 +57,7 @@ describe('quitarCita y textoDeHtml', () => {
     ['estilos sin cerrar', () => textoDeHtml('<style '.repeat(28_000))],
     ['citas sin cerrar', () => textoDeHtml('<blockquote>'.repeat(16_000))],
     ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
+    ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
   ])('%s: menos de un segundo', (_n, f) => {
     const inicio = performance.now();
     f();

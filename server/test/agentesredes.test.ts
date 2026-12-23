@@ -37,6 +37,7 @@ import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { closeDb, createProject, createService, createWorkspaceRow, initDb, negocioAll } from '../src/db';
+import { registrarAceptacionesLegales } from '../src/legal';
 
 let app: FastifyInstance;
 let clave = '';
@@ -54,8 +55,11 @@ async function pedir(method: 'GET' | 'PUT', url: string, payload?: Buffer | stri
 
 beforeAll(async () => {
   initDb();
-  web('nubimio', 'www.nubimio.test', null);
-  web('cliente', 'cliente.test', createWorkspaceRow('Cliente SL', {}).id);
+  // Como en producción: la web propia, en una cuenta interna que no ha aceptado ningún contrato.
+  web('nubimio', 'www.nubimio.test', createWorkspaceRow('Interna', {}).id);
+  const cliente = createWorkspaceRow('Cliente SL', {}).id;
+  web('cliente', 'cliente.test', cliente);
+  registrarAceptacionesLegales(cliente, { encargo: { id: 'encargo', titulo: 'Contrato', version: '1.2', url: 'https://nubimio.test/c' } as never }, { via: 'client_portal', ip: '', ua: '', nombre: '', userId: null, quoteId: null });
   clave = crearClaveAgentes({ name: 'PRUEBA', projectId: null, dominio: null, createdBy: null }).secret;
   app = buildApp();
   await app.ready();

@@ -652,6 +652,8 @@ export interface BillingAutomation {
   emailOnOverdue: boolean;
   /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
   emailOnRenewal: boolean;
+  /** Confirmar al cliente cada pago recibido, con su factura. */
+  emailOnPaid: boolean;
   emailOnMailboxFull: boolean;
 }
 

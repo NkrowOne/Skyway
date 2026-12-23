@@ -303,7 +303,8 @@ export async function marcarProcesada(id: string): Promise<void> {
 // Qué ha elegido el cliente
 // ---------------------------------------------------------------------------
 
-const DOMINIO_EN_TEXTO = /(^|[^a-z0-9@.-])((?:www\.)?[a-z0-9áéíóúüñ-]+(?:\.[a-z0-9-]+)*\.(?:es|com))(?![a-z0-9.-])/gi;
+// El borde lleva las mismas letras que el nombre: sin las tildes, miles de «á» seguidas se recorrerían desde cada una.
+const DOMINIO_EN_TEXTO = /(^|[^a-z0-9áéíóúüñ@.-])((?:www\.)?[a-z0-9áéíóúüñ-]+(?:\.[a-z0-9-]+)*\.(?:es|com))(?![a-z0-9.-])/gi;
 
 /**
  * La elección del cliente en su respuesta, o null si no queda clara. Vale:
