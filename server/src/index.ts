@@ -2,6 +2,7 @@ import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
+import { iniciarIncidenciasCorreo } from './incidenciascorreo';
 import { iniciarMedicion } from './medicion/webs';
 import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
@@ -148,6 +149,8 @@ async function main(): Promise<void> {
   if (conDocker) iniciarVisitas((msg) => app.log.warn(msg));
   // Analítica completa: qué webs miden. Lo que envían lo recibe el medidor, en otro proceso.
   iniciarMedicion((msg) => app.log.warn(msg));
+  // Incidencias que detecta Mailway: se leen cada dos minutos y salen en Alertas y en sus canales.
+  iniciarIncidenciasCorreo();
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

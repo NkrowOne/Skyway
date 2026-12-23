@@ -190,6 +190,7 @@ server/src/
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
+  incidenciascorreo.ts  las incidencias abiertas de Mailway, como alertas de aquí; las lee cada dos minutos
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
   scheduler.ts          bucle 10 min: backups programados de BBDD + snapshot diario del panel + renovación de
@@ -2737,6 +2738,13 @@ publicar hasta pulsar «Publicar».
     texto las dejan atrás, o cuando la web se vuelve a leer bien.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
     apunta ahí (`server/test/alertas-destino.test.ts`).
+  - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
+    minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
+    gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa
+    de un corte de menos de dos minutos ni de las informativas, envía como mucho
+    cinco mensajes por lectura y no los envía de lo que ya llevaba más de un día
+    abierto. Ninguna dirección de correo sale de Mailway y, si la incidencia es de
+    un cliente, solo viaja su título. Si no puede leerlas durante una hora, avisa.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7

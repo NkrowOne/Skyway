@@ -81,13 +81,13 @@ export interface FireAlertInput {
   rollbackTo?: string | null;
 }
 
-/** Crea una alerta (con dedupe) y la envía a los canales configurados. */
-export function fireAlert(input: FireAlertInput): void {
+/** Crea una alerta (con dedupe) y la envía a los canales configurados. Devuelve si es nueva. */
+export function fireAlert(input: FireAlertInput): boolean {
   const service = input.serviceId ? getService(input.serviceId) : undefined;
   const projectId = input.projectId ?? service?.project_id ?? null;
   const project = projectId ? getProject(projectId) : undefined;
 
-  if (service && (service.config as any).alertsMuted) return;
+  if (service && (service.config as any).alertsMuted) return false;
 
   const dedupeKey =
     input.dedupeKey ?? (input.dedupe && input.serviceId ? `${input.serviceId}:${input.type}` : null);
@@ -103,7 +103,7 @@ export function fireAlert(input: FireAlertInput): void {
     rollback_to: input.rollbackTo ?? null,
     repeat_after_ms: input.repetirTrasMs,
   });
-  if (!row) return; // ya había una abierta idéntica, o se ha reabierto la anterior
+  if (!row) return false; // ya había una abierta idéntica, o se ha reabierto la anterior
 
   if (!input.quiet) {
     enviarACanales({
@@ -115,6 +115,12 @@ export function fireAlert(input: FireAlertInput): void {
       service: service?.name ?? null,
     });
   }
+  return true;
+}
+
+/** Dice en los canales que ha terminado un problema grave que no es de un servicio. */
+export function avisarResuelto(titulo: string): void {
+  enviarACanales({ severity: 'info', title: `Resuelto: ${titulo}`, message: 'El problema avisado antes ya no está presente.' });
 }
 
 /** Crea una alerta ligada a una CUENTA de cliente (facturación, uso, morosidad). */
