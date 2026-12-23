@@ -428,7 +428,8 @@ export function taparDatos(texto: string): string {
 
 const COMUNES = new Set(
   // Con lo que empieza una dirección de contacto o el nombre de un negocio: no señala a nadie por sí solo.
-  'hola info contacto contact admin administracion web correo mail email ventas reservas pedidos tienda clientes soporte oficina gerencia noreply reply taller talleres bar cafe cafeteria restaurante clinica dental estudio asesoria peluqueria floristeria panaderia hotel centro empresa negocio servicios grupo del las los una con para por the and'.split(' '),
+  // Tampoco nuestro nombre: quien escribe desde nuestro dominio nombra a Nubimio en casi todos sus mensajes.
+  'hola info contacto contact admin administracion web correo mail email ventas reservas pedidos tienda clientes soporte oficina gerencia noreply reply taller talleres bar cafe cafeteria restaurante clinica dental estudio asesoria peluqueria floristeria panaderia hotel centro empresa negocio servicios grupo nubimio skyway mailway del las los una con para por the and'.split(' '),
 );
 
 /** Las palabras que no pueden salir en una copia: las del nombre, la dirección, el dominio, la cuenta y el negocio de quien escribe. */
