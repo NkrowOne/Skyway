@@ -327,7 +327,17 @@ describe('lo que escribe una persona', () => {
     const r = await abrir(id);
     expect(r.json).toMatchObject({ texto: 'hola me llamo [nombre] y quiero una web', tipoDominio: 'gratuito' });
     ia.responde = () => ({ menor: false, asunto: 'web', texto: 'floresbonitas quiere una web' });
-    expect((await abrir(id)).json).toMatchObject({ texto: null, motivo: 'sin_comprobar' });
+    const mala = await abrir(id);
+    expect(mala.json).toMatchObject({ asunto: null, texto: null, motivo: 'sin_comprobar', falla: ['nombre'] });
+    expect(mala.body).not.toMatch(/floresbonitas/);
+  });
+
+  it('nuestro nombre no impide la copia de quien escribe desde nuestro dominio', async () => {
+    const id = await llega({ de: 'pepa@nubimio.com', nombre: 'Pepa de Nubimio', texto: 'La web de Nubimio no carga, dice Pepa.' });
+    ia.responde = () => ({ menor: false, asunto: 'Web', texto: 'La web de Nubimio no carga, dice [nombre].' });
+    expect((await abrir(id)).json).toMatchObject({ texto: 'La web de Nubimio no carga, dice [nombre].' });
+    ia.responde = () => ({ menor: false, asunto: 'Web', texto: 'La web de Nubimio no carga, dice pepa.' });
+    expect((await abrir(id)).json).toMatchObject({ texto: null, falla: ['nombre'] });
   });
 
   it('el mensaje citado con los datos de otra persona ni se envía a la IA ni sale', async () => {
