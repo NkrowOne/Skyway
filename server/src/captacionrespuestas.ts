@@ -51,8 +51,9 @@ import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
 import { getRequest, solicitudDelCorreo } from './requests';
-import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto, llamarJmap, quitarCita, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
+import { MAX_HTML, textoVisible } from './textocorreo';
 import { id as newId, safeParse, sumarMeses } from './util';
 
 /**
@@ -323,6 +324,17 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     crudo: crudoDeJmap(e),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
+}
+
+/**
+ * El mensaje para una persona, como lo vería en su programa de correo: la versión en
+ * texto de muchos envíos llega con las frases pegadas. Solo para enseñarlo: lo que
+ * decide una baja o una respuesta sigue leyendo `texto`.
+ */
+export function textoParaLeer(c: Pick<Correo, 'texto' | 'crudo'>): string {
+  const leido = quitarCita(textoVisible(c.crudo.html.slice(0, MAX_HTML), true)).slice(0, MAX_TEXTO);
+  // Con el HTML a medias, la versión en texto puede decir más.
+  return leido && !(c.crudo.cortado && leido.length < c.texto.length) ? leido : c.texto;
 }
 
 const pedirCorreos = (ids: unknown) =>

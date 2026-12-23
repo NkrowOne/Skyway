@@ -45,6 +45,7 @@ import {
   quitarBuzon,
   registrarBajaDe,
   respuestasCaptacionTick,
+  textoParaLeer,
   vistaBuzones,
   vistaBuzonesConEnvio,
   vistaSegura,
@@ -428,7 +429,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       return {
         respuesta: vistaDelPanel(f),
         // Null si alguien lo ha borrado del buzón.
-        correo: c ? { de: c.de, asunto: c.asunto, texto: c.texto, autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
+        correo: c ? { de: c.de, asunto: c.asunto, texto: textoParaLeer(c), autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
         borrador: texto,
         importesPorRevisar: importesDesconocidos(texto),
         puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
