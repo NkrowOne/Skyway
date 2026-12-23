@@ -689,6 +689,14 @@ describe('panel, Área de clientes y gestión', () => {
     expect(d.json.mensajes.some((m: Json) => m.texto === 'Hola' && m.autor === 'cliente')).toBe(true);
     const r = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto: 'Ya está hecho.' });
     expect(r.json.conversacion.estado).toBe('persona');
+    // Un dato que no puede pasar por Meta no se envía, tampoco si lo escribe una persona.
+    const antes = salidaPara('34600112233').length;
+    for (const texto of ['Haz la transferencia a ES91 2100 0418 4502 0005 1332.', 'Tu DNI es 12345678Z, ¿verdad?']) {
+      const no = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto });
+      expect(no.status).toBe(400);
+      expect(no.json).toEqual({ error: 'El mensaje contiene un dato que no se puede enviar por WhatsApp. Envíalo por correo o desde el Área de clientes.', code: 'dato_reservado' });
+    }
+    expect(salidaPara('34600112233')).toHaveLength(antes);
     const c = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/cerrar`, sesion());
     expect(c.json.conversacion.estado).toBe('cerrada');
   });

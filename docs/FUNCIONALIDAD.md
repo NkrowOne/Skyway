@@ -5125,7 +5125,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|

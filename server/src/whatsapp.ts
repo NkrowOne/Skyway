@@ -1167,6 +1167,8 @@ export function responderACliente(conversacionId: string, texto: string, ahora =
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
   const limpio = texto.trim().replace(/^Equipo de Nubimio:\s*/i, '');
+  // Lo escribe una persona: tampoco ella puede mandar a Meta un IBAN, una tarjeta o un DNI (Legal, 23-12-2026).
+  if (retirarDatos(limpio) !== limpio) throw new WhatsappError(400, 'dato_reservado', 'El mensaje contiene un dato que no se puede enviar por WhatsApp. Envíalo por correo o desde el Área de clientes.');
   encolarSalida({ waId: conv.wa_id, texto: `Equipo de Nubimio: ${limpio}`, tipo: 'respuesta', conversationId: conv.id, urgente: true }, null, ahora);
   if (conv.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', updated_at = ? WHERE id = ?", ahora, conv.id);
   return getConversacion(conv.id)!;
