@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from '../src/domains';
+import { FICHA_BLOQUEADA, paginaDeError } from '../src/paginaerror';
 
 const RAIZ = path.resolve(__dirname, '../..');
 const leer = (f: string) => fs.readFileSync(path.join(RAIZ, f), 'utf8');
@@ -28,6 +29,13 @@ function lista(texto: string, clave: string): string[] {
 }
 
 describe('escudo de las webs', () => {
+  it('la página de bloqueo es la de los demás errores', async () => {
+    const pagina = paginaDeError(FICHA_BLOQUEADA);
+    // El complemento la lee como plantilla de Go: unas llaves dobles serían una orden.
+    expect(pagina).not.toContain('{{');
+    await expect(pagina).toMatchFileSnapshot(path.join(RAIZ, 'escudo/bloqueado.html'));
+  });
+
   it('el modo por defecto y los de emergencia existen', () => {
     const porDefecto = /entrypoints\.websecure\.http\.middlewares=\$\{SKYWAY_ESCUDO:-([\w-]+)\}@file/.exec(compose)?.[1];
     expect(porDefecto).toBe('escudo');

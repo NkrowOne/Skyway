@@ -46,6 +46,9 @@ servicio se añade ahí.
 - **La clave entre Traefik y CrowdSec** la genera el servidor en el primer arranque
   (`escudo/arranque-traefik.sh`), en el volumen `escudo-clave`, que solo montan los
   dos. Para renovarla: borrar el fichero y recrear los dos contenedores.
+- **La página de bloqueo** (`escudo/bloqueado.html`) es la de los demás errores, con su
+  texto en `FICHA_BLOQUEADA` (`server/src/paginaerror.ts`). El fichero se rehace con
+  `npx vitest run test/escudo.test.ts -u` en `server/`; la CI falla si no coincide.
 - **Los middlewares van en un fichero** (`escudo/traefik/escudo.yml`), no en
   etiquetas de un contenedor: al pararse este, desaparecerían.
 - **El tope cuenta por la IP de la conexión.** No uses `excludedIPs` ni `depth` en
@@ -72,6 +75,12 @@ docker exec skyway-crowdsec cscli decisions list            # IP bloqueadas ahor
 docker exec skyway-crowdsec cscli decisions delete --ip IP  # desbloquear una
 docker exec skyway-crowdsec cscli alerts list               # qué ha detectado
 docker exec skyway-crowdsec cscli metrics show appsec       # peticiones miradas y cortadas
+```
+
+**Reducirlo al momento**, sin tocar `.env` (dura hasta la siguiente actualización):
+
+```bash
+SKYWAY_ESCUDO=escudo-tope docker compose up -d --no-deps traefik   # en la carpeta de Skyway
 ```
 
 **Quitar el escudo** (si estorba a una web y hay prisa): en `.env`,

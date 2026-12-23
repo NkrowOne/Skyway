@@ -130,7 +130,7 @@ done
 
 echo 'Ataque'
 espera_codigo '/.env' 403 "$(codigo_de 203.0.113.66 "$POR_CLOUDFLARE/.env")"
-if grep -q 'No se puede mostrar la página' "$tmp/cuerpo"; then echo '  ✓ con la página en español'; else echo '  ✗ no sale la página de bloqueo' >&2; fallos=$((fallos + 1)); fi
+if grep -q '</b> bloqueado</h1>' "$tmp/cuerpo"; then echo '  ✓ con la página en español'; else echo '  ✗ no sale la página de bloqueo' >&2; fallos=$((fallos + 1)); fi
 espera_codigo '/.git/config' 403 "$(codigo_de 203.0.113.66 "$POR_CLOUDFLARE/.git/config")"
 if hasta 40 403 203.0.113.66 "$POR_CLOUDFLARE/"; then echo '  ✓ quien insiste queda bloqueado en toda la web'; else echo '  ✗ quien insiste no queda bloqueado' >&2; fallos=$((fallos + 1)); fi
 espera_codigo 'los demás visitantes siguen entrando' 200 "$(codigo_de 203.0.113.67 "$POR_CLOUDFLARE/")"

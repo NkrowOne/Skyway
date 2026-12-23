@@ -7,13 +7,14 @@
  * nubimio.com, sin marca: sale en webs de clientes, así que no lleva logo, ni
  * nombre, ni enlaces a otro sitio.
  *
- * Se usa en tres sitios:
+ * Se usa en cuatro sitios:
  *  - **Nadie sirve el dominio** (servicio parado, sin desplegar o un nombre
  *    que no es de ninguna web): Traefik pide la página a Skyway
  *    (`paginaerrortraefik.ts`, `routes/paginaerror.ts`).
  *  - **El contenedor no responde** (502 y 504): igual, por un middleware que
  *    lleva cada servicio en sus etiquetas.
  *  - **Webs estáticas**: la página va dentro de la imagen (`webestatica.ts`).
+ *  - **El escudo ha cortado la petición**: Traefik la lee de `escudo/bloqueado.html`.
  *
  * Por eso cada página es un único HTML sin nada fuera: la hoja de estilos y la
  * letra van dentro. Se sirve en el dominio de una web que no responde, y
@@ -170,6 +171,19 @@ export const FICHA_SIN_WEB: FichaError = {
  * da por eliminada.
  */
 export const FICHA_PARADA: FichaError = { ...POR_CODIGO.get(503)!, acciones: 'solo-reintentar' };
+
+/**
+ * El escudo ha cortado la petición o tiene bloqueada la conexión (docs/ESCUDO.md).
+ * Traefik la sirve desde un fichero, `escudo/bloqueado.html`, porque tiene que
+ * salir aunque Skyway esté parado: `npx vitest run test/escudo.test.ts -u` lo rehace.
+ */
+export const FICHA_BLOQUEADA: FichaError = {
+  codigo: 403,
+  titulo: { grueso: 'Acceso', resto: 'bloqueado' },
+  texto:
+    'La protección de esta web ha detenido la petición porque se parece a un ataque automático. Si es un error, vuelve a intentarlo dentro de unas horas o desde otra conexión.',
+  acciones: 'inicio',
+};
 
 // ---------- alineación óptica ----------
 
