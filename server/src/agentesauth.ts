@@ -120,7 +120,7 @@ export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
  */
 const ORDENES_AGENTES: Record<string, readonly string[]> = {
   actualizar: ['skyway', 'mailway'],
-  reiniciar: ['skyway', 'traefik', 'mailway'],
+  reiniciar: ['skyway', 'traefik', 'mailway', 'servidor'],
   activar: ['parches'],
 };
 

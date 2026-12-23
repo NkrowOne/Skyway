@@ -342,8 +342,8 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   automáticamente a la versión anterior, sin tocar volúmenes ni restaurar
   datos; el texto de los avisos va a `docker exec` como argumento, sin shell.
   `--sistema` limita unattended-upgrades a los orígenes de seguridad de Debian
-  y Ubuntu y solo reinicia cuando un parche lo exige, una hora después de la
-  actualización (05:30 por defecto). Lo prueban
+  y Ubuntu y, si un parche exige reiniciar, avisa: el servidor solo se reinicia
+  cuando se pide, con una copia reciente. Lo prueban
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
 - **Órdenes del panel al servidor** (0.49.0, FUNCIONALIDAD §9.2): un token de

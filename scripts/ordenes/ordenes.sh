@@ -72,6 +72,8 @@ orden_de() {
     reiniciar:skyway) ORDEN=(bash "$SKYWAY" reiniciar panel --auto);;
     reiniciar:traefik) ORDEN=(bash "$SKYWAY" reiniciar traefik --auto);;
     reiniciar:mailway) ORDEN=("$MAILWAY" reiniciar --auto);;
+    # Solo lo deja programado: la orden termina y queda anotada antes de que el servidor se apague.
+    reiniciar:servidor) ORDEN=(bash "$SKYWAY" reiniciar servidor --auto);;
     # Solo activar: desactivar los parches se hace en el servidor.
     activar:parches) ORDEN=(bash "$SKYWAY" parches on);;
     # «status» detrás: el instalador de Mailway solo avisa si un contenedor no

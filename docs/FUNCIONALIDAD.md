@@ -5890,7 +5890,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system/backups/:file/download` | admin + session | descarga un snapshot (.db restaurable). Exige sesión de navegador: lleva en claro los secretos que la API nunca devuelve (token de Cloudflare, de Mailway, de GitHub…) |
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
 | GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
-| POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}`, `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway', motivo}`, `{accion: 'activar', pieza: 'parches'\|'traslado', motivo}` o `{accion: 'desactivar', pieza: 'traslado', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
+| POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}`, `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway'\|'servidor', motivo}`, `{accion: 'activar', pieza: 'parches'\|'traslado', motivo}` o `{accion: 'desactivar', pieza: 'traslado', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
 | GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}`, `{accion: 'ensayo', proyecto?, buzon?, web?, documento?, ejecucion?}` (al menos uno de los cuatro primeros; docs/COPIAS.md §8.2) o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado` o `web_no_encontrada`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
@@ -6683,13 +6683,18 @@ temporizador (una actualización en marcha termina) y borra las unidades.
 `/etc/apt/apt.conf.d/52skyway-actualizaciones`: vacía las listas de orígenes de
 `50unattended-upgrades` (`#clear`) y deja solo los archivos de seguridad de
 Debian y Ubuntu (también los de Ubuntu Pro/ESM, si están activos). Si un parche
-exige reiniciar (núcleo, libc), lo hace `skyway-reinicio-parches.timer` con
-`scripts/parches/reiniciar.sh`, a las 05:30 o una hora después de `--hora`, y no
-`unattended-upgrades`, que reiniciaría a hora fija aunque hubiera una copia en
-curso. El script espera a que no haya copias, órdenes, actualizaciones ni
-instalaciones de parches en marcha, ni una copia externa a menos de 45 minutos, y conserva sus cerrojos
-hasta el apagado. Si en hora y media no es posible, avisa y lo intenta la noche
-siguiente. `sudo skyway parches on` activa solo esto, sin tocar la actualización
+exige reiniciar (núcleo, libc), `skyway-reinicio-parches.timer` avisa a las 05:30, o
+una hora después de `--hora`, por los canales de Ajustes → Alertas, y lo recuerda una
+vez por semana. **El servidor no se reinicia automáticamente**: el 23-12-2026 no volvió
+a arrancar de madrugada, y encenderlo solo es posible en el panel del proveedor.
+
+El reinicio se pide con `sudo skyway reiniciar servidor` o con la orden
+`reiniciar servidor` del panel, a una hora en la que haya alguien con acceso a ese
+panel. `scripts/parches/reiniciar.sh` exige una copia externa correcta de menos de dos
+horas (si las copias están activas), lo programa aparte y espera hasta diez minutos a
+que no haya copias, órdenes, actualizaciones ni instalaciones de parches en marcha, ni
+una copia externa a menos de 45 minutos. Conserva sus cerrojos hasta el apagado y, si no
+es posible, avisa. `sudo skyway parches on` activa solo esto, sin tocar la actualización
 de Skyway; repetirlo conserva la hora, y es lo que ejecuta la orden «activar
 parches» del panel. `sudo skyway parches off` lo retira.
 Crea `20auto-upgrades` (listas y parches cada día) solo si no existe. Ni las
@@ -6765,6 +6770,9 @@ sudo skyway ordenes off
 - **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
   despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
   `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
+  `servidor` lanza `skyway reiniciar servidor --auto`, que reinicia la máquina
+  entera (§9.1, «Parches del sistema»): exige una copia externa de menos de dos
+  horas y solo lo deja programado, así que la orden queda anotada antes del apagado.
 - **Activar** `parches` lanza `skyway parches on`. **Activar y desactivar**
   `traslado` lanzan `mailway traslado on|off` y después `mailway traslado
   status`: la orden solo consta como correcta si los contenedores han quedado

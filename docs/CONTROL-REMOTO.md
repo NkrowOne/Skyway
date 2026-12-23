@@ -378,6 +378,7 @@ una lista cerrada de órdenes, que el panel deja en un fichero y ejecuta el host
 | `reiniciar` | `skyway` | Reinicia el contenedor del panel y lo comprueba (las webs no se tocan) |
 | `reiniciar` | `traefik` | Reinicia Traefik (unos segundos sin webs) y lo comprueba |
 | `reiniciar` | `mailway` | Para y arranca la pila de correo (alrededor de un minuto) y la comprueba |
+| `reiniciar` | `servidor` | Reinicia la máquina entera: webs, correo y panel dejan de responder unos minutos. Exige una copia externa de menos de dos horas y espera a lo que esté en marcha. **Solo a una hora en la que alguien pueda encenderlo en el panel del proveedor** si no volviera |
 | `activar` | `parches` | `skyway parches on`: parches de seguridad de Debian o Ubuntu cada día. No toca las actualizaciones de Skyway ni de Mailway, y repetirla conserva la hora. Desactivarlos solo es posible en el servidor (`sudo skyway parches off`) |
 | `activar` | `traslado` | `mailway traslado on` y su comprobación: permite traer el correo de otro proveedor desde «Mi buzón». **Lo ven todos los titulares** en cuanto termina |
 | `desactivar` | `traslado` | `mailway traslado off` y su comprobación: retira sus contenedores y su secreto |
