@@ -139,9 +139,10 @@ sondear() {
 corte() {
   awk -v d="$1" '$1 > d && $3 == 200 { if (u && $1 - u > m) m = $1 - u; u = $1 } END { printf "%.0f", m }' "$TMP/sonda.log"
 }
-# Filas que la web dio por escritas y no están en la base de un servidor.
+# Filas que la web dio por escritas y no están en la base de un servidor. Con
+# una dirección, solo las que escribió ese servidor.
 perdidas() {
-  comm -23 <(awk -v d="$2" '$1 > d && $3 == 200 { print $4 }' "$TMP/sonda.log" | sort -u) \
+  comm -23 <(awk -v d="$2" -v ip="${3:-}" '$1 > d && $3 == 200 && (ip == "" || $2 == ip) { print $4 }' "$TMP/sonda.log" | sort -u) \
     <(sql "$1" "select id from clientes where nombre = 'visita'" | sort -u) | wc -l
 }
 sigue_aqui() {
@@ -199,6 +200,8 @@ parte_cortes() {
   docker start "$S3" >/dev/null
   cortar "$D" INT recibir
 
+  igual "Ninguna fila perdida en los intentos cortados" 0 "$(perdidas "$A" "$desde")"
+
   echo '- El primero pierde el terminal con la copia ya entregada'
   trasladar "$A" "$D" "$IP_DESPUES"
   llega_a pasar 'trae la copia final y arranca' && sleep 2 && cortar "$A" HUP pasar
@@ -207,7 +210,8 @@ parte_cortes() {
   comprobar "  Detener en el segundo" mudanza "$D" parar "$SLUG"
   comprobar "  Volver en el primero" mudanza "$A" volver "$SLUG"
   sigue_aqui
-  igual "Ninguna fila perdida en todos los intentos" 0 "$(perdidas "$A" "$desde")"
+  # Este sí ha terminado: lo escrito en el segundo no vuelve, y «volver» lo avisa.
+  igual "  Con todo lo que se escribió en el primero" 0 "$(perdidas "$A" "$desde" "$IP_ANTES")"
 }
 
 parte_fallos() {
