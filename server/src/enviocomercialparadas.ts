@@ -8,6 +8,7 @@
  */
 import { auditSystem } from './audit';
 import type { Correo, UsoLeido } from './captacionrespuestas';
+import { tipoDeEntrega } from './correosdevueltos';
 import { insertAlert, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { diaMadrid } from './fechamadrid';
 import { id as newId } from './util';
@@ -174,19 +175,22 @@ const FRASE_PIE =
 const PROPIO_DEL_PIE = /confidencial|destinatari|adjunt|tratamiento|datos personales|reglamento|\brgpd\b|\bgdpr\b|2016\/679|3\/2018|finalidad|responsable|por error|difusion|privacidad|proteccion de datos|confidential|recipient|attachment/;
 /** La persona nos habla a nosotros. */
 const DIRIGIDO = /\b(voy|vamos) a\b|\b(he|hemos) (puesto|presentado|interpuesto|denunciado)\b|\bdenunciar(e|emos)\b|\bexij(o|a|an)\b|\bexigimos\b|\b(dej(ad|en|eis)|parad|paren) de\b|\bspam\b/;
-const SALUDO = /^\W*(hola|buen(os|as)|estimad|muy (senor|buen)|apreciad|a quien|re:|\w+[:,]\W*$)/;
+/** Una línea que solo saluda. «Hola, sí» ya contesta. */
+const SALUDO = /^\W*(hola( \w+){0,3}|buen(os|as)( \w+){0,3}|(estimad|apreciad|muy (senor|buen)|a quien)[^.]{0,40}|re:.*|\w+[:,])\W*$/;
 
-/** El asunto y lo que ha escrito la persona, sin tildes ni pie. */
-function loEscrito(c: Pick<Correo, 'asunto' | 'texto'>): string {
-  const lineas = sinTildes(c.texto).split('\n');
+/** Lo que ha escrito la persona, en minúsculas, sin tildes y hasta el aviso legal del pie. */
+export function sinPie(texto: string): string {
+  const lineas = sinTildes(texto).split('\n');
   const primera = lineas.findIndex((l) => /\w/.test(l) && !SALUDO.test(l));
   const pie = lineas.findIndex((l, i) => {
     if (DIRIGIDO.test(l)) return false;
     // Lo primero que dice, después del saludo, es suyo aunque empiece como un aviso.
     return TITULO_PIE.test(l) || (i !== primera && FRASE_PIE.test(l) && PROPIO_DEL_PIE.test(`${l} ${lineas[i + 1] ?? ''}`));
   });
-  return `${sinTildes(c.asunto)}. ${(pie < 0 ? lineas : lineas.slice(0, pie)).join(' ')}`.replace(/\s+/g, ' ');
+  return (pie < 0 ? lineas : lineas.slice(0, pie)).join('\n');
 }
+
+const loEscrito = (c: Pick<Correo, 'asunto' | 'texto'>): string => `${sinTildes(c.asunto)}. ${sinPie(c.texto)}`.replace(/\s+/g, ' ');
 
 /** Nombra a la Agencia, a un abogado o una denuncia: antes de seguir lo ve Legal. */
 const LEGAL = /\b(aepd|agencia (espanola )?de proteccion de datos|lssi|abogad\w*|letrad\w*|bufete|denunci\w*|demandar\w*|juzgado|burofax|querella\w*|accion(es)? (legal|judicial)\w*)\b/;
@@ -195,7 +199,7 @@ const LEGAL = /\b(aepd|agencia (espanola )?de proteccion de datos|lssi|abogad\w*
  * deseados también detiene: es la señal que busca la prueba de llegada.
  */
 const MOLESTIA =
-  /\b(spam|correos? (basura|no (deseados?|solicitados?))|acos(o|ar|ando)|reclamacion|ilegal(es)?|((dej(ad|en|eis|e|a)|parad|paren) de|no( me| nos)?) molest(ar(me|nos)?|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email)|no (os |te |le |les )?(he|hemos) (pedido|solicitado) (esto|eso|nada|ningun\w*)|no (os )?l[oa]s? (he|hemos) (pedido|solicitado)|nadie (os|te|le|les) ha (pedido|solicitado|llamado))\b/;
+  /\b(spam|(correos?|publicidad|mensajes?) (basura|no (dese|solicit)ad[oa]s?)|acos(o|ar|ando)|reclamacion|ilegal(es)?|no es legal|(incumpl|infring|vulner)(is|en|e|ido|iendo|a|an|ais|ado|ando)|estafa(dores)?|timo|sinverguenzas?|(poca|que) verguenza|vergonzoso|falta de respeto|(habeis|han) (copiado|robado|plagiado)|((dej(ad|en|eis|e|a)|parad|paren) de|no( me| nos)?) molest(ar(me|nos)?|es|eis|en)|sin (mi |nuestro |previo )?(permiso|consentimiento|autorizacion)|(no|nunca) (os |le |les |te )?(he|hemos) (dado|autorizado)|(quien|como) (os|te|le|les) ha dado (mi|nuestro) (correo|email)|no (os |te |le |les )?(he|hemos) (pedido|solicitado) (esto|eso|nada|ningun\w*)|no (os )?l[oa]s? (he|hemos) (pedido|solicitado)|nadie (os|te|le|les) ha (pedido|solicitado|llamado))\b/;
 /** El informe de abuso que envía un proveedor cuando alguien marca el correo como no deseado (RFC 5965). */
 const INFORME_ABUSO = /feedback[- ]type:|\babuse (report|complaint)\b|complaint about (your )?(message|e-?mail)|email feedback report/;
 /** El proveedor del servidor principal, cuando habla de abuso o de un bloqueo; no sus facturas ni sus mantenimientos. */
@@ -213,6 +217,8 @@ export function vigilarCorreo(uso: UsoLeido, c: Correo, deNegocio: boolean): voi
     detenerEnvio({ causa: 'proveedor', clave: `proveedor:${uso}:${c.id}` });
     return;
   }
+  // También en el de soporte: ahí vuelven los correos a los clientes, y su rechazo es el que más importa.
+  if (tipoDeEntrega(c)) vigilarDevuelto(c);
   const texto = deNegocio && !c.automatico ? loEscrito(c) : '';
   const legal = LEGAL.test(texto);
   if (legal || MOLESTIA.test(texto) || INFORME_ABUSO.test(sinTildes(`${c.asunto}\n${c.texto}`))) {

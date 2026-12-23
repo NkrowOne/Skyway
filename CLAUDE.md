@@ -213,6 +213,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   del envío (`enviocomercial.ts`) falla cerrado: lo que no se puede comprobar es un
   «no», reanudar es de una persona y subir un tope, de un PR con Ciberseguridad. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
+- **Lectura del correo propio por los agentes** (`correoagentes.ts`,
+  `textocorreo.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): solo
+  los buzones de la empresa. Ningún texto de una persona sale sin pasar por la copia y su
+  comprobación, y lo reservado no sale nunca. Las reglas son de Legal y de
+  Ciberseguridad: no añadas un proveedor a la lista ni una excepción sin su visto bueno.
+  Nunca registres ni guardes el texto, el asunto o el remitente.
 - **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web
   a medida. La clave `ske_` de los agentes solo abre `RUTAS_ENCARGOS` y nunca ve

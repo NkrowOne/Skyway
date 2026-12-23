@@ -20,12 +20,16 @@ import { mideRecorridos } from './visitasregla';
 const MAX_WEBS = 20;
 
 /**
- * El nombre de un botón y el de una campaña llegan del navegador de quien entra,
- * que puede escribir lo que quiera: a un agente solo le llegan con la forma de un nombre.
+ * El nombre de un botón, el de una campaña y la dirección de una página llegan del
+ * navegador de quien entra, que puede escribir lo que quiera: a un agente solo le
+ * llegan con la forma de un nombre o de una dirección.
  */
 const BOTON = /^\p{L}[\p{L}\d :.-]{0,59}$/u;
 const CAMPANA = /^[\p{L}\d_.-]{0,40}$/u;
+const RUTA = /^(?:\/[\p{L}\d._~-]{0,80})*$/u;
 const siEs = (forma: RegExp, v: string): string => (forma.test(v) ? v : '…');
+/** Las páginas de una lista; `null` son las que se cuentan juntas. */
+const conRuta = <T extends { path: string | null }>(paginas: T[]): T[] => paginas.map((p) => ({ ...p, path: p.path === null ? null : siEs(RUTA, p.path) }));
 
 /**
  * La analítica completa sin lo que describe a una persona cuando hay pocas
@@ -39,8 +43,8 @@ function vistaAnalitica(d: ReturnType<typeof detalle>) {
     anterior: d.previous,
     permiso: d.consent,
     dias: d.days,
-    paginas: d.pages,
-    contactos: d.contacts,
+    paginas: conRuta(d.pages),
+    contactos: { ...d.contacts, byPage: conRuta(d.contacts.byPage) },
     botones: d.buttons.map((b) => ({ ...b, name: siEs(BOTON, b.name) })),
     origenes: d.sources,
     campanas: d.campaigns.map((c) => ({ ...c, source: siEs(CAMPANA, c.source ?? ''), medium: siEs(CAMPANA, c.medium ?? ''), name: siEs(CAMPANA, c.name ?? '') })),
@@ -65,7 +69,7 @@ export async function visitasPropias(dias: number) {
         return {
           id: s.id,
           dominio: dominioPrincipal((s.config as { domains?: string[] }).domains, getSetting('rootDomain')),
-          recuento: { desde: r.since, total: r.total, anterior: r.previous, enMovil: r.mobileVisits, dias: r.days, paginas: r.pages, origenes: r.sources },
+          recuento: { desde: r.since, total: r.total, anterior: r.previous, enMovil: r.mobileVisits, dias: r.days, paginas: conRuta(r.pages), origenes: r.sources },
           analitica: hayAnalitica ? vistaAnalitica(await consultor.consultar('detalle', s.id, dias)) : null,
         };
       }),

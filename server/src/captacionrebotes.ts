@@ -14,9 +14,10 @@
  */
 import { auditSystem } from './audit';
 import { normalizarCorreo } from './captacionbajas';
-import { Correo, ajuste, anotarLectura, correosDesde, oportunidadDe, pideBaja, registrarBajaDe } from './captacionrespuestas';
+import { Correo, ajuste, anotarLectura, correosDesde, diceAlgoMas, oportunidadDe, pideBaja, registrarBajaDe } from './captacionrespuestas';
+import { direccionesDe, tipoDeEntrega } from './correosdevueltos';
 import { getCaptacionOportunidad, insertAlert, marcarCaptacionRespondio, negocioAll, negocioGet, negocioRun } from './db';
-import { vigilarCorreo, vigilarDevuelto } from './enviocomercialparadas';
+import { vigilarCorreo } from './enviocomercialparadas';
 import { id as newId } from './util';
 
 const DIA_MS = 86_400_000;
@@ -26,30 +27,14 @@ const SOLAPE_MS = 10 * 60_000;
 /** Un rebote puede llegar antes de que quien envía apunte la hora del envío, y los relojes no son el mismo. */
 const MARGEN_MS = 5 * 60_000;
 
+/** El aviso de que una persona ha escrito a este buzón. Mientras sigue abierto, nadie lo ha leído. */
+export const AVISO_PERSONA = 'captacion:envio:persona:';
+
 export type TipoCorreoEnvio = 'rebote' | 'retraso' | 'baja' | 'persona' | 'automatica';
-
-// Los asuntos de Stalwart, Google, Microsoft, Postfix, Exim y qmail, y los de los servidores en español.
-const ASUNTO_REBOTE =
-  /undeliver|failed to deliver|failure notice|returned (mail|to sender)|(delivery|message).{0,30}(status notification|fail|delay|report)|delay in message delivery|failures during message delivery|mail delivery|no se (ha podido|pudo|puede) entregar|(correo|mensaje) (devuelto|no entregado)|error (de|en la) entrega/i;
-const ASUNTO_DEFINITIVO = /undeliver|fail|returned|devuelto|no entregado|no se (ha podido|pudo|puede)/i;
-const ASUNTO_RETRASO = /delay|temporary problem|retras/i;
-const ASUNTO_ENTREGADO = /success|entregado correctamente/i;
-
-/** Si el correo habla de una entrega y cómo ha acabado. `null`, si es otra cosa. */
-export function tipoDeEntrega(c: Pick<Correo, 'de' | 'asunto' | 'texto' | 'automatico'>): 'rebote' | 'retraso' | null {
-  const delServidor = c.automatico && /^(mailer-daemon|postmaster)@/i.test(c.de);
-  if ((!ASUNTO_REBOTE.test(c.asunto) && !delServidor) || ASUNTO_ENTREGADO.test(c.asunto)) return null;
-  // Un fallo definitivo puede llevar un código temporal: el del último intento.
-  if (ASUNTO_DEFINITIVO.test(c.asunto)) return 'rebote';
-  if (ASUNTO_RETRASO.test(c.asunto)) return 'retraso';
-  // Los códigos son «5.1.1» o «550»; una dirección IP no es un código.
-  const codigo = (clase: 4 | 5) => new RegExp(`(?<![\\d.])(?:${clase}\\.\\d{1,3}\\.\\d{1,3}|${clase}\\d\\d)(?![\\d.])`).test(c.texto);
-  return !codigo(5) && codigo(4) ? 'retraso' : 'rebote';
-}
 
 /** El negocio al que iba: el único cuya dirección aparece en el aviso. */
 function negocioDelAviso(c: Pick<Correo, 'asunto' | 'texto'>, buzon: string): string | null {
-  const direcciones = new Set(`${c.asunto} ${c.texto}`.toLowerCase().match(/[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,24}/g) ?? []);
+  const direcciones = direccionesDe(c);
   direcciones.delete(buzon);
   const slugs = new Set([...direcciones].map(oportunidadDe).filter((s) => s !== null));
   return slugs.size === 1 ? [...slugs][0] : null;
@@ -66,8 +51,8 @@ function avisar(tipo: 'rebote' | 'persona', slug: string | null): void {
     message:
       tipo === 'rebote'
         ? 'No se ha podido entregar. Hoy no sale ninguna propuesta más hasta conocer la causa y revisar las direcciones que faltan.'
-        : 'Las respuestas llegan a otro buzón y este no aparece en el panel de Nubimio. Hay que leerlo en el correo web.',
-    dedupe_key: `captacion:envio:${tipo}:${slug ?? '-'}`,
+        : 'Las respuestas llegan a otro buzón y este no aparece en el panel de Nubimio. Hay que leerlo en el correo web y cerrar después este aviso: hasta entonces no sale ningún correo a negocios.',
+    dedupe_key: `${tipo === 'rebote' ? 'captacion:envio:rebote:' : AVISO_PERSONA}${slug ?? '-'}`,
   });
 }
 
@@ -75,8 +60,7 @@ function avisar(tipo: 'rebote' | 'persona', slug: string | null): void {
 function tratar(c: Correo, buzon: string): void {
   if (c.de === buzon || negocioGet('SELECT 1 AS n FROM captacion_envio WHERE jmap_id = ?', c.id)) return;
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
-  if (tipoDeEntrega(c)) vigilarDevuelto(c);
-  else vigilarCorreo('envio', c, true);
+  vigilarCorreo('envio', c, true);
   let tipo: TipoCorreoEnvio = tipoDeEntrega(c) ?? (c.automatico ? 'automatica' : 'persona');
   const de = normalizarCorreo(c.de);
   const slug = tipo === 'rebote' || tipo === 'retraso' ? negocioDelAviso(c, buzon) : tipo === 'persona' && de ? oportunidadDe(de) : null;
@@ -97,7 +81,8 @@ function tratar(c: Correo, buzon: string): void {
     Date.now(),
   );
   // Una baja de quien no se sabe qué negocio es: el negocio al que se escribió sigue sin estar de baja.
-  if (tipo === 'rebote' || tipo === 'persona' || (tipo === 'baja' && !slug)) avisar(tipo === 'rebote' ? 'rebote' : 'persona', slug);
+  // Y la que dice algo más puede ser una queja: este buzón no lo lee la IA.
+  if (tipo === 'rebote' || tipo === 'persona' || (tipo === 'baja' && (!slug || diceAlgoMas(c.texto)))) avisar(tipo === 'rebote' ? 'rebote' : 'persona', slug);
 }
 
 async function leerEnvio(now: number): Promise<void> {

@@ -17,6 +17,7 @@
  */
 import dns from 'dns';
 import { ajuste, respuestasCaptacionTick, type UsoLeido } from './captacionrespuestas';
+import { AVISO_PERSONA } from './captacionrebotes';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { getServerIp, getServerIpv6 } from './domains';
 import { ENTRE_CORREOS_MS, lunesDe, maximoPorProveedor, sumarDias, topesDe, type Servidor, type Tope } from './enviocomercialtopes';
@@ -183,17 +184,27 @@ export async function proveedorDeCorreo(dominio: string): Promise<string> {
 const LECTURA_VALE_MS = 10 * MINUTO_MS;
 const BUZONES: Readonly<Record<UsoLeido, string>> = { envio: 'de envío', captacion: 'de respuestas', soporte: 'de soporte' };
 
+/**
+ * Lo que ha escrito alguien y todavía no ha leído ni la IA ni una persona. En el de soporte también
+ * escriben los clientes: lo que se deja a una persona solo cuenta si es de un negocio con propuesta.
+ */
+const mensajesSinLeer = (): number =>
+  negocioGet<{ n: number }>(
+    `SELECT (SELECT count(*) FROM captacion_respuestas WHERE atendida_at IS NULL AND tipo <> 'automatica' AND ia_estado IS NOT 'hecha'
+        AND (uso = 'captacion' OR slug IS NOT NULL OR ia_estado IS NOT 'a_mano'))
+      + (SELECT count(*) FROM alerts WHERE resolved_at IS NULL AND substr(dedupe_key, 1, ?) = ?) AS n`,
+    AVISO_PERSONA.length,
+    AVISO_PERSONA,
+  )!.n;
+
 function motivosComunes(now: number): Motivo[] {
   const motivos: Motivo[] = paradasVivas(now).map((p) => ({ code: 'detenido', texto: QUE_HA_PASADO[p.causa] }));
   for (const uso of Object.keys(BUZONES) as UsoLeido[]) {
     const a = ajuste(uso);
     if (!a?.leidoAt || a.error || now - a.leidoAt > LECTURA_VALE_MS) motivos.push({ code: 'sin_comprobar', texto: `No se ha podido leer el buzón ${BUZONES[uso]}: no se sabe si hay una queja o un correo devuelto.` });
   }
-  // Ni la IA ni una persona la han leído todavía.
-  const { n: sinLeer } = negocioGet<{ n: number }>(
-    "SELECT count(*) AS n FROM captacion_respuestas WHERE uso = 'captacion' AND atendida_at IS NULL AND tipo <> 'automatica' AND (ia_estado IS NULL OR ia_estado <> 'hecha')",
-  )!;
-  if (sinLeer) motivos.push({ code: 'sin_leer', texto: `Hay ${sinLeer === 1 ? 'una respuesta sin leer: puede' : `${sinLeer} respuestas sin leer: pueden`} ser una queja.` });
+  const sinLeer = mensajesSinLeer();
+  if (sinLeer) motivos.push({ code: 'sin_leer', texto: `Hay ${sinLeer === 1 ? 'un mensaje sin leer: puede' : `${sinLeer} mensajes sin leer: pueden`} ser una queja.` });
   const u = ultimaConsulta();
   const dudosas = u && now - u.at < LISTAS_VALEN_MS ? u.resultados.filter((r) => r.estado === 'sin_respuesta') : null;
   if (!dudosas) motivos.push({ code: 'sin_comprobar', texto: 'Falta la consulta de las listas de bloqueo.' });

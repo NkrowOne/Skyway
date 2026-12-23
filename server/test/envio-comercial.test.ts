@@ -242,6 +242,12 @@ describe('qué correo es una queja', () => {
     'Yo no os he pedido nada',
     'Nadie os ha pedido esto',
     'No me molestéis más',
+    'Qué poca vergüenza, habéis copiado mi web y mis fotos.',
+    'Esto no es legal.',
+    'Incumplís el RGPD',
+    'Es una estafa.',
+    'Me parece una falta de respeto.',
+    'No he solicitado publicidad no deseada',
   ])('%s', (texto) => expect(es(texto)).toEqual({ conforme: null }));
 
   // Todo Skyway espera mientras se lee un correo: 400 KB de lo mismo tienen que leerse al instante.
@@ -277,6 +283,7 @@ describe('qué correo es una queja', () => {
     'Adelante.\n\nEn cumplimiento del RGPD le informamos de que puede denunciar ante la AEPD (www.aepd.es).',
     'Adelante.\n\nEste correo electrónico y sus adjuntos son confidenciales. Su uso sin autorización es ilegal.',
     'Sí, contadme más.\nBar Uno\n\nLe informamos de que sus datos personales\nse tratan según el Reglamento 2016/679 y puede reclamar ante la AEPD.',
+    'Hola, sí.\n\nEn cumplimiento del RGPD le informamos de que sus datos personales serán tratados por Bar Uno. Puede presentar una reclamación ante la AEPD.',
     'Vale.\n\nThis e-mail and any attachments are confidential. Unauthorised use may lead to denuncia.',
   ])('no lo es: %s', (texto) => expect(es(texto)).toBeNull());
 
@@ -411,6 +418,79 @@ describe('pedir permiso', () => {
     negocioRun("UPDATE captacion_respuestas SET ia_estado = 'hecha', categoria = 'queja'");
     await envioComercialTick();
     expect(causas()).toEqual(['queja']);
+  });
+
+  describe('una queja que no lleva ninguna palabra conocida (Auditoría, A-34)', () => {
+    const HOLA = 'hola@nubimio.test';
+    const RESPUESTAS = 'respuestas@nubimio.test';
+    const SOPORTE = 'soporte@nubimio.test';
+    const deBaja = (slug: string) => negocioAll<Json>('SELECT no_contactar FROM captacion_oportunidades WHERE slug = ?', slug)[0].no_contactar === 1;
+
+    it.each([
+      [RESPUESTAS, 'No nos interesa. Quitad ahora mismo esa web con mis fotos.'],
+      [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
+      [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
+      [RESPUESTAS, 'No, gracias. Y la próxima vez, preguntad antes.'],
+      [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
+    ])('con la baja, %s: «%s»', async (buzon, texto) => {
+      llega(buzon, { de: 'info@bar-1.es', texto });
+      const r = await permiso('bar-2');
+      expect(codigos(r)).toEqual(['sin_leer']);
+      expect(r.json.error).toContain('un mensaje sin leer: puede ser una queja');
+      // La baja no espera a que nadie la lea.
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('leída: si era una queja, se detiene; si solo era una baja, sigue', async () => {
+      llega(RESPUESTAS, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+      await estado();
+      negocioRun("UPDATE captacion_respuestas SET ia_estado = 'hecha', categoria = 'queja'");
+      expect(codigos(await permiso('bar-2'))).toEqual(['detenido']);
+      negocioRun('DELETE FROM envio_comercial_paradas');
+      negocioRun("UPDATE captacion_respuestas SET categoria = 'baja', atendida_at = 1");
+      expect((await permiso('bar-2')).status).toBe(200);
+    });
+
+    it.each([
+      'Dadme de baja, por favor. Gracias.',
+      'Hola:\n\nNo me interesa, gracias por escribir.\n\nUn saludo',
+      'No me escribáis más.\n\nEnviado desde mi iPhone',
+      'No.',
+      'Buenas tardes,\nno, gracias.\nAtentamente,',
+      'Quiero darme de baja de vuestra lista de correo.',
+      'No nos interesa.\n\nAviso legal: este mensaje y sus adjuntos son confidenciales.',
+      'Muchas gracias, pero no.',
+    ])('una baja que no dice nada más no hace esperar: «%s»', async (texto) => {
+      llega(RESPUESTAS, { de: 'info@bar-1.es', texto });
+      expect((await permiso('bar-2')).status).toBe(200);
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('el negocio que escribe a soporte cuenta aunque lo tenga que leer una persona; lo de un cliente, solo hasta leerlo', async () => {
+      llega(SOPORTE, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
+      llega(SOPORTE, { de: 'cliente@otro-sitio.es', texto: 'Necesito cambiar el horario.' });
+      expect((await permiso('bar-2')).json.error).toContain('2 mensajes sin leer: pueden ser una queja');
+      negocioRun("UPDATE captacion_respuestas SET ia_estado = 'a_mano', ia_motivo = 'delicada'");
+      expect((await permiso('bar-2')).json.error).toContain('un mensaje sin leer');
+      expect(negocioAll('SELECT slug FROM captacion_respuestas ORDER BY slug')).toEqual([{ slug: null }, { slug: 'bar-1' }]);
+      negocioRun("UPDATE captacion_respuestas SET atendida_at = 1 WHERE slug = 'bar-1'");
+      expect((await permiso('bar-2')).status).toBe(200);
+    });
+
+    it('al buzón de envío no llega la IA: espera a que una persona lo lea y cierre el aviso', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
+      expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
+      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
+      expect(aviso.message).toContain('hasta entonces no sale ningún correo a negocios');
+      expect((await call('POST', `/api/alerts/${aviso.id}/resolve`, admin(), {})).status).toBe(200);
+      expect((await permiso('bar-2')).status).toBe(200);
+    });
+
+    it('un correo a un cliente que vuelve por la reputación del servidor también detiene', async () => {
+      llega(SOPORTE, { de: 'mailer-daemon@mx.example', asunto: 'Undelivered Mail Returned to Sender', texto: '550 5.7.1 Service unavailable; client host [203.0.113.10] blocked using zen.spamhaus.org' });
+      expect(codigos(await permiso('bar-2'))).toContain('detenido');
+      expect(causas()).toEqual(['reputacion']);
+    });
   });
 
   it('el servidor aparte: sin su dirección no envía; con ella, sus topes, y la suya también se consulta', async () => {

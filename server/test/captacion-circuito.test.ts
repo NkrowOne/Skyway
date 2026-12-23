@@ -390,7 +390,7 @@ describe('buzones de captación y soporte', () => {
     llega({ de: 'hola@vacaciones.es', buzon: SOPORTE, asunto: 'baja', texto: 'Quiero la baja de un buzón' });
     const r = await pendientes();
     expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({ uso: 'soporte', tipo: 'soporte', slug: null });
+    expect(r[0]).toMatchObject({ uso: 'soporte', tipo: 'soporte', slug: 'vacaciones' });
     expect(getCaptacionOportunidad('vacaciones')).toMatchObject({ no_contactar: 0, respondio_at: null });
     await call('POST', `/api/captacion/respuestas/${r[0].id}/atendida`, con(claveLee), {});
   });
@@ -422,6 +422,32 @@ describe('buzones de captación y soporte', () => {
       'No, gracias. ¿De dónde habéis sacado mi correo? ¿Y cuánto cuesta el dominio?', 'No me interesa. ¿Me podéis dar de baja el dominio que tengo con vosotros?',
       'No me escribáis a este correo, ¿podéis escribirme al otro?', 'No vuelvan a escribir a este correo, ¿pueden enviarme la propuesta al de la oficina?',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
+  });
+
+  // Las frases son de la Auditoría del 23-12-2026: de 39 formas de decir que no, se reconocían 9.
+  it('reconoce un «no» cortés, y a un interesado nunca lo toma por una baja', () => {
+    for (const t of [
+      'Nada, gracias.', 'Que no.', 'No, muchas gracias.', 'Va a ser que no.', 'Gracias pero no.', 'Lo siento, pero no.', 'No, no y no.', 'No quiero nada.', 'No necesitamos web.',
+      'No queremos cambiar de web.', 'Ya tenemos quien nos lleva la web.', 'Estamos contentos con la que tenemos.', 'No es para nosotros.', 'Lo hemos hablado y no vamos a seguir.',
+      'Hemos decidido no hacerlo.', 'Declinamos la oferta, un saludo.', 'No ens interessa, gràcies.', "No m'interessa, moltes gràcies.", 'Non nos interesa, grazas.', 'Ez zaigu interesatzen, eskerrik asko.',
+      'No me molestéis más.', 'No insistáis.', 'Sacadme de esta lista.', 'Borradme.', 'Olvidadme.', 'Olvidaos de nosotros, por favor.',
+      'Buenos días:\n\nMuchas gracias por el trabajo, es muy bonito. No necesitamos web.\n\nUn saludo,\nAna López\nBar López · 910 000 000', 'No, muchas gracias. No me llaméis.', 'Gracias, pero no. ¿Me confirmáis la baja?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
+    for (const t of [
+      // Quedan para la IA o una persona: no son rotundos, dicen otra cosa o son una queja.
+      'Gracias, de momento no nos hace falta.', 'No lo vemos.', 'No queremos cambiar nada.', 'Esto es spam.', 'No he pedido esto.', 'No tenemos presupuesto para esto, gracias.', 'Imposible, cerramos en enero.',
+      'No necesitamos web. El correo sí.', 'No, muchas gracias. Solo el correo.', 'Ya tenemos quien nos lleva la web. Es muy caro, contadme.', 'Gracias, pero no. Somos el restaurante de la plaza, el bar es el de al lado y a ellos les gustaría.',
+      'No necesitamos web. Tenemos una de hace diez años. Se ve mal. Llamadme.', 'Que no, que no hace falta cambiar nada: me vale así.', 'No, si me parece bien. ¿Qué tengo que firmar?', 'No. Espera, sí: ¿puede ser con pago en dos veces?',
+      'No tengo web y me vendría bien. ¿Cuánto tarda?', 'No, no tenemos correo propio. ¿Eso cuánto es?', 'No quiero perder la oportunidad, contadme más.', 'No está nada mal. ¿Qué incluye?', 'No me disgusta. Llamadme.', 'No es mala idea.',
+      'Nos interesa, pero no queremos pagar por adelantado.', 'No quiero la página de reservas, el resto me gusta.', 'No nos gusta el color, pero la web está muy bien.', 'No me escribáis a este correo, usad info@bar.example, que es donde lo miro. Me interesa.',
+      'Ya tenemos web pero está muy vieja, me gusta la vuestra.', 'No gracias al anterior informático estamos así. ¿Podéis ayudarnos?', 'No me interesa pagar mensualidades. ¿Es pago único?', 'De momento no tengo tiempo, llamadme en enero.',
+      'No necesitamos nada más, está perfecta. Queremos contratarla.', 'No quiero nada raro, solo la web. ¿Precio final?', 'No contestéis hoy, mañana lo hablo con mi socio y os digo que sí.', 'No puedo abrir el enlace.',
+      'No es para mí. Es para mi hermano, que tiene el bar.', 'No es para nosotros. Os paso con la dueña.', 'No me molestéis por la mañana, mejor por la tarde.', 'Borradme el teléfono fijo de la web y adelante.', 'Sacadme de esta duda: ¿lleva IVA?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
+    // Un mensaje enorme no detiene el servidor.
+    const antes = Date.now();
+    for (const t of ['gracias '.repeat(20_000) + 'x', 'no ' + 'gracias '.repeat(20_000) + 'x', 'no '.repeat(20_000) + 'x', 'no necesitamos web ' + 'un saludo '.repeat(20_000) + 'x']) pideBaja('Re: Su web', t);
+    expect(Date.now() - antes).toBeLessThan(1000);
   });
 
   it('distingue una baja de lo que no lo es', () => {
@@ -490,6 +516,17 @@ describe('respuestas que no encajan solas', () => {
     expect(r).toMatchObject({ uso: 'soporte', tipo: 'soporte' });
     expect(getCaptacionOportunidad('pie')!.no_contactar).toBe(1);
     await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
+  });
+
+  it('«Borradme» da de baja al llegar y queda para una persona, porque también pide que se supriman sus datos', async () => {
+    oportunidad('borradme', 'presentada', {}, DIA);
+    llega({ de: 'hola@borradme.es', texto: 'Borradme.' });
+    const r = (await pendientes()).find((x) => x.slug === 'borradme')!;
+    expect(r).toMatchObject({ tipo: 'baja' });
+    expect(negocioAll<Json>('SELECT ia_estado, ia_motivo FROM captacion_respuestas WHERE id = ?', r.id)).toEqual([{ ia_estado: 'a_mano', ia_motivo: 'datos' }]);
+    expect(getCaptacionOportunidad('borradme')!.no_contactar).toBe(1);
+    await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
+    negocioRun("DELETE FROM captacion_oportunidades WHERE slug = 'borradme'");
   });
 
   it('una ausencia sin Auto-Submitted no cuenta como respuesta', async () => {

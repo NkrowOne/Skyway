@@ -19,9 +19,10 @@
  *   tenga clave es una elección y no avisa; que deje de funcionar, sí.
  */
 import { z } from 'zod';
-import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
+import { detenerEnvio } from './enviocomercialparadas';
 import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
@@ -45,6 +46,19 @@ const SALUD =
   /\b(salud|enferm\w*|diagnostic\w*|pacientes?|historia(l|s)? clinic\w*|tratamientos? medic\w*|medicacion|medicamentos?|medic[oa]s?|cirugia|quirurgic\w*|hospital\w*|embaraz\w*|discapacidad|minusvalia|cancer|tumor|depresion|ansiedad|psicolog\w*|psiquiatr\w*|terapia|alergi\w*|sintomas?|lesion(es)?|baja (medica|laboral)|incapacidad|analitica|vih|covid)\b/;
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
+const MENOR =
+  /\b(?:menor(?:es)? de edad|menores|(?:soy|es) (?:un |una )?menor\b(?! (?:que|de lo|precio|coste|tamano))|tengo (?:[7-9]|1[0-7]) anos(?! (?:de|en|con|trabajando))|(?:1[0-7]|[1-9]) anos de edad|(?:nin[oa]s?|hij[oa]s?|niet[oa]s?|alumn[oa]s?|sobrin[oa]s?) de (?:1[0-7]|[1-9])(?: anos)?|(?:mi|mis|nuestr[oa]s?|su|sus) (?:hij[oa]s?|niet[oa]s?|nin[oa]s?|sobrin[oa]s?)|patria potestad|tutor(?:a|es)? legal(?:es)?)\b/;
+const RECLAMA = /\b(?:reclamacion(?:es)?|omic|facua|asociacion de consumidores|indemnizacion(?:es)?)\b/;
+const SIN_IA =
+  /\b(?:no|sin|ni|nunca|tampoco|dejad|oponer(?:me|nos)|opongo)\b[^.;\n]{0,60}\b(?:inteligencia artificial|ia|chatgpt|chatbots?|robots?|bots?|algoritmos?|sistemas? automatic[oa]s?)\b|\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) una persona\b|\b(?:no|without) (?:ai|artificial intelligence)\b/;
+
+/** Una reclamación, un menor o alguien que no quiere que lo lea una IA. Vale al llegar el correo y al abrirlo (`correoagentes.ts`). */
+export function reservaDeTexto(texto: string): 'legal' | 'menor' | 'sin_ia' | null {
+  const t = sinTildes(texto);
+  if (RECLAMA.test(t)) return 'legal';
+  return MENOR.test(t) ? 'menor' : SIN_IA.test(t) ? 'sin_ia' : null;
+}
+
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
 export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
   // Lo primero: tiene plazo legal, también si además reclama.
@@ -52,11 +66,13 @@ export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>,
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
   if (RECLAMACION.test(texto)) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
-  return null;
+  const r = reservaDeTexto(texto);
+  // El panel de Nubimio no conoce más motivos que los suyos.
+  return r === 'menor' ? 'delicada' : r === 'sin_ia' ? 'ia' : r;
 }
 
 /** Lo que se sabe de quien escribe, para reconocer un despacho aunque use un correo gratuito. */
-function contextoDe(f: FilaRespuesta, c: Correo): string[] {
+export function contextoDe(f: FilaRespuesta, c: Pick<Correo, 'de'>): string[] {
   const o = f.slug ? getCaptacionOportunidad(f.slug) : undefined;
   const ficha = o ? [o.nombre, contactoDe(o).sector, contactoDe(o).web] : [];
   const cuentas = listWorkspaces().filter((w) => (w.billing_email ?? '').trim().toLowerCase() === c.de).map((w) => w.name);
@@ -137,7 +153,7 @@ Categorías:
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
 - baja: dice que no a la propuesta de cualquier forma («no me interesa», «ya tenemos web», «estamos bien así») o no quiere recibir más mensajes, y no pregunta nada ni muestra interés por otra cosa. Se le deja de escribir para siempre, así que en la duda entre esta y otra, otra. Un cliente que quiere cancelar un servicio no es una baja: es una incidencia.
 - datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
-- queja: expresa malestar con Nubimio.
+- queja: expresa malestar con Nubimio o con haber recibido el correo: se enfada, acusa o amenaza. Va antes que «baja»: quien dice que no y además se queja es una queja.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
 - otro: nada de lo anterior. También quien se lo piensa o lo deja para más adelante sin preguntar nada.
 
@@ -176,7 +192,7 @@ const respuestaIa = z.object({ categoria: z.enum(CATEGORIAS), resumen: z.string(
 function mensajePara(f: FilaRespuesta, c: Correo): string {
   // Sin etiquetas propias dentro: el correo no puede cerrar el bloque.
   const limpio = (t: string) => t.replace(/<\/?\s*correo[^>]*>/gi, ' ');
-  return `Quien escribe: ${f.uso === 'soporte' ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
+  return `Quien escribe: ${f.uso === 'soporte' && !f.slug ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
 
 Precios vigentes:
 ${tarifa(productos())}
@@ -235,7 +251,10 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const { categoria, resumen, borrador } = r.data;
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
-  const seSigue = f.uso === 'soporte' ? categoria !== 'baja' : CON_INTERES.has(categoria);
+  // Antes de apuntarla: si el proceso se corta aquí, se lee otra vez. A soporte también escribe quien ya es cliente: lo suyo no detiene nada.
+  if (categoria === 'queja' && (f.uso === 'captacion' || !esCliente(f.slug, c.de))) detenerEnvio({ causa: 'queja', clave: `queja:${f.uso}:${f.jmap_id}` });
+  const deNegocio = f.uso === 'captacion' || f.slug !== null;
+  const seSigue = deNegocio ? CON_INTERES.has(categoria) : categoria !== 'baja';
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: seSigue ? borrador.trim() : '' });
   if (categoria === 'baja') bajaLeidaPorIa(f, c);
 }

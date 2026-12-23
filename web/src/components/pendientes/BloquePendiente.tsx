@@ -44,7 +44,7 @@ function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
       <div className="flex shrink-0 items-center gap-4 pl-5 sm:pl-0">
         {p.omitible && (
           <button type="button" className={BOTON_TEXTO} onClick={() => onOmitir(p)} disabled={ocupado}>
-            {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' ? 'Dar por revisado' : 'Omitir'}
+            {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}
           </button>
         )}
         <Link to={p.enlace} className={ENLACE}>
@@ -150,10 +150,11 @@ export function BloquePendiente() {
 
   const totales = q.data?.totales;
   const textos = totales ? textoTotales(totales) : null;
-  const alDia = !!totales && totales.urgente === 0 && totales.atencion === 0;
+  const pasosVivos = pasos.filter((p) => !p.omitido).length;
+  // Con pasos de la puesta en marcha por hacer no se dice «Sin pendientes»: la propia lista lo desmentiría.
+  const alDia = !!totales && totales.urgente === 0 && totales.atencion === 0 && pasosVivos === 0;
   const restantes = asuntos.length - VISIBLES;
   const abiertos = pasosAbiertos ?? asuntos.length === 0;
-  const pasosVivos = pasos.filter((p) => !p.omitido).length;
 
   return (
     <section aria-labelledby="pendiente-titulo" className="card mb-9 overflow-hidden">
