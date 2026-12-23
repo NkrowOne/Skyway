@@ -350,6 +350,7 @@ const TIPO_ALERTA: Record<string, string> = {
   captacion_buzon_sin_leer: 'Buzón sin leer',
   aviso_sin_correo: 'Aviso sin enviar por correo',
   captacion_rebote: 'Propuesta devuelta',
+  envio_comercial: 'Correos a negocios detenidos',
   dondominio_saldo: 'Saldo de Dondominio',
   overdue_held: 'Impago sin aviso enviado',
   overdue_notice_failed: 'Aviso de impago sin enviar',
