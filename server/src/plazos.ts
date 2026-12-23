@@ -43,7 +43,7 @@
  * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
-import { purgarImagenesDeCambios } from './cambiosweb';
+import { purgarImagenesDeCambios } from './declaracioncambio';
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';

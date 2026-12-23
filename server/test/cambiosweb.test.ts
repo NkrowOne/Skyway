@@ -8,11 +8,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
-import { purgarImagenesDeCambios, soloTapa } from '../src/cambiosweb';
+import { soloTapa } from '../src/cambiosweb';
 import { respuestasCaptacionTick } from '../src/captacionrespuestas';
 import { TOPE_HORA } from '../src/correoagentes';
 import { closeDb, createWorkspaceRow, getWorkspace, initDb, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
-import { registrarDeclaracion } from '../src/declaracioncambio';
+import { purgarImagenesDeCambios, registrarDeclaracion } from '../src/declaracioncambio';
 import { createRequest, deleteRequest, getRequest, referenciaNueva, updateRequest } from '../src/requests';
 import type { WorkspaceRow } from '../src/types';
 import { randomToken } from '../src/util';
