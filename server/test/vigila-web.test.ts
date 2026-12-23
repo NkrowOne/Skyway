@@ -10,8 +10,9 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, createDeployment, createProject, createService, createWorkspaceRow, getService, initDb, negocioGet, setServiceStopped, updateDeployment } from '../src/db';
+import { closeDb, createDeployment, createProject, createService, createWorkspaceRow, getService, initDb, listAlerts, negocioGet, resolveAlert, setServiceStopped, updateDeployment } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
+import { sincronizarAlertas } from '../src/resumendiario';
 import { fijarSondasDominioParaPruebas, vigilarDominiosTick } from '../src/vigiladominios';
 import { fijarSondaWebParaPruebas, SondeoWeb, sondearWebLocal, vigilarWebsTick } from '../src/vigilaweb';
 
@@ -153,6 +154,29 @@ describe('aviso en «Pendiente»', () => {
     expect(a.detalle).toContain('error 502');
     await mirar({ estado: 'ok', detalle: '' });
     expect(await avisos()).toEqual([]);
+  });
+
+  it('si vuelve a caer, avisa otra vez: no espera una hora ni cuenta que una persona cerrara la alerta', async () => {
+    const pasada = async () => sincronizarAlertas(await listarPendientes({ ahora }));
+    const cae = async () => {
+      await mirar(MAL);
+      await mirar(MAL);
+      return pasada();
+    };
+    const vuelve = async () => {
+      await mirar({ estado: 'ok', detalle: '' });
+      return pasada();
+    };
+    expect(await cae()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(await vuelve()).toEqual({ abiertas: 0, cerradas: 1 });
+    expect(await cae()).toEqual({ abiertas: 1, cerradas: 0 });
+
+    // La cierra una persona: mientras siga caída no se repite, y al volver a caer es otra.
+    for (const a of listAlerts({ openOnly: true })) resolveAlert(a.id);
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    await vuelve();
+    expect(await cae()).toEqual({ abiertas: 1, cerradas: 0 });
+    await vuelve();
   });
 
   it('un servicio detenido a mano no avisa', async () => {

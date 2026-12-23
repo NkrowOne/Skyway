@@ -2826,8 +2826,8 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve hasta
     24 horas después. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
-    Las de «Pendiente» se reabren sin otro mensaje si vuelven antes de una hora
-    (`reabrirAlerta`). La que cierra una persona vuelve al día siguiente si el problema
+    En «Pendiente», la del correo y la del disco se reabren sin otro mensaje si vuelven
+    antes de una hora (`reabrirAlerta`). La que cierra una persona vuelve al día siguiente si el problema
     sigue, y la de los correos sin entregar, solo si falla otro. Del disco del servidor
     avisa solo «Pendiente», al 85 % y al 95 %. Lo que se comprueba cada pocos minutos y avisa por
     correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por

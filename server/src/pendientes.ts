@@ -924,7 +924,8 @@ function recogerCorreo(ahora: number): Borrador[] {
       gravedad: parado ? 'urgente' : 'atencion',
       titulo: parado ? 'El correo no se está enviando' : `${plural(resumen.n, 'correo sin entregar', 'correos sin entregar')}`,
       detalle:
-        `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` +
+        // Con el correo en marcha, el número ya está en el título: aquí va solo el plazo.
+        (parado ? `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` : `En los últimos ${DIAS_CORREO_FALLIDO} días. `) +
         (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
       cuenta: null,
       enlace: '/settings#correo',
@@ -1588,8 +1589,9 @@ function recogerPuestaEnMarcha(): Borrador[] {
         false,
       );
     }
+    // Solo el alojamiento: el asistente con IA se activa en el proyecto de su web, y al cobrarse sale como trabajo por hacer.
     const sinActivar = productos.filter(
-      (p) => p.billing_model === 'subscription' && (p.category === 'hosting' || p.category === 'ia') && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
+      (p) => p.billing_model === 'subscription' && p.category === 'hosting' && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
     );
     if (sinActivar.length > 0) {
       paso(
