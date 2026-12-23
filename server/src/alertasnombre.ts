@@ -51,6 +51,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   servidor_en_espera: 'Servidor en espera',
   traefik_parado: 'Entrada de las webs parada',
   escudo_sin_proteccion: 'Escudo de las webs sin funcionar',
+  accesos_servidor: 'Accesos al servidor',
   tras_reinicio: 'Reinicio del servidor',
   pendiente_disco: 'Disco del servidor',
   pendiente_correo_fallido: 'Correo sin entregar',

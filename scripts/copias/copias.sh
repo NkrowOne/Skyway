@@ -3845,6 +3845,11 @@ cmd_preparar() {
   if [[ -f "$ordenes" ]] && hay_systemd; then
     bash "$ordenes" preparar || warn "No se han podido preparar las órdenes del panel («sudo skyway ordenes on» lo explica)."
   fi
+  # Y la comprobación diaria de SSH y de los puertos abiertos.
+  local accesos="$DIR_COPIAS/../accesos/accesos.sh"
+  if [[ -f "$accesos" ]] && hay_systemd; then
+    bash "$accesos" preparar || warn "No se ha podido activar la comprobación diaria de los accesos al servidor."
+  fi
   if ! command -v openssl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
     [[ "$AUTO" == 1 ]] && return 0
     need openssl; need jq; docker_disponible

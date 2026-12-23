@@ -92,6 +92,44 @@ SKYWAY_ESCUDO=escudo-tope docker compose up -d --no-deps traefik   # en la carpe
 del dominio, «Activar proxy en Cloudflare»; al terminar, «Desactivar proxy en
 Cloudflare». Mientras esté activado, a esa web le afectan los bloqueos de LaLiga.
 
+## SSH y puertos
+
+El escudo solo ve lo que entra por el 443. El resto lo comprueba el servidor una vez al
+día (`scripts/accesos/accesos.sh`, con el temporizador `skyway-accesos.timer`, que instala
+cada actualización) y Skyway avisa (`server/src/vigiaaccesos.ts`) si:
+
+- SSH admite contraseña. Dice también si `fail2ban` vigila SSH.
+- Hay un puerto abierto que no es de la web, del correo, de SSH ni del `hostPort` de un
+  servicio. Uno nuevo de la plataforma se añade a `PUERTOS_ESPERADOS`.
+- La comprobación lleva tres días sin llegar o no puede leer la configuración de SSH.
+
+**Solo lee.** Al panel llegan números de puerto, si se admite contraseña, el valor de
+`PermitRootLogin` y si hay bloqueo de intentos: nunca usuarios, claves ni IP. La última
+lectura está en `accesos`, dentro de `GET /api/system/ordenes`. Para verla en el servidor:
+`sudo bash scripts/accesos/accesos.sh leer`, en la carpeta de Skyway.
+
+**Quitar la contraseña de SSH** lo hace una persona, nunca Skyway: un error deja el
+servidor sin entrada. En orden, y sin cerrar la primera sesión hasta el final:
+
+1. Comprueba que accedes con tu clave: `ssh -o PasswordAuthentication=no usuario@servidor`.
+2. Ten a mano la consola del panel del proveedor, que no depende de SSH.
+3. Crea `/etc/ssh/sshd_config.d/00-solo-clave.conf` con `PasswordAuthentication no` y
+   `KbdInteractiveAuthentication no`. Va el primero porque en SSH manda el primer valor.
+4. `sudo sshd -t && sudo systemctl reload ssh`.
+5. Abre otra sesión con tu clave. Si no puedes, borra el fichero desde la primera y repite
+   el paso 4.
+
+## Lo que conviene saber
+
+- **Las llamadas entre piezas que usan el dominio público** (el panel de Nubimio a Skyway,
+  por ejemplo) llegan a Traefik con la misma IP, la del puente de Docker, y comparten un
+  único tope de 50 peticiones por segundo. Hoy sobra. Si alguna recibe un 429, la salida es
+  que esa pieza llame por la red interna de Docker, no subir el tope ni excluir una IP.
+- **Volver a una versión sin escudo** borra `escudo/traefik/escudo.yml`, y las webs contestan
+  404 hasta que Traefik se recrea, es decir, lo que tarde en construirse la imagen. Para
+  retirar el escudo no se vuelve atrás: se usa `SKYWAY_ESCUDO=escudo-apagado`. Si hay que
+  revertir por otra causa, el PR de reversión conserva la carpeta `escudo/`.
+
 ## Cambiar una versión
 
 - **Traefik y CrowdSec**: los parches llegan por Dependabot y la CI los prueba con
