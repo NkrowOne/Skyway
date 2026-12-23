@@ -22,6 +22,7 @@ const TIPO_CORREO: Record<string, string> = {
   quote_reminder: 'Recordatorio de presupuesto',
   quote_payment_reminder: 'Recordatorio de pago',
   invoice: 'Factura',
+  invoice_paid: 'Confirmación de un pago',
   invoice_overdue: 'Aviso de impago',
   welcome: 'Bienvenida',
   portal_access: 'Acceso al Área de clientes',

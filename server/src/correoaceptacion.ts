@@ -127,7 +127,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
 
   const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
   if (versiones.length) {
-    parrafos.push('Con el presupuesto ha aceptado las versiones de los documentos que figuran a continuación.');
+    parrafos.push('Con el presupuesto has aceptado las versiones de los documentos que figuran a continuación.');
     for (const v of versiones) detalles.push({ label: v.titulo, value: `Versión ${v.version} · ${v.url}` });
   }
 

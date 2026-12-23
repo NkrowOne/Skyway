@@ -273,8 +273,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnMailboxFull) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnMailboxFull: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -296,6 +296,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnIssue: z.boolean().optional(),
         emailOnOverdue: z.boolean().optional(),
         emailOnRenewal: z.boolean().optional(),
+        emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
       })
       .parse(req.body ?? {});
@@ -316,6 +317,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     }
     if (body.emailOnRenewal === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder recordar las renovaciones a los clientes.' });
+    }
+    if (body.emailOnPaid === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder confirmar los pagos a los clientes.' });
     }
     if (body.emailOnMailboxFull === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
