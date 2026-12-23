@@ -43,6 +43,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { setBillingProfile, getBillingProfile } from '../src/company';
 import { olvidarCorreoCuenta } from '../src/cuentacorreo';
+import { DECLARACION_CAMBIO } from '../src/declaracioncambio';
 import {
   CODIGO_CLIENTE_RE,
   closeDb,
@@ -688,6 +689,14 @@ describe('panel, Área de clientes y gestión', () => {
     expect(d.json.mensajes.some((m: Json) => m.texto === 'Hola' && m.autor === 'cliente')).toBe(true);
     const r = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto: 'Ya está hecho.' });
     expect(r.json.conversacion.estado).toBe('persona');
+    // Un dato que no puede pasar por Meta no se envía, tampoco si lo escribe una persona.
+    const antes = salidaPara('34600112233').length;
+    for (const texto of ['Haz la transferencia a ES91 2100 0418 4502 0005 1332.', 'Tu DNI es 12345678Z, ¿verdad?']) {
+      const no = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto });
+      expect(no.status).toBe(400);
+      expect(no.json).toEqual({ error: 'El mensaje contiene un dato que no se puede enviar por WhatsApp. Envíalo por correo o desde el Área de clientes.', code: 'dato_reservado' });
+    }
+    expect(salidaPara('34600112233')).toHaveLength(antes);
     const c = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/cerrar`, sesion());
     expect(c.json.conversacion.estado).toBe('cerrada');
   });
@@ -1100,13 +1109,27 @@ describe('servicios, documentos y solicitudes', () => {
   });
 
   it('cambio en la web: la solicitud lleva el texto del cliente; y hay un tope diario por cuenta', async () => {
+    savePortalSettings({ supportEmail: 'hola@nubimio.test' });
     const p = await proponer('cambio_web', { texto: 'Cambiad el horario:\nlos sábados, de 9 a 14.' });
     expect(p.status, p.raw).toBe(200);
+    // El código solo lo recibe quien ya ha aceptado la declaración.
+    expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
+    expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     const ok = await confirmar(p.json.id);
     expect(ok.json.texto).toContain('Ya tenemos tu petición de cambio');
-    const cambio = negocioGet<{ referencia: string }>("SELECT referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
+    const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
+    expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
+    const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
     expect(cambio.referencia).toMatch(/^CAMBIO-[A-HJ-NP-Z2-9]{4}$/);
     expect(solicitudes(wsA).at(-1)).toMatchObject({ subject: `Cambio en la página web (${cambio.referencia})`, message: 'Cambiad el horario:\nlos sábados, de 9 a 14.', email: 'maria@ruiz.test' });
+    expect(cambio.referencia).toBe(codigo);
+    expect(negocioGet('SELECT workspace_id, version, texto, ficheros, canal, numero FROM declaraciones_contenidos WHERE solicitud_id = ?', cambio.id)).toEqual({ workspace_id: wsA.id, version: DECLARACION_CAMBIO.version, texto: DECLARACION_CAMBIO.texto, ficheros: 0, canal: 'whatsapp', numero: WA });
+    // Un texto largo se recorta; la declaración, nunca. Y el código lo pone Skyway.
+    const largo = await proponer('cambio_web', { texto: `Queremos ${'otro texto '.repeat(150)}` });
+    expect(largo.json.resumen.length).toBe(1024);
+    expect(largo.json.resumen).toContain('…»');
+    expect(largo.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
+    expect((await proponer('cambio_web', { texto: 'Otro texto cualquiera', referencia: codigo })).status).toBe(400);
     expect((await proponer('cambio_web', { texto: 'x\u0000yyyyyy' })).status).toBe(400);
     for (let i = 0; i < 2; i++) await confirmar((await proponer('cambio_web', { texto: `Otro cambio número ${i}` })).json.id);
     const tope = await proponer('cambio_web', { texto: 'Uno más de la cuenta' });

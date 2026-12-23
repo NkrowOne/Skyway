@@ -84,7 +84,7 @@ const FIJOS: Record<string, Record<string, any>> = {
   altas_web: { estado: 'esperando_dominio', opciones: '[]', buzones: null, buzones_creados: '[]', tipo: 'web', fase: 'preparar', aviso_legal: null, primeros_pasos: null },
   encargos_web: { etapa: 'cliente', tipo: 'web', rasgos: '[]', url_prueba: 'https://prueba.test', bloqueo: null },
   deployments: { status: 'success', repo_config: null, build_vars: null, diagnosis: null },
-  requests: { kind: 'support', meta: '{}' },
+  requests: { kind: 'change', status: 'new', meta: '{}' },
   catalog_products: { modules: '[]', provision: '{"kind":"none"}', category: 'custom', billing_model: 'subscription', interval: 'monthly', tier_mode: null, portal_offer: 1, currency: 'EUR' },
   domain_migrations: { estado: 'preparando', hosts_json: '[]', env_json: '[]', servicios_json: '{}' },
   workspace_api_keys: { allowed_models: '[]', provider: 'gemini', secret_enc: null },
@@ -150,7 +150,7 @@ const SEGMENTOS: Record<string, string> = {
   numeros: 'whatsapp_numbers', gastos: 'gastos', 'altas-web': 'altas_web', contenidos: 'alta_contenidos', deployments: 'deployments',
   alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
-  preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', 'google-reviews': 'services', dominios: 'registros_dominio',
+  preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   minutos: 'minutos_trabajo',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
@@ -158,7 +158,7 @@ const SEGMENTOS: Record<string, string> = {
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote',
+  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote', 'imagenes',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

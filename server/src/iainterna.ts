@@ -22,6 +22,7 @@ import { getListUsd, getPricesConfig } from './aiprices';
 import { getProviderApiKey, getProviderBaseUrl } from './aiproviders';
 import { CLAVE_DE_CLIENTES, CUENTA_USO_INTERNO } from './aiusage';
 import { aiUsageAggregate, getSetting, recordAiUsageEvent, resolveAlertsByDedupe, setSetting } from './db';
+import type { TipoImagen } from './imagenlimpia';
 import { ClaveRechazada } from './probarclave';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { estadoTopeIa } from './topeia';
@@ -203,7 +204,7 @@ function apuntarGasto(r: Anthropic.Message, origen: ClaveEnUso['origen']): void 
  * Una pregunta con respuesta en JSON según `esquema` (JSON Schema). Devuelve el
  * JSON sin validar: lo valida quien llama. Lanza `IaInternaError`.
  */
-export async function preguntarJson(p: { sistema: string; mensaje: string; esquema: Record<string, unknown> }): Promise<unknown> {
+export async function preguntarJson(p: { sistema: string; mensaje: string; imagen?: { tipo: TipoImagen; base64: string }; esquema: Record<string, unknown> }): Promise<unknown> {
   const parada = paradaIaInterna();
   if (parada) throw parada;
   const enUso = claveEnUso()!;
@@ -213,7 +214,7 @@ export async function preguntarJson(p: { sistema: string; mensaje: string; esque
       model: MODELO_INTERNO,
       max_tokens: MAX_TOKENS,
       system: p.sistema,
-      messages: [{ role: 'user', content: p.mensaje }],
+      messages: [{ role: 'user', content: p.imagen ? [{ type: 'image', source: { type: 'base64', media_type: p.imagen.tipo, data: p.imagen.base64 } }, { type: 'text', text: p.mensaje }] : p.mensaje }],
       output_config: { effort: 'low', format: { type: 'json_schema', schema: p.esquema } },
     });
   } catch (err) {

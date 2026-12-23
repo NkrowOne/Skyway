@@ -36,10 +36,10 @@ type Tipo = 'cambio' | 'soporte' | 'fallo' | 'duda';
 const TIPOS: { key: Tipo; label: string }[] = [
   { key: 'cambio', label: 'Cambio' },
   { key: 'soporte', label: 'Soporte' },
-  { key: 'fallo', label: 'Fallo nuestro (sin cobro)' },
+  { key: 'fallo', label: 'Error de Nubimio (sin cobro)' },
   { key: 'duda', label: 'Duda por correo (sin cobro)' },
 ];
-const ETIQUETA: Record<Tipo, string> = { cambio: 'Cambio', soporte: 'Soporte', fallo: 'Fallo nuestro', duda: 'Duda' };
+const ETIQUETA: Record<Tipo, string> = { cambio: 'Cambio', soporte: 'Soporte', fallo: 'Error de Nubimio', duda: 'Duda' };
 const VISIBLES = 5;
 
 const nombreMes = (mes: string): string => {
@@ -96,6 +96,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
 
   const d = q.data;
   const importe = (m: MesDeMinutos): string | undefined => (d?.tramoCents == null || m.tramosPorCobrar === 0 ? undefined : `${fmtMoney(m.tramosPorCobrar * d.tramoCents, d.moneda)} + IVA`);
+  const enPagos = (m: MesDeMinutos): string => `${m.tramosCobrados * (d?.tramoMinutos ?? 30)} min en pagos únicos`;
   const actual = d?.meses[0];
   // Los meses anteriores solo ocupan sitio si tuvieron trabajo.
   const anteriores = d?.meses.slice(1).filter((m) => m.gastados > 0 || m.sinCobro > 0) ?? [];
@@ -111,7 +112,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
   return (
     <Section
       title="Minutos de cambios y soporte"
-      description={actual ? nombreMes(actual.mes) : undefined}
+      description={d && actual ? `${nombreMes(actual.mes)} · Cobro en tramos de ${d.tramoMinutos} min` : undefined}
       actions={
         d && (
           <Button size="sm" variant="secondary" onClick={() => setAnotar(true)}>
@@ -130,7 +131,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
             <div className="grid min-w-0 flex-1 grid-cols-3 gap-4">
               <Cifra label="Incluidos" valor={`${actual.incluidos} min`} />
               <Cifra label="Gastados" valor={`${actual.gastados} min`} detalle={actual.sinCobro > 0 ? `${actual.sinCobro} min sin cobro` : undefined} />
-              <Cifra label="Por cobrar" valor={`${actual.tramosPorCobrar * d.tramoMinutos} min`} detalle={importe(actual)} aviso={actual.tramosPorCobrar > 0} />
+              <Cifra label="Por cobrar" valor={`${actual.tramosPorCobrar * d.tramoMinutos} min`} detalle={[importe(actual), actual.tramosCobrados > 0 && enPagos(actual)].filter(Boolean).join(' · ') || undefined} aviso={actual.tramosPorCobrar > 0} />
             </div>
             {botonCobrar(actual)}
           </div>
@@ -144,9 +145,9 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                   <span className="font-medium text-txt">{nombreMes(m.mes)}</span>
                   <span className="flex flex-wrap items-center gap-3">
                     <span className="tnum text-sub">
-                      {m.gastados} de {m.incluidos} min
-                      {m.tramosPorCobrar > 0 && ` · por cobrar ${m.tramosPorCobrar * d.tramoMinutos} min${importe(m) ? ` (${importe(m)})` : ''}`}
-                      {m.tramosPorCobrar === 0 && m.tramosCobrados > 0 && ` · ${m.tramosCobrados * d.tramoMinutos} min en pagos únicos`}
+                      {m.gastados} min gastados{m.incluidos > 0 && `, ${m.incluidos} incluidos`}
+                      {m.tramosPorCobrar > 0 && ` · por cobrar ${m.tramosPorCobrar * d.tramoMinutos} min, en tramos de ${d.tramoMinutos}${importe(m) ? ` (${importe(m)})` : ''}`}
+                      {m.tramosCobrados > 0 && ` · ${enPagos(m)}`}
                     </span>
                     {botonCobrar(m)}
                   </span>
@@ -166,7 +167,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                     </span>
                   </span>
                   <span className="tnum shrink-0 font-medium text-txt">{a.minutos} min</span>
-                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar anotación" aria-label="Eliminar anotación">
+                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:-mr-2 max-sm:p-[15px]" title="Eliminar anotación" aria-label="Eliminar anotación">
                     <Trash2 size={14} />
                   </button>
                 </li>
@@ -200,10 +201,10 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
         title="Crear el pago único"
         message={
           cobrar
-            ? `${cobrar.tramosPorCobrar * (d?.tramoMinutos ?? 30)} minutos de ${nombreMes(cobrar.mes).toLowerCase()}: ${importe(cobrar) ?? ''}. Se añade a la próxima factura. Confirma que el cliente conocía el precio antes de empezar el trabajo.`
+            ? `Exceso de ${nombreMes(cobrar.mes).toLowerCase()}: ${cobrar.deMas} min${cobrar.tramosCobrados > 0 ? ` (${enPagos(cobrar)})` : ''}. Se cobran ${cobrar.tramosPorCobrar * (d?.tramoMinutos ?? 30)} min, en tramos de ${d?.tramoMinutos ?? 30}: ${importe(cobrar) ?? ''}. El importe se añade a la próxima factura. Confirma que el cliente conocía el precio antes de empezar el trabajo.`
             : ''
         }
-        confirmLabel="Precio avisado, crear pago único"
+        confirmLabel="Confirmar y crear pago único"
         confirmVariant="primary"
         loading={crearCargo.isPending}
       />

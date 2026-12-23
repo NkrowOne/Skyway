@@ -4280,6 +4280,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
 | `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
+| `GET /api/agentes/solicitudes/:id/cambio` y `…/imagenes/:numero` | Un cambio de la web y sus fotografías (§6.13, «Fotografías de un cambio»). Mismo interruptor y mismos topes |
 | `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
 
 Qué se entrega, en este orden:
@@ -5032,16 +5033,41 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
-- **Fotografías de un cambio**: al confirmar `cambio_web`, la solicitud recibe un
-  código (`requests.referencia`, «CAMBIO-7K4Q»), y el bot pide enviar las
-  fotografías por correo con ese código en el asunto. La dirección es
+- **Fotografías de un cambio**: el mensaje que se confirma en `cambio_web` termina
+  con la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
+  recorta el cambio. Al confirmar, y no antes, el cliente recibe un código
+  (`requests.referencia`, «CAMBIO-7K4Q») para enviarlas por correo con él en el
+  asunto. La declaración queda en `declaraciones_contenidos` con la
+  solicitud, el canal y el número verificado; cuando llegan fotografías, otra fila
+  dice cuántas. La dirección es
   `correoCambios` (Ajustes → WhatsApp); vacía, el correo de ayuda. Tiene que ser un
   buzón que Skyway lea (§6.9.2). Al leerlo, `solicitudDelCorreo` une el correo a su
   solicitud (`captacion_respuestas.solicitud_id`) solo si el dominio está
   comprobado (DMARC) y es el correo de la solicitud o el de facturación de la cuenta: el
   código no es un secreto. Además, la solicitud sigue abierta, tiene menos de 30
-  días y no pasa de 5 correos; con dos códigos no se une. No se descarga ningún archivo. La alerta nombra el
+  días y no pasa de 5 correos; con dos códigos no se une. Al llegar no se descarga ningún archivo. La alerta nombra el
   código, y `GET /api/agentes/solicitudes` devuelve `codigo` y `correos`.
+- **Entrega de un cambio a los agentes** (`cambiosweb.ts`, condiciones de Legal y
+  Ciberseguridad, 23-12-2026). Solo una petición abierta con código, de una cuenta
+  con el contrato 1.3 y sin nada reservado (`423 reservado`, con `motivo`).
+  - `GET /api/agentes/solicitudes/:id/cambio`: `codigo`, `cuenta` (código de
+    cliente), `servicios`, `estado`, `texto`, `confirmar`, `imagenes` (los números que
+    se pueden pedir), `otrosArchivos` y `declaracion`. El texto lleva los datos del
+    negocio y, en lugar de cada persona, `[nombre 1]` o `[dato]`. Los tapa la IA
+    interna, y `soloTapa` comprueba que no ha cambiado nada más; si no, `texto: null`
+    y `motivo`. `confirmar` dice qué tiene que confirmar antes una persona con el
+    cliente (teléfono, correo, pago, formulario, enlace, código o textos legales):
+    suma lo que encuentran las expresiones y lo que añade la IA. Si el texto lleva una
+    orden para quien prepara el cambio, `motivo: posible_orden`.
+  - `GET /api/agentes/solicitudes/:id/imagenes/:numero`: la imagen, sin datos ocultos.
+    JPEG, PNG o WebP por su contenido y de un solo fotograma (`415`), hasta 10 MB y 40 megapíxeles leídos
+    en la cabecera (`413`) y 10 por correo; el correo `n` numera de `10(n-1)+1` a `10n`.
+    Sin declaración, `409 sin_declaracion`. La IA interna la mira antes: con una
+    persona, un documento, datos de alguien, un código QR, una marca de agua, una orden escrita, o si
+    duda o no contesta, `423 imagen_reservada` con las medidas y, si es una persona, una
+    descripción hecha con palabras de una lista. El resultado se guarda por la huella
+    (`cambio_imagenes`, hasta 90 días después de cerrar la petición) y no cambia al
+    volver a pedirla. Las imágenes se miran de una en una y no se guardan.
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
@@ -5126,7 +5152,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|
@@ -6088,7 +6114,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/backups` | admin | crea un snapshot ahora (VACUUM INTO en otro hilo); si ya hay uno en marcha, devuelve ese |
 | GET | `/system/backups/:file/download` | admin + session | descarga un snapshot (.db restaurable). Exige sesión de navegador: lleva en claro los secretos que la API nunca devuelve (token de Cloudflare, de Mailway, de GitHub…) |
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
-| GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
+| GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado, accesos}` (`accesos`: última comprobación de SSH y de los puertos abiertos, o null; [ESCUDO.md](ESCUDO.md), «SSH y puertos»). Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
 | POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}`, `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway', motivo}`, `{accion: 'activar', pieza: 'parches'\|'traslado', motivo}` o `{accion: 'desactivar', pieza: 'traslado', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
 | GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave, repositorios}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}`, `{accion: 'ensayo', proyecto?, buzon?, web?, documento?, ejecucion?}` (al menos uno de los cuatro primeros; docs/COPIAS.md §8.2) o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado` o `web_no_encontrada`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |

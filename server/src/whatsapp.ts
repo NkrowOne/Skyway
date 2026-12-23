@@ -27,6 +27,7 @@ import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioP
 import { pedirAmpliacion } from './ampliaciones';
 import { auditSystem } from './audit';
 import { avisarTransferencia } from './avisotransferencia';
+import { DECLARACION_CAMBIO, registrarDeclaracion } from './declaracioncambio';
 import { portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
@@ -49,7 +50,7 @@ import { documentosDeCliente } from './documentos';
 import { contratoPorFirmar } from './legal';
 import { alCobrarFactura } from './pagos';
 import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl } from './quotes';
-import { createRequest, getRequest, portalRequestSummaries } from './requests';
+import { createRequest, getRequest, portalRequestSummaries, referenciaNueva } from './requests';
 import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
@@ -817,7 +818,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
-      return `¿Envío este cambio al equipo de Nubimio?\n«${recortado(String(params.texto), 600)}»\n${String(params.texto).includes(DATO_RETIRADO) ? 'Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.\n' : ''}Si tiene un coste adicional, recibirás antes el presupuesto.`;
+      return resumenCambio(String(params.texto));
     }
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
@@ -825,6 +826,23 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       return `¿Aviso al equipo de que ya has pagado por transferencia ${textoFactura(inv)}? Registraremos el pago al recibir el ingreso.`;
     }
   }
+}
+
+/** Lo que admite WhatsApp en un mensaje con botones. */
+const MAX_MENSAJE_CON_BOTONES = 1024;
+
+/** El correo al que se envían las fotografías de un cambio. */
+const correoDeCambios = (): string | null => leerAjustesWhatsapp().correoCambios || supportEmail() || null;
+
+/** El texto es de Legal: si no cabe todo, se recorta el cambio y nunca la declaración. El código para las fotografías se da después, a quien ya la ha aceptado. */
+function resumenCambio(cambio: string): string {
+  const resto = [
+    ...(cambio.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
+    'Si el cambio tiene un coste adicional, recibirás antes el presupuesto.',
+    DECLARACION_CAMBIO.texto,
+  ].join('\n\n');
+  const con = (t: string) => `Enviaré al equipo de Nubimio esta petición de cambio: «${t}»\n\n${resto}`;
+  return con(recortado(cambio, MAX_MENSAJE_CON_BOTONES - con('').length));
 }
 
 /** Solicitudes confirmadas por WhatsApp que admite una cuenta al día: cada una llega a una persona. */
@@ -1038,13 +1056,15 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         meta: { canal: 'WhatsApp' },
         workspaceId: ws.id,
         userEmail: correo,
-        conReferencia: true,
+        referencia: referenciaNueva(),
       });
+      registrarDeclaracion({ workspaceId: ws.id, solicitudId: r.id, numero: a.wa_id });
       auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · cambio en la web`, { type: 'request', id: r.id });
       const base = portalPublicUrl();
-      const codigo = getRequest(r.id)?.referencia;
-      const ayuda = leerAjustesWhatsapp().correoCambios || supportEmail();
-      const fotografias = codigo && ayuda ? `\n\nSi lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${codigo}*` : '';
+      const ayuda = correoDeCambios();
+      const fotografias = ayuda
+        ? `\n\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
+        : '';
       return {
         resultado: 'hecho',
         texto: `¡Gracias! Ya tenemos tu petición de cambio. El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
@@ -1139,6 +1159,8 @@ export function responderACliente(conversacionId: string, texto: string, ahora =
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
   const limpio = texto.trim().replace(/^Equipo de Nubimio:\s*/i, '');
+  // Lo escribe una persona: tampoco ella puede mandar a Meta un IBAN, una tarjeta o un DNI (Legal, 23-12-2026).
+  if (retirarDatos(limpio) !== limpio) throw new WhatsappError(400, 'dato_reservado', 'El mensaje contiene un dato que no se puede enviar por WhatsApp. Envíalo por correo o desde el Área de clientes.');
   encolarSalida({ waId: conv.wa_id, texto: `Equipo de Nubimio: ${limpio}`, tipo: 'respuesta', conversationId: conv.id, urgente: true }, null, ahora);
   if (conv.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', updated_at = ? WHERE id = ?", ahora, conv.id);
   return getConversacion(conv.id)!;

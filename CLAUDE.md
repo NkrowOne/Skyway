@@ -146,6 +146,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
   aplica a todo el 443: nada de lo que falle en él puede cerrar la entrada
   de las webs (`escudo/arranque-traefik.sh`). Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
+  SSH y los puertos abiertos los lee el servidor cada día (`scripts/accesos/accesos.sh`) y avisa
+  `vigiaaccesos.ts`: solo leen, nunca cambian SSH ni un cortafuegos.
 - **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
   `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
   nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
@@ -258,7 +260,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   los buzones de la empresa. Ningún texto de una persona sale sin pasar por la copia y su
   comprobación, y lo reservado no sale nunca. Las reglas son de Legal y de
   Ciberseguridad: no añadas un proveedor a la lista ni una excepción sin su visto bueno.
-  Nunca registres ni guardes el texto, el asunto o el remitente.
+  Nunca registres ni guardes el texto, el asunto o el remitente. Un cambio de la web y sus
+  fotografías (`cambiosweb.ts`) siguen las mismas reglas y comparten el tope.
 - **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web
   a medida. La clave `ske_` de los agentes solo abre `RUTAS_ENCARGOS` y nunca ve

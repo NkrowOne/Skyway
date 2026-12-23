@@ -97,6 +97,8 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/correo/:id': 'correo',
   'POST /api/agentes/correo/:id/clasificar': 'correo',
   'POST /api/agentes/correo/:id/atendido': 'correo',
+  'GET /api/agentes/solicitudes/:id/cambio': 'correo',
+  'GET /api/agentes/solicitudes/:id/imagenes/:numero': 'correo',
 } as const satisfies Record<string, ClaseRuta>;
 
 const conClase = (rutas: ReadonlySet<string>, clase: ClaseRuta) => Object.fromEntries([...rutas].map((r) => [r, clase]));

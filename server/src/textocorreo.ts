@@ -242,7 +242,7 @@ export function textoVisible(html: string): string {
 /** Con y sin tildes: se busca en el texto tal cual, para saber dónde está. */
 const SECRETO =
   '(?:contrase[ñn]a|contrasenya|contrasinal|pasahitza|mot de passe|palavra-passe|senha|password|passphrase|passwd|pwd|passcode|passwort|kennwort|zugangsdaten|credenciales|credentials|clave|c[oó]digo|code|pin|otp|token|secret|secreto|api key|access key|key id|epp|auth-?code|one-time|un solo uso|verificaci[oó]n|verification|confirmaci[oó]n|confirmation)';
-const HAY_SECRETO = new RegExp(`(?<![\\p{L}\\d])${SECRETO}(?:e?s)?(?![\\p{L}\\d])`, 'iu');
+export const HAY_SECRETO = new RegExp(`(?<![\\p{L}\\d])${SECRETO}(?:e?s)?(?![\\p{L}\\d])`, 'iu');
 
 /** Lo que da paso a una cuenta: acceso, verificación, recuperación o traslado de un dominio. */
 const DE_ACCESO =
