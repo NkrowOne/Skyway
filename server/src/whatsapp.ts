@@ -843,7 +843,7 @@ function resumenCambio(cambio: string, referencia: string): string {
   const resto = [
     ...(cambio.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
     ...(correo ? [`Si el cambio lleva fotografías, envíalas por correo a ${correo} con el asunto ${referencia}.`] : []),
-    'Si tiene un coste adicional, recibirás antes el presupuesto.',
+    'Si el cambio tiene un coste adicional, recibirás antes el presupuesto.',
     DECLARACION_CAMBIO.texto,
   ].join('\n\n');
   const con = (t: string) => `Enviaré al equipo de Nubimio esta petición de cambio: «${t}»\n\n${resto}`;
@@ -1071,7 +1071,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const base = portalPublicUrl();
       const ayuda = correoDeCambios();
       const fotografias = ayuda
-        ? `\n\nSi lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${String(p.referencia)}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
+        ? `\n\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${String(p.referencia)}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
         : '';
       return {
         resultado: 'hecho',
