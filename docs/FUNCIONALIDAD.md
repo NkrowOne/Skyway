@@ -6482,8 +6482,9 @@ para que actualizar el código no lo reescriba a mitad de ejecución.
    versión nueva aplica sus migraciones, copia la base del panel
    (`skyway.db`, con `VACUUM INTO` desde el contenedor, o con la imagen nueva
    si el panel está parado) a `backups/skyway/skyway-<fecha>.db`, la carpeta
-   que enseña Ajustes → Copias de seguridad. Esta copia no depende de las
-   copias externas. **Si falla, no se migra**: el código vuelve a la versión
+   que enseña Ajustes → Copias de seguridad. Vale por la diaria y sigue su
+   misma retención: las 7 más recientes y la última de cada uno de los 7 días
+   anteriores. Esta copia no depende de las copias externas. **Si falla, no se migra**: el código vuelve a la versión
    que corre, se avisa y termina con código 1. Después recrea los contenedores (`docker
    compose up -d --build`, que ya no compila nada). Si esa orden recrea
    Traefik (una versión nueva, un cambio en sus opciones), el contenedor nuevo
