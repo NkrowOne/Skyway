@@ -484,6 +484,9 @@ describe('buzones de captación y soporte', () => {
       'No, gracias. Un saludo, Marta. Firmamos.', 'No, gracias. Un saludo y hablamos el lunes', 'No nos interesa el correo. La web sí. Un saludo', 'No, gracias. 200 euros me parece bien.',
       'No nos interesa. Un saludo\nAna\nPasaos el martes por el bar', 'No, gracias. Os llamo yo.', 'no. la quiero', 'No. Gracias a vosotros', 'No me interesa la oferta. Me interesa la web.',
       'No interesado en el correo, web sí', 'Perdona, no. Si.', 'No, gracias. Disculpad, me equivoqué de correo.', 'No, gracias. Enviado desde mi iPhone. La web sí.',
+      'No gracias.\n\nEnviado desde mi iPhone\n\n¿Y si solo quiero el correo?', 'No, gracias.\nEnviado desde mi iPhone\nPerdón, sí que la quiero',
+      'No, gracias.\n\nAna López\nEnviado desde mi iPhone\nLa compro', 'No, gracias.\nEnviado desde mi iPhone, pero la quiero', 'No, gracias.\n\nUn saludo\nEste correo sí me interesa',
+      'No, gracias.\nSaludos\nLa información me ha gustado', 'No, gracias.\nCompro La Web', 'No, gracias.\nContrato Firmado', 'No gracias\nBuena Idea',
     ]) expect(pideBaja('Re: Propuesta de web para Bar Prueba', t), t).toBe(false);
     for (const t of [
       'No insistas más, por favor.', 'Muchas gracias, pero no.', 'No, gracias. Ya tenemos web. Un saludo, Marta. Bar Prueba. Calle Mayor 1.',
@@ -513,7 +516,8 @@ describe('buzones de captación y soporte', () => {
       'Soy del Bar López. No me escribáis más.', 'No estamos interesados. Un saludo.', 'No, gracias.', 'Les ruego que no me contacten.', 'Borren mis datos.',
       'No deseo recibir más correos suyos.', 'No quiero publicidad', 'No vuelvan a escribir a este correo.', 'BAJA BAJA BAJA', 'Dejen de molestar.',
       'Not interested, please remove me.', 'No quiero saber nada de esto, no me escribáis.', 'Ya tenemos web, no nos interesa.', 'No nos interesa la web, gracias por escribir.',
-      'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone',
+      'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone', 'No, gracias.\n\nObtener Outlook para Android', 'No me interesa.\n\nAviso legal: este mensaje es confidencial.', 'No, gracias.\nEnviado desde mi iPhone\n\nAna López\nTel. 910 000 000',
+      'No, gracias.\n\nUn saludo,\nMarta\n\nEste mensaje es confidencial y va dirigido solo a su destinatario. Si no lo es usted, avise.',
       'No quiero más correos.', 'Basta ya de correos.', 'No me interesa en absoluto.', 'No necesitamos nada, gracias.', 'Quite mi dirección de su lista, por favor.',
       'Le agradecería que no me escribiera más.', 'No nos interesa ninguna web.', 'Déjenme en paz.', 'No me manden propaganda.', 'Estoy harto de estos correos, no quiero recibir ninguno.',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(true);

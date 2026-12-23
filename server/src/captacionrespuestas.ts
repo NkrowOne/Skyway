@@ -426,8 +426,10 @@ const ACOMPANA = new RegExp(`^(?:(?:${AGRADECE}|${DISCULPA}|(?:os |se |te |le |l
 const POSDATA = /(?:^|\n)[ \t]*(?:p\.? ?[ds]\b|posdata)/i;
 /** El final de lo que escribe: después solo puede ir la firma (`esFirma`). «Un saludo y hablamos» no lo es. */
 const DESPEDIDA = /^(?:(?:un|muchos|recibid?|recibe|reciban?)\s+)*(?:(?:cordial(?:es)?|fuerte)\s+)?(?:saludos?|abrazos?)(?:\s+(?:cordial(?:es)?|a tod[oa]s))?|^(?:cordialmente|atentamente|feliz navidad|felices fiestas|feliz a[nñ]o(?: nuevo)?|buen a[nñ]o|feliz d[ií]a|buen d[ií]a)/i;
-const ENVIADO_DESDE = /^enviado (?:desde|con) /;
+const ENVIADO_DESDE = /^(?:enviado (?:desde|con)|enviat des de|sent from my|(?:obtener|obten|get) outlook (?:para|for)) /;
+/** El aviso legal de una firma, y lo que lo distingue de «Este correo sí me interesa». */
 const AVISO_LEGAL = /^\W*(?:aviso|confidencial|clausula|este (?:mensaje|correo|e-?mail)|la informacion|en cumplimiento|de (?:conformidad|acuerdo) con|conforme a|(?:politica de )?(?:proteccion de datos|privacidad)|informacion basica|(?:le|les|te|os) informamos|responsable|antes de imprimir|this (?:message|e-?mail)|disclaimer)/;
+const DE_AVISO_LEGAL = /\b(?:confidencial\w*|destinatari\w*|legal(?:es)?|proteccion de datos|privacidad|reglamento|rgpd|lopd\w*|2016\/679|virus|imprimir|recipients?|confidential|privileged)\b/;
 /** El teléfono, la calle, el correo o la web de una firma. */
 const CONTACTO = /^\W*(?:(?:tel|tfno|tlf|telf|telefono|movil|fax|whatsapp)\b[\s.:]*)?\+?\d[\d\s().-]{6,}$|^\W*(?:c\/|calle|avda|avenida|plaza|paseo|carretera|poligono)\b[^?]{0,80}$|^\d{5}\s+[a-z\s()]{2,40}$|^\W*(?:(?:e-?mail|correo|web)\s*:?\s*)?(?:\S+@\S+\.[a-z]+|(?:https?:\/\/|www\.)\S+)$/;
 /** «Ana López», «Bar López»: cada palabra con mayúscula, salvo las de enlace. «Firmamos» no es un nombre. */
@@ -443,7 +445,7 @@ function esNombre(t: string, minimo: number): boolean {
 }
 /** Un segundo control, en la firma: lo que pueda ser interés deja el mensaje para la IA o una persona. */
 const PUEDE_INTERESAR =
-  /\?|\b(?:si|pero|aunque|sin embargo|solo|solamente|salvo|excepto|mejor|precio|presupuesto|cuant[oa]s?|(?:me|nos) interesa|gust\w*|encant\w*|perfect\w*|acept\w*|adelante|vale|espera\w*|quiero|queremos|quisier\w*|querria\w*|necesit\w*|llam\w*|hablamos|mandad\w*|enviad(?!o (?:desde|con))\w*|contad\w*|escribid\w*)\b/;
+  /\?|\b(?:si|pero|aunque|sin embargo|solo|solamente|salvo|excepto|mejor|precio|presupuesto|cuant[oa]s?|(?:me|nos) interesa|gust\w*|encant\w*|perfect\w*|acept\w*|compr\w*|contrat\w*|firmad\w*|web|idea|adelante|vale|espera\w*|quiero|queremos|quisier\w*|querria\w*|necesit\w*|llam\w*|hablamos|mandad\w*|enviad(?!o (?:desde|con))\w*|contad\w*|escribid\w*)\b/;
 
 /**
  * Las primeras frases de lo que escribe, sin saludos ni tildes. Solo las primeras: más abajo van la
@@ -451,6 +453,8 @@ const PUEDE_INTERESAR =
  */
 const primerasFrases = (texto: string): string[] => enFrases(texto).slice(0, 3);
 
+const esEnviadoDesde = (llana: string): boolean => llana.length <= MAX_FIRMA && ENVIADO_DESDE.test(llana) && !PUEDE_INTERESAR.test(llana);
+const esAvisoLegal = (llana: string): boolean => AVISO_LEGAL.test(llana) && DE_AVISO_LEGAL.test(llana);
 const EN_FRASES = /[.!;:\n¿]+|(?<=\?)/;
 const enLlanas = (texto: string): string => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -513,7 +517,9 @@ function rechaza(texto: string): boolean {
   const lineas = texto.split('\n');
   let dice = false;
   for (const [i, linea] of lineas.entries()) {
-    if (ENVIADO_DESDE.test(enLlanas(linea).trim())) return dice;
+    // Debajo de «Enviado desde mi iPhone» también se escribe: «Perdón, sí que la quiero».
+    if (esEnviadoDesde(enLlanas(linea).trim())) continue;
+    if (dice && esAvisoLegal(enLlanas(linea).trim())) return true;
     // Firma sin despedirse: «No, gracias.» y debajo «Ana López». Una sola palabra puede ser «Acepto».
     if (dice && esNombre(linea, 2)) return esFirma(lineas.slice(i));
     const trozos = linea.split(EN_FRASES);
@@ -545,8 +551,8 @@ function vaEnFirma(crudo: string, minimo: number): boolean {
 function esFirma(lineas: readonly string[]): boolean {
   for (const linea of lineas) {
     const l = enLlanas(linea).trim();
-    if (AVISO_LEGAL.test(l) || ENVIADO_DESDE.test(l)) return true;
-    if (esContacto(l)) continue;
+    if (esAvisoLegal(l)) return true;
+    if (esEnviadoDesde(l) || esContacto(l)) continue;
     const trozos = linea.split(EN_FRASES).filter((x) => /[\p{L}\d]/u.test(x));
     if (!trozos.every((x) => vaEnFirma(x, trozos.length > 1 ? 2 : 1))) return false;
   }
