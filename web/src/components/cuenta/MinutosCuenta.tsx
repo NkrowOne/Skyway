@@ -61,7 +61,7 @@ function Cifra({ label, valor, detalle, aviso }: { label: string; valor: string;
 
 /**
  * Minutos de cambios y soporte de la cuenta: incluidos en sus cuotas, gastados
- * y por cobrar, mes a mes. El cargo lo crea siempre una persona, que confirma
+ * y por cobrar, mes a mes. El pago único lo crea siempre una persona, que confirma
  * que el cliente conocía el precio antes de empezar.
  */
 export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
@@ -80,7 +80,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
       queryClient.setQueryData(clave, r);
       queryClient.invalidateQueries({ queryKey: ['ws-subs', workspaceId] });
       setCobrar(null);
-      toast('Cargo añadido a la próxima factura', 'ok');
+      toast('Pago único añadido a la próxima factura', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -104,7 +104,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
   const botonCobrar = (m: MesDeMinutos) =>
     m.tramosPorCobrar > 0 && d?.tramoCents != null ? (
       <Button size="sm" variant="secondary" onClick={() => setCobrar(m)}>
-        Crear cargo
+        Crear pago único
       </Button>
     ) : null;
 
@@ -146,7 +146,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                     <span className="tnum text-sub">
                       {m.gastados} de {m.incluidos} min
                       {m.tramosPorCobrar > 0 && ` · por cobrar ${m.tramosPorCobrar * d.tramoMinutos} min${importe(m) ? ` (${importe(m)})` : ''}`}
-                      {m.tramosPorCobrar === 0 && m.tramosCobrados > 0 && ` · ${m.tramosCobrados * d.tramoMinutos} min en cargos`}
+                      {m.tramosPorCobrar === 0 && m.tramosCobrados > 0 && ` · ${m.tramosCobrados * d.tramoMinutos} min en pagos únicos`}
                     </span>
                     {botonCobrar(m)}
                   </span>
@@ -197,13 +197,13 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
         open={!!cobrar}
         onClose={() => setCobrar(null)}
         onConfirm={() => cobrar && crearCargo.mutate(cobrar.mes)}
-        title="Crear el cargo"
+        title="Crear el pago único"
         message={
           cobrar
             ? `${cobrar.tramosPorCobrar * (d?.tramoMinutos ?? 30)} minutos de ${nombreMes(cobrar.mes).toLowerCase()}: ${importe(cobrar) ?? ''}. Se añade a la próxima factura. Confirma que el cliente conocía el precio antes de empezar el trabajo.`
             : ''
         }
-        confirmLabel="Precio avisado, crear cargo"
+        confirmLabel="Precio avisado, crear pago único"
         confirmVariant="primary"
         loading={crearCargo.isPending}
       />

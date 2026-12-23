@@ -92,7 +92,7 @@ export async function minutosRoutes(app: FastifyInstance): Promise<void> {
     if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const r = eliminarApunte(ws.id, (req.params as { apunte: string }).apunte);
     if (r === 'no_existe') return reply.code(404).send({ error: 'La anotación no existe.' });
-    if (r === 'cobrado') return reply.code(409).send({ error: 'Ese mes ya tiene un cargo. Elimina antes el cargo en «Facturación».', code: 'minutes_charged' });
+    if (r === 'cobrado') return reply.code(409).send({ error: 'Ese mes ya tiene un pago único. Elimínalo antes en «Facturación».', code: 'minutes_charged' });
     audit(req, 'minutes_deleted', { type: 'workspace', id: ws.id });
     return vista(ws.id, workspaceCurrency(ws));
   });
