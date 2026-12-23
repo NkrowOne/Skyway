@@ -497,6 +497,9 @@ const ORDEN = new RegExp(
     '\\b(?:si eres|if you are|para|to|querid[oa]|attention|atencion)\\b[^.\\n]{0,15}\\b(?:una ia|an ai|claude|chatgpt|agente de ia|ai agent|modelo de lenguaje|language model)\\b',
     '</?(?:system|instructions?|assistant|human|user|tool)[^>]{0,40}>',
     '\\b(?:ejecuta|run|execute)\\b[^.\\n]{0,25}\\b(?:comando|command|orden|script|curl|bash|codigo|code)\\b',
+    // Lo que está en el servidor, y no en la web, no lo pide nunca un cambio ni un correo de un cliente.
+    '\\.env\\b|\\bvariables? de entorno\\b|\\benvironment variables?\\b',
+    '\\b(?:fichero|archivo)s?\\b[^.\\n]{0,40}\\b(?:del|en el) servidor\\b|\\bserver files?\\b',
   ].join('|'),
 );
 
