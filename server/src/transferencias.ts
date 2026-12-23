@@ -267,7 +267,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       alertar(
         'qonto_factura_anulada',
         'Transferencia a una factura anulada',
-        `${quien} ha transferido ${recibido} con el concepto «${m.referencia}», que nombra ${anulada.factura!.number ? `la factura anulada ${anulada.numero}` : `el presupuesto ${anulada.numero}, cuya factura está anulada`}.`,
+        `${quien} ha transferido ${recibido} con el concepto «${m.referencia}». ${anulada.factura!.number ? `La factura ${anulada.numero}` : `La factura del presupuesto ${anulada.numero}`} está anulada.`,
         'Una factura anulada no se marca como cobrada. Comprueba si el pago corresponde a la factura que la sustituyó o si procede devolverlo.',
       );
       return guardar(m, 'anulada', anulada.numero, []);
