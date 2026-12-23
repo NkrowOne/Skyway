@@ -2,13 +2,13 @@
   "aviso.js": {
     "repositorio": "NkrowOne/skyway-tools",
     "ruta": "kit/src/cookies/aviso.js",
-    "commit": "c63b0b52dd1710c9532069d94be91050272d9100",
-    "sha256": "32aee1e64e6e146ebe701661c5e21f72c54e747a0dd0e6d1fd301ee328ae9a87"
+    "commit": "489a4df054c29b959ce39c061bce88ada9b9f4e5",
+    "sha256": "92c77e0d76446ae705df339fe9a4ada2053636612f70174e13b2bd865edc5e18"
   },
   "../src/cookies/kit.ts": {
     "repositorio": "NkrowOne/skyway-tools",
     "ruta": "kit/src/cookies/index.ts",
-    "commit": "c63b0b52dd1710c9532069d94be91050272d9100",
-    "sha256": "e5d37d7765a7f8dca78333bf08b74b947cfa6dfc284f7f5e8ae24c1b87ab0d30"
+    "commit": "489a4df054c29b959ce39c061bce88ada9b9f4e5",
+    "sha256": "38e0d277ca8887ab11b3da580423f9a7b75b4c1cb7b9ac879109fca159da81a5"
   }
 }

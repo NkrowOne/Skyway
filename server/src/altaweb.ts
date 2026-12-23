@@ -1455,8 +1455,9 @@ async function cambiarCookies(a: AltaRow, servicio: ServiceRow, resenas: boolean
   let cookies: AjustesCookies | null;
   try {
     cookies = cookiesDe([...paginas.values()], aviso, resenas);
-  } catch (err) {
-    throw new AltaError(409, 'cookies_sin_preparar', (err as Error).message);
+  } catch {
+    // Lo lee el cliente: sin el motivo interno (en salud y abogacía no caben las reseñas).
+    throw new AltaError(409, 'cookies_sin_preparar', 'Esta web no puede mostrar las reseñas de Google. Escríbenos si tienes dudas.');
   }
   const cambiadas = [...paginas].map(([ruta, html]) => [ruta, conAvisoDeCookies(html, a.negocio, cookies)] as const).filter(([ruta, html]) => html !== paginas.get(ruta));
   if (cambiadas.length === 0) return false;

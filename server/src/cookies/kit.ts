@@ -160,7 +160,7 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
   const externas = externasDe(ajustes);
   const conRecuadro = externas.some((id) => id !== "resenas");
   const fecha = new Intl.DateTimeFormat("es-ES", { dateStyle: "long", timeZone: "UTC" }).format(new Date(actualizada));
-  const sinDetectar = externas.length && !detectadas.length ? [[`No se ha detectado ninguna cookie de Google en esta web a ${fecha}. Google puede añadirlas.`]] : [];
+  const sinDetectar = externas.length && !detectadas.length ? [[`En la última comprobación de este contenido, el ${fecha}, Google no guardó ninguna cookie. Puede leer las que ya haya en el navegador y añadir otras.`]] : [];
   const tabla: Cookie[] = [
     ...(delicada ? [] : [{ nombre: CLAVE, gestiona: negocio, finalidad: "Guarda la elección hecha en el aviso de cookies", duracion: `${MESES} meses` }]),
     ...(herramientas.includes("medicion")
@@ -171,10 +171,10 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
   ];
   return [
     {
-      titulo: "Definición",
+      titulo: "Qué son",
       parrafos: [["Las cookies son pequeños archivos que una web guarda en el navegador. Esta política se aplica también a sistemas parecidos, como el almacenamiento del navegador."]],
     },
-    ...(tabla.length || sinDetectar.length ? [{ titulo: "Cookies de esta web", parrafos: sinDetectar, tabla }] : []),
+    ...(tabla.length || sinDetectar.length ? [{ titulo: "Cuáles utiliza esta web", parrafos: sinDetectar, tabla }] : []),
     ...(externas.length
       ? [
           {
@@ -192,11 +192,11 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
         ]
       : []),
     {
-      titulo: delicada ? "Elección" : "Aceptación, rechazo y cambio de la elección",
+      titulo: delicada ? "Cómo elegir" : "Cómo aceptar, rechazar o cambiar la elección",
       parrafos: [
         [
           delicada
-            ? "El contenido de otras empresas no se carga hasta que se pulsa su botón, y el permiso vale solo para esa visita a la página. Las cookies que esas empresas ya hayan guardado se eliminan en los ajustes del navegador."
+            ? "El contenido de otras empresas no se carga hasta que se pulsa su botón. El permiso vale solo para esa visita a la página: para retirarlo, basta con salir de ella o volver a cargarla. Las cookies que esas empresas ya hayan guardado se eliminan en los ajustes del navegador."
             : `Las cookies que necesitan permiso no se utilizan hasta que se aceptan en el aviso. La elección se conserva ${MESES} meses y puede cambiarse en cualquier momento en «Preferencias de cookies», al pie de la página. Al retirar el permiso, esta web elimina sus propias cookies${externas.length ? " y deja de cargar el contenido de otras empresas. Las cookies que esas empresas ya hayan guardado se eliminan en los ajustes del navegador." : ". Los recorridos guardados se eliminan en un máximo de 24 horas."}`,
         ],
       ],
@@ -205,7 +205,9 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
       titulo: "Prueba de la elección",
       parrafos: [
         [
-          `${delicada ? "Cuando se pulsa el botón de un contenido" : "Cuando se aceptan las cookies"}, se guardan un número aleatorio, la fecha, la versión del ${delicada ? "texto" : "aviso"} y las opciones elegidas, sin la dirección IP. Se conserva mientras el permiso sea válido y durante 3 años más, para poder demostrarlo.`,
+          delicada
+            ? "Cuando se pulsa el botón de un contenido, se guardan un número aleatorio, la fecha, la versión del texto y el contenido elegido, sin la dirección IP. Se conservan durante 3 años, para poder demostrarlo."
+            : `Cuando se acepta el aviso${conRecuadro ? " o se pulsa el botón de un contenido" : ""}, se guardan un número aleatorio, la fecha, la versión del texto y las opciones elegidas, sin la dirección IP. Se conservan mientras el permiso sea válido y durante 3 años más, para poder demostrarlo.`,
         ],
         [`Última actualización: ${fecha}.`],
       ],
@@ -213,17 +215,21 @@ export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: C
   ];
 }
 
+/** The last sentence about who receives the data, with Google in the site. */
+const CESION = "Salvo lo indicado en «Contenido de Google», no se ceden datos a terceros, excepto por obligación legal.";
+
 /** What the legal page says about these tools: first about privacy, then as terms of use. */
-export function parrafosLegales(ajustes: AjustesCookies): { privacidad: Apartado[]; condiciones: Apartado[] } {
+export function parrafosLegales(ajustes: AjustesCookies): { privacidad: Apartado[]; condiciones: Apartado[]; cesion?: string } {
   const { herramientas, trato, delicada } = ajustes;
   const deTu = trato === "tu";
   const su = deTu ? "tu" : "su";
   const externas = externasDe(ajustes);
   const que = enumerar(externas.map((id) => (id === "resenas" ? "las reseñas de nuestra ficha" : HERRAMIENTAS[id].que)));
-  const consentimiento = (retirada: string) => `La base jurídica es ${su} consentimiento (artículo 6.1.a del RGPD).${delicada ? "" : ` ${retirada}`}`;
+  const consentimiento = (retirada: string) => `La base jurídica es ${su} consentimiento (artículo 6.1.a del RGPD). ${retirada}`;
   const conRecuadro = externas.some((id) => id !== "resenas");
-  const retirar = `${deTu ? "Puedes" : "Puede"} retirarlo en «Preferencias de cookies».`;
+  const retirar = `${deTu ? "Puedes" : "Puede"} retirarlo ${delicada ? "al salir de la página o volver a cargarla" : "en «Preferencias de cookies»"}.`;
   return {
+    ...(externas.length ? { cesion: CESION } : {}),
     privacidad: [
       ...(herramientas.includes("medicion")
         ? [
@@ -266,6 +272,20 @@ export function parrafosLegales(ajustes: AjustesCookies): { privacidad: Apartado
               ],
             ],
           },
+          ...(externas.includes("resenas")
+            ? [
+                {
+                  titulo: "Reseñas",
+                  parrafos: [
+                    [
+                      "Las reseñas se publican en Google, que decide cuáles se muestran y calcula la nota media. No las seleccionamos ni comprobamos que quien las escribe haya sido cliente ni en qué fecha. ",
+                      ["Cómo trata Google las reseñas", "https://support.google.com/contributionpolicy/answer/7400114"],
+                      ".",
+                    ] as Trozo[],
+                  ],
+                },
+              ]
+            : []),
         ]
       : [],
   };

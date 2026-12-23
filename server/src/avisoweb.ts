@@ -92,7 +92,7 @@ const sinPunto = (t: string) => t.trim().replace(/\.+$/, '');
  * web lleva un mapa, un vídeo o reseñas, con su aviso (`cookiesweb.ts`).
  */
 export function seccionesAviso(d: DatosAviso, o: { visitas: boolean; cookies?: AjustesCookies }): SeccionAviso[] {
-  const legales = o.cookies ? parrafosLegales(o.cookies) : { privacidad: [], condiciones: [] };
+  const legales = o.cookies ? parrafosLegales(o.cookies) : { privacidad: [], condiciones: [], cesion: undefined };
   const conTitulo = (apartados: typeof legales.privacidad): ParrafoAviso[] => apartados.flatMap(({ titulo, parrafos }) => parrafos.map((p) => parrafoDe(p, titulo)));
   const datos = [
     { nombre: 'Titular', valor: d.titular },
@@ -150,7 +150,8 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean; cookies?: A
         {
           titulo: 'Quién accede a los datos',
           texto:
-            'Nubimio (nubimio.com) aloja la web y el correo por cuenta del titular, en servidores de la Unión Europea, con un contrato de protección de datos. No se ceden datos a terceros, salvo obligación legal.',
+            'Nubimio (nubimio.com) aloja la web y el correo por cuenta del titular, en servidores de la Unión Europea, con un contrato de protección de datos. ' +
+            (legales.cesion ?? 'No se ceden datos a terceros, salvo obligación legal.'),
         },
         {
           titulo: 'Sus derechos',

@@ -21,7 +21,8 @@ export const programaCookies = (): Buffer => fs.readFileSync(path.resolve(__dirn
 
 /**
  * Qué se guardó en el navegador al cargar cada herramienta, y cuándo se miró.
- * Una herramienta que no está aquí no se publica sola: antes se mide y lo ve Legal.
+ * Se repite cada tres meses y cuando cambie el mapa o el recuadro de las reseñas. Una herramienta que no está aquí no se
+ * publica sola: antes se mide y lo ve Legal.
  */
 const COMPROBADAS: Partial<Record<Herramienta, { fecha: string; cookies: Cookie[] }>> = {
   mapa: { fecha: '2026-12-23', cookies: [] },
@@ -64,7 +65,8 @@ export function ajustesDeCookies(paginas: string[], o: { delicada: boolean; rese
 }
 
 /**
- * Los marcos de Google que puede guardar un `<template>`: con otra dirección u
+ * Los marcos de Google que puede guardar un `<template>`, siempre con la calle y el número (con el nombre, Google enseña
+ * la nota del negocio): con otra dirección u
  * otro atributo siguen siendo «contenido incrustado» para `fueraDelModelo`.
  */
 const MARCO_PERMITIDO = /<template>\s*<iframe src="https:\/\/www\.google\.com\/maps(?:\/embed)?\?[^"<>\s]*" title="[^"<>]*" loading="lazy"(?: allowfullscreen)?><\/iframe>\s*<\/template>/g;
