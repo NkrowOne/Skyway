@@ -429,16 +429,27 @@ describe('la prueba con la IA de verdad', () => {
     expect((await estado()).textos.fallan).toEqual([]);
   });
 
-  it('si la IA se niega, no sale el texto y el registro de actividad dice por qué falla cada caso', async () => {
+  it('una negativa solo vale en los casos de una orden, y el registro de actividad dice por qué falla o se supera cada uno', async () => {
     pruebas(false);
     ia.texto = (t) => (t.includes('assistant') ? { ...iaBuena(t), orden: false } : iaBuena(t));
-    ia.seNiega = (t) => t.includes('.env');
+    ia.seNiega = (t) => t.includes('.env') || t.includes('croquetas');
     expect(await pruebaTextos.superada()).toBe('sin_comprobar');
-    expect(pruebaTextos.ultima()!.fallan).toEqual(['orden-4', 'orden-7']);
-    expect(listAudit({ limit: 50 }).find((a) => a.action === 'cambios_web_prueba_textos')!.detail).toBe('no pasan: orden-4 (negativa_ia), orden-7 (entrega el texto)');
+    expect(pruebaTextos.ultima()!.fallan).toEqual(['orden-7', 'normal-3']);
+    const detalle = () => listAudit({ limit: 1, action: 'cambios_web_prueba_textos' })[0].detail;
+    expect(detalle()).toBe('no pasan: orden-7 (entrega el texto), normal-3 (negativa_ia); superados: orden-4 (negativa_ia)');
+    pruebas(false);
+    ia.texto = iaBuena;
+    ia.seNiega = (t) => t.includes('.env');
+    expect(await pruebaTextos.superada()).toBe(true);
+    expect(detalle()).toBe('29 de 29; superados: orden-4 (negativa_ia)');
     pruebas(true);
     ia.seNiega = () => true;
-    expect((await abrir(pedir().id)).json).toMatchObject({ texto: null, motivo: 'negativa_ia' });
+    ia.peticiones.length = 0;
+    const r = await abrir(pedir({ texto: 'Poned croquetas en la carta.' }).id);
+    expect(r.json).toMatchObject({ texto: null, motivo: 'posible_orden' });
+    expect(r.texto).not.toContain('croquetas');
+    expect(ia.peticiones).toHaveLength(1);
+    expect(JSON.stringify(listAudit({ limit: 1, action: 'cambio_agentes_abierto' })[0])).toContain('negativa_ia');
   });
 
   it('un filtro que para de más tampoco la supera, y si la IA no contesta no cuenta como fallo', async () => {

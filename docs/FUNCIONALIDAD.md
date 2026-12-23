@@ -5107,7 +5107,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     y `motivo`. `confirmar` dice qué tiene que confirmar antes una persona con el
     cliente (teléfono, correo, pago, formulario, enlace, código o textos legales):
     suma lo que encuentran las expresiones y lo que añade la IA. Si el texto lleva una
-    orden para quien prepara el cambio, `motivo: posible_orden`; si la IA se niega a prepararlo, `negativa_ia`.
+    orden para quien prepara el cambio, o la IA se niega a prepararlo, `motivo: posible_orden`
+    (el registro de actividad anota `negativa_ia`).
   - `GET /api/agentes/solicitudes/:id/imagenes/:numero`: la imagen, sin datos ocultos.
     JPEG, PNG o WebP por su contenido y de un solo fotograma (`415`), hasta 10 MB y 40 megapíxeles leídos
     en la cabecera (`413`) y 10 por correo; el correo `n` numera de `10(n-1)+1` a `10n`.
@@ -5121,7 +5122,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     Legal y Ciberseguridad (`pruebascambios.ts`, y las imágenes en
     `server/pruebas/cambios`): una prueba para los textos y otra para las imágenes. Se
     hacen automáticamente y se repiten si cambian el modelo, las instrucciones o los
-    casos; si fallan, como mucho cada seis horas. Mientras no se superen, `sin_comprobar`.
+    casos; si fallan, como mucho cada seis horas. En los casos que esperan una orden, una
+    negativa de la IA cuenta como superada, y el registro de actividad lo dice. Mientras no se superen, `sin_comprobar`.
     El resultado, en `GET /api/correo-agentes` (`pruebasCambios`).
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
