@@ -114,6 +114,7 @@ cmd_horaria() {
   localizar_mailway
   reanudar_olvidados
   exigir_servidor_activo horaria || return 0
+  apartar_correo_trasladado
   local fallidas=0
   una_horaria ultimaHoraria hacer_horaria "de Skyway" || fallidas=1
   # El correo va aparte y después: si falla o no hay Mailway, la de Skyway ya está hecha.

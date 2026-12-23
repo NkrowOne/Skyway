@@ -18,6 +18,7 @@ import { triggerDeploy } from './deploy/deployer';
 import { apiHeadSha, parseGithubSlug } from './github/client';
 import { resolveGitToken } from './github/resolve';
 import { dockerAvailable } from './docker/client';
+import { enOtroServidor } from './enotroservidor';
 import { siActivo } from './esperavigia';
 import { markManualAction } from './monitor';
 import { GitConfig, ProjectRow } from './types';
@@ -178,11 +179,15 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const projects = listProjects();
   const servicesByProject = listServicesForProjects(projects.map((p) => p.id));
   for (const project of projects) {
+    const fuera = enOtroServidor(project.id) !== null;
     for (const service of servicesByProject.get(project.id) ?? []) {
       if (service.type !== 'git') continue;
       const cfg = service.config as GitConfig;
       if (cfg.autoDeploy === false) continue;
       active.add(service.id);
+      // Lo atiende otro servidor: no se consulta, pero se conserva su último
+      // commit. Si vuelve, se despliega lo que haya cambiado entretanto.
+      if (fuera) continue;
       targets.push({
         id: service.id,
         name: service.name,

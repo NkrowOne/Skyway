@@ -15,6 +15,7 @@
 import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
+import { enOtroServidor } from './enotroservidor';
 import { FICHA_SIN_WEB, tituloDe } from './paginaerror';
 import { ProjectRow, ServiceRow } from './types';
 import { recortarTexto } from './util';
@@ -39,6 +40,8 @@ export const MAILWAY_SETTING = {
   previousHosts: 'mailway.previousHosts',
   /** Nombres de marca blanca de todos los clientes, en cualquier estado (última lista buena, JSON). */
   whitelabelHosts: 'mailway.whitelabelHosts',
+  /** `no`: la cuenta Nubimio de ese Mailway la lleva otro Skyway (ver `cuentanubimio.ts`). */
+  cuenta: 'mailway.cuenta',
 } as const;
 
 /**
@@ -535,7 +538,8 @@ export function hostOf(url: string | null | undefined): string | null {
  * dentro evita salir a internet y volver a entrar por Traefik en cada petición.
  * El proyecto de Mailway es de la plataforma: sus servicios siguen en
  * `skyway-edge` aunque los demás proyectos tengan su propia red de borde
- * (`redDeBordeDeseada` en redesborde.ts).
+ * (`redDeBordeDeseada` en redesborde.ts). Con el correo en otro servidor no hay
+ * dirección interna: lo que quede aquí es la copia parada.
  */
 export function internalPanelUrl(serviceId: string | null): string | null {
   if (!serviceId) return null;
@@ -546,8 +550,14 @@ export function internalPanelUrl(serviceId: string | null): string | null {
   const port = Number(cfg.port);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
   const project = getProject(service.project_id);
-  if (!project) return null;
+  if (!project || enOtroServidor(project.id)) return null;
   return `http://${containerName(project, service)}:${port}`;
+}
+
+/** El correo se ha trasladado a otro servidor (`docs/MUDANZA.md`): este lo sigue gobernando por su URL pública. */
+export function correoEnOtroServidor(): boolean {
+  const project = mailwayProject();
+  return !!project && enOtroServidor(project.id) !== null;
 }
 
 /**

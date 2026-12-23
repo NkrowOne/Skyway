@@ -1272,6 +1272,8 @@ En el servidor donde corre Skyway:
   ${C_ACC}skyway copias${C_RESET} [orden]           Copias externas cifradas en S3 (Backblaze B2…) de Skyway, sus
                                    proyectos y Mailway: copiar, restaurar todo o por partes,
                                    kit para guardar en local (con sudo; «skyway copias ayuda»)
+  ${C_ACC}skyway mudanza${C_RESET} [orden]          Pasar una web, el correo o todo a otro servidor, con vuelta atrás
+                                   (con sudo; «skyway mudanza ayuda»)
 
 Opciones:
   -f, --follow   Sigue el despliegue hasta que termina (deploy, rewind)
@@ -1298,6 +1300,10 @@ main() {
   # token: trabaja con Docker en el propio servidor, aunque el panel no responda.
   if [[ "${1:-}" == copias ]]; then
     shift
+    exec bash "$(dirname "$SELF")/copias/copias.sh" "$@"
+  fi
+  # El traslado de un proyecto a otro servidor se hace con esas mismas copias.
+  if [[ "${1:-}" == mudanza ]]; then
     exec bash "$(dirname "$SELF")/copias/copias.sh" "$@"
   fi
   # Igual con las órdenes que llegan desde el panel (scripts/ordenes/ordenes.sh).

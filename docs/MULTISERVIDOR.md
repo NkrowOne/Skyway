@@ -32,6 +32,7 @@ una dirección y un token, no reescribir nada.
 | El token de cada servidor se guarda cifrado y no se vuelve a enseñar | `servers.token_enc`, cifrado con el fichero `servers.key` de la carpeta de datos |
 | Mailway en otro servidor | ya funciona: Ajustes → Correo (Mailway), con la dirección pública y su token |
 | La web pública en otro servidor | ya funciona: variables `SKYWAY_URL` y `SKYWAY_PORTAL_KEY` de la web |
+| Pasar un proyecto, el correo o el servidor entero a otra máquina, con copia previa, cambio de DNS y vuelta atrás | `sudo skyway mudanza` ([MUDANZA.md](MUDANZA.md)) |
 | Nombres antiguos del panel que siguen respondiendo durante un cambio | `SKYWAY_DOMAIN_EXTRA` |
 
 El registro es deliberadamente informativo: saber dónde vive cada cliente y enterarse cuando un
@@ -41,10 +42,11 @@ nodo cae es lo primero que hace falta, y es lo que hoy está construido y probad
 
 1. **Sacar el correo a su servidor.** Es el primer reparto que hace cualquier empresa de
    alojamiento: la reputación de la IP de correo no debe depender de lo que hagan las webs, y un
-   pico de una web no debe retrasar el correo. Mailway se instala en modo autónomo
-   (`docs/DESPLIEGUE-SKYWAY.md` de Mailway), se conecta en Ajustes → Correo (Mailway) y se da de
-   alta en Red para vigilarlo. Los clientes no notan nada si se conservan los nombres
-   (`mail.`, `webmail.`).
+   pico de una web no debe retrasar el correo. El servidor nuevo lleva **su propio Skyway, sin
+   clientes, con Mailway dentro**: Mailway en modo autónomo se queda sin copias externas, sin las
+   órdenes del panel y sin las rutas de los webmail de marca. Se pasa con
+   `skyway mudanza` ([MUDANZA.md](MUDANZA.md), §3) y se da de alta en Red para vigilarlo. Los
+   nombres (`mail.`, `webmail.`) se conservan y los clientes no cambian nada.
 2. **Copias fuera del servidor.** Antes de un segundo nodo de webs: copias de `/data` de Skyway
    y de Mailway en otro proveedor (objeto S3 o MinIO en otra máquina). Un segundo servidor sin
    copias externas reparte la carga, pero no el riesgo.
@@ -70,9 +72,10 @@ Nada de esto está hecho. Está escrito para que el siguiente paso tenga dueño 
    bloque (webs, correo, IA), así que el cambio es de dónde se lee, no de forma.
 4. **Consumo y facturación de nodos.** El control factura; los nodos miden. Falta la recogida
    periódica del uso de cada nodo (CPU·h, memoria, tráfico) para las cuotas por uso.
-5. **Mover una cuenta entre servidores.** Hoy es manual: copia de datos, despliegue en el
-   destino, cambio de DNS y marcar el servidor nuevo en la ficha. El asistente «Cambiar de
-   dominio» ya resuelve la parte de DNS y redirecciones; falta la de datos.
+5. **Mover una cuenta entre servidores.** Un proyecto ya se pasa con sus datos y sus direcciones
+   (`skyway mudanza`, [MUDANZA.md](MUDANZA.md)). Falta la cuenta: mientras los puntos 1 y 3 estén
+   pendientes, el proyecto de un cliente no se puede trasladar. Hace falta además que el corte por
+   impago, la baja y la supresión de datos lleguen al otro servidor; hoy solo esperan y avisan.
 6. **Alta disponibilidad del control.** Skyway usa SQLite en un volumen: es simple y fiable,
    pero es un solo punto. Opciones, de menos a más: copia continua del fichero a otro servidor
    (por ejemplo con Litestream) y arranque manual en frío; después, IP flotante del proveedor.

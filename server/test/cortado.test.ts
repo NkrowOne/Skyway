@@ -44,6 +44,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { cortesImpagoTick, programarCorte } from '../src/corteimpago';
 import { corteDeServicio, TEXTOS_CORTE } from '../src/cortado';
+import { marcarEnOtroServidor } from '../src/enotroservidor';
 import {
   closeDb,
   createDeployment,
@@ -290,6 +291,20 @@ describe('web cortada por impago', () => {
     } finally {
       setSetting(MAILWAY_SETTING.serviceId, '');
     }
+  });
+
+  it('con la web en otro servidor el corte no se da por hecho, y al pagar termina', async () => {
+    const c = await cuenta();
+    marcarEnOtroServidor(c.p.id, { servidor: '203.0.113.9', desde: Date.now(), enMarcha: [] });
+    programarCorte(c.ws.id, 'suspendido');
+    const corte = () => negocioGet<{ web_hecho: number; ultimo_error: string }>('SELECT web_hecho, ultimo_error FROM cortes_impago WHERE workspace_id = ?', c.ws.id);
+    await vi.waitFor(async () => {
+      await cortesImpagoTick();
+      expect(corte()).toEqual({ web_hecho: 0, ultimo_error: 'web: El proyecto «Web» está en otro servidor: hay que detenerlo allí.' });
+    });
+    expect(docker.acciones).toEqual([]);
+    await llevarA(c.ws.id, 'activo');
+    expect(corte()).toBeUndefined();
   });
 
   it('un servicio parado por su dueño antes del impago sigue parado al pagar', async () => {

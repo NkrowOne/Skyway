@@ -24,6 +24,7 @@ import {
   sondeo,
   telefonoRegistrador,
   titularDeCuenta,
+  probarDondominio,
   saldoDondominio,
   saldoDondominioTick,
   topeDominioCents,
@@ -246,6 +247,8 @@ describe('saldo de Dondominio rechazado', () => {
     const v = vistaAjustesRegistrador().dondominio;
     expect(v.saldo).toBeNull();
     expect(v.saldoError).toContain('IP no autorizada');
+    // Lo que pregunta un traslado, sin la clave en el motivo.
+    await expect(probarDondominio()).rejects.toThrow('IP no autorizada ***');
     expect(JSON.stringify(v) + abiertos()[0].message).not.toContain(DD_CLAVE);
     expect(abiertos()).toHaveLength(1);
 

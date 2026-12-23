@@ -23,7 +23,9 @@
  */
 import crypto from 'crypto';
 import { brandName } from './brandmail';
+import { getSetting } from './db';
 import {
+  MAILWAY_SETTING,
   MailwayError,
   cachedInfo,
   createClientSso,
@@ -195,7 +197,10 @@ function huellaActual(url: string, nombre: string): string {
  */
 export async function conectarCuentaEnMailway(): Promise<'conectada' | 'sin-cambios' | 'no-aplica'> {
   const publica = skywayPublicUrl();
-  if (!publica || !mailwayConfigured()) return 'no-aplica';
+  // El Skyway que solo cuida el servidor de correo también está conectado con
+  // Mailway. Si se presentara, los dos se quitarían el puesto cada pocos minutos
+  // y nadie podría acceder con su cuenta.
+  if (!publica || !mailwayConfigured() || getSetting(MAILWAY_SETTING.cuenta) === 'no') return 'no-aplica';
   let url: string;
   try {
     // Solo el origen: es lo que admite Mailway, y el panel vive en la raíz.

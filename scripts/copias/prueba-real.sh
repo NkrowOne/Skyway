@@ -573,7 +573,9 @@ bash "$COPIAS" horaria --auto > "$TMP/espera.log" 2>&1 && bash "$COPIAS" copia -
 comprobar "y dicen por qué" test "$(grep -c 'está en espera: no se hacen copias' "$TMP/espera.log")" = 2
 comprobar "El panel lo muestra, y no como un fallo" jq -e '(.sinCopias.motivo | contains("está en espera")) and .ultima.resultado != "fallida"' "$DATOS/copias/estado.json"
 comprobar "Pedida a mano, falla y lo dice" bash -c "! bash '$COPIAS' copia > '$TMP/espera-mano.log' 2>&1 && grep -q 'está en espera' '$TMP/espera-mano.log'"
-comprobar "La de una mudanza sí se puede hacer" bash -c "bash '$COPIAS' copia --simular --motivo mudanza 2>/dev/null | grep -q datos-skyway"
+bash "$COPIAS" copia --simular --motivo mudanza > "$TMP/plan-mudanza.log" 2>/dev/null || true
+comprobar "La de una mudanza sí se puede hacer" grep -q datos-skyway "$TMP/plan-mudanza.log"
+comprobar "y no espera a GitHub: va sin el código de las webs" bash -c "! grep -q '\"tipo\":\"repositorio\"' '$TMP/plan-mudanza.log'"
 docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm /v/en-espera.json
 # El nombre público del panel (SKYWAY_DOMAIN) lo contesta un doble.
 mkdir -p "$TMP/bin-curl"

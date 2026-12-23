@@ -1,0 +1,83 @@
+name: Mudanza
+
+# Los traslados entre dos servidores (docs/MUDANZA.md), con Skyway, PostgreSQL,
+# restic y Mailway de verdad dentro de contenedores, y cortados en cada paso. El
+# de un proyecto corre cuando cambia algo de lo que usa; el del correo y el del
+# servidor entero tardan más: cada semana y a mano.
+on:
+  push:
+    branches: [main]
+    paths: &rutas
+      - 'scripts/copias/**'
+      - 'server/src/tools/mudanza.ts'
+      - 'server/src/tools/copias.ts'
+      - 'server/src/tools/espera.ts'
+      - 'server/src/dnsservidor.ts'
+      - 'server/src/enotroservidor.ts'
+      - 'server/src/puertoscorreo.ts'
+      - 'server/src/trasladocertificados.ts'
+      - 'server/src/trasladoproyecto.ts'
+      - 'server/src/trasreinicio.ts'
+      - 'docker-compose.yml'
+      - '.github/workflows/mudanza.yml'
+  pull_request:
+    paths: *rutas
+  schedule:
+    - cron: '47 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mudanza-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  avisos:
+    name: avisos entre los dos servidores
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/copias/prueba-mudanza-avisos.sh
+
+  proyecto:
+    name: un proyecto (${{ matrix.parte }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [traslado, cortes, fallos]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo bash scripts/copias/prueba-mudanza.sh ${{ matrix.parte }}
+
+  # Sin «name»: cuando no toca, GitHub enseñaría la expresión sin resolver.
+  completa:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [cortes, correo, servidor]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Si su repositorio pasa a privado, este paso necesitará un token de lectura.
+      - name: Código de Mailway
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NkrowOne/Mailway
+          path: .mailway
+          persist-credentials: false
+      - run: |
+          mv .mailway "$RUNNER_TEMP/mailway"
+          sudo bash scripts/copias/prueba-mudanza-correo.sh --mailway "$RUNNER_TEMP/mailway" ${{ matrix.parte }}
