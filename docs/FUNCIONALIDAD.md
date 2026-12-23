@@ -5625,6 +5625,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/analytics?days=`, `/analytics/:id?days=` | auth | analítica completa de las webs propias: resumen y detalle ([ANALITICA.md](ANALITICA.md)); 404 si la web no la tiene |
 | GET | `/analytics/:id/visits?days=&page=&contact=1&path=`, `/analytics/:id/visits.csv?days=` | auth | visitas una a una, con sus pasos, y su descarga |
 | GET, DELETE | `/analytics/:id/visitors/:number` | admin | datos de un número de visitante y su borrado (solicitudes de acceso y supresión) |
+| GET | `/analytics/:id/consents?number=` | admin | prueba del permiso de cookies de una web (`config.pruebaCookies`), con el texto de cada versión del aviso; con `number`, la de un número |
 
 ### 7.10 Dominios, estado público, importación y webhooks
 | Método | Ruta | Nivel | Descripción |

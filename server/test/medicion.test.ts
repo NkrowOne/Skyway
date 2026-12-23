@@ -17,6 +17,7 @@ import { datosDeVisitante, detalle, resumen, visitas, visitasCsv } from '../src/
 import { escribirCompartido, leerCompartido } from '../src/medicion/fichero';
 import { SIN_ZONAS, localizador, reducir } from '../src/medicion/geo';
 import { equipoDe } from '../src/medicion/navegador';
+import { PruebaCookies, huellaDe } from '../src/medicion/prueba';
 import { Recogida, WebMedida } from '../src/medicion/recogida';
 import { HORAS, PLAZOS_MEDICION, TOPES } from '../src/medicion/topes';
 
@@ -24,12 +25,15 @@ const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KH
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
 const WEB: WebMedida = { id: 'svc_1', cuenta: 'wsp_1', hosts: ['nubimio.test', 'www.nubimio.test'], rutas: ['/', '/servicios', '/gracias'] };
 const AJENA: WebMedida = { id: 'svc_2', cuenta: 'wsp_2', hosts: ['ajena.test'], rutas: [] };
+/** Solo guarda la prueba del permiso de cookies. */
+const CON_MAPA: WebMedida = { id: 'svc_3', cuenta: 'wsp_3', hosts: ['mapa.test'], rutas: [], prueba: true, soloPrueba: true };
 const SECRETO = 'aB3dE5gH7jK9mN1pQ2rS';
 const MEDICION = path.resolve(__dirname, '../medicion');
 
 let dir = '';
 let a: Almacen;
 let recogida: Recogida;
+let prueba: PruebaCookies;
 let servidor: http.Server;
 let puerto = 0;
 const topes = { ...TOPES };
@@ -37,7 +41,8 @@ const topes = { ...TOPES };
 beforeAll(async () => {
   servidor = crearServidor({
     get recogida() { return recogida; },
-    webDe: (h) => [WEB, AJENA].find((w) => w.hosts.includes(h)),
+    get prueba() { return prueba; },
+    webDe: (h) => [WEB, AJENA, CON_MAPA].find((w) => w.hosts.includes(h)),
     esProxy: (ip) => ip === '127.0.0.1',
     programa: fs.readFileSync(path.join(MEDICION, 'medir.js')),
   });
@@ -52,6 +57,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'medicion-'));
   a = abrirAlmacen(dir);
   recogida = new Recogida(a, (ip) => (ip === '80.0.0.1' ? { pais: 'ES', provincia: 'SE' } : SIN_ZONAS(ip)));
+  prueba = new PruebaCookies(a, () => recogida.lleno);
 });
 afterAll(() => {
   cerrarAlmacen(a);
@@ -547,5 +553,158 @@ describe('la carpeta común con el medidor', () => {
     } finally {
       fs.rmSync(otra, { recursive: true, force: true });
     }
+  });
+});
+
+describe('la prueba del permiso de cookies', () => {
+  const TEXTO = 'Con su permiso, esta web muestra el mapa de Google.';
+  const V = huellaDe(TEXTO);
+  let k = 0;
+  const nuevo = () => (k += 1).toString(16).padStart(32, '0');
+  const probar = (m: unknown, cab: Record<string, string | undefined> = {}) =>
+    pedir('POST', '/.nubimio/p', typeof m === 'string' ? m : JSON.stringify(m), { Host: 'mapa.test', ...cab });
+  const si = (mas: object = {}) => ({ t: 'si', n: nuevo(), v: V, o: ['externo'], ...mas });
+  const filas = () => a.medicion.prepare('SELECT * FROM pruebas_cookies ORDER BY numero').all() as Record<string, unknown>[];
+  const textos = () => a.medicion.prepare('SELECT web, version, texto FROM textos_aviso').all();
+
+  it('guarda el permiso y pide el texto una sola vez; ni lee ni crea cookies, ni guarda la IP o el navegador', async () => {
+    const m = si({ o: ['publicidad', 'externo', 'externo'] });
+    const r = await probar(m, { Cookie: `nubimio_visitante=${'a'.repeat(32)}` });
+    expect([r.status, r.texto, r.cookie]).toEqual([200, '{"texto":true}', undefined]);
+    expect(filas()).toEqual([{ numero: m.n, web: 'svc_3', cuenta: 'wsp_3', version: V, opciones: 'externo,publicidad', una_vez: 0, at: expect.any(Number), retirado_at: null }]);
+    const t = await probar({ t: 'texto', v: V, x: TEXTO });
+    expect([t.status, t.texto]).toEqual([204, '']);
+    expect(textos()).toEqual([{ web: 'svc_3', version: V, texto: TEXTO }]);
+    expect((await probar(si())).status).toBe(204);
+    const guardado = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'latin1')).join('');
+    for (const mal of ['80.0.0.1', 'Mozilla', 'a'.repeat(32)]) expect(guardado).not.toContain(mal);
+    expect(cuenta('totales_dia', 'medicion')).toBe(0);
+  });
+
+  it('un número repetido no cambia nada, ni desde otra web; retirar pone la fecha una vez y no vale para el botón', async () => {
+    const m = si();
+    await probar(m);
+    const antes = filas();
+    expect((await probar({ ...m, o: ['analitica'] })).texto).toBe('{"texto":true}');
+    expect(filas()).toEqual(antes);
+    const otra: WebMedida = { ...CON_MAPA, id: 'svc_4' };
+    prueba.recibir({ web: otra, ip: '1.1.1.1', cuerpo: JSON.stringify({ t: 'no', n: m.n }) });
+    expect(prueba.recibir({ web: otra, ip: '1.1.1.1', cuerpo: JSON.stringify(m) })).toEqual({});
+    expect(filas()).toEqual(antes);
+    await probar({ t: 'no', n: m.n });
+    const retirado = filas()[0].retirado_at;
+    expect(retirado).toEqual(expect.any(Number));
+    await probar({ t: 'no', n: m.n });
+    expect(filas()[0].retirado_at).toBe(retirado);
+    const boton = si({ r: 1 });
+    await probar(boton);
+    await probar({ t: 'no', n: boton.n });
+    expect(filas().find((f) => f.numero === boton.n)).toMatchObject({ una_vez: 1, retirado_at: null });
+  });
+
+  it('el número de un permiso de cookies nunca vale para medir', async () => {
+    Object.assign(CON_MAPA, { soloPrueba: undefined });
+    try {
+      const m = si();
+      await probar(m);
+      expect((await enviar({ t: 'numero' }, con(m.n, { Host: 'mapa.test' }))).texto).toBe('{"n":null}');
+      await enviar(pagina('/'), con(m.n, { Host: 'mapa.test' }));
+      recogida.guardar();
+      expect(cuenta('visitas')).toBe(0);
+    } finally {
+      Object.assign(CON_MAPA, { soloPrueba: true });
+    }
+  });
+
+  it('cada web, solo sus rutas: sin analítica no hay programa ni envíos, y sin el registro no hay prueba', async () => {
+    expect((await pedir('GET', '/.nubimio/medir.js', undefined, { Host: 'mapa.test' })).status).toBe(404);
+    expect((await enviar({ t: 'si', v: '1' }, { Host: 'mapa.test' })).status).toBe(404);
+    expect((await probar(si(), { Host: 'nubimio.test' })).status).toBe(404);
+    expect((await pedir('GET', '/.nubimio/p', undefined, { Host: 'mapa.test' })).status).toBe(404);
+    expect(filas()).toEqual([]);
+  });
+
+  it('lo que no cumple el contrato se descarta sin que se note', async () => {
+    const malos: [unknown, Record<string, string | undefined>?][] = [
+      ['{'], [si({ n: 'x' })], [si({ v: '1' })], [si({ o: [] })], [si({ o: ['tecnica'] })], [si({ r: 0 })], [si({ ip: '1.1.1.1' })],
+      [si(), { Origin: 'https://otra.test' }], [si(), { Origin: undefined }], [si(), { 'Sec-Fetch-Site': 'cross-site' }], [si(), { 'Content-Type': 'text/plain' }],
+      [{ t: 'si', n: nuevo(), v: V, o: ['externo'], x: 'y'.repeat(TOPES.bytesPrueba) }],
+    ];
+    for (const [m, cab] of malos) expect(await probar(m, cab), JSON.stringify(m).slice(0, 80)).toMatchObject({ status: 204, texto: '' });
+    expect(filas()).toEqual([]);
+  });
+
+  it('el texto solo se guarda si es el de una versión aceptada, cabe y no se pasa de los topes', async () => {
+    await probar({ t: 'texto', v: V, x: TEXTO });
+    expect(textos()).toEqual([]);
+    await probar(si());
+    await probar({ t: 'texto', v: V, x: 'otro texto' });
+    const largo = 'ñ'.repeat(TOPES.bytesTexto / 2 + 1);
+    await probar(si({ v: huellaDe(largo) }));
+    await probar({ t: 'texto', v: huellaDe(largo), x: largo });
+    expect(textos()).toEqual([]);
+    TOPES.textosWebDia = 1;
+    await probar({ t: 'texto', v: V, x: TEXTO });
+    const segundo = async () => {
+      await probar(si({ v: huellaDe('dos') }));
+      await probar({ t: 'texto', v: huellaDe('dos'), x: 'dos' });
+      return textos().length;
+    };
+    expect(await segundo()).toBe(1);
+    a.medicion.exec(`UPDATE textos_aviso SET at = at - ${2 * 86_400_000}`);
+    TOPES.textosWeb = 1;
+    expect(await segundo()).toBe(1);
+    TOPES.textosWeb = 2;
+    expect(await segundo()).toBe(2);
+  });
+
+  it('topes por IP y por web, y con el fichero lleno; retirar se atiende siempre', async () => {
+    const m = si();
+    await probar(m);
+    TOPES.pruebasWebMinuto = 2;
+    await probar(si(), { 'X-Forwarded-For': '80.0.0.2' });
+    await probar(si(), { 'X-Forwarded-For': '80.0.0.3' });
+    expect(filas()).toHaveLength(2);
+    a.medicion.exec('UPDATE pruebas_cookies SET at = at - 120000');
+    TOPES.pruebasWebDia = 2;
+    await probar(si());
+    expect(filas()).toHaveLength(2);
+    TOPES.pruebasWebDia = 100;
+    recogida.lleno = true;
+    await probar(si());
+    expect(filas()).toHaveLength(2);
+    recogida.lleno = false;
+    // Los topes por IP se fijan al arrancar.
+    Object.assign(TOPES, { pruebasHora: 1, enviosMinuto: 3 });
+    prueba = new PruebaCookies(a, () => recogida.lleno);
+    await probar(si());
+    a.medicion.exec('UPDATE pruebas_cookies SET at = at - 120000');
+    await probar(si());
+    expect(filas()).toHaveLength(3);
+    for (let i = 0; i < 3; i++) await probar(m);
+    recogida.lleno = true;
+    await probar({ t: 'no', n: m.n });
+    expect(filas().find((f) => f.numero === m.n)!.retirado_at).toEqual(expect.any(Number));
+  });
+
+  it('se borra 3 años después de terminar, con su texto; eliminar la web lo borra todo', async () => {
+    const [vale, retirado, boton] = [si(), si(), si({ r: 1, v: huellaDe('boton') })];
+    for (const m of [vale, retirado, boton]) await probar(m);
+    await probar({ t: 'texto', v: V, x: TEXTO });
+    await probar({ t: 'texto', v: huellaDe('boton'), x: 'boton' });
+    await probar({ t: 'no', n: retirado.n });
+    const dentroDe = (dias: number) => Date.now() + dias * 86_400_000;
+    await purgar(a, dentroDe(3 * 365 - 2));
+    expect(filas()).toHaveLength(3);
+    await purgar(a, dentroDe(3 * 366 + 2));
+    expect(filas().map((f) => f.numero)).toEqual([vale.n]);
+    expect(textos()).toEqual([{ web: 'svc_3', version: V, texto: TEXTO }]);
+    expect(websGuardadas(a)).toEqual(['svc_3']);
+    await purgar(a, dentroDe(4 * 366 + 2));
+    expect([filas(), textos()]).toEqual([[], []]);
+    await probar(si());
+    await probar({ t: 'texto', v: V, x: TEXTO });
+    await borrarWeb(a, 'svc_3');
+    expect([filas(), textos(), websGuardadas(a)]).toEqual([[], [], []]);
   });
 });

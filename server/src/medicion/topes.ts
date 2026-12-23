@@ -14,6 +14,15 @@ export const TOPES = {
   /** Por web y día. */
   permisosDia: 2000,
   visitasDia: 5000,
+  /** La prueba del permiso de cookies (`prueba.ts`): por IP, y por web. */
+  pruebasHora: 60,
+  pruebasWebMinuto: 60,
+  pruebasWebDia: 2000,
+  /** El texto de cada versión del aviso, y el envío que lo lleva. */
+  bytesTexto: 6 * 1024,
+  bytesPrueba: 8 * 1024,
+  textosWeb: 50,
+  textosWebDia: 5,
   rutasDia: 200,
   origenesDia: 60,
   campanasDia: 60,

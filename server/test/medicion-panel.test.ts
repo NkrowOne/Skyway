@@ -19,6 +19,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, initDb, insertApiToken, listAlerts, negocioRun, setSetting, updateService } from '../src/db';
 import { registrarAceptacionesLegales } from '../src/legal';
 import { cerrarAlmacen } from '../src/medicion/almacen';
+import { PruebaCookies, huellaDe } from '../src/medicion/prueba';
 import { Recogida } from '../src/medicion/recogida';
 import { SIN_ZONAS } from '../src/medicion/geo';
 import { Consultor } from '../src/medicion/consultor';
@@ -187,6 +188,55 @@ describe('qué webs miden', () => {
     const publicado = await app.inject({ url: '/api/traefik/mailway' });
     expect(publicado.json().http.services['skyway-medidor']).toEqual({ loadBalancer: { servers: [{ url: 'http://skyway-medidor:4010' }] } });
     expect(configuracionDeMedicion([])).toEqual({});
+  });
+});
+
+describe('la prueba del permiso de cookies', () => {
+  const activar = (id: string, token: string, valor = true) => llamar('PATCH', `/api/services/${id}`, token, { config: { pruebaCookies: valor } });
+
+  it('la activa un administrador, también en la web de un cliente y sin analítica; solo abre su ruta', async () => {
+    const cliente = createWorkspaceRow('Con mapa');
+    const p = createProject('Con mapa', 'con-mapa', cliente.id);
+    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', cliente.id, p.id);
+    registrarAceptacionesLegales(cliente.id, { encargo: { id: 'encargo', titulo: 'Contrato', version: '1.2', url: 'https://nubimio.test/c' } as never }, { via: 'client_portal', ip: '', ua: '', nombre: '', userId: null, quoteId: null });
+    const s = crear(p, 'web', 'mapa.test', { visitas: false });
+    expect((await activar(web.id, duena)).status).toBe(403);
+    expect((await activar(s.id, admin)).status).toBe(200);
+    expect(websActivas().find((w) => w.id === s.id)).toEqual({ id: s.id, cuenta: cliente.id, hosts: ['mapa.test', 'www.mapa.test'], rutas: [], prueba: true, soloPrueba: true });
+    const c = configuracionDeMedicion().http!;
+    const suyos = (Object.values(c.routers!) as { rule: string; middlewares: string[] }[]).filter((r) => r.rule.includes('mapa.test'));
+    expect(suyos).toEqual([expect.objectContaining({
+      rule: '(Host(`mapa.test`) || Host(`www.mapa.test`)) && Method(`POST`) && Path(`/.nubimio/p`)',
+      middlewares: ['skyway-medidor-ritmo', 'skyway-medidor-tope-prueba'],
+    })]);
+    expect(c.middlewares!['skyway-medidor-tope-prueba']).toEqual({ buffering: { maxRequestBodyBytes: 8192 } });
+    // Sin analítica completa, no hay nada que ver en ella.
+    expect((await llamar('GET', `/api/analytics/${s.id}`, admin)).status).toBe(404);
+
+    const texto = 'Con su permiso, esta web muestra el mapa de Google.';
+    const n = 'c'.repeat(32);
+    const prueba = new PruebaCookies(almacen()!, () => false);
+    const envio = { web: websActivas().find((w) => w.id === s.id)!, ip: '1.1.1.1' };
+    prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'si', n, v: huellaDe(texto), o: ['externo'] }) });
+    const ver = (token: string, q = '') => llamar('GET', `/api/analytics/${s.id}/consents${q}`, token);
+    const fecha = expect.stringMatching(/^\d{4}-/);
+    const version = { version: huellaDe(texto), consents: 1, withdrawn: 0, first: fecha, last: fecha, text: null };
+    expect((await ver(admin)).json).toEqual({ recording: true, versions: [version] });
+    prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'texto', v: huellaDe(texto), x: texto }) });
+    prueba.recibir({ ...envio, cuerpo: JSON.stringify({ t: 'no', n }) });
+    // Desactivado, lo guardado se sigue pudiendo consultar.
+    expect((await activar(s.id, admin, false)).status).toBe(200);
+    expect(websActivas().some((w) => w.id === s.id)).toBe(false);
+    expect((await ver(admin)).json).toEqual({ recording: false, versions: [{ ...version, withdrawn: 1, text: texto }] });
+    expect((await ver(admin, `?number=${n}`)).json).toEqual({ consent: { version: huellaDe(texto), options: ['externo'], once: false, at: fecha, withdrawnAt: fecha } });
+    expect((await ver(admin, `?number=${'d'.repeat(32)}`)).status).toBe(404);
+    expect((await ver(admin, '?number=x')).status).toBe(400);
+    expect((await ver(duena)).status).toBe(403);
+    expect((await ver('')).status).toBe(401);
+    // Al eliminar la web se borra también esto.
+    deleteService(s.id);
+    await medicionTick();
+    expect([existe('pruebas_cookies', s.id), existe('textos_aviso', s.id)]).toEqual([0, 0]);
   });
 });
 
