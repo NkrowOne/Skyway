@@ -1112,12 +1112,12 @@ describe('servicios, documentos y solicitudes', () => {
     savePortalSettings({ supportEmail: 'hola@nubimio.test' });
     const p = await proponer('cambio_web', { texto: 'Cambiad el horario:\nlos sábados, de 9 a 14.' });
     expect(p.status, p.raw).toBe(200);
-    // La declaración va en lo que confirma, con el código que ya podrá usar.
-    const codigo = /con el asunto (CAMBIO-\w{4})\./.exec(p.json.resumen)![1];
+    // El código solo lo recibe quien ya ha aceptado la declaración.
+    expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
     expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     const ok = await confirmar(p.json.id);
     expect(ok.json.texto).toContain('Ya tenemos tu petición de cambio');
-    expect(ok.json.texto).toContain(`*${codigo}*`);
+    const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
     expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
     const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
     expect(cambio.referencia).toMatch(/^CAMBIO-[A-HJ-NP-Z2-9]{4}$/);

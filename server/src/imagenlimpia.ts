@@ -20,6 +20,20 @@ export function limpiarImagen(b: Buffer): { tipo: TipoImagen; datos: Buffer } | 
   return null;
 }
 
+/** Con más de un fotograma: se podría mostrar algo distinto de lo que se ve al abrirla. Recibe la salida de `limpiarImagen`. */
+export function esAnimada({ tipo, datos: b }: { tipo: TipoImagen; datos: Buffer }): boolean {
+  if (tipo === 'image/png') {
+    for (let i = 8; i + 8 <= b.length; i += 12 + b.readUInt32BE(i)) if (['acTL', 'fcTL', 'fdAT'].includes(b.toString('latin1', i + 4, i + 8))) return true;
+  } else if (tipo === 'image/webp') {
+    for (let i = 12; i + 8 <= b.length; ) {
+      if (['ANIM', 'ANMF'].includes(b.toString('latin1', i, i + 4))) return true;
+      const largo = b.readUInt32LE(i + 4);
+      i += 8 + largo + (largo % 2);
+    }
+  }
+  return false;
+}
+
 /**
  * Ancho y alto, leídos en las cabeceras sin abrir la imagen; null si no es una
  * JPEG, PNG o WebP. Si el fichero dice varios, el mayor: es lo que ocuparía.

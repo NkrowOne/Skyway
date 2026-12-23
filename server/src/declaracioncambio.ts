@@ -1,7 +1,7 @@
 /**
  * La declaración de derechos de un cambio de la web pedido por WhatsApp (Legal,
- * 23-12-2026). Es la misma del alta (`contenidos.ts`), dicha de tú, y va en el
- * mensaje que se confirma. Sin ella no se entrega a nadie ninguna fotografía de
+ * 23-12-2026). Dice lo mismo que la del alta (`contenidos.ts`) y nombra también las
+ * fotografías que llegarán después. Va en el mensaje que se confirma. Sin ella no se entrega a nadie ninguna fotografía de
  * esa petición (`cambiosweb.ts`).
  *
  * Las filas no se modifican: cuántas fotografías han llegado se anota en otra,
@@ -13,7 +13,7 @@ import { id as newId } from './util';
 /** El texto es de Legal. Al cambiarlo, versión nueva. */
 export const DECLARACION_CAMBIO = {
   version: '2026-12-23-cambio',
-  texto: 'Al confirmar, declaras que tienes derecho a utilizar estos textos y fotos en tu web, y permiso de las personas que aparecen (de sus padres o tutores, si son menores).',
+  texto: 'Al confirmar, declaras que tienes derecho a utilizar en tu web este texto y las fotografías que envíes para este cambio, y que cuentas con el permiso de las personas que aparecen (de sus padres o tutores, si son menores).',
 } as const;
 
 interface Apunte {

@@ -143,7 +143,10 @@ texto y `…/imagenes/:numero`, cada fotografía ([FUNCIONALIDAD.md](FUNCIONALID
 - Trabaja solo en los `servicios` que devuelve, y prepara el cambio y una vista previa.
   No publica: el cliente lo ve y se publica con el sí de una persona.
 - Deja el marcador `[nombre 1]` y el sitio de cada imagen reservada, con sus medidas: los
-  completa una persona.
+  completa una persona. La excepción es `marca_agua`: esa imagen no se utiliza hasta
+  que el cliente confirme que tiene la licencia.
+- Quien revisa la vista previa mira también las caras y las matrículas del fondo: la IA
+  ve reducida una fotografía de más de 2.576 píxeles.
 - No aplica nada de `confirmar` hasta que una persona lo confirme con el cliente en su
   Área de clientes.
 - Publica cada imagen como un WebP nuevo, nunca el archivo recibido.

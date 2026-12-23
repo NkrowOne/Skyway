@@ -168,13 +168,11 @@ export function getRequest(requestId: string): RequestRow | null {
   return r ? view(r) : null;
 }
 
-/** Un código libre para una solicitud: ni usado ni a la espera de que alguien confirme su petición por WhatsApp. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
 export function referenciaNueva(): string {
   for (;;) {
     const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
-    const usado = negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo);
-    const reservado = negocioGet("SELECT 1 AS n FROM whatsapp_acciones WHERE tipo = 'cambio_web' AND used_at IS NULL AND expires_at > ? AND json_extract(params, '$.referencia') = ?", Date.now(), codigo);
-    if (!usado && !reservado) return codigo;
+    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
   }
 }
 

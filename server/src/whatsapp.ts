@@ -50,7 +50,7 @@ import { documentosDeCliente } from './documentos';
 import { contratoPorFirmar } from './legal';
 import { alCobrarFactura } from './pagos';
 import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl } from './quotes';
-import { createRequest, esReferencia, portalRequestSummaries, referenciaNueva } from './requests';
+import { createRequest, getRequest, portalRequestSummaries, referenciaNueva } from './requests';
 import { pendienteDeFactura } from './saldofacturas';
 import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
@@ -712,9 +712,6 @@ export const PARAMS_ACCION = {
   aviso_transferencia: z.object({ facturaId: idCorto }).strict(),
 } as const;
 
-/** Lo que se guarda: lo que manda el bot y lo que añade Skyway al proponer, que el bot no puede enviar. */
-const PARAMS_GUARDADOS = { ...PARAMS_ACCION, cambio_web: PARAMS_ACCION.cambio_web.extend({ referencia: z.string().refine(esReferencia) }) };
-
 export type TipoAccion = (typeof TIPOS_ACCION)[number];
 
 interface AccionRow {
@@ -821,7 +818,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
-      return resumenCambio(String(params.texto), String(params.referencia));
+      return resumenCambio(String(params.texto));
     }
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
@@ -837,12 +834,10 @@ const MAX_MENSAJE_CON_BOTONES = 1024;
 /** El correo al que se envían las fotografías de un cambio. */
 const correoDeCambios = (): string | null => leerAjustesWhatsapp().correoCambios || supportEmail() || null;
 
-/** El texto es de Legal: si no cabe todo, se recorta el cambio y nunca la declaración. */
-function resumenCambio(cambio: string, referencia: string): string {
-  const correo = correoDeCambios();
+/** El texto es de Legal: si no cabe todo, se recorta el cambio y nunca la declaración. El código para las fotografías se da después, a quien ya la ha aceptado. */
+function resumenCambio(cambio: string): string {
   const resto = [
     ...(cambio.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
-    ...(correo ? [`Si el cambio lleva fotografías, envíalas por correo a ${correo} con el asunto ${referencia}.`] : []),
     'Si el cambio tiene un coste adicional, recibirás antes el presupuesto.',
     DECLARACION_CAMBIO.texto,
   ].join('\n\n');
@@ -896,10 +891,7 @@ export async function proponerAccion(waId: string, tipo: TipoAccion, params: unk
     throw new WhatsappError(429, 'tope_acciones', 'Se ha alcanzado el máximo de acciones de hoy.');
   }
   const datos: Record<string, unknown> = { ...parsed.data };
-  if (tipo === 'cambio_web') {
-    datos.texto = retirarDatos(String(datos.texto)).slice(0, 2000);
-    datos.referencia = referenciaNueva();
-  }
+  if (tipo === 'cambio_web') datos.texto = retirarDatos(String(datos.texto)).slice(0, 2000);
   const resumen = await prepararAccion(ws, tipo, datos);
   const id = crypto.randomBytes(16).toString('base64url');
   negocioRun(
@@ -932,7 +924,7 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   if (!a || !igualesEnTiempoConstante(a.wa_id, waId)) throw noEncontrado();
   if (a.used_at !== null || a.expires_at <= ahora) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
   // Un tipo retirado (p. ej. `enlace_contrasena`) o unos parámetros que ya no pasan la validación no se ejecutan.
-  if (!(TIPOS_ACCION as readonly string[]).includes(a.tipo) || !PARAMS_GUARDADOS[a.tipo].safeParse(JSON.parse(a.params)).success) {
+  if (!(TIPOS_ACCION as readonly string[]).includes(a.tipo) || !PARAMS_ACCION[a.tipo].safeParse(JSON.parse(a.params)).success) {
     throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
   }
   const ws = cuentaDeNumero(waId);
@@ -943,7 +935,7 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   }
   let resultado: ResultadoAccion;
   try {
-    resultado = await ejecutar(ws, a, PARAMS_GUARDADOS[a.tipo].parse(JSON.parse(a.params)) as Record<string, unknown>);
+    resultado = await ejecutar(ws, a, PARAMS_ACCION[a.tipo].parse(JSON.parse(a.params)) as Record<string, unknown>);
   } catch (err) {
     if (err instanceof WhatsappError && err.status === 404) throw err;
     const texto =
@@ -1064,14 +1056,14 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         meta: { canal: 'WhatsApp' },
         workspaceId: ws.id,
         userEmail: correo,
-        referencia: String(p.referencia),
+        referencia: referenciaNueva(),
       });
       registrarDeclaracion({ workspaceId: ws.id, solicitudId: r.id, numero: a.wa_id });
       auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · cambio en la web`, { type: 'request', id: r.id });
       const base = portalPublicUrl();
       const ayuda = correoDeCambios();
       const fotografias = ayuda
-        ? `\n\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${String(p.referencia)}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
+        ? `\n\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
         : '';
       return {
         resultado: 'hecho',

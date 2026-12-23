@@ -5008,11 +5008,11 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
-- **Fotografías de un cambio**: al proponer `cambio_web`, Skyway reserva un
-  código (`requests.referencia`, «CAMBIO-7K4Q»), y el mensaje que se confirma
-  pide enviar las fotografías por correo con ese código en el asunto. Termina con
-  la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
-  recorta el cambio. Al confirmar queda en `declaraciones_contenidos` con la
+- **Fotografías de un cambio**: el mensaje que se confirma en `cambio_web` termina
+  con la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
+  recorta el cambio. Al confirmar, y no antes, el cliente recibe un código
+  (`requests.referencia`, «CAMBIO-7K4Q») para enviarlas por correo con él en el
+  asunto. La declaración queda en `declaraciones_contenidos` con la
   solicitud, el canal y el número verificado; cuando llegan fotografías, otra fila
   dice cuántas. La dirección es
   `correoCambios` (Ajustes → WhatsApp); vacía, el correo de ayuda. Tiene que ser un
@@ -5031,16 +5031,18 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     negocio y, en lugar de cada persona, `[nombre 1]` o `[dato]`. Los tapa la IA
     interna, y `soloTapa` comprueba que no ha cambiado nada más; si no, `texto: null`
     y `motivo`. `confirmar` dice qué tiene que confirmar antes una persona con el
-    cliente (teléfono, correo, pago, formulario, enlace, código o textos legales).
+    cliente (teléfono, correo, pago, formulario, enlace, código o textos legales):
+    suma lo que encuentran las expresiones y lo que añade la IA. Si el texto lleva una
+    orden para quien prepara el cambio, `motivo: posible_orden`.
   - `GET /api/agentes/solicitudes/:id/imagenes/:numero`: la imagen, sin datos ocultos.
-    JPEG, PNG o WebP por su contenido (`415`), hasta 10 MB y 40 megapíxeles leídos
+    JPEG, PNG o WebP por su contenido y de un solo fotograma (`415`), hasta 10 MB y 40 megapíxeles leídos
     en la cabecera (`413`) y 10 por correo; el correo `n` numera de `10(n-1)+1` a `10n`.
     Sin declaración, `409 sin_declaracion`. La IA interna la mira antes: con una
-    persona, un documento, datos de alguien, una marca de agua, una orden escrita, o si
+    persona, un documento, datos de alguien, un código QR, una marca de agua, una orden escrita, o si
     duda o no contesta, `423 imagen_reservada` con las medidas y, si es una persona, una
     descripción hecha con palabras de una lista. El resultado se guarda por la huella
     (`cambio_imagenes`, hasta 90 días después de cerrar la petición) y no cambia al
-    volver a pedirla. Las imágenes no se guardan.
+    volver a pedirla. Las imágenes se miran de una en una y no se guardan.
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
