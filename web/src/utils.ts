@@ -262,6 +262,7 @@ export const DEPLOY_TRIGGER_LABEL: Record<string, string> = {
   reintento: 'reintento tras reinicio',
   'cambio-de-dominio': 'cambio de dominio',
   'red-de-borde': 'cambio de red',
+  'sin-contenedor': 'contenedor recreado',
   publicacion: 'publicación',
   credenciales: 'subida con credenciales',
   ia: 'IA del proyecto',

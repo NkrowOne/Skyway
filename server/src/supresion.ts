@@ -57,6 +57,7 @@
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
+import { borrarAvisosQueNombran, SLUGS_DE_LA_CUENTA } from './avisosdecuenta';
 import { quitarAvisosDeCuenta } from './avisosporenviar';
 import { quitarPorConfirmarDeCuenta } from './confirmaciones';
 import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
@@ -560,10 +561,6 @@ async function pasoProyectos(workspaceId: string): Promise<NonNullable<Pasos['pr
   return { hecho: true, proyectos: proyectos.length };
 }
 
-/** Las propuestas de captación de las que nació la cuenta: por su alta o por un presupuesto. */
-const SLUGS_DE_LA_CUENTA = `SELECT propuesta_slug FROM altas_web WHERE workspace_id = ? AND propuesta_slug IS NOT NULL
-  UNION SELECT propuesta_slug FROM quotes WHERE workspace_id = ? AND propuesta_slug IS NOT NULL`;
-
 /** Lo que se borra o se vacía siempre, haya facturas o no. */
 function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   const ws = s.workspace_id;
@@ -578,6 +575,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
     s.contacto ?? '',
   );
+  borrarAvisosQueNombran(ws);
   for (const u of listWorkspaceUsers(ws)) deleteUser(u.id);
   negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);

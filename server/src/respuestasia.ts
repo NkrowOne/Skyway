@@ -46,11 +46,13 @@ const SALUD =
   /\b(salud|enferm\w*|diagnostic\w*|pacientes?|historia(l|s)? clinic\w*|tratamientos? medic\w*|medicacion|medicamentos?|medic[oa]s?|cirugia|quirurgic\w*|hospital\w*|embaraz\w*|discapacidad|minusvalia|cancer|tumor|depresion|ansiedad|psicolog\w*|psiquiatr\w*|terapia|alergi\w*|sintomas?|lesion(es)?|baja (medica|laboral)|incapacidad|analitica|vih|covid)\b/;
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
+/** Donde se denuncia un abuso o un fallo de seguridad. Llegan al buzón de soporte. */
+const BUZON_DE_ABUSO = /^(abuse|security|seguridad)@/;
 const MENOR =
-  /\b(?:menor(?:es)? de edad|menores|(?:soy|es) (?:un |una )?menor\b(?! (?:que|de lo|precio|coste|tamano))|tengo (?:[7-9]|1[0-7]) anos(?! (?:de|en|con|trabajando))|(?:1[0-7]|[1-9]) anos de edad|(?:nin[oa]s?|hij[oa]s?|niet[oa]s?|alumn[oa]s?|sobrin[oa]s?) de (?:1[0-7]|[1-9])(?: anos)?|(?:mi|mis|nuestr[oa]s?|su|sus) (?:hij[oa]s?|niet[oa]s?|nin[oa]s?|sobrin[oa]s?)|patria potestad|tutor(?:a|es)? legal(?:es)?)\b/;
+  /\b(?:menor(?:es)? de edad|(?:soy|es) (?:un |una )?menor\b(?! (?:que|de lo|precio|coste|tamano))|tengo (?:[7-9]|1[0-7]|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete) anos(?! (?:de|en|con|trabajando))|(?:1[0-7]|[1-9]) anos de edad|(?:nin[oa]s?|hij[oa]s?|niet[oa]s?|alumn[oa]s?|sobrin[oa]s?) de (?:1[0-7]|[1-9])(?: anos)?|(?:mi|mis|nuestr[oa]s?|su|sus) (?:hij[oa]s?|niet[oa]s?|nin[oa]s?|sobrin[oa]s?)|patria potestad|tutor(?:a|es)? legal(?:es)?)\b/;
 const RECLAMA = /\b(?:reclamacion(?:es)?|omic|facua|asociacion de consumidores|indemnizacion(?:es)?)\b/;
 const SIN_IA =
-  /\b(?:no|sin|ni|nunca|tampoco|dejad|oponer(?:me|nos)|opongo)\b[^.;\n]{0,60}\b(?:inteligencia artificial|ia|chatgpt|chatbots?|robots?|bots?|algoritmos?|sistemas? automatic[oa]s?)\b|\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) una persona\b|\b(?:no|without) (?:ai|artificial intelligence)\b/;
+  /\b(?:no|sin|ni|nunca|tampoco|dejad|oponer(?:me|nos)|opongo)\b[^.;\n]{0,60}\b(?:inteligencia artificial|ia|chatgpt|chatbots?|robots?|bots?|algoritmos?|sistemas? automatic[oa]s?)\b|\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) (?:una persona|un humano)\b|\b(?:no|without) (?:ai|artificial intelligence)\b/;
 
 /** Una reclamación, un menor o alguien que no quiere que lo lea una IA. Vale al llegar el correo y al abrirlo (`correoagentes.ts`). */
 export function reservaDeTexto(texto: string): 'legal' | 'menor' | 'sin_ia' | null {
@@ -64,7 +66,8 @@ export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>,
   // Lo primero: tiene plazo legal, también si además reclama.
   if (pideDerechosDeDatos(c)) return 'datos';
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
-  if (RECLAMACION.test(texto)) return 'legal';
+  // Una denuncia de abuso suele enviarla un programa: la IA la daría por automática, y lo automático no se avisa.
+  if (RECLAMACION.test(texto) || c.para.some((d) => BUZON_DE_ABUSO.test(d))) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
   const r = reservaDeTexto(texto);
   // El panel de Nubimio no conoce más motivos que los suyos.

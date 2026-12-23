@@ -427,10 +427,8 @@ describe('pedir permiso', () => {
     const deBaja = (slug: string) => negocioAll<Json>('SELECT no_contactar FROM captacion_oportunidades WHERE slug = ?', slug)[0].no_contactar === 1;
 
     it.each([
-      [RESPUESTAS, 'No nos interesa. Quitad ahora mismo esa web con mis fotos.'],
       [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
       [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
-      [RESPUESTAS, 'No, gracias. Y la próxima vez, preguntad antes.'],
       [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
     ])('con la baja, %s: «%s»', async (buzon, texto) => {
       llega(buzon, { de: 'info@bar-1.es', texto });
@@ -440,6 +438,15 @@ describe('pedir permiso', () => {
       // La baja no espera a que nadie la lea.
       expect(deBaja('bar-1')).toBe(true);
     });
+
+    it.each(['No nos interesa. Quitad ahora mismo esa web con mis fotos.', 'No, gracias. Y la próxima vez, preguntad antes.'])(
+      'un «no» con algo más no es una baja hasta que se lee (A-33), pero hace esperar: «%s»',
+      async (texto) => {
+        llega(RESPUESTAS, { de: 'info@bar-1.es', texto });
+        expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
+        expect(deBaja('bar-1')).toBe(false);
+      },
+    );
 
     it('leída: si era una queja, se detiene; si solo era una baja, sigue', async () => {
       llega(RESPUESTAS, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });

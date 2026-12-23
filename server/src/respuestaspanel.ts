@@ -7,7 +7,7 @@
  */
 import { contactoDe } from './captacionficha';
 import { maquetas, presupuestosPorSlug, urlMaqueta } from './captacioncircuito';
-import { FilaRespuesta, VistaSegura, vistaSegura, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, USOS_BUZON, VistaSegura, remitentesDe, vistaSegura, type Correo } from './captacionrespuestas';
 import { getCaptacionOportunidad, negocioAll } from './db';
 import { quotePublicUrl } from './quotes';
 import { getRemitente } from './remitente';
@@ -33,6 +33,16 @@ export function respuestasDelPanel(ahora = Date.now()): FilaRespuesta[] {
 
 export type VistaPanel = VistaSegura & { negocio: string | null };
 export const vistaDelPanel = (f: FilaRespuesta): VistaPanel => ({ ...vistaSegura(f), negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null });
+
+/**
+ * La lista. Lo que no es de un negocio conocido lleva la dirección de quien escribe: sin ella, las
+ * filas de soporte no se distinguen. No se guarda; si el buzón no responde, la lista sale sin ella.
+ */
+export async function listaDelPanel(filas: readonly FilaRespuesta[]): Promise<(VistaPanel & { de: string | null })[]> {
+  const sinNegocio = filas.filter((f) => !f.slug);
+  const leidos = await Promise.all(USOS_BUZON.map((uso) => remitentesDe(uso, sinNegocio).catch(() => new Map<string, string>())));
+  return filas.map((f) => ({ ...vistaDelPanel(f), de: leidos.map((m) => m.get(f.id)).find(Boolean) ?? null }));
+}
 
 /** Las demás respuestas del mismo negocio, de la más reciente a la más antigua. */
 export function otrasDelNegocio(f: Pick<FilaRespuesta, 'id' | 'slug'>): FilaRespuesta[] {
