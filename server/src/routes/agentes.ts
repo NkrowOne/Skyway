@@ -15,6 +15,7 @@ import {
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
 import { actividad, estadoDeConexiones, resultadosCaptacion, visitasPropias } from '../agentesempresa';
+import { ensayoPropio, enviosParaAgentes, erroresDeServicio, esProyectoPropio, exigirSinBaja, minutosParaAgentes, pendientesParaAgentes, vistaCorreoPreparado } from '../agentesoperacion';
 import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, RedesError, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
@@ -36,6 +37,7 @@ import { estadoClave } from '../clavecerrada';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
+import { CorreoPreparadoError, estadoCorreoPreparado } from '../correospreparados';
 import { corteDeCuenta } from '../cortado';
 import {
   createService,
@@ -79,7 +81,7 @@ import { listProvisionJobs } from '../provision';
 import { confirmsDeletion } from '../purge';
 import { isWorkspaceActive } from '../quota';
 import { listQuotes, quoteSummary } from '../quotes';
-import { rateLimit } from '../ratelimit';
+import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { correosPorSolicitud, listRequests } from '../requests';
 import { saldosDeFacturas } from '../saldofacturas';
 import { bytesSitio, publicarWeb } from '../sitioacceso';
@@ -89,7 +91,10 @@ import { fmtBytesEs } from '../util';
 import { MAX_DIAS_CONSULTA } from '../visitas';
 import { configDeWebSubida, esWebSubida } from '../webestatica';
 import { effectiveDueAt, isOverdue } from './accounting';
+import { pedirCopias } from './copias';
+import { MAX_CUERPO_CORREO, prepararDesde } from './correospreparados';
 import { volverAVersion } from './deployments';
+import { anotarMinutos, apunteSchema } from './minutos';
 import { pedirOrden } from './ordenes';
 import { publicPlan } from './plans';
 import { cambiarProducto, crearProducto, publicProduct } from './products';
@@ -110,6 +115,7 @@ import { enviarErrorSitio } from './sitios';
 /** Antigüedad tolerada de la foto de Docker. */
 const FOTO_MS = 15_000;
 const MAX_CLAVES_VIVAS = 3;
+const DIA_MS = 86_400_000;
 
 const NOMBRE_WEB = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
 const DOMINIO_BASE = /^(?=.{4,190}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
@@ -185,7 +191,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     // palabra del original: puede llevar un dominio, una ruta o un nombre.
     scope.setErrorHandler((err: FastifyError, req, reply) => {
       if (err instanceof z.ZodError) return reply.code(400).send({ error: err.issues.map((i) => i.message).join('; '), code: 'validation' });
-      if (err instanceof EncargoError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      if (err instanceof EncargoError || err instanceof RedesError || err instanceof CorreoPreparadoError) return reply.code(err.status).send({ error: err.message, code: err.code });
       const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
       req.log[status === 500 ? 'error' : 'warn']({ err }, 'Fallo en una petición de los agentes');
       return reply.code(status).send({ error: 'No se ha podido completar la operación.', code: 'agentes_error' });
@@ -251,6 +257,26 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         ultimoEnsayo: hecho(e?.ultimoEnsayo),
       };
     });
+
+    /**
+     * Una copia, una comprobación o un ensayo, por ejemplo tras publicar. El ensayo es
+     * siempre el de la web de Nubimio y su base: los de un cliente los pide una persona.
+     */
+    const limiteCopias = rateLimit({ max: 12, windowMs: DIA_MS, key: () => 'agentes', code: 'rate_limited', message: 'Los agentes ya han pedido hoy las copias que se admiten.' });
+    scope.post('/api/agentes/copias', async (req, reply) => {
+      const { accion } = z.object({ accion: z.enum(['copia', 'comprobar', 'ensayo']) }).strict('La petición solo lleva «accion».').parse(req.body ?? {});
+      const peticion = accion === 'ensayo' ? ensayoPropio() : { accion };
+      if (!(await dentroDelLimite(req, reply, limiteCopias))) return reply;
+      return pedirCopias(req, reply, peticion, claveAgentes.actor(req.agente!));
+    });
+
+    // Un correo suelto desde el buzón de la empresa: aquí se prepara y se ve cómo va. Lo envía una persona, con su sesión.
+    const limiteCorreos = rateLimit({ max: 30, windowMs: DIA_MS, key: () => 'agentes', code: 'rate_limited', message: 'Los agentes ya han preparado hoy los correos que se admiten.' });
+    scope.post('/api/agentes/correos', { bodyLimit: MAX_CUERPO_CORREO, preHandler: limiteCorreos }, async (req, reply) => {
+      const c = await prepararDesde(req, claveAgentes.actor(req.agente!), exigirSinBaja);
+      return reply.code(201).send({ correo: vistaCorreoPreparado(c) });
+    });
+    scope.get('/api/agentes/correos/:id', async (req) => ({ correo: vistaCorreoPreparado(estadoCorreoPreparado(idDe(req))) }));
 
     /** Los ajustes del negocio que comparan las herramientas. Sin claves, destinos del dinero ni datos del titular. */
     scope.get('/api/agentes/configuracion', async () => ajustesParaAgentes());
@@ -433,7 +459,52 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       return eliminarServicio(req, reply, web.project, web.service);
     });
 
+    /** Qué ha fallado en una aplicación de la empresa: la clase del error y dónde, nunca una línea del registro (`agenteserrores.ts`). */
+    scope.get('/api/agentes/servicios/:id/errores', async (req, reply) => {
+      const service = getService(idDe(req));
+      const project = service ? getProject(service.project_id) : undefined;
+      if (!service || !project || service.type !== 'git' || !esProyectoPropio(project)) {
+        return reply.code(404).send({ error: 'Servicio no encontrado', code: 'servicio_no_encontrado' });
+      }
+      return (await erroresDeServicio(project, service)) ?? reply.code(503).send({ error: 'Docker no está disponible', code: 'sin_docker' });
+    });
+
     // ===== De clientes: solo lo que dejan salir las vistas =====
+
+    // Lo que tiene que hacer una persona: qué es, de qué cuenta y desde cuándo.
+    scope.get('/api/agentes/pendientes', async () => pendientesParaAgentes());
+
+    scope.get('/api/agentes/envios', async (req) => {
+      const { dias, estado } = z
+        .object({ dias: z.coerce.number().int().min(1).max(30).default(7), estado: z.enum(['sent', 'failed']).nullable().default(null) })
+        .parse(req.query);
+      return enviosParaAgentes(dias, estado);
+    });
+
+    // Los minutos de cambios y soporte de una cuenta. Eliminar una anotación y cobrar el exceso son de una persona.
+    const cuentaDe = (req: FastifyRequest, reply: FastifyReply): string | null => {
+      const ws = getWorkspace(idDe(req));
+      if (!ws) reply.code(404).send({ error: 'Cuenta no encontrada', code: 'cuenta_no_encontrada' });
+      return ws?.id ?? null;
+    };
+    scope.get('/api/agentes/cuentas/:id/minutos', async (req, reply) => {
+      const cuenta = cuentaDe(req, reply);
+      return cuenta ? minutosParaAgentes(cuenta) : reply;
+    });
+    const minutosDeAgente = apunteSchema
+      .pick({ concepto: true, motivo: true, dia: true })
+      .extend({
+        minutos: z.number().int().min(1).max(480),
+        referencia: z.string().regex(/^[A-Za-z0-9_-]{8,80}$/, 'La referencia es el código del trabajo: letras, cifras y guiones.'),
+      })
+      .strict('Una anotación no lleva texto: solo concepto, minutos, motivo, dia y referencia.');
+    scope.post('/api/agentes/cuentas/:id/minutos', async (req, reply) => {
+      const b = minutosDeAgente.parse(req.body);
+      const cuenta = cuentaDe(req, reply);
+      if (!cuenta) return reply;
+      const anotado = anotarMinutos(req, reply, cuenta, b, { quien: 'agente', actor: claveAgentes.actor(req.agente!) });
+      return anotado === null ? reply : reply.code(anotado ? 201 : 200).send({ anotado, ...minutosParaAgentes(cuenta) });
+    });
 
     scope.get('/api/agentes/servicios', async (req) => {
       const { cuenta, repo } = z

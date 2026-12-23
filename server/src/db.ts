@@ -1185,6 +1185,8 @@ export function initDb(): void {
   // su primer tramo de historial de plan.
   backfillPlanPeriods();
   releaseDeletedProjectRefs();
+  // Del disco del servidor avisa ya solo «Pendiente»: la que dejara abierta el monitor no la cerraría nadie.
+  stmt("UPDATE alerts SET resolved_at = ? WHERE type = 'host_disk' AND resolved_at IS NULL").run(now());
   formaDeCobroSinCobrar();
   mailwayLinksCompartidos();
   // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
@@ -3924,20 +3926,27 @@ export function reabrirAlerta(clave: string, ms: number, titulo: string, mensaje
   return !!ultima;
 }
 
+/** Deja abierta esa misma alerta con el dato de ahora. No es una alerta nueva: no sale otro mensaje. */
+function ponerAlDia(alertaId: string, alert: Parameters<typeof insertAlert>[0]): void {
+  stmt('UPDATE alerts SET resolved_at = NULL, severity = ?, title = ?, message = ?, explanation = ?, rollback_to = ? WHERE id = ?')
+    .run(alert.severity, alert.title, alert.message, alert.explanation ?? null, alert.rollback_to ?? null, alertaId);
+}
+
 function insertAlertTx(alert: Parameters<typeof insertAlert>[0]): AlertRow | null {
   if (alert.dedupe_key) {
-    const open = stmt('SELECT id FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL')
-      .get(alert.dedupe_key);
-    if (open) return null;
+    const abierta = stmt('SELECT id, title, message FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL')
+      .get(alert.dedupe_key) as Pick<AlertRow, 'id' | 'title' | 'message'> | undefined;
+    if (abierta) {
+      if (abierta.title !== alert.title || abierta.message !== alert.message) ponerAlDia(abierta.id, alert);
+      return null;
+    }
     if (alert.repeat_after_ms) {
-      const reciente = stmt('SELECT id, dismissed_at FROM alerts WHERE ts > ? AND dedupe_key = ? ORDER BY ts DESC LIMIT 1')
-        .get(now() - alert.repeat_after_ms, alert.dedupe_key) as Pick<AlertRow, 'id' | 'dismissed_at'> | undefined;
+      const desde = now() - alert.repeat_after_ms;
+      const reciente = stmt('SELECT id, dismissed_at FROM alerts WHERE (ts > ? OR dismissed_at > ?) AND dedupe_key = ? ORDER BY ts DESC LIMIT 1')
+        .get(desde, desde, alert.dedupe_key) as Pick<AlertRow, 'id' | 'dismissed_at'> | undefined;
       if (reciente) {
-        // Si la cerró una persona, ya lo sabe: no vuelve hasta que pase el plazo.
-        if (!reciente.dismissed_at) {
-          stmt('UPDATE alerts SET resolved_at = NULL, severity = ?, title = ?, message = ?, explanation = ? WHERE id = ?')
-            .run(alert.severity, alert.title, alert.message, alert.explanation ?? null, reciente.id);
-        }
+        // Si la cerró una persona, ya lo sabe: no vuelve hasta que pase el plazo desde que la cerró.
+        if (!reciente.dismissed_at) ponerAlDia(reciente.id, alert);
         return null;
       }
     }
