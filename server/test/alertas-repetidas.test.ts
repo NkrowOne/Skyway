@@ -212,8 +212,35 @@ describe('una alerta que vuelve', () => {
     expect(estado.enviadas).toHaveLength(1);
   });
 
+  it('mientras sigue abierta, dice el dato de ahora y no se envía otra vez', () => {
+    avisar('Al 91 %.');
+    const [primera] = deTipo('prueba');
+    ahora += HORA;
+    vi.setSystemTime(ahora);
+    avisar('Al 97 %.');
+    expect(deTipo('prueba')).toHaveLength(1);
+    expect(abiertas('prueba')[0]).toMatchObject({ id: primera.id, ts: primera.ts, message: 'Al 97 %.' });
+    expect(estado.enviadas).toHaveLength(1);
+  });
+
   it('si la cerró una persona, no vuelve hasta que pase el plazo', () => {
     avisar('Al 91 %.');
+    resolveAlert(deTipo('prueba')[0].id);
+    ahora += 23 * HORA;
+    vi.setSystemTime(ahora);
+    avisar('Al 97 %.');
+    expect(abiertas('prueba')).toHaveLength(0);
+    ahora += 2 * HORA;
+    vi.setSystemTime(ahora);
+    avisar('Al 98 %.');
+    expect(abiertas('prueba')).toHaveLength(1);
+    expect(estado.enviadas).toHaveLength(2);
+  });
+
+  it('el plazo cuenta desde que la cierra una persona, no desde que se abrió', () => {
+    avisar('Al 91 %.');
+    ahora += 30 * HORA;
+    vi.setSystemTime(ahora);
     resolveAlert(deTipo('prueba')[0].id);
     ahora += 23 * HORA;
     vi.setSystemTime(ahora);

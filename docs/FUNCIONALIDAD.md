@@ -2816,13 +2816,16 @@ publicar hasta pulsar «Publicar».
   copia) y cada cambio de su segunda contraseña (`copias_externas_contrasena`); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
   clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
   nunca se devuelve.
-  - **Una alerta por problema**: mientras dura, no se repite. La de CPU o memoria
+  - **Una alerta por problema**: mientras dura, no se repite, y su texto lleva
+    siempre el dato de ahora («2 correos sin entregar») sin otro mensaje. La de CPU o memoria
     se abre tras `alertSustainMinutes` con el uso alto y se cierra con el mismo
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
-    aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
-    ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
-    El correo que falla a ratos sigue la misma regla, con una hora desde que se
-    cerró (`reabrirAlerta`). Lo que se comprueba cada pocos minutos y avisa por
+    aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve hasta
+    24 horas después. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+    Las de «Pendiente» se reabren sin otro mensaje si vuelven antes de una hora
+    (`reabrirAlerta`). La que cierra una persona vuelve al día siguiente si el problema
+    sigue, y la de los correos sin entregar, solo si falla otro. Del disco del servidor
+    avisa solo «Pendiente», al 85 % y al 95 %. Lo que se comprueba cada pocos minutos y avisa por
     correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
     incidencia, no uno por comprobación.
   - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
