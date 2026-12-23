@@ -335,6 +335,7 @@ describe('temporizadores del servidor', () => {
     'medidor.ts': 'interno',
     'sse.ts': 'interno',
     'monitor.ts': 'interno',
+    'trasreinicio.ts': 'interno',
     'visitas.ts': 'interno',
     'hilobase.ts': 'interno',
     'servers.ts': 'interno',

@@ -36,6 +36,7 @@ import {
   reservarPorConfirmar,
 } from './confirmaciones';
 import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import { cobrosRetiradosDe } from './cobroretirado';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
@@ -62,7 +63,7 @@ import {
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
-import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
+import { INTENTOS_ENVIO, LineDraft, applyAccountDiscount, computeTotals, cuota, esperaTrasIntento, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
@@ -213,6 +214,8 @@ export interface QuoteRow {
   /** Recordatorios de pago ya enviados al cliente (0–2) y cuándo fue el último. */
   payment_reminders: number;
   payment_reminder_at: number | null;
+  /** Correo sin enviar de un presupuesto automático: el intento que toca (0, ninguno). */
+  envio_pendiente: number;
   deposit_invoice_id: string | null;
   balance_invoice_id: string | null;
   recurring_activated_at: number | null;
@@ -1145,6 +1148,9 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
       : inv.status === 'issued'
         ? pendienteDeFactura(inv)
         : inv.total_cents;
+  // Si el banco devolvió el pago, el presupuesto sigue cobrado (sus servicios ya empezaron), pero su factura se debe otra vez.
+  const devuelto = emitida?.status === 'issued' && cobrosRetiradosDe(emitida.id).length > 0;
+  const paidAt = devuelto ? null : (q.paid_at ?? emitida?.paid_at ?? null);
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1159,8 +1165,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && amount > 0 && stripeDisponible(emitida.workspace_id),
-    paidAt: q.paid_at ?? emitida?.paid_at ?? null,
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id),
+    paidAt,
     transferNotifiedAt: q.transfer_notified_at,
   };
 }
@@ -1499,6 +1505,21 @@ export async function sendQuote(
   actor: string,
 ): Promise<{ quote: QuoteRow; url: string | null; emailed: boolean; emailError?: string; newVersion: boolean }> {
   assertEditable(q);
+  const newVersion = registrarEnvio(q, opts, actor);
+  const sent = getQuote(q.id)!;
+  const url = quotePublicUrl(sent);
+  if (opts.sendEmail === false) return { quote: sent, url, emailed: false, newVersion };
+  const res = await emailQuoteToClient(sent, url, { mensaje: opts.message });
+  if (res.ok) addEvent(sent.id, 'emailed', 'sistema', `Enviado a ${sent.email}`, sent.version);
+  return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
+}
+
+/**
+ * Lo que se guarda al enviar un presupuesto. `automatico`: lo envía Skyway sin nadie
+ * delante; el correo queda anotado aquí mismo y sale con `enviarPresupuestoPendiente`,
+ * aunque Skyway se reinicie o el correo falle. Devuelve si la versión es nueva.
+ */
+export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automatico?: boolean }, actor: string): boolean {
   let newVersion = false;
   transaction(() => {
     const actual = getQuote(q.id);
@@ -1532,23 +1553,55 @@ export async function sendQuote(
     }
     negocioRun(
       `UPDATE quotes SET status = 'sent', version = ?, sent_at = ?, viewed_at = NULL, reminder_sent_at = NULL, valid_until = ?,
-         rejected_at = NULL, reject_reason = NULL, expired_at = NULL, updated_at = ?${tokenSql} WHERE id = ?`,
+         rejected_at = NULL, reject_reason = NULL, expired_at = NULL, updated_at = ?, envio_pendiente = ?, envio_intento_at = 0${tokenSql} WHERE id = ?`,
       version,
       now,
       validUntil,
       now,
+      opts.automatico ? 1 : 0,
       ...tokenParams,
       actual.id,
     );
     const tipo = actual.version === 0 ? 'sent' : 'resent';
     addEvent(actual.id, tipo, actor, newVersion ? `Versión ${version}` : `Versión ${version} (sin cambios)`, version);
   });
-  const sent = getQuote(q.id)!;
-  const url = quotePublicUrl(sent);
-  if (opts.sendEmail === false) return { quote: sent, url, emailed: false, newVersion };
-  const res = await emailQuoteToClient(sent, url, opts.message);
-  if (res.ok) addEvent(sent.id, 'emailed', 'sistema', `Enviado a ${sent.email}`, sent.version);
-  return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
+  return newVersion;
+}
+
+/** Presupuestos cuyo correo se está enviando ahora mismo. */
+const enviandoPresupuesto = new Set<string>();
+
+/** Envía el correo de un presupuesto automático, si sigue pendiente. Si no sale, se repite durante un día. */
+export async function enviarPresupuestoPendiente(quoteId: string): Promise<void> {
+  if (enviandoPresupuesto.has(quoteId)) return;
+  enviandoPresupuesto.add(quoteId);
+  try {
+    const q = getQuote(quoteId);
+    if (!q || q.envio_pendiente === 0) return;
+    let siguiente = 0;
+    let enviado = false;
+    // Si el cliente ya ha respondido, el enlace no le dice nada nuevo.
+    if (q.status === 'sent') {
+      // Con clave: si el corte llegó después de entregarlo, Mailway no lo envía otra vez.
+      const r = await emailQuoteToClient(q, quotePublicUrl(q), { clave: `quote:${q.id}:v${q.version}` });
+      enviado = r.ok;
+      if (!r.ok && q.envio_pendiente < INTENTOS_ENVIO) siguiente = q.envio_pendiente + 1;
+    }
+    transaction(() => {
+      if (enviado) addEvent(q.id, 'emailed', 'sistema', `Enviado a ${q.email}`, q.version);
+      // Con la versión: si alguien lo ha enviado a mano mientras tanto, manda ese envío.
+      negocioRun(
+        'UPDATE quotes SET envio_pendiente = ?, envio_intento_at = ? WHERE id = ? AND version = ? AND envio_pendiente = ?',
+        siguiente,
+        siguiente > 0 ? Date.now() + esperaTrasIntento(q.envio_pendiente) : 0,
+        q.id,
+        q.version,
+        q.envio_pendiente,
+      );
+    });
+  } finally {
+    enviandoPresupuesto.delete(quoteId);
+  }
 }
 
 /**
@@ -1565,7 +1618,7 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
   return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
 }
 
-async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensaje?: string; clave?: string } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
   const c = sentContent(q);
@@ -1585,10 +1638,11 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
   const anulado = avisoDescuentoAnulado(q);
   if (anulado) parrafos.push(anulado);
-  if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
+  if (opts.mensaje?.trim()) parrafos.push(opts.mensaje.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
     kind: 'quote',
+    idempotencyKey: opts.clave,
     workspaceId: q.workspace_id,
     label: 'Presupuesto',
     preheader: `Tu presupuesto «${c.title}». Puedes revisarlo y aceptarlo en línea.`,
@@ -2668,6 +2722,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   } catch {
     /* aislado */
   }
+  // Presupuestos automáticos cuyo correo no salió por un reinicio o un fallo.
+  for (const q of negocioAll<{ id: string }>('SELECT id FROM quotes WHERE envio_pendiente > 0 AND envio_intento_at <= ? ORDER BY sent_at', now)) await enviarPresupuestoPendiente(q.id).catch(() => undefined);
   // «Al cobrar»: lo cobrado que aún no ha empezado. Antes de las activaciones,
   // para que lo que encole se ejecute en esta misma pasada.
   startPaidQuotesTick();

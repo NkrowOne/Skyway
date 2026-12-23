@@ -1,25 +1,42 @@
 /**
- * Cada alerta lleva a la pantalla donde se arregla (`alertasdestino.ts`): un tipo
- * nuevo tiene que decir la suya y ninguna puede llevar a una que no existe.
+ * Cada alerta tiene su nombre (`alertasnombre.ts`) y lleva a la pantalla donde se
+ * arregla (`alertasdestino.ts`): un tipo nuevo tiene que decir los dos y ninguna
+ * puede llevar a una pantalla que no existe.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { destinoDeAlerta } from '../src/alertasdestino';
+import { NOMBRE_DE_ALERTA } from '../src/alertasnombre';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { closeDb, createProject, createService, createUser, createWorkspaceRow, initDb, insertAlert, negocioRun } from '../src/db';
 import { hashPassword } from '../src/util';
 
+const TIPOS = Object.keys(NOMBRE_DE_ALERTA);
 const web = (fichero: string) => readFileSync(resolve(__dirname, '../../web/src', fichero), 'utf8');
-const nombres = /const TIPO_ALERTA[^{]*\{([\s\S]*?)\n\};/.exec(web('utils.ts'))![1];
-const TIPOS = [...nombres.matchAll(/^ {2}([a-z_]+): '/gm)].map((x) => x[1]);
 /** Las que `App.tsx` escribe tal cual y las de los saltos de la cuenta Nubimio, que toma de sus constantes. */
 const RUTAS = [
   ...[...web('App.tsx').matchAll(/<Route path="(\/[^"*]*)"/g)].map((x) => x[1]),
   ...[...web('cuentanubimio.ts').matchAll(/^export const RUTA_SALTO_\w+ = '([^']+)'/gm)].map((x) => x[1]),
 ].map((ruta) => new RegExp(`^${ruta.replace(/:[a-zA-Z]+/g, '[^/]+')}$`));
+
+/** Los tipos que crea el servidor: cada `type: '…'` que tiene cerca la gravedad o la clave de una alerta. */
+function tiposCreados(): string[] {
+  const raiz = resolve(__dirname, '../src');
+  const vistos = new Set<string>();
+  for (const f of readdirSync(raiz, { recursive: true, encoding: 'utf8' })) {
+    if (!f.endsWith('.ts')) continue;
+    const lineas = readFileSync(resolve(raiz, f), 'utf8').split('\n');
+    lineas.forEach((linea, i) => {
+      // Fuera los validadores de zod: enumeran lo que llega en una petición, no lo que se crea.
+      const valores = /^\s*type: (?!z\.)(.*)/.exec(linea)?.[1].match(/(?<!\[|=== )'[a-z_]+'/g) ?? [];
+      if (valores.length && /\b(dedupeKey|severity)\b/.test(lineas.slice(Math.max(0, i - 14), i + 14).join('\n'))) for (const v of valores) vistos.add(v.slice(1, -1));
+    });
+  }
+  return [...vistos].sort();
+}
 
 /** Siempre con su servicio, su cuenta o la clave de su ficha: el enlace sale de ahí. */
 const CON_FICHA = [
@@ -54,6 +71,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   closeDb();
+});
+
+describe('el nombre de cada tipo', () => {
+  it('lo tienen todos los que crea el servidor', () => {
+    const creados = tiposCreados();
+    expect(creados).toContain('overdue_held');
+    expect(creados.filter((t) => !TIPOS.includes(t))).toEqual([]);
+  });
 });
 
 describe('la pantalla de cada tipo', () => {
@@ -105,15 +130,18 @@ describe('la ficha de la que habla', () => {
 });
 
 describe('GET /api/alerts', () => {
-  it('trae el enlace, y un miembro solo recibe las de sus proyectos', async () => {
+  it('trae el nombre y el enlace, y un miembro solo recibe las de sus proyectos', async () => {
     const proyecto = createProject('Tienda', 'tienda');
     const servicio = createService(proyecto.id, 'web', 'web', 'image', {} as never);
     insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'Servicio interrumpido: web', message: 'Se detuvo.' });
     insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
-    const pedir = async (headers: Record<string, string>) => (await app.inject({ method: 'GET', url: '/api/alerts', headers })).json().alerts as { type: string; enlace: string }[];
-    expect(Object.fromEntries((await pedir(admin)).map((a) => [a.type, a.enlace]))).toEqual({
-      service_down: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs`,
-      dondominio_saldo: '/settings#dominios',
+    // Uno sin apuntar: null, y nunca su nombre interno.
+    insertAlert({ severity: 'info', type: 'algo_nuevo', title: 'Aviso suelto', message: 'Sin más.' });
+    const pedir = async (headers: Record<string, string>) => (await app.inject({ method: 'GET', url: '/api/alerts', headers })).json().alerts as { type: string; nombre: string | null; enlace: string | null }[];
+    expect(Object.fromEntries((await pedir(admin)).map((a) => [a.type, [a.nombre, a.enlace]]))).toEqual({
+      service_down: ['Servicio interrumpido', `/projects/${proyecto.id}?s=${servicio.id}&tab=logs`],
+      dondominio_saldo: ['Saldo de Dondominio', '/settings#dominios'],
+      algo_nuevo: [null, null],
     });
     expect(await pedir(miembro)).toEqual([]);
   });

@@ -21,7 +21,8 @@
 # Este fichero es pequeño a propósito y no cambia de una versión a otra: solo
 # prepara lo mínimo (Docker, la conexión con las copias), saca de la copia
 # elegida su propio código de copias y le pasa el trabajo. Así cada copia se
-# restaura con las herramientas de su versión, aunque sea antigua.
+# restaura con las herramientas de su versión, aunque sea antigua; solo si no
+# saben unirla con las de cada hora se usan las de la última de esas.
 set -euo pipefail
 
 IMAGEN_RESTIC="${COPIAS_IMAGEN_RESTIC:-restic/restic:0.19.1}"
@@ -289,13 +290,40 @@ fi
 ok "Copia elegida: $EJECUCION"
 
 # El código de copias de esa copia: es el que sabe restaurarla.
-todas="$(restic_ -- snapshots --json --tag "ejecucion:$EJECUCION,tipo:codigo")" || die "No se ha podido leer la copia $EJECUCION."
-codigo_snap="$(jq -r 'sort_by(.time) | last | .id // empty' <<< "$todas")"
-[[ -n "$codigo_snap" ]] || die "La copia $EJECUCION no tiene el código de las herramientas."
 arranque="$ESTADO_DIR/arranque"
-rm -rf "$arranque" && mkdir -p "$arranque"
-restic_ -v "$arranque:/salida" -- restore "$codigo_snap:/elementos/codigo" --target /salida >/dev/null || die "No se ha podido leer el código de la copia."
-[[ -f "$arranque/copias/copias.sh" ]] || die "La copia $EJECUCION no trae copias.sh."
+sacar_herramientas() {
+  local todas codigo_snap
+  todas="$(restic_ -- snapshots --json --tag "ejecucion:$1,tipo:codigo")" || die "No se ha podido leer la copia $1."
+  codigo_snap="$(jq -r 'sort_by(.time) | last | .id // empty' <<< "$todas")"
+  [[ -n "$codigo_snap" ]] || die "La copia $1 no tiene el código de las herramientas."
+  rm -rf "$arranque" && mkdir -p "$arranque"
+  restic_ -v "$arranque:/salida" -- restore "$codigo_snap:/elementos/codigo" --target /salida >/dev/null || die "No se ha podido leer el código de la copia."
+  [[ -f "$arranque/copias/copias.sh" ]] || die "La copia $1 no trae copias.sh."
+}
+sabe_unir() { grep -q -- '--con-posteriores' "$arranque/copias/copias.sh"; }
+sacar_herramientas "$EJECUCION"
+
+# Si el servidor se actualizó después de la completa, sus herramientas pueden no saber
+# unir las copias de cada hora ni restaurar por partes. Las de la última copia sí, y
+# entienden las completas anteriores.
+if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && ! sabe_unir; then
+  mapfile -t posteriores < <(jq -r --arg id "$EJECUCION" '
+    def tag($p): (.tags // []) | map(select(startswith($p))) | first | if . then .[($p | length):] else null end;
+    [ .[] | select((tag("alcance:") | . == "skyway" or . == "correo") and tag("resultado:") != "incompleta") | tag("ejecucion:") | select(. != null and . > $id) ]
+    | unique | reverse | .[:3][]' <<< "$manifiestos")
+  usadas=''
+  for posterior in ${posteriores[@]+"${posteriores[@]}"}; do
+    # En un subshell: si esa copia no se puede leer, se prueba con la anterior.
+    if ( sacar_herramientas "$posterior" ) && sabe_unir; then usadas="$posterior"; break; fi
+  done
+  if [[ -n "$usadas" ]]; then
+    info "Con las herramientas de la copia $usadas, que sabe unirla con las de cada hora."
+  elif (( ${#posteriores[@]} > 0 )); then
+    printf '%s\n' "${C_ERR}! Hay copias de cada hora posteriores a $EJECUCION, pero ninguna trae herramientas que sepan unirlas.${C_RESET}" >&2
+    confirmar "Se restaura solo hasta $EJECUCION, sin lo posterior. ¿Continuar?" || die "Cancelado: no se ha cambiado nada."
+    sacar_herramientas "$EJECUCION"
+  fi
+fi
 
 [[ -z "$PARTE" || -f "$arranque/copias/por-partes.sh" ]] || die "La copia $EJECUCION es de una versión que solo se restaura entera."
 if [[ "$PARTE" == solo-correo ]]; then
@@ -311,7 +339,7 @@ else
 fi
 [[ -n "$IP" ]] && opciones+=(--ip "$IP")
 # Unir las copias posteriores, si las herramientas de esa copia saben hacerlo.
-if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && grep -q -- '--con-posteriores' "$arranque/copias/copias.sh"; then opciones+=(--con-posteriores); fi
+if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && sabe_unir; then opciones+=(--con-posteriores); fi
 [[ "$ASUMIR_SI" == 1 ]] && opciones+=(-y)
 [[ -n "$REPO_LOCAL" ]] && opciones+=(--repositorio-local "$REPO_LOCAL")
 info "Pasando a las herramientas de copias de esa versión…"

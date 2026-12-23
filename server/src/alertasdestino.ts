@@ -53,7 +53,7 @@ const POR_TIPO: Record<string, string> = {
   quote_unpaid_held: '/quotes',
   red_borde_sin_aislar: '/settings#aislamiento-red',
   registros_contenedores: '/settings#registros-contenedores',
-  resenas: '/settings',
+  resenas: '/settings#resenas-google',
   secret_unreadable: '/connections',
   // Hoy, solo el tope de lectura del correo de los agentes.
   security: '/client-area#buzones',
@@ -63,6 +63,8 @@ const POR_TIPO: Record<string, string> = {
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
   system_backup_failed: '/settings#copias-panel',
+  traefik_parado: '/monitor',
+  tras_reinicio: '/monitor',
 };
 
 /** En la ficha de la cuenta, lo del dinero está en «Facturación» y las altas, en «Actividad». */

@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { crearEsquemaCobrosRetirados } from './cobroretiradoesquema';
 import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
@@ -1222,6 +1223,8 @@ export function initDb(): void {
   crearEsquemaAvisosPorEnviar(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
+  // Cobros que el banco ha devuelto al cliente (`cobroretirado.ts`).
+  crearEsquemaCobrosRetirados(db);
 
   // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
   ensureRenovacionesSchema();
@@ -6129,6 +6132,10 @@ const QUOTES_START_CHECK_NEW = "CHECK (recurring_start IN ('on_accept','on_payme
 function ensureQuoteStartSchema(): void {
   ensureColumn('quotes', 'payment_reminders', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'payment_reminder_at', 'INTEGER');
+  // Correo de un presupuesto que envía Skyway sin nadie delante y que aún no ha salido
+  // (`enviarPresupuestoPendiente`): el intento que toca (0, ninguno) y desde cuándo.
+  ensureColumn('quotes', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('quotes', 'envio_intento_at', 'INTEGER NOT NULL DEFAULT 0');
   const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quotes'").get() as { sql: string } | undefined;
   if (!fila || !fila.sql.includes(QUOTES_START_CHECK_OLD)) return;
   const nueva = fila.sql.replace(QUOTES_START_CHECK_OLD, QUOTES_START_CHECK_NEW).replace(/^CREATE TABLE\s+("?)quotes\1/i, 'CREATE TABLE quotes_inicio');
@@ -6733,6 +6740,9 @@ function ensureRenovacionesSchema(): void {
   `);
   // Por qué está cortada: el impago (se deshace al pagar) o el fin del contrato (al deshacerlo o si el cliente vuelve).
   ensureColumn('cortes_impago', 'motivo', "TEXT NOT NULL DEFAULT 'impago'");
+  // Contrato terminado: desde cuándo sus buzones rechazan el correo que llega (NULL, lo reciben) y si Mailway ya lo tiene así.
+  ensureColumn('cortes_impago', 'recepcion_at', 'INTEGER');
+  ensureColumn('cortes_impago', 'recepcion_hecho', 'INTEGER NOT NULL DEFAULT 1');
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.

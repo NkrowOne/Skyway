@@ -204,8 +204,9 @@ En los dos casos, a continuación:
 `activar` instala un temporizador de systemd (`skyway-copias.timer`, con hasta
 10 minutos de margen aleatorio y que recupera la ejecución perdida si el
 servidor estaba apagado) y la unidad que atiende las peticiones del panel
-(`skyway-copias-peticiones.path`). `desactivar` los retira; las copias del
-bucket se conservan.
+(`skyway-copias-peticiones.path`), además de la que reanuda los servicios si el
+servidor se apagó a mitad de una copia (`skyway-copias-arranque`, §2.3).
+`desactivar` los retira; las copias del bucket se conservan.
 
 ### 1.4 Avisos
 
@@ -415,6 +416,9 @@ del correo, 1 min 12 s y 11 MB, con 0,4 s de pausa.
   cuanto acaba, incluso si el proceso muere de golpe: lo hace systemd con `skyway
   copias reanudar` (`reanudar.sh`) o, si no, la copia siguiente. En ese caso, o si uno
   no se puede reanudar, avisa por los canales del panel.
+- **Si el servidor se apaga a mitad de una copia**, Docker no vuelve a arrancar lo que
+  ella tenía parado (el motor de correo, en la diaria). Lo arranca al volver la unidad
+  `skyway-copias-arranque`, que solo se ejecuta si quedó algo apuntado.
 - **Se restauran igual:** `sudo skyway copias restaurar skyway` y `… correo` usan
   la más reciente, sea diaria o de cada hora. Las copias locales de las bases
   (`backups/`), que la de Skyway no lleva, se conservan en el servidor.
@@ -580,6 +584,10 @@ bases y los ficheros de las webs.
   eliminado después no vuelve.
 - Una parcial de otra versión que no lleve su código (las de cada hora anteriores a
   #376) no se usa, y se dice.
+- Si la completa es de una versión que no sabe unirlas, `restaurar.sh` usa las
+  herramientas de la última copia de cada hora. Pasa cuando el servidor se actualiza
+  entre una y otra. Si esa copia no las trae, prueba con las dos anteriores; si
+  ninguna sirve, avisa y pregunta antes de restaurar solo la completa.
 - Con `--ejecucion` o `--fecha` se restaura justo esa copia, sin unir nada.
   `--solo-completa` hace lo mismo con la última.
 
@@ -1034,7 +1042,8 @@ cómo se hace: `docs/SEGURIDAD.md` de su repositorio, «Borrado real».
   esa noche con él parado.
 - Un fallo no convierte en fallida la copia: el correo sigue igual, se avisa y se
   repite en la siguiente.
-- Si la copia se corta, la reconstrucción se detiene antes de arrancar el motor.
+- Si la copia se corta o el servidor se apaga, la reconstrucción se detiene antes de
+  arrancar el motor.
 - Apagado de fábrica y sin copiar a un servidor restaurado. Se activa en Ajustes →
   Copias externas o con `sudo skyway copias borrado-correo on`, y solo con el visto
   bueno de Legal.
@@ -1191,6 +1200,8 @@ en el minuto 20.
 - `scripts/copias/prueba-pausa.sh`: que la pausa no deja sin servicio la web de un
   contenedor con comprobación de salud (Traefik de verdad y una petición cada
   décima), que lo detiene de verdad y que una copia cortada lo reanuda.
+- `scripts/copias/prueba-herramientas.sh`: con las herramientas de qué copia
+  restaura `restaurar.sh` en cada caso. Sin Docker, unos segundos.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.

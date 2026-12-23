@@ -67,6 +67,7 @@ npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos 
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-pausa.sh  # que la pausa de las copias no corta ninguna web (un minuto)
+sudo bash scripts/copias/prueba-arranque.sh # el correo vuelve si el servidor se apaga a mitad de una copia (reinicia Docker; pide systemd)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
 sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
@@ -152,6 +153,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   atiende el nombre del panel. Todo trabajo programado que cobre, renueve, escriba a
   alguien o hable con otro servicio va detrás de `siActivo` o `cuandoActivo`. Activar un
   servidor lo hace una persona con su sesión: nunca un token, una clave ni un script.
+- **Tras un reinicio** (`trasreinicio.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.4):
+  a un contenedor que deba seguir en marcha nunca se le envía una señal con `docker kill` ni
+  con la API de Docker: queda como parado a propósito y no vuelve al reiniciar. Se envía desde
+  dentro (`execInContainer`). Si tocas el arranque o `docker-compose.yml`, la prueba es
+  `scripts/reinicio/prueba-real.sh` (la CI, en `ci.yml`).
 - **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
   `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
@@ -163,7 +169,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
-  `files.ts`).
+  `files.ts`). Nunca envíes una señal a un contenedor con `kill` de Docker
+  (salvo para pararlo): lo marca como parado a mano y no vuelve tras un reinicio.
 - **Área de clientes** (`routes/portal.ts`, `portalauth.ts`): una clave `skp_`
   solo abre `/api/portal/*`, y cada ruta comprueba que el recurso es de la
   cuenta del propietario (`requirePortalOwner`). El cliente nunca ve costes ni

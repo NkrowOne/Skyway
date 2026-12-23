@@ -299,12 +299,12 @@ export function contratoDesde(workspaceId: string, minima: string): boolean {
 const CON_SERVICIO = `(EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.status <> 'cancelled')
   OR EXISTS (SELECT 1 FROM projects p WHERE p.workspace_id = f.workspace_id))`;
 /**
- * Desde el fin anotado ha contratado otra cosa. Aceptar otra vez la misma
- * versión de un documento no añade una fila: por eso se mira también el
- * presupuesto aceptado y la suscripción.
+ * Desde el fin anotado ha contratado otra cosa: un presupuesto aceptado o una
+ * cuota. Aceptar un documento suelto no es volver: quien entra a descargar sus
+ * datos y acepta una versión nueva perdería su plazo, y sus datos no se
+ * suprimirían nunca (A-43).
  */
-const HA_VUELTO = `(EXISTS (SELECT 1 FROM aceptaciones_legales a WHERE a.workspace_id = f.workspace_id AND a.at > f.fin_at)
-  OR EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = f.workspace_id AND q.accepted_at > f.fin_at)
+const HA_VUELTO = `(EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = f.workspace_id AND q.accepted_at > f.fin_at)
   OR EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.created_at > f.fin_at AND s.status <> 'cancelled'))`;
 
 /**
@@ -392,7 +392,7 @@ export interface EstadoLegalCuenta {
   url: string;
   /** La última versión que aceptó la cuenta, si aceptó alguna. */
   aceptada: { version: string; at: number } | null;
-  /** Hay una versión vigente que la cuenta no ha aceptado. */
+  /** Hay una versión vigente que la cuenta no ha aceptado. Con el contrato terminado no se pide ninguna. */
   pendiente: boolean;
   /** Las condiciones de dominios solo se piden si Nubimio registra o renueva un dominio de la cuenta (Legal, 22-12-2026). */
   aplica: boolean;
@@ -412,6 +412,7 @@ function conDominioGestionado(workspaceId: string): boolean {
 }
 
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
+  const terminado = finDeContrato(workspaceId) !== null;
   return getDocumentosLegales().map((d) => {
     const ultima = negocioGet<{ version: string; at: number }>(
       `SELECT version, at FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1`,
@@ -427,7 +428,7 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
       version: d.version,
       url: d.url,
       aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
-      pendiente: d.version !== '' && !actual,
+      pendiente: !terminado && d.version !== '' && !actual,
       aplica: d.id !== 'dominios' || conDominioGestionado(workspaceId),
     };
   });

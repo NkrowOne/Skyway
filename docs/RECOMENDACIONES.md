@@ -31,6 +31,9 @@ otra, ya sin el descuento; el correo de esa versión explica el motivo al client
 Tampoco se puede aceptar una versión enviada si después cambia la cuenta del presupuesto
 o el descuento está ya en otro documento.
 
+Si el banco retira el cobro del alta y la factura no se rectifica («Cobro retirado», en
+`FUNCIONALIDAD.md`), el descuento se conserva (Finanzas, 23-12-2026).
+
 **Al apagar el programa** no se admiten códigos nuevos. Las recomendaciones ya
 indicadas siguen su curso y los descuentos concedidos se aplican.
 
