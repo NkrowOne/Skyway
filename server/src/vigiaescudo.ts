@@ -20,9 +20,9 @@ const DEDUPE = `system:${ESCUDO_ALERT_TYPE}`;
 
 /** Qué significa cada salida de `escudo/sonda.sh`, salvo 0 (protege). */
 const MOTIVOS: Record<number, string> = {
-  3: 'Traefik ha arrancado sin CrowdSec: por SKYWAY_ESCUDO en el .env o porque algo ha fallado al arrancar («docker logs skyway-traefik»).',
+  3: 'Traefik ha arrancado sin CrowdSec. La causa puede ser el valor de SKYWAY_ESCUDO en el .env o un error durante el arranque («docker logs skyway-traefik»).',
   4: 'CrowdSec no responde a Traefik.',
-  5: 'CrowdSec responde, pero no corta un ataque de prueba.',
+  5: 'CrowdSec responde, pero no bloquea el ataque de prueba.',
 };
 
 type Sonda = () => Promise<number | null>;
@@ -58,10 +58,10 @@ async function comprobar(): Promise<void> {
   fireAlert({
     severity: 'critical',
     type: ESCUDO_ALERT_TYPE,
-    title: 'El escudo de las webs no protege',
+    title: 'El escudo de las webs no está activo',
     message: `${motivo} Las webs siguen funcionando, pero sin el cortafuegos.`,
     explanation:
-      'En el servidor, revisa «docker logs skyway-crowdsec» y vuelve a arrancarlo con «docker compose up -d crowdsec traefik». La alerta se cierra automáticamente cuando el escudo vuelve a cortar el ataque de prueba. Más detalle en docs/ESCUDO.md.',
+      'En el servidor, revisa «docker logs skyway-crowdsec» y vuelve a arrancarlo con «docker compose up -d crowdsec traefik». La alerta se cierra automáticamente cuando el escudo vuelve a bloquear el ataque de prueba. Más información en docs/ESCUDO.md.',
     dedupeKey: DEDUPE,
   });
 }

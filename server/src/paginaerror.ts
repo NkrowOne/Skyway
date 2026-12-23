@@ -181,7 +181,7 @@ export const FICHA_BLOQUEADA: FichaError = {
   codigo: 403,
   titulo: { grueso: 'Acceso', resto: 'bloqueado' },
   texto:
-    'La protección de esta web ha detenido la petición porque se parece a un ataque automático. Si es un error, vuelve a intentarlo dentro de unas horas o desde otra conexión.',
+    'El sistema de seguridad de esta web ha bloqueado el acceso de forma preventiva. Si crees que se trata de un error, vuelve a intentarlo dentro de unas horas o desde otra conexión.',
   acciones: 'inicio',
 };
 

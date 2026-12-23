@@ -1205,7 +1205,7 @@ export default function DomainsEditor({
               dónde está. */}
           <span>
             {tls
-              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A directo a este servidor, sin el proxy de Cloudflare. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
+              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A directo a este servidor, sin el proxy de Cloudflare. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro servidor, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
               : 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A sin proxy: el proxy de Cloudflare requiere HTTPS. Un registro existente no se modifica; si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'}
           </span>
         </p>
