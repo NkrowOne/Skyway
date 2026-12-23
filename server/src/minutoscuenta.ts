@@ -220,7 +220,7 @@ export function crearCargoMinutos(workspaceId: string, mes: string, moneda: stri
     const cargo = createPendingCharge({
       workspace_id: workspaceId,
       product_id: hora.id,
-      label: `Cambios y soporte de ${nombreMes(mes)}: ${tramos * TRAMO_MINUTOS} minutos adicionales`,
+      label: `Cambios y soporte de ${nombreMes(mes)}: ${tramos * TRAMO_MINUTOS} minutos adicionales, en tramos de ${TRAMO_MINUTOS} minutos`,
       kind: 'product',
       qty: (tramos * TRAMO_MINUTOS) / MINUTOS_HORA,
       unit_cents: hora.price_cents,
