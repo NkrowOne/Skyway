@@ -218,6 +218,12 @@ function ddConfigurado(): DdCredenciales {
   return dd;
 }
 
+/** Comprueba el token de registro preguntando por un dominio que no es de nadie. No compra ni cambia nada. */
+export async function probarRegistroCloudflare(): Promise<void> {
+  const cf = credCloudflare();
+  if (cf) await dominioEnCuentaCf(cf, 'example.com');
+}
+
 export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
   const a = ajustes();
   return {

@@ -45,6 +45,7 @@ import {
   setSetting,
   transaction,
 } from './db';
+import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
@@ -378,7 +379,7 @@ const PIDE_BAJA: readonly RegExp[] = [
 const NO_A_ESTE_CORREO = new RegExp(
   `^${RUEGO}no (?:me |nos )?(?:vuelvan?|vuelvas|volvais|volver) a (?:escribir|enviar|mandar|contactar)(?:me|nos)?(?: nada)? a (?:este|esta) (?:correo|direccion)(?: (?:por favor|gracias))*$`,
 );
-const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme)|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
+const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme|irme|irnos)|envi(?:arme|arnos)|al otr[oa]|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
 
 /** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
 const RECHAZO =
@@ -390,12 +391,14 @@ const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me 
  * Las primeras frases de lo que escribe, sin saludos ni tildes. Solo las primeras: más abajo van la
  * firma y los avisos legales, que hablan de bajas y de eliminar el mensaje sin que nadie lo pida.
  */
-function primerasFrases(texto: string): string[] {
+const primerasFrases = (texto: string): string[] => enFrases(texto).slice(0, 3);
+
+function enFrases(texto: string): string[] {
   return texto
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .split(/[.!;:\n]+|(?<=\?)/)
+    .split(/[.!;:\n¿]+|(?<=\?)/)
     .map((f) =>
       f
         .replace(/[,¡¿"«»]/g, ' ')
@@ -403,9 +406,24 @@ function primerasFrases(texto: string): string[] {
         .trim()
         .replace(/^(?:(?:hola|buenas tardes|buenas noches|buenas|buenos dias|por favor|asi que) ?)+/, ''),
     )
-    .filter((f) => f && !/^(?:saludos|estimad\w+(?: \w+){0,3}|apreciad\w+(?: \w+){0,3}|senor(?:es)?)$/.test(f))
-    .slice(0, 3);
+    .filter((f) => f && !/^(?:saludos|estimad\w+(?: \w+){0,3}|apreciad\w+(?: \w+){0,3}|senor(?:es)?)$/.test(f));
 }
+
+/** Preguntas que acompañan a un «no» sin suavizarlo: si se le confirma, si se deja de escribirle, si se le borra. */
+const SOBRE_LA_BAJA = new RegExp(
+  [
+    '^(?:me |nos )?(?:lo )?(?:(?:podeis|podrias?|podriais|puedes?|pueden) )?confirm\\w*(?: (?:lo|por favor|gracias))*\\?$',
+    '\\bconfirm\\w*\\b.*\\b(?:baja|escrib\\w*|recib\\w*|envi\\w*|mand\\w*|contact\\w*|borr\\w*|elimin\\w*|lista|datos|anotad\\w*)\\b',
+    '\\b(?:dej|par|ces)\\w* de (?:escrib|envi|mand|contact|llam|molest)\\w*',
+    '\\bno (?:me |nos )?(?:va\\w* a |volv\\w* a |vuelv\\w* a )?(?:escrib|envi|mand|contact|llam|molest)\\w*',
+    '\\bde baja\\b' + DE_UN_SERVICIO,
+    '\\b(?:(?:me|nos) (?:(?:podeis|puedes?|pueden) )?(?:quit|sac)\\w*|(?:quit|sac)\\w*(?:me|nos)) de\\b',
+  ].join('|'),
+);
+
+/** ¿La frase solo habla de la baja o de sus datos? Con una pregunta sobre otra cosa, el «no» no es rotundo. */
+const sobreLaBaja = (f: string): boolean =>
+  !/\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto cuesta|interesa)\b/.test(f) && (SOBRE_LA_BAJA.test(f) || DERECHOS.test(f) || PREGUNTA_ORIGEN.test(f));
 
 /**
  * ¿Pide que no se le escriba? Solo lo inequívoco: el asunto «baja» (lo pone el
@@ -423,7 +441,7 @@ function pideNoEscribir(asunto: string, texto: string): boolean {
 function rechaza(texto: string): boolean {
   const frases = primerasFrases(texto);
   if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
-  return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).join(' . ')));
+  return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).filter((x) => !sobreLaBaja(x)).join(' . ')));
 }
 
 /** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
@@ -529,16 +547,36 @@ export interface FilaRespuesta {
 
 const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'>) => `captacion:respuesta:${f.uso}:${f.slug ?? '-'}`;
 
-/** Lo que se dice de una respuesta. Sin el texto ni la dirección: sale por canales de fuera. */
-function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'>): { titulo: string; mensaje: string } {
+/** Lo que quiere un negocio, según la clase que le ha dado la IA. Sin clase, solo que ha respondido. */
+const QUE_QUIERE: Readonly<Record<string, string>> = {
+  interesado: 'quiere seguir adelante',
+  pregunta: 'pide información',
+  cambio: 'pide cambios en su propuesta',
+  incidencia: 'necesita ayuda',
+  queja: 'ha enviado una queja',
+};
+const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
+
+/** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
+export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'categoria' | 'ia_motivo' | 'tipo'>>): { titulo: string; mensaje: string } {
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
-  return {
-    titulo: f.uso === 'soporte' ? 'Correo nuevo en el buzón de soporte' : nombre ? `${nombre} ha respondido a la propuesta` : 'Respuesta sin identificar en el buzón de captación',
-    mensaje:
-      f.uso === 'captacion' && !nombre
-        ? 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.'
-        : 'Está pendiente de respuesta. El mensaje y el borrador están en el panel de Nubimio, en Captación → Respuestas.',
-  };
+  if (f.ia_motivo === 'datos') {
+    return {
+      titulo: nombre ? `${nombre} pregunta por sus datos` : 'Un mensaje pregunta por sus datos personales',
+      mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
+    };
+  }
+  if (f.uso === 'soporte') return { titulo: 'Correo nuevo en el buzón de soporte', mensaje: `Está pendiente de respuesta. El mensaje y la respuesta sugerida están ${EN_EL_PANEL}.` };
+  if (!nombre) {
+    return {
+      titulo: 'Respuesta sin identificar en el buzón de captación',
+      mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
+    };
+  }
+  if (f.tipo === 'baja') return { titulo: `${nombre} no quiere más mensajes y espera una respuesta`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
+  const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
+  if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
+  return { titulo: `${nombre} ha respondido a la propuesta`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
@@ -547,13 +585,29 @@ function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'>): void {
   insertAlert({ severity: 'info', type: 'captacion_respuesta', title: titulo, message: mensaje, dedupe_key: claveAviso(f) });
 }
 
-/** Un correo con todo lo que ha llegado y no se ha avisado. El que no sale se repite en otra pasada. */
-async function avisarNuevas(ahora: number): Promise<void> {
-  const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE aviso_at IS NULL AND atendida_at IS NULL ORDER BY recibida_at ASC LIMIT ?', POR_AVISO);
+/** Si la IA no ha podido leer un mensaje en este tiempo, se avisa sin decir qué quiere. */
+const SIN_LEER_IA_MS = 60 * 60_000;
+
+/**
+ * Un correo con todo lo que ha llegado y no se ha avisado, antes de contestar a
+ * nadie (Eduardo, 22-12-2026). Espera a que la IA lo lea para decir qué quiere
+ * cada negocio: un «no» se cierra al leerlo y no llega aquí. Una respuesta
+ * automática no se avisa. El que no sale se repite en otra pasada.
+ */
+export async function avisarNuevas(ahora: number): Promise<void> {
+  const iaLee = estadoIaInterna().disponible;
+  const filas = negocioAll<FilaRespuesta>(
+    `SELECT * FROM captacion_respuestas
+      WHERE aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
+      ORDER BY recibida_at ASC LIMIT ?`,
+    iaLee ? 1 : 0,
+    ahora - SIN_LEER_IA_MS,
+    POR_AVISO,
+  );
   if (filas.length === 0) return avisoResuelto('respuestas');
   if (!tocaAvisar('respuestas', ahora)) return;
   const una = filas.length === 1 ? filas[0] : null;
-  const { titulo, mensaje } = una ? textoAviso(una) : { titulo: `${filas.length} mensajes nuevos de negocios y clientes`, mensaje: 'Están pendientes de respuesta. Los mensajes y los borradores están en el panel de Nubimio, en Captación → Respuestas.' };
+  const { titulo, mensaje } = una ? textoAviso(una) : { titulo: `${filas.length} mensajes nuevos de negocios y clientes`, mensaje: `Todavía no se ha contestado a ninguno. Los mensajes y las respuestas sugeridas están ${EN_EL_PANEL}, y no se envían hasta que las apruebes.` };
   const titulos = una ? [] : [...new Set(filas.map((f) => textoAviso(f).titulo))];
   const web = portalPublicUrl();
   const ok = await avisarSeguro({
@@ -565,7 +619,7 @@ async function avisarNuevas(ahora: number): Promise<void> {
       label: 'Respuesta',
       preheader: mensaje,
       paragraphs: [mensaje, ...titulos.slice(0, 10).map((t) => `· ${t}`), ...(titulos.length > 10 ? [`Y ${titulos.length - 10} más.`] : [])],
-      action: web ? { label: una ? 'Abrir la respuesta' : 'Ver las respuestas', url: `${web}/panel/captacion/respuestas${una ? `/${una.id}` : ''}` } : undefined,
+      action: web ? { label: una ? 'Revisar la respuesta' : 'Ver las respuestas', url: `${web}/panel/captacion/respuestas${una ? `/${una.id}` : ''}` } : undefined,
     },
     // El nombre del negocio se queda en el correo y en el panel.
     sinCorreo: {
@@ -748,7 +802,8 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
         if (now - errorDesde >= SIN_LEER_MS) avisarSinLeer(uso);
       }
     }
-    await avisarNuevas(now);
+    // Con la IA disponible se avisa cuando los ha leído (`respuestasIaTick`), para decir qué quiere cada uno.
+    if (!estadoIaInterna().disponible) await avisarNuevas(now);
   } catch (err) {
     console.warn(`[captación] no se ha podido avisar de las respuestas: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
@@ -877,6 +932,7 @@ export function asignarNegocio(respuestaId: string, slug: string): FilaRespuesta
 
 /** Con esto el «no» no es rotundo: pregunta algo o le interesa otra cosa. Lo lee una persona. */
 const NO_ES_ROTUNDO = /\?|(?<!\bno )\b(?:me|nos) interesa|\bmas adelante\b/;
+const noEsRotundo = (c: Correo): boolean => NO_ES_ROTUNDO.test(enFrases(`${c.asunto}\n${c.texto}`).filter((f) => !sobreLaBaja(f)).join(' . '));
 
 /**
  * La IA ha leído un «no» que `pideBaja` no reconoce: se corta igual, sin esperar a una persona
@@ -886,7 +942,7 @@ const NO_ES_ROTUNDO = /\?|(?<!\bno )\b(?:me|nos) interesa|\bmas adelante\b/;
  */
 export function bajaLeidaPorIa(f: FilaRespuesta, c: Correo): boolean {
   // Mientras respondía la IA ha podido atenderla una persona: manda lo que haya decidido.
-  if (filaRespuesta(f.id)?.atendida_at !== null || NO_ES_ROTUNDO.test(enLlano(c))) return false;
+  if (filaRespuesta(f.id)?.atendida_at !== null || noEsRotundo(c)) return false;
   const de = normalizarCorreo(c.de);
   const slug = f.slug ?? (de ? oportunidadDe(de) : null);
   // A soporte también escriben clientes con otra dirección: sin un negocio con propuesta, no se toca.

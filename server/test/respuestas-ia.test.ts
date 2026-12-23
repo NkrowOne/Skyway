@@ -4,7 +4,9 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAnthropicApiKey } from '../src/aigateway';
 import { buildApp } from '../src/app';
+import * as avisoseguro from '../src/avisoseguro';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
@@ -24,15 +26,21 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
-import { estadoIaInterna, gastoInternoCents } from '../src/iainterna';
+import { estadoIaInterna, gastoInternoCents, guardarIaInterna } from '../src/iainterna';
+import { listarPendientes } from '../src/pendientes';
+import { createQuote, getQuote, quotePublicUrl } from '../src/quotes';
+import { getRemitente, guardarRemitente } from '../src/remitente';
 import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
 import { referencias } from '../src/respuestasenvio';
+import { TOPE_TOTAL_DEFECTO_CENTS, estadoTopeIa, guardarTopeTotal } from '../src/topeia';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 type Json = any;
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
 const CLAVE_IA = 'sk-ant-secreta-interna';
+const CLAVE_CLIENTES = 'sk-ant-de-los-clientes';
+const INTERNA = '/api/ai/interna';
 const PENDIENTES = '/api/captacion/respuestas';
 const ADMIN = '/api/captacion-admin/respuestas';
 let app: FastifyInstance;
@@ -90,7 +98,9 @@ function jmap(url: string, init?: RequestInit): Response {
 function anthropic(url: string, init?: RequestInit): Response {
   const clave = (new Headers(init?.headers).get('authorization') ?? '').slice(7);
   if (url.includes('/v1/models/')) {
-    return clave === CLAVE_IA ? Response.json({ id: 'claude-sonnet-5-6', type: 'model' }) : Response.json({ type: 'error', error: { type: 'authentication_error', message: 'x' } }, { status: 401 });
+    return clave === CLAVE_IA || clave.startsWith(CLAVE_CLIENTES)
+      ? Response.json({ id: 'claude-sonnet-5-6', type: 'model' })
+      : Response.json({ type: 'error', error: { type: 'authentication_error', message: 'x' } }, { status: 401 });
   }
   ia.peticiones.push({ clave, cuerpo: JSON.parse(String(init?.body)) });
   if (ia.estado !== 200) return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'el texto privado' } }, { status: ia.estado });
@@ -120,6 +130,7 @@ async function llega(c: { slug?: string; de?: string; asunto?: string; texto: st
 }
 /** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
 const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
+const alertaIa = () => listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:respuestas-ia');
 const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn saludo,\nEl equipo de Nubimio';
 
 beforeAll(async () => {
@@ -168,24 +179,24 @@ afterAll(async () => {
 });
 
 describe('la clave de uso interno', () => {
-  it('sin ella no se usa la del gateway: queda pendiente y avisa', async () => {
-    setSetting('ai.anthropicApiKey', 'sk-ant-del-gateway');
+  it('sin ella no se usa la de los clientes, y no tenerla no es una avería', async () => {
+    setAnthropicApiKey(CLAVE_CLIENTES);
     const id = await llega({ texto: 'Me interesa' });
     expect(ia.peticiones).toHaveLength(0);
     expect(await segura(id)).toMatchObject({ lectura: 'pendiente', resumen: null });
-    expect(listAlerts({ openOnly: true }).some((a) => a.message.includes('Clave de Anthropic para uso interno'))).toBe(true);
+    expect(estadoIaInterna()).toMatchObject({ configurada: false, origen: null, claveDeClientes: true, motivo: 'sin_clave' });
+    expect(alertaIa()).toBeUndefined();
   });
 
   it('solo se cambia con la sesión del navegador, se comprueba, va cifrada y no se devuelve', async () => {
-    expect((await call('PUT', '/api/ai/interna', con(tokenApi), { clave: CLAVE_IA })).status).toBe(403);
-    expect((await call('PUT', '/api/ai/interna', persona(), { clave: 'sk-ant-mala' })).json.code).toBe('clave_no_valida');
-    const r = await call('PUT', '/api/ai/interna', persona(), { clave: CLAVE_IA });
-    expect(r.json).toMatchObject({ configurada: true, disponible: true });
-    expect(r.body + (await call('GET', '/api/ai/interna', persona())).body + JSON.stringify(listAudit({ limit: 20 }))).not.toContain(CLAVE_IA);
+    expect((await call('PUT', INTERNA, con(tokenApi), { clave: CLAVE_IA })).status).toBe(403);
+    expect((await call('PUT', INTERNA, persona(), { clave: 'sk-ant-mala' })).json.code).toBe('clave_no_valida');
+    const r = await call('PUT', INTERNA, persona(), { clave: CLAVE_IA });
+    expect(r.json).toMatchObject({ configurada: true, origen: 'propia', disponible: true, motivo: null });
+    expect(r.body + (await call('GET', INTERNA, persona())).body + JSON.stringify(listAudit({ limit: 20 }))).not.toContain(CLAVE_IA);
     expect(getSetting('ai.interna.clave')).not.toContain(CLAVE_IA);
     await respuestasIaTick();
     expect(ia.peticiones.at(-1)!.clave).toBe(CLAVE_IA);
-    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuestas-ia')).toBe(false);
   });
 
   it('mide el gasto, no lo factura a nadie y se para al llegar al tope', async () => {
@@ -195,15 +206,93 @@ describe('la clave de uso interno', () => {
     // 2 $ de entrada y 1 $ de salida; sin cambio guardado, un dólar cuenta como un euro.
     expect(gastoInternoCents() - antes).toBeCloseTo(300, 5);
     expect(negocioAll<Json>("SELECT SUM(sale_micros) AS v FROM ai_usage_hourly WHERE workspace_id = 'interno'")[0].v).toBe(0);
-    await call('PUT', '/api/ai/interna', persona(), { topeCents: 100 });
+    // Con su propia clave tiene su tope aparte: no gasta el de los clientes.
+    expect(estadoTopeIa().gastoCents).toBe(0);
+    await call('PUT', INTERNA, persona(), { topeCents: 100 });
     const hechas = ia.peticiones.length;
     const id = await llega({ texto: 'Me interesa' });
     expect(ia.peticiones).toHaveLength(hechas);
-    expect(estadoIaInterna().disponible).toBe(false);
+    expect(estadoIaInterna()).toMatchObject({ disponible: false, motivo: 'tope' });
     expect((await segura(id)).lectura).toBe('pendiente');
-    await call('PUT', '/api/ai/interna', persona(), { topeCents: 100_000 });
+    expect(alertaIa()).toMatchObject({ type: 'ia_interna', message: expect.stringContaining('tope mensual') });
+    await call('PUT', INTERNA, persona(), { topeCents: 100_000 });
+    expect(alertaIa()).toBeUndefined();
     await respuestasIaTick();
     expect((await segura(id)).lectura).toBe('hecha');
+  });
+});
+
+describe('la clave de los clientes, si un administrador la elige', () => {
+  beforeAll(() => {
+    negocioRun('DELETE FROM ai_usage_hourly');
+  });
+  afterAll(async () => {
+    guardarTopeTotal(TOPE_TOTAL_DEFECTO_CENTS);
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA })).json.origen).toBe('propia');
+  });
+
+  it('solo con la sesión del navegador, queda apuntado y no se guarda una copia', async () => {
+    expect((await call('PUT', INTERNA, con(tokenApi), { compartida: true })).status).toBe(403);
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA, compartida: true })).status).toBe(400);
+    // Mientras tenga la suya, manda la suya; y quitarla no pasa a la de los clientes.
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('clave_propia');
+    expect((await call('PUT', INTERNA, persona(), { clave: '' })).json).toMatchObject({ origen: null, motivo: 'sin_clave' });
+    const r = await call('PUT', INTERNA, persona(), { compartida: true });
+    expect(r.json).toMatchObject({ configurada: true, origen: 'clientes', disponible: true });
+    const [apunte] = listAudit({ limit: 1 });
+    expect(apunte).toMatchObject({ action: 'ai_interna_actualizada', detail: 'usa la clave de los clientes', actor: 'admin@example.com' });
+    expect(apunte.ts).toBeGreaterThan(Date.now() - 60_000);
+    const guardado = negocioAll<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'ai.interna.%'");
+    expect(guardado.map((s) => s.key)).toContain('ai.interna.compartida');
+    expect(r.body + JSON.stringify(guardado)).not.toContain(CLAVE_CLIENTES);
+  });
+
+  it('el gasto se apunta como uso interno y cuenta en los dos topes', async () => {
+    ia.uso = { input_tokens: 1_000_000, output_tokens: 100_000 };
+    await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones.at(-1)!.clave).toBe(CLAVE_CLIENTES);
+    expect(gastoInternoCents()).toBeCloseTo(300, 5);
+    expect(estadoTopeIa().gastoCents).toBe(300);
+    expect(negocioAll<Json>('SELECT DISTINCT workspace_id, sale_micros FROM ai_usage_hourly')).toEqual([{ workspace_id: 'interno', sale_micros: 0 }]);
+    // Alcanzado el tope total, tampoco pregunta la IA interna.
+    guardarTopeTotal(300);
+    const hechas = ia.peticiones.length;
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect((await segura(id)).lectura).toBe('pendiente');
+    expect(alertaIa()!.message).toContain('tope total');
+    guardarTopeTotal(TOPE_TOTAL_DEFECTO_CENTS);
+    await respuestasIaTick();
+    expect((await segura(id)).lectura).toBe('hecha');
+    expect(alertaIa()).toBeUndefined();
+  });
+
+  it('si esa clave cambia o se quita, se detiene y avisa: nunca usa otra por su cuenta', async () => {
+    const hechas = ia.peticiones.length;
+    for (const nueva of [`${CLAVE_CLIENTES}-nueva`, null]) {
+      setAnthropicApiKey(nueva);
+      await llega({ texto: 'Me interesa' });
+      expect(estadoIaInterna()).toMatchObject({ configurada: false, origen: null, motivo: 'clave_cambiada' });
+      expect(alertaIa()!.message).toContain('es necesario volver a elegirla');
+    }
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('sin_clave_clientes');
+    setAnthropicApiKey('sk-ant-mala');
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('clave_no_valida');
+    setAnthropicApiKey(`${CLAVE_CLIENTES}-nueva`);
+    expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.disponible).toBe(true);
+    expect(alertaIa()).toBeUndefined();
+    // Dejar de usarla es una elección, no una avería.
+    expect((await call('PUT', INTERNA, persona(), { compartida: false })).json.motivo).toBe('sin_clave');
+    await respuestasIaTick();
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect(alertaIa()).toBeUndefined();
+  });
+
+  it('guardar una clave propia deja de usar la de los clientes', async () => {
+    await call('PUT', INTERNA, persona(), { compartida: true });
+    expect((await call('PUT', INTERNA, persona(), { clave: CLAVE_IA })).json.origen).toBe('propia');
+    expect((await call('PUT', INTERNA, persona(), { clave: '' })).json).toMatchObject({ origen: null, motivo: 'sin_clave' });
   });
 });
 
@@ -444,6 +533,7 @@ describe('un «no» lo corta todo y solo se sigue con interés', () => {
       ['pregunta-no', 'No me escribáis más. ¿Quién sois?', null],
       ['reclama', 'Dejad de escribirme.\n\nSi seguís, os denuncio.', 'legal'],
       ['confirma-ia', 'Estamos bien así, confirmad que lo habéis anotado.', null],
+      ['confirma-pregunta-ia', 'Estamos bien así. ¿Me confirmáis que no vais a escribir más?', null],
     ] as const) {
       const id = await llega({ slug, texto });
       expect(await segura(id), texto).toMatchObject({ tipo: 'baja', motivo, atendidaAt: null });
@@ -527,8 +617,11 @@ describe('contestar', () => {
     expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
     expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
     expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toMatch(/^Hola:\n\n\nUn saludo,/);
-    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
-    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
+    // Un «no» lo corta todo: solo se le contesta por un motivo legal que confirma una persona, y queda en el rastro.
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).status).toBe(200);
+    expect(JSON.stringify(listAudit({ limit: 5 }))).toContain('de baja: caso legal');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).json.code).toBe('atendida');
     const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });
     expect((await call('POST', `${ADMIN}/${otro}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
   });
@@ -537,6 +630,121 @@ describe('contestar', () => {
     const r = referencias(Array.from({ length: 40 }, (_, i) => `mensaje-${i}@ejemplo.es`), 'ultimo@ejemplo.es');
     expect(r.length).toBeLessThanOrEqual(500);
     expect(r.startsWith('<mensaje-0@ejemplo.es>') && r.endsWith('<ultimo@ejemplo.es>')).toBe(true);
+  });
+});
+
+describe('lo que enseña el panel', () => {
+  const CON_HUECO = 'Hola:\n\nGracias. Aquí tienes el presupuesto de tu nueva web:\n[enlace del presupuesto]\n\nLos datos de facturación los escribes al aceptarlo.';
+  const presupuesto = (slug: string, status: string) => {
+    const q = createQuote({ title: 'Web PRUEBA', customerName: `Negocio ${slug}`, propuestaSlug: slug, lines: [{ label: 'Web', qty: 1, unitCents: 20000, taxRate: 21 }] } as never, 'prueba');
+    negocioRun('UPDATE quotes SET status = ? WHERE id = ?', status, q.id);
+    return quotePublicUrl(getQuote(q.id)!)!;
+  };
+  const ficha = async (id: string) => (await call('GET', `${ADMIN}/${id}`, persona())).json;
+
+  it('a quien le interesa se le sugiere el enlace de su presupuesto y firma el titular', async () => {
+    savePortalSettings({ publicUrl: 'https://nubimio.test' });
+    guardarRemitente({ ...getRemitente(), titular: 'Nombre Apellido Segundo' });
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'con-presupuesto', texto: 'Me interesa, adelante' });
+    const enlace = presupuesto('con-presupuesto', 'sent');
+    const d = await ficha(id);
+    expect(d.borrador).toContain(`\n${enlace}\n`);
+    expect(d.borrador).toContain('\n\n¡Un saludo!\nNombre Apellido\nNubimio\n');
+    expect(d.borrador).not.toContain('El equipo de Nubimio');
+    expect(d.propuesta).toMatchObject({ sector: 'taller', noContactar: false, quote: { status: 'sent' } });
+    guardarRemitente({ ...getRemitente(), titular: 'Nubimio' });
+    expect((await ficha(id)).borrador).toContain('Un saludo,\nEl equipo de Nubimio');
+    savePortalSettings({ publicUrl: '' });
+  });
+
+  it('un presupuesto sin enviar deja el corchete, y con un corchete no sale', async () => {
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'en-borrador', texto: 'Me interesa' });
+    presupuesto('en-borrador', 'draft');
+    const { borrador } = await ficha(id);
+    expect(borrador).toContain('[enlace del presupuesto]');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: borrador })).status).toBe(400);
+  });
+
+  it('las pendientes salen siempre, y las cerradas, treinta días; con las anteriores del mismo negocio', async () => {
+    const vieja = await llega({ slug: 'dos-mensajes', texto: '¿Cuánto cuesta?' });
+    const id = await llega({ de: 'ana.lopez@dos-mensajes.es', slug: 'dos-mensajes', texto: '¿Incluye el dominio?' });
+    const enLista = async () => ((await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[]).filter((r) => r.negocio === 'Negocio dos-mensajes').map((r) => r.id);
+    negocioRun('UPDATE captacion_respuestas SET recibida_at = ? WHERE id = ?', Date.now() - 45 * 86_400_000, vieja);
+    expect((await enLista()).sort()).toEqual([id, vieja].sort());
+    negocioRun('UPDATE captacion_respuestas SET atendida_at = ? WHERE id = ?', Date.now(), vieja);
+    expect(await enLista()).toEqual([id]);
+    expect((await ficha(id)).anteriores.map((r: Json) => r.id)).toEqual([vieja]);
+  });
+});
+
+describe('se avisa antes de contestar', () => {
+  /** Los avisos por correo a la administración que salen mientras se hace algo. */
+  async function avisos(hacer: () => Promise<unknown>): Promise<{ titulo: string; mensaje: string }[]> {
+    const espia = vi.spyOn(avisoseguro, 'avisarSeguro').mockResolvedValue(true);
+    await hacer();
+    const dichos = espia.mock.calls.map(([a]) => ({ titulo: a.correo.heading ?? '', mensaje: (a.correo.paragraphs ?? []).join(' ') }));
+    espia.mockRestore();
+    return dichos;
+  }
+  const limpia = () => negocioRun('UPDATE captacion_respuestas SET aviso_at = COALESCE(aviso_at, 1), atendida_at = COALESCE(atendida_at, 1)');
+  beforeEach(() => {
+    limpia();
+    // Sin correo configurado, un aviso anterior que no salió deja una espera antes del siguiente.
+    avisoseguro._reiniciarAvisos();
+  });
+
+  it.each([
+    ['pregunta', '¿Qué incluye?', 'pide información'],
+    ['interesado', 'Adelante', 'quiere seguir adelante'],
+    ['cambio', '¿Podéis poner otra foto?', 'pide cambios en su propuesta'],
+    ['otro', 'Ya hablaremos', 'ha respondido a la propuesta'],
+  ])('%s: dice qué quiere, sin el texto ni la dirección', async (categoria, texto, dice) => {
+    ia.salida = { categoria, resumen: 'RESUMEN PRIVADO.', borrador: 'Hola:\n\nBORRADOR PRIVADO.' };
+    const slug = `avisa-${categoria}`;
+    const dichos = await avisos(() => llega({ slug, texto }));
+    expect(dichos).toHaveLength(1);
+    expect(dichos[0].titulo).toBe(`Negocio ${slug} ${dice}`);
+    expect(JSON.stringify(dichos)).not.toMatch(/PRIVADO|ana\.lopez|Qué incluye/);
+    if (categoria !== 'otro') expect(dichos[0].mensaje).toContain('no se envía hasta que la apruebes');
+    expect(envios.filter((e) => JSON.stringify(e.cuerpo).includes(slug))).toHaveLength(0);
+  });
+
+  it('un «no», una respuesta automática o la IA sin leerlo todavía: ningún aviso', async () => {
+    expect(await avisos(() => llega({ texto: 'No, gracias.' }))).toEqual([]);
+    ia.salida = { categoria: 'automatico', resumen: 'Fuera de la oficina.', borrador: '' };
+    expect(await avisos(() => llega({ texto: 'Estoy de vacaciones hasta el lunes' }))).toEqual([]);
+    limpia();
+    ia.estado = 500;
+    let id = '';
+    expect(await avisos(async () => (id = await llega({ slug: 'sin-leer', texto: 'Hola' })))).toEqual([]);
+    // Una hora sin que la IA pueda leerlo: se avisa igual, sin decir qué quiere.
+    negocioRun('UPDATE captacion_respuestas SET created_at = created_at - 3700000 WHERE id = ?', id);
+    expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-leer ha respondido a la propuesta']);
+  });
+
+  it('sin la clave de la IA interna, lo nuevo se avisa igual y una sola vez', async () => {
+    ia.estado = 500;
+    expect(await avisos(() => llega({ slug: 'sin-clave', texto: 'Hola' }))).toEqual([]);
+    guardarIaInterna({ clave: '' });
+    try {
+      // La pasada de la IA no tiene nada que leer, pero avisa de lo que estaba esperando.
+      expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-clave ha respondido a la propuesta']);
+      avisoseguro._reiniciarAvisos();
+      expect((await avisos(() => llega({ slug: 'sin-clave-nueva', texto: '¿Qué incluye?' }))).map((a) => a.titulo)).toHaveLength(1);
+      expect(await avisos(() => respuestasIaTick())).toEqual([]);
+    } finally {
+      guardarIaInterna({ clave: CLAVE_IA });
+    }
+  });
+
+  it('«Pendiente» lo nombra y lleva a su respuesta', async () => {
+    ia.salida = { categoria: 'pregunta', resumen: 'Pregunta el precio.', borrador: 'Hola:\n\nGracias.' };
+    const id = await llega({ slug: 'quiere-saber', texto: '¿Qué precio tiene?' });
+    const { pendientes } = await listarPendientes();
+    expect(pendientes.find((p) => p.tipo === 'respuesta_por_aprobar')).toMatchObject({ titulo: 'Negocio quiere-saber pide información', enlace: `/client-area?respuesta=${id}#buzones` });
+    expect(pendientes.some((p) => p.tipo === 'respuestas_sin_atender')).toBe(false);
   });
 });
 

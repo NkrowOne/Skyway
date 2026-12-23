@@ -28,7 +28,7 @@ import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -470,6 +470,34 @@ describe('elementos de la bandeja', () => {
     expect(ids(b).filter((i) => i.includes(q.id))).toEqual([]);
   });
 
+  it('un traslado de dominio pagado se avisa hasta que el dominio está en la cuenta', async () => {
+    const quote = (unitCents: number, ext: string) => createQuote({ customerName: 'Cliente SL', title: 'Traslado', workspaceId: ws.id, lines: [{ label: `Traslado del dominio .${ext}`, qty: 1, unitCents, period: 'once' }] }, 'pruebas');
+    const aceptar = (id: string, pagado: number | null) => negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ?, paid_at = ? WHERE id = ?", Date.now() - DIA, pagado, id);
+    const com = quote(2000, 'com');
+    aceptar(com.id, null);
+    // Sin pagar, solo se reclama el cobro.
+    expect(ids(await bandeja())).not.toContain(`traslado:${com.id}`);
+    aceptar(com.id, Date.now() - HORA);
+    // Un .es no se paga hasta que caduque: basta con que esté aceptado.
+    const es = quote(0, 'es');
+    aceptar(es.id, null);
+    const b = await bandeja();
+    expect(el(b, `traslado:${com.id}`)).toMatchObject({ tipo: 'traslado_dominio', grupo: 'servicios', omitible: true, cuenta: { id: ws.id } });
+    expect(el(b, `traslado:${com.id}`).detalle).toContain('Pagado');
+    expect(el(b, `traslado:${es.id}`).detalle).toContain('Aceptado');
+    // Cada dominio añadido resuelve su traslado, no los demás.
+    const incorporar = (dominio: string) =>
+      negocioRun(
+        "INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, expira_at, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 'EUR', ?, ?, ?)",
+        `reg_${dominio}`, dominio, ws.id, Date.now() + 400 * DIA, Date.now(), Date.now(),
+      );
+    const traslados = async () => ids(await bandeja()).filter((i) => i.startsWith('traslado:'));
+    incorporar('trasladado.com');
+    expect(await traslados()).toEqual([`traslado:${es.id}`]);
+    incorporar('trasladado.es');
+    expect(await traslados()).toEqual([]);
+  });
+
   it('activaciones fallidas y atascadas', async () => {
     const fallida = trabajo('failed', Date.now() - 2 * HORA, 'Mailway ha rechazado el plan de correo.');
     const atascada = trabajo('pending', Date.now() - 2 * HORA, 'Mailway no responde.');
@@ -649,6 +677,30 @@ describe('elementos de la bandeja', () => {
     expect(el(b, 'disco:srv_local')).toMatchObject({ gravedad: 'urgente' });
     disco = { total: 1000, free: 500 };
     expect(ids(await bandeja())).not.toContain('disco:srv_local');
+  });
+
+  it('cada alerta va en su fila, con el enlace al sitio donde se arregla', async () => {
+    limpiar();
+    const proyecto = createProject('Tienda', 'tienda');
+    const servicio = createService(proyecto.id, 'web', 'web', 'image', {} as never);
+    insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'web se ha detenido', message: 'Código de salida 1' });
+    insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
+    insertAlert({ severity: 'warning', type: 'ia_interna', title: 'La IA interna está detenida', message: 'Anthropic ha rechazado la clave.' });
+    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no es válida o no tiene permiso.' });
+    insertAlert({ severity: 'warning', type: 'algo_nuevo', title: 'Aviso sin sitio propio', message: 'Detalle.' });
+
+    const b = await bandeja();
+    const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}` });
+    expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
+    expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
+    expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
+    expect(fila('Aviso sin sitio propio').enlace).toBe('/alerts');
+
+    // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
+    insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    limpiar();
   });
 
   it('cada elemento trae lo que promete y nada que no deba salir', async () => {
@@ -918,7 +970,8 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     r = await call('POST', `/api/quotes/${id}/paid`, admin, {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(await cerrar()).toBe(2);
-    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([]);
+    // Queda el trabajo pagado: lo cierra quien lo entrega.
+    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([`quote:${id}:trabajo`]);
   });
 
   it('el aviso de «cambios pedidos» se cierra al dejar de estar pendiente el presupuesto', async () => {

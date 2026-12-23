@@ -122,7 +122,7 @@ export function CobrosTab() {
           <EmptyState
             icon={<CheckCircle2 />}
             title="No hay facturas pendientes de cobro"
-            description="Las facturas emitidas aparecen aquí hasta que se marcan como pagadas."
+            description="Las facturas emitidas aparecen aquí hasta que se marcan como cobradas."
             action={
               <Link to={rutaContabilidad('facturas')} className={ENLACE_BOTON}>
                 Ver todas las facturas

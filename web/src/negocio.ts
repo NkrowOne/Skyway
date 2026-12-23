@@ -189,7 +189,9 @@ export interface QuoteSettings {
   defaultTerms: string;
   mailOnlyTerms: string;
   mailDomainTerms: string;
+  mailTransferTerms: string;
   domainTerms: string;
+  transferTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /** Inicio de cuotas y servicios de los presupuestos nuevos. */
@@ -203,6 +205,18 @@ export interface QuoteSettings {
   /** Confirma por correo a quien rellena el formulario de la web que su solicitud ha llegado. */
   acuseSolicitudes?: boolean;
 }
+
+type ClaveCondiciones = 'defaultTerms' | 'mailOnlyTerms' | 'mailDomainTerms' | 'mailTransferTerms' | 'domainTerms' | 'transferTerms';
+
+/** Las condiciones de cada tipo de presupuesto, para elegirlas en el editor. */
+export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
+  { clave: 'defaultTerms', label: 'Web' },
+  { clave: 'mailOnlyTerms', label: 'Solo correo' },
+  { clave: 'mailDomainTerms', label: 'Solo correo, con dominio nuevo' },
+  { clave: 'mailTransferTerms', label: 'Solo correo, con traslado de dominio' },
+  { clave: 'domainTerms', label: 'Dominio nuevo' },
+  { clave: 'transferTerms', label: 'Traslado de dominio' },
+];
 
 // ---------- Solicitudes ----------
 
@@ -316,9 +330,21 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
   sent: 'info',
   changes_requested: 'warn',
   accepted: 'ok',
-  rejected: 'err',
-  expired: 'warn',
+  // Cerrados: no hay nada que atender, así que no llaman la atención en la lista.
+  rejected: 'neutral',
+  expired: 'neutral',
   cancelled: 'neutral',
+};
+
+/** Los mismos estados como filtro de la lista. */
+export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
+  draft: 'Borradores',
+  sent: 'Enviados',
+  changes_requested: 'Cambios pedidos',
+  accepted: 'Aceptados',
+  rejected: 'Rechazados',
+  expired: 'Caducados',
+  cancelled: 'Cancelados',
 };
 
 /** Orden de los filtros de la lista: el del recorrido de un presupuesto. */
@@ -339,6 +365,9 @@ export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
   done: 'Resuelta',
   archived: 'Archivada',
 };
+
+/** Los mismos estados como filtro de la lista. */
+export const REQUEST_STATUS_PLURAL: Record<RequestStatus, string> = { new: 'Nuevas', in_progress: 'En curso', done: 'Resueltas', archived: 'Archivadas' };
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
   new: 'info',

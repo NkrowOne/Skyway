@@ -22,6 +22,26 @@ export function timeAgo(ts: number): string {
   return `hace ${d} d`;
 }
 
+const NUM_FMT = new Map<number, Intl.NumberFormat>();
+/**
+ * Una cifra en español: «14,4», «0,58», sin ceros de relleno («1», no «1,0»).
+ * Con `fijos`, los conserva: en una cifra que cambia en vivo, el ancho no baila.
+ */
+export function fmtNum(n: number, decimales = 2, fijos = false): string {
+  const clave = fijos ? -1 - decimales : decimales;
+  let f = NUM_FMT.get(clave);
+  if (!f) {
+    f = new Intl.NumberFormat('es', { maximumFractionDigits: decimales, minimumFractionDigits: fijos ? decimales : 0 });
+    NUM_FMT.set(clave, f);
+  }
+  return f.format(n);
+}
+
+/** Un porcentaje con su espacio, que no se parte entre líneas: «99,9 %». */
+export function fmtPct(pct: number, decimales = 0): string {
+  return `${fmtNum(pct, decimales)}\u00a0%`;
+}
+
 export function fmtBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -29,7 +49,7 @@ export function fmtBytes(bytes: number): string {
   // daban un índice negativo → `units[-1]` = undefined y se pintaba «0,4 undefined».
   const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log2(bytes) / 10)));
   const value = bytes / 2 ** (10 * i);
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;
+  return `${fmtNum(value, value >= 100 ? 0 : 1)} ${units[i]}`;
 }
 
 export function fmtDuration(ms: number): string {
@@ -44,6 +64,9 @@ export function fmtRate(bytesPerSec: number): string {
   return `${fmtBytes(bytesPerSec)}/s`;
 }
 
+/** Núcleos en vivo, sin la unidad: más decimales cuanto menor es la cifra. */
+export const fmtNucleos = (cores: number): string => fmtNum(cores, cores < 1 ? 2 : cores < 10 ? 1 : 0, true);
+
 /**
  * CPU en núcleos, la unidad que sí se entiende: la convención de Docker usa
  * 100 = un núcleo, así que 250 % son 2,5 núcleos. Se muestra con el detalle
@@ -51,8 +74,7 @@ export function fmtRate(bytesPerSec: number): string {
  */
 export function fmtCores(cpuPercent: number): string {
   const cores = cpuPercent / 100;
-  const txt = cores < 1 ? cores.toFixed(2) : cores < 10 ? cores.toFixed(1) : Math.round(cores).toString();
-  return `${txt} ${cores === 1 ? 'núcleo' : 'núcleos'}`;
+  return `${fmtNucleos(cores)} ${cores === 1 ? 'núcleo' : 'núcleos'}`;
 }
 
 /*
@@ -109,7 +131,7 @@ export function fmtMoney(cents: number, currency = 'EUR'): string {
 
 /** Fecha corta (día/mes/año) para periodos de facturación. */
 export function fmtDate(ts: number): string {
-  return dateFmt({ day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(ts));
+  return dateFmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ts));
 }
 
 /** Fecha+hora completa para tooltips del histórico. */
@@ -276,6 +298,8 @@ const TIPO_ALERTA: Record<string, string> = {
   copias_externas_fallidas: 'Copia externa fallida',
   db_integrity: 'Base de datos del panel dañada',
   secret_unreadable: 'Claves de Ajustes ilegibles',
+  conexion: 'Clave rechazada',
+  ia_interna: 'IA interna',
   portal_mail_failed: 'Correo a un cliente sin enviar',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',
@@ -291,6 +315,8 @@ const TIPO_ALERTA: Record<string, string> = {
   quote_rejected: 'Presupuesto rechazado',
   quote_changes_requested: 'Cambios solicitados en un presupuesto',
   quote_transfer_notified: 'Transferencia comunicada por el cliente',
+  quote_paid: 'Pago recibido',
+  trabajo_pagado: 'Trabajo pagado pendiente',
   quote_provision_failed: 'Activación fallida',
   request_new: 'Solicitud nueva',
   portal_invoice_transfer_notified: 'Transferencia comunicada por el cliente',

@@ -30,9 +30,9 @@ no una norma escrita.**
 
 | Clase | Qué abre | Qué contesta |
 |---|---|---|
-| `nadie` | Estado, métricas del servidor, resultado de las copias, ajustes del negocio, planes, catálogo (también cambiarlo), órdenes del servidor (§9.2 de FUNCIONALIDAD) y vídeos para redes sociales | Nada de ninguna persona ni de ningún cliente |
+| `nadie` | Estado, métricas del servidor, resultado de las copias, ajustes del negocio, planes, catálogo (también cambiarlo), órdenes del servidor (§9.2 de FUNCIONALIDAD), visitas de las webs propias, resultados de la captación, estado de las conexiones y vídeos para redes sociales | Nada de ninguna persona ni de ningún cliente |
 | `propias` | Crear, subir, publicar, detener y eliminar webs del proyecto que lleva la clave | Solo esas webs. Cualquier otro servicio, `404` |
-| `clientes` | Servicios, despliegues, alertas, cuentas, presupuestos, facturas, solicitudes, altas y trabajos. Desplegar, volver atrás y reiniciar | Códigos, estados, fechas e importes |
+| `clientes` | Servicios, despliegues, alertas, cuentas, presupuestos, facturas, solicitudes, altas, trabajos y actividad. Desplegar, volver atrás, reiniciar y abrir un encargo web | Códigos, estados, fechas e importes |
 | `captacion` | `RUTAS_CAPTACION`, las de la clave `skc_` | Los negocios a los que se escribe y un resumen de lo que contestan, sin nombre, teléfono ni firma |
 | `encargos` | `RUTAS_ENCARGOS`, las de la clave `ske_` | El encargo, sin el cliente ni el presupuesto |
 
@@ -44,20 +44,54 @@ recibido sigue siendo de una persona.
 **Encargos web.** Avanzar las etapas y anotar los controles, con el secreto de la reserva
 (`X-Reserva`), como con `ske_`. Como todas las sesiones comparten la clave:
 
-- Los controles `ciberseguridad` y `legal` no se anotan con ella (`403 sin_permiso`): van con
-  una clave `ske_` propia o los anota la administración en el panel.
 - Cada control dice quién lo hace, en `equipo` (`400 falta_equipo`), y queda en el historial.
-- Quien ha reservado el encargo no anota `diseno` ni `calidad` (`409 revision_propia`): ni con
-  el secreto de su reserva ni con el nombre de su equipo, aunque ya lo haya soltado.
+- `ciberseguridad` y `legal` llevan además una `nota` que dice dónde está escrito el veredicto
+  (`400 falta_nota`): la lee en la ficha quien aprueba la publicación.
+- Quien ha reservado el encargo no anota `diseno`, `calidad`, `ciberseguridad` ni `legal`
+  (`409 revision_propia`): ni con el secreto de su reserva ni con el nombre de su equipo, aunque
+  ya lo haya soltado. Evita el descuido, no a quien se hiciera pasar por otro equipo: por eso la
+  última palabra es la aprobación, que exige la sesión de una persona.
 - Aprobar, cancelar, desbloquear y dar la conformidad siguen cerrados.
+
+El alta (`encargosagentes.ts`) tiene sus dos rutas, porque la de la administración responde con el
+cliente:
+
+- `GET /api/agentes/encargos`: los presupuestos aceptados en los últimos 180 días que no tienen
+  encargo. De cada uno, su código, la fecha y los tipos que admite, según lo que se ha comprado.
+- `POST /api/agentes/encargos` con `{ quoteId, tipo, rasgos }`: el título lo pone Skyway y no hay
+  ningún campo de texto. Lo que no se puede abrir (no existe, no está aceptado, es de otro tipo o ya
+  tiene encargo) responde siempre `409 sin_encargo_posible`, sin decir por qué.
+- El tipo sale de las líneas de pago único con un producto de la categoría «web», «app» o «ia». La web
+  de una página no abre encargo: la monta el alta automática. Una línea escrita a mano, sin producto,
+  tampoco: ese encargo lo abre la administración en el panel.
+- Una web con reservas lleva siempre el rasgo `reservas`, y una con asistente, `ia`, aunque la petición
+  no los diga: son los que piden la revisión de Ciberseguridad y de Legal.
+
+**Resultados de la empresa** (`agentesempresa.ts`). Las cifras con las que se decide, sin decir de
+quién son:
+
+- `GET /api/agentes/visitas?dias=30` (de 1 a 366): de cada web marcada como propia (`mideRecorridos`,
+  nunca la de una cuenta con contrato), el recuento de todas las visitas y, de quien acepta las
+  cookies, la analítica completa. No salen la provincia, el país, el navegador, el idioma, la
+  pantalla, las horas, los recorridos ni ninguna visita suelta: con pocas visitas señalan a una
+  persona. El nombre de un botón o de una campaña lo manda el navegador de quien entra: si no tiene
+  la forma de un nombre, sale «…». Con `contando: false`, Traefik no escribe el registro y los ceros
+  no significan nada.
+- `GET /api/agentes/captacion`: cuántos negocios hay en cada paso y en cada estado, y cuántas bajas.
+- `GET /api/agentes/conexiones`: qué servicios externos hay conectados y si funcionan (`conexiones.ts`),
+  sin el detalle, que puede llevar el nombre de una cuenta o el error de un proveedor. Comprobarlos y
+  cambiar una clave es de una persona.
+- `GET /api/agentes/actividad?accion=&limite=` (hasta 500; `accion` busca por el principio): qué se ha
+  hecho, cuándo, sobre qué código y si lo ha hecho el sistema, los agentes, un token o una persona.
+  Nunca quién, la IP ni el detalle, que lleva nombres, dominios y textos libres.
 
 **Vídeos para redes** (`agentesredes.ts`). `PUT /api/agentes/redes/<lote>/<archivo>` deja
 un vídeo, una imagen o `orden.json` en la carpeta de paso de la web de Nubimio, y
 `GET /api/agentes/redes/<lote>` devuelve lo que ha contestado la web, o `null` si aún no lo
 ha hecho.
 
-- El servicio es el que sirve la dirección pública de Ajustes, nunca el de un cliente, y la
-  carpeta es fija. No la lista ni lee otro fichero que el resultado del lote, campo a campo.
+- El servicio es el que sirve la dirección pública de Ajustes, nunca el de una cuenta con contrato
+  (`esCuentaDeCliente`), y la carpeta es fija. No la lista ni lee otro fichero que el resultado del lote, campo a campo.
 - Solo MP4, JPEG, PNG y el JSON de la orden, comprobados por su contenido. Máximo, 100 MB por
   archivo, 64 KB la orden, 25 archivos y 300 MB por lote, y 10 lotes sin recoger.
 - Si la carpeta o el archivo fuera un enlace simbólico, no se escribe. El archivo llega con
@@ -115,6 +149,8 @@ con el pago o la pone en marcha una persona.
 | Crear proyectos, bases y servicios de repositorio | El alta automática (`altaweb.ts`) o una persona en el panel |
 | Presupuestos, facturas, documentos y mensajes de un cliente | El panel de Nubimio, con la cuenta de una persona |
 | Ajustes de facturación y de presupuestos | Una persona en el panel. La clave los lee |
+| Visitas una a una, provincia o navegador de quien entra | El panel de Nubimio, con la cuenta de una persona |
+| Quién ha hecho algo, desde qué IP y con qué detalle | Una persona en el panel de Skyway («Seguridad») |
 | DNS de Cloudflare | El alta automática. Las webs propias no lo necesitan: su dominio tiene un registro comodín |
 | Copias: pedirlas, descargarlas, ensayos | El servidor las hace a su hora. La clave ve si han ido bien |
 

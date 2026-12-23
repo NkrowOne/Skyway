@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Mail, Plus, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
+import { useAncla } from '../components/useAncla';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -24,13 +25,13 @@ export default function AreaClientesPage() {
   const claves = useQuery({ queryKey: ['portal-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/portal-admin/keys') });
   const gestion = useQuery({ queryKey: ['gestion-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/gestion-admin/keys') });
   const mailway = useQuery({ queryKey: ['mailwayConfig'], queryFn: () => api.get<MailwayConfigView>('/mailway/config'), staleTime: 60_000 });
+  useAncla();
 
   return (
     <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Área de clientes"
-        description="Conexión con la web pública, donde tus clientes revisan y aceptan presupuestos, consultan facturas y solicitan cambios, y ajustes de los presupuestos."
+        description="Conexión con la web pública, gestiones de los clientes y presupuestos."
         className="mb-6"
       />
       <div className="flex flex-col gap-5">
@@ -53,7 +54,6 @@ export default function AreaClientesPage() {
         <CertificadosSupresion />
         <AjustesPresupuestos />
         <AjustesRecomendaciones />
-        <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
       </div>
     </div>
   );
@@ -80,46 +80,46 @@ function Comprobacion({
   const items: { ok: boolean; texto: string; detalle: string; to: string; accion: string; opcional?: boolean }[] = [
     {
       ok: !!perfil?.smtp.configured,
-      texto: 'Correo saliente configurado',
-      detalle: 'Para enviar presupuestos, enlaces de acceso y avisos.',
-      to: '/accounting?tab=ajustes#correo',
-      accion: 'Configurar en Contabilidad',
+      texto: 'Correo saliente',
+      detalle: 'Presupuestos, enlaces de acceso y avisos.',
+      to: '/settings#correo',
+      accion: 'Configurar',
     },
     {
       ok: !!p?.iban?.trim() && !!(p?.accountHolder?.trim() || p?.companyName?.trim()),
-      texto: 'IBAN y titular de la cuenta bancaria',
-      detalle: 'Los ve el cliente al aceptar para pagar por transferencia.',
+      texto: 'IBAN y titular',
+      detalle: 'Pago por transferencia.',
       to: '/accounting?tab=ajustes#banco',
-      accion: 'Completar en Contabilidad',
+      accion: 'Completar',
     },
     {
       ok: !!portal?.publicUrl?.trim(),
-      texto: 'URL pública del Área de clientes',
-      detalle: 'Con ella se construyen los enlaces de los presupuestos y de acceso.',
+      texto: 'Dirección del Área de clientes',
+      detalle: 'Enlaces de los presupuestos y de acceso.',
       to: '#portal',
-      accion: 'Indicarla',
+      accion: 'Añadir',
     },
     {
       ok: (claves ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de conexión creada',
+      texto: 'Clave de conexión',
       detalle: 'La web pública la utiliza para comunicarse con Skyway.',
       to: '#claves',
-      accion: 'Crear una clave',
+      accion: 'Crear',
     },
     {
       ok: !!mailway?.configured,
-      texto: 'Mailway conectado',
-      detalle: 'Opcional. Para que el cliente acceda al panel de su correo desde el Área de clientes.',
-      to: '/settings',
-      accion: 'Conectar en Ajustes',
+      texto: 'Mailway',
+      detalle: 'Opcional. Acceso del cliente al panel de su correo.',
+      to: '/settings#mailway',
+      accion: 'Conectar',
       opcional: true,
     },
     {
       ok: (gestion ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de gestión creada',
-      detalle: 'Opcional. Para gestionar el negocio desde el panel de la web pública.',
+      texto: 'Clave de gestión',
+      detalle: 'Opcional. Panel de Nubimio.',
       to: '#panel-nubimio',
-      accion: 'Crear una clave',
+      accion: 'Crear',
       opcional: true,
     },
   ];
@@ -297,21 +297,21 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
       ) : (
         <div className="flex flex-col gap-3.5 p-4">
           <Field
-            label="URL pública"
+            label="Dirección pública"
             error={urlValida ? null : 'Indica una dirección completa, con https://'}
-            hint="Por ejemplo, https://www.nubimio.com, sin barra final. Si se deja vacía, el Área de clientes no está conectada."
+            hint="Sin ella, el Área de clientes no está conectada."
           >
             <input className="input font-mono" type="url" autoCapitalize="none" value={d.publicUrl} onChange={(e) => set({ publicUrl: e.target.value })} aria-invalid={!urlValida} placeholder="https://www.nubimio.com" />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nombre de la marca" hint="Vacío = el nombre comercial del perfil fiscal o, si no hay, «Nubimio». Nunca la razón social.">
+            <Field label="Nombre de la marca" hint="Vacío = el nombre comercial del perfil fiscal.">
               <input className="input" value={d.brandName} onChange={(e) => set({ brandName: e.target.value })} />
             </Field>
-            <Field label="Correo electrónico de soporte" hint="Dirección de respuesta de los correos al cliente.">
+            <Field label="Correo electrónico de soporte" hint="Recibe las respuestas de los clientes.">
               <input className="input" type="email" autoCapitalize="none" value={d.supportEmail} onChange={(e) => set({ supportEmail: e.target.value })} />
             </Field>
           </div>
-          <Field label="Actividad" hint="Aparece junto a la marca en el pie de los correos, por ejemplo «Webs, correo profesional y agentes de IA». El WhatsApp del pie es el número público de Ajustes → WhatsApp.">
+          <Field label="Actividad" hint="Pie de los correos, junto a la marca.">
               <input className="input" maxLength={120} value={d.activity ?? ''} onChange={(e) => set({ activity: e.target.value })} />
             </Field>
           <LogoCorreos custom={!!d.customLogo} />
@@ -320,8 +320,8 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
             error={panelValido ? null : 'Indica una dirección completa, con https://'}
             hint={
               d.skywayUrlFromEnv
-                ? 'La determina el dominio del servidor. El cliente accede a ella con «Acceso directo».'
-                : 'El cliente accede a ella con «Acceso directo». Sin ella, ese acceso no se ofrece.'
+                ? 'La determina el dominio del servidor.'
+                : 'Sin ella no se ofrece el acceso directo.'
             }
           >
             <input
@@ -339,14 +339,14 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
             <label className="flex items-start justify-between gap-3 px-3 py-2.5">
               <span className="min-w-0">
                 <span className="block text-sm">Acceso con enlace por correo</span>
-                <span className="block text-xs text-subtle">El cliente escribe su correo y recibe un enlace de un solo uso para acceder.</span>
+                <span className="block text-xs text-subtle">El cliente recibe un enlace de un solo uso.</span>
               </span>
               <Toggle checked={d.loginEnabled} onChange={(v) => set({ loginEnabled: v })} label="Acceso con enlace por correo" />
             </label>
             <label className="flex items-start justify-between gap-3 px-3 py-2.5">
               <span className="min-w-0">
                 <span className="block text-sm">Acceso directo a Skyway y al correo</span>
-                <span className="block text-xs text-subtle">Desde el Área de clientes, el propietario abre su panel de Skyway o de Mailway sin otra contraseña.</span>
+                <span className="block text-xs text-subtle">Desde el Área de clientes, sin otra contraseña.</span>
               </span>
               <Toggle checked={d.ssoEnabled} onChange={(v) => set({ ssoEnabled: v })} label="Acceso directo a Skyway y al correo" />
             </label>
@@ -392,7 +392,7 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
     <section id="autoservicio" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Gestiones disponibles para el cliente</h2>
-        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda automáticamente y se aplica en el Área de clientes y en el panel. Con una gestión desactivada, el cliente solo puede consultar y tú haces los cambios.</p>
+        <p className="mt-0.5 text-xs text-subtle">Con una gestión desactivada, el cliente solo puede consultar.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -451,7 +451,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     <section id="claves" className="card scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">Claves de conexión</h2>
+          <h2 className="text-base font-semibold">Web de Nubimio</h2>
           <p className="mt-0.5 text-xs text-subtle">
             La web pública guarda una en <span className="font-mono">SKYWAY_PORTAL_KEY</span>. Solo dan acceso a la API del Área de clientes.
           </p>
@@ -594,11 +594,8 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="text-base font-semibold">Panel de Nubimio</h2>
           <p className="mt-0.5 text-xs leading-5 text-subtle">
-            Con una clave de gestión, el panel de la web pública administra el negocio: cuentas, presupuestos, facturas, catálogo, correo y consumo. La web la guarda en{' '}
-            <span className="font-mono">SKYWAY_GESTION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>.
-          </p>
-          <p className="text-xs leading-5 text-subtle">
-            No da acceso a proyectos, servicios, despliegues ni variables, no crea credenciales y no cambia la cuenta bancaria, Stripe ni el correo saliente.
+            La web pública la guarda en <span className="font-mono">SKYWAY_GESTION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>. Gestiona el
+            negocio; no abre proyectos, despliegues ni variables.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreando(true)}>
@@ -763,11 +760,8 @@ function ClavesCaptacion() {
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="text-base font-semibold">Captación</h2>
           <p className="mt-0.5 text-xs leading-5 text-subtle">
-            La herramienta de prospección guarda aquí las oportunidades y consulta las bajas antes de preparar un correo. Lee la clave de{' '}
-            <span className="font-mono">SKYWAY_CAPTACION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>, en los ajustes del entorno donde se ejecuta.
-          </p>
-          <p className="text-xs leading-5 text-subtle">
-            Solo abre las oportunidades y las bajas y, si se marca al crearla, las respuestas de los buzones: no lee cuentas ni facturas, no elimina ni lista bajas y caduca siempre.
+            La herramienta de prospección la lee de <span className="font-mono">SKYWAY_CAPTACION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>. Abre las
+            oportunidades y las bajas, y caduca siempre.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreando(true)}>
@@ -891,9 +885,9 @@ interface BuzonCaptacion {
 }
 
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
-  captacion: { titulo: 'Respuestas a las propuestas', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
-  soporte: { titulo: 'Soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
-  envio: { titulo: 'Envío de propuestas', texto: 'Detecta los correos devueltos: con uno, no sale ninguna propuesta más ese día.' },
+  captacion: { titulo: 'Buzón de captación', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
+  soporte: { titulo: 'Buzón de soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
+  envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos. Si llega alguno, el envío de propuestas se detiene ese día.' },
 };
 
 /**
@@ -907,7 +901,7 @@ function BuzonesCaptacion() {
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Buzones de respuestas</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
-          Skyway los lee cada 10 minutos, sin eliminar ni marcar ningún mensaje. Cada respuesta la revisa y la envía una persona desde el panel de Nubimio. Escribe la dirección del buzón: las claves para leer y contestar las crea Skyway en Mailway y no se muestran.
+          Se leen cada 10 minutos, sin eliminar ni marcar ningún mensaje. Cada respuesta la revisa y la envía una persona.
         </p>
       </div>
       {q.isError ? (
@@ -1032,7 +1026,9 @@ interface PresDraft {
   defaultTerms: string;
   mailOnlyTerms: string;
   mailDomainTerms: string;
+  mailTransferTerms: string;
   domainTerms: string;
+  transferTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   defaultStart: RecurringStart;
@@ -1087,7 +1083,9 @@ function AjustesPresupuestos() {
         defaultTerms: d!.defaultTerms,
         mailOnlyTerms: d!.mailOnlyTerms,
         mailDomainTerms: d!.mailDomainTerms,
+        mailTransferTerms: d!.mailTransferTerms,
         domainTerms: d!.domainTerms,
+        transferTerms: d!.transferTerms,
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
@@ -1107,12 +1105,12 @@ function AjustesPresupuestos() {
   const set = (patch: Partial<PresDraft>) => setD((prev) => (prev ? { ...prev, ...patch } : prev));
 
   return (
-    <section className="card">
+    <section id="presupuestos" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <FileText size={15} className="text-acc-soft" aria-hidden /> Presupuestos
         </h2>
-        <p className="mt-0.5 text-xs text-subtle">Valores por defecto de los presupuestos nuevos y qué ocurre cuando el cliente acepta.</p>
+        <p className="mt-0.5 text-xs text-subtle">Valores por defecto de los presupuestos nuevos.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes de presupuestos" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -1156,7 +1154,7 @@ function AjustesPresupuestos() {
           <Field
             label="Cancelar el pedido sin pagar (días)"
             error={errs.cancelUnpaidDays}
-            hint="Días tras aceptar sin que conste el pago. Solo afecta a los pedidos que esperan al cobro para empezar. La administración recibe un aviso. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
+            hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
           >
             <input
               className="input tnum"
@@ -1179,7 +1177,7 @@ function AjustesPresupuestos() {
             <span className="min-w-0">
               <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente pide una ampliación</span>
               <span className="block text-xs text-subtle">
-                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y los servicios se activan cuando acepta. Sin él, la petición llega a «Solicitudes» y la gestionas tú.
+                Con los precios del catálogo. Sin este ajuste, la petición espera en «Solicitudes».
               </span>
             </span>
             <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />
@@ -1188,7 +1186,7 @@ function AjustesPresupuestos() {
             <span className="min-w-0">
               <span className="block text-sm">Confirmar por correo las solicitudes del formulario de la web</span>
               <span className="block text-xs text-subtle">
-                Quien rellena el formulario recibe un correo que confirma que su solicitud ha llegado. Uno al día por dirección y 20 por hora como máximo.
+                Uno al día por dirección y 20 por hora, como máximo.
               </span>
             </span>
             <Toggle checked={d.acuseSolicitudes} onChange={(v) => set({ acuseSolicitudes: v })} label="Confirmar por correo las solicitudes del formulario de la web" />
@@ -1205,8 +1203,14 @@ function AjustesPresupuestos() {
           <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
           </Field>
+          <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
+          </Field>
           <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
           </Field>
           <div className="flex justify-end gap-2">
             {dirty && (
@@ -1264,7 +1268,7 @@ function DocumentosLegales() {
           <FileText size={15} className="text-acc-soft" aria-hidden /> Contrato de encargo y condiciones de dominios
         </h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
-          El cliente los acepta al aceptar un presupuesto, y se guardan la versión, la fecha y la IP. Sin una aceptación de cada uno no se activan el correo, la web ni el dominio de la cuenta.
+          El cliente los acepta con el presupuesto. Sin esa aceptación no se activan el correo, la web ni el dominio.
         </p>
       </div>
       {q.isError ? (
@@ -1283,14 +1287,19 @@ function DocumentosLegales() {
           )}
           {web && (
             <div className="flex flex-col gap-1.5">
-              <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
-              <p className="text-xs leading-5 text-subtle">
-                {!web.activo
-                  ? 'Indica manualmente la versión. Debe coincidir con la publicada en la web.'
-                  : web.leidaAt
-                    ? `Última lectura: ${fecha(web.leidaAt)}. Las versiones nuevas se aplican automáticamente a las aceptaciones posteriores.`
-                    : 'Lectura pendiente. Mientras tanto, es válida la versión indicada manualmente.'}
-              </p>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm">Leer la versión de la web</p>
+                  <p className="mt-0.5 text-xs leading-5 text-subtle">
+                    {!web.activo
+                      ? 'La versión escrita aquí debe coincidir con la publicada.'
+                      : web.leidaAt
+                        ? `Última lectura: ${fecha(web.leidaAt)}.`
+                        : 'Lectura pendiente: es válida la versión escrita aquí.'}
+                  </p>
+                </div>
+                <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
+              </div>
               {web.activo && web.error && (
                 <p className="flex items-start gap-2 text-xs leading-5">
                   <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
@@ -1399,45 +1408,5 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
         </div>
       </Modal>
     </div>
-  );
-}
-
-// ---------- Correo de prueba ----------
-
-function CorreoPrueba({ smtp }: { smtp: boolean | null }) {
-  const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(null);
-  const probar = useMutation({
-    mutationFn: () => api.post<{ ok?: boolean; to?: string; error?: string }>('/portal-admin/test-email'),
-    onSuccess: (r) =>
-      setResultado(
-        r?.ok === false
-          ? { ok: false, texto: r.error ?? 'No se ha podido enviar el correo de prueba.' }
-          : { ok: true, texto: r?.to ? `Correo de prueba enviado a ${r.to}.` : 'Correo de prueba enviado.' },
-      ),
-    onError: (err: Error) => setResultado({ ok: false, texto: err.message }),
-  });
-  return (
-    <section className="card p-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-base font-semibold">
-            <Mail size={15} className="text-info" aria-hidden /> Correo de prueba
-          </h2>
-          <p className="mt-0.5 text-xs text-subtle">
-            {smtp === false
-              ? 'No hay servidor de correo configurado. Configúralo en Contabilidad → Correo saliente.'
-              : 'Envía un correo con la plantilla de marca al correo de avisos para comprobar cómo lo verá el cliente.'}
-          </p>
-        </div>
-        <Button variant="secondary" onClick={() => probar.mutate()} loading={probar.isPending} disabled={smtp === false} className="shrink-0">
-          <Send size={14} /> Enviar correo de prueba
-        </Button>
-      </div>
-      {resultado && (
-        <p role="status" className={cx('mt-3 text-sm', resultado.ok ? 'text-ok' : 'text-err')}>
-          {resultado.texto}
-        </p>
-      )}
-    </section>
   );
 }

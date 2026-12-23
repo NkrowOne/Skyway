@@ -263,17 +263,18 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
  * mantienen abierto. Las claves las pone quien avisa (presupuestos,
  * solicitudes, activaciones y el Área de clientes).
  */
-const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; aceptado?: boolean }[] = [
+const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; aceptado?: boolean; noticia?: boolean }[] = [
   { patron: /^request:([^:]+)$/, asuntos: (id) => [`solicitud:${id}`] },
   { patron: /^quote:([^:]+):transfer$/, asuntos: (id) => [`cobro:${id}`] },
   { patron: /^quote:([^:]+):accepted$/, asuntos: (id) => [`cobro:${id}`, `servicios:${id}`], aceptado: true },
+  { patron: /^quote:([^:]+):paid$/, asuntos: () => [], noticia: true },
   { patron: /^quote:([^:]+):changes:\d+$/, asuntos: (id) => [`presupuesto:${id}:cambios`] },
   { patron: /^quote:([^:]+):start_failed$/, asuntos: (id) => [`servicios:${id}`] },
   { patron: /^invoice:([^:]+):transfer$/, asuntos: (id) => [`factura:${id}:avisada`] },
   { patron: /^provision:([^:]+):failed$/, asuntos: (id) => [`activacion:${id}`] },
 ];
 /**
- * Un «presupuesto aceptado» que no pide nada es una buena noticia, no una
+ * Un «presupuesto aceptado» que no pide nada, o un pago, es una buena noticia, no una
  * tarea: se deja a la vista un día antes de pasarlo al historial.
  */
 const GRACIA_ACEPTADO_MS = 24 * 3_600_000;
@@ -306,7 +307,9 @@ export function cerrarAvisosAtendidos(r: ResultadoPendientes, ahora = Date.now()
     if (!regla) continue;
     const id = regla.patron.exec(a.dedupe_key)![1];
     if (regla.asuntos(id).some((asunto) => pendientes.has(asunto))) continue;
-    if (regla.aceptado && ahora - a.ts < GRACIA_ACEPTADO_MS) enGracia.set(id, a.dedupe_key);
+    const reciente = ahora - a.ts < GRACIA_ACEPTADO_MS;
+    if (regla.noticia && reciente) continue;
+    if (regla.aceptado && reciente) enGracia.set(id, a.dedupe_key);
     else cerrar.push(a.dedupe_key);
   }
   if (enGracia.size > 0) {

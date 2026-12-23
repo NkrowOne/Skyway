@@ -51,6 +51,19 @@ describe('interpretarEleccion', () => {
 });
 
 describe('quitarCita y textoDeHtml', () => {
+  // Un correo lo escribe cualquiera: ninguno puede dejar Skyway parado mientras lo lee.
+  it.each<[string, () => string]>([
+    ['etiquetas sin cerrar', () => textoDeHtml('<a '.repeat(66_000))],
+    ['estilos sin cerrar', () => textoDeHtml('<style '.repeat(28_000))],
+    ['citas sin cerrar', () => textoDeHtml('<blockquote>'.repeat(16_000))],
+    ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
+    ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
+  ])('%s: menos de un segundo', (_n, f) => {
+    const inicio = performance.now();
+    f();
+    expect(performance.now() - inicio).toBeLessThan(1_000);
+  });
+
   it('corta la cita en sus formas habituales', () => {
     expect(quitarCita('Sí\n\nOn Mon, Dec 21, 2026 at 10:00 Nubimio wrote:\n> hola')).toBe('Sí');
     expect(quitarCita('Vale\n-----Mensaje original-----\nDe: x')).toBe('Vale');

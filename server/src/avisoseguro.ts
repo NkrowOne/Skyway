@@ -1,10 +1,11 @@
 /**
  * Avisos a la administración que no se pueden perder: una petición de un
- * cliente o una respuesta que llega a un buzón.
+ * cliente, una respuesta que llega a un buzón o cualquier otro (`notifyAdmin`).
  *
- * Lo que falta por avisar se guarda en la base (`aviso_at` vacío en su fila), y
- * no en memoria: un reinicio o un correo caído no lo borran. Quien llama elige
- * las filas, y las marca solo si esto devuelve `true`. Si el correo no sale:
+ * Lo que falta por avisar se guarda en la base (`aviso_at` vacío en su fila, o
+ * el correo entero en `avisosporenviar.ts`), y no en memoria: un reinicio o un
+ * correo caído no lo borran. Quien llama elige las filas, y las marca solo si
+ * esto devuelve `true`. Si el correo no sale:
  *
  * - se avisa una vez por los demás canales (Telegram, Discord…), sin ningún dato
  *   del cliente, porque esos canales son de terceros;
@@ -12,14 +13,15 @@
  *   falta;
  * - se repite en las pasadas del planificador, cada vez con más espera.
  */
-import { createHash } from 'node:crypto';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
-import { BrandMail, adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
+import { CorreoAviso, avisosPorEnviar, claveDeEnvio, quitarAvisos } from './avisosporenviar';
+import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
 import { negocioAll, resolveAlertsByDedupe } from './db';
 import { channelsConfigured } from './notify';
+import { skywayPublicUrl } from './sso';
 
-export type FamiliaAviso = 'solicitudes' | 'respuestas';
+export type FamiliaAviso = 'solicitudes' | 'respuestas' | 'avisos';
 
 /** Algo menos que los 10 minutos del planificador, para no saltarse su pasada. */
 const ESPERA_MS = 9 * 60_000;
@@ -52,7 +54,7 @@ export async function avisarSeguro(a: {
   familia: FamiliaAviso;
   /** Las filas de este aviso, de la más antigua a la más reciente. */
   ids: string[];
-  correo: Omit<BrandMail, 'to' | 'kind' | 'internal' | 'idempotencyKey'>;
+  correo: CorreoAviso;
   sinCorreo: { titulo: string; mensaje: string };
   accionFallo: string;
   /** El correo no lleva nada escrito por otra persona (`BrandMail.soloSkyway`). */
@@ -63,10 +65,7 @@ export async function avisarSeguro(a: {
   const to = adminNotifyEmail();
   const hayCorreo = !!to && canSendMail();
   if (hayCorreo) {
-    // Si el proceso se corta entre el envío y la marca, repetirlo con la misma
-    // clave no lo duplica. Lleva el contenido: con otro texto es otro correo.
-    const huella = createHash('sha256').update(JSON.stringify([to, a.ids, a.correo])).digest('hex');
-    const res = await sendBrandMail({ ...a.correo, to, kind: 'admin_notice', internal: true, soloSkyway: a.soloSkyway, idempotencyKey: `${a.familia}:${huella}` });
+    const res = await sendBrandMail({ ...a.correo, to, kind: 'admin_notice', internal: true, soloSkyway: a.soloSkyway, idempotencyKey: claveDeEnvio(a.familia, to, a.ids, a.correo) });
     if (res.ok) {
       avisoResuelto(a.familia);
       return true;
@@ -88,6 +87,58 @@ export async function avisarSeguro(a: {
     });
   }
   return false;
+}
+
+/** Títulos que caben en el correo que junta varios; el resto se cuenta. */
+const TITULOS_POR_CORREO = 20;
+let repasando = false;
+
+/**
+ * Los avisos de `notifyAdmin` que no salieron a la primera. Uno sale tal cual;
+ * varios, juntos en un correo: tras horas sin servidor de correo no llegan
+ * decenas a la vez. La llama el planificador; nunca lanza.
+ */
+export async function avisosTick(ahora = Date.now()): Promise<void> {
+  if (repasando || !tocaAvisar('avisos', ahora)) return;
+  repasando = true;
+  try {
+    const filas = avisosPorEnviar(ahora);
+    if (filas.length === 0) return avisoResuelto('avisos');
+    const ids = filas.map((f) => f.id);
+    const panel = skywayPublicUrl();
+    const correo: CorreoAviso =
+      filas.length === 1
+        ? filas[0].correo
+        : {
+            subject: `${filas.length} avisos que no se pudieron enviar`,
+            heading: `${filas.length} avisos que no se pudieron enviar`,
+            preheader: 'El correo no funcionaba cuando ocurrieron.',
+            paragraphs: [
+              'El correo no funcionaba cuando ocurrió esto:',
+              ...filas.slice(0, TITULOS_POR_CORREO).map((f) => `· ${f.correo.subject}`),
+              ...(filas.length > TITULOS_POR_CORREO ? [`Y ${filas.length - TITULOS_POR_CORREO} más.`] : []),
+              'El detalle de cada uno está en las alertas del panel.',
+            ],
+            action: panel ? { label: 'Ver las alertas', url: `${panel}/alerts` } : undefined,
+          };
+    const enviado = await avisarSeguro({
+      familia: 'avisos',
+      ids,
+      correo,
+      sinCorreo: {
+        titulo: filas.length === 1 ? 'Hay un aviso sin enviar' : `Hay ${filas.length} avisos sin enviar`,
+        mensaje: 'Consulta las alertas del panel.',
+      },
+      accionFallo: 'brand_mail_failed',
+      soloSkyway: filas.length === 1 ? correo.soloSkyway : filas.every((f) => f.correo.soloSkyway),
+      ahora,
+    });
+    if (enviado) quitarAvisos(ids);
+  } catch (err) {
+    console.warn(`[avisos] no se han podido repetir los avisos sin enviar: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    repasando = false;
+  }
 }
 
 /** Solo para pruebas: olvida las esperas, como un reinicio. */

@@ -16,7 +16,7 @@
  *   esperar y sin deshacer nada si fallan.
  */
 import { fireAlert } from './alerts';
-import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO } from './condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -54,6 +54,7 @@ import {
   negocioGet,
   negocioRun,
   recordPlanChange,
+  resolveAlertsByDedupe,
   setSetting,
   transaction,
   updateWorkspace,
@@ -62,7 +63,7 @@ import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
-import { alCobrarFactura, alEmitirFactura } from './pagos';
+import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
 import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
@@ -296,8 +297,12 @@ export interface QuoteSettings {
   mailOnlyTerms: string;
   /** Las de «Solo correo» con un dominio nuevo. */
   mailDomainTerms: string;
+  /** Las de «Solo correo» cuando el cliente traslada a Nubimio un dominio que ya tiene. */
+  mailTransferTerms: string;
   /** Las de un dominio (o su sobrecoste) para quien ya es cliente. */
   domainTerms: string;
+  /** Las del traslado de un dominio, sin nada más. */
+  transferTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /**
@@ -460,7 +465,9 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   defaultTerms: '',
   mailOnlyTerms: CONDICIONES_SOLO_CORREO,
   mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
+  mailTransferTerms: CONDICIONES_CORREO_CON_TRASLADO,
   domainTerms: CONDICIONES_DOMINIO,
+  transferTerms: CONDICIONES_TRASLADO,
   onAccept: 'draft',
   reminderDays: 3,
   defaultStart: 'on_payment',
@@ -486,7 +493,9 @@ export function getQuoteSettings(): QuoteSettings {
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
     mailOnlyTerms: condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms),
     mailDomainTerms: condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms),
+    mailTransferTerms: condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms),
     domainTerms: condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms),
+    transferTerms: condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
@@ -1438,13 +1447,13 @@ function saludo(nombre: string | null | undefined): string {
 }
 
 /** Enlace al panel de Skyway para los avisos a la administración, o undefined si no se conoce su URL. */
-function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
+export function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
   const base = skywayPublicUrl();
   return base ? { label, url: `${base}${ruta}` } : undefined;
 }
 
 /** Cliente y cuenta del resumen de un aviso a la administración. */
-function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
+export function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
   const cuenta = workspaceId ? getWorkspace(workspaceId)?.name : undefined;
   return [
     { label: 'Cliente', value: customerName },
@@ -1557,7 +1566,7 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
 
 async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
-  if (!canSendMail()) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
   const c = sentContent(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const marca = brandName();
@@ -2115,14 +2124,24 @@ async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<
   }
   if (!r.enviada) aplazarConfirmacion(quoteId, r.opciones, ahora);
   if (!pendiente.admin_avisado) {
-    await avisarAceptacion(q, safeParse<string[]>(pendiente.avisos, []));
-    anotarAdminAvisado(quoteId);
+    // El aviso queda apuntado antes de enviarse y desde ahí se repite por su cuenta (`avisosporenviar.ts`). Se marca a la vez: un corte no lo da dos veces.
+    let aviso: Promise<void> | undefined;
+    transaction(() => {
+      aviso = avisarAceptacion(q, safeParse<string[]>(pendiente.avisos, []));
+      anotarAdminAvisado(quoteId);
+    });
+    await aviso;
   }
-  if (r.enviada) return quitarPorConfirmar(quoteId);
+  if (r.enviada) {
+    resolveAlertsByDedupe(claveSinConfirmar(quoteId));
+    return quitarPorConfirmar(quoteId);
+  }
   const espera = ahora - pendiente.created_at;
   if (espera >= AVISO_SIN_CONFIRMAR_MS) await avisarSinConfirmar(q, r.error);
   if (espera >= PLAZO_CONFIRMAR_MS) quitarPorConfirmar(quoteId);
 }
+
+const claveSinConfirmar = (quoteId: string): string => `quote:${quoteId}:confirmation_failed`;
 
 /** El cliente tiene que recibir su confirmación en 24 horas: a las 6 sin conseguirlo, una persona se entera. Una vez. */
 async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
@@ -2138,7 +2157,7 @@ async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
     action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
     workspaceId: q.workspace_id,
     type: 'quote_confirmation_failed',
-    dedupeKey: `quote:${q.id}:confirmation_failed`,
+    dedupeKey: claveSinConfirmar(q.id),
   });
 }
 
@@ -2208,8 +2227,12 @@ export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: Quot
     const t = Date.now();
     negocioRun("UPDATE quotes SET status = 'rejected', rejected_at = ?, reject_reason = ?, updated_at = ? WHERE id = ?", t, motivo || null, t, actual.id);
     addEvent(actual.id, 'rejected', actorLabel(actor), motivo || null, actual.version);
+    avisarRechazo(getQuote(actual.id)!, motivo);
   });
-  const r = getQuote(q.id)!;
+  return getQuote(q.id)!;
+}
+
+function avisarRechazo(r: QuoteRow, motivo: string): void {
   const c = sentContent(r);
   void notifyAdmin({
     subject: `Presupuesto ${r.number} rechazado`,
@@ -2224,7 +2247,6 @@ export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: Quot
     type: 'quote_rejected',
     dedupeKey: `quote:${r.id}:rejected:${r.rejected_at}`,
   });
-  return r;
 }
 
 const COMMENTS_PER_HOUR = 10;
@@ -2241,6 +2263,9 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
       throw new QuoteError(409, 'quote_not_open', 'El presupuesto ya no admite cambios de estado.');
     }
     if (isExpired(actual)) throw new QuoteError(409, 'quote_expired', 'El presupuesto ha caducado.');
+    // El mismo texto otra vez: un doble clic, o quien no recibió la respuesta y lo envía de nuevo.
+    const ultimo = negocioGet<{ message: string | null; ts: number }>("SELECT message, ts FROM quote_events WHERE quote_id = ? AND type = 'comment' AND version = ? ORDER BY ts DESC, rowid DESC LIMIT 1", actual.id, actual.version);
+    if (ultimo?.message === texto && Date.now() - ultimo.ts < 3_600_000) return;
     const recientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM quote_events WHERE quote_id = ? AND type = 'comment' AND ts >= ?", actual.id, Date.now() - 3_600_000)!.n;
     if (recientes >= COMMENTS_PER_HOUR) {
       throw new QuoteError(429, 'rate_limited', 'Se han enviado demasiados comentarios. Vuelve a intentarlo dentro de una hora.');
@@ -2248,8 +2273,12 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
     const t = Date.now();
     negocioRun("UPDATE quotes SET status = 'changes_requested', updated_at = ? WHERE id = ?", t, actual.id);
     addEvent(actual.id, 'comment', actorLabel(actor), texto, actual.version);
+    avisarCambiosPedidos(getQuote(actual.id)!, texto);
   });
-  const r = getQuote(q.id)!;
+  return getQuote(q.id)!;
+}
+
+function avisarCambiosPedidos(r: QuoteRow, texto: string): void {
   const c = sentContent(r);
   void notifyAdmin({
     subject: `Cambios solicitados en el presupuesto ${r.number}`,
@@ -2265,7 +2294,6 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
     // Con clave propia (por versión): «Pendiente» cierra el aviso al enviar la versión nueva.
     dedupeKey: `quote:${r.id}:changes:${r.version}`,
   });
-  return r;
 }
 
 export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferNotifiedAt: number } {
@@ -2276,11 +2304,18 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
   const debido = paymentInstructions(actual);
   if (!debido || debido.paidAt || debido.amountCents <= 0) throw new QuoteError(409, 'quote_not_open', 'Este presupuesto no tiene ningún pago pendiente.');
   const t = Date.now();
-  if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
-    return { transferNotifiedAt: getQuote(q.id)!.transfer_notified_at ?? t };
-  }
-  addEvent(actual.id, 'transfer_notified', actorLabel(actor), null, null);
-  const pago = paymentInstructions(getQuote(q.id)!);
+  return transaction(() => {
+    if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
+      return { transferNotifiedAt: getQuote(q.id)!.transfer_notified_at ?? t };
+    }
+    addEvent(actual.id, 'transfer_notified', actorLabel(actor), null, null);
+    avisarTransferencia(getQuote(q.id)!);
+    return { transferNotifiedAt: t };
+  });
+}
+
+function avisarTransferencia(actual: QuoteRow): void {
+  const pago = paymentInstructions(actual);
   void notifyAdmin({
     subject: `Transferencia notificada · presupuesto ${actual.number}`,
     heading: 'El cliente indica que ha realizado la transferencia',
@@ -2298,7 +2333,6 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
     type: 'quote_transfer_notified',
     dedupeKey: `quote:${actual.id}:transfer`,
   });
-  return { transferNotifiedAt: t };
 }
 
 // ---------------------------------------------------------------------------
@@ -2446,6 +2480,7 @@ function onInvoicePaid(invoiceId: string): void {
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', getInvoice(invoiceId)?.paid_at ?? t, t, q.id) === 1) {
     addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
+    presupuestoCobrado(q.id);
   }
   startOnPayment(q.id, 'sistema');
 }
@@ -2499,6 +2534,7 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
       // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
       if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
         addEvent(actual.id, 'paid', actor, null, null);
+        presupuestoCobrado(actual.id);
       }
       if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
     }

@@ -29,8 +29,8 @@ import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
 import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
-import { aniversario, primeraRenovacion } from './cuotaanual';
-import { cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
+import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
@@ -447,6 +447,8 @@ function buscarFacturaDeRenovacion(workspaceId: string, dominio: string, expiraM
   // Cuotas de dominio que pueden pagar este: la suya o, si no se sabe cuál es, las de su terminación.
   const deDominio = cuotasDeDominio(workspaceId).filter((c) => !estaIncluida(c));
   const validas = new Set((suya ? [suya] : deDominio.filter((c) => c.extension === null || c.extension === terminacion(dominio))).map((c) => c.id));
+  // La anualidad que le toca, aunque el cliente tardara meses en elegir el nombre y venciera mucho antes.
+  const anualidad = suya ? anualidadDeCaducidad(suya, dominio, expiraMs) : null;
   const otros = negocioAll<{ dominio: string }>('SELECT dominio FROM registros_dominio WHERE workspace_id = ? AND dominio <> ?', workspaceId, dominio);
 
   for (const f of facturas) {
@@ -458,6 +460,7 @@ function buscarFacturaDeRenovacion(workspaceId: string, dominio: string, expiraM
     const cobra = lineas.some((l) => {
       const c = l.annualFee && cuotas.find((x) => x.id === l.annualFee!.subscriptionId);
       if (!c || (deDominio.length > 0 && (!validas.has(c.id) || otros.some((o) => nombraDominio(l.label, o.dominio))))) return false;
+      if (anualidad !== null && c.id === suya!.id) return mismaAnualidad(l.annualFee!.dueAt, anualidad);
       return l.annualFee!.dueAt >= desde && l.annualFee!.dueAt <= hasta && (primeraRenovacion(c) === 0 || l.annualFee!.dueAt !== c.started_at);
     });
     if (cobra) return f.id;

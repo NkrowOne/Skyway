@@ -38,7 +38,7 @@ import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
 import { generateCaptacionKey, hashCaptacion } from '../src/captacionauth';
 import { config } from '../src/config';
-import { closeDb, createProject, createUser, createWorkspaceRow, initDb, insertApiToken, insertCaptacionKey, setSetting } from '../src/db';
+import { closeDb, createProduct, createProject, createUser, createWorkspaceRow, initDb, insertApiToken, insertCaptacionKey, setSetting } from '../src/db';
 import { crearClaveEncargos, PERMISOS_ENCARGOS } from '../src/encargoswebauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { ALL_MODULE_KEYS } from '../src/modules';
@@ -461,6 +461,12 @@ const CAMPOS_DE_CLIENTES = new Set([
   'tipo', 'estado', 'fase', 'gravedad', 'disparador', 'reinicios', 'intentos', 'cambiosPendientes', 'publicado', 'ultimoDespliegue', 'conImagen', 'conError', 'vencida', 'pendienteDePago',
   'alta', 'fecha', 'resuelta', 'creado', 'creada', 'terminado', 'terminada', 'actualizada', 'recibida', 'enviado', 'valido', 'aceptado', 'pagado', 'emitida', 'vence', 'pagada', 'siguienteIntento',
   'pagoUnicoCents', 'mensualCents', 'anualCents', 'totalCents', 'pendienteCents',
+  // La ficha de un encargo recién abierto: todavía sin notas, minutos ni historial de nadie.
+  'encargo', 'tipos', 'titulo', 'rasgos', 'etapa', 'bloqueo', 'equipo', 'reservadoHasta', 'repositorio', 'urlPrueba', 'actualizado', 'entregado',
+  'controlesExigidos', 'controlesPendientes', 'controles', 'conformidad', 'aprobacion', 'publicable', 'pasos', 'minutos', 'agente', 'persona',
+  'devoluciones', 'eventos', 'actor', 'detalle',
+  // La actividad: el nombre de la acción y del tipo de destino, que escribe el código, y la clase de quien la hizo.
+  'actividad', 'accion', 'autor', 'destino',
 ]);
 
 function camposDe(x: unknown, campos = new Set<string>()): Set<string> {
@@ -491,7 +497,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   const publico = `${AJENO}-publico`;
   setSetting('billingProfile', JSON.stringify({ tradeName: publico, email: publico, companyName: m, taxId: m, address: m, phone: m, iban: m, bic: m, bankName: m, accountHolder: m, footer: m, invoicePrefix: m }));
   setSetting('remitente', JSON.stringify({ titular: m, nif: m, direccion: m, correo: publico, whatsapp: publico }));
-  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, domainTerms: publico }));
+  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, mailTransferTerms: publico, domainTerms: publico, transferTerms: publico }));
   setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
   setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
   const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
@@ -500,6 +506,14 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
     fs.mkdirSync(path.join(config.dataDir, carpeta), { recursive: true });
     fs.writeFileSync(path.join(config.dataDir, carpeta, 'estado.json'), JSON.stringify(contenido));
   }
+
+  // Un presupuesto aceptado que espera su encargo: el de `rellenar` ya tiene uno.
+  const producto = createProduct({ name: 'PRUEBA web', category: 'web' }).id;
+  const sinEncargo = `${AJENO}_quotes_sin_encargo`;
+  db.prepare("INSERT INTO quotes (id, number, status, customer_name, title, workspace_id, lines, accepted_at, created_at, updated_at) VALUES (?, ?, 'accepted', ?, ?, ?, ?, ?, ?, ?)").run(
+    sinEncargo, m, m, m, ids[AJENO].workspaces, JSON.stringify([{ id: 'l1', label: m, qty: 1, unitCents: 1, taxRate: 21, period: 'once', productId: producto }]), T, T, T,
+  );
+  const CUERPO_DE_AGENTES: Record<string, object> = { 'POST /api/agentes/encargos': { quoteId: sinEncargo, tipo: 'web', rasgos: ['reservas'] } };
 
   const antes = filasAjenas();
   const fallos = new Set<string>();
@@ -514,7 +528,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
       direcciones.push(`${r.url}?cuenta=${ids[AJENO].workspaces}`, `${r.url}?repo=${AJENO}/web`, `${r.url}?todas=1&horas=48`, `${r.url}?cuenta=${AJENO}`);
     }
     for (const url of direcciones) {
-      for (const cuerpo of lleva ? [cuerpoDe(AJENO), {}] : [null]) {
+      for (const cuerpo of lleva ? [cuerpoDe(AJENO), {}, ...(CUERPO_DE_AGENTES[ruta] ? [CUERPO_DE_AGENTES[ruta]] : [])] : [null]) {
         db.exec('BEGIN');
         const x = await pedir(r.m, url, comoAgente(), cuerpo);
         if (lleva) await new Promise((s) => setTimeout(s, 2));
@@ -531,9 +545,9 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
         if (clase === 'propias' && quitado) falla(`cambia una fila de un cliente: ${quitado.slice(0, 200)}`);
         if (clase === 'clientes') {
           for (const c of camposDe(JSON.parse(x.texto))) if (!CAMPOS_DE_CLIENTES.has(c)) falla(`lleva el campo «${c}», sin clasificar`);
-          // Solo despliega, vuelve atrás y reinicia: cambia el despliegue (y la alerta si falla), nunca la configuración.
+          // Solo despliega, vuelve atrás, reinicia y abre un encargo: cambia eso (y la alerta si falla), nunca la configuración.
           const cambiadas = [...despues.filter((f) => !antes.includes(f)), ...antes.filter((f) => !despues.includes(f))];
-          const configuracion = cambiadas.find((f) => !/^(deployments|deployment_logs|alerts) /.test(f));
+          const configuracion = cambiadas.find((f) => !/^(deployments|deployment_logs|alerts|encargos_web|encargos_web_eventos) /.test(f));
           if (configuracion) falla(`cambia algo más que un despliegue: ${configuracion.slice(0, 200)}`);
         }
       }

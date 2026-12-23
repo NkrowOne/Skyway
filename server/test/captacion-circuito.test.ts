@@ -268,6 +268,34 @@ describe('presupuesto de una oportunidad', () => {
     updateProduct(general.id, { active: 1 });
   });
 
+  it('un dominio que el cliente traslada lleva sus condiciones y nunca compra otro', async () => {
+    const com = producto({ name: 'Dominio .com', category: 'dominio', billing_model: 'subscription', price_cents: 2000, interval: 'yearly', tax_rate: 21, provision: '{"kind":"domain","extension":"com"}' } as never);
+    for (const s of ['traslado-es', 'traslado-com']) oportunidad(s, 'presentada');
+    expect((await call('GET', '/api/captacion-admin/embudo', admin())).json.admiteTraslado).toBe(true);
+    expect((await crear('traslado-es', { oferta: 'correo', buzones: 1, dominioTrasladado: true })).json.code).toBe('falta_extension');
+    expect((await crear('traslado-es', { oferta: 'correo', buzones: 1, dominioTrasladado: true, dominioNuevo: true, extension: 'es' })).json.code).toBe('dominio_dudoso');
+    expect((await crear('traslado-es', { oferta: 'pack', dominioTrasladado: true, extension: 'es' })).json.code).toBe('traslado_con_web');
+    const pedir = async (slug: string, extension: string) => {
+      const r = await crear(slug, { oferta: 'correo', buzones: 2, dominioTrasladado: true, extension });
+      expect(r.status, r.body).toBe(201);
+      const q = getQuote(r.json.quote.id)!;
+      return { q, dominio: JSON.parse(q.lines).at(-1) as Json };
+    };
+    // Un .es no se paga hasta que caduque; un .com, al trasladarlo, con el precio del catálogo.
+    const es = await pedir('traslado-es', 'es');
+    expect(es.dominio).toMatchObject({ label: 'Traslado del dominio .es', description: '12 € + IVA al año, a partir de la fecha de caducidad actual del dominio.', unitCents: 0, period: 'once' });
+    expect(es.q.notes_internal).toContain('30 días o menos');
+    const c = await pedir('traslado-com', 'com');
+    expect(c.dominio).toMatchObject({ label: 'Traslado del dominio .com, con un año de renovación', unitCents: com.price_cents, period: 'once' });
+    for (const { q, dominio } of [es, c]) {
+      expect(dominio.productId ?? null).toBeNull();
+      expect(dominio.provision ?? null).toBeNull();
+      expect(q.terms).toContain('El dominio ya es suyo y seguirá siéndolo. Usted lo traslada a Nubimio');
+      expect(q.terms).not.toMatch(/Nubimio registra cada dominio|también el primer año\. Ese precio/);
+    }
+    updateProduct(com.id, { active: 0 });
+  });
+
   it('un negocio de baja o que no existe no tiene presupuesto', async () => {
     oportunidad('no-escribir', 'presentada');
     await call('POST', '/api/captacion/bajas', admin(), { slug: 'no-escribir' });
@@ -381,6 +409,19 @@ describe('buzones de captación y soporte', () => {
     expect(r.status).toBe(200);
     expect(r.json.buzones[0].error).toMatch(/503/);
     expect((await call('GET', '/api/captacion-admin/buzones', admin())).json.buzones[0].error).toMatch(/503/);
+  });
+
+  it('una pregunta sobre la propia baja o sobre sus datos no suaviza el «no»; cualquier otra, sí', () => {
+    for (const t of [
+      'No me interesa. ¿Me confirmáis que ya no me vais a escribir?', 'No, gracias. ¿De dónde habéis sacado mi correo?', 'No me interesa, ¿quién os ha dado mi correo?',
+      'No estamos interesados. ¿Me borráis de la lista?', 'No, gracias. ¿Podéis dejar de escribirme?', 'No me interesa. ¿Me dais de baja, por favor?',
+      'No me interesa. ¿Me lo confirmáis?', 'No nos interesa. ¿Podéis quitarnos de la lista?', 'No, gracias. ¿No me vais a escribir más, verdad?', 'No me escribáis más, ¿vale?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
+    for (const t of [
+      'No me interesa. ¿Cuánto cuesta el correo?', 'No me interesa, ¿hacéis tarjetas?', 'No, gracias. ¿Me confirmáis el precio del correo?', 'No me interesa la web. ¿Me confirmáis si hacéis tarjetas?',
+      'No, gracias. ¿De dónde habéis sacado mi correo? ¿Y cuánto cuesta el dominio?', 'No me interesa. ¿Me podéis dar de baja el dominio que tengo con vosotros?',
+      'No me escribáis a este correo, ¿podéis escribirme al otro?', 'No vuelvan a escribir a este correo, ¿pueden enviarme la propuesta al de la oficina?',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
   });
 
   it('distingue una baja de lo que no lo es', () => {
@@ -544,7 +585,7 @@ describe('cierre', () => {
     const r = await call('GET', '/api/captacion-admin/embudo', admin());
     const pasos = Object.fromEntries(r.json.embudo.pasos.map((p: Json) => [p.id, p.total]));
     expect(pasos.captadas).toBe(r.json.oportunidades.length);
-    expect(pasos).toMatchObject({ presupuesto: 5, aceptadas: 1, publicadas: 1 });
+    expect(pasos).toMatchObject({ presupuesto: 7, aceptadas: 1, publicadas: 1 });
     expect(r.json.embudo.bajas).toBe(4);
     const o = Object.fromEntries(r.json.oportunidades.map((x: Json) => [x.slug, x]));
     expect(o.reciente).toMatchObject({ maquetaUrl: 'https://reciente.propuestas.nubimio.test', ofertaSugerida: 'pack', quote: null });

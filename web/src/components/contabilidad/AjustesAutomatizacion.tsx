@@ -44,7 +44,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
   const toast = useToast();
   const queryClient = useQueryClient();
   const a = q.data?.automation;
-  const { d, set, sucio, descartar } = useBorrador(a ? { autoGenerate: a.autoGenerate, autoIssue: a.autoIssue, emailOnIssue: a.emailOnIssue } : undefined);
+  const { d, set, sucio, descartar } = useBorrador(a ? { autoGenerate: a.autoGenerate, autoIssue: a.autoIssue, emailOnIssue: a.emailOnIssue, emailOnPaid: a.emailOnPaid } : undefined);
   const [guardado, destello] = useFlash();
 
   const guardar = useMutation({
@@ -56,6 +56,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
       if (d.autoGenerate !== a.autoGenerate) cambios.autoGenerate = d.autoGenerate;
       if (d.autoIssue !== a.autoIssue) cambios.autoIssue = d.autoIssue;
       if (d.emailOnIssue !== a.emailOnIssue) cambios.emailOnIssue = d.emailOnIssue;
+      if (d.emailOnPaid !== a.emailOnPaid) cambios.emailOnPaid = d.emailOnPaid;
       await api.put('/billing/automation', cambios);
       await queryClient.invalidateQueries({ queryKey: CLAVES.automatizacion });
     },
@@ -104,12 +105,16 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
               >
                 Envía el PDF al correo electrónico de facturación de la cuenta en cuanto se emite la factura.
               </Opcion>
+              <Opcion titulo="Confirmar al cliente cada pago" activa={d.emailOnPaid} onChange={(v) => set({ emailOnPaid: v })} desactivada={sinCorreo && !d.emailOnPaid}>
+                Al registrar un cobro, envía al correo de facturación «Hemos recibido tu pago», con la factura en PDF. Con una web o un correo nuevos no se envía: su primer mensaje ya
+                lo confirma.
+              </Opcion>
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, por lo que las facturas no se pueden enviar.{' '}
+                Falta el correo saliente.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
-                  Configurar correo saliente
+                  Configurar
                 </Link>
               </p>
             )}
@@ -240,9 +245,9 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, por lo que no se puede notificar a los clientes.{' '}
+                Falta el correo saliente.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
-                  Configurar correo saliente
+                  Configurar
                 </Link>
               </p>
             )}

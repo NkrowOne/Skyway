@@ -141,7 +141,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
-  «…». Sin párrafos que expliquen la pantalla.
+  «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
+  primero, el estado normal en gris, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
@@ -218,8 +221,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   [docs/AGENTES.md](docs/AGENTES.md)): la clave `ska_` de las sesiones de IA que
   operan la plataforma solo abre `RUTAS_AGENTES`, todas en ese fichero y cada una
   con su clase, y las listas de captación y de encargos (`TODAS_LAS_RUTAS`), donde ve
-  lo mismo que la clave de cada una; no anota los controles de Ciberseguridad ni de
-  Legal, y quien construye no revisa lo suyo. Lo que se dice de un cliente se monta campo a campo en
+  lo mismo que la clave de cada una; quien construye un encargo no anota ninguna de
+  sus revisiones. Lo que se dice de un cliente se monta campo a campo en
   `agentesvistas.ts` (códigos, estados, fechas e importes): nunca una fila, un
   nombre ni el texto de un error. En los proyectos de clientes solo despliega la
   rama configurada, vuelve atrás y reinicia. Una ruta o un campo nuevo pasa por

@@ -6,8 +6,8 @@ import { api } from '../api';
 import { AjustesEncargos } from '../components/encargos/AjustesEncargos';
 import { DetalleEncargo } from '../components/encargos/DetalleEncargo';
 import { NuevoEncargo } from '../components/encargos/NuevoEncargo';
-import { FilaFiltros } from '../components/listas';
-import { Button, Chip, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge } from '../components/ui';
+import { FiltroUnico } from '../components/listas';
+import { Button, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge } from '../components/ui';
 import { ETAPA, Encargo, EtapaEncargo, ResumenEncargos, TIPO } from '../encargosweb';
 import { useMediaQuery } from '../hooks';
 import { cx, timeAgo } from '../utils';
@@ -29,7 +29,6 @@ export default function EncargosPage() {
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="Webs a medida"
         actions={
           <Button onClick={() => setCreando(true)}>
@@ -80,18 +79,13 @@ function Lista() {
     <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
       {(ancho || !seleccion) && (
         <section className="card min-w-0 self-start overflow-hidden">
-          <div className="border-b border-line px-5 py-3">
-            <FilaFiltros etiqueta="Filtrar por etapa">
-            <Chip active={etapa === ''} onClick={() => setEtapa('')}>
-              Abiertos
-            </Chip>
-            {FILTROS.map((x) => (
-              <Chip key={x} active={etapa === x} onClick={() => setEtapa(x)}>
-                {ETAPA[x].label}
-                {(resumen.data?.porEtapa[x] ?? 0) > 0 && <span className="tnum text-acc-soft">{resumen.data?.porEtapa[x]}</span>}
-              </Chip>
-            ))}
-          </FilaFiltros>
+          <div className="border-b border-line px-4 py-3">
+            <FiltroUnico
+              etiqueta="Filtrar por etapa"
+              valor={etapa}
+              onChange={setEtapa}
+              opciones={[{ key: '', label: 'Abiertos' }, ...FILTROS.map((x) => ({ key: x, label: ETAPA[x].label, cuenta: resumen.data?.porEtapa[x] || undefined }))]}
+            />
           </div>
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4" aria-busy>
@@ -114,11 +108,11 @@ function Lista() {
                   <button
                     type="button"
                     onClick={() => setParams({ id: e.id })}
-                    className={cx('flex w-full min-w-0 flex-col gap-1 px-5 py-3 text-left hover:bg-surface2', seleccion === e.id && 'bg-surface2')}
+                    className={cx('flex w-full min-w-0 flex-col gap-1 px-4 py-3 text-left hover:bg-surface2', seleccion === e.id && 'bg-surface2')}
                     aria-current={seleccion === e.id ? 'true' : undefined}
                   >
                     <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="line-clamp-2 min-w-0 break-words text-sm font-medium">{e.titulo}</span>
+                      <span className="line-clamp-2 min-w-0 break-words text-base font-medium">{e.titulo}</span>
                       <StatusBadge tone={e.bloqueo ? 'err' : ETAPA[e.etapa].tone} label={e.bloqueo ? 'Bloqueado' : ETAPA[e.etapa].label} />
                     </span>
                     <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-sub">

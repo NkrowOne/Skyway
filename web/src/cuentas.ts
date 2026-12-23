@@ -36,7 +36,7 @@ export function contarCuentas(cuentas: readonly Workspace[]): Record<FiltroCuent
 }
 
 /** Los tres recursos de una cuenta: lo reservado frente al tope real (la cuota, o el techo si es ampliable). */
-export function recursosDe(w: Workspace): { nombre: 'CPU' | 'RAM' | 'Disco'; usado: number; tope: number }[] {
+function recursosDe(w: Workspace): { nombre: 'CPU' | 'RAM' | 'Disco'; usado: number; tope: number }[] {
   return [
     { nombre: 'CPU', usado: w.allocation.cpuCores, tope: w.consumption?.cap?.cpuCores ?? w.quota.cpuCores },
     { nombre: 'RAM', usado: w.allocation.memoryMb, tope: w.consumption?.cap?.memoryMb ?? w.quota.memoryMb },
@@ -53,7 +53,9 @@ export function recursoMasLleno(w: Workspace): { nombre: string; pct: number } {
 
 export const COLUMNAS_CUENTAS: readonly Columna<Workspace>[] = [
   { clave: 'nombre', texto: 'Nombre', tipo: 'texto', valor: (w) => w.name },
+  { clave: 'plan', texto: 'Plan', tipo: 'texto', valor: (w) => w.plan?.name },
   { clave: 'uso', texto: 'Uso de la cuota', tipo: 'numero', valor: (w) => recursoMasLleno(w).pct },
-  { clave: 'estado', texto: 'Estado', tipo: 'numero', sentidos: ['suspendidas primero', 'activas primero'], valor: (w) => (w.status === 'suspended' ? 1 : 0) },
+  { clave: 'proyectos', texto: 'Proyectos', tipo: 'numero', valor: (w) => w.allocation.projects },
   { clave: 'alta', texto: 'Alta', tipo: 'fecha', valor: (w) => w.created_at },
+  { clave: 'estado', texto: 'Estado', tipo: 'numero', sentidos: ['suspendidas primero', 'activas primero'], valor: (w) => (w.status === 'suspended' ? 1 : 0) },
 ];

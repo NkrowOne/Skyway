@@ -7,7 +7,8 @@ import { AjustesQonto } from './AjustesQonto';
 import { AjustesEmpresa, AjustesImpuestos } from './AjustesEmpresa';
 import { SECCIONES_AJUSTES } from './contabilidad';
 import { useAutomatizacion, useCorreo, usePerfil } from './datos';
-import { ConIndice, Indice, useAncla } from './Seccion';
+import { useAncla } from '../useAncla';
+import { ConIndice, Indice, idDeSeccion } from './Seccion';
 
 /**
  * Lo que se configura una vez: quién factura, cómo se cobra y qué se
@@ -18,7 +19,7 @@ export function AjustesTab() {
   const perfil = usePerfil();
   const automatizacion = useAutomatizacion();
   const correo = useCorreo();
-  useAncla(!perfil.isLoading && !automatizacion.isLoading);
+  useAncla(idDeSeccion);
 
   const p = perfil.data?.profile;
   // Un punto en el índice donde falta algo para facturar, cobrar o enviar.

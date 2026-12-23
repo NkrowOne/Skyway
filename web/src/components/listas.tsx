@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ListFilter, MoreHorizontal, Search } f
 import { useDesborde } from '../hooks';
 import { Columna, Orden, alPulsar, leerOrden, opcionActual, opcionesDeOrden, sentidoDe, textoDeOrden } from '../orden';
 import { cx } from '../utils';
-import { Button, Menu, MenuItem } from './ui';
+import { Button, Chip, Menu, MenuItem } from './ui';
 
 /*
  * Las piezas de cualquier lista: la barra (filtros, búsqueda y orden), la
@@ -31,6 +31,42 @@ export function FilaFiltros({ etiqueta, children, className }: { etiqueta: strin
     <div ref={ref} role="group" aria-label={etiqueta} style={mascara} className={cx('relative -mx-1 -my-1 flex min-w-0 gap-1 overflow-x-auto px-1 py-1 [scrollbar-width:none]', className)}>
       {children}
     </div>
+  );
+}
+
+/** Una opción de filtro. Con `cuantas` a cero en toda la lista no se ofrece: pulsarla no enseñaría nada. */
+export interface OpcionFiltro<T extends string> {
+  key: T;
+  label: string;
+  /** Cuántas filas quedan con ella y con la búsqueda puesta. */
+  cuenta?: number;
+  /** Cuántas hay en toda la lista, sin la búsqueda: con ella, las opciones irían y vendrían al escribir. */
+  cuantas?: number;
+}
+
+/** Los filtros de una lista: una opción cada vez, con su cifra en gris. La primera quita el filtro. */
+export function FiltroUnico<T extends string>({
+  etiqueta,
+  valor,
+  opciones,
+  onChange,
+}: {
+  etiqueta: string;
+  valor: T;
+  opciones: readonly OpcionFiltro<T>[];
+  onChange: (key: T) => void;
+}) {
+  return (
+    <FilaFiltros etiqueta={etiqueta}>
+      {opciones
+        .filter((o, i) => i === 0 || o.key === valor || o.cuantas !== 0)
+        .map((o) => (
+          <Chip key={o.key || 'todo'} active={valor === o.key} onClick={() => onChange(o.key)}>
+            {o.label}
+            {o.cuenta !== undefined && <span className="tnum text-subtle">{o.cuenta}</span>}
+          </Chip>
+        ))}
+    </FilaFiltros>
   );
 }
 
@@ -66,11 +102,14 @@ function Desplegable({
   valor,
   opciones,
   onChange,
+  soloIcono,
   className,
 }: {
   etiqueta: string;
   /** Lo que dice el botón del móvil. */
   boton: string;
+  /** En el móvil, solo el icono: cuando comparte la barra con otro desplegable. */
+  soloIcono?: boolean;
   icono: React.ReactNode;
   valor: string;
   opciones: readonly { valor: string; texto: string }[];
@@ -83,7 +122,7 @@ function Desplegable({
       <span className="sr-only">{etiqueta}</span>
       <span aria-hidden className="pointer-events-none flex h-10 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-3 text-sm font-medium text-txt sm:hidden">
         <span className="shrink-0">{icono}</span>
-        <span className="max-w-[104px] truncate">{boton}</span>
+        {!soloIcono && <span className="max-w-[104px] truncate">{boton}</span>}
       </span>
       <select
         className="input max-sm:absolute max-sm:inset-0 max-sm:h-full max-sm:cursor-pointer max-sm:opacity-0"
@@ -101,7 +140,17 @@ function Desplegable({
 }
 
 /** «Ordenar por». Con `conCabecera`, solo sale donde no hay columnas que pulsar. */
-export function SelectorOrden<T>({ orden, onChange, conCabecera }: { orden: Orden<T>; onChange: (valor: string) => void; conCabecera?: boolean }) {
+export function SelectorOrden<T>({
+  orden,
+  onChange,
+  conCabecera,
+  soloIcono,
+}: {
+  orden: Orden<T>;
+  onChange: (valor: string) => void;
+  conCabecera?: boolean;
+  soloIcono?: boolean;
+}) {
   // En el móvil, el botón dice el orden puesto cuando no es el inicial.
   const columna = orden.valor ? orden.columnas.find((c) => c.clave === orden.clave) : undefined;
   const Icono = !columna ? ArrowUpDown : sentidoDe(orden, orden.clave) === 'desc' ? ArrowDown : ArrowUp;
@@ -113,6 +162,7 @@ export function SelectorOrden<T>({ orden, onChange, conCabecera }: { orden: Orde
       valor={opcionActual(orden)}
       opciones={opcionesDeOrden(orden)}
       onChange={onChange}
+      soloIcono={soloIcono}
       className={conCabecera ? 'lg:hidden' : undefined}
     />
   );
@@ -144,6 +194,14 @@ export function SelectorFiltro({
       onChange={onChange}
     />
   );
+}
+
+/**
+ * La cabecera de columnas de una lista: solo en el ordenador, donde cada fila
+ * es una rejilla. Las columnas de las que no se ordena van como texto.
+ */
+export function CabeceraLista({ rejilla, children }: { rejilla: string; children: React.ReactNode }) {
+  return <div className={cx('hidden border-b border-line px-4 py-2 eyebrow text-subtle lg:grid', rejilla)}>{children}</div>;
 }
 
 /** Título de columna que ordena la lista. La flecha solo sale en la columna que manda. */

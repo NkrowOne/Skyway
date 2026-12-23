@@ -576,7 +576,7 @@ async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> 
 
 async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const smtp = getSmtpSettings();
-  if (!smtp) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  if (!smtp) return { ok: false, error: 'Falta configurar el correo saliente.' };
   // Si el remitente ya trae nombre («Facturación <facturas@…>») se respeta.
   const conNombre = /<[^<>]+>\s*$/.test(smtp.from);
   try {
@@ -633,7 +633,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
     }
 
     if (meta.sinRespaldo) return final({ ok: false, error: 'El envío por Mailway no está activo.' }, 'smtp');
-    if (!smtpConfigured()) return final({ ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' }, 'smtp');
+    if (!smtpConfigured()) return final({ ok: false, error: 'Falta configurar el correo saliente.' }, 'smtp');
     const smtp = await enviarPorSmtp(msg, marca.fromName);
     return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error }, 'smtp');
   } catch (err) {

@@ -86,7 +86,6 @@ export default function WhatsAppPage() {
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
-        eyebrow="Negocio"
         title="WhatsApp"
         className="mb-6"
       />

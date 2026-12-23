@@ -82,6 +82,7 @@ import { exportacionesRoutes } from './routes/exportaciones';
 import { supresionRoutes } from './routes/supresion';
 import { launchRoutes } from './routes/launch';
 import { portalServiciosRoutes } from './routes/portalservicios';
+import { conexionesRoutes } from './routes/conexiones';
 import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
@@ -98,6 +99,8 @@ import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
 // Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
 import './tope';
+// Se apunta a los cobros: aviso a la administración y confirmación al cliente.
+import './pagorecibido';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
@@ -457,6 +460,8 @@ export function buildApp(): FastifyInstance {
   app.register(portalServiciosRoutes);
   // «Pendiente»: la bandeja del propietario y su resumen diario
   app.register(pendientesRoutes);
+  // «Conexiones»: el estado de lo que Skyway usa de otros servicios
+  app.register(conexionesRoutes);
   // Panel de Nubimio: la web pública lleva el negocio con una clave de gestión
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).

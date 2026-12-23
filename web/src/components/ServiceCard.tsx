@@ -4,7 +4,7 @@ import { dominioPrincipal } from '../dominios';
 import { useRootDomain } from '../hooks';
 import { useServiceLive } from '../livemetrics';
 import { ActiveDeploy, Service } from '../types';
-import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, serviceStatus } from '../utils';
+import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, fmtNucleos, fmtNum, serviceStatus } from '../utils';
 import { esWebSubida } from '../webEstatica';
 import { DeploySweep } from './DeployBadge';
 import { ModuleChip, moduleKind } from './ModuleIcon';
@@ -170,8 +170,8 @@ const ServiceCard = memo(function ServiceCard({
             >
               <span className="text-subtle">CPU</span>
               <span className={cx('tnum font-medium', cpuEnAviso ? 'font-semibold text-warn' : 'text-txt')}>
-                {(stats.cpuPercent / 100).toFixed(stats.cpuPercent < 100 ? 2 : 1)}
-                {limiteCpu && <span className="font-normal text-subtle">/{limiteCpu}</span>}
+                {fmtNucleos(stats.cpuPercent / 100)}
+                {limiteCpu && <span className="font-normal text-subtle">/{fmtNum(limiteCpu)}</span>}
               </span>
               {/* La barra solo aparece cuando hay un límite contra el que medir:
                   sin denominador honesto es un adorno que además mentía. */}

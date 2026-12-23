@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.76.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.77.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -87,6 +87,8 @@ server/src/
                         y OpenAI, validación que falla cerrada y coste/margen por modelo
   aiproviders.ts        registro de proveedores de IA (Gemini, Anthropic, OpenAI): nombre, host, ajuste de la
                         clave del operador y qué modelos son de cada uno; el resto del código lo recorre
+  probarclave.ts        pregunta a un servicio si admite una clave, sin gastar nada: separa «no la admite» de «no contesta»
+  conexiones.ts         «Conexiones» (§6.10.1): qué servicios de otros se usan, para qué, en qué estado y dónde se cambian
   openaiprices.ts       tarifa de OpenAI: lectura de su página de precios y catálogo interno de reserva
   aiprices.ts           autoactualización de la tarifa de todos los proveedores: lee la tarifa vigente (fuente
                         propia, página oficial de cada proveedor o catálogo interno), la convierte a la moneda
@@ -97,6 +99,8 @@ server/src/
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
+  pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
+                        confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
@@ -234,7 +238,8 @@ server/src/
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
-  avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes y respuestas por correo
+  avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes, respuestas por correo y los de `notifyAdmin`
+  avisosporenviar.ts    los avisos de `notifyAdmin` cuyo correo aún no ha salido (esquema en `avisosporenviaresquema.ts`)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
   portalauth.ts         claves `skp_` de la web pública: solo abren `/api/portal/*` (§6.3)
@@ -315,6 +320,8 @@ web/src/
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
+  conexiones.ts, pages/Conexiones.tsx  «Conexiones» (`/connections`, §6.10.1)
+  components/useAncla.ts         lleva a la sección de un enlace (`/settings#correo`) aunque la pantalla aún se esté cargando
   components/AislamientoRed.tsx  Ajustes → Aislamiento de red: interruptor, servicios pendientes y proyectos de plataforma
   components/CopiasExternas.tsx  copias externas en S3: estado, copias, kit y órdenes para restaurar (Ajustes)
   components/DnsAutoResult.tsx   avisos y chips del DNS automático en Cloudflare (servicios, pilas, correo)
@@ -332,7 +339,7 @@ web/src/
   hosting/                       «Skyway Web» (`/web`): panel sencillo de las webs estáticas, con su marco, su entrada
                                  y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
   pages/Lanzar.tsx, Red.tsx, CrearContrasena.tsx  «Lanzar cliente» (`/launch`), «Red» (`/network`) y la página pública
-                                 `/crear-contrasena` (enlaces de contraseña); Ajustes → «Correo a clientes» (`/settings#correo`)
+                                 `/crear-contrasena` (enlaces de contraseña); Ajustes → «Correo saliente» (`/settings#correo`)
 
 scripts/
   skyway                CLI de la terminal (§9.1); «skyway copias …» delega en copias/copias.sh
@@ -1156,6 +1163,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `gestion_keys` | claves de gestión `skg_…` del panel de Nubimio (§6.9.1): `id`, `name`, `key_hash` (sha256 hex, único; el secreto no se guarda), `prefix` (los 12 primeros caracteres, para reconocerla), `created_at`, `created_by`, `last_used_at` (se refresca como mucho una vez por minuto) y `revoked_at` |
 | `gestion_tickets` | accesos de un solo uso al panel de Nubimio: `id`, `ticket_hash` (sha256 hex, único), `user_id` (cae en cascada con la persona), `created_at`, `expires_at` (60 s) y `used_at`. Los caducados se purgan con los del Área de clientes |
 | `gestion_envios` | formularios del panel de Nubimio ya enviados (§6.9.1): `clave` y `cuerpo` (hashes de quién, qué formulario y qué ruta, y de los datos), `estado` (`en_curso`, `hecho` o `dudoso`) y `at`. Se borran a la semana |
+| `avisos_por_enviar` | avisos a la administración cuyo correo aún no ha salido: `id`, `workspace_id`, `correo` (JSON con el aviso) y `created_at`. Se apuntan antes de enviar y se borran al salir; el planificador repite los que queden (varios, en un solo correo), y al mes se olvidan. Se borran con la cuenta |
 | `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase, `ai.prices.geminiList` lo que publicaba la fuente de Gemini en ese pase, para ofrecer los modelos nuevos con su precio), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto; `billing.emailOnRenewal` recordatorio de las renovaciones anuales, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
 | `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
@@ -3475,7 +3483,7 @@ servicio. Ver también [PRESUPUESTOS.md](PRESUPUESTOS.md).
   presupuestos abiertos y trabajos pendientes. Lo ve la administración y el
   propietario (sin presupuestos en borrador).
 
-### 6.5 Correo a clientes (`correo.ts`, `routes/correo.ts`)
+### 6.5 Correo saliente (`correo.ts`, `routes/correo.ts`)
 
 Todo lo que Skyway envía a un cliente (correos de marca, facturas con su PDF,
 la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
@@ -3487,7 +3495,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   `mail.fallbackSmtp` (por defecto activo).
 - **Conectar Mailway**: con Mailway ya conectado a Skyway (Ajustes → Correo (Mailway)
   (Mailway)), se elige un cliente de Mailway y uno de sus buzones activos
-  (Ajustes → «Correo a clientes»); Skyway crea la clave de envío con
+  (Ajustes → «Correo saliente»); Skyway crea la clave de envío con
   `senderMailboxId` de ese buzón, la guarda cifrada con `mail-secrets.key` y pasa
   el transporte a `mailway`. Si no puede guardarla, la revoca. Desconectar la
   revoca y vuelve a `smtp`.
@@ -3515,7 +3523,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   propia alerta). La alerta no copia direcciones de correo.
 - **Correos preparados** (`correospreparados.ts`): un correo suelto a una persona,
   con la plantilla de marca y un PDF como máximo (7 MB), que la administración
-  revisa en Ajustes → «Correo a clientes» (`/settings?correo=<id>#correo`) antes de enviarlo.
+  revisa en Ajustes → «Correo saliente» (`/settings?correo=<id>#correo`) antes de enviarlo.
   - Preparar no envía nada. Enviar exige la sesión del navegador y la huella del
     borrador (SHA-256 de remitente, destinatario, contenido y PDF).
   - Un solo uso: el estado pasa a `enviando` antes de llamar a Mailway. Un envío
@@ -3800,6 +3808,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
 | IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |
 | Avisos y «Pendiente» | `GET /api/alerts`, `POST /api/alerts/read-all`, `POST /api/alerts/:id/resolve` y las cinco rutas de `/api/pendientes*`. |
+| Conexiones | `GET /api/conexiones` (§6.10.1): el estado de cada una, sin ninguna clave. Sin volver a comprobarlas y sin cambiarlas. |
 | Área de clientes | `GET`/`PUT /api/portal-admin/settings` (sin las direcciones). |
 | Correo | `GET /api/mailway/status`, `GET /api/mailway/plans`, el correo de una cuenta (`GET …/mail`, `POST …/mail/enable`, `GET …/mail/activity`, suspender y activar un buzón), `GET /api/mail/settings` y `GET /api/mail/log`. Sin la conexión con Mailway y sin altas de buzones (entregan una contraseña). |
 | Visitas | `GET /api/visits` y `GET /api/visits/:id`: solo totales por día de cada web, sin datos de quien la visita. |
@@ -3882,10 +3891,16 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 - El texto y el remitente no se guardan: se leen del buzón en cada consulta.
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
-- Cada mensaje que espera respuesta avisa por correo a la administración, sin el
-  texto ni la dirección; los de una misma pasada van juntos. `aviso_at` dice
-  cuándo salió, y el que falla se repite (`avisoseguro.ts`). Además, los que
-  siguen sin atender figuran en «Pendiente»; a las 48 horas, como urgentes.
+- Cada mensaje que espera respuesta avisa por correo a la administración antes de
+  que se le conteste (Eduardo, 22-12-2026). El aviso sale cuando la IA lo ha
+  leído y dice qué quiere («Panadería PRUEBA pide información»), sin el texto, el
+  resumen ni la dirección. Con la IA sin configurar o tras una hora sin poder
+  leerlo, sale igual y dice solo que ha respondido. Un «no» y una respuesta
+  automática no avisan. Los de una misma pasada van juntos. `aviso_at` dice
+  cuándo salió, y el que falla se repite (`avisoseguro.ts`).
+- Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
+  urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
+  hasta cinco; los demás van juntos (`respuestas_sin_atender`).
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
@@ -3932,7 +3947,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
   entero por una frase fija.
 - El mensaje y el borrador solo los ve una persona, en el panel de Nubimio
   (`requirePersona`: sesión del navegador o clave de gestión con su sesión).
-- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. En una propuesta,
+- La IA interna (§6.9.3) clasifica y prepara el borrador. En una propuesta,
   solo si hay interés (`CON_INTERES`: acepta, pregunta, pide un cambio o no puede
   verla); en la duda no se le escribe. Recibe el asunto y el texto, nunca la
   dirección. Lo que habla de salud, lo que llega de un
@@ -3947,14 +3962,20 @@ sesiones de agente no pueden ver datos personales de los clientes:
   correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
   con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
-  entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
-  sin confirmarlo, a un remitente que no se ha podido comprobar.
+  entre corchetes sin completar, sin la firma, dos veces ni, sin confirmarlo, a un
+  remitente que no se ha podido comprobar. A quien está de baja tampoco, salvo
+  con `excepcionBaja`: la persona confirma que pide una confirmación, pregunta por
+  sus datos, se queja o ha vuelto a escribir (Legal), y queda en la auditoría.
+- Ninguna ruta contesta por su cuenta: el texto es una sugerencia
+  (`respuestaspanel.ts`). A un negocio interesado se le añade el enlace de su
+  presupuesto, si ya está enviado, y firma el titular de «Remitente y dominios».
+  Sin presupuesto queda `[enlace del presupuesto]`, que impide el envío.
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
-| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
@@ -3985,8 +4006,8 @@ panel de Nubimio.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio }`. Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
-| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
+| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio, admiteTraslado }` (`admiteTraslado`: la ruta siguiente acepta `dominioTrasladado`). Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
+| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, dominioTrasladado?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
 
 - El presupuesto de una oportunidad es el que lleva su `slug` en
   `quotes.propuesta_slug`: un solo dato, sin copia.
@@ -3997,6 +4018,14 @@ panel de Nubimio.
   `Solo correo Básico: buzón al año` (sin aplazar y con la activación
   `mailboxes`; valen también los nombres anteriores, sin «Básico»), con
   `mailOnlyTerms` o, si lleva dominio nuevo, `mailDomainTerms`.
+- `dominioTrasladado` (con `extension`, solo con «Solo correo»; `400
+  traslado_con_web` o `dominio_dudoso` si no): el cliente traslada a Nubimio el
+  dominio que ya tiene. Lleva `mailTransferTerms` y una línea «Traslado del
+  dominio…» **sin producto**, porque el de dominios compraría uno nuevo: un .com
+  se paga al trasladarlo y un .es, desde que caduque (la nota interna recuerda
+  comprobar la caducidad). Una vez pagado, sale en «Pendiente» como
+  `traslado_dominio` hasta que el dominio se añade a la cuenta
+  (`POST /api/workspaces/:id/dominios-trasladados`).
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
@@ -4008,19 +4037,25 @@ panel de Nubimio.
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
 
-#### 6.9.3 IA de uso interno (`iainterna.ts`)
+#### 6.9.3 IA interna (`iainterna.ts`)
 
-La que usa la propia empresa (hoy, para leer respuestas), aparte del gateway que
-se revende. En Contabilidad → IA → «IA de uso interno».
+La que usa la propia empresa (hoy, para leer respuestas), aparte de la que se
+revende. En Contabilidad → IA → «IA interna».
 
-- **Clave propia**, «Clave de Anthropic para uso interno». Si falta, no se usa la
-  del gateway: no hay IA y se abre un aviso. Cifrada, solo se cambia con la sesión
-  del navegador (`PUT /api/ai/interna`, se comprueba antes de guardarla) y nunca
-  se devuelve (`GET` solo dice si está).
+- **Clave**: la suya o, si un administrador marca «Usar la misma clave que la IA
+  de los clientes», la de Anthropic de §7.2.3. Viene sin marcar y se guarda solo la
+  elección, nunca una copia de la clave. No cambia de una a otra por su cuenta: con
+  la elegida quitada o rechazada, la IA interna se detiene y abre un aviso
+  (`ia_interna`). Al revés no existe: ningún cliente usa la clave interna.
+- Las dos cosas se cambian solo con la sesión del navegador (`PUT /api/ai/interna`,
+  `{ clave?, compartida?, topeCents? }`; se comprueba con Anthropic antes de
+  guardar) y quedan en el registro de actividad. La clave nunca se devuelve: `GET`
+  dice de dónde sale (`origen`) y por qué está detenida (`motivo`).
 - **Tope al mes** (15 € si no se cambia). Al alcanzarlo no se hace ninguna
-  petición más hasta el mes siguiente.
+  petición más hasta el mes siguiente. El servicio de los clientes sigue.
 - **Gasto** medido con las tarifas de §7.2.3 y apuntado en el registro de consumo
-  con la cuenta `interno`, que nunca se factura.
+  con la cuenta `interno`, que nunca se factura. Con la clave de los clientes suma
+  también en el tope total, que es lo que se paga por esa clave.
 - Los errores de la API no se registran con su mensaje: podría repetir el texto.
 
 #### 6.9.4 Encargos web: webs a medida y aplicaciones (`encargosweb.ts`, `routes/encargosweb.ts`)
@@ -4081,10 +4116,11 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `DELETE /api/encargos-web/:id/reserva` | La suelta |
 | `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
 | `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
-| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno` o `calidad` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio |
+| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno`, `calidad`, `ciberseguridad` o `legal` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio y, en `ciberseguridad` y `legal`, también `nota` |
 | `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |
 | `POST /api/encargos-web/:id/bloqueo` | `{ motivo }` |
 | `POST /api/encargos-web` | Administración: `{ quoteId, titulo, tipo, rasgos }`. `tipo`: `web`, `reservas`, `asistente`, `listado` o `aplicacion` |
+| `GET`, `POST /api/agentes/encargos` | Solo la clave `ska_`: qué presupuestos esperan su encargo y abrirlo, sin título ni cliente (`encargosagentes.ts`, [AGENTES.md](AGENTES.md)) |
 | `POST /api/encargos-web/:id/cancelar`, `DELETE …/:id/bloqueo` | Administración |
 | `POST /api/encargos-web/:id/aprobacion` | `{ commit }`. Administración, solo con la sesión del navegador |
 | `GET /api/encargos-web-admin/resumen` | Cuántos hay en cada etapa y, por tipo, días desde el cobro, minutos y cuántos salieron sin ninguna devolución |
@@ -4149,7 +4185,12 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
-  renuevan y alertas abiertas por familias).
+  renuevan y alertas abiertas).
+- **Una frase y un enlace**: cada asunto dice qué pasa y abre la casilla donde se
+  arregla (`/settings#avisos`), no la página donde hay que buscarla
+  (`web/test/enlaces-internos.test.ts` comprueba que la sección existe). Cada alerta
+  va en su fila; solo las que se repiten en muchos servicios (copias, caídas,
+  despliegues) se juntan en una cuando hay más de una.
 - **Gravedad**: `urgente`, `atencion` o `info`. El menú cuenta las dos primeras.
   Un cobro avisado por el cliente es siempre lo primero.
 - **Puesta en marcha**: lo que falta por configurar y lo que se hace a mano y
@@ -4196,6 +4237,34 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   cuántas solicitudes de privacidad hay y la fecha límite de la más antigua. No
   lleva títulos ni nombres: los hay que copian lo que escribió un cliente. El día se marca antes de enviar: nunca sale dos veces.
   Se apaga y se cambia de hora en Alertas.
+
+#### 6.10.1 «Conexiones» (`conexiones.ts`, `routes/conexiones.ts`)
+
+Todo lo que Skyway usa de otros servicios en una lista (`/connections`): las claves
+de IA, Stripe, Qonto, Mailway, el correo saliente, los buzones que se leen,
+Cloudflare, Dondominio, GitHub, los canales de avisos, las copias externas, la web de
+Nubimio y WhatsApp. Cada una dice para qué sirve, su estado y abre su casilla. Nunca
+lleva una clave, ni entera ni en parte.
+
+| Estado | Significa |
+|---|---|
+| `conectada` | El servicio ha contestado con lo guardado ahora |
+| `pruebas` | Contesta, en modo de pruebas (Stripe) |
+| `sin_comprobar` | Guardada y todavía sin preguntar |
+| `error` | La clave no vale, el servicio no contesta o falta una parte |
+| `falta` | Sin configurar, y algo no funciona sin ella |
+| `opcional` | Sin configurar, y no pasa nada: no es un aviso |
+
+- **Se pregunta al servicio**: que haya algo guardado no significa que valga. Ninguna
+  comprobación gasta, envía ni cambia nada. Se repite cada seis horas, una hora
+  después de un fallo y en cuanto cambia el ajuste, que se reconoce por una huella.
+- **Una clave rechazada abre una alerta** (`conexion`) que lleva a su casilla y se
+  cierra al arreglarla o quitarla. Un corte de red solo se ve aquí: se pasa con el
+  tiempo. Lo que ya avisa por su cuenta (copias, saldo de Dondominio, buzones, IA
+  interna) no avisa dos veces.
+- Una conexión nueva es una entrada en `FICHAS`: la lista, la comprobación y la alerta
+  salen de ahí. Se llama igual que su ajuste y su enlace lleva a él
+  (`web/test/enlaces-internos.test.ts`).
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
 
@@ -4389,6 +4458,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     respeta la generación, la emisión y el envío automáticos. La línea nombra el
     dominio y lleva `annualFee` con `domain: true`, así que el ciclo mensual no la
     repite. Una factura anulada no se vuelve a generar.
+  - Cada caducidad la paga una sola anualidad (`anualidadDeCaducidad`), aunque la
+    caducidad y el aniversario de la cuota no coincidan: facturada por la caducidad,
+    el aniversario siguiente no emite otra.
   - Una factura que solo cobra dominios (`esFacturaSoloDeDominio`) no cuenta para
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
@@ -4813,7 +4885,7 @@ booleanos, igual que el token de GitHub).
 | --- | --- | --- | --- |
 | GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
 | PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
-| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
+| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnPaid` (confirmar al cliente por correo cada pago recibido, con su factura; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal`, `emailOnPaid` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount`, `refund`, `refundCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `pending_cents` (lo que queda por cobrar tras sus rectificativas), `overdue` (emitida, con saldo por cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
@@ -4937,6 +5009,8 @@ por tramos graduated/volume) + cargos puntuales pendientes; el IVA se desglosa p
 tipo y los cargos se marcan como facturados.
 
 ### 7.2.3 Gateway de IA (Gemini, Anthropic y OpenAI) — proxy con medición por cliente
+En el panel, «IA de los clientes».
+
 Skyway actúa de **proxy multiplexado** ante Gemini, Anthropic y OpenAI: guarda una
 clave del operador por proveedor (en `settings`, nunca expuesta) y emite una clave
 `skai_…` por cuenta que abre **solo** el proxy (jamás el panel) y sirve para
@@ -5037,7 +5111,7 @@ cuenta `interno`). No se puede quitar, solo cambiar; `0` detiene la IA. Al alcan
 rechazan las peticiones de todas las cuentas (402) y se abre una alerta; al 80 % sale en
 Pendientes. Las peticiones en marcha terminan y se cuentan, así que el gasto puede
 pasarse un poco: conviene poner también un límite en la cuenta de cada proveedor. La IA
-de uso interno (§6.9.3) tiene su clave y su tope aparte.
+interna (§6.9.3) tiene su tope aparte, y su gasto entra en este solo si usa la misma clave.
 
 **Claves de los proveedores.** Se guardan cifradas con la clave que está fuera de la base
 de datos, como el resto de secretos de Ajustes (`ajustessecretos.ts`); las guardadas en
@@ -5137,6 +5211,29 @@ anotada (`workspace_invoices.envio_pendiente`) hasta que sale el correo.
 escritura; con `server/test/apagados.ts` se puede probar así cualquier otra
 operación. Lo único que puede repetirse es un correo.
 
+**Qué se cuenta al llegar un pago** (`pagorecibido.ts`):
+
+- A la administración, un «Pago recibido» por correo y como alerta cuando el
+  cobro de un presupuesto lo registra el sistema (tarjeta, o transferencia leída
+  de Qonto). La alerta pasa al historial al día siguiente. Quien registra el
+  cobro a mano no lo recibe.
+- En «Pendiente», el **trabajo pagado pendiente**: las líneas de pago único sin
+  activación automática (una página más, una web a medida), salvo el traslado de
+  un dominio, que tiene su propia fila. Es la alerta `trabajo_pagado`, interna, y
+  sigue ahí hasta que alguien la resuelve.
+- Al cliente, con `emailOnPaid` (Contabilidad → Ajustes → «Facturación
+  automática» → «Confirmar al cliente cada pago»; apagado por defecto), «Hemos
+  recibido tu pago» con la factura en PDF (`invoice_paid` en `mail_log`). No sale
+  con una web o un correo nuevos, porque el primer mensaje de su alta ya lo dice.
+
+Ese correo y el de la factura (`emailOnIssue`) comparten la anotación de
+`workspace_invoices` (`envio_pendiente`, `envio_motivo`, `envio_intento_at`): la
+confirmación lleva la factura, así que sustituye a la que no hubiera salido. Si el
+correo no responde se repite, la primera hora en cada pasada del planificador
+(10 minutos) y después cada hora, durante un día. Al tercer intento se abre
+`invoice_email_failed`, que se cierra al salir. Sin correo de facturación no se
+repite: la alerta se abre a la primera.
+
 Con `emailOnOverdue` activado (Contabilidad →
 Ajustes → «Vencimiento e impago» → «Avisar al cliente por correo»; apagado por
 defecto), cada etapa escribe además **una vez** al correo de facturación de la
@@ -5232,7 +5329,7 @@ misma tarjeta los modelos permitidos de todos los proveedores, agrupados por
 proveedor: su coste, el **precio de venta** = coste/(1−margen/100) y el beneficio.
 Con `cost_plus` (siempre en Anthropic y OpenAI) ese margen es el que se factura; con
 `catalog` (Gemini) es una guía de precios y el PVP real lo fija el catálogo por
-medidor. Las claves de los tres proveedores se guardan en «Gateway de IA».
+medidor. Las claves de los tres proveedores se guardan en «IA de los clientes».
 
 **Autoactualización de la tarifa (`aiprices.ts`).** El coste no se teclea: Skyway lo
 trae de la tarifa vigente de **Google, Anthropic y OpenAI** y recalcula el precio de venta
@@ -5884,7 +5981,7 @@ por defecto) y `paymentReminderDays` (0-60, 3 por defecto). Los presupuestos lle
 `awaitingPayment` (aceptado y con las cuotas y los servicios a la espera del cobro). Ver
 [PRESUPUESTOS.md](PRESUPUESTOS.md).
 
-### 7.17 Correo a clientes (§6.5)
+### 7.17 Correo saliente (§6.5)
 Rutas de `routes/correo.ts`. Todas **admin**; conectar y desconectar exigen además
 **session**. Errores `{error, code}`.
 
@@ -5954,8 +6051,8 @@ Rutas de `routes/servers.ts`. Todas **admin**; crear, cambiar y borrar exigen ad
 
 La asignación de una cuenta a un servidor es `PUT /workspaces/:id/server` (§7.2.1).
 
-### 7.20 Pendiente (§6.10)
-Rutas de `routes/pendientes.ts`. Todas **admin**. Errores `{error, code}`.
+### 7.20 Pendiente y conexiones (§6.10)
+Rutas de `routes/pendientes.ts` y `routes/conexiones.ts`. Todas **admin**. Errores `{error, code}`.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
@@ -5963,6 +6060,8 @@ Rutas de `routes/pendientes.ts`. Todas **admin**. Errores `{error, code}`.
 | POST | `/pendientes/omitir` | admin | `{id, omitido}` → `{ok}`; `409 pendiente_no_omitible` (no existe o no se puede omitir), `400 validation` |
 | GET | `/pendientes/resumen` | admin | `{resumen: {activado, hora, ultimoEnvio, destino, correoListo}}` |
 | PUT | `/pendientes/resumen` | admin | `{activado?, hora?}` (hora 0–23) → `{resumen}`; `400 validation` |
+| GET | `/conexiones` | admin | `{conexiones: [{id, grupo: 'ia'\|'cobros'\|'correo'\|'dominios'\|'plataforma', nombre, para, estado: 'conectada'\|'pruebas'\|'sin_comprobar'\|'error'\|'falta'\|'opcional', detalle, comprobadaEn, enlace}]}` (§6.10.1). `enlace` es la ruta del panel con su sección |
+| POST | `/conexiones/comprobar` | admin | pregunta ahora a todos los servicios configurados → `{conexiones}`; `429 rate_limited` (6/min) |
 | POST | `/pendientes/resumen/enviar` | admin | envía el resumen ahora, sin contar para el del día → `{enviado: true, asuntos, destino}` o `{enviado: false, mensaje}` si no hay nada pendiente; `409 resumen_sin_destino`, `409 resumen_fallo` |
 
 ### 7.21 Panel de Nubimio: claves de gestión (§6.9.1)

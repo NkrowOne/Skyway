@@ -31,6 +31,7 @@ vi.mock('../src/purge', async (importOriginal) => {
   return { ...(await importOriginal<typeof import('../src/purge')>()), purgeProject: async (p: { id: string }) => db.deleteProject(p.id) };
 });
 
+import { avisosTick } from '../src/avisoseguro';
 import { billingAutomationTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { fechaCorreo } from '../src/brandmail';
@@ -105,6 +106,7 @@ async function ciclo(): Promise<void> {
   // Los avisos de impago y los cortes van en segundo plano.
   for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
   await cortesImpagoTick();
+  await avisosTick(Date.now());
 }
 
 /** Lejos de toda renovación basta con mirar una vez por semana. */

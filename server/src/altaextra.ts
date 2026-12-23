@@ -94,7 +94,7 @@ export function avisarExtraTardio(quoteId: string): boolean {
     type: 'quote_alta_extra_tardio',
     title: `Cobro de un dominio sin alta en curso: ${q.number}`,
     message: `${q.customer_name} ha pagado un presupuesto de dominio que no corresponde a ningún alta en curso. No se ha comprado ningún dominio.`,
-    explanation: 'Revisa el alta en «Altas web» y acuerda con el cliente el nombre o la devolución del importe.',
+    explanation: 'Revisa el alta y acuerda con el cliente el nombre o la devolución del importe.',
     dedupeKey: `${a ? `alta_web:${a.id}` : 'dominio'}:extra_tardio:${q.id}`,
   });
   return true;
