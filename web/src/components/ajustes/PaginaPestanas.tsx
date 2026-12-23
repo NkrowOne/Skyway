@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cx } from '../../utils';
-import { idsPestana, PageHeader, Tabs } from '../ui';
+import { idsPestana, PageHeader, PanelVisible, Tabs } from '../ui';
 import { PestanaAjustes, pestanaDe } from './pestanas';
 
 interface Pagina {
@@ -69,9 +69,11 @@ export function PanelPestana({ clave, children }: { clave: string; children: Rea
   const ids = idsPestana(clave);
   return (
     <PanelContexto.Provider value={clave}>
-      <div id={ids.panel} role="tabpanel" aria-labelledby={ids.pestana} className={cx('flex-col gap-5', activa ? 'tab-in flex' : 'hidden')}>
-        {children}
-      </div>
+      <PanelVisible.Provider value={activa}>
+        <div id={ids.panel} role="tabpanel" aria-labelledby={ids.pestana} className={cx('flex-col gap-5', activa ? 'tab-in flex' : 'hidden')}>
+          {children}
+        </div>
+      </PanelVisible.Provider>
     </PanelContexto.Provider>
   );
 }

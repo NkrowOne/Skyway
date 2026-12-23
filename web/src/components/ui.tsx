@@ -791,8 +791,14 @@ export function Skeleton({ className }: { className?: string }) {
 const FOCUSABLES =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Si el panel que contiene la ventana está a la vista. Las de una pestaña que se oculta sin
+ * desmontarse se retiran con ella y vuelven al abrirla: con «Atrás» se quedaban encima de otra.
+ */
+export const PanelVisible = createContext(true);
+
 export function Modal({
-  open,
+  open: pedida,
   onClose,
   title,
   children,
@@ -813,6 +819,7 @@ export function Modal({
    */
   dirty?: boolean;
 }) {
+  const open = useContext(PanelVisible) && pedida;
   // Presencia: el modal permanece montado durante la animación de salida.
   const { mounted, closing } = usePresence(open, 220);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
