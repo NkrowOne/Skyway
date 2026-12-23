@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
@@ -43,7 +43,7 @@ import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
-import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
+import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
@@ -585,9 +585,7 @@ function AlertBell() {
                 <div className="flex items-center gap-2">
                   <StatusBadge
                     tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
-                    label={a.resolved_at ? 'resuelta' : 'activa'}
-                    dot={false}
-                    className="text-micro"
+                    label={a.resolved_at ? 'Resuelta' : 'Activa'}
                   />
                   <span className="truncate text-xs font-medium">{a.title}</span>
                 </div>
@@ -630,7 +628,7 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
         rel="noopener"
         role="menuitem"
         onClick={onNavigate}
-        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
       >
         <span className="text-subtle">{item.icon}</span>
         <span className="flex-1 truncate">{item.label}</span>
@@ -645,15 +643,17 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
       role="menuitem"
       onClick={onNavigate}
       className={cx(
-        'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
+        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
         active ? 'bg-surface2 font-medium text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
       )}
       aria-current={active ? 'page' : undefined}
     >
-      {/* «Aquí estás»: el guion del logo, recto y sin radio, en el cian de marca. */}
-      {active && <span aria-hidden className="absolute bottom-1 left-2.5 h-0.5 w-3 bg-cursor" />}
       <span className={active ? 'text-txt' : 'text-subtle'}>{item.icon}</span>
-      <span className="flex-1 truncate">{item.label}</span>
+      <span className="flex min-w-0 flex-1 items-end gap-0.5">
+        <span className="truncate">{item.label}</span>
+        {/* «Aquí estás»: el cursor de la marca tras el nombre, como en Mailway y en el panel de Nubimio. */}
+        {active && <span aria-hidden className="mb-[3px] h-[3px] w-[9px] shrink-0 bg-cursor" />}
+      </span>
       {item.meta}
     </Link>
   );
@@ -684,6 +684,7 @@ function MainMenu({
   const [desplegado, setDesplegado] = useState<boolean | null>(null);
   const menu = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
   const location = useLocation();
   // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
   // el menú y un punto en su botón para que se vean sin abrirlo.
@@ -734,6 +735,12 @@ function MainMenu({
       window.removeEventListener('keydown', onKey);
     };
   }, [open]);
+
+  // Con la pantalla baja la lista se desplaza: se abre con la sección actual a la vista.
+  useLayoutEffect(() => {
+    if (!open || !menu.mounted) return;
+    lista.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'center' });
+  }, [open, menu.mounted]);
 
   // `plegado`: el grupo empieza cerrado y se abre al pulsarlo.
   const groups: { label: string; items: MenuItem[]; plegado?: boolean }[] = [];
@@ -851,7 +858,9 @@ function MainMenu({
           role="menu"
           aria-label="Menú principal"
           className={cx(
-            'lit lit-alto absolute right-0 top-11 z-50 w-[288px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
+            'lit lit-alto absolute right-0 top-11 z-50 max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
+            // La administración tiene más de veinte destinos: en dos columnas se ven todos sin desplazar.
+            isAdmin ? 'w-[288px] sm:w-[540px]' : 'w-[288px]',
             menu.closing ? 'menu-out' : 'menu-in',
           )}
         >
@@ -869,12 +878,12 @@ function MainMenu({
               </span>
             </div>
           )}
-          <div className="max-h-[min(70dvh,520px)] overflow-y-auto overscroll-contain p-2">
+          <div ref={lista} className={cx('max-h-[calc(100dvh-236px)] overflow-y-auto overscroll-contain p-2', isAdmin && 'sm:columns-2 sm:gap-2')}>
             {groups.map((g) => {
               // Un grupo plegado se abre solo si la página actual es una de las suyas.
               const abierto = !g.plegado || (desplegado ?? g.items.some((it) => activa(it.to)));
               return (
-                <div key={g.label} className="mb-1 last:mb-0">
+                <div key={g.label} className="mb-2 break-inside-avoid last:mb-0">
                   {g.plegado ? (
                     <button
                       type="button"
@@ -888,7 +897,8 @@ function MainMenu({
                       <ChevronDown size={14} aria-hidden className={cx('transition-transform motion-reduce:transition-none', abierto && 'rotate-180')} />
                     </button>
                   ) : (
-                    <p className="mx-2 mb-1 mt-1.5 eyebrow text-subtle">{g.label}</p>
+                    // Con relleno y no con margen: al saltar de columna el margen se pierde y los títulos no quedan a la misma altura.
+                    <p className="px-2 pb-1 pt-1.5 eyebrow text-subtle">{g.label}</p>
                   )}
                   {abierto && g.items.map((it) => <MenuRow key={it.to} item={it} active={activa(it.to)} onNavigate={close} />)}
                 </div>
@@ -1084,6 +1094,7 @@ export default function Layout() {
               aria-label="Buscar"
             >
               <Search size={13} />
+              <span className="hidden sm:inline">Buscar</span>
               <Kbd className="hidden border-0 bg-transparent p-0 sm:inline">{CMD_K_LABEL}</Kbd>
             </button>
           )}
@@ -1100,8 +1111,8 @@ export default function Layout() {
           )}
           {sys && (
             <div className="mr-2 hidden items-center gap-3 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-subtle nav:flex">
-              <span title={`Carga media: ${sys.host.load[0]} de ${sys.host.cpus} núcleos`}>
-                CPU <span className="tnum font-medium text-txt">{sys.host.load[0]}</span>
+              <span title={`Carga media: ${fmtNum(sys.host.load[0])} de ${sys.host.cpus} núcleos`}>
+                CPU <span className="tnum font-medium text-txt">{fmtNum(sys.host.load[0], 2, true)}</span>
                 <span className="text-subtle">/{sys.host.cpus}</span>
               </span>
               <span aria-hidden className="h-3 w-px bg-line" />

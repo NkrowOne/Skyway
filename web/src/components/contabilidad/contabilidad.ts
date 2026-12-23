@@ -179,7 +179,7 @@ export const ESTADO_LABEL: Record<EstadoFactura, string> = {
   draft: 'Borrador',
   issued: 'Emitida',
   overdue: 'Vencida',
-  paid: 'Pagada',
+  paid: 'Cobrada',
   void: 'Anulada',
 };
 
@@ -217,7 +217,7 @@ export const FILTROS_ESTADO: { key: FiltroEstado; label: string }[] = [
   { key: 'draft', label: 'Borradores' },
   { key: 'issued', label: 'Emitidas' },
   { key: 'overdue', label: 'Vencidas' },
-  { key: 'paid', label: 'Pagadas' },
+  { key: 'paid', label: 'Cobradas' },
   { key: 'void', label: 'Anuladas' },
 ];
 
@@ -355,7 +355,7 @@ export function paraHacer(datos: {
       key: 'vencidas',
       tone: 'err',
       titulo: `${plural(vencidas, 'factura vencida', 'facturas vencidas')} sin cobrar`,
-      detalle: importe > 0 ? `${dinero(importe)} fuera de plazo. Reclama el pago o márcalas como pagadas si ya se han cobrado.` : 'Reclama el pago o márcalas como pagadas si ya se han cobrado.',
+      detalle: importe > 0 ? `${dinero(importe)} fuera de plazo. Reclama el pago o márcalas como cobradas.` : 'Reclama el pago o márcalas como cobradas.',
       accion: 'Ver cobros',
       to: rutaContabilidad('cobros'),
     });

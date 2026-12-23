@@ -71,11 +71,26 @@ function cuerpo(c: Correo, texto: string, buzon: string) {
   };
 }
 
+/** Un «no» lo corta todo: también la confirmación de la baja (norma de los correos a negocios, 22-12-2026). */
+function estaDeBaja(f: FilaRespuesta, correo: string): boolean {
+  return f.tipo === 'baja' || (!!f.slug && getCaptacionOportunidad(f.slug)?.no_contactar === 1) || motivosDeBaja([correo], []).size > 0;
+}
+
 const enviando = new Set<string>();
 
+export interface OpcionesDeEnvio {
+  remitenteComprobado: boolean;
+  /**
+   * Está de baja y la persona confirma que es uno de los casos en los que Legal
+   * pide contestar (22-12-2026): pide una confirmación, pregunta por sus datos,
+   * se queja o ha vuelto a escribir. Una vez y sin nada comercial.
+   */
+  excepcionBaja: boolean;
+}
+
 /** Comprueba, envía y la da por atendida. Lanza `EnvioRespuestaError` si no sale. */
-export async function contestarRespuesta(f: FilaRespuesta, texto: string, remitenteComprobado: boolean): Promise<void> {
-  // A quien pidió la baja, que nace atendida, se le confirma una sola vez.
+export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remitenteComprobado, excepcionBaja }: OpcionesDeEnvio): Promise<void> {
+  // Una baja nace atendida: se puede contestar, pero solo por excepción.
   if (f.enviada_at || (f.atendida_at && f.tipo !== 'baja')) throw new EnvioRespuestaError('atendida', 'Esta respuesta ya está atendida: no se contesta dos veces.');
   if (enviando.has(f.id)) throw new EnvioRespuestaError('en_curso', 'La respuesta ya se está enviando.');
   const listo = comprobarTexto(texto);
@@ -89,9 +104,8 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, remite
       throw new EnvioRespuestaError('sin_comprobar', 'No se ha podido comprobar que el remitente sea quien dice. Compruébalo por otra vía y marca la casilla.');
     }
     const m = cuerpo(c, listo, envio.buzon);
-    if (f.uso === 'captacion' && f.tipo !== 'baja') {
-      const deBaja = (f.slug && getCaptacionOportunidad(f.slug)?.no_contactar === 1) || motivosDeBaja([m.to], []).size > 0;
-      if (deBaja) throw new EnvioRespuestaError('baja', 'Ese contacto está de baja: no se le escribe.');
+    if (f.uso === 'captacion' && !excepcionBaja && estaDeBaja(f, m.to)) {
+      throw new EnvioRespuestaError('baja', 'Está de baja: no se le escribe. Solo se le contesta si pide una confirmación, pregunta por sus datos, se queja o ha vuelto a escribir.');
     }
     // La misma respuesta repetida no sale dos veces; una corregida tras un fallo, sí.
     const huella = crypto.createHash('sha256').update(listo).digest('hex').slice(0, 24);

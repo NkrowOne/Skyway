@@ -69,7 +69,8 @@ import { rateLimit } from '../ratelimit';
 import { RespuestasError } from '../respuestascorreo';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
 import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
-import { importesDesconocidos, respuestasIaTick, textoInicial } from '../respuestasia';
+import { importesDesconocidos, respuestasIaTick } from '../respuestasia';
+import { otrasDelNegocio, propuestaDe, respuestasDelPanel, textoSugerido, vistaDelPanel } from '../respuestaspanel';
 import { ConexionRespuestasError } from '../respuestasmailway';
 import { negocioErrorHandler, parseBody } from './quotes';
 
@@ -382,10 +383,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       await respuestasCaptacionTick();
       void respuestasIaTick();
       return {
-        respuestas: filasRespuestas({ pendientes: q.data.todas !== '1' }).map((f) => ({
-          ...vistaSegura(f),
-          negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null,
-        })),
+        respuestas: (q.data.todas === '1' ? respuestasDelPanel() : filasRespuestas({ pendientes: true })).map(vistaDelPanel),
         buzones: vistaBuzones(),
         ia: estadoIaInterna(),
       };
@@ -402,9 +400,9 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         if (!(err instanceof RespuestasError)) throw err;
         return reply.code(502).send({ error: err.message, code: 'buzon' });
       }
-      const texto = textoInicial(f, c);
+      const texto = textoSugerido(f, c);
       return {
-        respuesta: { ...vistaSegura(f), negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null },
+        respuesta: vistaDelPanel(f),
         // Null si alguien lo ha borrado del buzón.
         correo: c ? { de: c.de, asunto: c.asunto, texto: c.texto, autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
         borrador: texto,
@@ -418,6 +416,8 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
                 .map((o) => ({ slug: o.slug, nombre: o.nombre }))
                 .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
             : [],
+        propuesta: propuestaDe(f.slug),
+        anteriores: otrasDelNegocio(f).map(vistaDelPanel),
       };
     });
 
@@ -437,16 +437,16 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     persona.post('/api/captacion-admin/respuestas/:id/enviar', { preHandler: rateLimit({ max: 30, windowMs: 60 * 60_000 }) }, async (req, reply) => {
       const f = filaRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2), remitenteComprobado: z.boolean().default(false) }).strict().safeParse(req.body ?? {});
+      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2), remitenteComprobado: z.boolean().default(false), excepcionBaja: z.boolean().default(false) }).strict().safeParse(req.body ?? {});
       if (!body.success) return reply.code(400).send({ error: 'La respuesta no es válida.', code: 'validation' });
       try {
-        await contestarRespuesta(f, body.data.texto, body.data.remitenteComprobado);
+        await contestarRespuesta(f, body.data.texto, body.data);
       } catch (err) {
         if (err instanceof EnvioRespuestaError) return reply.code(err.status).send({ error: err.message, code: err.code });
         if (err instanceof RespuestasError) return reply.code(502).send({ error: err.message, code: 'buzon' });
         throw err;
       }
-      anotar(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      anotar(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: `${f.slug ?? f.uso}${body.data.excepcionBaja ? ' (de baja: caso legal)' : ''}` });
       return { ok: true };
     });
 

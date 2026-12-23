@@ -87,7 +87,7 @@ Ajustes medidos respecto a los valores de partida:
 ## Reglas de la marca en el panel
 
 1. **El cian es el cursor.** `#0bb5d8` solo aparece como el guion del logotipo,
-   el anillo de foco y la marca de «aquí estás» (la entrada activa del menú, la
+   el anillo de foco y la marca de «aquí estás» (el guion tras el nombre en el menú, la
    pestaña activa, la línea abierta de la consola, la fila elegida de una
    lista). Nunca es relleno ni color de texto. Pocos a la vista: si en una
    pantalla hay más de tres o cuatro, sobran. Para enlaces e iconos de acento
@@ -117,6 +117,32 @@ etiquetas, enlaces y nombre del producto, 400 texto. Las cifras de tablas, con
 `tnum` (`tabular-nums`). La escala de `tailwind.config.js` conserva sus siete
 pasos; el tracking negativo fuerte que necesitaba Inter se quitó (Figtree ya
 viene apretada): 0 hasta `base` y solo se cierra un poco en `lg`, `xl` y `2xl`.
+
+El texto más pequeño es `micro` (11 px); lo secundario de una fila va en `xs`
+(12 px). Las cifras se escriben siempre con `fmtNum`, `fmtPct`, `fmtBytes` o
+`fmtCores` (`web/src/utils.ts`): coma decimal, sin ceros de relleno y «50 %» con
+su espacio. Nunca `toFixed` en un texto.
+
+### Listas
+
+Una lista es una tarjeta con su barra (`BarraLista`), su cabecera (`CabeceraLista`
+con `ColumnaOrden`, desde `lg`) y sus filas. Las piezas están en
+`web/src/components/listas.tsx`.
+
+- **Primero el quién.** La fila empieza por el nombre (el cliente, el negocio, el
+  correo) en `txt`; el número, la fecha y el plan van en gris.
+- **El estado normal no llama.** Punto de color y texto gris; solo se tiñe el texto
+  de lo que hay que mirar (vencida, suspendida, pendiente de cobro). En el móvil,
+  «Activa» ni siquiera se escribe.
+- **Filtros** con `FiltroUnico`: la cifra en gris, y la opción que no tiene nada
+  no se ofrece.
+- **La fila entera abre**, y lo que no es abrir va en «…». Una acción a la vista
+  por fila como mucho: la que toca hacer ahora.
+- **Nada repetido.** Lo que es igual en todas las filas se dice una vez, arriba:
+  las alertas del mismo tipo van en un bloque (`agruparAlertas`, `web/src/alertas.ts`)
+  con su consejo una vez y, debajo, a quién afecta.
+- Al dinero se le llama igual en todas partes: «Cobrada» para la administración y
+  «Pagada» para el cliente.
 
 ### Radios
 

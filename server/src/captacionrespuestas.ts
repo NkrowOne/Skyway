@@ -44,6 +44,7 @@ import {
   setSetting,
   transaction,
 } from './db';
+import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
@@ -545,16 +546,36 @@ export interface FilaRespuesta {
 
 const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'>) => `captacion:respuesta:${f.uso}:${f.slug ?? '-'}`;
 
-/** Lo que se dice de una respuesta. Sin el texto ni la dirección: sale por canales de fuera. */
-function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'>): { titulo: string; mensaje: string } {
+/** Lo que quiere un negocio, según la clase que le ha dado la IA. Sin clase, solo que ha respondido. */
+const QUE_QUIERE: Readonly<Record<string, string>> = {
+  interesado: 'quiere seguir adelante',
+  pregunta: 'pide información',
+  cambio: 'pide cambios en su propuesta',
+  incidencia: 'necesita ayuda',
+  queja: 'ha enviado una queja',
+};
+const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
+
+/** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
+export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'categoria' | 'ia_motivo' | 'tipo'>>): { titulo: string; mensaje: string } {
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
-  return {
-    titulo: f.uso === 'soporte' ? 'Correo nuevo en el buzón de soporte' : nombre ? `${nombre} ha respondido a la propuesta` : 'Respuesta sin identificar en el buzón de captación',
-    mensaje:
-      f.uso === 'captacion' && !nombre
-        ? 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.'
-        : 'Está pendiente de respuesta. El mensaje y el borrador están en el panel de Nubimio, en Captación → Respuestas.',
-  };
+  if (f.ia_motivo === 'datos') {
+    return {
+      titulo: nombre ? `${nombre} pregunta por sus datos` : 'Un mensaje pregunta por sus datos personales',
+      mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
+    };
+  }
+  if (f.uso === 'soporte') return { titulo: 'Correo nuevo en el buzón de soporte', mensaje: `Está pendiente de respuesta. El mensaje y la respuesta sugerida están ${EN_EL_PANEL}.` };
+  if (!nombre) {
+    return {
+      titulo: 'Respuesta sin identificar en el buzón de captación',
+      mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
+    };
+  }
+  if (f.tipo === 'baja') return { titulo: `${nombre} no quiere más mensajes y espera una respuesta`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
+  const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
+  if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
+  return { titulo: `${nombre} ha respondido a la propuesta`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
@@ -563,13 +584,29 @@ function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'>): void {
   insertAlert({ severity: 'info', type: 'captacion_respuesta', title: titulo, message: mensaje, dedupe_key: claveAviso(f) });
 }
 
-/** Un correo con todo lo que ha llegado y no se ha avisado. El que no sale se repite en otra pasada. */
-async function avisarNuevas(ahora: number): Promise<void> {
-  const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE aviso_at IS NULL AND atendida_at IS NULL ORDER BY recibida_at ASC LIMIT ?', POR_AVISO);
+/** Si la IA no ha podido leer un mensaje en este tiempo, se avisa sin decir qué quiere. */
+const SIN_LEER_IA_MS = 60 * 60_000;
+
+/**
+ * Un correo con todo lo que ha llegado y no se ha avisado, antes de contestar a
+ * nadie (Eduardo, 22-12-2026). Espera a que la IA lo lea para decir qué quiere
+ * cada negocio: un «no» se cierra al leerlo y no llega aquí. Una respuesta
+ * automática no se avisa. El que no sale se repite en otra pasada.
+ */
+export async function avisarNuevas(ahora: number): Promise<void> {
+  const iaLee = estadoIaInterna().disponible;
+  const filas = negocioAll<FilaRespuesta>(
+    `SELECT * FROM captacion_respuestas
+      WHERE aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
+      ORDER BY recibida_at ASC LIMIT ?`,
+    iaLee ? 1 : 0,
+    ahora - SIN_LEER_IA_MS,
+    POR_AVISO,
+  );
   if (filas.length === 0) return avisoResuelto('respuestas');
   if (!tocaAvisar('respuestas', ahora)) return;
   const una = filas.length === 1 ? filas[0] : null;
-  const { titulo, mensaje } = una ? textoAviso(una) : { titulo: `${filas.length} mensajes nuevos de negocios y clientes`, mensaje: 'Están pendientes de respuesta. Los mensajes y los borradores están en el panel de Nubimio, en Captación → Respuestas.' };
+  const { titulo, mensaje } = una ? textoAviso(una) : { titulo: `${filas.length} mensajes nuevos de negocios y clientes`, mensaje: `Todavía no se ha contestado a ninguno. Los mensajes y las respuestas sugeridas están ${EN_EL_PANEL}, y no se envían hasta que las apruebes.` };
   const titulos = una ? [] : [...new Set(filas.map((f) => textoAviso(f).titulo))];
   const web = portalPublicUrl();
   const ok = await avisarSeguro({
@@ -581,7 +618,7 @@ async function avisarNuevas(ahora: number): Promise<void> {
       label: 'Respuesta',
       preheader: mensaje,
       paragraphs: [mensaje, ...titulos.slice(0, 10).map((t) => `· ${t}`), ...(titulos.length > 10 ? [`Y ${titulos.length - 10} más.`] : [])],
-      action: web ? { label: una ? 'Abrir la respuesta' : 'Ver las respuestas', url: `${web}/panel/captacion/respuestas${una ? `/${una.id}` : ''}` } : undefined,
+      action: web ? { label: una ? 'Revisar la respuesta' : 'Ver las respuestas', url: `${web}/panel/captacion/respuestas${una ? `/${una.id}` : ''}` } : undefined,
     },
     // El nombre del negocio se queda en el correo y en el panel.
     sinCorreo: {
@@ -762,7 +799,8 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
         if (now - errorDesde >= SIN_LEER_MS) avisarSinLeer(uso);
       }
     }
-    await avisarNuevas(now);
+    // Con la IA disponible se avisa cuando los ha leído (`respuestasIaTick`), para decir qué quiere cada uno.
+    if (!estadoIaInterna().disponible) await avisarNuevas(now);
   } catch (err) {
     console.warn(`[captación] no se ha podido avisar de las respuestas: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
