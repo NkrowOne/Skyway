@@ -40,6 +40,15 @@ describe('Traefik detrás del proxy de Cloudflare', () => {
     expect(puertos.filter((p) => !/^(0\.0\.0\.0|127\.0\.0\.1):\d+:\d+$/.test(p))).toEqual([]);
   });
 
+  it('la entrada opcional por IPv6 publica los mismos puertos, con una red propia que da IPv6 solo a Traefik', () => {
+    const ipv6 = fs.readFileSync(path.resolve(__dirname, '../../docker-compose.ipv6.yml'), 'utf8');
+    const puertosDe = (texto: string, prefijo: string) => texto.split('\n').flatMap((l) => (l.includes(`- "${prefijo}`) ? [l.split(prefijo)[1].split('"')[0]] : []));
+    expect(puertosDe(ipv6, '[::]:')).toEqual(puertosDe(compose, '0.0.0.0:'));
+    expect(ipv6).toContain('enable_ipv6: true');
+    expect(ipv6.match(/^ {2}[\w-]+:$/gm)).toEqual(['  traefik:', '  skyway-ipv6:']);
+    expect(compose).not.toContain('enable_ipv6');
+  });
+
   it('HTTP/3 va en el 443, con su puerto UDP publicado: sin él, el navegador esperaría a un puerto cerrado', () => {
     expect(flags).toContain('--entrypoints.websecure.http3=true');
     expect(compose).toContain('- "0.0.0.0:443:443/udp"');

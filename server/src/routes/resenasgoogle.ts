@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { AltaError, rehacerCookies } from '../altaweb';
 import { requireAdmin, requireSession } from '../auth';
+import { claveIp } from '../claveip';
 import { listWorkspaceProjects, transaction } from '../db';
 import { FalloEnlace, placeIdDeEnlace } from '../enlacegoogle';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
@@ -45,7 +46,7 @@ function vista(s: ServiceRow) {
 /** Pública: la pide la web de un negocio, y Traefik solo la lleva desde sus dominios. */
 export async function resenasPublicasRoutes(app: FastifyInstance): Promise<void> {
   // Una sola conexión no puede agotar los usos del día de las demás webs.
-  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas:${req.ip}` });
+  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas:${claveIp(req.ip)}` });
   app.get(RUTA_RESENAS, { preHandler: limite }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const sitio = req.headers['sec-fetch-site'];
@@ -65,7 +66,7 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
     sites: websConResenas(listWorkspaceProjects(req.portalWorkspace!.id)).filter((s) => claveDe(s.id) !== null).map(vista),
   }));
 
-  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas-enlace:${req.portalWorkspace?.id ?? req.ip}`, code: 'rate_limited' });
+  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas-enlace:${req.portalWorkspace?.id ?? claveIp(req.ip)}`, code: 'rate_limited' });
   app.put(`${base}/:id`, { preHandler: [requirePortalOwner, limite] }, async (req, reply) => {
     const web = suya(req);
     if (!web) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');

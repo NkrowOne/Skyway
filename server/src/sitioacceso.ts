@@ -1,4 +1,5 @@
 import { FastifyRequest } from 'fastify';
+import { claveIp } from './claveip';
 import { hashApiToken } from './auth';
 import {
   deleteSiteAccess,
@@ -74,7 +75,8 @@ const MAX_IPS = 5000;
  */
 const fallos = new Map<string, { n: number; hasta: number }>();
 
-function bloqueada(ip: string): boolean {
+function bloqueada(direccion: string): boolean {
+  const ip = claveIp(direccion);
   const f = fallos.get(ip);
   if (!f) return false;
   if (f.hasta <= Date.now()) {
@@ -84,7 +86,8 @@ function bloqueada(ip: string): boolean {
   return f.n >= MAX_FALLOS;
 }
 
-function anotarFallo(ip: string): void {
+function anotarFallo(direccion: string): void {
+  const ip = claveIp(direccion);
   const ahora = Date.now();
   const f = fallos.get(ip);
   if (f && f.hasta > ahora) f.n += 1;
