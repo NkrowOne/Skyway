@@ -378,7 +378,7 @@ export function useOrden<T>(columnas: readonly Columna<T>[], inicial: string): [
  */
 export function EnLinea({ datos }: { datos: readonly React.ReactNode[] }) {
   return (
-    <span className="-ml-[1em] flex flex-wrap [clip-path:inset(0_0_0_1em)]">
+    <span className="-ml-[1em] flex flex-wrap items-baseline [clip-path:inset(0_0_0_1em)]">
       {datos
         .filter((d) => d !== null && d !== undefined && d !== false && d !== '')
         .map((d, i) => (
