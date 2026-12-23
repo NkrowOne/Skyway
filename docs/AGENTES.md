@@ -129,6 +129,10 @@ el que no se puede corregir uno fallido. Los dos últimos salen tachados
 de clave, y los correos, teléfonos, NIF e IP públicas. El registro de la aplicación en
 marcha no se abre: lleva nombres, correos e IP.
 
+**Correo de la empresa.** `GET /api/agentes/correo` y las suyas leen los buzones de
+Nubimio sin accesos ni datos personales, con un tope de aperturas. Qué se entrega y
+qué no: [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.2.
+
 **Órdenes del servidor.** Lista propia (`ORDENES_AGENTES`): actualizar Skyway y
 Mailway; reiniciar Skyway, Traefik y Mailway; activar los parches. Una orden nueva del
 panel no se abre a los agentes hasta añadirla ahí.
@@ -160,7 +164,7 @@ con el pago o la pone en marcha una persona.
 2. Si habla de un cliente, montar la respuesta en `agentesvistas.ts` y apuntar los
    campos nuevos en `CAMPOS_DE_CLIENTES` de la prueba, uno a uno.
 3. Nunca: consola de bases, `exec`, ficheros, variables, descargas, documentos,
-   mensajes, buzones, visitas una a una, usuarios, tokens ni destinos del dinero.
+   mensajes, buzones de clientes, visitas una a una, usuarios, tokens ni destinos del dinero.
 4. La revisa Ciberseguridad antes de fusionar.
 
 ## Cambiar el token anterior por esta clave

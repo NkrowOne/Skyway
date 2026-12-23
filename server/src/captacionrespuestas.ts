@@ -48,7 +48,7 @@ import {
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
-import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -207,6 +207,12 @@ export interface Correo {
   remitente: Respuesta['remitente'];
   automatico: boolean;
   adjuntos: boolean;
+  /** Cuántos archivos lleva, sin contar las imágenes que van dentro del texto. */
+  numAdjuntos: number;
+  /** El nombre que lleva el remitente. */
+  nombreDe: string;
+  /** El servidor comprobó que lo envió el dominio que dice (DMARC). Más estricto que `autenticado`. */
+  dominioComprobado: boolean;
   messageId: string | null;
   references: string[];
   /** A quién va dirigido («Para» y «Cc»). */
@@ -248,6 +254,7 @@ function crudoDeJmap(e: any): CorreoCrudo {
     asunto: typeof e.subject === 'string' ? e.subject : '',
     texto: texto(e.textBody, 'text/plain'),
     html: texto(e.htmlBody, 'text/html'),
+    cortado: [...partes(e.textBody), ...partes(e.htmlBody)].some((p) => valor(p)?.isTruncated === true),
     integro:
       cuerpo.every((p) => typeof valor(p)?.value === 'string' && !valor(p).isTruncated && !valor(p).isEncodingProblem) &&
       Array.isArray(e.attachments) &&
@@ -281,6 +288,9 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     // «Fuera de la oficina» y devoluciones: no es el negocio contestando.
     automatico: esAutomatico(e, base.de, base.asunto),
     adjuntos: e.hasAttachment === true,
+    numAdjuntos: Array.isArray(e.attachments) ? e.attachments.filter((p: any) => !(typeof p?.cid === 'string' && /^image\//.test(p?.type ?? ''))).length : e.hasAttachment === true ? 1 : 0,
+    nombreDe: Array.isArray(e.from) && typeof e.from[0]?.name === 'string' ? e.from[0].name.slice(0, 200) : '',
+    dominioComprobado: Array.isArray(e.from) && e.from.length === 1 && dmarcCorrecto(e['header:Authentication-Results:asText:all'], sessionUrl, dominioDe(base.de)),
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
     crudo: crudoDeJmap(e),
@@ -555,6 +565,11 @@ const QUE_QUIERE: Readonly<Record<string, string>> = {
   incidencia: 'necesita ayuda',
   queja: 'ha enviado una queja',
 };
+const PREGUNTA_POR_SUS_DATOS = 'pregunta por sus datos';
+const NO_QUIERE_MAS = 'no quiere más mensajes y espera una respuesta';
+const HA_RESPONDIDO = 'ha respondido a la propuesta';
+/** Todo lo que un aviso dice detrás del nombre de un negocio: con esto se tapa el nombre al leerlo un agente (`correoagentes.ts`). */
+export const TRAS_EL_NOMBRE: readonly string[] = [...Object.values(QUE_QUIERE), PREGUNTA_POR_SUS_DATOS, NO_QUIERE_MAS, HA_RESPONDIDO];
 const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
 
 /** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
@@ -562,7 +577,7 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
   if (f.ia_motivo === 'datos') {
     return {
-      titulo: nombre ? `${nombre} pregunta por sus datos` : 'Un mensaje pregunta por sus datos personales',
+      titulo: nombre ? `${nombre} ${PREGUNTA_POR_SUS_DATOS}` : 'Un mensaje pregunta por sus datos personales',
       mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
     };
   }
@@ -573,10 +588,10 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
       mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
     };
   }
-  if (f.tipo === 'baja') return { titulo: `${nombre} no quiere más mensajes y espera una respuesta`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
+  if (f.tipo === 'baja') return { titulo: `${nombre} ${NO_QUIERE_MAS}`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
   const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
   if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
-  return { titulo: `${nombre} ha respondido a la propuesta`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
+  return { titulo: `${nombre} ${HA_RESPONDIDO}`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */

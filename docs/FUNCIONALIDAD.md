@@ -238,6 +238,8 @@ server/src/
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
+  correoagentes.ts      lectura de los buzones propios por los agentes: avisos sin accesos y copias sin datos personales
+  textocorreo.ts        texto visible de un correo, y lo que se tapa antes de entregarlo
   avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes, respuestas por correo y los de `notifyAdmin`
   avisosporenviar.ts    los avisos de `notifyAdmin` cuyo correo aún no ha salido (esquema en `avisosporenviaresquema.ts`)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
@@ -4036,6 +4038,45 @@ panel de Nubimio.
   ya sea cliente. Retirar solo borra el servicio
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
+
+#### Lectura del correo de Nubimio por los agentes (`correoagentes.ts`, `textocorreo.ts`)
+
+Los agentes que atienden la empresa leen los buzones propios (respuestas y
+soporte; nunca el de un cliente) sin poder entrar en una cuenta con lo que leen y
+sin recibir datos personales. Con la clave `ska_` de los agentes o la sesión o el
+token `sky_` de un administrador; ninguna otra clave la abre.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos y si está reservado. Sin remitente ni asunto |
+| `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
+| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
+| `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
+| `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
+
+Qué se entrega, en este orden:
+
+1. **Aviso automático** de Skyway (con su huella, `avisospropios.ts`) o de
+   netcup, Cloudflare, Backblaze, Anthropic o Let's Encrypt con DMARC correcto:
+   su texto, con los códigos, contraseñas, claves, correos, teléfonos, documentos
+   y cuentas tapados, y cada enlace como `[enlace a dominio]`. GitHub y Google no
+   están: sus avisos llevan texto de cualquiera. En los de Skyway, el nombre de un
+   negocio o de un cliente sale como `[negocio]`.
+2. **Reservado**: solicitudes de datos, reclamaciones, salud, despachos, menores y
+   quien no quiere que lo lea una IA. `423 reservado` con `motivo` y, en las de
+   datos, `plazo`. No pasa por la IA; lo abre una persona en el panel de Nubimio.
+3. **Lo demás**: una copia sin datos personales que hace la IA interna al
+   abrirlo y que el servidor comprueba sin IA. Antes de la primera, y otra vez si
+   cambian el modelo o las instrucciones, pasa los doce mensajes de prueba de Legal
+   (`pruebascopia.ts`): mientras falle alguno no se entrega ninguna copia, y
+   `GET /api/correo-agentes` dice cuáles (`prueba.fallan`). Si algo no pasa, `texto: null` y
+   `motivo` (`acceso`, si habla de un código, `sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
+   `politica`, mientras la política de privacidad de la web no lo diga).
+
+Ni el texto ni la copia se guardan o se registran. Cada apertura y cada cambio,
+también los rechazados, quedan en la actividad con el identificador, el motivo y
+el resultado. Tope: 60 aperturas por hora y 300 al día, con alerta `security`.
+El buzón no cambia: solo se usan los métodos de `METODOS_LECTURA`.
 
 #### 6.9.3 IA interna (`iainterna.ts`)
 
