@@ -114,6 +114,8 @@ Las mismas órdenes, con `correo` en lugar del proyecto. Lo propio:
    reiniciar el correo exige entrar en él.
 4. Su propia clave de los agentes ([AGENTES.md](AGENTES.md)). Se guarda en los secretos del entorno de
    los agentes, con la dirección de ese panel, y nunca se envía por un chat.
+5. La conexión con Cloudflare (Ajustes → Cloudflare). Hace falta para volver con lo recibido allí: sin
+   ella, `pasar` no empieza.
 
 En el servidor actual quedan los buzones de antes, parados. Las órdenes de `mailway` que los
 arrancarían (`update`, `reiniciar`…) se niegan y dicen en qué servidor está el correo (desde Mailway

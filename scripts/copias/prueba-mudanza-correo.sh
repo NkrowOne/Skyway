@@ -283,6 +283,8 @@ parte_correo() {
   if ! copia "$D" > "$TMP/copia.log" 2>&1; then tail -n 30 "$TMP/copia.log" >&2; mal "Copia externa del segundo servidor"; fi
   datos_de_recuperacion "$D" copias-despues | en "$A" tee /root/datos.txt >/dev/null
   comprobar "El primero lee las copias del segundo" mudanza "$A" conectar --datos /root/datos.txt
+  comprobar "Sin Cloudflare en el Skyway del correo, no empieza" no mudanza "$D" pasar correo --a "$IP_ANTES"
+  api "$D" PUT /cloudflare/config "{\"token\":\"$TOKEN_CF\"}" | jq -e '.error == null' >/dev/null || mal "El segundo Skyway no llega al doble de Cloudflare"
   trasladar "$D" "$A" "$IP_ANTES"
   las_dos_bien
   correo_en "$A" "$IP_ANTES"
