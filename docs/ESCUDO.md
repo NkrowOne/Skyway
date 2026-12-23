@@ -99,9 +99,9 @@ día (`scripts/accesos/accesos.sh`, con el temporizador `skyway-accesos.timer`, 
 cada actualización) y Skyway avisa (`server/src/vigiaaccesos.ts`) si:
 
 - SSH admite contraseña. Dice también si `fail2ban` vigila SSH.
-- Hay un puerto abierto que no es de la web, del correo, de SSH ni del `hostPort` de un
+- Hay un puerto que se alcanza desde fuera y no es de la web, del correo, de SSH ni del `hostPort` de un
   servicio. Uno nuevo de la plataforma se añade a `PUERTOS_ESPERADOS`.
-- La comprobación lleva tres días sin llegar o no puede leer la configuración de SSH.
+- La comprobación lleva tres días sin llegar, nunca ha llegado o no puede leer la configuración de SSH.
 
 **Solo lee.** Al panel llegan números de puerto, si se admite contraseña, el valor de
 `PermitRootLogin` y si hay bloqueo de intentos: nunca usuarios, claves ni IP. La última

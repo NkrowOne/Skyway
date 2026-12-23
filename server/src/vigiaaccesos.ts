@@ -14,6 +14,8 @@ import { getSetting, negocioAll, resolveAlertsByDedupe, setSetting } from './db'
 
 export const ACCESOS_ALERT_TYPE = 'accesos_servidor';
 const CLAVE = 'accesos.lectura';
+/** Desde cuándo se espera la primera lectura. */
+const CLAVE_DESDE = 'accesos.desde';
 const DIA = 86_400_000;
 /** Sin una lectura más reciente que esto, la comprobación ha dejado de funcionar. */
 const LECTURA_CADUCA_MS = 3 * DIA;
@@ -80,17 +82,29 @@ export function situacionAccesos(): SituacionAccesos | null {
   };
 }
 
+/** Una instalación en la que la tarea diaria no se ha podido activar no enviaría nunca nada, y nadie lo notaría. */
+function primeraLecturaPerdida(ahora: number): boolean {
+  const desde = Number(getSetting(CLAVE_DESDE));
+  if (desde) return ahora - desde > LECTURA_CADUCA_MS;
+  setSetting(CLAVE_DESDE, String(ahora));
+  return false;
+}
+
 type Aviso = Pick<Parameters<typeof fireAlert>[0], 'severity' | 'title' | 'message' | 'explanation'>;
+
+const DETENIDA = {
+  severity: 'warning',
+  title: 'Comprobación de accesos detenida',
+  explanation: 'En el servidor, revisa «journalctl -u skyway-accesos». La alerta se cierra automáticamente con la siguiente comprobación correcta.',
+} as const;
 
 function avisosDe(s: SituacionAccesos, ahora: number): Map<string, Aviso> {
   const avisos = new Map<string, Aviso>();
   const dias = Math.floor((ahora - Date.parse(s.fecha)) / DIA);
   if (ahora - Date.parse(s.fecha) > LECTURA_CADUCA_MS) {
     avisos.set('atrasada', {
-      severity: 'warning',
-      title: 'Comprobación de accesos detenida',
+      ...DETENIDA,
       message: `La última comprobación de SSH y de los puertos abiertos es de hace ${dias} días.`,
-      explanation: 'En el servidor, revisa «journalctl -u skyway-accesos». La alerta se cierra automáticamente con la siguiente comprobación correcta.',
     });
   }
   if (!s.ssh) {
@@ -124,8 +138,8 @@ function avisosDe(s: SituacionAccesos, ahora: number): Map<string, Aviso> {
 export function vigilarAccesosTick(ahora = Date.now()): void {
   try {
     const s = situacionAccesos();
-    if (!s) return;
-    const avisos = avisosDe(s, ahora);
+    const avisos = s ? avisosDe(s, ahora) : new Map<string, Aviso>();
+    if (!s && primeraLecturaPerdida(ahora)) avisos.set('atrasada', { ...DETENIDA, message: 'El servidor no ha enviado ninguna comprobación de SSH ni de los puertos abiertos.' });
     const clave = (motivo: string) => `system:${ACCESOS_ALERT_TYPE}:${motivo}`;
     const vigentes = new Set([...avisos.keys()].map(clave));
     const abiertas = negocioAll<{ dedupe_key: string }>('SELECT dedupe_key FROM alerts WHERE type = ? AND resolved_at IS NULL', ACCESOS_ALERT_TYPE);

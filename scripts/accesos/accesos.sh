@@ -21,12 +21,14 @@ PAUSA="${ACCESOS_PAUSA:-5}"
 
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
-# Puertos que escuchan fuera de la propia máquina, como «443/tcp».
+# Puertos que se alcanzan desde fuera, como «443/tcp». No cuentan los que solo escuchan en
+# la propia máquina o en una red privada, como las de Docker.
 puertos_ahora() {
   ss -Hltnu | awk '{
     n = split($5, trozo, ":"); puerto = trozo[n]
     ip = substr($5, 1, length($5) - length(puerto) - 1)
     if (ip ~ /^127\./ || ip ~ /^\[::1\]/ || ip ~ /^\[::ffff:127\./) next
+    if (ip ~ /^10\./ || ip ~ /^192\.168\./ || ip ~ /^172\.(1[6-9]|2[0-9]|3[01])\./) next
     if (puerto ~ /^[0-9]+$/) print puerto "/" $1
   }' | sort -u
 }
