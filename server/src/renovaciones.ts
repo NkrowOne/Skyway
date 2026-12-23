@@ -7,7 +7,8 @@
  * hace este módulo:
  *
  * 1. Recordatorio al cliente, 30 y 7 días antes de cada aniversario, con lo que
- *    se renueva, el importe y dónde pagarlo. Solo con `billing.emailOnRenewal`
+ *    se renueva, el importe y dónde pagarlo; el de 30 días lleva además qué está
+ *    activo y las visitas del año (`resumenservicios.ts`). Solo con `billing.emailOnRenewal`
  *    (apagado por defecto: es un correo a un tercero). Cada recordatorio sale
  *    una vez: `recordatorios_renovacion` lleva una fila por cuenta, fecha y aviso.
  * 2. Renovación del dominio comprado por Nubimio (`registros_dominio`) SOLO tras
@@ -36,6 +37,7 @@ import { mailReady } from './correo';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
+import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
 import { finDeContrato } from './legal';
@@ -242,6 +244,7 @@ export function textoRecordatorioRenovacion(
   dias: number,
   marca: string,
   dominio: { dominio: string; expiraMs: number | null } | null,
+  resumen: readonly LineaResumen[] = [],
 ): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string } {
   const fecha = fechaCorreo(r.venceMs);
   const varios = r.conceptos.length > 1;
@@ -279,6 +282,7 @@ export function textoRecordatorioRenovacion(
       { label: 'Importe con IVA', value: importe(r.totalCents, r.currency) },
       ...(dominio ? [{ label: 'Dominio', value: dominio.dominio }] : []),
       ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaCorreo(dominio.expiraMs) }] : []),
+      ...resumen,
     ],
     footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
   };
@@ -292,7 +296,7 @@ interface FilaRecordatorio {
 }
 
 /** Envía un recordatorio ya reservado. Devuelve si ha salido; un fallo queda en la fila y en una alerta interna. */
-async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number): Promise<boolean> {
+async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number, nowMs: number): Promise<boolean> {
   const ws = getWorkspace(r.workspaceId);
   if (!ws) return false;
   const fallo = (detalle: string): false => {
@@ -323,7 +327,9 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
     const profile = getBillingProfile();
     // Con cuota propia, el dominio solo figura en el recordatorio de su cuota; sin ella, va con la renovación de la web.
     const dominio = r.facturaDominio ? r.dominio ?? null : cuotasDeDominio(ws.id).length > 0 ? null : dominioDeCuenta(ws.id);
-    const texto = textoRecordatorioRenovacion(r, dias, brandName(), dominio);
+    // Una vez al año: ni en el de la última semana ni en el de un dominio suelto.
+    const resumen = dias === 30 && r.otrosServicios ? await resumenDeServicios(ws.id, nowMs) : [];
+    const texto = textoRecordatorioRenovacion(r, dias, brandName(), dominio, resumen);
     const base = portalPublicUrl();
     const res = await sendBrandMail({
       to: destino,
@@ -383,7 +389,7 @@ export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> 
       // Un fallo se reintenta (pocas veces, y como mucho cada hora); lo enviado no se repite.
       const reintento = fila.estado === 'fallido' && fila.intentos < MAX_INTENTOS_RECORDATORIO && ahora - fila.updated_at >= 3600_000;
       if (nueva !== 1 && !reintento) continue;
-      await enviarRecordatorio(fila, r, dias);
+      await enviarRecordatorio(fila, r, dias, nowMs);
     } catch (err) {
       auditSystem('renewal_reminder_failed', `${r.workspaceId}: ${errorTexto(err).slice(0, 200)}`, { type: 'workspace', id: r.workspaceId });
     }
