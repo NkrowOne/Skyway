@@ -4374,6 +4374,9 @@ lleva una clave, ni entera ni en parte.
   cierra al arreglarla o quitarla. Un corte de red solo se ve aquí: se pasa con el
   tiempo. Lo que ya avisa por su cuenta (copias, saldo de Dondominio, buzones, IA
   interna) no avisa dos veces.
+- Con la aplicación de GitHub conectada, el token de Ajustes sale aparte
+  (`github_token`, solo si hay uno guardado): uno caducado no tapa un fallo de la
+  aplicación, que es la que despliega.
 - Una conexión nueva es una entrada en `FICHAS`: la lista, la comprobación y la alerta
   salen de ahí. Se llama igual que su ajuste y su enlace lleva a él
   (`web/test/enlaces-internos.test.ts`).

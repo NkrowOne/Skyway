@@ -71,6 +71,8 @@ interface Ficha {
   para: string;
   enlace: string;
   necesaria: () => boolean;
+  /** Sin configurar no sale en la lista: ofrecerla confundiría. */
+  soloSiHay?: true;
   /** null: sin configurar. */
   leer: () => Lectura | null;
   prueba?: Prueba;
@@ -267,12 +269,23 @@ const FICHAS: readonly Ficha[] = [
     },
     prueba: {
       hacer: async () => {
-        await probarGithubApp();
-        const token = leerSecreto('githubToken');
-        if (token) await verifyGithubToken(token);
+        if (githubAppConfig()) return probarGithubApp();
+        await verifyGithubToken(leerSecreto('githubToken') ?? '');
       },
       ajustes: ['githubAppId', 'githubAppPrivateKey', 'githubToken'],
     },
+  },
+  {
+    // Aparte: con la aplicación conectada, un token antiguo que ya no vale taparía un fallo de la aplicación.
+    id: 'github_token',
+    grupo: 'plataforma',
+    nombre: 'Token global de GitHub',
+    para: 'Repositorios sin la aplicación de GitHub',
+    enlace: '/settings#github',
+    necesaria: nunca,
+    soloSiHay: true,
+    leer: () => (githubAppConfig() && leerSecreto('githubToken') ? {} : null),
+    prueba: { hacer: () => verifyGithubToken(leerSecreto('githubToken') ?? ''), ajustes: ['githubAppId', 'githubToken'] },
   },
   {
     id: 'avisos',
@@ -373,9 +386,10 @@ const ilegible = (f: Ficha): boolean => AJUSTES_SECRETOS.some((a) => f.prueba?.a
 
 export function listarConexiones(): Conexion[] {
   const hechas = comprobaciones();
-  return FICHAS.map((f): Conexion => {
+  return FICHAS.flatMap((f): Conexion | [] => {
     const { id, grupo, nombre, para, enlace } = f;
     const l = leer(f) ?? (ilegible(f) ? { problema: 'La clave guardada no se puede leer.' } : null);
+    if (!l && f.soloSiHay) return [];
     if (!l) return { id, grupo, nombre, para, enlace, estado: f.necesaria() ? 'falta' : 'opcional', detalle: null, comprobadaEn: null };
     const c = vigente(f, hechas);
     const problema = l.problema || c?.error || null;

@@ -3,6 +3,7 @@
  * servicio sale de preguntarle, una clave cambiada se vuelve a comprobar, una
  * rechazada avisa con el enlace a su ajuste y nunca sale ninguna clave.
  */
+import { generateKeyPairSync } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
@@ -176,6 +177,32 @@ describe('comprobar', () => {
     setAnthropicApiKey(null);
     await conexionesTick();
     expect(alertas()).toHaveLength(0);
+  });
+
+  it('un token de GitHub antiguo no tapa el estado de la aplicación, que es la que despliega', async () => {
+    const claveGithub = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    guardarSecreto('githubToken', 'ghp_antiguo');
+    // Sin la aplicación, el token es la conexión.
+    expect(listarConexiones().filter((c) => c.id.startsWith('github')).map((c) => c.id)).toEqual(['github']);
+    setSetting('githubAppId', '1');
+    setSetting('githubAppSlug', 'skyway');
+    setSetting('githubAppPrivateKey', claveGithub);
+    responde.set('api.github.com/user', 401);
+    await comprobarConexiones();
+    expect(conexion('github').estado).toBe('conectada');
+    expect(conexion('github_token').estado).toBe('error');
+    expect(alertas().map((a) => a.title)).toEqual(['Clave rechazada: Token global de GitHub']);
+    // Un fallo de la aplicación avisa aparte.
+    responde.set('api.github.com/app', 401);
+    await comprobarConexiones();
+    expect(alertas().map((a) => a.dedupe_key).sort()).toEqual(['conexion:github', 'conexion:github_token']);
+    responde.delete('api.github.com/app');
+    guardarSecreto('githubToken', null);
+    await comprobarConexiones();
+    await conexionesTick();
+    expect(alertas()).toEqual([]);
+    expect(conexion('github_token')).toBeUndefined();
+    for (const a of ['githubAppId', 'githubAppSlug', 'githubAppPrivateKey']) setSetting(a, null);
   });
 
   it('la IA interna dice qué clave usa y no avisa dos veces de la misma', async () => {
