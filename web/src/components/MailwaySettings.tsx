@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronDown, ExternalLink, Trash2, Unplug } from 'lucide
 import { api, listarProyectos } from '../api';
 import { MailPlan, MailwayConfigView, MailwayTestResult } from '../types';
 import { cx, fmtBytes, safeHref, timeAgo } from '../utils';
-import { Pasos } from './ajustes/Seccion';
+import { OkPill, Pasos } from './ajustes/Seccion';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /**
@@ -217,7 +217,7 @@ export default function MailwaySettings() {
             onChange={(e) => setBaseUrl(e.target.value)}
           />
         </Field>
-        <Field label="Token de gestión" hint="Solo se almacena en el servidor; no se vuelve a mostrar.">
+        <Field label={<>Token de gestión {cfg.hasToken && <OkPill dot label="Configurado" />}</>} hint="Solo se guarda en el servidor y no se vuelve a mostrar.">
           <input
             className="input font-mono text-xs"
             type="password"

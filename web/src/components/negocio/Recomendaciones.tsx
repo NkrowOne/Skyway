@@ -5,6 +5,7 @@ import { Gift } from 'lucide-react';
 import { api } from '../../api';
 import { fecha } from '../../negocio';
 import { fmtMoney } from '../../utils';
+import { Plegado } from '../ajustes/Seccion';
 import { Button, ErrorState, Field, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 
 /*
@@ -47,6 +48,24 @@ const ESTADO: Record<Estado, { label: string; tone: 'ok' | 'info' | 'warn' | 'ne
   anulada: { label: 'Anulada', tone: 'warn' },
 };
 
+interface ServicioWeb {
+  servicio: string;
+  /** Sus precios: el alta y las cuotas. */
+  ids: string[];
+}
+
+/**
+ * Una casilla por servicio, no por precio. Una web tiene un precio anual (su cuota o su
+ * renovación); un blog o un idioma, no: son extras y van aparte. Lo que ya esté elegido se ve siempre.
+ */
+export function websDelCatalogo(productos: Respuesta['productos'], elegidos: string[]): { webs: ServicioWeb[]; extras: ServicioWeb[] } {
+  const grupos = new Map<string, Respuesta['productos']>();
+  for (const p of productos) if (p.web || elegidos.includes(p.id)) grupos.set(p.servicio, [...(grupos.get(p.servicio) ?? []), p]);
+  const lista = [...grupos].map(([servicio, precios]) => ({ servicio, ids: precios.map((p) => p.id), aLaVista: precios.some((p) => p.anual || elegidos.includes(p.id)) }));
+  const de = (aLaVista: boolean) => lista.filter((s) => s.aLaVista === aLaVista).map(({ servicio, ids }) => ({ servicio, ids }));
+  return { webs: de(true), extras: de(false) };
+}
+
 export function AjustesRecomendaciones() {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -69,11 +88,24 @@ export function AjustesRecomendaciones() {
 
   const cambia = !!form && !!q.data && JSON.stringify(form) !== JSON.stringify(q.data.ajustes);
   const lista = q.data?.recomendaciones ?? [];
-  // Una casilla por web, no por precio: incluye su alta y sus cuotas. Lo que ya esté elegido se ve siempre.
-  const webs = new Map<string, string[]>();
-  for (const p of q.data?.productos ?? []) {
-    if (p.web || form?.productosWeb.includes(p.id)) webs.set(p.servicio, [...(webs.get(p.servicio) ?? []), p.id]);
-  }
+  const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], form?.productosWeb ?? []);
+  const casillas = (servicios: ServicioWeb[]) => (
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {servicios.map(({ servicio, ids }) => {
+        const demas = form!.productosWeb.filter((id) => !ids.includes(id));
+        return (
+          <label key={servicio} className="flex min-w-0 items-center gap-2 text-sm text-sub">
+            <input
+              type="checkbox"
+              checked={demas.length < form!.productosWeb.length}
+              onChange={(e) => setForm({ ...form!, productosWeb: e.target.checked ? [...demas, ...ids] : demas })}
+            />
+            <span className="min-w-0 break-words">{servicio}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
   return (
     <section id="recomendaciones" className="card scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
@@ -110,21 +142,12 @@ export function AjustesRecomendaciones() {
           </label>
           <fieldset>
             <legend className="text-sm">Webs que cuentan al contratarlas</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              {[...webs].map(([servicio, ids]) => {
-                const demas = form.productosWeb.filter((id) => !ids.includes(id));
-                return (
-                  <label key={servicio} className="flex min-w-0 items-center gap-2 text-sm text-sub">
-                    <input
-                      type="checkbox"
-                      checked={demas.length < form.productosWeb.length}
-                      onChange={(e) => setForm({ ...form, productosWeb: e.target.checked ? [...demas, ...ids] : demas })}
-                    />
-                    <span className="min-w-0 break-words">{servicio}</span>
-                  </label>
-                );
-              })}
-            </div>
+            {casillas(webs)}
+            {extras.length > 0 && (
+              <Plegado titulo="Otros servicios de web" className="mt-3">
+                {casillas(extras)}
+              </Plegado>
+            )}
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Renovación de los clientes que participan">

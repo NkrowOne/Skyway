@@ -188,7 +188,7 @@ export default function SharedVarsModal({
     <Modal open={open} onClose={onClose} title="Variables compartidas del proyecto" wide dirty={dirty}>
       <p className="mb-4 text-xs text-sub">
         Llegan a <strong className="text-txt">todos los servicios</strong> del proyecto. Si un servicio define la misma clave, prevalece la
-        suya. También se pueden citar con <span className="font-mono text-info">{'${{shared.VAR}}'}</span>.
+        suya. También se pueden utilizar con <span className="font-mono text-info">{'${{shared.VAR}}'}</span>.
       </p>
       {vars.isLoading && (
         <div aria-busy className="mb-2 flex flex-col gap-2">

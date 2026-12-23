@@ -37,6 +37,15 @@ describe.each(PAGINAS)('$ruta', ({ ruta, pagina, pestanas }) => {
     expect(secciones(html)).toEqual(suyas);
   });
 
+  it('la pestaña abierta es la única parada del tabulador y nombra su panel', () => {
+    const { key } = pestanas[1];
+    const html = pintar(pagina, `${ruta}?tab=${key}`);
+    expect([...html.matchAll(/<button[^>]*role="tab"[^>]*>/g)].filter((x) => x[0].includes('tabindex="0"')).map((x) => x[0].match(/data-tab-key="([a-z]+)"/)?.[1])).toEqual([key]);
+    const panel = html.match(/<div id="([a-z-]+)" role="tabpanel" aria-labelledby="([a-z-]+)"/);
+    expect(html).toContain(`aria-controls="${panel?.[1]}"`);
+    expect(html).toMatch(new RegExp(`<button[^>]*id="${panel?.[2]}"[^>]*role="tab"`));
+  });
+
   it('el ancla de una sección abre su pestaña, aunque la dirección diga otra', () => {
     for (const p of pestanas) {
       for (const s of p.secciones) {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, BellRing, Cloud, CloudUpload, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, Cloud, CloudUpload, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Search, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import CopiasPanel from '../components/ajustes/CopiasPanel';
@@ -14,7 +14,7 @@ import RegistrosContenedores from '../components/RegistrosContenedores';
 import ClavesAgentes from '../components/ClavesAgentes';
 import CloudflareSettings from '../components/CloudflareSettings';
 import ResenasGoogleSettings from '../components/ResenasGoogleSettings';
-import DominiosSettings from '../components/DominiosSettings';
+import DominiosSettings, { ComprobarDominio } from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
 import GithubAppPanel from '../components/GithubAppPanel';
 import CorreoSaliente from '../components/CorreoSaliente';
@@ -23,7 +23,7 @@ import OrphanData from '../components/OrphanData';
 import { useAncla } from '../components/useAncla';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
-import { Button, ErrorState, Field, PageHeader, Skeleton, Tabs, useFlash, useToast } from '../components/ui';
+import { Button, EditorBar, ErrorState, Field, PageHeader, Skeleton, Tabs, useFlash, useToast } from '../components/ui';
 import type { Conexion } from '../conexiones';
 import { cx } from '../utils';
 
@@ -92,9 +92,6 @@ function AvisoAcme({ acme, activado }: { acme?: TraefikAcme; activado: boolean }
   }
   return null;
 }
-
-/** Pestañas con alguna sección que se guarda con la barra de abajo. */
-const CON_BARRA = new Set(['dominios', 'correo', 'claves']);
 
 export default function SettingsPage() {
   const toast = useToast();
@@ -221,6 +218,7 @@ export default function SettingsPage() {
     };
   }, [settings.data, githubToken, telegramToken, githubIssuesToken, githubRepo, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
   const dirty = pending.domains || pending.github || pending.alerts;
+  const conCambios = new Set([pending.domains && 'dominios', pending.alerts && 'correo', pending.github && 'claves']);
 
   const discardSettings = () => {
     const s = settings.data?.settings;
@@ -302,7 +300,7 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[780px] flex-col px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[880px] flex-col px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Ajustes"
         actions={
@@ -312,9 +310,9 @@ export default function SettingsPage() {
         }
         className="mb-5"
       />
-      <Tabs enPagina tabs={[...PESTANAS_AJUSTES]} active={pestana} onChange={abrir} className="mb-6" />
+      <Tabs enPagina conPanel tabs={PESTANAS_AJUSTES.map((p) => ({ ...p, pendiente: conCambios.has(p.key) }))} active={pestana} onChange={abrir} className="mb-6" />
 
-      <PanelPestana activa={pestana === 'dominios'}>
+      <PanelPestana clave="dominios" abierta={pestana}>
         {settingsReady ? (
           <SettingsSection
             id="dominios-tls"
@@ -351,7 +349,7 @@ export default function SettingsPage() {
                 <Field
                   label={
                     <>
-                      IP pública del servidor {serverIpInfo.data?.ip && !serverIp && <OkPill label="autodetectada" />}
+                      IP pública del servidor {serverIpInfo.data?.ip && !serverIp && <OkPill dot label="Detectada" />}
                     </>
                   }
                   hint={
@@ -405,9 +403,19 @@ export default function SettingsPage() {
         >
           <DominiosSettings />
         </SettingsSection>
+
+        <SettingsSection
+          id="comprobar-dominio"
+          icon={<Search size={15} />}
+          iconClass="text-info"
+          title="Comprobar disponibilidad"
+          description="Consulta si un dominio está libre y cuánto cuesta el primer año."
+        >
+          <ComprobarDominio />
+        </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'correo'}>
+      <PanelPestana clave="correo" abierta={pestana}>
         <SettingsSection
           id="mailway"
           icon={<Mail size={15} />}
@@ -462,7 +470,7 @@ export default function SettingsPage() {
               </Field>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field
-                  label={<>Token del bot de Telegram {settings.data?.settings.hasTelegramToken && <OkPill label="configurado" />}</>}
+                  label={<>Token del bot de Telegram {settings.data?.settings.hasTelegramToken && <OkPill dot label="Configurado" />}</>}
                   hint={settings.data?.settings.hasTelegramToken ? undefined : 'Crea un bot con @BotFather'}
                 >
                   <input
@@ -490,7 +498,7 @@ export default function SettingsPage() {
                     <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
                   </Field>
                   <Field
-                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill label="configurada" />}</>}
+                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill dot label="Configurada" />}</>}
                     hint={settings.data?.settings.hasGithubIssuesToken ? undefined : 'De grano fino, solo para ese repositorio, con Issues de lectura y escritura y con caducidad'}
                   >
                     <input
@@ -521,7 +529,7 @@ export default function SettingsPage() {
         )}
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'claves'}>
+      <PanelPestana clave="claves" abierta={pestana}>
         <SettingsSection
           id="github"
           icon={<ModuleLogo kind="github" size={15} />}
@@ -553,7 +561,7 @@ export default function SettingsPage() {
                 Alternativa a la App: un token personal con permiso <span className="font-mono">repo</span>. Caduca.
               </>
             }
-            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill label="Conectado" /> : undefined}
+            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill dot label="Conectado" /> : undefined}
             pending={pending.github}
           >
             <Field label="Token de GitHub" hint={falloDelToken ? <span className="text-err">{falloDelToken}</span> : 'Lo utilizan los servicios sin conexión propia.'}>
@@ -645,7 +653,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'copias'}>
+      <PanelPestana clave="copias" abierta={pestana}>
         <CopiasPanel />
 
         {/* Al lado de la copia del panel, que solo cubre skyway.db y vive en el
@@ -661,7 +669,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'servidor'}>
+      <PanelPestana clave="servidor" abierta={pestana}>
         <Sistema />
 
         <SettingsSection
@@ -709,41 +717,7 @@ export default function SettingsPage() {
         </SettingsSection>
       </PanelPestana>
 
-      {/* Barra de guardado, solo donde hay algo que guardar con ella: las demás secciones tienen su propio botón. Con cambios
-          pendientes sale en todas las pestañas.
-          El relleno inferior suma el safe-area a mano: `.safe-b` pisaba el `py-3` y
-          en iPhone la barra quedaba pegada al gesto del sistema. Los márgenes negativos
-          son los del contenedor: la barra ocupa el ancho entero y, al llegar al final,
-          no deja un vacío debajo. */}
-      {settingsReady && (dirty || CON_BARRA.has(pestana)) && (
-        <div className="sticky bottom-0 -mx-4 -mb-7 mt-6 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg sm:-mx-6 sm:-mb-10 sm:px-6">
-          {dirty ? (
-            <span className="flex items-center gap-1.5 text-xs text-warn">
-              <span className="pulse-soft h-1.5 w-1.5 rounded-full bg-current" />
-              Cambios sin guardar · se aplican al guardar
-            </span>
-          ) : (
-            <span className="text-xs text-subtle">Sin cambios</span>
-          )}
-          <div className="flex items-center gap-2">
-            {dirty && (
-              <Button variant="ghost" size="sm" onClick={discardSettings}>
-                Descartar
-              </Button>
-            )}
-            <Button
-              variant={dirty ? 'primary' : 'secondary'}
-              size="sm"
-              onClick={() => save.mutate()}
-              loading={save.isPending}
-              disabled={!dirty}
-              success={saved && !dirty}
-            >
-              Guardar ajustes
-            </Button>
-          </div>
-        </div>
-      )}
+      <EditorBar dirty={dirty} saving={save.isPending} saved={saved} onSave={() => save.mutate()} onDiscard={discardSettings} saveLabel="Guardar ajustes" />
     </div>
   );
 }

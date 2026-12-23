@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
 import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
@@ -34,11 +34,11 @@ export default function AreaClientesPage() {
   useAncla();
 
   return (
-    <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[880px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader title="Área de clientes" className="mb-5" />
-      <Tabs enPagina tabs={[...PESTANAS_AREA_CLIENTES]} active={pestana} onChange={abrir} className="mb-6" />
+      <Tabs enPagina conPanel tabs={[...PESTANAS_AREA_CLIENTES]} active={pestana} onChange={abrir} className="mb-6" />
 
-      <PanelPestana activa={pestana === 'general'}>
+      <PanelPestana clave="general" abierta={pestana}>
         <Comprobacion
           perfil={perfil.data}
           portal={portal.data}
@@ -51,24 +51,24 @@ export default function AreaClientesPage() {
         <Autoservicio q={portal} />
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'claves'}>
+      <PanelPestana clave="claves" abierta={pestana}>
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'correos'}>
+      <PanelPestana clave="correos" abierta={pestana}>
         <BuzonesCaptacion />
         <CorreosNegocios web={portal.data?.publicUrl} />
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'contratos'}>
+      <PanelPestana clave="contratos" abierta={pestana}>
         <DocumentosLegales />
         <FirmaAutomatica />
         <CertificadosSupresion />
       </PanelPestana>
 
-      <PanelPestana activa={pestana === 'presupuestos'}>
+      <PanelPestana clave="presupuestos" abierta={pestana}>
         <AjustesPresupuestos />
         <AjustesRecomendaciones />
       </PanelPestana>
@@ -1033,13 +1033,13 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
         }}
       >
         <Field label="Buzón en Mailway">
-          <input className="input" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+          <input className="input w-72 max-w-full" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
         </Field>
-        <Button type="submit" size="sm" loading={conectar.isPending} disabled={!buzon.trim()}>
+        <Button type="submit" loading={conectar.isPending} disabled={!buzon.trim()}>
           {b.buzon ? 'Volver a conectar' : 'Conectar'}
         </Button>
         {b.buzon && (
-          <Button type="button" size="sm" variant="danger" onClick={() => setQuitando(true)}>
+          <Button type="button" variant="danger" onClick={() => setQuitando(true)}>
             Desconectar
           </Button>
         )}
@@ -1158,9 +1158,7 @@ function AjustesPresupuestos() {
   return (
     <section id="presupuestos" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <FileText size={15} className="text-acc-soft" aria-hidden /> Presupuestos
-        </h2>
+        <h2 className="text-base font-semibold">Presupuestos</h2>
         <p className="mt-0.5 text-xs text-subtle">Valores por defecto de los presupuestos nuevos.</p>
       </div>
       {q.isError ? (
@@ -1182,17 +1180,17 @@ function AjustesPresupuestos() {
               <input className="input" type="email" autoCapitalize="none" value={d.notifyEmail} onChange={(e) => set({ notifyEmail: e.target.value })} aria-invalid={!!errs.notifyEmail} />
             </Field>
           </div>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
-              <Segmented
-                size="sm"
-                label="Inicio de las cuotas y los servicios"
-                value={d.defaultStart}
-                onChange={(k) => set({ defaultStart: k })}
-                options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-              />
-            </Field>
-            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
+          <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
+            <Segmented
+              size="sm"
+              label="Inicio de las cuotas y los servicios"
+              value={d.defaultStart}
+              onChange={(k) => set({ defaultStart: k })}
+              options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
               <input
                 className="input tnum"
                 inputMode="numeric"
@@ -1201,20 +1199,20 @@ function AjustesPresupuestos() {
                 aria-invalid={!!errs.paymentReminderDays}
               />
             </Field>
+            <Field
+              label="Cancelar el pedido sin pagar (días)"
+              error={errs.cancelUnpaidDays}
+              hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
+            >
+              <input
+                className="input tnum"
+                inputMode="numeric"
+                value={d.cancelUnpaidDays}
+                onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
+                aria-invalid={!!errs.cancelUnpaidDays}
+              />
+            </Field>
           </div>
-          <Field
-            label="Cancelar el pedido sin pagar (días)"
-            error={errs.cancelUnpaidDays}
-            hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
-          >
-            <input
-              className="input tnum"
-              inputMode="numeric"
-              value={d.cancelUnpaidDays}
-              onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
-              aria-invalid={!!errs.cancelUnpaidDays}
-            />
-          </Field>
           <Field label="Al aceptar el cliente" group hint={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>
             <Segmented
               size="sm"
@@ -1320,9 +1318,7 @@ function DocumentosLegales() {
   return (
     <section id="documentos-legales" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <FileText size={15} className="text-acc-soft" aria-hidden /> Contrato de encargo y condiciones de dominios
-        </h2>
+        <h2 className="text-base font-semibold">Contrato de encargo y condiciones de dominios</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           El cliente los acepta con el presupuesto. Sin esa aceptación no se activan el correo, la web ni el dominio.
         </p>

@@ -9,7 +9,7 @@ export interface PestanaAjustes {
 
 /** «Ajustes» (`/settings`). */
 export const PESTANAS_AJUSTES: readonly PestanaAjustes[] = [
-  { key: 'dominios', label: 'Dominios', secciones: ['dominios-tls', 'cloudflare', 'dominios'] },
+  { key: 'dominios', label: 'Dominios', secciones: ['dominios-tls', 'cloudflare', 'dominios', 'comprobar-dominio'] },
   { key: 'correo', label: 'Correo y avisos', secciones: ['mailway', 'correo', 'avisos'] },
   { key: 'claves', label: 'GitHub y claves', secciones: ['github', 'github-clientes', 'github-token', 'resenas-google', 'agentes'] },
   { key: 'copias', label: 'Copias', secciones: ['copias-panel', 'copias-externas'] },

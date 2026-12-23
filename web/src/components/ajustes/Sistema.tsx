@@ -85,7 +85,7 @@ export default function Sistema() {
       title="Sistema"
       description="Estado del servidor y uso del disco"
       aside={
-        <div className="flex flex-col items-end gap-1.5">
+        <div className="flex flex-col gap-1.5 sm:items-end">
           <div className="flex flex-wrap gap-2">
             {sys.docker ? <OkPill dot label="Docker conectado" /> : <ErrPill label="Docker no disponible" />}
             {sys.nixpacks ? <OkPill dot label="Nixpacks instalado" /> : <ErrPill label="Nixpacks no instalado" />}
@@ -94,7 +94,7 @@ export default function Sistema() {
           {/* Nixpacks va dentro de la imagen de Skyway: instalarlo en el host no
               sirve, y su script oficial no funciona en Alpine. */}
           {!sys.nixpacks && (
-            <p className="max-w-xs text-right text-xs text-subtle">
+            <p className="max-w-xs text-xs text-subtle sm:text-right">
               Reconstruye la imagen con <span className="font-mono">skyway update</span> (o, si persiste,{' '}
               <span className="font-mono">docker compose build --no-cache skyway</span>).
             </p>
@@ -131,7 +131,6 @@ export default function Sistema() {
               onChange={(e) => setKeepImages(e.target.value)}
             />
             <Button
-              size="sm"
               variant="secondary"
               onClick={() => saveKeepImages.mutate()}
               loading={saveKeepImages.isPending}

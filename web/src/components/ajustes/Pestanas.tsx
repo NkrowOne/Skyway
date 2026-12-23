@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cx } from '../../utils';
+import { idsPestana } from '../ui';
 import { PestanaAjustes, pestanaDe } from './pestanas';
 
 /** Pestaña abierta, que vive en la dirección, y cómo abrir otra. */
@@ -15,9 +16,15 @@ export function usePestana(pestanas: readonly PestanaAjustes[]): [string, (key: 
  * Las secciones de una pestaña. Se cargan al abrirla y después solo se ocultan:
  * lo que se estaba escribiendo sigue ahí al volver.
  */
-export function PanelPestana({ activa, children }: { activa: boolean; children: React.ReactNode }) {
+export function PanelPestana({ clave, abierta, children }: { clave: string; abierta: string; children: React.ReactNode }) {
+  const activa = clave === abierta;
   const [vista, setVista] = useState(activa);
   if (activa && !vista) setVista(true);
   if (!vista) return null;
-  return <div className={cx('flex-col gap-5', activa ? 'tab-in flex' : 'hidden')}>{children}</div>;
+  const ids = idsPestana(clave);
+  return (
+    <div id={ids.panel} role="tabpanel" aria-labelledby={ids.pestana} className={cx('flex-col gap-5', activa ? 'tab-in flex' : 'hidden')}>
+      {children}
+    </div>
+  );
 }

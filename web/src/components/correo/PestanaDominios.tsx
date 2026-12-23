@@ -158,7 +158,7 @@ export function DomainsTab({
             <ul className="list-disc space-y-1 pl-5 text-xs leading-5">
               <li>
                 Para trasladar el correo, crea primero aquí los buzones y cambia el MX cuando estén listos. Hasta entonces, no importes el
-                fichero de zona: el correo se repartiría entre los dos proveedores.
+                fichero de zona ni reemplaces el MX en Cloudflare: el correo se repartiría entre los dos proveedores.
               </li>
               {mailwayEncamina ? (
                 <>

@@ -46,9 +46,6 @@ export default function DominiosSettings() {
       <Bloque titulo="Buzón de las altas">
         <Respuestas ajustes={a} />
       </Bloque>
-      <Bloque titulo="Comprobar disponibilidad">
-        <Comprobar />
-      </Bloque>
     </div>
   );
 }
@@ -318,9 +315,9 @@ function ConectarRespuestas({ actual, children }: { actual: string | null; child
           </span>
         }
       >
-        <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+        <input className="input w-72 max-w-full" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
       </Field>
-      <Button size="sm" onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim() || buzon.trim() === actual}>
+      <Button onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim() || buzon.trim() === actual}>
         {actual ? 'Cambiar' : 'Conectar'}
       </Button>
       {children}
@@ -358,8 +355,8 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
       <p className="text-xs leading-5 text-sub">Recibe el dominio que elige cada cliente al responder al correo del alta.</p>
       <ConectarRespuestas actual={r.configurado ? r.buzon : null}>
         {r.configurado && (
-          <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Desconectar
+          <Button variant="ghost" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
+            <Trash2 size={14} /> Desconectar
           </Button>
         )}
       </ConectarRespuestas>
@@ -416,7 +413,8 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
 
 const fmtEur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
-function Comprobar() {
+/** Consulta suelta: no necesita la compra de dominios configurada para escribir el nombre. */
+export function ComprobarDominio() {
   const [dominio, setDominio] = useState('');
   const comprobar = useMutation({
     mutationFn: () => api.post<{ resultados: DisponibilidadDominio[] }>('/registrador/comprobar', { dominios: [dominio.trim().toLowerCase()] }),
@@ -433,7 +431,7 @@ function Comprobar() {
       >
         <Field label="Dominio">
           <input
-            className="input font-mono text-xs"
+            className="input w-72 max-w-full font-mono text-xs"
             autoComplete="off"
             spellCheck={false}
             placeholder="negocio.es"
@@ -441,7 +439,7 @@ function Comprobar() {
             onChange={(e) => setDominio(e.target.value)}
           />
         </Field>
-        <Button type="submit" variant="secondary" size="sm" loading={comprobar.isPending} disabled={!dominio.trim()}>
+        <Button type="submit" variant="secondary" loading={comprobar.isPending} disabled={!dominio.trim()}>
           Comprobar
         </Button>
       </form>

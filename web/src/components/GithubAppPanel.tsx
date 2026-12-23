@@ -169,7 +169,7 @@ export default function GithubAppPanel() {
         <div className="mt-4">
           <Field
             label="Organización (opcional)"
-            hint="Vacío, la App se crea en tu cuenta personal. Con un nombre, en esa organización (es necesario ser propietario)."
+            hint="Si se deja vacío, la App se crea en tu cuenta personal. Si indicas un nombre, en esa organización (es necesario ser propietario)."
           >
             <div className="flex gap-2 max-sm:flex-col">
               <input

@@ -138,7 +138,7 @@ export default function CloudflareSettings() {
             )}
           </span>
         }
-        hint="Solo se almacena en el servidor; no se vuelve a mostrar. También lo puede configurar el instalador de Mailway."
+        hint="Solo se guarda en el servidor y no se vuelve a mostrar. También lo puede configurar el instalador de Mailway."
       >
         <input
           className="input font-mono text-xs"

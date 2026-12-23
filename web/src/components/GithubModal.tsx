@@ -303,7 +303,7 @@ export default function GithubModal({
 
               <p className="mt-2 text-xs text-subtle">
                 Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que colaboras. Un token clásico con
-                permiso «repo» tiene los mismos accesos que tu usuario. Los tokens caducan; la App, no.
+                permiso «repo» tiene los mismos accesos que tu usuario. Los tokens pueden caducar: es preferible utilizar la App.
               </p>
 
               {pats.length > 0 && (

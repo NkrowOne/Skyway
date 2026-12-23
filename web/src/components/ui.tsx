@@ -588,7 +588,8 @@ export function Field({
   const Rotulo = group ? 'legend' : 'span';
   return (
     <Envoltorio className="block min-w-0">
-      <Rotulo className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
+      {/* 18 px, el alto de una etiqueta «Configurado»: así el campo de al lado queda a la misma altura */}
+      <Rotulo className="mb-1.5 flex min-h-[18px] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
       {children}
       {error ? (
         <span className="mt-1 flex items-center gap-1 text-xs text-err">
@@ -678,7 +679,8 @@ export function EditorBar({
     <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
         <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-        <span className="truncate">{dirtyLabel}</span>
+        {/* En un móvil estrecho no cabe junto a los dos botones: queda el punto, y el texto para el lector de pantalla */}
+        <span className="line-clamp-2 leading-4 max-[379px]:sr-only">{dirtyLabel}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
         {dirty && onDiscard && (
@@ -1052,19 +1054,26 @@ export function ConfirmModal({
 }
 
 // ---------- Tabs ----------
+/** Identificadores de una pestaña y de su panel, para relacionarlos. */
+export const idsPestana = (key: string) => ({ pestana: `pestana-${key}`, panel: `panel-${key}` });
+
 /** Tabs 13px con subrayado de 2px animado (transición de left/width). */
 export function Tabs({
   tabs,
   active,
   onChange,
   enPagina,
+  conPanel,
   className,
 }: {
-  tabs: { key: string; label: string }[];
+  /** `pendiente`: la pestaña tiene cambios sin guardar, y se marca aunque esté abierta otra. */
+  tabs: { key: string; label: string; pendiente?: boolean }[];
   active: string;
   onChange: (key: string) => void;
   /** Bajo el título de una página: la primera pestaña empieza en su misma vertical. */
   enPagina?: boolean;
+  /** Cada pestaña abre un panel con `idsPestana`: el lector de pantalla los relaciona. */
+  conPanel?: boolean;
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -1099,10 +1108,26 @@ export function Tabs({
     return () => cambios.disconnect();
   }, [active, tabKeys]);
 
+  // Flechas, Inicio y Fin mueven el foco; Intro o la barra espaciadora abren la pestaña. Abrirla al
+  // pasar por ella llenaría el historial del navegador, porque muchas viven en la dirección.
+  const moverFoco = (e: React.KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt y flecha es «Atrás» en el navegador.
+    const i = tabs.findIndex((t) => t.key === (e.target as HTMLElement).dataset.tabKey);
+    const destino = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (i < 0 || destino === undefined) return;
+    e.preventDefault();
+    const { key } = tabs[(destino + tabs.length) % tabs.length];
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-tab-key="${CSS.escape(key)}"]`)?.focus();
+  };
+
+  // Una sola parada del tabulador: la pestaña abierta.
+  const conFoco = tabs.some((t) => t.key === active) ? active : tabs[0]?.key;
+
   return (
     <div
       ref={listRef}
       role="tablist"
+      onKeyDown={moverFoco}
       style={mascara}
       className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line [scrollbar-width:none]', !enPagina && 'px-2', className)}
     >
@@ -1110,8 +1135,11 @@ export function Tabs({
         <button
           key={t.key}
           data-tab-key={t.key}
+          id={conPanel ? idsPestana(t.key).pestana : undefined}
           role="tab"
           aria-selected={active === t.key}
+          aria-controls={conPanel && active === t.key ? idsPestana(t.key).panel : undefined}
+          tabIndex={conFoco === t.key ? 0 : -1}
           onClick={() => onChange(t.key)}
           className={cx(
             // La fila desplaza en horizontal y recorta lo que sobresale: el
@@ -1122,6 +1150,7 @@ export function Tabs({
           )}
         >
           {t.label}
+          {t.pendiente && <span role="img" aria-label="(cambios sin guardar)" className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warn align-middle" />}
         </button>
       ))}
       {bar && (
