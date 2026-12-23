@@ -59,7 +59,8 @@ export const finPrevisto = (workspaceId: string): FilaPrevisto | undefined =>
 /** El fin del contrato para quien lo mira desde fuera (el Área de clientes): el que ya ha llegado o el que tiene fecha. */
 export function finParaCliente(workspaceId: string): { at: number; ended: boolean; downloadUntil: number } | null {
   const at = finDeContrato(workspaceId);
-  if (at !== null) return { at, ended: true, downloadUntil: finDeDescarga(workspaceId)! };
+  // Terminado antes de existir el corte, sus servicios siguen en marcha hasta que alguien lo revise: no se le dice lo contrario.
+  if (at !== null) return corteDeCuenta(workspaceId) === 'contrato' ? { at, ended: true, downloadUntil: finDeDescarga(workspaceId)! } : null;
   const previsto = finPrevisto(workspaceId)?.fin_at;
   return previsto === undefined ? null : { at: previsto, ended: false, downloadUntil: previsto + DIAS_DESCARGA * DIA_MS };
 }

@@ -486,6 +486,7 @@ describe('contratos terminados antes de este cambio', () => {
     await tareas();
     expect(estado(c)).toMatchObject({ web: true, correo: true });
     expect(correos(c, 'legal_fin_contrato')).toEqual([]);
+    expect(await area(c)).toBeNull();
     expect(contratosPorRevisar().filter((x) => x.id === c.ws.id)).toMatchObject([{ motivo: 'en_marcha' }]);
     const p = (await listarPendientes()).pendientes.filter((x) => x.cuenta?.id === c.ws.id && x.id.startsWith('fin-contrato'));
     expect(p.map((x) => x.tipo)).toEqual(['contrato_con_servicios']);
