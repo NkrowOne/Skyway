@@ -1334,7 +1334,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
-| `respuestas` | `captacion_respuestas` y `captacion_envio` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
+| `respuestas` | `captacion_respuestas`, `captacion_envio` y `envio_comercial_permisos` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -3990,6 +3990,52 @@ definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuent
 como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
 si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
+
+**El freno del envío a negocios** (`enviocomercial.ts`, `enviocomercialparadas.ts`,
+`enviocomercialtopes.ts`, `listasbloqueo.ts`; Eduardo y Ventas, 23-12-2026). Un
+solo estado, en marcha o detenido, para los dos servidores que envían: el principal,
+donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
+
+- Quien envía pide permiso para cada negocio. En ese momento se leen los tres
+  buzones, se consultan las listas de bloqueo y se cuentan los topes del día y de
+  la semana. Lo que no se puede comprobar es un «no», y se recupera al volver a
+  contestar: no es una parada y nadie tiene que levantarla.
+- Contar y apuntar el permiso van en la misma transacción. Pedir otra vez el mismo
+  negocio (la orden se cortó) no gasta otro. Quien ya tiene su propuesta o está de
+  baja no obtiene permiso; un dominio que no recibe correo, tampoco.
+- Entre dos correos del mismo servidor pasan tres minutos (`ENTRE_CORREOS_MS`), y como
+  mucho la mitad del día va al mismo servicio de correo (Google, Microsoft…), que sale
+  del registro MX del dominio de quien lo recibe.
+- Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
+  (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
+  un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no
+  autoriza ningún envío.
+- Las listas (Spamhaus, SpamCop y Barracuda, y la de dominios de Spamhaus) se
+  consultan antes de enviar, con 15 minutos de validez, y cada 6 horas. Cada una
+  tiene que reconocer primero su propio valor de prueba: si no, «sin respuesta».
+
+| Lo que ocurre | Qué se detiene | Quién lo reanuda |
+|---|---|---|
+| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
+| Aviso de netcup, el proveedor del servidor principal: lo apunta quien lo ha leído (`causa: 'netcup'`, con `confirmado`) | Todo. **El principal queda cerrado para siempre** a los correos a negocios (Legal) | Solo el servidor aparte: una persona, con la conformidad de Legal. No hay ninguna ruta que abra el principal |
+| Un correo de netcup que habla de abuso o de bloqueo, o un aviso sobre el servidor aparte | Todo | Una persona, con la conformidad de Legal |
+| Una dirección o el dominio en una lista; un rechazo por reputación; una prueba en correo no deseado; retrasos en dos días de catorce | Todo | Una persona, con la conformidad de Ciberseguridad |
+| Dos devueltos de los últimos cuarenta | Siete días, y un paso menos durante cuatro semanas | Automático |
+| Un devuelto o un retraso | El resto del día; con un retraso, la mitad la semana siguiente | Automático |
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/captacion/envio?comprobar=1` | El estado, las paradas, las listas y, por servidor, si puede enviar, por qué no y cuántos quedan. `comprobar=1` lee y consulta ahora. Sin lo que ha escrito una persona. |
+| `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
+| `POST /api/captacion/envio/detener` | `{ causa, detalle?, confirmado? }`; `netcup` sin confirmar, `409 confirmar`. La clave de captación, la de los agentes o el panel de Nubimio. |
+| `GET /api/captacion-admin/envio` | Lo mismo que la primera, sin comprobar y completo. |
+| `POST /api/captacion-admin/envio/reanudar` | Solo una persona con su sesión: `{ paradas, nota, conformes }`. Levanta las que ha visto; si entretanto llega otra, `409 parada_nueva`. Las que tienen fecha no se acortan. |
+| `PUT /api/captacion-admin/envio/servidor-nuevo` | Administrador: `{ ip }` del servidor aparte. Con `null`, ese servidor no envía. |
+| `GET /api/public/envio-comercial` | Sin clave: `{"estado":"en_marcha"}` o `{"estado":"detenido"}`, nada más. La pregunta el servidor aparte antes de cada envío; cualquier otra respuesta es para él «detenido». |
+
+Una parada avisa con una alerta crítica (`envio_comercial`), no se borra y nunca
+lleva quién escribió ni qué dijo. El mismo hecho no detiene dos veces. Pruebas:
+`server/test/envio-comercial.test.ts`.
 
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del

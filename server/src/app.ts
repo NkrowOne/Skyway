@@ -87,6 +87,7 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { envioComercialRoutes } from './routes/enviocomercial';
 import { agentesRoutes } from './routes/agentes';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
@@ -466,6 +467,7 @@ export function buildApp(): FastifyInstance {
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
+  app.register(envioComercialRoutes);
   app.register(encargosWebRoutes);
   app.register(agentesRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.

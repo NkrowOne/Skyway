@@ -16,6 +16,7 @@ import { auditSystem } from './audit';
 import { normalizarCorreo } from './captacionbajas';
 import { Correo, ajuste, anotarLectura, correosDesde, oportunidadDe, pideBaja, registrarBajaDe } from './captacionrespuestas';
 import { getCaptacionOportunidad, insertAlert, marcarCaptacionRespondio, negocioAll, negocioGet, negocioRun } from './db';
+import { vigilarCorreo, vigilarDevuelto } from './enviocomercialparadas';
 import { id as newId } from './util';
 
 const DIA_MS = 86_400_000;
@@ -73,6 +74,9 @@ function avisar(tipo: 'rebote' | 'persona', slug: string | null): void {
 /** Clasifica un correo y lo apunta una sola vez. */
 function tratar(c: Correo, buzon: string): void {
   if (c.de === buzon || negocioGet('SELECT 1 AS n FROM captacion_envio WHERE jmap_id = ?', c.id)) return;
+  // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
+  if (tipoDeEntrega(c)) vigilarDevuelto(c);
+  else vigilarCorreo('envio', c, true);
   let tipo: TipoCorreoEnvio = tipoDeEntrega(c) ?? (c.automatico ? 'automatica' : 'persona');
   const de = normalizarCorreo(c.de);
   const slug = tipo === 'rebote' || tipo === 'retraso' ? negocioDelAviso(c, buzon) : tipo === 'persona' && de ? oportunidadDe(de) : null;

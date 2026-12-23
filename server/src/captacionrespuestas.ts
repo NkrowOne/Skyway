@@ -44,6 +44,7 @@ import {
   setSetting,
   transaction,
 } from './db';
+import { vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
@@ -692,6 +693,8 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
   const nuestra = deCasa(c);
   if (nuestra && esRemitentePropio(c.de) && apuntarAvisoPropio(uso, c)) return;
+  // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
+  if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
   const de = normalizarCorreo(c.de);
@@ -777,12 +780,22 @@ async function cerrarAvisosAnteriores(uso: UsoBuzon): Promise<void> {
   setSetting(claveAnteriores(uso), String(Date.now()));
 }
 
-let lecturaEnCurso = false;
+let lecturaEnCurso: Promise<void> | null = null;
+let lecturaSiguiente: Promise<void> | null = null;
 
-/** Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. */
-export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
-  if (lecturaEnCurso) return;
-  lecturaEnCurso = true;
+/**
+ * Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. Quien la pide mientras
+ * hay otra en marcha espera y lee de nuevo: necesita lo que ha llegado hasta ahora.
+ */
+export function respuestasCaptacionTick(now?: number): Promise<void> {
+  if (!lecturaEnCurso) return (lecturaEnCurso = leerBuzones(now ?? Date.now()).finally(() => (lecturaEnCurso = null)));
+  return (lecturaSiguiente ??= lecturaEnCurso.then(() => {
+    lecturaSiguiente = null;
+    return respuestasCaptacionTick(now);
+  }));
+}
+
+async function leerBuzones(now: number): Promise<void> {
   try {
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
@@ -803,8 +816,6 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
     if (!estadoIaInterna().disponible) await avisarNuevas(now);
   } catch (err) {
     console.warn(`[captación] no se ha podido avisar de las respuestas: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    lecturaEnCurso = false;
   }
 }
 

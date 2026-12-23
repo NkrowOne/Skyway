@@ -83,7 +83,7 @@ const MAX_CLAVES_VIVAS = 3;
 const DIA_MS = 86_400_000;
 
 /** Como el `crearSlug` de la herramienta: a-z, 0-9 y guiones, hasta 40. */
-const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /** Para la actividad: qué credenciales siguen activas en Mailway. */
 function avisoSinRevocar(cuales: SinRevocar[]): string {
@@ -143,7 +143,7 @@ function vistaClave(k: CaptacionKeyRow) {
 }
 
 /** La clave de la herramienta, la de los agentes o un administrador; las claves ya pasaron por su lista cerrada en `app.ts`. */
-async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
+export async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
   if (req.captacion || req.agente) return;
   return requireAdmin(req, reply);
 }
@@ -156,7 +156,7 @@ async function puedeLeerRespuestas(req: FastifyRequest, reply: FastifyReply) {
 }
 
 /** Una persona con su sesión: del navegador o del panel de Nubimio. Un token de API no vale. */
-async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
+export async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
   await requireAdmin(req, reply);
   if (reply.sent) return;
   if (req.authMethod !== 'cookie' && req.authMethod !== 'gestion') {
@@ -165,7 +165,7 @@ async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
 }
 
 /** Auditoría con quién actuó: la clave de la herramienta o la persona. */
-function anotar(req: FastifyRequest, accion: string, target: { type: string; id: string; detail?: string }) {
+export function anotarCaptacion(req: FastifyRequest, accion: string, target: { type: string; id: string; detail?: string }) {
   const key = req.captacion;
   audit(req, accion, target, key ? actorCaptacion(key) : undefined);
 }
@@ -239,7 +239,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         no_contactar: yaDeBaja,
       });
       if (creada || actual?.estado !== row.estado) {
-        anotar(req, creada ? 'captacion_oportunidad_creada' : 'captacion_oportunidad_estado', {
+        anotarCaptacion(req, creada ? 'captacion_oportunidad_creada' : 'captacion_oportunidad_estado', {
           type: 'captacion_oportunidad',
           id: slug,
           detail: row.estado,
@@ -270,7 +270,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (slug && !getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const registradas = registrarBaja({ slug, correos: correos as string[], dominios: dominios as string[] });
       // Ni correos ni dominios en la auditoría: solo cuántos y de qué oportunidad.
-      anotar(req, 'captacion_baja', {
+      anotarCaptacion(req, 'captacion_baja', {
         type: 'captacion_baja',
         id: slug ?? '-',
         detail: `${correos.length} correo(s), ${dominios.length} dominio(s)${parsed.data.motivo ? ` · ${parsed.data.motivo}` : ''}`,
@@ -326,7 +326,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (slug && !getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const f = atenderRespuesta(id, slug);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      anotarCaptacion(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
       return { ok: true };
     });
 
@@ -335,7 +335,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const { slug } = req.params as { slug: string };
       if (!getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const nueva = marcarCaptacionRespondio(slug, Date.now());
-      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
+      if (nueva) anotarCaptacion(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
       return { ok: true, nueva };
     });
   });
@@ -430,7 +430,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (!asignarNegocio(f.id, body.data.slug)) {
         return reply.code(409).send({ error: 'Esta respuesta ya tiene negocio o no es de una propuesta.', code: 'ya_asignada' });
       }
-      anotar(req, 'captacion_respuesta_asignada', { type: 'captacion_respuesta', id: f.id, detail: body.data.slug });
+      anotarCaptacion(req, 'captacion_respuesta_asignada', { type: 'captacion_respuesta', id: f.id, detail: body.data.slug });
       return { ok: true };
     });
 
@@ -446,14 +446,14 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         if (err instanceof RespuestasError) return reply.code(502).send({ error: err.message, code: 'buzon' });
         throw err;
       }
-      anotar(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: `${f.slug ?? f.uso}${body.data.excepcionBaja ? ' (de baja: caso legal)' : ''}` });
+      anotarCaptacion(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: `${f.slug ?? f.uso}${body.data.excepcionBaja ? ' (de baja: caso legal)' : ''}` });
       return { ok: true };
     });
 
     persona.post('/api/captacion-admin/respuestas/:id/atendida', async (req, reply) => {
       const f = atenderRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      anotarCaptacion(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
       return { ok: true };
     });
 
@@ -478,7 +478,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         registrarBajaDe(f.slug, de);
         marcarRespuestaBaja(f.id);
       }
-      anotar(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
+      anotarCaptacion(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
       return { ok: true };
     });
   });
