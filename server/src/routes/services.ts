@@ -407,6 +407,8 @@ const patchSchema = z.object({
         .optional(),
       // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
       analitica: z.enum(['propia']).nullable().optional(),
+      // Reseñas de Google (docs/RESENAS-GOOGLE.md): solo un administrador, que comprueba el sector.
+      resenasGoogle: z.boolean().optional(),
       stopCommand: z.string().trim().max(1000, 'El comando al parar admite hasta 1000 caracteres.').nullable().optional(),
     })
     .optional(),
@@ -871,6 +873,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'analitica' && !isAdmin && (value ?? undefined) !== oldCfg.analitica) {
           return reply.code(403).send({ error: 'La analítica completa la activa un administrador.' });
         }
+        if (key === 'resenasGoogle' && !isAdmin && !!value !== !!oldCfg.resenasGoogle) {
+          return reply.code(403).send({ error: 'Las reseñas de Google las activa un administrador.' });
+        }
         // Solo para webs propias: una cuenta con un contrato aceptado o firmado es la de un cliente.
         if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && esCuentaDeCliente(found.project.workspace_id)) {
           return reply.code(409).send({ error: 'Esta web es de la cuenta de un cliente. La analítica completa solo se activa en webs propias.' });
@@ -918,7 +923,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.
-        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica'].includes(key)) continue;
+        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica', 'resenasGoogle'].includes(key)) continue;
         if (found.service.type !== 'database' && ['backupSchedule', 'backupRetention'].includes(key)) continue;
         // Un servicio git siempre escucha en un puerto: null no lo borra.
         if (key === 'port' && value === null && found.service.type === 'git') continue;
@@ -1201,6 +1206,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'service_analitica', { type: 'service', id, detail: `${updated.name}: ${newCfg.analitica ? 'activada' : 'desactivada'}` });
       // Sin esperar al minuto siguiente. Si falla, lo repite la próxima vuelta.
       void medicionTick().catch(() => undefined);
+    }
+    if (!!newCfg.resenasGoogle !== !!oldCfg.resenasGoogle) {
+      audit(req, 'service_resenas', { type: 'service', id, detail: `${updated.name}: ${newCfg.resenasGoogle ? 'activadas' : 'desactivadas'}` });
     }
     if (cambiaOrigenGit) {
       audit(req, 'service_git_origin', {

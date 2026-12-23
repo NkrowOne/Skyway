@@ -77,6 +77,7 @@ import { timelineRoutes } from './routes/timeline';
 import { serverRoutes } from './routes/servers';
 import { portalActividadRoutes } from './routes/portalactividad';
 import { analiticaRoutes } from './routes/analitica';
+import { portalResenasRoutes, resenasAdminRoutes, resenasPublicasRoutes } from './routes/resenasgoogle';
 import { portalVisitasRoutes, visitasRoutes } from './routes/visitas';
 import { exportacionesRoutes } from './routes/exportaciones';
 import { supresionRoutes } from './routes/supresion';
@@ -449,6 +450,9 @@ export function buildApp(): FastifyInstance {
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
   app.register(portalVisitasRoutes);
+  app.register(portalResenasRoutes);
+  app.register(resenasPublicasRoutes);
+  app.register(resenasAdminRoutes);
   app.register(visitasRoutes);
   app.register(analiticaRoutes);
   app.register(exportacionesRoutes);

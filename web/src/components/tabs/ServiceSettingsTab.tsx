@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, BarChart3, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, Star, X } from 'lucide-react';
 import { api } from '../../api';
 import {
   AutoDeployStatus,
@@ -108,6 +108,7 @@ interface FormState {
   autoImportEnv: boolean;
   visitas: boolean;
   analitica: boolean;
+  resenasGoogle: boolean;
   healthcheckPath: string;
   replicas: string;
   volumePaths: string[];
@@ -146,6 +147,7 @@ function formFromService(service: Service): FormState {
     autoImportEnv: cfg.autoImportEnv !== false,
     visitas: !!cfg.visitas,
     analitica: cfg.analitica === 'propia',
+    resenasGoogle: !!cfg.resenasGoogle,
     healthcheckPath: cfg.healthcheckPath ?? '',
     replicas: String((cfg as any).replicas ?? 1),
     volumePaths: ((cfg as any).volumes ?? []).map((v: { containerPath: string }) => v.containerPath),
@@ -304,7 +306,7 @@ export default function ServiceSettingsTab({
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
               visitas: form.visitas,
-              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null } : {}),
+              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null, resenasGoogle: form.resenasGoogle } : {}),
             }
           : {}),
       };
@@ -651,6 +653,25 @@ export default function ServiceSettingsTab({
                 </span>
               </label>
             )}
+          </SectionCard>
+        )}
+
+        {!isDb && isAdmin && form.domains.length > 0 && (
+          <SectionCard icon={<Star size={14} aria-hidden />} iconClass="text-txt" title="Reseñas de Google">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={form.resenasGoogle}
+                onChange={(e) => set('resenasGoogle', e.target.checked)}
+                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Mostrar las reseñas en la web</span>
+                <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                  El cliente elige su negocio en el Área de clientes. No se activan en salud, abogacía ni notarías.
+                </span>
+              </span>
+            </label>
           </SectionCard>
         )}
 

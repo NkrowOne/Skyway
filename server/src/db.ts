@@ -51,6 +51,7 @@ import {
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
+import { crearTablasDeResenas } from './resenasgoogleesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
@@ -1249,6 +1250,8 @@ export function initDb(): void {
   ensureQontoSchema();
   // Visitas de las webs alojadas: totales por día (visitas.ts).
   crearTablasDeVisitas(db);
+  // Reseñas de Google: la ficha de cada web y los usos del día (resenasgoogle.ts).
+  crearTablasDeResenas(db);
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
   crearIndicesDeClaves(db);
 }

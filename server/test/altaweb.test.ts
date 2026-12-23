@@ -787,6 +787,7 @@ describe('aviso legal de la web', () => {
     expect(fueraDelModelo('<iframe src="https://mapa.test">')).toContain('incrustado');
     expect(fueraDelModelo('<script src="https://otra.test/a.js"></script>')).toContain('otra web');
     expect(fueraDelModelo('document.cookie = "a=1"')).toContain('cookies');
+    expect(fueraDelModelo('<section data-cookies-bloque="resenas" hidden>')).toContain('aviso de cookies');
     expect(fueraDelModelo('<script src="sitio.js" defer></script><a href="https://otra.test">x</a>')).toBeNull();
     // Lo que se descarga de otra web le da la IP del visitante, venga de donde venga.
     for (const externo of [

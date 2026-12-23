@@ -962,6 +962,8 @@ export interface GitConfig {
   visitasSolo?: string[];
   /** Analítica completa, con aviso de cookies: solo webs propias y solo la cambia un administrador. */
   analitica?: 'propia' | null;
+  /** La web muestra las reseñas de Google de su negocio; solo lo cambia un administrador. */
+  resenasGoogle?: boolean;
   /** Importar el .env del repositorio al desplegar; ausente = activado. */
   autoImportEnv?: boolean;
   /** Última importación del .env del repositorio (sin valores). */

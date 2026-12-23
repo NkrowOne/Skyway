@@ -154,6 +154,8 @@ export interface GitConfig {
   visitasSolo?: string[];
   /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
   analitica?: 'propia';
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -287,6 +289,8 @@ export interface ImageConfig {
   visitasSolo?: string[];
   /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
   analitica?: 'propia';
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;

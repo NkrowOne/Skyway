@@ -1,0 +1,112 @@
+/**
+ * Reseñas de Google en las webs (`resenasgoogle.ts`): lo que pide la web de un
+ * negocio, la elección de su ficha desde el Área de clientes y la clave de
+ * Google Maps, que solo se escribe.
+ */
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { guardarSecreto, secretoIlegible } from '../ajustessecretos';
+import { audit } from '../audit';
+import { requireAdmin, requireSession } from '../auth';
+import { listWorkspaceProjects } from '../db';
+import { FalloEnlace, placeIdDeEnlace } from '../enlacegoogle';
+import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
+import { rateLimit } from '../ratelimit';
+import {
+  CLAVE_MAPS_RE, RUTA_RESENAS, TOPE_DIARIO, enlaceDeFicha, fichaDe, guardarFicha, hayClaveDeMapas, quitarFicha, resenasParaLaWeb, usosDeHoy,
+  webDeLaCuenta, websConResenas,
+} from '../resenasgoogle';
+import type { ServiceRow } from '../types';
+
+const FALLO: Record<FalloEnlace, string> = {
+  no_es_google: 'Ese enlace no es de Google Maps. Abre tu negocio en Google Maps, pulsa «Compartir» y copia el enlace.',
+  sin_ficha: 'El enlace no lleva a un negocio concreto. Abre la ficha de tu negocio en Google Maps, pulsa «Compartir» y copia el enlace.',
+  sin_respuesta: 'Google no ha respondido. Vuelve a intentarlo en unos minutos.',
+};
+
+const enlaceSchema = z.object({ link: z.string().trim().min(1).max(3000) }).strict();
+const claveSchema = z.object({ key: z.string().trim().regex(CLAVE_MAPS_RE, 'La clave de Google Maps empieza por «AIza» y tiene 39 caracteres.') }).strict();
+
+function vista(s: ServiceRow) {
+  const ficha = fichaDe(s.id);
+  return {
+    id: s.id,
+    name: s.name,
+    domain: ((s.config as { domains?: string[] }).domains ?? [])[0] ?? '',
+    listing: ficha ? { url: enlaceDeFicha(ficha.place_id), chosenAt: ficha.elegida_at } : null,
+  };
+}
+
+/** Pública: la pide la web de un negocio, y Traefik solo la lleva desde sus dominios. */
+export async function resenasPublicasRoutes(app: FastifyInstance): Promise<void> {
+  // Una sola conexión no puede agotar los usos del día de las demás webs.
+  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas:${req.ip}` });
+  app.get(RUTA_RESENAS, { preHandler: limite }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const sitio = req.headers['sec-fetch-site'];
+    const datos = sitio === undefined || sitio === 'same-origin' ? resenasParaLaWeb(req.host) : null;
+    return datos ?? reply.code(204).send();
+  });
+}
+
+export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook('onRequest', portalAuth);
+  const base = '/api/portal/accounts/:ws/reviews';
+  const suya = (req: { params: unknown; portalWorkspace?: { id: string } | null }) =>
+    webDeLaCuenta((req.params as { id: string }).id, req.portalWorkspace!.id);
+
+  app.get(base, { preHandler: requirePortalOwner }, async (req) => ({
+    // Sin la clave de Google no se puede mostrar nada: la web no ofrece el apartado.
+    available: hayClaveDeMapas(),
+    sites: websConResenas(listWorkspaceProjects(req.portalWorkspace!.id)).map(vista),
+  }));
+
+  const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas-enlace:${req.portalWorkspace?.id ?? req.ip}`, code: 'rate_limited' });
+  app.put(`${base}/:id`, { preHandler: [requirePortalOwner, limite] }, async (req, reply) => {
+    const web = suya(req);
+    if (!web) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
+    const body = enlaceSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'validation', 'Pega el enlace de tu negocio en Google Maps.');
+    const r = await placeIdDeEnlace(body.data.link);
+    if ('fallo' in r) return portalError(reply, r.fallo === 'sin_respuesta' ? 502 : 400, r.fallo === 'sin_respuesta' ? 'google_unreachable' : 'link_invalid', FALLO[r.fallo]);
+    // Se ha esperado a Google: la web puede haberse eliminado mientras tanto.
+    if (!suya(req)) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
+    guardarFicha(web.id, r.placeId);
+    portalAudit(req, 'portal_resenas_elegida', { type: 'service', id: web.id, detail: web.name });
+    return vista(web);
+  });
+
+  app.delete(`${base}/:id`, { preHandler: requirePortalOwner }, async (req, reply) => {
+    const web = suya(req);
+    if (!web) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
+    if (quitarFicha(web.id)) portalAudit(req, 'portal_resenas_quitada', { type: 'service', id: web.id, detail: web.name });
+    return vista(web);
+  });
+}
+
+export async function resenasAdminRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook('preHandler', requireAdmin);
+  const estado = () => ({
+    configured: hayClaveDeMapas(),
+    unreadable: secretoIlegible('google.mapsKey'),
+    usedToday: usosDeHoy(),
+    dailyLimit: TOPE_DIARIO,
+    sites: websConResenas().map((s) => ({ ...vista(s), projectId: s.project_id })),
+  });
+
+  app.get('/api/google-reviews', async () => estado());
+
+  app.put('/api/google-reviews/key', { preHandler: requireSession }, async (req, reply) => {
+    const body = claveSchema.safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? 'La clave no es válida.' });
+    guardarSecreto('google.mapsKey', body.data.key);
+    audit(req, 'resenas_clave_guardada', { type: 'settings', id: 'google-maps' });
+    return estado();
+  });
+
+  app.delete('/api/google-reviews/key', { preHandler: requireSession }, async (req) => {
+    guardarSecreto('google.mapsKey', null);
+    audit(req, 'resenas_clave_eliminada', { type: 'settings', id: 'google-maps' });
+    return estado();
+  });
+}
