@@ -122,6 +122,8 @@ export function aplicarVariablesBot(nuevaClave?: string): ResultadoVariables {
   if (token) valores.WHATSAPP_TOKEN = token;
   if (appSecret) valores.WHATSAPP_APP_SECRET = appSecret;
   if (a.phoneNumberId) valores.WHATSAPP_PHONE_NUMBER_ID = a.phoneNumberId;
+  // Para publicar en Meta el formulario de cambios.
+  if (a.wabaId) valores.WHATSAPP_WABA_ID = a.wabaId;
   const url = skywayPublicUrl();
   if (url) valores.SKYWAY_URL = url;
   if (nuevaClave) valores.SKYWAY_WHATSAPP_KEY = nuevaClave;
