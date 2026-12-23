@@ -294,7 +294,7 @@ const TIPO_ALERTA: Record<string, string> = {
   quote_changes_requested: 'Cambios solicitados en un presupuesto',
   quote_transfer_notified: 'Transferencia comunicada por el cliente',
   quote_paid: 'Pago recibido',
-  trabajo_pagado: 'Trabajo pagado por hacer',
+  trabajo_pagado: 'Trabajo pagado pendiente',
   quote_provision_failed: 'Activación fallida',
   request_new: 'Solicitud nueva',
   portal_invoice_transfer_notified: 'Transferencia comunicada por el cliente',

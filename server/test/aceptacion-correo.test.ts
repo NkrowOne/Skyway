@@ -40,7 +40,7 @@ import { hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { setBillingAutomation } from '../src/billingsettings';
-import { closeDb, getInvoice, initDb, insertPortalKey, negocioGet, negocioRun, updateWorkspace } from '../src/db';
+import { closeDb, getInvoice, initDb, insertAlert, insertPortalKey, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, createQuote, getQuote, quotePublicUrl, quotesTick, saveQuoteSettings, sendQuote } from '../src/quotes';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
@@ -253,6 +253,25 @@ describe('correo de aceptación', () => {
       } finally {
         correo.falla = false;
       }
+    });
+
+    it('si después sale, el aviso se cierra', async () => {
+      correo.falla = true;
+      const q = await presupuestoEnviado('tarde@cliente.test');
+      const abierto = () => negocioGet('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL', `quote:${q.id}:confirmation_failed`);
+      try {
+        await aceptar(q);
+        await esperarCorreo('tarde@cliente.test');
+        // Las alertas son un doble en este fichero: se pone la que deja `avisarSinConfirmar`.
+        insertAlert({ severity: 'info', type: 'quote_confirmation_failed', title: 'Confirmación sin enviar', message: '', dedupe_key: `quote:${q.id}:confirmation_failed` });
+        await quotesTick(Date.now() + 7 * 60 * MIN);
+        expect(abierto()).toBeTruthy();
+      } finally {
+        correo.falla = false;
+      }
+      await quotesTick(Date.now() + 12 * 60 * MIN);
+      expect(fila(q.id)).toBeUndefined();
+      expect(abierto()).toBeUndefined();
     });
   });
 });

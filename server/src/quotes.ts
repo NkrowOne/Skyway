@@ -54,6 +54,7 @@ import {
   negocioGet,
   negocioRun,
   recordPlanChange,
+  resolveAlertsByDedupe,
   setSetting,
   transaction,
   updateWorkspace,
@@ -2131,11 +2132,16 @@ async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<
     });
     await aviso;
   }
-  if (r.enviada) return quitarPorConfirmar(quoteId);
+  if (r.enviada) {
+    resolveAlertsByDedupe(claveSinConfirmar(quoteId));
+    return quitarPorConfirmar(quoteId);
+  }
   const espera = ahora - pendiente.created_at;
   if (espera >= AVISO_SIN_CONFIRMAR_MS) await avisarSinConfirmar(q, r.error);
   if (espera >= PLAZO_CONFIRMAR_MS) quitarPorConfirmar(quoteId);
 }
+
+const claveSinConfirmar = (quoteId: string): string => `quote:${quoteId}:confirmation_failed`;
 
 /** El cliente tiene que recibir su confirmación en 24 horas: a las 6 sin conseguirlo, una persona se entera. Una vez. */
 async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
@@ -2151,7 +2157,7 @@ async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
     action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
     workspaceId: q.workspace_id,
     type: 'quote_confirmation_failed',
-    dedupeKey: `quote:${q.id}:confirmation_failed`,
+    dedupeKey: claveSinConfirmar(q.id),
   });
 }
 

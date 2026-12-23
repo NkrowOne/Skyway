@@ -17,16 +17,17 @@ import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
 import { notifyAdmin } from './brandmail';
 import { getInvoice, negocioGet } from './db';
+import { LINEA_TRASLADO } from './nombrescatalogo';
 import { alCobrarFactura, alCobrarPresupuesto } from './pagos';
 import { parseProvision, provisioningLines } from './provision';
 import { QuoteRow, acceptedContent, computeQuoteTotals, enlacePanel, fmtEur, getQuote, quienDetails } from './quotes';
 import { programarConfirmacionPago } from './routes/billing';
 
-/** Lo que se paga una vez y no tiene activación: alguien tiene que hacerlo. */
+/** Lo que se paga una vez y no tiene activación: alguien tiene que hacerlo. Un traslado de dominio tiene su propia fila en «Pendiente». */
 function trabajoPorHacer(q: QuoteRow): string[] {
   const { lines } = acceptedContent(q);
   const automaticas = new Set(provisioningLines(lines));
-  return lines.filter((l) => l.period === 'once' && l.unitCents > 0 && !automaticas.has(l)).map((l) => l.label);
+  return lines.filter((l) => l.period === 'once' && l.unitCents > 0 && !automaticas.has(l) && !l.label.startsWith(LINEA_TRASLADO)).map((l) => l.label);
 }
 
 /** Aviso a la administración de un presupuesto cobrado sin que interviniera nadie. Nunca lanza. */
@@ -42,7 +43,7 @@ export function avisarPagoRecibido(q: QuoteRow, medio: 'tarjeta' | 'transferenci
     preheader: `${c.customerName} ha pagado ${importe}.`,
     paragraphs: [
       `El cliente ha pagado el presupuesto **${como}**. El cobro ya está registrado.`,
-      ...(porHacer.length > 0 ? ['**Incluye trabajo que no se activa automáticamente.** Lo encontrarás en «Pendiente» hasta que resuelvas su alerta.'] : []),
+      ...(porHacer.length > 0 ? ['**Incluye trabajo que no se activa automáticamente.** Aparece en «Pendiente» hasta que resuelvas su alerta.'] : []),
     ],
     details: [
       ...quienDetails(c.customerName, q.workspace_id),
@@ -78,9 +79,9 @@ alCobrarPresupuesto((quoteId) => {
     severity: 'warning',
     workspaceId: q.workspace_id,
     type: 'trabajo_pagado',
-    title: `Trabajo pagado por hacer: ${q.number}`,
+    title: `Trabajo pagado pendiente: ${q.number}`,
     message: `${acceptedContent(q).customerName}: ${porHacer.join(' · ')}`.slice(0, 600),
-    explanation: 'El presupuesto está cobrado y esto no se activa automáticamente. Marca la alerta como resuelta cuando esté entregado.',
+    explanation: 'El presupuesto está cobrado e incluye trabajo que no se activa automáticamente. Marca la alerta como resuelta cuando esté entregado.',
     dedupeKey: `quote:${q.id}:trabajo`,
     // El correo del pago ya lo cuenta, y si no lo hay, el cobro lo ha registrado una persona.
     quiet: true,

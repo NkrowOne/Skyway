@@ -5190,9 +5190,10 @@ operación. Lo único que puede repetirse es un correo.
   cobro de un presupuesto lo registra el sistema (tarjeta, o transferencia leída
   de Qonto). La alerta pasa al historial al día siguiente. Quien registra el
   cobro a mano no lo recibe.
-- En «Pendiente», el **trabajo pagado por hacer**: las líneas de pago único sin
-  activación automática (una página más, una web a medida). Es la alerta
-  `trabajo_pagado`, interna, y sigue ahí hasta que alguien la resuelve.
+- En «Pendiente», el **trabajo pagado pendiente**: las líneas de pago único sin
+  activación automática (una página más, una web a medida), salvo el traslado de
+  un dominio, que tiene su propia fila. Es la alerta `trabajo_pagado`, interna, y
+  sigue ahí hasta que alguien la resuelve.
 - Al cliente, con `emailOnPaid` (Contabilidad → Ajustes → «Facturación
   automática» → «Confirmar al cliente cada pago»; apagado por defecto), «Hemos
   recibido tu pago» con la factura en PDF (`invoice_paid` en `mail_log`). No sale

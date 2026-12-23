@@ -205,6 +205,16 @@ describe('llega el pago de un presupuesto', () => {
     expect(abierta('trabajo_pagado', `quote:${q.id}:trabajo`)).toBeUndefined();
   });
 
+  it('un traslado de dominio tiene su propia fila en «Pendiente»: no sale dos veces', async () => {
+    const q = await aceptado(true, [PAGINA, { label: 'Traslado del dominio .com, con un año de renovación', qty: 1, unitCents: 1_500, taxRate: 21, period: 'once' }]);
+    await pagaConTarjeta(q);
+    expect(abierta('trabajo_pagado', `quote:${q.id}:trabajo`)?.message).toBe('Taller PRUEBA SL: Página adicional');
+    const solo = await aceptado(true, [{ label: 'Traslado del dominio .com, con un año de renovación', qty: 1, unitCents: 1_500, taxRate: 21, period: 'once' }]);
+    await pagaConTarjeta(solo);
+    expect(abierta('trabajo_pagado', `quote:${solo.id}:trabajo`)).toBeUndefined();
+    expect((await listarPendientes({ ahora: Date.now() })).pendientes.filter((p) => p.id === `traslado:${solo.id}`)).toHaveLength(1);
+  });
+
   it('sin activarlo, el cliente no recibe nada; la administración sí', async () => {
     setBillingAutomation({ emailOnPaid: false });
     const q = await aceptado();
@@ -220,7 +230,7 @@ describe('llega el pago de un presupuesto', () => {
     expect(abierta('quote_paid', `quote:${q.id}:paid`)).toBeTruthy();
     await pendientesTick(new Date(Date.now() + 25 * HORA));
     expect(abierta('quote_paid', `quote:${q.id}:paid`)).toBeUndefined();
-    const enBandeja = async () => (await listarPendientes({ ahora: Date.now() })).pendientes.find((p) => p.titulo === `Trabajo pagado por hacer: ${q.number}`);
+    const enBandeja = async () => (await listarPendientes({ ahora: Date.now() })).pendientes.find((p) => p.titulo === `Trabajo pagado pendiente: ${q.number}`);
     expect((await enBandeja())?.detalle).toContain('Página adicional');
     await api('POST', `/api/alerts/${abierta('trabajo_pagado', `quote:${q.id}:trabajo`)!.id}/resolve`, {});
     expect(await enBandeja()).toBeUndefined();
