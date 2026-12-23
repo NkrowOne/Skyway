@@ -29,10 +29,10 @@ export function lecturaDeCobros(facturas: readonly InvoiceRow[], nowMs = Date.no
 
 /** Por qué no se puede dar por impagada alguna de estas facturas, en una frase, o null. */
 export function pagoPorConfirmar(facturas: readonly InvoiceRow[], nowMs = Date.now()): string | null {
-  if (!transferenciasAlDia(nowMs)) return 'hace más de un día que no se leen bien los ingresos de Qonto';
+  if (!transferenciasAlDia(nowMs)) return 'la lectura de los ingresos de Qonto falla desde hace más de un día';
   for (const f of facturas) {
     const nombre = f.number ?? f.id;
-    if (sesionPorConsultar(f, nowMs)) return `Stripe lleva más de un día sin contestar y no se sabe si la factura ${nombre} está pagada`;
+    if (sesionPorConsultar(f, nowMs)) return `Stripe no responde desde hace más de un día y no es posible comprobar si la factura ${nombre} está pagada`;
     if (f.stripe_pending_session) return `Stripe tiene un pago de la factura ${nombre} en curso o sin conciliar`;
     const recibido = ingresosPorResolver(f.id).reduce((s, i) => s + i.importe_cents, 0);
     // Un pago de menos no detiene nada: el resto se sigue debiendo.
