@@ -547,6 +547,9 @@ bases y los ficheros de las webs.
   eliminado después no vuelve.
 - Una parcial de otra versión que no lleve su código (las de cada hora anteriores a
   #376) no se usa, y se dice.
+- Si la completa es de una versión que no sabe unirlas, `restaurar.sh` usa las
+  herramientas de la última copia de cada hora. Pasa cuando el servidor se actualiza
+  entre una y otra.
 - Con `--ejecucion` o `--fecha` se restaura justo esa copia, sin unir nada.
   `--solo-completa` hace lo mismo con la última.
 
