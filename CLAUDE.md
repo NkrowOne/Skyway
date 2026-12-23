@@ -254,7 +254,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   no se le escribe ni para confirmarlo; solo se sigue con un interés claro. El freno
   del envío (`enviocomercial.ts`) falla cerrado: lo que no se puede comprobar es un
   «no», reanudar es de una persona y subir un tope, de un PR con Ciberseguridad. Si tocas
-  la lista, actualiza `server/test/captacion.test.ts`.
+  la lista, actualiza `server/test/captacion.test.ts`. La Lista Robinson
+  (`listarobinson.ts`) cobra cada consulta: no añadas ninguna periódica ni reintentos, y
+  lo que no se sabe es `null`, nunca «no inscrito».
 - **Lectura del correo propio por los agentes** (`correoagentes.ts`,
   `textocorreo.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): solo
   los buzones de la empresa. Ningún texto de una persona sale sin pasar por la copia y su

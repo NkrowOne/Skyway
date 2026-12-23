@@ -297,6 +297,7 @@ server/src/
   trasreinicio.ts       lo que cayó con un reinicio y Docker no vuelve a encender; Traefik, siempre en marcha (§9.4)
   visitas.ts            visitas de las webs a partir del registro de accesos de Traefik ([VISITAS.md](VISITAS.md));
                         `visitasregla.ts`, qué webs y qué rutas se miden; `visitasesquema.ts`, sus dos tablas
+  listarobinson.ts      consulta a la Lista Robinson antes de escribir a un negocio (§6.9.2)
   resenasgoogle.ts      reseñas de Google en las webs ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)); `enlacegoogle.ts`, el enlace
                         que pega el cliente
   medidor.ts            proceso aparte que recibe la analítica completa ([ANALITICA.md](ANALITICA.md)); `medicion/`, lo
@@ -1370,6 +1371,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas`, `captacion_envio` y `envio_comercial_permisos` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
+| `lista_robinson` | `lista_robinson` | 3 años desde la consulta. Sin la dirección: su huella, el resultado y el comprobante cifrado |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -4030,6 +4032,7 @@ no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
 | `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
 | `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
 | `POST /api/captacion/dominios` | `{ dominios }`, de uno a diez → `{ resultados: [{ dominio, libre }] }`. Pregunta al registrador si se pueden registrar ahora, para proponer uno a un negocio sin web. No compra nada ni devuelve el precio. `libre: null` si no se ha podido saber; uno de precio especial sale como no libre. |
+| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
 
 Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
 administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
@@ -4038,6 +4041,29 @@ auditoría: `captacion_oportunidad_creada`, `captacion_oportunidad_estado` y
 `captacion_baja` (sin correos ni dominios, solo cuántos), con el actor
 `captación:<nombre de la clave>`, y `captacion_key_created` /
 `captacion_key_revoked`. Pruebas: `server/test/captacion.test.ts`.
+
+**Lista Robinson** (`listarobinson.ts`, `routes/listarobinson.ts`). Antes de escribir
+a un negocio cuyo titular es una persona hay que consultar si su dirección está en
+la Lista Robinson de Adigital (Ley Orgánica 3/2018, art. 23.4).
+
+- Las dos claves se ponen en «Área de clientes» → «Correos» → «Lista Robinson»
+  (`/client-area#lista-robinson`), solo con la sesión del navegador de un
+  administrador: `GET`, `PUT` (`{ claveAcceso, secreto }`) y `DELETE
+  /api/captacion-admin/lista-robinson`. Se comprueban antes de guardarlas, quedan
+  cifradas (§4) y nunca se devuelven. `400 clave_rechazada` si el servicio no las
+  acepta y `502 sin_respuesta` si no contesta: en los dos casos siguen las anteriores.
+- Al servicio solo le llega una huella SHA-256 de la dirección, normalizada como
+  dice su reglamento, en una petición firmada con AWS Signature V4.
+- **Cada dirección consultada se cobra**, y comprobar las claves cuenta como una: por
+  eso no se repite una consulta en treinta días (`DIAS_VALIDEZ`), hay un tope de 200
+  al día (`TOPE_DIARIO`) y «Conexiones» enseña lo último que respondió sin preguntar.
+- Falla cerrado: sin claves, sin respuesta, sin comprobante o con una respuesta que
+  no dice sí ni no, `inscrito` es `null` y no se escribe. Nunca se reintenta.
+- `lista_robinson` guarda la huella de la dirección (HMAC, como las bajas), el
+  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta.
+- Auditoría: `lista_robinson_consultada` (solo cuántas), `lista_robinson_conectada` y
+  `lista_robinson_quitada`. Pruebas: `server/test/lista-robinson.test.ts`, con los
+  ejemplos de la documentación oficial (1.3.1).
 
 **Respuestas a las propuestas** (`captacionrespuestas.ts`). Skyway lee por JMAP
 dos buzones, el de captación y el de soporte, para que ninguna sesión de agente
@@ -4536,7 +4562,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 
 Todo lo que Skyway usa de otros servicios en una lista (`/connections`): las claves
 de IA, Stripe, Qonto, Mailway, el correo saliente, los buzones que se leen,
-Cloudflare, Dondominio, GitHub, los canales de avisos, las copias externas, la web de
+la Lista Robinson, Cloudflare, Dondominio, GitHub, los canales de avisos, las copias externas, la web de
 Nubimio y WhatsApp. Cada una dice para qué sirve, su estado y abre su casilla. Nunca
 lleva una clave, ni entera ni en parte.
 

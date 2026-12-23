@@ -55,6 +55,11 @@ export function olvidarSecretoBajas(): void {
   secretoBajasEnMemoria = null;
 }
 
+/** Huella de una dirección consultada en la Lista Robinson. Con otro prefijo: no se puede cruzar con las bajas. */
+export function huellaRobinson(correoNormalizado: string): string {
+  return crypto.createHmac('sha256', secretoBajas()).update(`lista-robinson:${correoNormalizado}`).digest('hex');
+}
+
 /** Huella de una baja (HMAC-SHA-256): lo justo para reconocerla, no para saber de quién es. */
 export function huellaBaja(tipo: 'correo' | 'dominio', valorNormalizado: string): string {
   return crypto.createHmac('sha256', secretoBajas()).update(`captacion-baja:${tipo}:${valorNormalizado}`).digest('hex');
