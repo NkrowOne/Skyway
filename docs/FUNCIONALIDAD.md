@@ -4788,6 +4788,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     después, el periodo queda `caducado` y la alerta se cierra. El plazo es de 10
     días en los `.es` (Dondominio): después el registro elimina el dominio y queda
     libre. En los `.com` (Cloudflare) es de 30, cuando deja de funcionar.
+  - Antes de reclamar el pago o de dar el dominio por perdido se leen los cobros
+    (`lecturaDeCobros`): el cliente pudo pagar con el servidor parado.
   - Al caducar sin cobrar, un correo al cliente con la fecha límite para pagar, un
     día antes de que termine el plazo (`caducado_avisado_at`). Antes se pregunta al
     registrador: si ya consta renovado o trasladado, no se le dice que ha caducado.

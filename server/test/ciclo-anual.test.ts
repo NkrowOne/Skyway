@@ -47,6 +47,7 @@ import { recordatoriosRenovacionTick, renovacionesDominioTick, renovacionesTick 
 import { listarPendientes } from '../src/pendientes';
 import { getSupresion, pedirSupresion, supresionesTick } from '../src/supresion';
 import { terminarContrato } from '../src/fincontrato';
+import { olvidarLecturaParaPruebas } from '../src/transferencias';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -300,6 +301,28 @@ describe('cliente que no paga', () => {
       expect(e.text).not.toMatch(/no tienes que pagar|demás servicios no cambian/);
     }
     expect(alAdmin(c).at(-1)!.text).toContain('Si no se va a reclamar, emite su rectificativa.');
+  });
+
+  it('el servidor vuelve tras unas horas parado: sin haber leído los cobros, ni reclama ni da el dominio por perdido', async () => {
+    const c = cliente();
+    await vivirHasta(c.expira - 20 * DAY);
+    setSetting('qontoLogin', 'login');
+    setSetting('qontoBankAccountId', 'cuenta');
+    try {
+      // A 14 días de caducar, recién caducado y terminado el plazo para recuperarlo.
+      for (const dias of [7, 15, 10]) {
+        vi.setSystemTime(Date.now() + dias * DAY);
+        olvidarLecturaParaPruebas();
+        setSetting('qontoUltimaLectura', String(Date.now() - 3 * 3_600_000));
+        await ciclo();
+        expect(correos(c, c.dominio)).toHaveLength(0);
+        expect(alAdmin(c)).toHaveLength(0);
+      }
+    } finally {
+      setSetting('qontoLogin', '');
+    }
+    await vivirHasta(Date.now() + DAY);
+    expect(alAdmin(c).map((e) => e.subject)).toContain(`Dominio caducado sin pagar: ${c.dominio}`);
   });
 
   it('quien paga antes de la fecha límite del aviso recupera su .es', async () => {

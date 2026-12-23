@@ -28,6 +28,7 @@ import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
 import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { lecturaDeCobros } from './cobroporconfirmar';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
 import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
@@ -1088,6 +1089,10 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   //    pasada la gracia, se da por caducado.
   if (!factura) {
     if (nowMs < expira - (terminados ? AVISO_SIN_SERVICIOS_DIAS : AVISO_SIN_COBRO_DIAS) * DAY) return;
+    // Pudo pagar con el servidor parado: ni se le reclama ni se da por perdido hasta haber leído los cobros.
+    const emitida = d.workspace_id ? buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expira, 'issued') : null;
+    const porLeer = emitida ? getInvoice(emitida) : undefined;
+    if (porLeer && lecturaDeCobros([porLeer], nowMs) === 'esperar') return;
     if (!p) {
       p = abrirPeriodo(d, expira, 'sin_cobrar', null, nowMs) ?? undefined;
       if (!p) return;
