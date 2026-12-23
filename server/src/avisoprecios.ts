@@ -21,7 +21,7 @@ import { getSetting, getWorkspace, listUsers, negocioAll, setSetting } from './d
 import { channelsConfigured } from './notify';
 import { effectiveQuota, EffectiveQuota } from './quota';
 import { skywayPublicUrl } from './sso';
-import { AiModelPriceRow, AuditRow, InvoiceRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow, WorkspaceRow } from './types';
+import { AiModelPriceRow, AuditRow, BillingModel, ConsumptionMode, InvoiceRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow, UsageMeter, WorkspaceRow } from './types';
 
 export const ACCION_REBAJA = 'price_lowered';
 export const ASUNTO = 'Cambios que reducen un cobro';
@@ -32,7 +32,7 @@ const ESPERA_MAXIMA_MS = 10 * 60_000;
 /** Líneas en el aviso; el resto se cuenta y se ve en la auditoría. */
 const MAX_LINEAS = 20;
 
-const importe = (cents: number, moneda: string) => `${(cents / 100).toFixed(2).replace('.', ',')} ${moneda}`;
+export const importe = (cents: number, moneda: string) => `${(cents / 100).toFixed(2).replace('.', ',')} ${moneda === 'EUR' ? '€' : moneda}`;
 const PERIODO: Record<string, string> = { monthly: 'al mes', yearly: 'al año' };
 const alMes = (cents: number, interval: string) => (interval === 'yearly' ? cents / 12 : cents);
 
@@ -44,6 +44,25 @@ function rebajaDePrecio(antes: { cents: number; moneda: string; interval: string
   return baja || antes.moneda !== despues.moneda ? `precio ${texto(antes)} → ${texto(despues)}` : null;
 }
 
+// Quien lee el aviso no conoce los códigos de la base: cada valor, con el nombre que tiene en el panel.
+const COBRO: Record<BillingModel, string> = { flat_one_off: 'pago único', subscription: 'cuota', metered: 'por uso', tiered: 'por tramos' };
+export const formaDeCobro = (p: Pick<ProductRow, 'billing_model' | 'interval'>): string =>
+  p.billing_model === 'subscription' ? `cuota ${p.interval === 'yearly' ? 'anual' : 'mensual'}` : COBRO[p.billing_model];
+const MEDIDOR: Record<UsageMeter, string> = {
+  cpu_core_hour: 'CPU',
+  mem_gb_hour: 'RAM',
+  cpu_core_hour_overage: 'exceso de CPU',
+  mem_gb_hour_overage: 'exceso de RAM',
+  ai_tokens_in: 'IA, tokens de entrada',
+  ai_tokens_cache_in: 'IA, tokens en caché',
+  ai_tokens_out: 'IA, tokens de salida',
+  ai_requests: 'IA, peticiones',
+  ai_bytes: 'IA, bytes',
+  unit: 'unidad',
+};
+const medidor = (m: UsageMeter | null | undefined): string => (m ? MEDIDOR[m] : 'ninguno');
+const MODO: Record<ConsumptionMode, string> = { cerrado: 'cerrado', ampliable: 'ampliable', sin_tope: 'sin tope' };
+
 type Tramo = Pick<PriceTierRow, 'up_to' | 'unit_cents' | 'flat_cents'>;
 const tramos = (t: Tramo[]) => t.map((x) => `${x.up_to ?? 'resto'}: ${(x.unit_cents / 100).toFixed(2)}+${(x.flat_cents / 100).toFixed(2)}`).join(', ') || 'sin tramos';
 
@@ -51,7 +70,8 @@ export function rebajaDeProducto(antes: ProductRow, despues: ProductRow, tramosA
   const partes: string[] = [];
   const cobro = (p: ProductRow) => ({ cents: p.price_cents, moneda: p.currency, interval: p.billing_model === 'subscription' ? p.interval : null });
   if (antes.billing_model !== despues.billing_model) {
-    partes.push(`cobro ${antes.billing_model} ${importe(antes.price_cents, antes.currency)} → ${despues.billing_model} ${importe(despues.price_cents, despues.currency)}`);
+    const texto = (p: ProductRow) => `${formaDeCobro(p)} (${importe(p.price_cents, p.currency)})`;
+    partes.push(`${texto(antes)} → ${texto(despues)}`);
   } else {
     const precio = rebajaDePrecio(cobro(antes), cobro(despues));
     if (precio) partes.push(precio);
@@ -63,7 +83,7 @@ export function rebajaDeProducto(antes: ProductRow, despues: ProductRow, tramosA
     partes.push(`primera cuota ${antes.first_charge_months ?? 0} → ${despues.first_charge_months} meses`);
   }
   // Con otro medidor, o sin ninguno, el consumo de antes deja de cobrarse.
-  if ((antes.meter ?? null) !== (despues.meter ?? null)) partes.push(`medidor ${antes.meter ?? 'ninguno'} → ${despues.meter ?? 'ninguno'}`);
+  if ((antes.meter ?? null) !== (despues.meter ?? null)) partes.push(`medidor ${medidor(antes.meter)} → ${medidor(despues.meter)}`);
   if (antes.active && !despues.active) partes.push('activo → retirado de la venta');
   return partes;
 }
@@ -91,7 +111,7 @@ const cuotaDePlan = (p: PlanRow): EffectiveQuota => ({
 /** Cambios en un plan, para todas sus cuentas. */
 export function rebajaDePlan(antes: PlanRow, despues: PlanRow): string[] {
   const partes = [...rebajaDeCambioDePlan(antes, despues), ...masCuota(cuotaDePlan(antes), cuotaDePlan(despues))];
-  if (antes.consumption_mode !== despues.consumption_mode) partes.push(`modo de consumo ${antes.consumption_mode} → ${despues.consumption_mode}`);
+  if (antes.consumption_mode !== despues.consumption_mode) partes.push(`modo de consumo ${MODO[antes.consumption_mode]} → ${MODO[despues.consumption_mode]}`);
   return partes;
 }
 
@@ -120,7 +140,7 @@ export function rebajaDeCuenta(antes: WorkspaceRow, despues: WorkspaceRow, plan:
   const partes: string[] = [];
   if (descuento(despues) > descuento(antes)) partes.push(`descuento ${descuento(antes)} % → ${descuento(despues)} %`);
   partes.push(...masCuota(effectiveQuota(antes, plan), effectiveQuota(despues, plan)));
-  if (modo(antes) !== modo(despues)) partes.push(`modo de consumo ${modo(antes)} → ${modo(despues)}`);
+  if (modo(antes) !== modo(despues)) partes.push(`modo de consumo ${MODO[modo(antes)]} → ${MODO[modo(despues)]}`);
   if (despues.dunning_exempt && !antes.dunning_exempt) partes.push('exenta de la suspensión por impago');
   return partes;
 }

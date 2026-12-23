@@ -113,7 +113,8 @@ export async function ghFetch(path: string, req: GhRequest = {}): Promise<Respon
       const agotada = status === 429 || res.headers.get('x-ratelimit-remaining') === '0';
       if (agotada) {
         const cuando = wait ? ` Se reabre en ${wait > 90 ? `${Math.ceil(wait / 60)} min` : `${wait} s`}.` : '';
-        throw new GithubError(`GitHub ha limitado las peticiones de esta credencial (${status}).${cuando}`, status);
+        // Siempre como 429: con un 403, quien comprueba la credencial la daría por rechazada.
+        throw new GithubError(`GitHub ha limitado las peticiones de esta credencial (${status}).${cuando}`, 429);
       }
       throw new GithubError(`GitHub devolvió 403: la credencial no tiene permiso para esto${detail ? ` (${detail})` : ''}.`, 403);
     }

@@ -691,7 +691,7 @@ describe('elementos de la bandeja', () => {
 
     const b = await bandeja();
     const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
-    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}` });
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
     expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
     expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
     expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
