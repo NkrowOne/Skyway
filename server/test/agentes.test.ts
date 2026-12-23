@@ -367,7 +367,7 @@ describe('las órdenes del servidor', () => {
   const pedirOrden = (accion: string, pieza: string) => pedir('POST', '/api/agentes/ordenes', agente, { accion, pieza, motivo: 'PRUEBA de la lista de órdenes' });
 
   it('son una lista propia: una orden nueva de Skyway no se abre a la clave', async () => {
-    const abiertas = ['actualizar skyway', 'actualizar mailway', 'reiniciar skyway', 'reiniciar traefik', 'reiniciar mailway', 'reiniciar servidor', 'activar parches'];
+    const abiertas = ['actualizar skyway', 'actualizar mailway', 'reiniciar skyway', 'reiniciar traefik', 'reiniciar mailway', 'activar parches'];
     const piezas = ['skyway', 'traefik', 'mailway', 'servidor', 'parches', 'traslado', 'constructor'];
     for (const accion of [...Object.keys(ORDENES), 'desactivar', 'constructor']) {
       for (const pieza of piezas) {

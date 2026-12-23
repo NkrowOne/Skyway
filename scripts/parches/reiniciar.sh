@@ -85,7 +85,7 @@ avisar_pendiente() {
   if [[ ! -e "$PENDIENTE" ]]; then rm -f "$MARCA_AVISO"; info "Ningún parche exige reiniciar."; return 0; fi
   info "Un parche de seguridad exige reiniciar el servidor. Para hacerlo: sudo skyway reiniciar servidor."
   if [[ -e "$MARCA_AVISO" ]] && (( $(date +%s) - $(stat -c %Y "$MARCA_AVISO") < RECORDAR_S )); then return 0; fi
-  avisar info "Un parche de seguridad ya instalado necesita reiniciar el servidor. Elige una hora con acceso al panel del proveedor y ejecuta «sudo skyway reiniciar servidor», o pídelo como orden del panel."
+  avisar info "Un parche de seguridad ya instalado necesita reiniciar el servidor en los próximos 14 días. Elige una hora con acceso al panel del proveedor y ejecuta «sudo skyway reiniciar servidor»."
   mkdir -p "$(dirname "$MARCA_AVISO")" && : > "$MARCA_AVISO"
 }
 
@@ -95,7 +95,7 @@ pedir() {
     info "No se reinicia: la última copia externa correcta tiene más de $((COPIA_MAXIMA_S / 3600)) horas. Haz una con «sudo skyway copias copia» y vuelve a pedirlo."
     return 1
   fi
-  # Aparte y con unos segundos de margen: quien lo pide termina y deja anotado su resultado.
+  # Aparte: el reinicio sigue adelante aunque se cierre la consola desde la que se pide.
   if ! systemd-run --quiet --collect --unit=skyway-reinicio-servidor --on-active=20 /bin/bash "$(readlink -f "${BASH_SOURCE[0]}")" ahora; then
     info "No se ha podido programar el reinicio. Puede que ya haya uno pedido: systemctl status skyway-reinicio-servidor.timer."
     return 1

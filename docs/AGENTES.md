@@ -136,7 +136,7 @@ Nubimio sin accesos ni datos personales, con un tope de aperturas. Qué se entre
 qué no: [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.2.
 
 **Órdenes del servidor.** Lista propia (`ORDENES_AGENTES`): actualizar Skyway y
-Mailway; reiniciar Skyway, Traefik, Mailway y el servidor entero; activar los parches. Una orden nueva del
+Mailway; reiniciar Skyway, Traefik y Mailway; activar los parches. Una orden nueva del
 panel no se abre a los agentes hasta añadirla ahí.
 
 **Precios.** Bajar un precio del catálogo con esta clave avisa a la administración,

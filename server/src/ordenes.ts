@@ -17,8 +17,9 @@ import { campo, dejarPeticion, fecha, leerJson, listarPeticiones, listaValida, P
  */
 export const ORDENES = {
   actualizar: ['skyway', 'mailway'],
-  // Servidor: la máquina entera. Skyway no la reinicia nunca por su cuenta.
-  reiniciar: ['skyway', 'traefik', 'mailway', 'servidor'],
+  // La máquina entera, nunca: si no vuelve a arrancar, solo se enciende en el panel del
+  // proveedor. Se reinicia desde su consola («sudo skyway reiniciar servidor»).
+  reiniciar: ['skyway', 'traefik', 'mailway'],
   // Parches de seguridad del sistema: solo se activan. Desactivarlos se hace en el servidor.
   // Traslado: traer el correo de otro proveedor desde «Mi buzón» (Mailway). Mientras está
   // activo lo ven todos los titulares, así que también se puede desactivar desde aquí.
@@ -44,7 +45,7 @@ export function carpetaOrdenes(): string {
 export const ordenSchema = z
   .object({
     accion: z.enum(['actualizar', 'reiniciar', 'activar', 'desactivar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar», «reiniciar», «activar» o «desactivar».' }) }),
-    pieza: z.enum(['skyway', 'traefik', 'mailway', 'servidor', 'parches', 'traslado'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway», «servidor», «parches» o «traslado».' }) }),
+    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches', 'traslado'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway», «parches» o «traslado».' }) }),
     // Queda en la auditoría y en el historial: quien lo lea después tiene que saber por qué se reinició.
     motivo: z
       .string({ required_error: 'Indica el motivo.', invalid_type_error: 'El motivo debe ser un texto.' })
