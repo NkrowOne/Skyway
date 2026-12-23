@@ -24,6 +24,7 @@ import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { detenerEnvio } from './enviocomercialparadas';
 import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
+import { pidePresupuesto, prepararPresupuesto, retirarPresupuestosSinUsar } from './presupuestointeresado';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
 
@@ -168,6 +169,7 @@ Borrador:
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
 - interesado: agradece la respuesta y sigue con «Aquí tienes el presupuesto de tu nueva web:» y, solo en la línea siguiente, exactamente [enlace del presupuesto]. Después dice que los datos de facturación los escribe al aceptarlo y que los cambios de la propuesta se indican antes del pago.
+- pregunta de un negocio que recibió una propuesta: contesta lo que pregunta y sigue con las mismas dos líneas del presupuesto. A un cliente solo se le contesta.
 - cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
@@ -254,6 +256,8 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   if (categoria === 'queja' && (f.uso === 'captacion' || !esCliente(f.slug, c.de))) detenerEnvio({ causa: 'queja', clave: `queja:${f.uso}:${f.jmap_id}` });
   const deNegocio = f.uso === 'captacion' || f.slug !== null;
   const seSigue = deNegocio ? CON_INTERES.has(categoria) : categoria !== 'baja';
+  // También antes de apuntarla: quien abra la respuesta ya encuentra el presupuesto.
+  if (f.uso === 'captacion' && f.slug && seSigue && pidePresupuesto(borrador)) prepararPresupuesto(f.slug);
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: seSigue ? borrador.trim() : '' });
   if (categoria === 'baja') bajaLeidaPorIa(f, c);
 }
@@ -277,6 +281,7 @@ export async function respuestasIaTick(): Promise<void> {
   enCurso = true;
   try {
     await leerLoQueFalta();
+    retirarPresupuestosSinUsar();
     // Después de leerlo: el aviso dice qué quiere cada uno, y un «no» ya se ha cerrado sin avisar.
     await avisarNuevas(Date.now());
   } catch (err) {

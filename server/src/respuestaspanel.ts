@@ -9,7 +9,7 @@ import { contactoDe } from './captacionficha';
 import { maquetas, presupuestosPorSlug, urlMaqueta } from './captacioncircuito';
 import { FilaRespuesta, USOS_BUZON, VistaSegura, remitentesDe, vistaSegura, type Correo } from './captacionrespuestas';
 import { getCaptacionOportunidad, negocioAll } from './db';
-import { quotePublicUrl } from './quotes';
+import { conEnlace } from './presupuestointeresado';
 import { getRemitente } from './remitente';
 import { CON_INTERES, textoInicial, type Categoria } from './respuestasia';
 
@@ -77,12 +77,6 @@ export function propuestaDe(slug: string | null): PropuestaDelNegocio | null {
   };
 }
 
-/** El enlace público de su presupuesto, solo si el cliente ya lo puede ver. */
-function enlaceDelPresupuesto(slug: string | null): string | null {
-  const q = slug ? presupuestosPorSlug(slug).get(slug) : undefined;
-  return q?.status === 'sent' ? quotePublicUrl(q) : null;
-}
-
 /** Nombre y primer apellido de quien firma. Una empresa o un dato incompleto no firma como una persona. */
 export function firmante(): string | null {
   const partes = getRemitente().titular.trim().split(/\s+/);
@@ -93,15 +87,13 @@ const FIRMA_EQUIPO = 'Un saludo,\nEl equipo de Nubimio';
 
 /**
  * El texto que se propone. A quien muestra interés se le añade el enlace de su
- * presupuesto, si ya está enviado, y firma el titular (Eduardo, 22-12-2026). Sin
- * presupuesto queda el corchete, y con un corchete no se puede enviar.
+ * presupuesto, enviado o por aprobar (`presupuestointeresado.ts`), y firma el
+ * titular (Eduardo, 22-12-2026). Sin presupuesto queda el corchete, y con un
+ * corchete no se puede enviar.
  */
 export function textoSugerido(f: FilaRespuesta, c?: Correo): string {
   const texto = textoInicial(f, c);
   if (!muestraInteres(f)) return texto;
-  const enlace = enlaceDelPresupuesto(f.slug);
   const nombre = firmante();
-  return texto
-    .replace(/\[[^\]\n]*presupuesto[^\]\n]*\]/gi, (hueco) => enlace ?? hueco)
-    .replace(FIRMA_EQUIPO, () => (nombre ? `¡Un saludo!\n${nombre}\nNubimio` : FIRMA_EQUIPO));
+  return conEnlace(texto, f.slug).replace(FIRMA_EQUIPO, () => (nombre ? `¡Un saludo!\n${nombre}\nNubimio` : FIRMA_EQUIPO));
 }

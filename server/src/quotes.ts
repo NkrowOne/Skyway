@@ -862,7 +862,7 @@ function conDescuentoRecomendacion(q: Pick<QuoteRow, 'id' | 'workspace_id'>, c: 
 }
 
 /** El contenido vivo con el descuento que le toca: el que se enviaría ahora o, cerrado, el que llevó. */
-function contenidoConDescuento(q: QuoteRow): QuoteContent {
+export function contenidoConDescuento(q: QuoteRow): QuoteContent {
   const c = quoteContent(q);
   if (q.status === 'draft' || q.status === 'sent' || q.status === 'changes_requested') return conDescuentoRecomendacion(q, c);
   return { ...c, lines: [...c.lines, ...acceptedContent(q).lines.filter((l) => l.recomendacionId)] };
@@ -1079,6 +1079,18 @@ export function getQuoteByPublicToken(token: string): QuoteRow | null {
   if (!q || q.status === 'draft' || q.status === 'cancelled' || q.version < 1) return null;
   return q;
 }
+
+/** Los códigos de los enlaces a presupuestos que lleva un texto, sin repetir. */
+const codigosEnlazados = (texto: string): string[] => [...new Set([...texto.matchAll(/\/presupuesto\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g)].map((m) => m[1]))];
+
+/** Los presupuestos en borrador cuyo enlace lleva un texto: quien lo reciba no podría abrirlos. */
+export function borradoresEnlazados(texto: string): QuoteRow[] {
+  return codigosEnlazados(texto).flatMap((c) => negocioAll<QuoteRow>("SELECT * FROM quotes WHERE public_token_hash = ? AND status = 'draft'", hashToken(c)));
+}
+
+/** ¿Lleva el enlace de uno eliminado o cancelado? Tampoco se abriría, y ya no se puede activar. */
+export const enlazaUnoRetirado = (texto: string): boolean =>
+  codigosEnlazados(texto).some((c) => !negocioGet("SELECT 1 FROM quotes WHERE public_token_hash = ? AND status <> 'cancelled'", hashToken(c)));
 
 export function getPortalQuoteForWorkspace(workspaceId: string, quoteId: string): QuoteRow | null {
   const q = getQuote(quoteId);
@@ -1515,6 +1527,9 @@ export async function sendQuote(
   return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
 }
 
+/** Hasta cuándo vale, si se ha elegido una fecha que no ha pasado; null, los días de siempre desde el envío. */
+export const validezPropia = (q: QuoteRow, ahora: number): number | null => (q.valid_until && q.valid_until > ahora ? q.valid_until : null);
+
 /**
  * Lo que se guarda al enviar un presupuesto. `automatico`: lo envía Skyway sin nadie
  * delante; el correo queda anotado aquí mismo y sale con `enviarPresupuestoPendiente`,
@@ -1529,7 +1544,6 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     const c = conDescuentoRecomendacion(actual, quoteContent(actual));
     assertSendable(actual, c);
     const now = Date.now();
-    const settings = getQuoteSettings();
     const hash = contentHash(c);
     let version = actual.version;
     const ultima = version > 0 ? getVersion(actual.id, version) : undefined;
@@ -1538,10 +1552,7 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
       newVersion = true;
       negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, ?, ?, ?, ?)', actual.id, version, JSON.stringify(c), hash, now);
     }
-    let validUntil: number;
-    if (opts.validDays) validUntil = now + opts.validDays * DAY_MS;
-    else if (actual.valid_until && actual.valid_until > now) validUntil = actual.valid_until;
-    else validUntil = now + settings.validDays * DAY_MS;
+    const validUntil = opts.validDays ? now + opts.validDays * DAY_MS : (validezPropia(actual, now) ?? now + getQuoteSettings().validDays * DAY_MS);
     // Un presupuesto antiguo sin enlace (o con la clave perdida) recibe uno nuevo.
     let tokenSql = '';
     const tokenParams: unknown[] = [];
@@ -1567,6 +1578,23 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     addEvent(actual.id, tipo, actor, newVersion ? `Versión ${version}` : `Versión ${version} (sin cambios)`, version);
   });
   return newVersion;
+}
+
+/**
+ * Deja un presupuesto como estaba antes de su primer envío. Solo cuando es seguro que
+ * el correo con su enlace no ha salido: nadie ha podido verlo. Si alguien lo ha
+ * abierto o ha cambiado, se queda enviado y devuelve false.
+ */
+export function anularPrimerEnvio(antes: QuoteRow): boolean {
+  if (antes.status !== 'draft' || antes.version !== 0) return false;
+  return transaction(() => {
+    const q = getQuote(antes.id);
+    if (!q || q.status !== 'sent' || q.version !== 1 || q.viewed_at !== null) return false;
+    negocioRun('DELETE FROM quote_versions WHERE quote_id = ?', q.id);
+    negocioRun('DELETE FROM quote_events WHERE quote_id = ? AND version = 1', q.id);
+    negocioRun("UPDATE quotes SET status = 'draft', version = 0, sent_at = NULL, valid_until = ?, updated_at = ? WHERE id = ?", antes.valid_until, antes.updated_at, q.id);
+    return true;
+  });
 }
 
 /** Presupuestos cuyo correo se está enviando ahora mismo. */
