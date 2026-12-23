@@ -76,7 +76,7 @@ export function exigirActiva(): void {
 
 const POLITICA = 'correoAgentes.politica';
 /** Lo que tiene que decir la política antes de preparar copias de lo que escriben las personas (Nubimio #257). */
-const FRASE_POLITICA = 'copia del texto sin los datos que identifican';
+const FRASE_POLITICA = 'copia del contenido sin los datos que identifican';
 
 /** Falla cerrado: mientras la web no lo diga, o no se pueda leer, no hay copias. Una vez visto, no se repite. */
 async function politicaPublicada(): Promise<boolean> {

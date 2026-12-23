@@ -128,7 +128,7 @@ beforeAll(async () => {
   expect((await call('PUT', '/api/ai/interna', persona(), { clave: CLAVE_IA })).status).toBe(200);
 });
 beforeEach(() => {
-  politica = '<p>La IA prepara una <b>copia del texto sin los datos que identifican</b> a nadie.</p>';
+  politica = '<p>La IA prepara una <b>copia del contenido sin los datos que identifican</b> a nadie.</p>';
   ia.estado = 200;
   ia.responde = () => ({ menor: false, asunto: 'Consulta', texto: 'Hola, quiero cambiar el horario de la web.' });
   ia.peticiones.length = 0;
@@ -383,12 +383,12 @@ describe('lo que escribe una persona', () => {
 
   it('sin la política publicada no hay copia ni IA; los avisos automáticos, sí', async () => {
     setSetting('correoAgentes.politica', null);
-    politica = '<p>Otra cosa <!-- copia del texto sin los datos que identifican --></p>';
+    politica = '<p>Otra cosa <!-- copia del contenido sin los datos que identifican --></p>';
     const id = await llega({ texto: 'Quiero una web.' });
     expect((await abrir(id)).json).toMatchObject({ texto: null, motivo: 'politica' });
     expect(ia.peticiones).toHaveLength(0);
     expect((await abrir(await llega({ de: 'noreply@cloudflare.com', texto: 'Renewed.' }))).json.texto).toBe('Renewed.');
-    politica = '<p>copia del texto sin los datos que identifican</p>';
+    politica = '<p>También puede preparar una copia del contenido sin los datos\n    que identifican a quien escribe ni a otras personas.</p>';
     expect((await abrir(id)).json.texto).toBeTruthy();
   });
 });
