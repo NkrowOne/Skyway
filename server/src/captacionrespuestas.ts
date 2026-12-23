@@ -759,21 +759,34 @@ function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespue
 
 /** Si la IA no ha podido leer un mensaje en este tiempo, se avisa sin decir qué quiere. */
 const SIN_LEER_IA_MS = 60 * 60_000;
+/** El alias entrega en los dos buzones a la vez: lo que se separa más de esto son dos mensajes. */
+const MISMA_ENTREGA_MS = 30_000;
 
 /**
  * Un correo con todo lo que ha llegado y no se ha avisado, antes de contestar a
  * nadie (Eduardo, 22-12-2026). Espera a que la IA lo lea para decir qué quiere
  * cada negocio: un «no» se cierra al leerlo y no llega aquí. Una respuesta
  * automática no se avisa. El que no sale se repite en otra pasada.
+ *
+ * Lo que ya está en el buzón general no se avisa: allí lo lee una persona y el
+ * aviso le llegaría repetido, junto al propio mensaje (Eduardo, 23-12-2026). Vale
+ * también para la respuesta a una propuesta cuya copia ha llegado al general. Se
+ * mira que la copia esté, no a quién iba dirigida: si el alias deja de entregarla,
+ * el aviso sale.
  */
 export async function avisarNuevas(ahora: number): Promise<void> {
   const iaLee = estadoIaInterna().disponible;
   const filas = negocioAll<FilaRespuesta>(
-    `SELECT * FROM captacion_respuestas
-      WHERE aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
+    `SELECT * FROM captacion_respuestas AS r
+      WHERE uso <> 'soporte' AND aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
+        AND NOT (uso = 'captacion' AND EXISTS (
+          SELECT 1 FROM captacion_respuestas AS k
+           WHERE k.uso = 'soporte' AND k.ia_motivo = 'copia' AND k.recibida_at BETWEEN r.recibida_at - ? AND r.recibida_at + ?))
       ORDER BY recibida_at ASC LIMIT ?`,
     iaLee ? 1 : 0,
     ahora - SIN_LEER_IA_MS,
+    MISMA_ENTREGA_MS,
+    MISMA_ENTREGA_MS,
     POR_AVISO,
   );
   if (filas.length === 0) return avisoResuelto('respuestas');
@@ -879,7 +892,7 @@ function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo): boolean {
 /** Clasifica un correo y lo apunta una sola vez. */
 function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
-  if (esCopiaDeCaptacion(uso, c) && apuntarAtendido(uso, c, () => true)) return;
+  if (esCopiaDeCaptacion(uso, c) && apuntarAtendido(uso, c, () => true, 'copia')) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
   if (!nuestra) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
@@ -942,12 +955,12 @@ function tratar(uso: UsoBuzon, c: Correo): void {
 }
 
 /** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */
-function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean): boolean {
+function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean, motivo: 'copia' | null = null): boolean {
   return transaction(() => {
     if (!reconocer()) return false;
     const ahora = Date.now();
     negocioRun(
-      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?)",
+      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at, ia_motivo) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?, ?)",
       newId('crp'),
       uso,
       c.id,
@@ -955,6 +968,7 @@ function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean): bo
       ahora,
       ahora,
       ahora,
+      motivo,
     );
     return true;
   });

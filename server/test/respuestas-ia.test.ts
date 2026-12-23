@@ -821,11 +821,25 @@ describe('se avisa antes de contestar', () => {
     ]);
   });
 
-  it('una denuncia de abuso se avisa aunque la envíe un programa', async () => {
+  it('lo que llega al buzón que lee una persona no se avisa por correo: queda en el panel', async () => {
+    ia.salida = { categoria: 'incidencia', resumen: 'No le llega el correo.', borrador: 'Hola:\n\nLo revisamos.' };
+    expect(await avisos(() => llegaASoporte('No me llega el correo'))).toEqual([]);
+    // Tampoco lo que lleva una persona, sin la IA, ni al cabo de una hora sin poder leerlo.
+    expect(await avisos(() => llegaASoporte('Quiero que borréis mis datos personales'))).toEqual([]);
+    ia.estado = 500;
+    expect(await avisos(() => llegaASoporte('¿Me podéis llamar?'))).toEqual([]);
+    negocioRun("UPDATE captacion_respuestas SET created_at = created_at - 3700000 WHERE uso = 'soporte' AND atendida_at IS NULL");
+    expect(await avisos(() => respuestasIaTick())).toEqual([]);
+    expect((await listarPendientes()).pendientes.find((p) => p.id === 'respuestas:sin_atender')).toMatchObject({ titulo: '3 mensajes de correo sin atender' });
+  });
+
+  it('una denuncia de abuso espera a una persona aunque la envíe un programa', async () => {
     ia.salida = { categoria: 'automatico', resumen: 'Informe automático.', borrador: '' };
     const hechas = ia.peticiones.length;
-    expect(await avisos(() => llegaASoporte('Automated report: spam from your server', 'abuse@nubimio.test'))).toHaveLength(1);
+    await llegaASoporte('Automated report: spam from your server', 'abuse@nubimio.test');
     expect(ia.peticiones).toHaveLength(hechas);
+    const deCorreo = (await listarPendientes()).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
+    expect(deCorreo).toMatchObject([{ id: 'respuestas:sin_atender', titulo: '1 mensaje de correo sin atender' }]);
   });
 });
 
