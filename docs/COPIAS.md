@@ -549,7 +549,8 @@ bases y los ficheros de las webs.
   #376) no se usa, y se dice.
 - Si la completa es de una versión que no sabe unirlas, `restaurar.sh` usa las
   herramientas de la última copia de cada hora. Pasa cuando el servidor se actualiza
-  entre una y otra.
+  entre una y otra. Si esa copia no las trae, prueba con las dos anteriores; si
+  ninguna sirve, avisa y pregunta antes de restaurar solo la completa.
 - Con `--ejecucion` o `--fecha` se restaura justo esa copia, sin unir nada.
   `--solo-completa` hace lo mismo con la última.
 
@@ -1108,6 +1109,8 @@ en el minuto 20.
 - `scripts/copias/prueba-pausa.sh`: que la pausa no deja sin servicio la web de un
   contenedor con comprobación de salud (Traefik de verdad y una petición cada
   décima), que lo detiene de verdad y que una copia cortada lo reanuda.
+- `scripts/copias/prueba-herramientas.sh`: con las herramientas de qué copia
+  restaura `restaurar.sh` en cada caso. Sin Docker, unos segundos.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.

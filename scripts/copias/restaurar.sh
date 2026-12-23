@@ -307,13 +307,21 @@ sacar_herramientas "$EJECUCION"
 # unir las copias de cada hora ni restaurar por partes. Las de la última copia sí, y
 # entienden las completas anteriores.
 if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && ! sabe_unir; then
-  posterior="$(jq -r --arg id "$EJECUCION" '
+  mapfile -t posteriores < <(jq -r --arg id "$EJECUCION" '
     def tag($p): (.tags // []) | map(select(startswith($p))) | first | if . then .[($p | length):] else null end;
     [ .[] | select((tag("alcance:") | . == "skyway" or . == "correo") and tag("resultado:") != "incompleta") | tag("ejecucion:") | select(. != null and . > $id) ]
-    | max // empty' <<< "$manifiestos")"
-  if [[ -n "$posterior" ]]; then
-    sacar_herramientas "$posterior"
-    if sabe_unir; then info "Con las herramientas de la copia $posterior, que sabe unirla con las de cada hora."; else sacar_herramientas "$EJECUCION"; fi
+    | unique | reverse | .[:3][]' <<< "$manifiestos")
+  usadas=''
+  for posterior in ${posteriores[@]+"${posteriores[@]}"}; do
+    # En un subshell: si esa copia no se puede leer, se prueba con la anterior.
+    if ( sacar_herramientas "$posterior" ) && sabe_unir; then usadas="$posterior"; break; fi
+  done
+  if [[ -n "$usadas" ]]; then
+    info "Con las herramientas de la copia $usadas, que sabe unirla con las de cada hora."
+  elif (( ${#posteriores[@]} > 0 )); then
+    printf '%s\n' "${C_ERR}! Hay copias de cada hora posteriores a $EJECUCION, pero ninguna trae herramientas que sepan unirlas.${C_RESET}" >&2
+    confirmar "Se restaura solo hasta $EJECUCION, sin lo posterior. ¿Continuar?" || die "Cancelado: no se ha cambiado nada."
+    sacar_herramientas "$EJECUCION"
   fi
 fi
 
