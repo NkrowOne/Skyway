@@ -11,6 +11,7 @@ type Escucha = (invoiceId: string) => void;
 
 const escuchas: Escucha[] = [];
 const escuchasEmision: Escucha[] = [];
+const escuchasPresupuesto: ((quoteId: string) => void)[] = [];
 
 /** Apunta una función que se llamará cada vez que una factura pase a cobrada. */
 export function alCobrarFactura(fn: Escucha): void {
@@ -38,6 +39,21 @@ export function facturaCobrada(invoiceId: string): void {
   for (const fn of escuchas) {
     try {
       fn(invoiceId);
+    } catch {
+      /* aislado: el cobro ya está registrado */
+    }
+  }
+}
+
+/** Apunta una función que se llamará una vez, cuando un presupuesto pase a cobrado: con su factura o antes de emitirla. */
+export function alCobrarPresupuesto(fn: (quoteId: string) => void): void {
+  if (!escuchasPresupuesto.includes(fn)) escuchasPresupuesto.push(fn);
+}
+
+export function presupuestoCobrado(quoteId: string): void {
+  for (const fn of escuchasPresupuesto) {
+    try {
+      fn(quoteId);
     } catch {
       /* aislado: el cobro ya está registrado */
     }

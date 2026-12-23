@@ -154,7 +154,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_cancelled_paid',
       title: `Cuenta cancelada regularizada — ${ws.name}`,
-      message: 'Pago recibido, pero la cuenta estaba cancelada: se reactivan la web y el correo, y las claves de IA y las suscripciones requieren alta manual (emitir claves nuevas y reactivar las suscripciones).',
+      message: 'Pago recibido, pero la cuenta estaba cancelada: se reactivan la web y el correo. Las claves de IA y las cuotas requieren un alta manual.',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
     auditSystem('dunning_cancelled_paid', ws.name, { type: 'workspace', id: workspaceId });
@@ -164,7 +164,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_reactivated',
       title: `Servicio reactivado — ${ws.name}`,
-      message: 'Pago regularizado: se reactivan la web, el correo, las claves de IA y las suscripciones suspendidas.',
+      message: 'Pago regularizado: se reactivan la web, el correo, las claves de IA y las cuotas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
     auditSystem('dunning_reactivated', ws.name, { type: 'workspace', id: workspaceId });
@@ -262,7 +262,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
       explanation: avisarCliente
-        ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las suscripciones.`
+        ? `Se avisa al cliente por correo. A los ${graceDays} días de impago, y nunca antes de la fecha indicada en ese aviso, se suspenderán la web, el correo, las claves de IA y las cuotas.`
         : 'El aviso al cliente por correo está desactivado: el servicio no se suspenderá de forma automática.',
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
@@ -278,7 +278,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       workspaceId,
       type: 'ws_ai_suspended',
       title: `Servicio suspendido por impago — ${ws.name}`,
-      message: `Suspendidas la web, el correo, las claves de IA y las suscripciones por impago (${money}, ${daysOverdue} días).`,
+      message: `Suspendidas la web, el correo, las claves de IA y las cuotas por impago (${money}, ${daysOverdue} días).`,
       explanation: `Se reactivará automáticamente al pagar. El correo que llegue a los buzones se sigue recibiendo. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
     });
@@ -298,7 +298,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       workspaceId,
       type: 'ws_cancelled',
       title: `Cuenta cancelada por impago — ${ws.name}`,
-      message: `Claves revocadas y suscripciones canceladas tras ${daysOverdue} días de impago (${money}). La web y el correo siguen suspendidos.`,
+      message: `Claves revocadas y cuotas canceladas tras ${daysOverdue} días de impago (${money}). La web y el correo siguen suspendidos.`,
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
     });

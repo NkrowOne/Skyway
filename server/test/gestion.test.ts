@@ -844,6 +844,15 @@ describe('rutas propias del panel', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const cuenta = r.json.accounts.find((a: Json) => a.workspaceId === ws.id);
     expect(cuenta).toMatchObject({ workspaceName: 'Cliente Gestión', status: 'active' });
+    // Sin plan contratado sale el predeterminado, y se dice que no lo está: el panel no lo da por vendido.
+    expect(cuenta.plan).toMatchObject({ contracted: false });
+    updateWorkspace(ws.id, { plan_id: cuenta.plan.id });
+    try {
+      const conPlan = await call('GET', '/api/gestion/alojamiento', gestion());
+      expect(conPlan.json.accounts.find((a: Json) => a.workspaceId === ws.id).plan).toEqual({ ...cuenta.plan, contracted: true });
+    } finally {
+      updateWorkspace(ws.id, { plan_id: null });
+    }
     expect(cuenta.usage).toMatchObject({ projects: 1, services: 1 });
     expect(Object.keys(cuenta.quota).sort()).toEqual(['cpuCores', 'diskMb', 'maxMembers', 'maxProjects', 'maxServices', 'memoryMb']);
     expect(cuenta.projects).toHaveLength(1);

@@ -29,7 +29,7 @@ const MONEY = 100_000_00;
 
 /** Cómo se nombra una suscripción en el aviso de precios. */
 function deQuien(sub: SubscriptionRow, product: ProductRow | undefined): string {
-  return `Suscripción de «${getWorkspace(sub.workspace_id)?.name ?? sub.workspace_id}» a «${product?.name ?? sub.product_id}»`;
+  return `Cuota de «${getWorkspace(sub.workspace_id)?.name ?? sub.workspace_id}» a «${product?.name ?? sub.product_id}»`;
 }
 
 /**
@@ -125,7 +125,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     // cobraría en cada ciclo. Se contrata como cargo puntual (`/charges`), que lo
     // incluye una sola vez en la próxima factura.
     if (product.billing_model === 'flat_one_off') {
-      return reply.code(400).send({ error: 'Es un producto de pago único: añádelo como cargo puntual, no como suscripción (se cobraría cada ciclo).' });
+      return reply.code(400).send({ error: 'Es un producto de pago único: añádelo como pago único, no como cuota (se cobraría en cada ciclo).' });
     }
     const currency = workspaceCurrency(ws);
     if (product.currency.toUpperCase() !== currency) {
@@ -150,7 +150,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     });
     audit(req, 'subscription_created', { type: 'workspace', id, detail: aplazada > 0 ? `${product.name} · primera cuota a los ${aplazada} meses` : product.name });
     if (body.unitCents != null) {
-      anotarRebaja(req, `Suscripción de «${ws.name}» a «${product.name}»`, bajoCatalogo(body.unitCents, product.price_cents, product.currency), { type: 'workspace', id });
+      anotarRebaja(req, `Cuota de «${ws.name}» a «${product.name}»`, bajoCatalogo(body.unitCents, product.price_cents, product.currency), { type: 'workspace', id });
     }
     reply.code(201);
     return { subscription: publicSubscription(sub, product) };
@@ -184,7 +184,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {
     const { subId } = req.params as { subId: string };
     const sub = getSubscription(subId);
-    if (!sub) return reply.code(404).send({ error: 'Suscripción no encontrada' });
+    if (!sub) return reply.code(404).send({ error: 'Cuota no encontrada' });
     const body = z
       .object({
         qty: z.coerce.number().min(0).max(1_000_000).optional(),
@@ -218,7 +218,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {
     const { subId } = req.params as { subId: string };
     const sub = getSubscription(subId);
-    if (!sub) return reply.code(404).send({ error: 'Suscripción no encontrada' });
+    if (!sub) return reply.code(404).send({ error: 'Cuota no encontrada' });
     const bloqueo = bajaDeExcesoBloqueada(sub);
     if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     deleteSubscription(subId);

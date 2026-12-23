@@ -23,6 +23,7 @@ import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
 import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
 import { markIssuedInvoicePaid } from './routes/billing';
@@ -353,6 +354,10 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       negocioRun("UPDATE qonto_ingresos SET resultado = 'cobrada', detalle = 'pago en varias partes' WHERE id = ?", p.id);
       resolveAlertsByDedupe(`qonto:qonto_importe_distinto:${p.qonto_id}`);
     }
+  }
+  for (const o of imputar) {
+    const q = o.presupuesto ? getQuote(o.presupuesto.id) : o.factura ? presupuestoDeFactura(o.factura.id) : undefined;
+    if (q?.status === 'accepted') avisarPagoRecibido(q, 'transferencia');
   }
   auditSystem('qonto_transferencia_cobrada', `${nombres} · ${recibido}${completa ? ` (con ${partes.length} anteriores)` : ''} · ${m.id}`);
   return guardar(m, 'cobrada', completa ? 'pago en varias partes' : null, imputadas);

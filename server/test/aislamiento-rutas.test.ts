@@ -465,6 +465,8 @@ const CAMPOS_DE_CLIENTES = new Set([
   'encargo', 'tipos', 'titulo', 'rasgos', 'etapa', 'bloqueo', 'equipo', 'reservadoHasta', 'repositorio', 'urlPrueba', 'actualizado', 'entregado',
   'controlesExigidos', 'controlesPendientes', 'controles', 'conformidad', 'aprobacion', 'publicable', 'pasos', 'minutos', 'agente', 'persona',
   'devoluciones', 'eventos', 'actor', 'detalle',
+  // La actividad: el nombre de la acción y del tipo de destino, que escribe el código, y la clase de quien la hizo.
+  'actividad', 'accion', 'autor', 'destino',
 ]);
 
 function camposDe(x: unknown, campos = new Set<string>()): Set<string> {
