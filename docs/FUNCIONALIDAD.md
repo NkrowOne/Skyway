@@ -2578,7 +2578,9 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
 - Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
   publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
   recursos con huella en el nombre (`app-3f9a1c2b.js`), que van con un año e
-  `immutable`. `gzip` para texto, `X-Content-Type-Options: nosniff`, tipos MIME
+  `immutable`, y las imágenes y letras sin huella: diez minutos y, durante un
+  día, la guardada mientras se pide la nueva (`stale-while-revalidate`). Una foto
+  sustituida con el mismo nombre se ve, como tarde, en la segunda visita. `gzip` para texto, `X-Content-Type-Options: nosniff`, tipos MIME
   propios (también `.mjs`, `.avif`, `.webmanifest`, `.wasm`) y UTF-8 en texto.
 - `auth: {user, hash}`: autenticación básica de nginx para toda la web. Se
   guarda el hash `$6$` de crypt (`cryptsha512.ts`, el formato que nginx
@@ -4614,7 +4616,8 @@ seguir: repetir no duplica nada.
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
   Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
   desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
-  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente. Si al pedirlo se ha
+  retirado DNSSEC, la respuesta lleva `dnssecRetirado: true` y quien envía el código avisa de la espera de 48 horas.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
@@ -4788,6 +4791,16 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
     reintenta. Cloudflare: también apagada (`auto_renew: false`, que es como nace
     cada registro). Su API no renueva a demanda.
+  - DNSSEC (`dnssec.ts`): activado en todos los dominios registrados con Nubimio.
+    El cliente lo desactiva o lo activa en su Área (`…/dominios/:id/dnssec`). En
+    Cloudflare basta con la zona; en Dondominio, Skyway publica y retira el DS
+    (`domain/dnsseccreate`, `domain/dnssecdelete`), siempre con la zona firmada al
+    menos una hora antes. Los que ya existían se activan de uno en uno, con una hora
+    entre ellos. Después se comprueba que el dominio se valida: si no, se retira, se
+    avisa y no se activa ninguno más en una semana. Se retira también al pedir el
+    código de traslado y cuando la cuenta se queda sin servicios, porque con él
+    puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
+    registrador necesita «Zone → DNS → Edit».
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con

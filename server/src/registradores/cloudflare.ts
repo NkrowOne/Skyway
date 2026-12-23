@@ -242,3 +242,45 @@ export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Pro
   if (!final || final.nameServers.length < 2) throw new CfRegistrarError('Cloudflare no ha devuelto los servidores de nombres de la zona.', 'proveedor');
   return final;
 }
+
+/** Registro DS: lo que el registrador publica para enlazar la firma de la zona con su extensión. */
+export interface RegistroDs {
+  keytag: number;
+  algorithm: number;
+  digesttype: number;
+  digest: string;
+}
+
+export interface CfDnssec {
+  /** `active`: firmada y con su DS publicado. `pending`: firmada, sin DS. */
+  estado: 'active' | 'pending' | 'disabled' | 'pending-disabled' | 'error' | 'desconocido';
+  /** Último cambio de la firma, o null si nunca se ha activado. */
+  cambiadoMs: number | null;
+  ds: RegistroDs | null;
+}
+
+const ESTADOS_DNSSEC = ['active', 'pending', 'disabled', 'pending-disabled', 'error'] as const;
+
+function aDnssec(r: Record<string, any> | undefined): CfDnssec {
+  const cambiado = Date.parse(String(r?.modified_on ?? ''));
+  const ds = { keytag: Number(r?.key_tag), algorithm: Number(r?.algorithm), digesttype: Number(r?.digest_type), digest: String(r?.digest ?? '') };
+  const completo = [ds.keytag, ds.algorithm, ds.digesttype].every((n) => Number.isInteger(n) && n > 0) && /^[0-9a-f]{40,128}$/i.test(ds.digest);
+  return {
+    estado: ESTADOS_DNSSEC.find((e) => e === r?.status) ?? 'desconocido',
+    cambiadoMs: Number.isFinite(cambiado) ? cambiado : null,
+    ds: completo ? ds : null,
+  };
+}
+
+export async function dnssecCf(cred: CfCredenciales, zonaId: string): Promise<CfDnssec> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `/zones/${encodeURIComponent(zonaId)}/dnssec`);
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  return aDnssec(sobre.result);
+}
+
+/** Activa o desactiva DNSSEC en la zona. Al desactivarlo, Cloudflare la sigue firmando: quien tenga el DS en caché la valida igual. */
+export async function cambiarDnssecCf(cred: CfCredenciales, zonaId: string, activo: boolean): Promise<CfDnssec> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', `/zones/${encodeURIComponent(zonaId)}/dnssec`, { status: activo ? 'active' : 'disabled' });
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  return aDnssec(sobre.result);
+}

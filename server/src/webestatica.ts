@@ -39,7 +39,7 @@ export function imagenServidorWeb(): string {
  * Entra en la huella de cada publicación: al subirla, las webs se vuelven a
  * construir en su siguiente despliegue en vez de reutilizar la imagen anterior.
  */
-export const VERSION_GENERADOR = 2;
+export const VERSION_GENERADOR = 3;
 
 /** Usuario de la protección por contraseña: lo que admite un fichero htpasswd sin escapes. */
 export const USUARIO_WEB_RE = /^[A-Za-z0-9._@-]{1,64}$/;
@@ -191,6 +191,9 @@ const TIPOS_DE_TEXTO =
 /** Extensiones de recursos que suelen llevar una huella en el nombre (`app-3f9a1c2b.js`). */
 const CON_HUELLA = 'css|js|mjs|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico|mp4|webm|mp3|wasm|json|map';
 
+/** Lo que más pesa de una página y casi nunca cambia. */
+const IMAGENES_Y_LETRAS = 'woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg|ico';
+
 /** Nombre de fichero dentro de una directiva de nginx: sin comillas ni nada que cierre la directiva. */
 function nombreParaNginx(nombre: string): string | null {
   return /^[A-Za-z0-9 ._()áéíóúüñÁÉÍÓÚÜÑ@+,=~-]+$/.test(nombre) && !nombre.includes('..') ? nombre : null;
@@ -331,6 +334,14 @@ export function confServidor(datos: DatosConf): string {
     // Recursos con huella en el nombre: su contenido no cambia nunca.
     `    location ~* "[.-][0-9a-f]{8,}\\.(?:${CON_HUELLA})$" {`,
     '        add_header Cache-Control "public, max-age=31536000, immutable";',
+    '        add_header X-Content-Type-Options nosniff always;',
+    `        try_files $uri ${siNoExiste};`,
+    '    }',
+    '',
+    // Imágenes y letras sin huella: diez minutos sin preguntar y, durante un día, la guardada mientras se pide la
+    // nueva. Una foto sustituida con el mismo nombre se ve, como tarde, en la segunda visita.
+    `    location ~* "\\.(?:${IMAGENES_Y_LETRAS})$" {`,
+    '        add_header Cache-Control "public, max-age=600, stale-while-revalidate=86400";',
     '        add_header X-Content-Type-Options nosniff always;',
     `        try_files $uri ${siNoExiste};`,
     '    }',

@@ -122,6 +122,9 @@ services:
       - --providers.docker.network=skyway-edge
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      # HTTP/3 en el 443 por UDP, anunciado con «alt-svc». Un navegador que no
+      # lo admita, o una red que corte UDP, sigue con HTTP/2.
+      - --entrypoints.websecure.http3=true
       # Lo que Traefik espera para conectar con un contenedor antes de darlo
       # por perdido (30 s de fábrica). Todos están en este servidor y contestan
       # en milisegundos; el que no contesta es una copia que acaba de morir en
@@ -203,6 +206,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp" # HTTP/3
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt

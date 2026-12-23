@@ -6729,6 +6729,10 @@ function ensureRenovacionesSchema(): void {
   // Desde cuándo dice el registrador que el dominio no está en la cuenta y cuándo se dio por trasladado.
   ensureColumn('registros_dominio', 'fuera_desde', 'INTEGER');
   ensureColumn('registros_dominio', 'trasladado_at', 'INTEGER');
+  // DNSSEC (`dnssec.ts`): si el cliente lo quiere (activado mientras no diga lo contrario), cómo está y cuándo se miró.
+  ensureColumn('registros_dominio', 'dnssec_quiere', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('registros_dominio', 'dnssec_estado', 'TEXT');
+  ensureColumn('registros_dominio', 'dnssec_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,
