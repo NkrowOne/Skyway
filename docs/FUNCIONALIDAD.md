@@ -6061,7 +6061,7 @@ cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | GET | `/portal/accounts/:ws/ai` | estado de la IA, claves, consumo del ciclo por modelo, clave y día, y `endpoints` |
-| POST | `/portal/accounts/:ws/ai/keys` | `{name}` (1 a 60) → `201 {key, apiKey}` (el secreto, una vez). `403 self_service_disabled`, `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_limit` |
+| POST | `/portal/accounts/:ws/ai/keys` | `{name}` (1 a 60) → `201 {key, apiKey}` (el secreto, una vez). `403 self_service_disabled`, `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_name` (ya hay una sin revocar con ese nombre), `409 ai_key_limit` |
 | DELETE | `/portal/accounts/:ws/ai/keys/:keyId` | revoca una clave de la cuenta → `{ok}` (no depende del autoservicio); `404 ai_key_not_found` |
 | GET | `/portal/accounts/:ws/mail` | (ya existía) ahora con ids, alias, `limits.maxAliases`, `usage` y `canManage` |
 | POST | `/portal/accounts/:ws/mail/mailboxes` | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` |

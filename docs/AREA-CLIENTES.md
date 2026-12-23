@@ -297,8 +297,9 @@ también los modelos de Gemini. `provider` en `byModel` es `gemini`, `anthropic`
   "budgetCentsMonth": null, "spendCentsCycle": 0, "lastUsedAt": null, "createdAt": 1766400000000, "expiresAt": null } }
 ```
 
-Errores: `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_limit`,
-`404 ai_key_not_found`. Crear una clave avisa por correo a los propietarios de la
+Errores: `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_name` (ya hay una clave
+sin revocar con ese nombre, sin distinguir mayúsculas: un formulario enviado dos veces no
+crea dos claves), `409 ai_key_limit`, `404 ai_key_not_found`. Crear una clave avisa por correo a los propietarios de la
 cuenta (sin el secreto).
 
 **Correo** (`GET …/mail`, ahora a nivel de cuenta):
