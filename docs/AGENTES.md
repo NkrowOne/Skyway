@@ -30,9 +30,9 @@ no una norma escrita.**
 
 | Clase | Qué abre | Qué contesta |
 |---|---|---|
-| `nadie` | Estado, métricas del servidor, resultado de las copias, ajustes del negocio, planes, catálogo (también cambiarlo), órdenes del servidor (§9.2 de FUNCIONALIDAD), visitas de las webs propias, resultados de la captación, estado de las conexiones y vídeos para redes sociales | Nada de ninguna persona ni de ningún cliente |
-| `propias` | Crear, subir, publicar, detener y eliminar webs del proyecto que lleva la clave | Solo esas webs. Cualquier otro servicio, `404` |
-| `clientes` | Servicios, despliegues, alertas, cuentas, presupuestos, facturas, solicitudes, altas, trabajos y actividad. Desplegar, volver atrás, reiniciar y abrir un encargo web | Códigos, estados, fechas e importes |
+| `nadie` | Estado, métricas del servidor, resultado de las copias y pedir una, preparar un correo para que lo revise una persona, ajustes del negocio, planes, catálogo (también cambiarlo), órdenes del servidor (§9.2 de FUNCIONALIDAD), visitas de las webs propias, resultados de la captación, estado de las conexiones y vídeos para redes sociales | Nada de ninguna persona ni de ningún cliente |
+| `propias` | Crear, subir, publicar, detener y eliminar webs del proyecto que lleva la clave. Qué falla en las aplicaciones de la empresa | Solo esas webs y esas aplicaciones. Cualquier otro servicio, `404` |
+| `clientes` | Servicios, despliegues, alertas, lo pendiente, cuentas, presupuestos, facturas, solicitudes, altas, trabajos, correos enviados, minutos de cambios y actividad. Desplegar, volver atrás, reiniciar, abrir un encargo web y anotar minutos | Códigos, estados, fechas e importes |
 | `captacion` | `RUTAS_CAPTACION`, las de la clave `skc_` | Los negocios a los que se escribe y un resumen de lo que contestan, sin nombre, teléfono ni firma |
 | `encargos` | `RUTAS_ENCARGOS`, las de la clave `ske_` | El encargo, sin el cliente ni el presupuesto |
 
@@ -87,6 +87,27 @@ quién son:
   hecho, cuándo, sobre qué código y si lo ha hecho el sistema, los agentes, un token o una persona.
   Nunca quién, la IP ni el detalle, que lleva nombres, dominios y textos libres.
 
+**Trabajo diario** (`agentesoperacion.ts`). Lo que necesita quien opera la plataforma:
+
+- `GET /api/agentes/pendientes`: la bandeja «Pendiente» (`pendientes.ts`). De cada asunto, qué tipo es,
+  su gravedad, la cuenta y desde cuándo. Sin título, detalle ni enlace, que nombran al cliente.
+- `GET /api/agentes/envios?dias=7&estado=failed` (hasta 30 días y 500): si cada correo ha salido o ha
+  vuelto. Nunca a quién, el asunto ni el error.
+- `POST /api/agentes/copias` con `{ "accion": "copia" | "comprobar" | "ensayo" }`: una a la vez y doce al
+  día. El ensayo es siempre el de la web de Nubimio y su base. El kit, el destino, la contraseña, los plazos
+  y el ensayo de un cliente son de una persona.
+- `GET` y `POST /api/agentes/cuentas/:id/minutos`: los minutos de los tres últimos meses y anotar un cambio
+  o un soporte (`minutoscuenta.ts`). `{ concepto, minutos, motivo, dia, referencia }`, sin ningún texto; la
+  referencia es el código del trabajo, y repetirla no suma dos veces. Eliminar una anotación y cobrar el
+  exceso son de una persona.
+- `POST /api/agentes/correos` y `GET /api/agentes/correos/:id`: prepara un correo suelto desde el buzón de la
+  empresa (`correospreparados.ts`) y dice cómo va. La respuesta lleva el enlace del panel donde una persona lo
+  revisa y lo envía: la clave nunca envía. A quien pidió la baja no se le prepara (`409 baja`). Treinta al día.
+- `GET /api/agentes/servicios/:id/errores` (`agenteserrores.ts`): qué ha fallado en una aplicación de la
+  empresa. De cada error, su clase, su código, el módulo, los ficheros y las veces; nunca el mensaje ni una
+  línea del registro. Vale para los proyectos sin cuenta y los de la misma cuenta que la web de Nubimio. Los
+  de cualquier otra cuenta responden `404`, tenga o no el contrato aceptado.
+
 **Vídeos para redes** (`agentesredes.ts`). `PUT /api/agentes/redes/<lote>/<archivo>` deja
 un vídeo, una imagen o `orden.json` en la carpeta de paso de la web de Nubimio, y
 `GET /api/agentes/redes/<lote>` devuelve lo que ha contestado la web, o `null` si aún no lo
@@ -129,7 +150,7 @@ una orden del servidor y el registro de construcción y arranque de un despliegu
 el que no se puede corregir uno fallido. Los dos últimos salen tachados
 (`limpiarParaIA`): los valores de las variables del proyecto, todo lo que tenga forma
 de clave, y los correos, teléfonos, NIF e IP públicas. El registro de la aplicación en
-marcha no se abre: lleva nombres, correos e IP.
+marcha no se abre: lleva nombres, correos e IP. De las propias se sabe qué ha fallado y dónde, sin el texto.
 
 **Correo de la empresa.** `GET /api/agentes/correo` y las suyas leen los buzones de
 Nubimio sin accesos ni datos personales, con un tope de aperturas. Qué se entrega y
@@ -175,7 +196,10 @@ con el pago o la pone en marcha una persona.
 | Visitas una a una, provincia o navegador de quien entra | El panel de Nubimio, con la cuenta de una persona |
 | Quién ha hecho algo, desde qué IP y con qué detalle | Una persona en el panel de Skyway («Seguridad») |
 | DNS de Cloudflare | El alta automática. Las webs propias no lo necesitan: su dominio tiene un registro comodín |
-| Copias: pedirlas, descargarlas, ensayos | El servidor las hace a su hora. La clave ve si han ido bien |
+| Copias: descargarlas, restaurarlas, el kit, el destino y el ensayo de un cliente | Una persona en el panel. La clave ve si han ido bien y puede pedir una |
+| El registro de una aplicación en marcha | Una persona en el panel. De las propias, la clave ve qué ha fallado |
+| Enviar un correo suelto | Una persona, con su sesión. La clave lo prepara |
+| Cobrar o eliminar minutos de cambios | Una persona en la ficha de la cuenta. La clave los anota |
 
 ## Añadir una ruta
 

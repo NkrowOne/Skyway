@@ -152,7 +152,7 @@ const SEGMENTOS: Record<string, string> = {
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
-  minutos: 'minutos_trabajo',
+  minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
@@ -473,6 +473,9 @@ const CAMPOS_DE_CLIENTES = new Set([
   'actividad', 'accion', 'autor', 'destino',
   // El código de una petición de cambio y cuántos correos han llegado con él (`requests.ts`).
   'codigo', 'correos',
+  // Lo que tiene pendiente una persona, si un correo ha salido y los minutos de cada mes: listas del código, fechas y cifras.
+  'pendientes', 'totales', 'urgente', 'atencion', 'info', 'total', 'hayMas', 'incompleta', 'grupo', 'desde', 'omitido', 'envios', 'via', 'devuelto',
+  'anotado', 'meses', 'mes', 'incluidos', 'gastados', 'sinCobro', 'deMas', 'tramosCobrados', 'tramosPorCobrar',
 ]);
 
 function camposDe(x: unknown, campos = new Set<string>()): Set<string> {
@@ -519,7 +522,10 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   db.prepare("INSERT INTO quotes (id, number, status, customer_name, title, workspace_id, lines, accepted_at, created_at, updated_at) VALUES (?, ?, 'accepted', ?, ?, ?, ?, ?, ?, ?)").run(
     sinEncargo, m, m, m, ids[AJENO].workspaces, JSON.stringify([{ id: 'l1', label: m, qty: 1, unitCents: 1, taxRate: 21, period: 'once', productId: producto }]), T, T, T,
   );
-  const CUERPO_DE_AGENTES: Record<string, object> = { 'POST /api/agentes/encargos': { quoteId: sinEncargo, tipo: 'web', rasgos: ['reservas'] } };
+  const CUERPO_DE_AGENTES: Record<string, object> = {
+    'POST /api/agentes/encargos': { quoteId: sinEncargo, tipo: 'web', rasgos: ['reservas'] },
+    'POST /api/agentes/cuentas/:id/minutos': { concepto: 'cambio', minutos: 20, referencia: 'req_0011aabb' },
+  };
 
   const antes = filasAjenas();
   const fallos = new Set<string>();
@@ -551,9 +557,9 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
         if (clase === 'propias' && quitado) falla(`cambia una fila de un cliente: ${quitado.slice(0, 200)}`);
         if (clase === 'clientes') {
           for (const c of camposDe(JSON.parse(x.texto))) if (!CAMPOS_DE_CLIENTES.has(c)) falla(`lleva el campo «${c}», sin clasificar`);
-          // Solo despliega, vuelve atrás, reinicia y abre un encargo: cambia eso (y la alerta si falla), nunca la configuración.
+          // Solo despliega, vuelve atrás, reinicia, abre un encargo y anota minutos: cambia eso (y la alerta si falla), nunca la configuración.
           const cambiadas = [...despues.filter((f) => !antes.includes(f)), ...antes.filter((f) => !despues.includes(f))];
-          const configuracion = cambiadas.find((f) => !/^(deployments|deployment_logs|alerts|encargos_web|encargos_web_eventos) /.test(f));
+          const configuracion = cambiadas.find((f) => !/^(deployments|deployment_logs|alerts|encargos_web|encargos_web_eventos|minutos_trabajo) /.test(f));
           if (configuracion) falla(`cambia algo más que un despliegue: ${configuracion.slice(0, 200)}`);
         }
       }
