@@ -337,12 +337,12 @@ export default function CatalogPage() {
 
             {draft.billingModel === 'subscription' && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Field label="Buzones por unidad" hint="Los que puede crear el cliente mientras paga la cuota">
+                <Field label="Buzones por unidad" hint="El cliente puede crearlos mientras paga la cuota">
                   <input className="input tnum" type="number" inputMode="numeric" min={0} max={1000} step={1} value={draft.mailboxes} onChange={(e) => set({ mailboxes: e.target.value })} />
                 </Field>
                 {buzonesDe(draft) > 0 && (
                   <div className="col-span-2 sm:col-span-3">
-                    <Field label="Buzón adicional" hint="El que se ofrece en el Área de clientes al completar los contratados. Solo cuotas anuales de un buzón">
+                    <Field label="Buzón adicional" hint="Se ofrece en el Área de clientes al completar los buzones contratados. Solo cuotas anuales de un buzón">
                       <select className="input" value={draft.extraMailbox} onChange={(e) => set({ extraMailbox: e.target.value })}>
                         <option value="">No se ofrece</option>
                         {list.filter(esBuzonAdicional).map((p) => <option key={p.id} value={p.id}>{p.name} · {importe(p)}</option>)}

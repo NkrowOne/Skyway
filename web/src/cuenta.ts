@@ -117,7 +117,7 @@ export function mensajeErrorCorreo(err: unknown, contexto: ContextoCorreo = 'gen
       return contexto === 'alias'
         ? 'El plan de correo no admite más alias. Solicita una ampliación.'
         : contexto === 'buzon'
-          ? 'No se ha creado: la cuenta ya tiene todos los buzones contratados o los que admite su plan.'
+          ? 'El buzón no se ha creado. La cuenta ya tiene todos los buzones contratados o el máximo de su plan.'
           : 'Se ha alcanzado el máximo del plan de correo. Solicita una ampliación.';
     case 'mail_exists':
       return 'Ya existe un buzón o un alias con esa dirección.';

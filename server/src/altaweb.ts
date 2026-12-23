@@ -1099,6 +1099,7 @@ async function asegurarDominioCorreo(a: AltaRow, autoDns: boolean): Promise<Alta
     if (!domainId) throw new FalloPaso(`El dominio ${a.dominio} ya existe en Mailway en otro cliente.`, false);
   }
   evento(a.id, 'correo', `Dominio ${a.dominio} dado de alta en el correo.`);
+  olvidarCorreoCuenta(a.workspace_id);
   return actualizar(a.id, { mail_domain_id: domainId });
 }
 
@@ -1528,8 +1529,11 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   // El límite, antes que los buzones: así, cuando el cliente recibe el correo, solo puede crear los que ha contratado.
   const cliente = buzonesPorLlevar(a.workspace_id) ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
   if (cliente) await llevarBuzonesContratados(a.workspace_id, cliente.id);
-  const guardar = () =>
-    actualizar(a.id, { buzones_creados: JSON.stringify(creados), buzon_id: creados[0]?.id ?? null, buzon: creados[0]?.email ?? null });
+  const guardar = () => {
+    // El cliente puede estar mirando «Correo» en su Área: que vea el buzón en cuanto existe.
+    olvidarCorreoCuenta(a.workspace_id);
+    return actualizar(a.id, { buzones_creados: JSON.stringify(creados), buzon_id: creados[0]?.id ?? null, buzon: creados[0]?.email ?? null });
+  };
   for (const nombre of buzonesPedidos(a) ?? [BUZON_POR_DEFECTO]) {
     const email = `${nombre}@${a.dominio}`;
     if (creados.some((b) => b.email === email)) continue;
