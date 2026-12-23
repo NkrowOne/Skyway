@@ -4,7 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
-import { aplazarCorte } from '../avisosimpago';
+import { aplazarCorte, confirmarAvisado, esperaPorAvisoDevuelto } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { resolverGestion } from '../gestionauth';
 import {
@@ -167,7 +167,7 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean, contratado: Servici
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
   const interno = esAdmin
-    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null }
+    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, overdue_notice_returned: esperaPorAvisoDevuelto(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
     : {};
   return {
     id: ws.id,
@@ -474,6 +474,18 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     else retirarSinOfertas(id);
     audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `${body.rejected ? 'Sin ofertas' : 'Ofertas permitidas'} · ${body.request}` });
     return { offers: estadoOfertas(getWorkspace(id)!) };
+  });
+
+  // El aviso de impago volvió sin entregar y la suspensión espera: una persona
+  // confirma que el cliente está avisado por otra vía, y el plazo cuenta desde ahora.
+  // Solo con la sesión del navegador: ningún agente puede poner fecha a un corte.
+  app.post('/api/workspaces/:id/overdue-notice/confirm', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!confirmarAvisado(id, Date.now())) return reply.code(409).send({ error: 'No hay ningún aviso de impago devuelto.', code: 'nothing_to_confirm' });
+    audit(req, 'overdue_notice_confirmed', { type: 'workspace', id, detail: ws.name });
+    return { workspace: publicWorkspace(getWorkspace(id)!, true) };
   });
 
   // Vista previa del reparto: qué límite recibiría cada servicio si la cuenta

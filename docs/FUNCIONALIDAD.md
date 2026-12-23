@@ -269,6 +269,7 @@ server/src/
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
                         la clave de envío cifrada con `mail-secrets.key`, reintenta por SMTP si Mailway falla y
                         escribe `mail_log`
+  correosdevueltos.ts   correos a clientes que vuelven sin entregar: qué envío era, y a «Pendiente» (§6.10)
   cuentacorreo.ts       correo de una cuenta de cliente (§6.6): vista, buzones, alias, contraseñas, suspensión y
                         enlace de configuración, con la pertenencia comprobada en cada operación; la comparten el
                         Área de clientes y la pestaña «Correo» del panel
@@ -3991,6 +3992,14 @@ como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
 si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
+Los correos a clientes vuelven al buzón de soporte, su remitente
+(`correosdevueltos.ts`). Se busca el envío en `mail_log` (misma dirección, 10
+días como máximo; entre varios, el que nombre el aviso) y se anota en
+`devuelto_at`, con el estado `failed`. El mensaje nace atendido y el envío sale
+en «Pendiente» (§6.10). Si no consta ningún envío, sigue siendo un mensaje que
+lee una persona. Una devolución nunca cambia la cuenta ni su etapa de impago:
+cualquiera puede escribir una.
+
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
 panel de Nubimio.
@@ -4173,7 +4182,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas).
@@ -4207,12 +4216,17 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   seguidas un 404, un error 5xx o más de 10 segundos sin respuesta. La petición
   va siempre al contenedor de Traefik, nunca a donde diga el DNS del cliente. Que
   el servidor entero no responda lo ve el vigía externo de Nubimio.
+- **Correos devueltos**: uno por destinatario, durante 30 días. Urgente si era un
+  aviso de renovación o de impago, el fin del contrato, el certificado de
+  supresión o el alta. Se quita al revisarlo o cuando el mismo tipo de aviso sale
+  a otra dirección de la cuenta. Si el corte por impago espera por esa devolución,
+  lo dice.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
   solo se sabe si existen.
 - **Sin abrir el panel** (`pendientesTick`, cada 10 minutos): abre una alerta, que
-  sale por los canales, para el disco, el correo que no sale, los topes de IA, los
+  sale por los canales, para el disco, el correo que no sale o que vuelve, los topes de IA, los
   modelos sin precio, los ciclos sin facturar, las activaciones atascadas, los
   dominios que dejan de apuntar aquí y los certificados que no se renuevan, y la
   cierra cuando el asunto desaparece; lo urgente manda además un correo al
@@ -4790,6 +4804,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
+| POST | `/workspaces/:id/overdue-notice/confirm` | admin (sesión) | Confirma que el cliente está avisado del impago por otra vía cuando el correo devolvió el aviso (`overdue_notice_returned` en la cuenta). `409 nothing_to_confirm` si no hay ninguno devuelto |
 | PUT | `/workspaces/:id/offers` | admin (sesión) | Anota que el cliente ha pedido dejar de recibir ofertas de otros servicios, o volver a recibirlas: `{ rejected, request }`, donde `request` dice cuándo y cómo lo pidió (queda en la auditoría). El estado se lee en `offers` de la cuenta ([PRESUPUESTOS.md](PRESUPUESTOS.md)) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
@@ -5238,7 +5253,14 @@ de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
-`overdue_held`. Siete días antes de la suspensión sale un **segundo aviso** con
+`overdue_held`. **Un aviso devuelto no ha avisado a nadie** (Legal, 23-12-2026):
+la suspensión y el fin del contrato esperan. `avisos_impago.correo_id` une cada
+aviso con su envío en `mail_log`, donde `correosdevueltos.ts` anota la
+devolución. El aviso sale de nuevo cuando la cuenta tiene otro correo de
+facturación (a la dirección que lo devolvió no se insiste), o una persona
+confirma en la ficha que el cliente está avisado
+(`POST /workspaces/:id/overdue-notice/confirm`). Desde entonces pasan al menos 7
+días hasta la suspensión y 30 hasta el fin del contrato. Siete días antes de la suspensión sale un **segundo aviso** con
 la misma fecha (tabla `recordatorios_impago`): una vez por factura, al menos 3
 días después del primero y con más de uno por delante. No es condición del
 corte: si falla, se reintenta cada 6 horas, queda la alerta interna y la fecha no

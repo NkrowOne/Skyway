@@ -368,6 +368,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   invoice_emailed: { cat: 'email', admin: 'Factura enviada por correo', cliente: fijo('Factura enviada por correo') },
   invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
+  overdue_notice_confirmed: { cat: 'account', admin: 'Confirmado que el cliente conoce el impago' },
   overdue_notice_sent: { cat: 'email', admin: 'Aviso de impago enviado al cliente', cliente: fijo('Aviso de pago pendiente enviado por correo') },
   overdue_notice_failed: { cat: 'email', admin: 'Aviso de impago al cliente fallido' },
   portal_invoice_transfer_notice: {

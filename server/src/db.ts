@@ -5788,6 +5788,8 @@ function ensureMailSchema(): void {
       usado_at INTEGER
     );
   `);
+  // Cuándo volvió sin entregar un correo que había salido bien (correosdevueltos.ts).
+  ensureColumn('mail_log', 'devuelto_at', 'INTEGER');
 }
 
 // ---------- Registro de actividad por cuenta y servidores ----------
@@ -6649,6 +6651,8 @@ function ensureRenovacionesSchema(): void {
       UNIQUE (dominio, expira_at)
     );
   `);
+  // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
+  ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // Avisos de cada periodo: cuándo salió cada uno y el último intento, para
   // repetir solo el que no llegó a salir.
   for (const c of ['primer_aviso_at', 'cliente_avisado_at', 'aviso_admin_at', 'ultimo_aviso_at', 'aviso_tarde_at', 'aviso_intento_at']) {

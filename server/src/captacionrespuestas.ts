@@ -26,6 +26,7 @@
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { anotarDevuelto } from './correosdevueltos';
 import { CABECERA_AVISO, CorreoCrudo, consumirAvisoPropio, esAvisoAnterior, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
 import { normalizarCorreo, registrarBaja } from './captacionbajas';
@@ -691,7 +692,9 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
 function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
   const nuestra = deCasa(c);
-  if (nuestra && esRemitentePropio(c.de) && apuntarAvisoPropio(uso, c)) return;
+  if (nuestra && esRemitentePropio(c.de) && apuntarAtendido(uso, c, () => consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt }))) return;
+  // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
+  if (uso === 'soporte' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
   const de = normalizarCorreo(c.de);
@@ -743,10 +746,10 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   if (!cerrada) avisar({ uso, slug });
 }
 
-/** Un aviso interno de Skyway nace atendido: sin alerta, sin mirar si pide datos y sin IA. */
-function apuntarAvisoPropio(uso: UsoBuzon, c: Correo): boolean {
+/** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */
+function apuntarAtendido(uso: UsoBuzon, c: Correo, reconocer: () => boolean): boolean {
   return transaction(() => {
-    if (!consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt })) return false;
+    if (!reconocer()) return false;
     const ahora = Date.now();
     negocioRun(
       "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?)",
