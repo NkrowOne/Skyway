@@ -15,9 +15,11 @@ import { tokenCloudflareGuardado } from '../src/cloudflareconfig';
 import { getSmtpSettings, getStripeKeyMode, getStripeSecretKey } from '../src/company';
 import { config } from '../src/config';
 import { closeDb, createUser, getSetting, initDb, insertApiToken, negocioAll, setSetting } from '../src/db';
+import { clearGithubApp, githubAppConfig } from '../src/github/app';
 import { readMailwayConfig } from '../src/mailway';
 import { guardarConfigMailway } from '../src/mailwayconfig';
 import { channelsConfigured } from '../src/notify';
+import { cifrarSecreto } from '../src/registrador';
 import { hashPassword, randomToken } from '../src/util';
 
 const GITHUB = 'ghp_secretoDePrueba0123456789';
@@ -47,6 +49,22 @@ beforeEach(() => {
 });
 
 describe('claves guardadas en Ajustes', () => {
+  it('las de la aplicación de GitHub se leen igual en claro y cifradas', () => {
+    const claves = { githubAppPrivateKey: '-----BEGIN RSA PRIVATE KEY-----\nPRUEBA\n', githubAppClientSecret: 'cliente-prueba', githubAppWebhookSecret: 'webhook-prueba' };
+    setSetting('githubAppId', '1');
+    setSetting('githubAppSlug', 'aplicacion-prueba');
+    const leidas = () => {
+      const c = githubAppConfig();
+      return c && { githubAppPrivateKey: c.privateKey, githubAppClientSecret: c.clientSecret, githubAppWebhookSecret: c.webhookSecret };
+    };
+    for (const [a, v] of Object.entries(claves)) setSetting(a, v);
+    expect(leidas()).toEqual(claves);
+    for (const [a, v] of Object.entries(claves)) setSetting(a, cifrarSecreto(v));
+    expect(enLaBase()).not.toContain('PRUEBA');
+    expect(leidas()).toEqual(claves);
+    clearGithubApp();
+  });
+
   it('se guardan cifradas, se leen en claro solo por dentro y la API dice si están puestas', async () => {
     const r = await app.inject({
       method: 'PUT',

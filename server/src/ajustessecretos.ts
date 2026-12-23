@@ -28,8 +28,15 @@ export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];
 
 const CIFRADO = /^v1\./;
 
+/**
+ * Las claves de la aplicación de GitHub siguen guardadas en claro. Esta versión ya las sabe leer
+ * cifradas; la siguiente las pasa a `NOMBRE_SECRETO`, que las cifra al arrancar. En dos pasos, porque
+ * si hubiera que volver a una versión que solo las lee en claro no se desplegaría ninguna web.
+ */
+export type AjustePorCifrar = 'githubAppPrivateKey' | 'githubAppClientSecret' | 'githubAppWebhookSecret';
+
 /** El secreto en claro, solo para usarlo. `null` si no hay o no se puede descifrar. */
-export function leerSecreto(ajuste: AjusteSecreto): string | null {
+export function leerSecreto(ajuste: AjusteSecreto | AjustePorCifrar): string | null {
   const guardado = getSetting(ajuste);
   if (!guardado) return null;
   // Uno anterior al cifrado, si el arranque no pudo convertirlo: sigue valiendo.
