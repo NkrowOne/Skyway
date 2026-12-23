@@ -19,9 +19,10 @@ if docker ps -a --format '{{.Names}}' | grep -qxE 'skyway|skyway-traefik'; then
   echo "Aquí ya hay un Skyway: esta prueba reinicia Docker y usa los mismos nombres." >&2; exit 1
 fi
 
+# Sin las etiquetas del panel, Traefik no pide ningún certificado a Let's Encrypt.
 cat > "$T/imagen.yml" <<YML
 services:
-  skyway: {image: "$IMAGEN", build: !reset null}
+  skyway: {image: "$IMAGEN", build: !reset null, labels: !reset null}
   medidor: {image: "$IMAGEN", build: !reset null}
 YML
 componer() { docker compose -p "$PROYECTO" -f docker-compose.yml -f "$T/imagen.yml" "$@"; }
