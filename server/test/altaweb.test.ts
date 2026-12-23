@@ -68,12 +68,13 @@ vi.mock('../src/domains', async (importOriginal) => {
 // El DNS simulado ya apunta aquí: la web contesta.
 vi.mock('../src/sondaweb', () => ({ webResponde: async () => true }));
 
-const despliegues = vi.hoisted(() => ({ servicios: [] as string[] }));
+const despliegues = vi.hoisted(() => ({ servicios: [] as string[], corte: false }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/deploy/deployer')>();
   return {
     ...real,
     triggerDeploy: (serviceId: string) => {
+      if (despliegues.corte) throw new Error('Skyway se reinicia');
       despliegues.servicios.push(serviceId);
       return { id: `dep_${despliegues.servicios.length}`, service_id: serviceId } as never;
     },
@@ -895,6 +896,28 @@ describe('aviso de cookies de la web', () => {
     expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
     // Una web que no viene de un alta lleva su propio aviso.
     expect(await rehacerCookies(maquetaId)).toBe(false);
+  });
+
+  it('si Skyway se reinicia antes de desplegar, la siguiente pasada lo termina una vez', async () => {
+    const id = await publicar('Horno Corte', 'hornocorte.es', resenas);
+    const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
+    const previos = despliegue();
+    guardarFicha(id, 'ChIJN1t_tDeuEmsRUsoyG83frY4');
+    guardarClave(id, `AIza${'x'.repeat(35)}`);
+    despliegues.corte = true;
+    try {
+      await expect(rehacerCookies(id)).rejects.toThrow('se reinicia');
+      // Mientras siga fallando, no se da por terminado.
+      await altasTick();
+    } finally {
+      despliegues.corte = false;
+    }
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    expect(despliegue()).toBe(previos);
+    await altasTick();
+    await altasTick();
+    expect(despliegue()).toBe(previos + 1);
+    expect(await rehacerCookies(id)).toBe(false);
   });
 });
 

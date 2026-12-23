@@ -199,6 +199,8 @@ export interface AltaRow {
   primeros_pasos_at: number | null;
   /** La web está entera y desplegada; null = falta o se cortó a mitad y se repite. */
   web_at: number | null;
+  /** 1 mientras cambia el aviso de cookies de la web publicada: si se corta, se repite entero. */
+  cookies_pendiente: number;
   /** Sus registros están en Cloudflare (solo con el dominio que compra Nubimio). */
   dns_web_at: number | null;
   publicando_at: number | null;
@@ -1460,7 +1462,9 @@ async function cambiarCookies(a: AltaRow, servicio: ServiceRow, resenas: boolean
     throw new AltaError(409, 'cookies_sin_preparar', 'Esta web no puede mostrar las reseñas de Google. Escríbenos si tienes dudas.');
   }
   const cambiadas = [...paginas].map(([ruta, html]) => [ruta, conAvisoDeCookies(html, a.negocio, cookies)] as const).filter(([ruta, html]) => html !== paginas.get(ruta));
-  if (cambiadas.length === 0) return false;
+  if (cambiadas.length === 0 && !a.cookies_pendiente) return false;
+  // Con las páginas ya escritas no se vería que falta desplegar: se anota antes de tocar nada.
+  actualizar(a.id, { cookies_pendiente: 1 });
   // Antes que las páginas: ninguna pide permiso sin que se pueda guardar su prueba ni leer su política.
   if (cookies) guardarPrueba(servicio, cookies);
   await escribirLegales(servicio.id, a.negocio, aviso, sinAvisoDeCookies(paginas.get('index.html') ?? ''), cookies);
@@ -1470,6 +1474,7 @@ async function cambiarCookies(a: AltaRow, servicio: ServiceRow, resenas: boolean
     for (const ruta of [RUTA_COOKIES, RUTA_PROGRAMA_COOKIES]) await borrarRuta(servicio.id, ruta);
   }
   triggerDeploy(servicio.id, 'cookies');
+  actualizar(a.id, { cookies_pendiente: 0 });
   return true;
 }
 
@@ -2482,6 +2487,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
       now,
     );
     for (const { id } of listas) await avanzarAlta(id);
+    await terminarCookies();
     await recordatorios(now);
     await avisarRetrasoAlCliente(now);
     await primerosPasos(now);
@@ -2490,6 +2496,17 @@ export async function altasTick(now = Date.now()): Promise<void> {
     /* aislado: el resto del tick sigue */
   } finally {
     tickEnCurso = false;
+  }
+}
+
+/** Avisos de cookies que se quedaron a medias (un reinicio, un disco lleno): se terminan aquí. */
+async function terminarCookies(): Promise<void> {
+  for (const { servicio_id } of negocioAll<{ servicio_id: string }>('SELECT servicio_id FROM altas_web WHERE cookies_pendiente = 1 AND servicio_id IS NOT NULL')) {
+    try {
+      await rehacerCookies(servicio_id);
+    } catch {
+      /* sigue anotado: la próxima pasada lo intenta otra vez */
+    }
   }
 }
 

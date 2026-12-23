@@ -4460,6 +4460,7 @@ seguir: repetir no duplica nada.
   reseñas. La pieza y sus textos son del kit de skyway-tools (`server/cookies/ORIGEN.json`
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
   Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
+  Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
