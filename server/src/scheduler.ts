@@ -23,6 +23,7 @@ import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
+import { avisosTick } from './avisoseguro';
 import { solicitudesTick } from './requests';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
@@ -132,6 +133,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());
+  // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
+  void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin

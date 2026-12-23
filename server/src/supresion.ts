@@ -57,6 +57,7 @@
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
+import { quitarAvisosDeCuenta } from './avisosporenviar';
 import { quitarPorConfirmarDeCuenta } from './confirmaciones';
 import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
 import { mailReady } from './correo';
@@ -587,6 +588,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM avisos_buzon WHERE workspace_id = ?', ws);
   suprimirRecomendaciones(ws);
   quitarPorConfirmarDeCuenta(ws);
+  quitarAvisosDeCuenta(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",

@@ -11,6 +11,7 @@
 import './apagados';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { avisosTick } from '../src/avisoseguro';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { billingAutomationTick } from '../src/billingauto';
@@ -127,6 +128,7 @@ async function tareas(): Promise<void> {
     await quotesTick(Date.now());
     await contratosAutomaticosTick(Date.now());
     await cortesImpagoTick();
+    await avisosTick(Date.now());
     await espera();
   }
 }
@@ -252,6 +254,17 @@ describe('Skyway se apaga a mitad del cobro', () => {
     const r = await probar(async () => undefined, () => aceptar(web));
     expect(r.fallos).toEqual([]);
     expect(r.cortes).toBeGreaterThan(5);
+  });
+  // Lo que solo dice el cliente: si se pierde el aviso, nadie se entera de que ha pagado o de lo que pide.
+  it.each([
+    ['avisa de su transferencia', 'transfer-notice', {}, aceptado],
+    ['rechaza el presupuesto', 'reject', { reason: 'Es más de lo previsto.' }, () => async () => undefined],
+    ['pide cambios', 'comment', { message: 'Añadid una página de contacto.' }, () => async () => undefined],
+  ] as const)('el cliente %s', async (_, que, cuerpo, antes) => {
+    const token = quotePublicUrl(getQuote(web)!)!.split('/presupuesto/')[1];
+    const r = await probar(antes(web), () => api('POST', `/api/portal/quotes/by-token/${token}/${que}`, cuerpo, portal));
+    expect(r.fallos).toEqual([]);
+    expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'admin_notice' AND status = 'sent'").length).toBeGreaterThan(0);
   });
   it('paga con tarjeta', async () => {
     const r = await probar(aceptado(web), () => avisoDeStripe(web));

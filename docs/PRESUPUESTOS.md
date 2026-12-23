@@ -336,7 +336,14 @@ cuándo salió: mientras esté vacío, falta por avisar, y ni un reinicio ni un 
 caído lo pierden (`avisoseguro.ts`). Si no sale, se avisa por los demás canales sin
 datos del cliente, la alerta queda abierta y el planificador lo repite, cada vez con
 más espera, hasta una hora. Un cliente puede dejar
-10 comentarios por presupuesto y hora (`429 rate_limited`).
+10 comentarios por presupuesto y hora (`429 rate_limited`); el mismo texto repetido
+en esa hora cuenta como uno.
+
+Los demás avisos a la administración (`notifyAdmin`: transferencia notificada,
+rechazo, cambios solicitados, un alta que necesita a una persona…) tampoco se
+pierden: el correo se apunta en `avisos_por_enviar` a la vez que lo que se avisa y
+se borra al salir (`avisosporenviar.ts`). Lo que quede lo envía el planificador; si
+son varios, en un solo correo.
 
 `meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha
 indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
