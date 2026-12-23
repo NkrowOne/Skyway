@@ -44,7 +44,7 @@ describe('vigía del escudo', () => {
     await sondear(3, 3);
     expect(abiertas()[0].message).toContain('SKYWAY_ESCUDO');
     await sondear(0, 5, 5);
-    expect(abiertas()[0].message).toContain('no corta');
+    expect(abiertas()[0].message).toContain('no bloquea');
   });
 
   it('si no se puede preguntar, ni avisa ni da por bueno el escudo', async () => {
