@@ -374,10 +374,12 @@ entorno_proxy() {
 }
 
 # restic en su contenedor. Uso: restic_ [opciones de docker run] -- [argumentos de restic]
-# Con RESTIC_LIMITE, se interrumpe pasados esos segundos.
+# Con RESTIC_LIMITE, se interrumpe pasados esos segundos. Siempre con --foreground:
+# sin él, timeout abre otro grupo de procesos, un corte de la orden no llega a
+# restic y este sigue vivo con el cerrojo de las copias.
 restic_() {
   local -a dopts=() proxy=() entrada=() tope=()
-  [[ -z "${RESTIC_LIMITE:-}" ]] || tope=(timeout -k 10 "$RESTIC_LIMITE")
+  [[ -z "${RESTIC_LIMITE:-}" ]] || tope=(timeout --foreground -k 10 "$RESTIC_LIMITE")
   while [[ $# -gt 0 && "$1" != "--" ]]; do dopts+=("$1"); shift; done
   [[ "${1:-}" == "--" ]] && shift
   mapfile -t proxy < <(entorno_proxy)
