@@ -429,6 +429,19 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     expect(anuales(c)).toEqual([]);
   });
 
+  it('un año renovado cuenta como pagado cuando su factura está cobrada', async () => {
+    const c = await conAnual(2);
+    vi.setSystemTime(Date.now() + 4 * DIA);
+    await tareas();
+    vi.setSystemTime(Date.now() + 40 * DIA);
+    await tareas();
+    expect(anuales(c)).toHaveLength(1);
+    expect((await ficha(c)).pagadoHasta).toBeNull();
+    negocioRun("UPDATE workspace_invoices SET status = 'paid', paid_at = ? WHERE status = 'issued'", Date.now());
+    updateWorkspace(c.ws.id, { dunning_stage: 0 });
+    expect(Date.parse((await ficha(c)).pagadoHasta)).toBeGreaterThan(Date.now() + 300 * DIA);
+  });
+
   it('pasados los 30 días, cobra solo los que faltan hasta el fin y el cliente lo sabe antes', async () => {
     const c = await conAnual(5);
     await fin(c, enDias(45));
@@ -450,15 +463,20 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     expect(anuales(c).map((l) => l.amountCents)).toEqual([36500]);
   });
 
-  it('si se anula después del fin, los días ya facturados se descuentan del año', async () => {
-    const c = await conAnual(3);
-    await fin(c, enDias(50));
-    await pasar(52);
-    expect(finDeContrato(c.ws.id)).not.toBeNull();
-    vi.setSystemTime(Date.now() + 61_000);
-    expect((await deshacer(c)).status).toBe(200);
-    await pasar(60);
-    expect(anuales(c).map((l) => l.amountCents).sort((x, y) => x - y)).toEqual([-1800, 1800, 36500]);
+  it('si se anula después del fin, el cliente paga el año y nada más, estén o no facturados los días', async () => {
+    for (const facturados of [false, true]) {
+      const c = await conAnual(3);
+      await fin(c, enDias(50));
+      while (finDeContrato(c.ws.id) === null) await pasar(1);
+      // El cargo entra en la factura del cierre del mes.
+      while (facturados && anuales(c).length === 0) await pasar(1);
+      vi.setSystemTime(Date.now() + 61_000);
+      expect((await deshacer(c)).status).toBe(200);
+      await pasar(60);
+      const importes = anuales(c).map((l) => l.amountCents as number);
+      expect(importes.reduce((x, y) => x + y, 0)).toBe(36500);
+      if (facturados) expect(importes).toHaveLength(3);
+    }
   });
 
   it('cambiar la fecha después del vencimiento no convierte la baja en tardía', async () => {

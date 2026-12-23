@@ -152,10 +152,12 @@ export function pagadoHasta(workspaceId: string, ahora = Date.now()): string | n
     .filter((s) => s.status === 'active' && s.interval === 'yearly' && parseProvision(getProduct(s.product_id)?.provision).kind !== 'domain')
     .flatMap((s) => {
       const vence = vencimientoTras(s, ahora);
-      const actual = vence === null ? null : ultimoVencimiento(s, ahora);
-      // El año en curso, sin cobrar todavía.
-      if (vence === null || (actual !== null && ['issued', 'draft'].includes(facturaDeAnualidad(workspaceId, s.id, actual)?.status ?? ''))) return [];
-      return [vence];
+      const actual = ultimoVencimiento(s, ahora);
+      if (vence === null) return [];
+      const factura = actual === null ? null : (facturaDeAnualidad(workspaceId, s.id, actual)?.status ?? null);
+      // El primer año suele ir en el presupuesto y no tiene factura propia; una renovación, sí.
+      const renovado = actual !== null && actual >= (primeraRenovacion(s) === 0 ? s.started_at : aniversario(s.started_at, 1));
+      return factura === 'paid' || (factura === null && !renovado) ? [vence] : [];
     });
   // El aniversario es la medianoche del día en que empieza el año siguiente, en la hora del servidor.
   return finales.length > 0 ? diaMadrid(Math.max(...finales) - DIA_MS / 2) : null;
