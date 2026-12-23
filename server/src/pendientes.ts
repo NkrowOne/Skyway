@@ -601,7 +601,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
     }),
   );
   /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
-  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso === 'soporte') ? 'soporte' : 'negocios');
+  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso !== 'captacion') ? 'soporte' : 'negocios');
   if (resto.length > 0) {
     const desde = resto[0].recibida_at;
     items.push({

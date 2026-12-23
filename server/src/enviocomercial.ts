@@ -182,7 +182,7 @@ export async function proveedorDeCorreo(dominio: string): Promise<string> {
 // ---------- ¿puede salir uno ahora? ----------
 
 const LECTURA_VALE_MS = 10 * MINUTO_MS;
-const BUZONES: Readonly<Record<UsoLeido, string>> = { envio: 'de envío', captacion: 'de respuestas', soporte: 'de soporte' };
+const BUZONES: Readonly<Record<UsoLeido, string>> = { envio: 'de envío', captacion: 'de respuestas', soporte: 'general', clientes: 'de clientes' };
 
 /**
  * Lo que ha escrito alguien y todavía no ha leído ni la IA ni una persona. En el de soporte también
@@ -201,6 +201,8 @@ function motivosComunes(now: number): Motivo[] {
   const motivos: Motivo[] = paradasVivas(now).map((p) => ({ code: 'detenido', texto: QUE_HA_PASADO[p.causa] }));
   for (const uso of Object.keys(BUZONES) as UsoLeido[]) {
     const a = ajuste(uso);
+    // El de clientes es opcional; una vez conectado, una queja puede llegar también ahí.
+    if (uso === 'clientes' && !a) continue;
     if (!a?.leidoAt || a.error || now - a.leidoAt > LECTURA_VALE_MS) motivos.push({ code: 'sin_comprobar', texto: `No se ha podido leer el buzón ${BUZONES[uso]}. Puede haber una queja o un correo devuelto.` });
   }
   const sinLeer = mensajesSinLeer();

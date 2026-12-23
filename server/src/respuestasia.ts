@@ -194,7 +194,7 @@ const respuestaIa = z.object({ categoria: z.enum(CATEGORIAS), resumen: z.string(
 function mensajePara(f: FilaRespuesta, c: Correo): string {
   // Sin etiquetas propias dentro: el correo no puede cerrar el bloque.
   const limpio = (t: string) => t.replace(/<\/?\s*correo[^>]*>/gi, ' ');
-  return `Quien escribe: ${f.uso === 'soporte' && !f.slug ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
+  return `Quien escribe: ${f.uso !== 'captacion' && !f.slug ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
 
 Precios vigentes:
 ${tarifa(productos())}
