@@ -232,6 +232,9 @@ case "${1:-}" in
     en_marcha="$(docker inspect -f '{{.State.Running}}' mailway-mail)"
     echo "almacen $2 motor=$en_marcha" >> /tmp/copias-prueba-mailway.log
     [[ "$2" == "$(cat /tmp/copias-prueba-falla 2>/dev/null)" ]] && { echo "Error: fallo de prueba" >&2; exit 1; }
+    if [[ "$2" == "$(cat /tmp/copias-prueba-cuelga 2>/dev/null)" ]]; then
+      docker run --rm --init --name mailway-almacen --label copias-prueba-real=1 -v mailway-stalwart-data:/datos alpine:3.22.2 sleep 600 >/dev/null
+    fi
     case "$2" in
       preparar) touch "$RAIZ/deploy/.almacen-pendiente";;
       terminar) rm -f "$RAIZ/deploy/.almacen-pendiente";;
@@ -638,6 +641,17 @@ rm -f "$MWLOG"; echo preparar > /tmp/copias-prueba-falla
 bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado4.log" 2>&1 || { cat "$TMP/borrado4.log"; mal "Un fallo de preparar no debía hacer fallar la copia"; }
 comprobar "Si preparar falla, el motor no se para otra vez" test "$(grep -c '^almacen' "$MWLOG")" = 1
 rm -f "$MWLOG" /tmp/copias-prueba-falla
+# El servidor se apaga (aquí, la copia muere de golpe) mientras se rehace el almacén.
+echo rehacer > /tmp/copias-prueba-cuelga
+setsid bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado-muerta.log" 2>&1 & PID_COPIA=$!
+for _ in $(seq 1 240); do if docker inspect mailway-almacen >/dev/null 2>&1; then break; fi; sleep 1; done
+kill -KILL -- "-$PID_COPIA"; wait "$PID_COPIA" 2>/dev/null || true
+rm -f /tmp/copias-prueba-cuelga
+correo_y_almacen() { docker inspect -f '{{.State.Running}}' mailway-mail; docker inspect -f '{{.State.Running}}' mailway-almacen 2>/dev/null || echo retirado; }
+comprobar "Si se corta mientras se rehace, el motor queda parado y la reconstrucción, en marcha" test "$(correo_y_almacen | tr '\n' ' ')" = 'false true '
+bash "$COPIAS" reanudar --auto > "$TMP/reanudar-almacen.log" 2>&1 || { cat "$TMP/reanudar-almacen.log"; mal "«reanudar» ha fallado"; }
+comprobar "«reanudar» detiene la reconstrucción y arranca el motor" test "$(correo_y_almacen | grep -v '^$' | tr '\n' ' ')" = 'true retirado '
+rm -f "$MWLOG"
 sed -i 's/"rol":"motor-config"/"rol":"otro"/' "$SRV/Mailway/deploy/copias.sh"
 bash "$COPIAS" copia --motivo programada --auto > "$TMP/borrado5.log" 2>&1 || { cat "$TMP/borrado5.log"; mal "La copia programada ha fallado"; }
 comprobar "Sin los dos volúmenes del motor copiados esa noche, no se pide" sin_almacen

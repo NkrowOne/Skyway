@@ -204,8 +204,9 @@ En los dos casos, a continuación:
 `activar` instala un temporizador de systemd (`skyway-copias.timer`, con hasta
 10 minutos de margen aleatorio y que recupera la ejecución perdida si el
 servidor estaba apagado) y la unidad que atiende las peticiones del panel
-(`skyway-copias-peticiones.path`). `desactivar` los retira; las copias del
-bucket se conservan.
+(`skyway-copias-peticiones.path`), además de la que reanuda los servicios si el
+servidor se apagó a mitad de una copia (`skyway-copias-arranque`, §2.3).
+`desactivar` los retira; las copias del bucket se conservan.
 
 ### 1.4 Avisos
 
@@ -414,6 +415,9 @@ del correo, 1 min 12 s y 11 MB, con 0,4 s de pausa.
   cuanto acaba, incluso si el proceso muere de golpe: lo hace systemd con `skyway
   copias reanudar` (`reanudar.sh`) o, si no, la copia siguiente. En ese caso, o si uno
   no se puede reanudar, avisa por los canales del panel.
+- **Si el servidor se apaga a mitad de una copia**, Docker no vuelve a arrancar lo que
+  ella tenía parado (el motor de correo, en la diaria). Lo arranca al volver la unidad
+  `skyway-copias-arranque`, que solo se ejecuta si quedó algo apuntado.
 - **Se restauran igual:** `sudo skyway copias restaurar skyway` y `… correo` usan
   la más reciente, sea diaria o de cada hora. Las copias locales de las bases
   (`backups/`), que la de Skyway no lleva, se conservan en el servidor.
@@ -993,7 +997,8 @@ cómo se hace: `docs/SEGURIDAD.md` de su repositorio, «Borrado real».
   esa noche con él parado.
 - Un fallo no convierte en fallida la copia: el correo sigue igual, se avisa y se
   repite en la siguiente.
-- Si la copia se corta, la reconstrucción se detiene antes de arrancar el motor.
+- Si la copia se corta o el servidor se apaga, la reconstrucción se detiene antes de
+  arrancar el motor.
 - Apagado de fábrica y sin copiar a un servidor restaurado. Se activa en Ajustes →
   Copias externas o con `sudo skyway copias borrado-correo on`, y solo con el visto
   bueno de Legal.

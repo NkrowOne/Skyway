@@ -67,6 +67,7 @@ npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos 
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-pausa.sh  # que la pausa de las copias no corta ninguna web (un minuto)
+sudo bash scripts/copias/prueba-arranque.sh # el correo vuelve si el servidor se apaga a mitad de una copia (reinicia Docker; pide systemd)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
 sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```

@@ -53,6 +53,8 @@ jobs:
         run: sudo bash scripts/copias/prueba-ensayo.sh
       - name: La pausa de las copias no corta ninguna web (Traefik de verdad)
         run: sudo bash scripts/copias/prueba-pausa.sh
+      - name: Lo que paró una copia vuelve tras apagarse el servidor (systemd de verdad)
+        run: sudo bash scripts/copias/prueba-arranque.sh
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh
