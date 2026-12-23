@@ -12,7 +12,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { crearServidor, ipDe, purgar, WebsActivas } from '../src/medidor';
-import { Almacen, abrirAlmacen, borrarWeb, cerrarAlmacen, websGuardadas } from '../src/medicion/almacen';
+import { Almacen, abrirAlmacen, anotarWeb, borrarPruebasDeCuenta, borrarVisitasDeWeb, cerrarAlmacen, cuentasConPruebas, recuentoDeCuenta, websConVisitas } from '../src/medicion/almacen';
 import { datosDeVisitante, detalle, resumen, visitas, visitasCsv } from '../src/medicion/consultas';
 import { escribirCompartido, leerCompartido } from '../src/medicion/fichero';
 import { SIN_ZONAS, localizador, reducir } from '../src/medicion/geo';
@@ -118,7 +118,7 @@ describe('el permiso', () => {
     expect(r.texto).toBe('');
     const n = numeroDe(r);
     expect(r.cookie).toBe(`nubimio_visitante=${n}; Path=/.nubimio/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict`);
-    expect(a.medicion.prepare('SELECT * FROM permisos').all()).toEqual([{ numero: n, web: 'svc_1', cuenta: 'wsp_1', version: '1', at: expect.any(Number), retirado_at: null }]);
+    expect(a.medicion.prepare('SELECT * FROM permisos').all()).toEqual([{ numero: n, web: 'svc_1', cuenta: 'wsp_1', version: '1', at: expect.any(Number), retirado_at: null, dominio: null }]);
     expect((await enviar({ t: 'si', v: '1' }, con(n))).cookie).toBeUndefined();
     // Otra versión del aviso es otro permiso, con otro número.
     expect(numeroDe(await enviar({ t: 'si', v: '2' }, con(n)))).not.toBe(n);
@@ -156,6 +156,16 @@ describe('el permiso', () => {
     expect(totales()).toMatchObject({ rechazados: 1, aceptados: 0 });
     expect(cuenta('permisos', 'medicion')).toBe(0);
   });
+});
+
+it('un fichero anterior recibe la columna del dominio, que pone Skyway una vez', async () => {
+  const n = await aceptar();
+  a.medicion.exec('DROP INDEX idx_permisos_sin_dominio; ALTER TABLE permisos DROP COLUMN dominio');
+  cerrarAlmacen(a);
+  a = abrirAlmacen(dir);
+  anotarWeb(a, WEB.id, 'nubimio.test', null);
+  anotarWeb(a, WEB.id, 'otro.test', null);
+  expect(a.medicion.prepare('SELECT numero, dominio, retirado_at FROM permisos').all()).toEqual([{ numero: n, dominio: 'nubimio.test', retirado_at: null }]);
 });
 
 describe('una copia restaurada', () => {
@@ -463,8 +473,8 @@ describe('visitas y recorridos', () => {
 
     ejemplo();
     recogida.recibir({ web: AJENA, ip: '80.0.0.1', navegador: CHROME, numero: null, cuerpo: '{"t":"si","v":"1"}' }, MARTES);
-    await borrarWeb(a, WEB.id);
-    expect(websGuardadas(a)).toEqual([AJENA.id]);
+    await borrarVisitasDeWeb(a, WEB.id);
+    expect(websConVisitas(a)).toEqual([AJENA.id]);
     expect(cuenta('pasos')).toBe(0);
   });
 });
@@ -571,7 +581,7 @@ describe('la prueba del permiso de cookies', () => {
     const m = si({ o: ['publicidad', 'externo', 'externo'] });
     const r = await probar(m, { Cookie: `nubimio_visitante=${'a'.repeat(32)}` });
     expect([r.status, r.texto, r.cookie]).toEqual([200, '{"texto":true}', undefined]);
-    expect(filas()).toEqual([{ numero: m.n, web: 'svc_3', cuenta: 'wsp_3', version: V, opciones: 'externo,publicidad', una_vez: 0, at: expect.any(Number), retirado_at: null }]);
+    expect(filas()).toEqual([{ numero: m.n, web: 'svc_3', dominio: 'mapa.test', cuenta: 'wsp_3', version: V, opciones: 'externo,publicidad', una_vez: 0, at: expect.any(Number), retirado_at: null }]);
     const t = await probar({ t: 'texto', v: V, x: TEXTO });
     expect([t.status, t.texto]).toEqual([204, '']);
     expect(textos()).toEqual([{ web: 'svc_3', version: V, texto: TEXTO }]);
@@ -588,8 +598,8 @@ describe('la prueba del permiso de cookies', () => {
     expect((await probar({ ...m, o: ['analitica'] })).texto).toBe('{"texto":true}');
     expect(filas()).toEqual(antes);
     const otra: WebMedida = { ...CON_MAPA, id: 'svc_4' };
-    prueba.recibir({ web: otra, ip: '1.1.1.1', cuerpo: JSON.stringify({ t: 'no', n: m.n }) });
-    expect(prueba.recibir({ web: otra, ip: '1.1.1.1', cuerpo: JSON.stringify(m) })).toEqual({});
+    prueba.recibir({ web: otra, host: 'mapa.test', ip: '1.1.1.1', cuerpo: JSON.stringify({ t: 'no', n: m.n }) });
+    expect(prueba.recibir({ web: otra, host: 'mapa.test', ip: '1.1.1.1', cuerpo: JSON.stringify(m) })).toEqual({});
     expect(filas()).toEqual(antes);
     await probar({ t: 'no', n: m.n });
     const retirado = filas()[0].retirado_at;
@@ -651,6 +661,7 @@ describe('la prueba del permiso de cookies', () => {
       return textos().length;
     };
     expect(await segundo()).toBe(1);
+    expect(prueba.websEnTope()).toEqual(['svc_3']);
     a.medicion.exec(`UPDATE textos_aviso SET at = at - ${2 * 86_400_000}`);
     TOPES.textosWeb = 1;
     expect(await segundo()).toBe(1);
@@ -663,15 +674,20 @@ describe('la prueba del permiso de cookies', () => {
     await probar(m);
     TOPES.pruebasWebMinuto = 2;
     await probar(si(), { 'X-Forwarded-For': '80.0.0.2' });
-    await probar(si(), { 'X-Forwarded-For': '80.0.0.3' });
+    expect(prueba.websEnTope()).toEqual([]);
+    // El navegador la conserva y la repite: con el mismo número, entra cuando hay sitio.
+    expect(await probar(si(), { 'X-Forwarded-For': '80.0.0.3' })).toMatchObject({ status: 429, texto: '' });
     expect(filas()).toHaveLength(2);
+    expect([prueba.websEnTope(), prueba.websEnTope(Date.now() + 25 * 3_600_000)]).toEqual([['svc_3'], []]);
     a.medicion.exec('UPDATE pruebas_cookies SET at = at - 120000');
     TOPES.pruebasWebDia = 2;
     await probar(si());
     expect(filas()).toHaveLength(2);
     TOPES.pruebasWebDia = 100;
     recogida.lleno = true;
-    await probar(si());
+    expect((await probar(si())).status).toBe(429);
+    // Lo que no puede entrar nunca no se repite: detendría los envíos siguientes.
+    expect((await probar(si({ o: [] }))).status).toBe(204);
     expect(filas()).toHaveLength(2);
     recogida.lleno = false;
     // Los topes por IP se fijan al arrancar.
@@ -687,7 +703,7 @@ describe('la prueba del permiso de cookies', () => {
     expect(filas().find((f) => f.numero === m.n)!.retirado_at).toEqual(expect.any(Number));
   });
 
-  it('se borra 3 años después de terminar, con su texto; eliminar la web lo borra todo', async () => {
+  it('se borra 3 años después de terminar, con su texto; terminar la cuenta borra lo suyo hasta esa fecha', async () => {
     const [vale, retirado, boton] = [si(), si(), si({ r: 1, v: huellaDe('boton') })];
     for (const m of [vale, retirado, boton]) await probar(m);
     await probar({ t: 'texto', v: V, x: TEXTO });
@@ -699,12 +715,19 @@ describe('la prueba del permiso de cookies', () => {
     await purgar(a, dentroDe(3 * 366 + 2));
     expect(filas().map((f) => f.numero)).toEqual([vale.n]);
     expect(textos()).toEqual([{ web: 'svc_3', version: V, texto: TEXTO }]);
-    expect(websGuardadas(a)).toEqual(['svc_3']);
     await purgar(a, dentroDe(4 * 366 + 2));
     expect([filas(), textos()]).toEqual([[], []]);
-    await probar(si());
+    const antes = si();
+    await probar(antes);
     await probar({ t: 'texto', v: V, x: TEXTO });
-    await borrarWeb(a, 'svc_3');
-    expect([filas(), textos(), websGuardadas(a)]).toEqual([[], [], []]);
+    await probar({ t: 'no', n: antes.n });
+    await borrarVisitasDeWeb(a, 'svc_3');
+    expect([filas().length, textos().length, cuentasConPruebas(a)]).toEqual([1, 1, ['wsp_3']]);
+    a.medicion.exec('UPDATE pruebas_cookies SET at = 1000');
+    const despues = si({ v: huellaDe('otra') });
+    await probar(despues);
+    expect(recuentoDeCuenta(a, 'wsp_3', 1000)).toEqual([{ web: 'svc_3', dominios: 'mapa.test', versiones: V, permisos: 1, retirados: 1, desde: 1000, hasta: 1000 }]);
+    await borrarPruebasDeCuenta(a, 'wsp_3', 1000);
+    expect([filas().map((f) => f.numero), textos()]).toEqual([[despues.n], []]);
   });
 });
