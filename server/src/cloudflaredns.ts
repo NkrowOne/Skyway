@@ -5,8 +5,8 @@
  * Cuando un administrador da de alta dominios nuevos en un servicio (crearlo,
  * añadirlos en Ajustes, una pila o una plantilla con dominio, la importación
  * de Railway) y hay un token de Cloudflare configurado, se crea en su
- * Cloudflare el registro A de cada uno hacia la IP del servidor, con el proxy
- * de Cloudflare si la web va por HTTPS, sin pisar nada: lo que ya existe se
+ * Cloudflare el registro A de cada uno hacia la IP del servidor, sin el proxy
+ * de Cloudflare (ver `PROXY_AL_CREAR`) y sin pisar nada: lo que ya existe se
  * respeta y un conflicto se informa, nunca se toca.
  *
  * Seguridad: el token es del operador y da acceso a SUS zonas. Si lo usara
@@ -176,14 +176,22 @@ function reservarSiEsDeSkyway(registro: CfRegistro, zona: CfZona, domain: string
 }
 
 /**
- * ¿Lleva el proxy de Cloudflare (nube naranja) el registro que crea Skyway?
- * Sí si la web va por HTTPS: caché, protección y la red de Cloudflare delante,
- * y Let's Encrypt valida igual porque Cloudflare deja pasar
- * `/.well-known/acme-challenge/` hasta este servidor. Sin HTTPS, no: este
- * servidor solo serviría la web por HTTP y Cloudflare solo podría entregarla
- * en el modo «Flexible».
+ * Los registros que crea Skyway van sin el proxy de Cloudflare (nube naranja):
+ * las operadoras españolas bloquean IP de Cloudflare durante los partidos de
+ * LaLiga y, como las comparten muchas webs, caen también las que no tienen nada
+ * que ver. Directas a la IP de este servidor no les afecta, y la protección la
+ * pone el escudo de Traefik (docs/ESCUDO.md). El proxy queda para emergencias:
+ * lo activa un administrador en un dominio (`cambiarProxyCloudflare`).
  */
-function registrosConProxy(): boolean {
+const PROXY_AL_CREAR = false;
+
+/**
+ * ¿Se puede activar el proxy de Cloudflare? Solo con HTTPS: sin él, este
+ * servidor solo serviría la web por HTTP y Cloudflare solo podría entregarla
+ * en el modo «Flexible». Con él, Let's Encrypt valida igual, porque Cloudflare
+ * deja pasar `/.well-known/acme-challenge/` hasta este servidor.
+ */
+function proxyDisponible(): boolean {
   // El HTTPS efectivo (`tlsEnabled`): con un correo de Let's Encrypt que
   // Traefik no puede usar, este servidor solo sirve HTTP, como sin el ajuste.
   return tlsEnabled();
@@ -245,16 +253,13 @@ async function unDominio(cliente: CloudflareClient, domain: string, ip: string, 
     const porComodin = await segunComodin(cliente, zona, domain, ip, apuntaAqui);
     if (porComodin) return porComodin;
   }
-  const conHttps = registrosConProxy();
-  const cubierto = cubiertoPorCertificadoCloudflare(domain, zona.name);
-  const proxied = conHttps && cubierto;
   try {
     const creado = await cliente.createRecord(zona.id, {
       type: 'A',
       name: domain,
       content: ip,
       ttl: 1,
-      proxied,
+      proxied: PROXY_AL_CREAR,
       comment: COMENTARIO_SKYWAY,
     });
     upsertCloudflareDnsRecord({
@@ -278,12 +283,7 @@ async function unDominio(cliente: CloudflareClient, domain: string, ip: string, 
     throw err;
   }
   const pendiente = zona.status !== 'active' ? ' La zona todavía no está activa en Cloudflare: el registro funcionará cuando lo esté.' : '';
-  const conProxy = proxied
-    ? ', con el proxy de Cloudflare'
-    : conHttps
-      ? `, sin el proxy de Cloudflare: su certificado gratuito solo cubre ${zona.name} y un nivel de subdominio`
-      : '';
-  return { domain, action: 'created', message: `Registro A hacia ${ip} creado en la zona ${zona.name}${conProxy}.${pendiente}` };
+  return { domain, action: 'created', message: `Registro A hacia ${ip} creado en la zona ${zona.name}.${pendiente}` };
 }
 
 /**
@@ -458,7 +458,7 @@ export async function cambiarProxyCloudflare(domain: string, proxied: boolean): 
   const accion = proxied ? 'activar' : 'desactivar';
   const token = tokenCloudflareGuardado();
   if (!token) throw httpError(400, `Configura el token de Cloudflare en Ajustes → Cloudflare para ${accion} el proxy.`);
-  if (proxied && !registrosConProxy()) {
+  if (proxied && !proxyDisponible()) {
     throw httpError(
       409,
       'Para activar el proxy de Cloudflare, configura antes HTTPS (correo de Let\'s Encrypt en Ajustes → Dominios y TLS): sin él, Cloudflare solo podría entregar la web en el modo «Flexible».',
@@ -764,15 +764,6 @@ async function estadoDelNombre(
   return { zona, ip, existentes, ajenos, conservaA };
 }
 
-/**
- * ¿Lleva el proxy el A que crea el reemplazo? La misma regla que el DNS
- * automático de un dominio nuevo (`unDominio`): con HTTPS y si el certificado
- * gratuito de Cloudflare cubre el nombre.
- */
-function proxyDelReemplazo(domain: string, zona: CfZona): boolean {
-  return registrosConProxy() && cubiertoPorCertificadoCloudflare(domain, zona.name);
-}
-
 const aVista = (r: CfRegistro): RegistroWeb => ({ id: r.id, type: r.type, content: r.content, proxied: r.proxied, ttl: r.ttl });
 
 function describirRegistro(r: { type: string; content: string; proxied: boolean }): string {
@@ -791,14 +782,9 @@ export async function planReemplazo(domain: string, projectId: string): Promise<
   const estado = await estadoDelNombre(clienteAdministrador(), d);
   if ('motivo' in estado) return { ...vacio, motivo: estado.motivo };
   const { zona, ip, ajenos, conservaA } = estado;
-  const proxied = proxyDelReemplazo(d, zona);
   const avisos: string[] = [];
-  if (ajenos.some((r) => r.proxied) && !proxied && !conservaA) {
-    avisos.push(
-      registrosConProxy()
-        ? `El registro actual tiene activado el proxy de Cloudflare. El nuevo se crea sin proxy: su certificado gratuito solo cubre ${zona.name} y un nivel de subdominio.`
-        : 'El registro actual tiene activado el proxy de Cloudflare. El nuevo se crea sin proxy: el proxy requiere que la plataforma tenga HTTPS configurado.',
-    );
+  if (ajenos.some((r) => r.proxied) && !conservaA) {
+    avisos.push('El registro actual tiene activado el proxy de Cloudflare. El nuevo se crea sin proxy, directo a este servidor.');
   }
   if (ajenos.some((r) => r.type === 'AAAA') && !getServerIpv6()) {
     avisos.push(
@@ -812,7 +798,7 @@ export async function planReemplazo(domain: string, projectId: string): Promise<
     ip,
     actuales: ajenos.map(aVista),
     conservaA,
-    proxied: conservaA ? false : proxied,
+    proxied: PROXY_AL_CREAR && !conservaA,
     avisos,
     motivo: ajenos.length === 0 ? `No hay nada que reemplazar: ${d} no tiene registros A, AAAA ni CNAME que apunten a otro sitio.` : null,
   };
@@ -839,7 +825,6 @@ export async function reemplazarRegistros(
   const estado = await estadoDelNombre(cliente, d);
   if ('motivo' in estado) throw httpError(409, estado.motivo);
   const { zona, ip, ajenos, conservaA, existentes } = estado;
-  const proxied = proxyDelReemplazo(d, zona);
   const clave = (r: { id: string; type: string; content: string }) => `${r.id}|${r.type.toUpperCase()}|${r.content.trim()}`;
   const esperado = new Set(confirmados.map(clave));
   if (ajenos.length === 0 || ajenos.length !== esperado.size || !ajenos.every((r) => esperado.has(clave(r)))) {
@@ -852,7 +837,7 @@ export async function reemplazarRegistros(
   try {
     resultado = await cliente.batch(zona.id, {
       deletes: ajenos.map((r) => ({ id: r.id })),
-      posts: conservaA ? [] : [{ type: 'A', name: d, content: ip, ttl: 1, proxied, comment: COMENTARIO_SKYWAY }],
+      posts: conservaA ? [] : [{ type: 'A', name: d, content: ip, ttl: 1, proxied: PROXY_AL_CREAR, comment: COMENTARIO_SKYWAY }],
     });
   } catch (err) {
     if (err instanceof CloudflareError) throw httpError(err.statusCode, `No se ha modificado nada en Cloudflare: ${err.message}`);
@@ -895,7 +880,7 @@ export async function reemplazarRegistros(
     domain: d,
     action: 'created',
     message:
-      `Se ha sustituido ${sustituidos} por un registro A hacia ${ip}${!conservaA && proxied ? ' con el proxy de Cloudflare' : ''} en la zona ${zona.name}. ` +
+      `Se ha sustituido ${sustituidos} por un registro A hacia ${ip} en la zona ${zona.name}. ` +
       'Puedes restaurar los registros anteriores en Ajustes → Cloudflare.',
   };
 }

@@ -1165,6 +1165,8 @@ export function initDb(): void {
   // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
   ensureColumn('requests', 'acuse', 'TEXT');
   ensureColumn('requests', 'acuse_at', 'INTEGER');
+  // La última vez que se contestó desde el panel (`respuestasolicitud.ts`).
+  ensureColumn('requests', 'respondida_at', 'INTEGER');
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---
@@ -6741,6 +6743,10 @@ function ensureRenovacionesSchema(): void {
   // Desde cuándo dice el registrador que el dominio no está en la cuenta y cuándo se dio por trasladado.
   ensureColumn('registros_dominio', 'fuera_desde', 'INTEGER');
   ensureColumn('registros_dominio', 'trasladado_at', 'INTEGER');
+  // DNSSEC (`dnssec.ts`): si el cliente lo quiere (activado mientras no diga lo contrario), cómo está y cuándo se miró.
+  ensureColumn('registros_dominio', 'dnssec_quiere', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('registros_dominio', 'dnssec_estado', 'TEXT');
+  ensureColumn('registros_dominio', 'dnssec_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,

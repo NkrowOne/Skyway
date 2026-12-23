@@ -44,6 +44,7 @@ import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
 import { cortesImpagoTick } from './corteimpago';
 import { finesDeContratoTick } from './fincontrato';
+import { dnssecTick } from './dnssec';
 import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
@@ -205,6 +206,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // DNSSEC de los dominios de clientes: activar, desactivar y comprobar. Sin esperarla y nunca lanza ni se solapa.
+  void dnssecTick(nowDate.getTime());
   // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
   void avisosBuzonTick(nowDate.getTime());
   // Buzones contratados: lo que paga cada cuenta y lo que aplica Mailway, cada 10 minutos. Sin esperarla y nunca lanza ni se solapa.

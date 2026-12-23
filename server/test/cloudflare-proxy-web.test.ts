@@ -1,8 +1,8 @@
 /**
  * La web con el proxy de Cloudflare (nube naranja):
  *
- * - El DNS automático del administrador crea el registro A con el proxy si la
- *   web va por HTTPS (sin HTTPS, sin proxy).
+ * - El DNS automático del administrador crea el registro A sin el proxy: se
+ *   activa a mano, para emergencias.
  * - Comprobar un dominio con el proxy: para el administrador se pregunta a la
  *   API de Cloudflare a dónde lleva (`verificarEnCloudflare`), y con HTTPS se
  *   detecta el bucle del modo «Flexible»; para cualquier otro, la comprobación
@@ -329,45 +329,33 @@ describe('POST /api/domains/check con el proxy de Cloudflare', () => {
   });
 });
 
-describe('DNS automático: el registro A de la web con el proxy', () => {
-  it('con HTTPS se crea con el proxy y lo dice', async () => {
-    const r = await aplicarDnsDominios(TOKEN, ['nueva.bufete.es']);
-    expect(r).toEqual([
-      { domain: 'nueva.bufete.es', action: 'created', message: `Registro A hacia ${IP} creado en la zona bufete.es, con el proxy de Cloudflare.` },
-    ]);
+describe('DNS automático: el registro A de la web', () => {
+  // Con el proxy, los bloqueos de LaLiga tumbarían la web (docs/ESCUDO.md).
+  it('se crea sin el proxy, también con HTTPS', async () => {
+    const r = await aplicarDnsDominios(TOKEN, ['nueva.bufete.es', 'api.tienda.bufete.es']);
+    expect(r).toEqual(
+      ['nueva.bufete.es', 'api.tienda.bufete.es'].map((domain) => ({
+        domain,
+        action: 'created',
+        message: `Registro A hacia ${IP} creado en la zona bufete.es.`,
+      })),
+    );
     expect(cf.calls.find((c) => c.method === 'POST')!.body).toEqual({
       type: 'A',
       name: 'nueva.bufete.es',
       content: IP,
       ttl: 1,
-      proxied: true,
+      proxied: false,
       comment: 'Skyway',
     });
-    expect(reg('nueva.bufete.es').proxied).toBe(true);
+    expect(reg('nueva.bufete.es').proxied).toBe(false);
   });
 
-  it('sin HTTPS, sin proxy: Cloudflare solo podría entregar la web en modo «Flexible»', async () => {
-    setSetting('letsencryptEmail', null);
-    try {
-      const r = await aplicarDnsDominios(TOKEN, ['plana.bufete.es']);
-      expect(r[0]).toMatchObject({ action: 'created', message: `Registro A hacia ${IP} creado en la zona bufete.es.` });
-      expect(reg('plana.bufete.es').proxied).toBe(false);
-    } finally {
-      setSetting('letsencryptEmail', 'tls@example.com');
-    }
-  });
-
-  it('un nombre a dos niveles de la zona va sin proxy: el certificado gratuito de Cloudflare no lo cubre', async () => {
+  it('el certificado gratuito de Cloudflare cubre la zona y un nivel de subdominio', () => {
     expect(cubiertoPorCertificadoCloudflare('bufete.es', 'bufete.es')).toBe(true);
     expect(cubiertoPorCertificadoCloudflare('www.bufete.es.', 'Bufete.es')).toBe(true);
     expect(cubiertoPorCertificadoCloudflare('api.tienda.bufete.es', 'bufete.es')).toBe(false);
     expect(cubiertoPorCertificadoCloudflare('xbufete.es', 'bufete.es')).toBe(false);
-    const r = await aplicarDnsDominios(TOKEN, ['api.tienda.bufete.es']);
-    expect(r[0]).toMatchObject({
-      action: 'created',
-      message: `Registro A hacia ${IP} creado en la zona bufete.es, sin el proxy de Cloudflare: su certificado gratuito solo cubre bufete.es y un nivel de subdominio.`,
-    });
-    expect(reg('api.tienda.bufete.es').proxied).toBe(false);
   });
 
   it('uno que ya existía sin el proxy no se toca y se dice', async () => {

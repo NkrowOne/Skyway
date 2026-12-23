@@ -1,0 +1,97 @@
+# Middlewares del escudo de las webs (docs/ESCUDO.md). Traefik los aplica a
+# TODO lo que entra por HTTPS (entrypoints.websecure.http.middlewares en
+# docker-compose.yml): webs de clientes, panel y correo web, también las que se
+# den de alta después.
+#
+# Van en un fichero y no en etiquetas de un contenedor a propósito: si el
+# contenedor que las llevara se parase, Traefik se quedaría sin el middleware y
+# dejaría de servir todas las webs. El fichero está siempre.
+http:
+  middlewares:
+    # Lo que se usa por defecto (SKYWAY_ESCUDO vacío).
+    escudo:
+      chain:
+        middlewares: [escudo-tope, escudo-crowdsec]
+    # SKYWAY_ESCUDO=escudo-tope    solo el tope de visitas, sin CrowdSec.
+    # SKYWAY_ESCUDO=escudo-apagado nada: la salida de emergencia.
+    # (Traefik no admite un middleware vacío: deja una cabecera que lo indica.)
+    escudo-apagado:
+      headers:
+        customResponseHeaders:
+          X-Skyway-Escudo: apagado
+
+    # Tope de peticiones por IP. Es alto: frena a una máquina que inunda, no a
+    # una persona ni a una oficina entera tras la misma IP. Una página pesada
+    # son unas 100 peticiones de golpe, que caben de sobra en la ráfaga.
+    # Al pasarse, 429 hasta que baja el ritmo; no queda ningún bloqueo.
+    escudo-tope:
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 400
+        sourceCriterion:
+          ipStrategy:
+            # Una conexión IPv6 dispone de un /64 entero: cuenta como una IP.
+            ipv6Subnet: 64
+
+    # CrowdSec: cortafuegos de aplicaciones (WAF) y bloqueo temporal de quien
+    # insiste. Si CrowdSec no responde, se deja pasar (falla abierto): una
+    # avería del escudo no puede tumbar las webs.
+    escudo-crowdsec:
+      plugin:
+        crowdsec:
+          enabled: true
+          logLevel: WARN
+          crowdsecMode: stream
+          updateIntervalSeconds: 15
+          updateMaxFailure: -1
+          streamStartupBlock: false
+          metricsUpdateIntervalSeconds: 0
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: skyway-crowdsec:8080
+          # La genera el servidor en el primer arranque (arranque-traefik.sh).
+          crowdsecLapiKeyFile: /escudo/clave/clave
+          crowdsecAppsecEnabled: true
+          crowdsecAppsecHost: skyway-crowdsec:7422
+          crowdsecAppsecTimeoutMilliseconds: 500
+          crowdsecAppsecFailureBlock: false
+          crowdsecAppsecUnreachableBlock: false
+          crowdsecAppsecUnreadableBodyBlock: false
+          # Lo que se inspecciona del cuerpo (1 MiB); el resto pasa sin
+          # guardarse en memoria: las subidas grandes siguen funcionando.
+          crowdsecAppsecBodyLimit: 1048576
+          banFilePath: /escudo/bloqueado.html
+          # Las IP de Cloudflare: con su proxy encendido en un dominio, la IP
+          # que se mira (y se bloquea) es la del visitante. Los mismos rangos
+          # que en docker-compose.yml (una prueba comprueba que coinciden).
+          forwardedHeadersTrustedIps:
+            - 173.245.48.0/20
+            - 103.21.244.0/22
+            - 103.22.200.0/22
+            - 103.31.4.0/22
+            - 141.101.64.0/18
+            - 108.162.192.0/18
+            - 190.93.240.0/20
+            - 188.114.96.0/20
+            - 197.234.240.0/22
+            - 198.41.128.0/17
+            - 162.158.0.0/15
+            - 104.16.0.0/13
+            - 104.24.0.0/14
+            - 172.64.0.0/13
+            - 131.0.72.0/22
+            - 2400:cb00::/32
+            - 2606:4700::/32
+            - 2803:f800::/32
+            - 2405:b500::/32
+            - 2405:8100::/32
+            - 2a06:98c0::/29
+            - 2c0f:f248::/32
+          # El propio servidor y sus contenedores no se bloquean nunca.
+          clientTrustedIps:
+            - 127.0.0.0/8
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - ::1/128
+            - fc00::/7
