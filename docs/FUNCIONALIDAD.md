@@ -4231,7 +4231,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos y si está reservado. Sin remitente ni asunto |
+| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos, si está reservado y `solicitud` (la petición del cliente, por el código del asunto). Sin remitente ni asunto |
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
 | `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
@@ -4940,6 +4940,16 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
+- **Fotografías de un cambio**: al confirmar `cambio_web`, la solicitud recibe un
+  código (`requests.referencia`, «CAMBIO-7K4Q»), y el bot pide enviar las
+  fotografías por correo con ese código en el asunto. La dirección es
+  `correoCambios` (Ajustes → WhatsApp); vacía, el correo de ayuda. Tiene que ser un
+  buzón que Skyway lea (§6.9.2). Al leerlo, `solicitudDelCorreo` une el correo a su
+  solicitud (`captacion_respuestas.solicitud_id`) solo si el dominio está
+  comprobado (DMARC) y es el correo de la solicitud o el de facturación de la cuenta: el
+  código no es un secreto. Además, la solicitud sigue abierta, tiene menos de 30
+  días y no pasa de 5 correos; con dos códigos no se une. No se descarga ningún archivo. La alerta nombra el
+  código, y `GET /api/agentes/solicitudes` devuelve `codigo` y `correos`.
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se

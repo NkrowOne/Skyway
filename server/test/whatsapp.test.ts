@@ -562,7 +562,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('Se ha creado el alias pedidos@ruiz.test, que entrega el correo en tienda@ruiz.test.');
+    expect(hecho.json.texto).toBe('¡Hecho! El alias pedidos@ruiz.test ya está creado y sus mensajes llegarán a tienda@ruiz.test.');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -994,7 +994,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.json.resumen).toContain('190\u00a0€ de alta');
     expect(solicitudes(wsA)).toHaveLength(0);
     const ok = await confirmar(p.json.id);
-    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Hemos registrado tu solicitud') });
+    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Ya tenemos tu solicitud') });
     const [s] = solicitudes(wsA);
     expect(s.message).toContain('1 × Reserva de citas, alta');
     expect(s.meta).toContain('WhatsApp');
@@ -1027,8 +1027,10 @@ describe('servicios, documentos y solicitudes', () => {
     const p = await proponer('cambio_web', { texto: 'Cambiad el horario:\nlos sábados, de 9 a 14.' });
     expect(p.status, p.raw).toBe(200);
     const ok = await confirmar(p.json.id);
-    expect(ok.json.texto).toContain('Hemos registrado tu petición');
-    expect(solicitudes(wsA).at(-1)).toMatchObject({ subject: 'Cambio en la página web', message: 'Cambiad el horario:\nlos sábados, de 9 a 14.', email: 'maria@ruiz.test' });
+    expect(ok.json.texto).toContain('Ya tenemos tu petición de cambio');
+    const cambio = negocioGet<{ referencia: string }>("SELECT referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
+    expect(cambio.referencia).toMatch(/^CAMBIO-[A-HJ-NP-Z2-9]{4}$/);
+    expect(solicitudes(wsA).at(-1)).toMatchObject({ subject: `Cambio en la página web (${cambio.referencia})`, message: 'Cambiad el horario:\nlos sábados, de 9 a 14.', email: 'maria@ruiz.test' });
     expect((await proponer('cambio_web', { texto: 'x\u0000yyyyyy' })).status).toBe(400);
     for (let i = 0; i < 2; i++) await confirmar((await proponer('cambio_web', { texto: `Otro cambio número ${i}` })).json.id);
     const tope = await proponer('cambio_web', { texto: 'Uno más de la cuenta' });

@@ -51,6 +51,7 @@ interface Ajustes {
   topeIaDiario: number;
   topeIaPorNumero: number;
   topeAccionesDiario: number;
+  correoCambios: string;
   verifyToken: string;
   webhookUrl: string | null;
   hasToken: boolean;
@@ -372,6 +373,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     topeIaDiario: String(ajustes.topeIaDiario),
     topeIaPorNumero: String(ajustes.topeIaPorNumero),
     topeAccionesDiario: String(ajustes.topeAccionesDiario),
+    correoCambios: ajustes.correoCambios,
   }));
   const [token, setToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
@@ -396,6 +398,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         topeIaDiario: Number(f.topeIaDiario) || 0,
         topeIaPorNumero: Number(f.topeIaPorNumero) || 0,
         topeAccionesDiario: Number(f.topeAccionesDiario) || 0,
+        correoCambios: f.correoCambios,
         ...(token ? { token } : {}),
         ...(appSecret ? { appSecret } : {}),
       }),
@@ -555,6 +558,9 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           </Field>
           <Field label="Tope diario de acciones" hint="Pagos, transferencias, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />
+          </Field>
+          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Vacío, el correo de ayuda.">
+            <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>
         <div className="flex justify-end">

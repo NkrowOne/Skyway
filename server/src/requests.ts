@@ -6,11 +6,12 @@
  * alerta del panel sale siempre, una por solicitud. El correo que no sale se
  * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
+import crypto from 'node:crypto';
 import { pedirAcuse } from './acusesolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin } from './brandmail';
 import { skywayPublicUrl } from './sso';
-import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
 import { id as newId, safeParse } from './util';
 
@@ -34,6 +35,8 @@ export interface RequestRow {
   message: string;
   meta: Record<string, string | string[]>;
   quoteId: string | null;
+  /** «CAMBIO-7K4Q»: el código del asunto de los correos de esta solicitud. */
+  referencia: string | null;
   notes: string;
   createdAt: number;
   updatedAt: number;
@@ -59,6 +62,7 @@ interface RequestDbRow {
   created_at: number;
   updated_at: number;
   aviso_at: number | null;
+  referencia: string | null;
 }
 
 const KINDS: readonly RequestKind[] = ['quote', 'change', 'support', 'other'];
@@ -152,6 +156,7 @@ function view(r: RequestDbRow): RequestRow {
     message: r.message,
     meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
     quoteId: r.quote_id,
+    referencia: r.referencia,
     notes: r.notes,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -161,6 +166,51 @@ function view(r: RequestDbRow): RequestRow {
 export function getRequest(requestId: string): RequestRow | null {
   const r = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
   return r ? view(r) : null;
+}
+
+/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+function referenciaNueva(): string {
+  for (;;) {
+    const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
+    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
+  }
+}
+
+/** Solo un código nuestro, nunca otro texto: es lo que ven los agentes. */
+export const esReferencia = (t: string | null): t is string => /^CAMBIO-[A-Z\d]{4}$/.test(t ?? '');
+
+const RE_REFERENCIA = /(?<![A-Z\d])CAMBIO[\s-]*([A-Z\d]{4})(?![A-Z\d])/gi;
+
+const CORREOS_POR_SOLICITUD = 5;
+const PLAZO_CORREOS_MS = 30 * 86_400_000;
+
+/**
+ * La solicitud de un correo, por el código de su asunto. El código solo ordena: se
+ * puede adivinar o reenviar, y lo que llega así acaba en una página web. Por eso
+ * cuenta solo si lo envía el cliente que la hizo, con el dominio comprobado
+ * (DMARC), a una solicitud abierta y reciente. Si algo no cuadra, el correo sigue
+ * en la bandeja normal y no se dice por qué (condiciones de Ciberseguridad, 23-12-2026).
+ */
+export function solicitudDelCorreo(c: { asunto: string; de: string; dominioComprobado: boolean; recibidaAt: number }): string | null {
+  if (!c.dominioComprobado) return null;
+  const codigos = new Set([...c.asunto.matchAll(RE_REFERENCIA)].map((m) => `CAMBIO-${m[1].toUpperCase()}`));
+  const suyas = [...codigos].flatMap((x) => negocioGet<RequestDbRow>('SELECT * FROM requests WHERE referencia = ?', x) ?? []);
+  // Con dos códigos no se sabe de cuál es. «Cambio hora» no es un código: no hay ninguna solicitud con él.
+  if (suyas.length !== 1) return null;
+  const r = suyas[0];
+  if (r.kind !== 'change' || (r.status !== 'new' && r.status !== 'in_progress') || c.recibidaAt - r.created_at > PLAZO_CORREOS_MS) return null;
+  const de = c.de.trim().toLowerCase();
+  const deLaCuenta = r.workspace_id ? getWorkspace(r.workspace_id)?.billing_email : null;
+  if (![r.email, r.user_email, deLaCuenta].some((x) => x?.trim().toLowerCase() === de)) return null;
+  const { n } = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM captacion_respuestas WHERE solicitud_id = ?', r.id)!;
+  return n < CORREOS_POR_SOLICITUD ? r.id : null;
+}
+
+/** Cuántos correos han llegado de cada solicitud: ni el remitente ni nada de lo que dicen. */
+export function correosPorSolicitud(): Map<string, number> {
+  return new Map(
+    negocioAll<{ id: string; n: number }>('SELECT solicitud_id AS id, COUNT(*) AS n FROM captacion_respuestas WHERE solicitud_id IS NOT NULL GROUP BY solicitud_id').map((r) => [r.id, r.n]),
+  );
 }
 
 export function listRequests(filter: { status?: string; kind?: string } = {}): RequestRow[] {
@@ -216,6 +266,8 @@ export function createRequest(input: {
   meta?: Record<string, string | string[]>;
   workspaceId?: string | null;
   userEmail?: string | null;
+  /** Con código para el asunto del correo, que se añade al asunto de la solicitud. */
+  conReferencia?: boolean;
 }): { id: string; created: boolean } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
@@ -248,11 +300,12 @@ export function createRequest(input: {
     if (previa) return { id: previa, created: false };
   }
   const id = newId('req');
+  const referencia = input.conReferencia ? referenciaNueva() : null;
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -263,11 +316,12 @@ export function createRequest(input: {
       company,
       email,
       phone,
-      subject,
+      referencia ? `${subject} (${referencia})` : subject,
       message,
       JSON.stringify(meta),
       t,
       t,
+      referencia,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
@@ -302,7 +356,10 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
 
 export function deleteRequest(requestId: string): boolean {
   const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
-  if (borradas > 0) negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
+  if (borradas > 0) {
+    negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
+    negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
+  }
   return borradas > 0;
 }
 

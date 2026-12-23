@@ -182,6 +182,7 @@ function vistaAjustes() {
     topeIaDiario: a.topeIaDiario,
     topeIaPorNumero: a.topeIaPorNumero,
     topeAccionesDiario: a.topeAccionesDiario,
+    correoCambios: a.correoCambios,
     verifyToken: a.verifyToken,
     webhookUrl: urlWebhook(a.serviceId),
     hasToken: hayTokenWhatsapp(),
@@ -212,6 +213,7 @@ const ajustesSchema = z
     topeIaDiario: z.number().int().min(0).max(100_000),
     topeIaPorNumero: z.number().int().min(0).max(10_000),
     topeAccionesDiario: z.number().int().min(0).max(100_000),
+    correoCambios: z.union([z.literal(''), z.string().trim().toLowerCase().email('El correo para los cambios no es válido.').max(200)]),
     /** Cadena vacía = borrar; ausente = no cambiar. */
     token: z.string().trim().max(2000).optional(),
     appSecret: z.string().trim().max(500).optional(),
@@ -499,6 +501,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         ...(b.topeIaDiario !== undefined ? { topeIaDiario: b.topeIaDiario } : {}),
         ...(b.topeIaPorNumero !== undefined ? { topeIaPorNumero: b.topeIaPorNumero } : {}),
         ...(b.topeAccionesDiario !== undefined ? { topeAccionesDiario: b.topeAccionesDiario } : {}),
+        ...(b.correoCambios !== undefined ? { correoCambios: b.correoCambios } : {}),
       };
       guardarAjustesWhatsapp(siguiente);
       if (b.token !== undefined) guardarSecretoWhatsapp('token', b.token);
