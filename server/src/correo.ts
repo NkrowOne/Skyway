@@ -375,6 +375,8 @@ type ResultadoMailway =
        * SMTP no hay riesgo de duplicarlo.
        */
       respaldo?: boolean;
+      /** Puede haber salido: la petición llegó, pero no hay una respuesta que lo confirme. */
+      incierto?: boolean;
     };
 
 const EMAIL_SIMPLE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
@@ -447,7 +449,7 @@ async function unIntentoMailway(
     };
   }
   if (res.status >= 500) {
-    return { ok: false, reintentable: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+    return { ok: false, reintentable: true, incierto: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
   }
   if (!res.ok) {
     return { ok: false, reintentable: false, error: `Mailway ha rechazado el envío (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
@@ -458,7 +460,7 @@ async function unIntentoMailway(
   if (json.status === 'failed') {
     return { ok: false, reintentable: false, respaldo: true, error: mensaje ?? 'Mailway no ha podido entregar el mensaje.' };
   }
-  return { ok: false, reintentable: false, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
+  return { ok: false, reintentable: false, incierto: true, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
 }
 
 /** ¿El Mailway conectado admite imágenes en línea? Ante la duda, no. */
@@ -538,7 +540,7 @@ export async function enviarConClaveDeBuzon(
     headers: Record<string, string>;
   },
   meta: { kind: string; idempotencyKey: string; referencia: string },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; incierto: boolean }> {
   const bases = basesMailway();
   const { htmlSinImagenes, imagenes, ...resto } = mensaje;
   // Un Mailway sin imágenes en línea las entregaría como adjuntos sueltos: va la marca en texto.
@@ -561,7 +563,7 @@ export async function enviarConClaveDeBuzon(
     error: r.ok ? null : r.error,
     messageId: r.ok ? r.messageId : null,
   });
-  return r.ok ? { ok: true } : { ok: false, error: sinSecretos(r.error) };
+  return r.ok ? { ok: true } : { ok: false, error: sinSecretos(r.error), incierto: r.incierto === true };
 }
 
 async function intentarEnBases(bases: string[], clave: string, cuerpo: string, idempotencia: string): Promise<ResultadoMailway> {
@@ -574,9 +576,9 @@ async function intentarEnBases(bases: string[], clave: string, cuerpo: string, i
       // La petición no llegó a salir: se prueba la siguiente dirección sin riesgo de duplicar.
       if (codigo && NO_CONECTO.has(codigo) && i < bases.length - 1) continue;
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
-        return { ok: false, reintentable: true, error: `Mailway no ha respondido en ${TIMEOUT_MAILWAY_MS / 1000} s.` };
+        return { ok: false, reintentable: true, incierto: true, error: `Mailway no ha respondido en ${TIMEOUT_MAILWAY_MS / 1000} s.` };
       }
-      return { ok: false, reintentable: true, error: `No se ha podido conectar con Mailway${codigo ? ` (${codigo})` : ''}.` };
+      return { ok: false, reintentable: true, incierto: !codigo || !NO_CONECTO.has(codigo), error: `No se ha podido conectar con Mailway${codigo ? ` (${codigo})` : ''}.` };
     }
   }
   return { ok: false, reintentable: true, error: 'No se ha podido conectar con Mailway.' };

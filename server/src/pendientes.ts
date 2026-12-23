@@ -42,6 +42,7 @@ import { mailwayConfigured } from './mailway';
 import { ContratoPorRevisar, contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
+import { SIN_TOCAR } from './presupuestointeresado';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { muestraInteres } from './respuestaspanel';
@@ -515,7 +516,7 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
        FROM quotes q LEFT JOIN workspaces w ON w.id = q.workspace_id
       WHERE q.status = 'changes_requested'
          OR (q.status = 'sent' AND q.valid_until IS NOT NULL AND q.valid_until > ? AND q.valid_until <= ?)
-         OR (q.status = 'draft' AND q.updated_at < ?)
+         OR (q.status = 'draft' AND q.updated_at < ? AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
       ORDER BY q.updated_at ASC
       LIMIT ?`,
     ahora,

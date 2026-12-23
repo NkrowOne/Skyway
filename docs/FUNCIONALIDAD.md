@@ -4145,15 +4145,24 @@ sesiones de agente no pueden ver datos personales de los clientes:
   mismo HTML que se envía, con las imágenes dentro.
 - Ninguna ruta contesta por su cuenta: el texto es una sugerencia
   (`respuestaspanel.ts`). A un negocio interesado se le añade el enlace de su
-  presupuesto, si ya está enviado, y firma el titular de «Remitente y dominios».
-  Sin presupuesto queda `[enlace del presupuesto]`, que impide el envío.
+  presupuesto y firma el titular de «Remitente y dominios». Sin presupuesto queda
+  `[enlace del presupuesto]`, que impide el envío.
+- Ese presupuesto se prepara al leer la respuesta (`presupuestointeresado.ts`), con
+  el catálogo: el Pack o «Solo correo», un buzón y, sin dominio propio, uno nuevo
+  `.es`. Queda en borrador y su enlace no se abre hasta que una persona envía la
+  respuesta con la `huella` de todo lo que verá el cliente (`presupuesto_sin_aprobar`
+  sin ella, `presupuesto_cambiado` si ya es otro, `presupuesto_baja` si está de baja, `presupuesto_retirado`
+  si se ha eliminado o cancelado).
+  Si es seguro que el correo no ha salido, vuelve a borrador; si no se sabe
+  (`envio_incierto`), se queda activo. El que nadie ha tocado se elimina cuando su
+  respuesta se cierra, y no cuenta como borrador olvidado.
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto), `presupuesto` (el borrador que se aprueba con ella: todo su contenido y su `huella`) y `anteriores` (sus otros mensajes). |
 | `POST /api/captacion-admin/respuestas/:id/vista` | Una persona: `{ texto? }` → `{ html }`, el correo como lo recibirá. Sin `texto`, el de la respuesta sugerida. No envía nada. |
-| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja?, presupuesto? }`. Activa el presupuesto que lleva el texto (`presupuesto`, su huella), la contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. Si el mensaje es reservado, `423`: lo cierra una persona con la ruta de arriba. |

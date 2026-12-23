@@ -21,14 +21,18 @@ import {
   insertCaptacionKey,
   listAlerts,
   listAudit,
+  listProducts,
   negocioAll,
   negocioRun,
   setSetting,
+  updateProduct,
   updateWorkspace,
 } from '../src/db';
 import { estadoIaInterna, gastoInternoCents, guardarIaInterna } from '../src/iainterna';
 import { listarPendientes } from '../src/pendientes';
-import { createQuote, getQuote, quotePublicUrl } from '../src/quotes';
+import { presupuestosPorSlug } from '../src/captacioncircuito';
+import { tieneDominio } from '../src/presupuestointeresado';
+import { anularPrimerEnvio, createQuote, deleteQuote, getQuote, listQuoteEvents, quotePublicUrl, registrarEnvio, updateQuote, type QuoteInput } from '../src/quotes';
 import { getRemitente, guardarRemitente } from '../src/remitente';
 import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
 import { referencias } from '../src/respuestasenvio';
@@ -69,7 +73,8 @@ const ia = {
   uso: { input_tokens: 1_000_000, output_tokens: 100_000 },
 };
 const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
-let envioFalla = false;
+/** El estado con el que falla Mailway, o 0. */
+let envioFalla = 0;
 
 function jmap(url: string, init?: RequestInit): Response {
   if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
@@ -144,7 +149,7 @@ beforeAll(async () => {
       if (url === `${MW_BASE}/v1/send`) {
         const h = new Headers(init?.headers);
         envios.push({ clave: (h.get('authorization') ?? '').slice(7), cuerpo: JSON.parse(String(init?.body)), idempotencia: h.get('idempotency-key') ?? '' });
-        return envioFalla ? Response.json({ error: 'No disponible' }, { status: 503 }) : Response.json({ id: 's1', status: 'sent' });
+        return envioFalla ? Response.json({ error: 'No disponible' }, { status: envioFalla }) : Response.json({ id: 's1', status: 'sent' });
       }
       return fakeFetch(url, init as never);
     }),
@@ -170,7 +175,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
-  envioFalla = false;
+  envioFalla = 0;
 });
 afterAll(async () => {
   await app.close();
@@ -625,10 +630,10 @@ describe('contestar', () => {
     expect(await mal(' ')).toBe('texto_vacio');
     expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
     expect(await mal('Hola')).toBe('falta_firma');
-    envioFalla = true;
+    envioFalla = 503;
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(409);
     expect((await segura(id)).atendidaAt).toBeNull();
-    envioFalla = false;
+    envioFalla = 0;
     envios.length = 0;
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
     expect(envios).toHaveLength(1);
@@ -707,13 +712,190 @@ describe('lo que enseña el panel', () => {
     savePortalSettings({ publicUrl: '' });
   });
 
-  it('un presupuesto sin enviar deja el corchete, y con un corchete no sale', async () => {
+  it('sin presupuesto queda el corchete, y con un corchete no sale', async () => {
     ia.salida.borrador = CON_HUECO;
-    const id = await llega({ slug: 'en-borrador', texto: 'Me interesa' });
-    presupuesto('en-borrador', 'draft');
-    const { borrador } = await ficha(id);
+    // Al catálogo de esta prueba le falta la renovación: no se prepara ninguno.
+    const id = await llega({ slug: 'sin-catalogo', texto: 'Me interesa' });
+    const { borrador, presupuesto: q } = await ficha(id);
+    expect(q).toBeNull();
     expect(borrador).toContain('[enlace del presupuesto]');
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: borrador })).status).toBe(400);
+  });
+
+  describe('el presupuesto de cada interesado', () => {
+    const suyo = (slug: string) => presupuestosPorSlug(slug).get(slug);
+    const enviar = (id: string, cuerpo: Json) => call('POST', `${ADMIN}/${id}/enviar`, persona(), cuerpo);
+    beforeAll(() => {
+      savePortalSettings({ publicUrl: 'https://nubimio.test' });
+      const renovacion = createProduct({ name: 'Renovación Pack Arranque', price_cents: 3000, interval: 'yearly', tax_rate: 21 } as never);
+      updateProduct(renovacion.id, { first_charge_months: 12 });
+      const de = (nombre: string) => listProducts(false).find((p) => p.name === nombre)!.id;
+      updateProduct(de('Pack Arranque'), { provision: '{"kind":"web"}' });
+      updateProduct(de('Dominio nuevo .es'), { provision: '{"kind":"domain","extension":"es"}' });
+    });
+    afterAll(() => savePortalSettings({ publicUrl: '' }));
+    beforeEach(() => {
+      ia.salida.borrador = CON_HUECO;
+    });
+
+    it('se prepara al leer la respuesta y se activa al enviarla, si es el que se ha visto', async () => {
+      const id = await llega({ slug: 'quiere-web', texto: 'Me interesa, adelante' });
+      const q = suyo('quiere-web')!;
+      expect(q).toMatchObject({ status: 'draft', version: 0, created_by: null, email: 'ana.lopez@quiere-web.es' });
+      const d = await ficha(id);
+      // Sin web propia, lleva el dominio nuevo.
+      expect(d.presupuesto).toMatchObject({ id: q.id, numero: q.number, correo: 'ana.lopez@quiere-web.es', huella: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(d.presupuesto.lineas.map((l: Json) => l.concepto)).toEqual(expect.arrayContaining([expect.stringContaining('Pack Arranque'), expect.stringContaining('ominio')]));
+      expect(d.borrador).toContain(quotePublicUrl(q)!);
+
+      const texto = d.borrador;
+      expect((await enviar(id, { texto })).json.code).toBe('presupuesto_sin_aprobar');
+      expect((await enviar(id, { texto, presupuesto: '0'.repeat(64) })).json.code).toBe('presupuesto_cambiado');
+      expect(getQuote(q.id)!.status).toBe('draft');
+      const antes = envios.length;
+      expect((await enviar(id, { texto, presupuesto: d.presupuesto.huella })).json).toEqual({ ok: true });
+      expect(envios).toHaveLength(antes + 1);
+      expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: 1 });
+      expect(listAudit({ limit: 3 }).map((a) => a.action)).toContain('quote_sent');
+    });
+
+    it('si es seguro que el correo no ha salido, vuelve a borrador; si no se sabe, se queda activo y lo dice', async () => {
+      const id = await llega({ slug: 'falla-envio', texto: 'Me interesa' });
+      const { borrador: texto, presupuesto: visto } = await ficha(id);
+      const antes = getQuote(visto.id);
+      envioFalla = 422;
+      expect((await enviar(id, { texto, presupuesto: visto.huella })).json.code).toBe('envio');
+      expect(getQuote(visto.id)).toEqual(antes);
+      expect(listQuoteEvents(visto.id).map((e) => e.type)).toEqual(['created']);
+      expect((await ficha(id)).presupuesto).toMatchObject({ huella: visto.huella });
+
+      envioFalla = 503;
+      const r = await enviar(id, { texto, presupuesto: visto.huella });
+      expect(r.json).toMatchObject({ code: 'envio_incierto', error: expect.stringContaining('Su presupuesto ya está enviado.') });
+      expect(getQuote(visto.id)).toMatchObject({ status: 'sent', version: 1 });
+      envioFalla = 0;
+      expect((await ficha(id)).presupuesto).toBeNull();
+      expect((await enviar(id, { texto })).status).toBe(200);
+      expect(getQuote(visto.id)).toMatchObject({ status: 'sent', version: 1 });
+    });
+
+    it('si alguien lo ha abierto mientras tanto, no vuelve a borrador', async () => {
+      await llega({ slug: 'abierto', texto: 'Me interesa' });
+      const q = suyo('abierto')!;
+      registrarEnvio(q, {}, 'prueba');
+      negocioRun('UPDATE quotes SET viewed_at = 1 WHERE id = ?', q.id);
+      expect(anularPrimerEnvio(q)).toBe(false);
+      expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: 1 });
+    });
+
+    it('la huella cambia con todo lo que verá el cliente, y la página recibe lo mismo', async () => {
+      const id = await llega({ slug: 'huella', texto: 'Me interesa' });
+      const cambios: Partial<QuoteInput>[] = [
+        { discountPct: 10 },
+        { depositPct: 50 },
+        { terms: 'Otras condiciones' },
+        { intro: 'Una introducción' },
+        { validUntil: Date.now() + 5 * 86_400_000 },
+        { title: 'Otro título' },
+        { customerName: 'Otro nombre' },
+        { email: 'otro@huella.es' },
+        { lines: [{ label: 'Web', description: 'Cinco páginas', qty: 2, unitCents: 1000, taxRate: 21 }] },
+      ];
+      const huellas = [(await ficha(id)).presupuesto.huella];
+      for (const c of cambios) {
+        updateQuote(suyo('huella')!, c, 'prueba');
+        huellas.push((await ficha(id)).presupuesto.huella);
+      }
+      expect(new Set(huellas).size).toBe(cambios.length + 1);
+      expect((await ficha(id)).presupuesto).toMatchObject({
+        titulo: 'Otro título',
+        cliente: 'Otro nombre',
+        correo: 'otro@huella.es',
+        introduccion: 'Una introducción',
+        condiciones: 'Otras condiciones',
+        descuentoPct: 10,
+        validoHasta: cambios[4]!.validUntil,
+        lineas: [{ concepto: 'Web', detalle: 'Cinco páginas', cantidad: 2, importeCents: 2000 }],
+        totales: expect.arrayContaining([{ label: 'Al aceptar', value: expect.stringContaining('50 % del pago único') }]),
+      });
+      // La moneda no la cambia nadie por separado, pero también cuenta.
+      negocioRun("UPDATE quotes SET currency = 'USD' WHERE id = ?", suyo('huella')!.id);
+      expect(huellas).not.toContain((await ficha(id)).presupuesto.huella);
+    });
+
+    it('el enlace de un borrador no sale sin aprobarlo, tampoco el de otro negocio; y aprobarlo sin enlace no lo activa', async () => {
+      const id = await llega({ slug: 'sin-enlace', texto: 'Me interesa' });
+      await llega({ slug: 'vecino', texto: 'Me interesa' });
+      const { huella } = (await ficha(id)).presupuesto;
+      const ajeno = TEXTO.replace('Gracias', `${quotePublicUrl(suyo('vecino')!)} `);
+      expect((await enviar(id, { texto: ajeno, presupuesto: huella })).json.code).toBe('presupuesto_sin_aprobar');
+      expect((await enviar(id, { texto: TEXTO, presupuesto: huella })).status).toBe(200);
+      expect([suyo('sin-enlace')?.status, suyo('vecino')!.status]).toEqual(['draft', 'draft']);
+    });
+
+    it('con el enlace de uno eliminado o cancelado mientras se revisaba, la respuesta no sale', async () => {
+      for (const [slug, retirar] of [['eliminado', (id: string) => deleteQuote(getQuote(id)!)], ['cancelado', (id: string) => negocioRun("UPDATE quotes SET status = 'cancelled' WHERE id = ?", id)]] as const) {
+        const id = await llega({ slug, texto: 'Me interesa' });
+        const { borrador: texto, presupuesto: visto } = await ficha(id);
+        const antes = envios.length;
+        retirar(visto.id);
+        expect((await enviar(id, { texto, presupuesto: visto.huella })).json.code).toBe('presupuesto_retirado');
+        expect(envios).toHaveLength(antes);
+      }
+    });
+
+    it('con una baja no se activa, ni por la excepción legal', async () => {
+      const id = await llega({ slug: 'se-da-de-baja', texto: 'Me interesa' });
+      const { borrador: texto, presupuesto: visto } = await ficha(id);
+      expect((await enviar(id, { texto, presupuesto: visto.huella, excepcionBaja: true })).json.code).toBe('presupuesto_baja');
+      negocioRun("UPDATE captacion_oportunidades SET no_contactar = 1 WHERE slug = 'se-da-de-baja'");
+      expect((await enviar(id, { texto, presupuesto: visto.huella })).json.code).toBe('baja');
+      expect((await enviar(id, { texto, presupuesto: visto.huella, excepcionBaja: true })).json.code).toBe('presupuesto_baja');
+      expect(getQuote(visto.id)).toMatchObject({ status: 'draft', version: 0 });
+      expect((await ficha(id)).borrador).toContain('[enlace del presupuesto]');
+    });
+
+    it('si ya tiene uno, no se prepara otro; quien pregunta también lo recibe, y sin su sitio en el texto no hay ninguno', async () => {
+      const enlace = presupuesto('con-uno', 'draft');
+      const id = await llega({ slug: 'con-uno', texto: 'Me interesa' });
+      expect((await ficha(id)).borrador).toContain(enlace);
+      ia.salida = { categoria: 'pregunta', resumen: 'Pregunta el plazo.', borrador: 'Hola:\n\nLo consultamos.' };
+      await llega({ slug: 'solo-pregunta', texto: '¿Cuánto tardáis?' });
+      expect(suyo('solo-pregunta')).toBeUndefined();
+      ia.salida.borrador = CON_HUECO;
+      await llega({ slug: 'pregunta-precio', texto: '¿Cuánto cuesta?' });
+      expect(suyo('pregunta-precio')).toMatchObject({ status: 'draft' });
+    });
+
+    it('al asignar el negocio a mano, también', async () => {
+      const id = await llega({ de: 'otra@persona.test', texto: 'Me interesa' });
+      guardarCaptacionOportunidad({ slug: 'a-mano', id_fuente: 'osm:a-mano', nombre: 'A mano', estado: 'presentada', datos: '{}' });
+      expect((await call('POST', `${ADMIN}/${id}/negocio`, persona(), { slug: 'a-mano' })).status).toBe(200);
+      expect((await ficha(id)).presupuesto).toMatchObject({ id: suyo('a-mano')!.id });
+    });
+
+    it('mientras espera no cuenta como borrador olvidado, y sin usar se elimina; uno cambiado, no', async () => {
+      const [sinUsar, cambiado, deOtro] = [await llega({ slug: 'sin-usar', texto: 'Me interesa' }), await llega({ slug: 'cambiado', texto: 'Me interesa' }), await llega({ slug: 'de-otro', texto: 'Hola' })];
+      // Uno igual, pero creado por otra vía: no es de este proceso.
+      deleteQuote(suyo('de-otro')!);
+      createQuote({ title: 'Web', customerName: 'De otro', email: 'a@de-otro.es', propuestaSlug: 'de-otro', lines: [{ label: 'Web', qty: 1, unitCents: 1 }] }, 'sistema');
+      updateQuote(suyo('cambiado')!, { notesInternal: 'Con rebaja' }, 'prueba');
+      const hace = Date.now() - 5 * 86_400_000;
+      negocioRun('UPDATE quotes SET created_at = ?, updated_at = ? WHERE id = ?', hace, hace, suyo('sin-usar')!.id);
+      negocioRun('UPDATE quotes SET created_at = ?, updated_at = ? WHERE id = ?', hace - 1, hace, suyo('cambiado')!.id);
+      const olvidados = (await listarPendientes()).pendientes.filter((i) => i.tipo === 'presupuesto_borrador').map((i) => i.enlace);
+      expect(olvidados).toEqual([`/quotes/${suyo('cambiado')!.id}`]);
+      negocioRun('UPDATE captacion_respuestas SET atendida_at = ? WHERE id IN (?, ?, ?)', Date.now(), sinUsar, cambiado, deOtro);
+      await respuestasIaTick();
+      expect(suyo('sin-usar')).toBeUndefined();
+      expect(suyo('cambiado')).toMatchObject({ status: 'draft' });
+      expect(suyo('de-otro')).toMatchObject({ status: 'draft' });
+    });
+
+    it('un dominio propio es suyo; una red social o una web gratuita, no', () => {
+      expect(['https://taller.es', 'www.taller.com/inicio'].map(tieneDominio)).toEqual([true, true]);
+      expect(['', 'https://facebook.com/taller', 'https://taller.wixsite.com/web', 'https://sites.google.com/view/taller'].map(tieneDominio)).toEqual([false, false, false, false]);
+    });
   });
 
   it('las pendientes salen siempre, y las cerradas, treinta días; con las anteriores del mismo negocio', async () => {

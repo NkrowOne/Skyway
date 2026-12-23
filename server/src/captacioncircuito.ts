@@ -126,7 +126,7 @@ export interface VistaOportunidad {
 }
 
 /** Con maqueta, el Pack. Con web propia y correo gratuito, «Solo correo». */
-function ofertaDe(c: ContactoOportunidad, conMaqueta: boolean): Oferta {
+export function ofertaDe(c: ContactoOportunidad, conMaqueta: boolean): Oferta {
   if (conMaqueta) return 'pack';
   if (c.segmento) return c.segmento === 'A' ? 'correo' : 'pack';
   return c.web && c.correos[0] && CORREO_COMUN.test(dominioDe(c.correos[0])) ? 'correo' : 'pack';
