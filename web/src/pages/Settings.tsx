@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import RegistrosContenedores from '../components/RegistrosContenedores';
 import ClavesAgentes from '../components/ClavesAgentes';
 import CloudflareSettings from '../components/CloudflareSettings';
+import ResenasGoogleSettings from '../components/ResenasGoogleSettings';
 import DominiosSettings from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
 import GithubAppPanel from '../components/GithubAppPanel';
@@ -561,6 +562,16 @@ export default function SettingsPage() {
         <CloudflareSettings />
       </SettingsSection>
 
+      <SettingsSection
+        id="resenas-google"
+        icon={<Star size={15} />}
+        iconClass="text-warn"
+        title="Reseñas de Google"
+        description="Clave de Google Maps de cada web que muestra sus reseñas."
+      >
+        <ResenasGoogleSettings />
+      </SettingsSection>
+
       {/* Compra de dominios tras el cobro y buzón de respuestas: sus propios botones. */}
       <SettingsSection
         id="dominios"
@@ -716,7 +727,7 @@ export default function SettingsPage() {
                         </p>
                         <p className="mt-px truncate text-xs text-subtle">
                           conectado por {c.created_by} · {timeAgo(c.created_at)}
-                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin uso'}
                         </p>
                       </div>
                       <button

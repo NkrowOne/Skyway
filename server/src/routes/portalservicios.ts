@@ -28,6 +28,7 @@ import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../por
 import { isWorkspaceActive } from '../quota';
 import { AUTO_UPGRADE_ACTOR, QuoteError, countAutoUpgradeQuotes, createQuote, getQuote, getQuoteSettings, sendQuote } from '../quotes';
 import { dentroDelLimite, limiteAmpliaciones } from '../ratelimit';
+import { finDeContrato } from '../legal';
 import { WorkspaceRow } from '../types';
 import { createRequest, encodeRequestItems, getRequest, linkRequestQuote } from '../requests';
 import { accountCurrency, catalogQuoteLines, customerFromWorkspace, productInterval, quotableProduct } from './launch';
@@ -76,6 +77,7 @@ function motivoSinPresupuestoAutomatico(ws: WorkspaceRow, items: { productId: st
   // Al corriente: la cuenta activa, sin corte por impago y sin saldo vencido (el
   // mismo cálculo que la morosidad, `workspaceOverdueCents`).
   if (!isWorkspaceActive(ws)) return 'La cuenta no está activa.';
+  if (finDeContrato(ws.id) !== null) return 'El contrato de la cuenta ha terminado.';
   if (ws.ai_suspended || (ws.dunning_stage ?? 0) > 0) return 'La cuenta tiene el servicio suspendido o avisos por impago.';
   if (workspaceOverdueCents(ws.id) > 0) return 'La cuenta tiene facturas vencidas.';
   if (countAutoUpgradeQuotes(ws.id, Date.now() - DIA_MS) >= MAX_AUTOMATICAS_24H) {

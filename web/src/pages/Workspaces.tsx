@@ -6,12 +6,12 @@ import { api } from '../api';
 import { AccionesSecundarias, BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
 import { Button, EmptyState, ErrorState, PageHeader, Skeleton, StatusBadge } from '../components/ui';
 import { AltaClienteModal } from '../components/negocio/AltaCliente';
-import { COLUMNAS_CUENTAS, FILTROS_CUENTA, buscarCuentas, contarCuentas, filtrarCuentas, filtroCuentaDe, recursoMasLleno } from '../cuentas';
+import { COLUMNAS_CUENTAS, FILTROS_CUENTA, buscarCuentas, contarCuentas, estadoDeCuenta, filtrarCuentas, filtroCuentaDe, recursoMasLleno } from '../cuentas';
 import { ordenarPor } from '../orden';
 import { Me, Plan, Workspace } from '../types';
 import { cx, fmtDate, fmtPct } from '../utils';
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_140px_190px_92px_104px_112px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_140px_190px_92px_104px_150px] lg:gap-x-4';
 
 /** El recurso más lleno de la cuenta: es el que la limita. Los tres, en su ficha. */
 function Uso({ workspace }: { workspace: Workspace }) {
@@ -42,7 +42,7 @@ function Uso({ workspace }: { workspace: Workspace }) {
 /** Una cuenta: columnas en el ordenador y dos líneas en el móvil. */
 function FilaCuenta({ workspace: w }: { workspace: Workspace }) {
   const { projects } = w.allocation;
-  const suspendida = w.status === 'suspended';
+  const estado = estadoDeCuenta(w);
   const plan = w.plan?.name ?? 'Sin plan';
   return (
     <Link
@@ -52,7 +52,7 @@ function FilaCuenta({ workspace: w }: { workspace: Workspace }) {
         REJILLA,
       )}
     >
-      <span className={cx('line-clamp-2 min-w-0 break-words text-base font-medium leading-5 text-txt lg:line-clamp-1', !suspendida && 'max-lg:col-span-2')} title={w.name}>
+      <span className={cx('line-clamp-2 min-w-0 break-words text-base font-medium leading-5 text-txt lg:line-clamp-1', estado.normal && 'max-lg:col-span-2')} title={w.name}>
         {w.name}
       </span>
       <span className={cx('min-w-0 truncate max-lg:hidden', w.plan ? 'text-sub' : 'text-subtle')}>{plan}</span>
@@ -64,8 +64,8 @@ function FilaCuenta({ workspace: w }: { workspace: Workspace }) {
       </span>
       <span className="tnum whitespace-nowrap text-sub max-lg:hidden">{fmtDate(w.created_at)}</span>
       {/* En el móvil solo se señala lo que se sale de lo normal: «Activa» en cada fila no dice nada. */}
-      <span className={cx('flex max-lg:order-2 max-lg:justify-self-end', !suspendida && 'max-lg:hidden')}>
-        <StatusBadge tone={suspendida ? 'err' : 'ok'} label={suspendida ? 'Suspendida' : 'Activa'} />
+      <span className={cx('flex max-lg:order-2 max-lg:justify-self-end', estado.normal && 'max-lg:hidden')}>
+        <StatusBadge tone={estado.tone} label={estado.label} />
       </span>
       <span className="min-w-0 truncate text-xs text-subtle max-lg:order-3 lg:hidden">
         {plan}

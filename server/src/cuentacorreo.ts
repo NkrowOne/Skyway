@@ -15,6 +15,7 @@
 import crypto from 'crypto';
 import { altaDeBuzonEnTurno, buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { getMailwayLink, listWorkspaceProjects, trasGuardar } from './db';
+import { finDeContrato } from './legal';
 import { checkOwnedSummary, isRefError } from './mailconnect';
 import {
   MailwayDomain,
@@ -392,6 +393,11 @@ async function llamar<T>(fn: () => Promise<T>, noEncontrado: () => CuentaCorreoE
 
 const enc = encodeURIComponent;
 
+/** Terminado el contrato no se crea nada más, aunque el corte del correo aún no haya llegado a Mailway. */
+function exigirContrato(ws: WorkspaceRow): void {
+  if (finDeContrato(ws.id) !== null) throw new CuentaCorreoError(409, 'contract_ended', 'El contrato de la cuenta ha terminado. No se pueden crear buzones ni alias.');
+}
+
 export function crearBuzon(
   ws: WorkspaceRow,
   input: { domainId: string; localPart: string; displayName?: string; quotaMb?: number },
@@ -402,6 +408,7 @@ export function crearBuzon(
 async function crearBuzonAhora(ws: WorkspaceRow, input: Parameters<typeof crearBuzon>[1]): ReturnType<typeof crearBuzon> {
   // Antes de llamar a nadie: Mailway también la rechaza, pero no hace falta preguntarle.
   if (esDireccionReservada(input.localPart)) throw direccionReservada();
+  exigirContrato(ws);
   const { clientId, summary } = await contexto(ws.id);
   if (!summary.domains.some((d) => d.id === input.domainId)) throw dominioNoEncontrado();
   // También con un Mailway que todavía no aplica los contratados.
@@ -517,6 +524,7 @@ export async function crearAlias(
   input: { domainId: string; localPart: string; destinations: string[] },
 ): Promise<CuentaCorreoAlias> {
   if (esDireccionReservada(input.localPart)) throw direccionReservada();
+  exigirContrato(ws);
   const { summary } = await contexto(ws.id);
   if (!summary.domains.some((d) => d.id === input.domainId)) throw dominioNoEncontrado();
   const res = await llamar(

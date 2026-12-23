@@ -579,7 +579,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
                 <span className="text-sub">
                   {' '}
                   · emitida {fecha(ajustes.clave.createdAt)} · caduca {fecha(ajustes.clave.expiresAt)}
-                  {ajustes.clave.lastUsedAt ? ` · último uso ${timeAgo(ajustes.clave.lastUsedAt)}` : ' · sin usar'}
+                  {ajustes.clave.lastUsedAt ? ` · último uso: ${timeAgo(ajustes.clave.lastUsedAt)}` : ' · sin uso'}
                 </span>
               </>
             ) : (

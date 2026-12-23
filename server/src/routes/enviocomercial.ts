@@ -18,6 +18,7 @@ import { rebotesTick } from '../captacionrebotes';
 import { comprobarEnvio, darPermiso, estadoEnvio, guardarServidorNuevo, proveedorDeCorreo } from '../enviocomercial';
 import { CAUSAS_MANUALES, EnvioComercialError, detenerEnvio, envioDetenido, reanudarEnvio } from '../enviocomercialparadas';
 import { SERVIDORES } from '../enviocomercialtopes';
+import { enEspera } from '../espera';
 import { rateLimit } from '../ratelimit';
 import { id as newId } from '../util';
 import { SLUG_RE, anotarCaptacion, captacionOAdmin, requirePersona } from './captacion';
@@ -33,7 +34,8 @@ function fallo(reply: FastifyReply, err: unknown) {
 export async function envioComercialRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/public/envio-comercial', { preHandler: rateLimit({ max: 60, windowMs: 60_000 }) }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return { estado: envioDetenido() ? 'detenido' : 'en_marcha' };
+    // Un servidor en espera no lee las bajas ni los correos devueltos: no puede decir que se siga enviando.
+    return { estado: envioDetenido() || enEspera() !== null ? 'detenido' : 'en_marcha' };
   });
 
   app.register(async (api) => {
@@ -91,7 +93,7 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
       const b = z
         .object({
           paradas: z.array(z.string().max(40)).min(1).max(100),
-          nota: z.string().trim().min(10, 'Explica qué se ha hecho, con al menos diez caracteres.').max(MAX_NOTA),
+          nota: z.string().trim().min(10, 'Describe la solución aplicada, con al menos 10 caracteres.').max(MAX_NOTA),
           conformes: z.array(z.enum(['legal', 'ciberseguridad'])).max(2).default([]),
         })
         .strict()

@@ -36,7 +36,7 @@ import { estadoClave } from '../clavecerrada';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
-import { cortadaPorImpago } from '../cortado';
+import { corteDeCuenta } from '../cortado';
 import {
   createService,
   deploymentSummary,
@@ -164,12 +164,13 @@ function esDelRepo(s: ServiceRow, repo: string): boolean {
 }
 
 /**
- * El impago para la web de un cliente y reiniciarla, desplegarla o volver atrás
- * la pondría otra vez en marcha: eso lo hace el pago, o una persona en el panel.
+ * El impago o el fin del contrato paran la web de un cliente y reiniciarla,
+ * desplegarla o volver atrás la pondría otra vez en marcha: eso lo hace el pago,
+ * o una persona en el panel.
  */
 function cuentaParada(project: ProjectRow, reply: FastifyReply): boolean {
   const cuenta = project.workspace_id ? getWorkspace(project.workspace_id) : undefined;
-  if (!cuenta || (isWorkspaceActive(cuenta) && !cortadaPorImpago(cuenta.id))) return false;
+  if (!cuenta || (isWorkspaceActive(cuenta) && !corteDeCuenta(cuenta.id))) return false;
   reply.code(409).send({ error: 'La cuenta está suspendida: sus servicios no se pueden poner en marcha con esta clave.', code: 'cuenta_suspendida' });
   return true;
 }
@@ -243,6 +244,8 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         ultima: hecho(e?.ultima),
         ultimaCorrecta: e?.ultimaCorrecta?.fin ?? null,
         ultimaHoraria: hecho(e?.ultimaHoraria),
+        ultimaHorariaCorreo: hecho(e?.ultimaHorariaCorreo),
+        sinCopiasDesde: e?.sinCopias?.desde ?? null,
         ultimaComprobacion: hecho(e?.ultimaComprobacion),
         ultimaPruebaRestauracion: hecho(e?.ultimaPruebaRestauracion),
         ultimoEnsayo: hecho(e?.ultimoEnsayo),

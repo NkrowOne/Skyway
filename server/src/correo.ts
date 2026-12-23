@@ -23,6 +23,7 @@ import path from 'node:path';
 import { getSmtpSettings } from './company';
 import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { enEspera } from './espera';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
 import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
 import { recortarTexto } from './util';
@@ -509,8 +510,9 @@ export async function enviarConClaveDeBuzon(
   meta: { kind: string; idempotencyKey: string; referencia: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const bases = basesMailway();
-  const r: ResultadoMailway =
-    bases.length === 0
+  const r: ResultadoMailway = enEspera()
+    ? { ok: false, reintentable: false, error: EN_ESPERA }
+    : bases.length === 0
       ? { ok: false, reintentable: false, error: 'No se ha configurado la dirección del panel de Mailway.' }
       : await intentarEnBases(bases, clave, JSON.stringify(cuerpo), claveIdempotencia(meta.idempotencyKey));
   registrar({
@@ -564,6 +566,9 @@ export interface MailMeta {
 
 export type DeliverResult = { ok: true; transport: MailTransport; messageId?: string } | { ok: false; error: string };
 
+/** Con dos servidores en marcha, el cliente recibiría cada correo dos veces: el que está en espera no envía ninguno. */
+const EN_ESPERA = 'Este servidor está en espera y no envía correos.';
+
 /** Nombre y respuesta de la marca. Importado de forma diferida: `brandmail.ts` importa este módulo. */
 async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> {
   try {
@@ -613,6 +618,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
 
   try {
     const transporte = getMailTransport();
+    if (enEspera()) return final({ ok: false, error: EN_ESPERA }, transporte);
     const permiteRespaldo = !meta.sinRespaldo && getFallbackSmtp() && smtpConfigured();
     const marca = await marcaDelCorreo();
 

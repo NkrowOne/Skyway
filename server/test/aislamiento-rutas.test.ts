@@ -93,6 +93,7 @@ const FIJOS: Record<string, Record<string, any>> = {
   gastos: { fecha: '2026-12-20', anula_id: null, retencion_clase: null, pdf_sha256: null, deducible_pct: 100, retencion_pct: 0 },
   alerts: { resolved_at: null, severity: 'warning' }, provision_jobs: { payload: '{}', result: null, status: 'pending' },
   projects: { status_enabled: 1 },
+  resenas_google_claves: { clave_enc: (p: string) => `${p}-clave` },
   mailway_links: { client_id: (p: string) => `${p}-cli`, legacy_credentials: 0 },
   captacion_oportunidades: { datos: '{}' }, declaraciones_contenidos: {}, whatsapp_salida: { botones: null },
   whatsapp_acciones: { params: '{}', resultado: null },
@@ -149,7 +150,7 @@ const SEGMENTOS: Record<string, string> = {
   numeros: 'whatsapp_numbers', gastos: 'gastos', 'altas-web': 'altas_web', contenidos: 'alta_contenidos', deployments: 'deployments',
   alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
-  preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services',
+  preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', 'google-reviews': 'services',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
@@ -502,7 +503,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, mailTransferTerms: publico, domainTerms: publico, transferTerms: publico }));
   setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
   setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
-  const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
+  const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimaHorariaCorreo: { resultado: 'correcta', detalle: m }, sinCopias: { desde: m, motivo: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
   const orden = { id: '1', accion: 'reiniciar', pieza: 'skyway', motivo: m, solicitadoPor: m, detalle: `${AJENO}-salida`, resultado: 'correcta' };
   for (const [carpeta, contenido] of [['copias', estado], ['ordenes', { formato: 1, activas: true, enCurso: orden, historial: [orden] }]] as const) {
     fs.mkdirSync(path.join(config.dataDir, carpeta), { recursive: true });

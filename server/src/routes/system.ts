@@ -11,6 +11,7 @@ import { getProject, getSetting, setSetting } from '../db';
 import { dockerDiskTotals, hostDisk } from '../disk';
 import { dockerAvailable } from '../docker/client';
 import { dockerErrorText } from '../docker/resources';
+import { enEspera, INSTANCIA } from '../espera';
 import { findOrphanBackups, findOrphanVolumes, OrphanVolume, purgeOrphans } from '../purge';
 import { nixpacksAvailable } from '../deploy/builder';
 import { channelsConfigured, claveIncidenciasGithub, dispatchToChannels, guardarClaveIncidenciasGithub, REPO_GITHUB_RE } from '../notify';
@@ -55,7 +56,8 @@ const SETTINGS_KEYS = [
 const HOST_CPUS = os.cpus().length;
 
 export async function systemRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/health', async () => ({ ok: true, version: config.version }));
+  // `instancia` y `enEspera`: así sabe un servidor si es él quien atiende el nombre del panel (`esperavigia.ts`).
+  app.get('/api/health', async () => ({ ok: true, name: 'skyway', version: config.version, instancia: INSTANCIA, enEspera: enEspera() !== null }));
 
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);
@@ -76,6 +78,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
         uptime: os.uptime(),
       },
       disk: await hostDisk(),
+      espera: enEspera(),
       ...(currentUser(req)?.role === 'admin' ? { dataDir: config.dataDir } : {}),
     }));
 

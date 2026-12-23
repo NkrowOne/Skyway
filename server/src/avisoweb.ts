@@ -11,6 +11,7 @@
  *
  * Funciones puras: ni base de datos ni red.
  */
+import { AjustesCookies, Trozo, parrafosLegales } from './cookies/kit';
 import type { ExigeRegistro } from './registrador';
 
 export interface ProfesionAviso {
@@ -50,8 +51,26 @@ export interface DatosAviso extends Omit<ConfirmacionAviso, 'confirmadoAt'> {
 export interface SeccionAviso {
   titulo: string;
   datos?: { nombre: string; valor: string }[];
-  parrafos: { titulo?: string; texto: string }[];
+  /** `trozos`: el mismo texto con sus enlaces, para la página. */
+  parrafos: ParrafoAviso[];
 }
+
+export interface ParrafoAviso {
+  /** Para los enlaces a este párrafo. */
+  id?: string;
+  titulo?: string;
+  texto: string;
+  trozos?: Trozo[];
+}
+
+export const RUTA_COOKIES = 'cookies.html';
+
+/** Un párrafo con enlaces del aviso de cookies. */
+export const parrafoDe = (trozos: Trozo[], titulo?: string): ParrafoAviso => ({
+  titulo,
+  texto: trozos.map((t) => (typeof t === 'string' ? t : t[0])).join(''),
+  trozos,
+});
 
 export const RUTA_AVISO = 'aviso-legal.html';
 const TITULO = 'Aviso legal y privacidad';
@@ -70,8 +89,13 @@ export function faltanEnAviso(d: Pick<DatosAviso, 'titular' | 'nif' | 'domicilio
 
 const sinPunto = (t: string) => t.trim().replace(/\.+$/, '');
 
-/** El modelo de Legal con los datos puestos. `visitas`: la web cuenta visitas (totales diarios, sin cookies). */
-export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionAviso[] {
+/**
+ * El modelo de Legal con los datos puestos. `visitas`: la web cuenta visitas (totales diarios, sin cookies). `cookies`: la
+ * web lleva un mapa, un vídeo o reseñas, con su aviso (`cookiesweb.ts`).
+ */
+export function seccionesAviso(d: DatosAviso, o: { visitas: boolean; cookies?: AjustesCookies }): SeccionAviso[] {
+  const legales = o.cookies ? parrafosLegales(o.cookies) : { privacidad: [], condiciones: [], cesion: undefined };
+  const conTitulo = (apartados: typeof legales.privacidad): ParrafoAviso[] => apartados.flatMap(({ titulo, id, parrafos }) => parrafos.map((p) => ({ ...parrafoDe(p, titulo), id })));
   const datos = [
     { nombre: 'Titular', valor: d.titular },
     { nombre: 'Nombre comercial', valor: d.nombreComercial },
@@ -98,6 +122,7 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionA
         {
           texto: `Esta web informa sobre ${d.nombreComercial} y sus servicios. Los textos, las imágenes y el logotipo pertenecen a su titular o se utilizan con permiso, y no pueden reutilizarse sin autorización. Los enlaces a otras webs se rigen por las condiciones de esas webs.`,
         },
+        ...conTitulo(legales.condiciones),
       ],
     },
     {
@@ -123,10 +148,12 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionA
               },
             ]
           : []),
+        ...conTitulo(legales.privacidad),
         {
           titulo: 'Quién accede a los datos',
           texto:
-            'Nubimio (nubimio.com) aloja la web y el correo por cuenta del titular, en servidores de la Unión Europea, con un contrato de protección de datos. No se ceden datos a terceros, salvo obligación legal.',
+            'Nubimio (nubimio.com) aloja la web y el correo por cuenta del titular, en servidores de la Unión Europea, con un contrato de protección de datos. ' +
+            (legales.cesion ?? 'No se ceden datos a terceros, salvo obligación legal.'),
         },
         {
           titulo: 'Sus derechos',
@@ -134,7 +161,7 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionA
         },
       ],
     },
-    { titulo: 'Cookies', parrafos: [{ texto: 'Esta web no utiliza cookies.' }] },
+    { titulo: 'Cookies', parrafos: [o.cookies ? parrafoDe(['La información está en la ', ['política de cookies', `/${RUTA_COOKIES}`], '.']) : { texto: 'Esta web no utiliza cookies.' }] },
   ];
 }
 
@@ -178,8 +205,15 @@ export function fueraDelModelo(contenido: string): string | null {
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** La página, con la cabecera (hoja de estilos, icono, color) y las clases de la portada para que se vea como el resto. */
-export function paginaAviso(secciones: SeccionAviso[], nombre: string, portada: string): string {
+const textoHtml = (p: ParrafoAviso): string =>
+  p.trozos ? p.trozos.map((t) => (typeof t === 'string' ? esc(t) : `<a href="${esc(t[1])}" rel="noopener">${esc(t[0])}</a>`)).join('') : esc(p.texto);
+
+/**
+ * La página, con la cabecera (hoja de estilos, icono, color) y las clases de la portada para que se vea como el resto.
+ * El papel es siempre blanco: en muchas webs el color de cada sección lo pone la sección, y el del cuerpo es oscuro.
+ * También la de la política de cookies.
+ */
+export function paginaAviso(secciones: SeccionAviso[], nombre: string, portada: string, titulo = TITULO): string {
   // Solo las etiquetas de aspecto: ni datos estructurados, ni programas, ni la descripción de la portada.
   const cabeza = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(portada)?.[1] ?? '';
   const aspecto = [
@@ -191,7 +225,7 @@ export function paginaAviso(secciones: SeccionAviso[], nombre: string, portada: 
   const cuerpo = secciones
     .map((s, i) => {
       const datos = s.datos?.length ? `<ul>${s.datos.map((d) => `<li><strong>${esc(d.nombre)}:</strong> ${esc(d.valor)}</li>`).join('')}</ul>` : '';
-      return `<section><h2>${i + 1}. ${esc(s.titulo)}</h2>${datos}${s.parrafos.map((p) => `<p>${p.titulo ? `<strong>${esc(p.titulo)}.</strong> ` : ''}${esc(p.texto)}</p>`).join('')}</section>`;
+      return `<section><h2>${i + 1}. ${esc(s.titulo)}</h2>${datos}${s.parrafos.map((p) => `<p${p.id ? ` id="${esc(p.id)}"` : ''}>${p.titulo ? `<strong>${esc(p.titulo)}.</strong> ` : ''}${textoHtml(p)}</p>`).join('')}</section>`;
     })
     .join('\n');
   return `<!doctype html>
@@ -200,9 +234,13 @@ export function paginaAviso(secciones: SeccionAviso[], nombre: string, portada: 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>${esc(`${TITULO} · ${nombre}`)}</title>
+<title>${esc(`${titulo} · ${nombre}`)}</title>
 ${aspecto.join('\n')}
 <style>
+body { background: #fff !important; color: #1b1b1b !important; }
+.aviso-legal :is(h1, h2, p, li, strong, a) { color: inherit; text-align: start; }
+/* La web puede sangrar sus titulares: aquí van alineados con el texto. */
+.aviso-legal :is(h1, h2) { padding: 0; }
 .aviso-legal { max-width: 46rem; margin-inline: auto; padding: 2.5rem 1.25rem 4rem; line-height: 1.6; overflow-wrap: anywhere; }
 .aviso-legal h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); line-height: 1.15; margin: 1.5rem 0 1rem; }
 .aviso-legal h2 { font-size: 1.25rem; line-height: 1.3; margin: 2rem 0 0.5rem; }
@@ -213,7 +251,7 @@ ${aspecto.join('\n')}
 <body class="${esc(clases)}">
 <main class="aviso-legal">
 <p><a href="/">Volver a la web</a></p>
-<h1>${TITULO}</h1>
+<h1>${esc(titulo)}</h1>
 ${cuerpo}
 </main>
 </body>
@@ -223,7 +261,11 @@ ${cuerpo}
 
 /** El enlace al aviso en el pie de una página (o al final, si no tiene pie). */
 export function conEnlaceAlAviso(html: string): string {
-  const enlace = `<p><a href="/${RUTA_AVISO}">${TITULO}</a></p>`;
+  return enElPie(html, `<p><a href="/${RUTA_AVISO}">${TITULO}</a></p>`);
+}
+
+/** Añade algo al final del pie de una página (o de la página, si no tiene pie). */
+export function enElPie(html: string, enlace: string): string {
   // Dentro del contenedor del pie, si lo hay, para que siga sus márgenes.
   const cierre = [...html.matchAll(/(?:<\/div>\s*)?<\/footer>/gi)].at(-1) ?? [...html.matchAll(/<\/body>/gi)].at(-1);
   return cierre ? html.slice(0, cierre.index) + enlace + html.slice(cierre.index) : html + enlace;

@@ -156,6 +156,8 @@ export interface GitConfig {
   analitica?: 'propia';
   /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
   pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -291,6 +293,8 @@ export interface ImageConfig {
   analitica?: 'propia';
   /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
   pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;

@@ -112,7 +112,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview` |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `account.contractEnd` es `null` o `{ at, ended, downloadUntil }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended` |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
@@ -133,6 +133,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/visits?days=` | Visitas de las webs de la cuenta que las miden (20 como máximo) → `{ period, recording, sites }`. Formato en [VISITAS.md](VISITAS.md) |
+| `GET /api/portal/accounts/:ws/reviews`, `PUT` y `DELETE …/reviews/:id` | Negocio de Google cuyas reseñas muestra cada web. Formato en [RESENAS-GOOGLE.md](RESENAS-GOOGLE.md) |
 | `GET /api/portal/accounts/:ws/encargos` | Webs a medida de la cuenta → `{ encargos: [{ id, titulo, tipo, estado, urlPrueba, version, texto, conformidad, entregado }] }`. `estado`: `preparacion`, `construccion`, `revision`, `para_ti` (espera su conformidad), `publicacion` o `entregado`. `urlPrueba`, `version` y `texto` (`{ contenido, nota, huella }`: la casilla y la nota de debajo, un párrafo por línea, que se enseñan tal cual. La nota cambia si queda un segundo pago), solo en `para_ti` |
 | `POST /api/portal/accounts/:ws/encargos/:id/conformidad` | `{ commit, texto, nombre }`: la `version` que ha visto, la huella del texto leído y el nombre de quien la da → `{ ok, fecha }`. Queda como prueba 5 años desde el fin del contrato. `409 otro_texto` si el texto ha cambiado. `409 otra_version` si ya hay otra; `409 paso_no_valido` si todavía no puede darla. No publica la web: falta la aprobación de Nubimio |
 | `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
@@ -559,7 +560,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
-    el presupuesto pendiente. Nunca ids internos.
+    el presupuesto pendiente. Nunca ids internos. Con el contrato terminado,
+    `contratoTerminado: true`, estado `cancelada` y ninguna acción; las rutas
+    siguientes responden `409 alta_cerrada`.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio, buzones? }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada

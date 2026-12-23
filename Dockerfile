@@ -77,6 +77,7 @@ COPY --from=build /app/server/dist server/dist
 COPY --from=build /app/web/dist web/dist
 # Lo que reparte y usa el medidor (docs/ANALITICA.md).
 COPY server/medicion server/medicion
+COPY server/cookies server/cookies
 
 VOLUME /data
 EXPOSE 4000

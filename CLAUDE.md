@@ -121,7 +121,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   manifiesto o algo que una copia antigua necesite para restaurarse, sube
   `FORMATO` en `copias.sh`: cada copia se restaura con el `copias.sh` que
   viaja dentro de ella, y `restaurar.sh` debe seguir sabiendo arrancar
-  cualquiera. Si tocas `scripts/copias/`, pasa `shellcheck -S warning` y
+  cualquiera. Un servidor en espera no sube copias (`espera.sh`): toda copia
+  nueva pasa antes por `exigir_servidor_activo`. Si tocas `scripts/copias/`,
+  pasa `shellcheck -S warning` y
   `sudo bash scripts/copias/prueba-real.sh` (la CI la ejecuta en
   `.github/workflows/copias.yml`). Las claves del destino se ponen en el
   panel (Ajustes → Copias externas) y solo viajan cifradas con la clave
@@ -136,6 +138,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   nada en el host, deja una petición. La lista de órdenes está en los dos
   ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
   activa, y la ruta nunca entra en `RUTAS_GESTION`.
+- **Servidor en espera** (`espera.ts`, `esperavigia.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.3): solo trabaja el servidor que
+  atiende el nombre del panel. Todo trabajo programado que cobre, renueve, escriba a
+  alguien o hable con otro servicio va detrás de `siActivo` o `cuandoActivo`. Activar un
+  servidor lo hace una persona con su sesión: nunca un token, una clave ni un script.
 - **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
   `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
   `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
@@ -319,6 +326,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   ni importes en él algo que los necesite. `recorridos.db` nunca entra en las
   copias. Nunca muestres la hora de una visita ni el número del visitante.
   `medir.js` se cambia en `skyway-tools`, no aquí.
+- **Reseñas de Google** (`resenasgoogle.ts`, `enlacegoogle.ts`,
+  [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
+  Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
+  reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,

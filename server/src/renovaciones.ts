@@ -29,14 +29,15 @@ import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
 import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
-import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
+import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
+import { direccionDeAviso } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
 import { finDeContrato } from './legal';
-import { contactoDe, tieneDeuda } from './supresion';
+import { tieneDeuda } from './supresion';
 import { DIAS_TITULAR } from './titulardominio';
 import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import type { WorkspaceRow } from './types';
@@ -159,7 +160,8 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
  * que caen el mismo día (un correo por fecha, no uno por línea). El importe es
  * el previsto: el precio pactado (o el de tarifa con el descuento de la cuenta)
  * más su IVA; la factura del ciclo es la que manda. Un dominio ya pagado, o
- * incluido en un plan, no se recuerda.
+ * incluido en un plan, no se recuerda. Tampoco lo que ya no se va a renovar
+ * porque el cliente ha pedido la baja (Legal, 23-12-2026).
  */
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
@@ -172,6 +174,8 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       if (vence > nowMs) break;
     }
     if (vence <= nowMs) continue;
+    const suDominio = c.es_dominio ? dominiosPorCuota(c.workspace_id).get(c.id) : undefined;
+    if (c.es_dominio ? terminaAntesDeCaducar(c.workspace_id, suDominio?.expira_at ?? vence) : sinOtroAnio(c, vence)) continue;
     if (!descuentos.has(c.workspace_id)) {
       const ws = getWorkspace(c.workspace_id);
       descuentos.set(c.workspace_id, ws?.discount_pct ?? 0);
@@ -193,8 +197,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     if (c.es_dominio) {
       // Con dos dominios el mismo día, la factura se da por emitida solo si lo están las dos.
       g.facturaDominio = factura?.status === 'issued' && g.facturaDominio !== 'pendiente' ? 'emitida' : 'pendiente';
-      const d = dominiosPorCuota(c.workspace_id).get(c.id);
-      g.dominio ??= d ? { dominio: d.dominio, expiraMs: d.expira_at } : null;
+      g.dominio ??= suDominio ? { dominio: suDominio.dominio, expiraMs: suDominio.expira_at } : null;
     } else {
       g.otrosServicios = true;
     }
@@ -549,14 +552,15 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
 function sinServicios(d: FilaDominio): boolean {
   if (d.titular_correo) return true;
   const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
-  return !!ws && ((ws.dunning_stage ?? 0) >= 3 || finDeContrato(ws.id) !== null);
+  // Con fecha de fin anterior a la caducidad, tampoco: se le avisa con el mismo margen.
+  return !!ws && ((ws.dunning_stage ?? 0) >= 3 || finDeContrato(ws.id) !== null || (d.expira_at !== null && terminaAntesDeCaducar(ws.id, d.expira_at)));
 }
 
 /** A quién se avisa de un dominio sin servicios: lo guardado al suprimir la cuenta o, si sigue, su contacto. */
-function titularDe(d: FilaDominio): { nombre: string; correo: string | null } | null {
+async function titularDe(d: FilaDominio): Promise<{ nombre: string; correo: string | null } | null> {
   if (d.titular_correo) return { nombre: d.titular_nombre ?? '', correo: d.titular_correo };
   const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
-  return ws ? { nombre: ws.contact_name || ws.name, correo: contactoDe(ws) } : null;
+  return ws ? { nombre: ws.contact_name || ws.name, correo: (await direccionDeAviso(ws)).correo } : null;
 }
 
 interface AvisoCliente {
@@ -633,17 +637,18 @@ async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<
  * Legal (22-12-2026).
  */
 async function avisarTitularSinServicios(d: FilaDominio, expiraMs: number, aviso: 'primero' | 'segundo'): Promise<AvisoCliente> {
-  const titular = titularDe(d);
+  const titular = await titularDe(d);
   if (!titular?.correo || !mailReady()) return sinAviso('No se ha podido avisar al titular por correo: falta su dirección o el correo saliente.');
   const cuenta = (!d.titular_correo && d.workspace_id && getWorkspace(d.workspace_id)) || null;
   const dia = fechaCorreo(expiraMs);
   const conDeuda = !!d.workspace_id && tieneDeuda(d.workspace_id);
+  const termina = cuenta && finDeContrato(cuenta.id) === null ? negocioGet<{ fin_at: number }>('SELECT fin_at FROM contratos_fin_previsto WHERE workspace_id = ?', cuenta.id)?.fin_at : undefined;
   return enviarAvisoDominio(d, expiraMs, { nombre: titular.nombre, correo: titular.correo, cuenta }, 'sin renovar por fin de los servicios', {
     subject: `Tu dominio ${d.dominio} caduca el ${dia} · ${brandName()}`,
     preheader: 'La renovación no está contratada. Si quieres conservarlo, respóndenos antes de esa fecha.',
     heading: `Tu dominio caduca el ${dia}`,
     paragraphs: [
-      `Tus servicios con ${brandName()} han terminado y la renovación de tu dominio no está contratada. **Si no la contratas, el dominio caducará en esa fecha y, más adelante, otra persona podrá registrarlo.**`,
+      `Tus servicios con ${brandName()} ${termina ? `terminan el ${fechaCorreo(termina)}` : 'han terminado'} y la renovación de tu dominio no está contratada. **Si no la contratas, el dominio caducará en esa fecha y, más adelante, otra persona podrá registrarlo.**`,
       `El dominio es tuyo. Si quieres conservarlo, responde a este correo lo antes posible, porque el trámite puede tardar varios días. Podemos renovarlo o ayudarte a trasladarlo a otro proveedor.${conDeuda ? ' Puedes trasladarlo aunque tengas facturas pendientes.' : ''}`,
     ],
     idempotencyKey: `dominio-sin-servicios:${d.dominio}:${expiraMs}:${aviso}`,
@@ -698,7 +703,7 @@ async function avisarSinCobro(d: FilaDominio, expiraMs: number, p: FilaRenovacio
   if (!paraAdmin) return;
   const panel = d.registrador === 'cloudflare' ? 'Cloudflare' : 'Dondominio';
   const enviado = await avisarAdministracion(d, expiraMs, 'Dominio sin renovar por falta de cobro', [
-    terminados ? 'Los servicios de la cuenta han terminado y la renovación anual del dominio no está contratada.' : 'La renovación anual del dominio no consta pagada.',
+    terminados ? 'Los servicios de la cuenta han terminado o tienen fecha de fin, y la renovación anual del dominio no está contratada.' : 'La renovación anual del dominio no consta pagada.',
     d.renovacion_auto === 'desactivada'
       ? `No se renovará: la renovación automática del registrador está desactivada. ${
           d.registrador === 'cloudflare'

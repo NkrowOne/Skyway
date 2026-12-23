@@ -12,6 +12,7 @@ import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptaci
 import { envioComercialTick } from '../src/enviocomercial';
 import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
 import { ENTRE_CORREOS_MS, maximoPorProveedor, topesDe } from '../src/enviocomercialtopes';
+import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { crearSesionGestion, hashGestion } from '../src/gestionauth';
 import { consultarListas, invertir } from '../src/listasbloqueo';
 import { randomToken } from '../src/util';
@@ -327,11 +328,11 @@ describe('pedir permiso', () => {
     expect((await permiso('bar-5')).json).toMatchObject({ ok: true, quedan: 0 });
     const r = await permiso('bar-6');
     expect(codigos(r)).toEqual(['tope']);
-    expect(r.json.error).toContain('5 hoy de 5');
+    expect(r.json.error).toContain('5 de 5 hoy');
     vi.setSystemTime(MARTES + DIA);
     for (let i = 6; i <= 10; i++) expect((await permiso(`bar-${i}`)).status).toBe(200);
     vi.setSystemTime(MARTES + 2 * DIA);
-    expect((await permiso('bar-11')).json.error).toContain('10 esta semana de 10');
+    expect((await permiso('bar-11')).json.error).toContain('10 de 10 esta semana');
     vi.setSystemTime(MARTES + 7 * DIA);
     expect((await permiso('bar-11')).status).toBe(200);
   });
@@ -556,6 +557,10 @@ describe('correos devueltos y retrasos', () => {
     vuelve('bar-1');
     vuelve('bar-2');
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'devueltos', hasta: MARTES + 7 * DIA })]);
+    // La alerta dice la fecha como se lee, no «2027-01-19».
+    expect(listAlerts({ openOnly: true }).find((x) => x.type === 'envio_comercial')!.message).toBe(
+      'Se han devuelto dos de los últimos cuarenta correos. El envío seguirá detenido hasta el 19 de enero de 2027.',
+    );
     expect(await publico()).toEqual({ estado: 'detenido' });
     vi.setSystemTime(MARTES + 7 * DIA - 10 * MIN);
     expect(codigos(await permiso('bar-6'))).toEqual(['detenido']);
@@ -714,6 +719,14 @@ describe('la pregunta del servidor aparte', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     await call('POST', '/api/captacion/envio/detener', admin(), { causa: 'queja', detalle: 'secreto' });
     expect((await call('GET', '/api/public/envio-comercial?comprobar=1', {})).body).toBe('{"estado":"detenido"}');
+  });
+
+  it('un servidor en espera contesta «detenido»: no lee las bajas ni los correos devueltos', async () => {
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
+    ponerEnEspera('restauracion');
+    expect(await publico()).toEqual({ estado: 'detenido' });
+    quitarEspera();
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
   });
 
   it('lo que escribe una persona no lo ven los agentes', async () => {

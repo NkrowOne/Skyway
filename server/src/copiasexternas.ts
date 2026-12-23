@@ -97,6 +97,13 @@ const ultimaSchema = z.object({
   duracionS: campo(numero),
 });
 
+const horariaSchema = z.object({
+  id: campo(z.string().regex(RE_EJECUCION)),
+  fin: campo(fecha),
+  resultado: campo(texto(40)),
+  detalle: campo(texto(2000)),
+});
+
 /** `copias/estado.json`. `formato` es lo único obligatorio: distingue el fichero del host de un JSON cualquiera. */
 const estadoSchema = z.object({
   formato: z.number().int().positive(),
@@ -139,15 +146,11 @@ const estadoSchema = z.object({
       fin: campo(fecha),
     }),
   ),
-  // La copia de Skyway de cada hora va aparte: no puede ocultar un fallo de la diaria.
-  ultimaHoraria: campo(
-    z.object({
-      id: campo(z.string().regex(RE_EJECUCION)),
-      fin: campo(fecha),
-      resultado: campo(texto(40)),
-      detalle: campo(texto(2000)),
-    }),
-  ),
+  // Las copias de cada hora, de Skyway y del correo, van aparte: no pueden ocultar un fallo de la diaria.
+  ultimaHoraria: campo(horariaSchema),
+  ultimaHorariaCorreo: campo(horariaSchema),
+  // Las programadas se omiten a propósito: el servidor está en espera u otro atiende su panel (`espera.sh`).
+  sinCopias: campo(z.object({ desde: campo(fecha), motivo: campo(texto(300)) })),
   // Sin `pid`: es un detalle del host que el panel no necesita.
   enCurso: campo(
     z.object({
@@ -617,6 +620,7 @@ const MOTIVO_TEXTO: Record<string, string> = {
   panel: 'desde el panel',
   'antes-de-actualizar': 'antes de actualizar',
   horaria: 'de cada hora',
+  mudanza: 'para una mudanza',
 };
 
 function fechaUtc(ms: number): string {

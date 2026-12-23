@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
 import { getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { cuandoActivo, siActivo } from './esperavigia';
 import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
@@ -437,6 +438,6 @@ export function comprobarHuellasVistas(vistas: Partial<Record<DocumentoLegalId, 
 }
 
 export function iniciarLegalWeb(): void {
-  void sincronizarLegalWeb();
-  setInterval(() => void sincronizarLegalWeb(), REPASO_MS).unref();
+  cuandoActivo(sincronizarLegalWeb);
+  setInterval(() => void siActivo(sincronizarLegalWeb), REPASO_MS).unref();
 }

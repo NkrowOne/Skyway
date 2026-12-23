@@ -18,7 +18,7 @@ import { fireAlert } from './alerts';
 import { archivoCifrado } from './archivocifrado';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { EXTENSION_IMAGEN, TipoImagen, limpiarImagen } from './imagenlimpia';
-import { contratoDesde } from './legal';
+import { contratoDesde, finDeContrato } from './legal';
 import { id as newId } from './util';
 
 export const MAX_FOTO_BYTES = 10 * 1024 * 1024;
@@ -83,7 +83,7 @@ export const vistaContenido = (c: ContenidoRow) => ({ id: c.id, nombre: c.nombre
 
 /** El cliente puede subir ahora: su web está en curso y su contrato lo incluye. */
 function admiteSubida(a: AltaRow): boolean {
-  return a.tipo === 'web' && a.estado !== 'hecho' && a.estado !== 'cancelada' && contratoDesde(a.workspace_id, CONTRATO_MINIMO);
+  return a.tipo === 'web' && a.estado !== 'hecho' && a.estado !== 'cancelada' && finDeContrato(a.workspace_id) === null && contratoDesde(a.workspace_id, CONTRATO_MINIMO);
 }
 
 /** Lo que pinta la página del alta; null si no hay nada que subir ni que enseñar. */

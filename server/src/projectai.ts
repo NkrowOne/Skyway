@@ -36,6 +36,7 @@ import {
 } from './db';
 import { aiEndpoints, cycleEndFrom } from './portalai';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import type { ProjectRow, UserRow, WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -204,7 +205,7 @@ export function projectAiBlock(user: UserRow, ws: WorkspaceRow | undefined, canM
   if (!skywayPublicUrl()) return 'no_panel_url';
   if (!ws) return 'no_workspace';
   if (!canManage) return 'forbidden';
-  if (ws.status !== 'active') return 'account_inactive';
+  if (ws.status !== 'active' || corteDeCuenta(ws.id) === 'contrato') return 'account_inactive';
   if (ws.ai_suspended) return 'suspended';
   if (user.role !== 'admin') {
     if (!getPortalSettings().selfService.ai) return 'self_service_disabled';

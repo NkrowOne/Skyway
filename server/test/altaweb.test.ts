@@ -68,12 +68,13 @@ vi.mock('../src/domains', async (importOriginal) => {
 // El DNS simulado ya apunta aquí: la web contesta.
 vi.mock('../src/sondaweb', () => ({ webResponde: async () => true }));
 
-const despliegues = vi.hoisted(() => ({ servicios: [] as string[] }));
+const despliegues = vi.hoisted(() => ({ servicios: [] as string[], corte: false }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/deploy/deployer')>();
   return {
     ...real,
     triggerDeploy: (serviceId: string) => {
+      if (despliegues.corte) throw new Error('Skyway se reinicia');
       despliegues.servicios.push(serviceId);
       return { id: `dep_${despliegues.servicios.length}`, service_id: serviceId } as never;
     },
@@ -94,8 +95,9 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
+import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
 import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -125,6 +127,7 @@ import { MAILWAY_SETTING, ensureClient, resetMailwayCaches, workspaceExternalRef
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
+import { guardarClave, guardarFicha, quitarFicha } from '../src/resenasgoogle';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
@@ -196,6 +199,7 @@ async function pagar(quoteId: string): Promise<void> {
   await runProvisionJobs({ force: true });
 }
 
+const verAlta = async (token: string) => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
 const altaDe = (quoteId: string) => listAltas().find((a) => a.quote_id === quoteId)!;
 const correosA = (to: string) => smtp.enviados.filter((m) => m.to === to);
 
@@ -829,6 +833,96 @@ describe('aviso legal de la web', () => {
   });
 });
 
+describe('aviso de cookies de la web', () => {
+  const cabeza = '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"></head><body><h1>Horno</h1>';
+  const mapa = '<div data-cookies-bloque="mapa"><button type="button" data-cookies-cargar hidden>Ver el mapa</button><template><iframe src="https://www.google.com/maps?q=Calle%20Mayor&output=embed" title="Mapa" loading="lazy"></iframe></template></div>';
+  const resenas = '<section data-cookies-bloque="resenas" hidden><template><h2>Reseñas</h2></template></section>';
+
+  async function publicar(negocio: string, dominio: string, contenido: string) {
+    const original = await leerArchivo(maquetaId, 'index.html', MAX_BYTES_SITIO);
+    await escribirArchivo(maquetaId, 'index.html', Buffer.from(`${cabeza}${contenido}<footer><p>Pie</p></footer></body></html>`), { bytesSitio: MAX_BYTES_SITIO });
+    try {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio });
+      const token = tokenDe(email);
+      dns.ok.add(dominio);
+      await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio });
+      await confirmarAviso(token);
+      await altasTick(Date.now() + DIA);
+      const a = altaDe(quoteId);
+      expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+      return a.servicio_id!;
+    } finally {
+      await escribirArchivo(maquetaId, 'index.html', original, { bytesSitio: MAX_BYTES_SITIO });
+    }
+  }
+  const leer = async (id: string, ruta: string) => (await leerArchivo(id, ruta, MAX_BYTES_SITIO)).toString('utf8');
+  const rutas = async (id: string) => (await listarSitio(id)).files.map((f) => f.path);
+
+  it('con un mapa: aviso, política, párrafos legales y prueba del permiso', async () => {
+    const id = await publicar('Horno Mapa', 'hornomapa.es', mapa);
+    expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
+    expect(await rutas(id)).toEqual(expect.arrayContaining(['aviso-cookies.js', 'cookies.html']));
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    const legal = await leer(id, 'aviso-legal.html');
+    expect(legal).not.toContain('Esta web no utiliza cookies');
+    expect(legal).toContain('href="/cookies.html"');
+    expect(await leer(id, 'sitemap.xml')).not.toContain('cookies');
+  });
+
+  it('las reseñas piden permiso solo mientras hay una ficha elegida', async () => {
+    const id = await publicar('Horno Reseñas', 'hornoresenas.es', resenas);
+    const antes = await leer(id, 'index.html');
+    expect(antes).not.toContain('data-cookies-ajustes');
+    expect(getService(id)!.config).not.toHaveProperty('pruebaCookies');
+    expect(getService(id)!.config).toMatchObject({ resenasGoogle: true });
+    expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
+
+    const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
+    const previos = despliegue();
+    // Sin la clave de Google no hay nada que mostrar.
+    guardarFicha(id, 'ChIJN1t_tDeuEmsRUsoyG83frY4');
+    expect(await rehacerCookies(id)).toBe(false);
+    guardarClave(id, `AIza${'x'.repeat(35)}`);
+    expect(await rehacerCookies(id)).toBe(true);
+    expect(await rehacerCookies(id)).toBe(false);
+    expect(despliegue()).toBe(previos + 1);
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    expect(await leer(id, 'cookies.html')).toContain('Google');
+    expect(await leer(id, 'aviso-legal.html')).toContain('<p id="resenas"><strong>Reseñas.</strong>');
+    expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
+
+    quitarFicha(id);
+    expect(await rehacerCookies(id)).toBe(true);
+    expect(await leer(id, 'index.html')).toBe(antes);
+    expect(await rutas(id)).not.toContain('cookies.html');
+    expect(await leer(id, 'aviso-legal.html')).toContain('Esta web no utiliza cookies');
+    // Una web que no viene de un alta lleva su propio aviso.
+    expect(await rehacerCookies(maquetaId)).toBe(false);
+  });
+
+  it('si Skyway se reinicia antes de desplegar, la siguiente pasada lo termina una vez', async () => {
+    const id = await publicar('Horno Corte', 'hornocorte.es', resenas);
+    const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
+    const previos = despliegue();
+    guardarFicha(id, 'ChIJN1t_tDeuEmsRUsoyG83frY4');
+    guardarClave(id, `AIza${'x'.repeat(35)}`);
+    despliegues.corte = true;
+    try {
+      await expect(rehacerCookies(id)).rejects.toThrow('se reinicia');
+      // Mientras siga fallando, no se da por terminado.
+      await altasTick();
+    } finally {
+      despliegues.corte = false;
+    }
+    expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
+    expect(despliegue()).toBe(previos);
+    await altasTick();
+    await altasTick();
+    expect(despliegue()).toBe(previos + 1);
+    expect(await rehacerCookies(id)).toBe(false);
+  });
+});
+
 describe('terminación del dominio pagada', () => {
   it('con un precio por terminación se elige antes de pagar y después solo valen nombres con ella', async () => {
     const crea = async (extension: 'es' | 'com', priceCents: number) =>
@@ -1106,8 +1200,6 @@ describe('«Solo correo»', () => {
 
 describe('presupuesto aparte del dominio que no se paga', () => {
   const cerrar = (id: string, estado: string) => negocioRun('UPDATE quotes SET status = ? WHERE id = ?', estado, id);
-  const verAlta = async (token: string) => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
-
   it('«Dominio nuevo» caducado: el cliente vuelve a poder indicar el suyo o pedir otro', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Librería Sol' });
     const token = tokenDe(email);
@@ -1167,6 +1259,48 @@ describe('errores', () => {
     expect(a.estado).toBe('atencion');
     expect(a.ultimo_error).toContain('maqueta');
     expect(listWorkspaceAlerts(workspaceId).some((x) => x.type === 'alta_web')).toBe(true);
+  });
+
+  it('con el contrato terminado no se compra, no se recuerda y la página no pide nada; al anular el fin, sigue', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Mercería Final' });
+    const token = tokenDe(email);
+    const alta = altaDe(quoteId);
+    const t0 = Date.now();
+    negocioRun('UPDATE altas_web SET recordatorio_at = ?, fase_at = ? WHERE id = ?', t0, t0, alta.id);
+    const compras = reg.compras.length;
+    await terminarContrato(workspaceId);
+    const vista = await verAlta(token);
+    expect(vista).toMatchObject({ estado: 'cancelada', contratoTerminado: true, opciones: [], puedeElegir: false, puedeIndicarPropio: false, puedePedirNuevo: false, presupuestoUrl: null });
+    for (const [ruta, body] of [['elegir', { dominio: 'merceriafinal.es' }], ['propio', { dominio: 'merceria-final.com' }], ['nuevo', undefined]] as const) {
+      const r = await call('POST', `/api/portal/altas/${token}/${ruta}`, portal, body);
+      expect([ruta, r.status, r.json.code]).toEqual([ruta, 409, 'alta_cerrada']);
+    }
+    expect((await call('POST', `/api/altas-web/${alta.id}/reintentar`, admin, {})).status).toBe(409);
+    for (const dias of [4, 8, 15, 29]) await altasTick(t0 + dias * DIA);
+    expect(correosA(email).filter((c) => c.subject.startsWith('Recordatorio:'))).toEqual([]);
+    expect(reg.compras.length).toBe(compras);
+    // Está pagado y sin entregar: lo decide una persona.
+    expect(contratosPorRevisar().filter((x) => x.id === workspaceId)).toMatchObject([{ motivo: 'alta_a_medias' }]);
+
+    await deshacerFin(workspaceId);
+    expect(contratosPorRevisar().filter((x) => x.id === workspaceId)).toEqual([]);
+    expect(await verAlta(token)).toMatchObject({ estado: 'esperando_dominio', contratoTerminado: false, puedeElegir: true });
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'merceriafinal.es' })).status).toBe(200);
+    expect(reg.compras.length).toBe(compras + 1);
+  });
+
+  it('si el contrato termina con la compra en marcha, no se repite y «Pendiente» dice qué dominio comprobar', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Bar Cortado' });
+    const token = tokenDe(email);
+    reg.caido = true;
+    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'barcortado.es' });
+    expect(altaDe(quoteId).estado).toBe('registrando');
+    await terminarContrato(workspaceId);
+    reg.caido = false;
+    const compras = reg.compras.length;
+    for (const h of [1, 5, 24, 72]) await altasTick(Date.now() + h * 3_600_000);
+    expect(reg.compras.length).toBe(compras);
+    expect(contratosPorRevisar().find((x) => x.id === workspaceId)?.motivo).toBe('alta_a_medias');
   });
 
   it('registrador caído: sigue registrando, con un reintento programado', async () => {

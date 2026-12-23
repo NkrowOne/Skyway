@@ -46,8 +46,20 @@ source "$DIR_COPIAS/proyectos-excluidos.sh"
 source "$DIR_COPIAS/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR_COPIAS/ensayo.sh"
+# shellcheck source=scripts/copias/reanudar.sh
+source "$DIR_COPIAS/reanudar.sh"
 # shellcheck source=scripts/copias/horaria.sh
 source "$DIR_COPIAS/horaria.sh"
+# shellcheck source=scripts/copias/horaria-correo.sh
+source "$DIR_COPIAS/horaria-correo.sh"
+# shellcheck source=scripts/copias/espera.sh
+source "$DIR_COPIAS/espera.sh"
+# shellcheck source=scripts/copias/posteriores.sh
+source "$DIR_COPIAS/posteriores.sh"
+# shellcheck source=scripts/copias/certificados.sh
+source "$DIR_COPIAS/certificados.sh"
+# shellcheck source=scripts/copias/por-partes.sh
+source "$DIR_COPIAS/por-partes.sh"
 # shellcheck source=scripts/copias/borrado-correo.sh
 source "$DIR_COPIAS/borrado-correo.sh"
 
@@ -196,7 +208,7 @@ CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
 # «si» solo tras «facturas-anuales autorizar-borrado». No viaja a un servidor
 # restaurado (fusionar_config_copias): allí hay que autorizarlo otra vez.
 CFG_FACTURAS_BORRADO='no'
-# La copia de Skyway de cada hora (horaria.sh): si o no.
+# Las copias de cada hora, de Skyway y del correo (horaria.sh): si o no.
 CFG_HORARIA='si'
 # Pedir a Mailway que rehaga el almacén del motor sin el correo eliminado
 # (borrado-correo.sh). Apagado de fábrica y no viaja a un servidor restaurado.
@@ -685,8 +697,11 @@ dir_panel_seguro() {
   fi
 }
 
+# Con COPIAS_SIN_PANEL, no: es de otro destino (traer algo de otro servidor), y el
+# panel enseñaría las copias de aquel como si fueran las suyas.
 reflejar_en_panel() {
   local f="$1"
+  [[ -z "${COPIAS_SIN_PANEL:-}" ]] || return 0
   [[ -n "$DIR_PANEL" && -f "$ESTADO_DIR/$f" ]] || return 0
   dir_panel_seguro || return 0
   escribir_atomico "$DIR_PANEL/$f" 600 < "$ESTADO_DIR/$f" 2>/dev/null || true
@@ -746,22 +761,8 @@ fin_en_curso() { estado_set '.enCurso = null'; }
 
 # ---------- cerrojo y limpieza ----------
 
-PAUSADOS=()
-PARADOS=()
 CONTENEDOR_PASADA=''
 TRABAJO=''
-
-reanudar_contenedores() {
-  local c
-  for c in ${PAUSADOS[@]+"${PAUSADOS[@]}"}; do
-    docker unpause "$c" >/dev/null 2>&1 || warn "No se ha podido reanudar el contenedor $c: revísalo con «docker ps»."
-  done
-  PAUSADOS=()
-  for c in ${PARADOS[@]+"${PARADOS[@]}"}; do
-    docker start "$c" >/dev/null 2>&1 || warn "No se ha podido arrancar de nuevo el contenedor $c: revísalo con «docker ps -a»."
-  done
-  PARADOS=()
-}
 
 COPIA_EN_MARCHA=0
 INICIO_COPIA=''
@@ -776,6 +777,7 @@ al_salir() {
   # cortada (Ctrl-C, un fallo, systemd que la detiene).
   reanudar_contenedores
   mantenimiento_mailway off
+  if [[ "$SALIDA_CERRADA" == 1 ]]; then cortar_preparacion; fi
   # Una copia que se corta a medias (el S3 no responde, falta espacio…) queda
   # como fallida en el estado y se avisa, igual que una incompleta: si no, el
   # panel seguiría mostrando la anterior como la última.
@@ -1152,10 +1154,11 @@ empaquetar_git() {
 # Mailway; si no tiene la orden, no pasa nada).
 MANTENIMIENTO_MAILWAY=0
 mantenimiento_mailway() {
+  # mantenimiento_mailway <on|off|quitar>: «quitar», aunque lo pusiera una copia que se cortó.
   [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]] || return 0
   if [[ "$1" == on ]]; then
     bash "$MAILWAY_DIR/deploy/copias.sh" mantenimiento on >/dev/null 2>&1 && MANTENIMIENTO_MAILWAY=1
-  elif [[ "$MANTENIMIENTO_MAILWAY" == 1 ]]; then
+  elif [[ "$1" == quitar || "$MANTENIMIENTO_MAILWAY" == 1 ]]; then
     bash "$MAILWAY_DIR/deploy/copias.sh" mantenimiento off >/dev/null 2>&1 || true
     MANTENIMIENTO_MAILWAY=0
   fi
@@ -1173,11 +1176,13 @@ suspender_usuarios() {
     if [[ "$modo" == parar ]]; then
       info "    · Parando $nombre durante la segunda pasada…"
       # Con margen para que cierre su base limpia (el motor de correo, RocksDB).
+      apuntar_suspendidos parado "$id"
       if docker stop -t 120 "$id" >/dev/null 2>&1; then PARADOS+=("$id"); else warn "No se ha podido parar $nombre: se copia sin pararlo."; fi
     else
       pausado="$(docker inspect -f '{{.State.Paused}}' "$id" 2>/dev/null || true)"
       # Uno que ya estaba en pausa lo dejó así alguien: no se toca.
       [[ "$pausado" == true ]] && continue
+      apuntar_suspendidos pausa "$id"
       if docker pause "$id" >/dev/null 2>&1; then PAUSADOS+=("$id"); else warn "No se ha podido pausar $nombre: se copia sin pausa."; fi
     fi
   done < <(usuarios_volumen "$vol")
@@ -1342,7 +1347,7 @@ cmd_copia() {
     shift
   done
   [[ "$alcance" =~ ^(todo|skyway|correo|proyecto:prj_[a-z0-9]{1,64})$ ]] || die "Alcance no válido: «$alcance» (todo, skyway, correo o proyecto:<id>)."
-  [[ "$motivo" =~ ^(programada|manual|panel|antes-de-actualizar)$ ]] || die "Motivo no válido: «$motivo»."
+  [[ "$motivo" =~ ^(programada|manual|panel|antes-de-actualizar|mudanza)$ ]] || die "Motivo no válido: «$motivo»."
   exigir_root; need jq; need git; docker_disponible
   cargar_config
   tomar_cerrojo
@@ -1351,6 +1356,8 @@ cmd_copia() {
   limpiar_ensayo
   localizar_skyway
   localizar_mailway
+  reanudar_olvidados
+  exigir_servidor_activo "$motivo" || return 0
   estado_base
   exigir_conexion "$( [[ "$AUTO" == 1 ]] && echo 5 || echo 1 )"
 
@@ -1716,6 +1723,7 @@ arrancar_parados() {
   PARADOS_RESTAURACION=()
 }
 
+# restaurar_volumen_de_manifiesto <volumen> [ruta que se queda como está…]
 restaurar_volumen_de_manifiesto() {
   local vol="$1" fila snap et
   fila="$(jq -c --arg v "$vol" '[.elementos[] | select(.tipo == "volumen" and .nombre == $v and .snapshot != null)] | first // empty' "$MANIFIESTO")"
@@ -1723,7 +1731,7 @@ restaurar_volumen_de_manifiesto() {
   snap="$(jq -r '.snapshot' <<< "$fila")"; et="$(jq -c '.etiquetas // null' <<< "$fila")"
   local -a conservar=()
   mapfile -t conservar < <(jq -r '.conservar[]? // empty' <<< "$fila")
-  restaurar_volumen "$vol" "$snap" "$et" ${conservar[@]+"${conservar[@]}"}
+  restaurar_volumen "$vol" "$snap" "$et" ${conservar[@]+"${conservar[@]}"} "${@:2}"
 }
 
 # Carga un volcado en su base: vacía el volumen, deja que la imagen inicie
@@ -1874,7 +1882,7 @@ copia_para_buscar() {
 
 cmd_restaurar() {
   local modo="${1:-}"; shift || true
-  local objetivo='' id='' fecha='' volcados=0 sin_dns=0 sin_redesplegar=0 ip='' con_config=0 forzar=0
+  local objetivo='' id='' fecha='' volcados=0 sin_dns=0 sin_redesplegar=0 ip='' con_config=0 forzar=0 posteriores=auto
   if [[ "$modo" =~ ^(proyecto|servicio|volumen)$ && $# -gt 0 && "${1:0:1}" != - ]]; then objetivo="$1"; shift; fi
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1886,6 +1894,10 @@ cmd_restaurar() {
       --ip) ip="${2:-}"; shift;;
       --con-config) con_config=1;;
       --forzar) forzar=1;;
+      --con-posteriores) posteriores=si;;
+      --solo-completa) posteriores=no;;
+      --sin-correo) SIN_CORREO=1;;
+      --arrancar) ARRANCAR_CORREO=1;;
       -y|--yes) ASUMIR_SI=1;;
       *) die "Opción desconocida para «restaurar»: $1";;
     esac
@@ -1899,10 +1911,23 @@ cmd_restaurar() {
   localizar_mailway
   local interactivo=no
   [[ -t 0 && -z "$id" && -z "$fecha" && "$ASUMIR_SI" != 1 ]] && interactivo=si
+  if [[ "$SIN_CORREO" == 1 ]]; then
+    [[ "$modo" == todo ]] || die "«--sin-correo» solo se usa con «restaurar todo»."
+    [[ -z "$MAILWAY_DIR" ]] || die "Este servidor ya tiene Mailway: «--sin-correo» es para uno nuevo. Aquí, restaura cada parte («restaurar skyway» o «restaurar proyecto»)."
+  fi
+  [[ "$ARRANCAR_CORREO" == 0 || "$modo" == correo ]] || die "«--arrancar» solo se usa con «restaurar correo»."
   case "$modo" in
-    todo) elegir_ejecucion todo "$id" "$fecha" "$interactivo"; restaurar_todo "$sin_dns" "$sin_redesplegar" "$ip";;
+    todo)
+      elegir_ejecucion todo "$id" "$fecha" "$interactivo"
+      # Con una copia o una fecha pedidas a propósito, justo esa.
+      if [[ "$posteriores" == auto ]]; then
+        if [[ -z "$id$fecha" ]] && es_la_ultima_completa; then posteriores=si; else posteriores=no; fi
+      fi
+      if [[ "$posteriores" == si ]]; then combinar_posteriores; fi
+      if [[ "$SIN_CORREO" == 1 ]]; then quitar_correo; fi
+      restaurar_todo "$sin_dns" "$sin_redesplegar" "$ip";;
     skyway) elegir_ejecucion skyway "$id" "$fecha" "$interactivo"; restaurar_panel_skyway "$con_config" "$forzar";;
-    correo) elegir_ejecucion correo "$id" "$fecha" "$interactivo"; restaurar_correo "$forzar";;
+    correo) elegir_ejecucion correo "$id" "$fecha" "$interactivo"; restaurar_correo "$forzar" "$ip";;
     proyecto)
       [[ -n "$objetivo" ]] || objetivo="$(preguntar 'Proyecto (nombre o slug)')"
       copia_para_buscar "$id"
@@ -1958,7 +1983,7 @@ cmd_restaurar() {
       local es_panel=0
       [[ "$objetivo" == "$(jq -r '.skyway.volumenes.datos // empty' "$MANIFIESTO")" ]] && es_panel=1
       if [[ "$es_panel" == 1 ]]; then supresiones_actuales "$objetivo"; supresiones_recientes "$objetivo"; fi
-      restaurar_volumen_de_manifiesto "$objetivo"
+      if [[ "$es_panel" == 1 ]]; then restaurar_volumen_de_manifiesto "$objetivo" "$FICHERO_ESPERA"; else restaurar_volumen_de_manifiesto "$objetivo"; fi
       [[ "$es_panel" == 1 ]] && dejar_supresiones "$objetivo"
       arrancar_parados
       ok "Volumen $objetivo restaurado a la copia $EJECUCION."
@@ -2080,15 +2105,50 @@ restaurar_panel_skyway() {
   info "Vuelven a esa fecha los proyectos, servicios, variables, usuarios y ajustes del panel. Los datos de las webs y bases no cambian."
   confirmar "¿Continuar? El panel se detiene unos segundos." || { info "Cancelado."; return 0; }
   en_curso restauracion "Panel de Skyway"
+  # La IP es de este servidor, no de la copia: tras cambiar de máquina, la copia lleva la anterior.
+  local ip_ahora ip_copia
+  ip_ahora="$(ip_en_ajustes)"
+  ip_copia="$(jq -r '.skyway.inventario.ajustes.serverIp // empty' "$MANIFIESTO")"
   docker stop -t 30 skyway >/dev/null 2>&1 || true
   [[ "$vol" == "$VOL_DATOS" || -z "$VOL_DATOS" ]] || warn "El volumen de datos de la copia ($vol) no es el que usa ahora el panel ($VOL_DATOS): se restaura el de la copia."
   supresiones_actuales "$vol"
   supresiones_recientes "$vol"
-  restaurar_volumen_de_manifiesto "$vol"
+  # Si este servidor está en espera, sigue en espera: la marca es suya, no de la copia.
+  restaurar_volumen_de_manifiesto "$vol" "$FICHERO_ESPERA"
   dejar_supresiones "$vol"
   if [[ "$con_config" == 1 ]]; then restaurar_config_skyway; fi
   docker start skyway >/dev/null 2>&1 || warn "No se ha podido arrancar el panel: «cd $SKYWAY_DIR && docker compose up -d»."
-  esperar_panel 120 && ok "Panel de Skyway restaurado a la copia $EJECUCION y en marcha." || warn "El panel aún no responde en $URL_PANEL/api/health; revisa «docker logs skyway»."
+  if ! esperar_panel 120; then warn "El panel aún no responde en $URL_PANEL/api/health; revisa «docker logs skyway»."; return 0; fi
+  if [[ -n "$ip_ahora" && -n "$ip_copia" && "$ip_ahora" != "$ip_copia" ]]; then cambiar_ip "$ip_copia" "$ip_ahora"; fi
+  reconectar_mailway "$ip_ahora"
+  ok "Panel de Skyway restaurado a la copia $EJECUCION y en marcha."
+}
+
+ip_en_ajustes() { inventario_skyway | jq -r '.ajustes.serverIp // empty' 2>/dev/null || true; }
+
+# reconectar_mailway [IP de este servidor]
+# Mailway cambia el token de Skyway cada vez que se aplica su configuración (al
+# actualizar, por ejemplo). Al volver solo uno de los dos, el token de la copia
+# puede no valer ya, y sin él no hay altas de buzones ni webmail de los clientes.
+# Con la IP, el instalador no se detiene si la copia trae otra o si el servidor
+# sale a internet por una distinta.
+reconectar_mailway() {
+  [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]] || return 0
+  crear_token || return 0
+  local respuesta='' i
+  local -a con_ip=()
+  if [[ -n "${1:-}" ]]; then con_ip=(--ip "$1"); fi
+  # Mailway puede estar arrancando todavía: Skyway contesta entonces con un 5xx.
+  for ((i = 0; i < 12; i++)); do
+    respuesta="$(curl -sS -m 60 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data '{}' "$URL_PANEL/api/mailway/test" 2>/dev/null || true)"
+    if [[ "$respuesta" == *'(401)'* || "${respuesta##*$'\n'}" != 5* ]]; then break; fi
+    sleep 5
+  done
+  revocar_token
+  # El 401 es de Mailway (server/src/mailway.ts); si no hay conexión configurada o Mailway está parado, no es esto.
+  [[ "$respuesta" == *'(401)'* ]] || return 0
+  info "  La conexión con Mailway de la copia ya no es válida. Se vuelve a emparejar…"
+  bash "$MAILWAY_DIR/deploy/copias.sh" reaplicar ${con_ip[@]+"${con_ip[@]}"} || warn "No se ha podido emparejar Skyway con Mailway: «sudo mailway update --reaplicar» lo reintenta."
 }
 
 esperar_panel() {
@@ -2111,6 +2171,7 @@ extraer_config() {
   mkdir -p "$TRABAJO/config-restaurada"
   restic_ -v "$TRABAJO/config-restaurada:/salida" -- restore "$snap:/elementos/config" --target /salida >/dev/null \
     || die "No se ha podido leer la configuración de la copia."
+  superponer config "$TRABAJO/config-restaurada"
   CONFIG_RESTAURADA="$TRABAJO/config-restaurada"
 }
 
@@ -2153,10 +2214,10 @@ restaurar_config_mailway() {
 }
 
 restaurar_correo() {
-  local forzar="$1"
+  local forzar="$1" ip="${2:-}"
   jq -e '.mailway != null' "$MANIFIESTO" >/dev/null || die "La copia $EJECUCION no incluye Mailway."
   [[ -n "$MAILWAY_DIR" ]] || MAILWAY_DIR="$(jq -r '.mailway.ruta // empty' "$MANIFIESTO")"
-  [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]] || die "No se encuentra Mailway en este servidor (ni en ${MAILWAY_DIR:-su ruta de la copia}). Para un servidor nuevo, usa «restaurar todo»."
+  if ! hay_correo_instalado; then restaurar_correo_aqui "$forzar" "$ip"; return; fi
   local vbackup vactual
   vbackup="$(jq -r '.mailway.version // empty' "$MANIFIESTO")"
   vactual="$(pkg_version "$MAILWAY_DIR/package.json")"
@@ -2187,8 +2248,9 @@ restaurar_correo() {
     info "La pila de correo de la copia no coincide con la de ahora: se aplica su configuración…"
     bash "$MAILWAY_DIR/deploy/copias.sh" reaplicar || warn "No se ha podido aplicar la configuración del correo: «mailway update --reaplicar» lo reintenta."
   elif [[ "$codigo_arranque" != 0 ]]; then
-    warn "La pila de correo no ha arrancado sola: «mailway update --reaplicar» la vuelve a levantar."
+    warn "La pila de correo no ha arrancado: «mailway update --reaplicar» la vuelve a levantar."
   fi
+  if [[ "$codigo_arranque" == 0 ]]; then reconectar_mailway "$(ip_en_ajustes)"; fi
   ok "Correo restaurado a la copia $EJECUCION."
 }
 
@@ -2241,21 +2303,36 @@ esperar_despliegues() {
   done
 }
 
+nombre_servicio() { jq -r '"\(.nombre) (\(.proyectoNombre))"' <<< "$1"; }
+
+# Pide un despliegue a Skyway: imprime su id, o nada si no lo acepta.
+pedir_despliegue() { api_ POST "$1" 2>/dev/null | jq -r '.deployment.id // empty' 2>/dev/null || true; }
+
+# volver_a_imagen <{id, imagen} de un despliegue, o null>: si su imagen está en
+# este servidor, vuelve a él. Imprime el id del despliegue nuevo, o nada.
+volver_a_imagen() {
+  local dep imagen
+  dep="$(jq -r '.id? // empty' <<< "$1")"; imagen="$(jq -r '.imagen? // empty' <<< "$1")"
+  if [[ -z "$dep" || -z "$imagen" ]] || ! docker image inspect "$imagen" >/dev/null 2>&1; then return 0; fi
+  pedir_despliegue "/deployments/$dep/rollback"
+}
+
 # Vuelve a crear los contenedores de todos los servicios. Los de repositorio
 # vuelven a su despliegue de la copia con la imagen restaurada (sin GitHub);
 # si la imagen no está, se despliegan con normalidad.
 redesplegar_skyway() {
   crear_token || { warn "No se ha podido crear un token temporal en Skyway: despliega los proyectos desde el panel."; return 1; }
+  retirar_panel_de_correo
   local servicios
   servicios="$(jq -c '[.skyway.inventario.proyectos[]? | .nombre as $pn | .servicios[] | . + {proyectoNombre: $pn}]' "$MANIFIESTO")"
   local -a deps=() fallidos=()
+  local -A servicio_de=()
   local s id tipo dep r
   info "  Bases de datos…"
   while IFS= read -r s; do
     [[ -n "$s" ]] || continue
-    id="$(jq -r '.id' <<< "$s")"
-    r="$(api_ POST "/services/$id/deploy" 2>/dev/null | jq -r '.deployment.id // empty' 2>/dev/null || true)"
-    if [[ -n "$r" ]]; then deps+=("$r"); else fallidos+=("$(jq -r '"\(.nombre) (\(.proyectoNombre))"' <<< "$s")"); fi
+    r="$(pedir_despliegue "/services/$(jq -r '.id' <<< "$s")/deploy")"
+    if [[ -n "$r" ]]; then deps+=("$r"); else fallidos+=("$(nombre_servicio "$s")"); fi
   done < <(jq -c '.[] | select(.tipo == "database" and (.detenido | not))' <<< "$servicios")
   local mal
   mal="$(esperar_despliegues 900 ${deps[@]+"${deps[@]}"})"
@@ -2264,15 +2341,29 @@ redesplegar_skyway() {
   while IFS= read -r s; do
     [[ -n "$s" ]] || continue
     id="$(jq -r '.id' <<< "$s")"; tipo="$(jq -r '.tipo' <<< "$s")"
-    dep="$(jq -r '.despliegue.id // empty' <<< "$s")"
     r=''
-    if [[ "$tipo" == git && -n "$dep" ]] && docker image inspect "$(jq -r '.despliegue.imagen' <<< "$s")" >/dev/null 2>&1; then
-      r="$(api_ POST "/deployments/$dep/rollback" 2>/dev/null | jq -r '.deployment.id // empty' 2>/dev/null || true)"
-    fi
-    if [[ -z "$r" ]]; then r="$(api_ POST "/services/$id/deploy" 2>/dev/null | jq -r '.deployment.id // empty' 2>/dev/null || true)"; fi
-    if [[ -n "$r" ]]; then deps+=("$r"); else fallidos+=("$(jq -r '"\(.nombre) (\(.proyectoNombre))"' <<< "$s")"); fi
+    if [[ "$tipo" == git ]]; then r="$(volver_a_imagen "$(jq -c '.despliegue' <<< "$s")")"; fi
+    if [[ -z "$r" ]]; then r="$(pedir_despliegue "/services/$id/deploy")"; fi
+    if [[ -n "$r" ]]; then deps+=("$r"); servicio_de["$r"]="$s"; else fallidos+=("$(nombre_servicio "$s")"); fi
   done < <(jq -c '.[] | select(.tipo != "database" and (.detenido | not))' <<< "$servicios")
-  mal+="$(esperar_despliegues 2700 ${deps[@]+"${deps[@]}"})"
+  local mal_web
+  mal_web="$(esperar_despliegues 2700 ${deps[@]+"${deps[@]}"})"
+  # Una versión publicada después de la copia completa no tiene su imagen: se ha
+  # intentado construir. Si no se puede (GitHub no responde…), la de la completa.
+  deps=()
+  while IFS= read -r dep; do
+    [[ -n "$dep" ]] || continue
+    s="${servicio_de[$dep]:-null}"
+    r="$(volver_a_imagen "$(jq -c '.despliegueCompleta // null' <<< "$s")")"
+    if [[ -n "$r" ]]; then
+      deps+=("$r")
+      warn "  $(nombre_servicio "$s"): la última versión no se ha podido construir; vuelve la de la copia completa."
+    else
+      mal+="${mal:+$'\n'}$dep"
+    fi
+  done <<< "$mal_web"
+  mal_web="$(esperar_despliegues 900 ${deps[@]+"${deps[@]}"})"
+  if [[ -n "$mal_web" ]]; then mal+="${mal:+$'\n'}$mal_web"; fi
   revocar_token
   local n_mal
   n_mal="$(printf '%s' "$mal" | grep -c . || true)"
@@ -2357,6 +2448,16 @@ exigir_puertos_web() {
   die "Skyway necesita los puertos 80 y 443, y ya los usa otro programa${programas:+ ($programas)}. Detenlo y repite la restauración: no se ha cambiado nada."
 }
 
+# exigir_espacio <filtro jq sobre los elementos que se van a restaurar>
+exigir_espacio() {
+  local espacio necesario
+  necesario="$(jq "[.elementos[] | select($1) | .bytes // 0] | add // 0" "$MANIFIESTO")"
+  espacio="$(df -PB1 "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | awk 'NR == 2 {print $4}' || true)"
+  if [[ -n "$espacio" ]] && (( espacio < necesario )); then
+    die "No hay espacio suficiente: la copia ocupa $(bytes_legibles "$necesario") y hay $(bytes_legibles "$espacio") libres."
+  fi
+}
+
 restaurar_todo() {
   local sin_dns="$1" sin_redesplegar="$2" ip_nueva="$3"
   need git; need curl
@@ -2365,23 +2466,20 @@ restaurar_todo() {
   if [[ "$nuevo" == 1 ]]; then exigir_puertos_web; fi
   titulo "Restaurar TODO"
   info "$(resumen_copia)"
+  resumen_posteriores >&2
   jq -r '"Proyectos: \([(.skyway.inventario.proyectos // [])[] | .nombre] | join(", "))", "Correo: \(if .mailway then "sí" else "no" end)"' "$MANIFIESTO" >&2
+  if [[ "$SIN_CORREO" == 1 ]]; then info "El correo se deja fuera, como se ha pedido."; fi
   if [[ "$nuevo" == 0 ]]; then
     warn "Este servidor ya tiene Skyway en marcha: TODO (panel, webs, bases y correo) vuelve a la fecha de la copia y lo posterior se pierde."
   fi
-  local espacio necesario
-  necesario="$(jq '[.elementos[] | .bytes // 0] | add // 0' "$MANIFIESTO")"
-  espacio="$(df -PB1 "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | awk 'NR == 2 {print $4}' || true)"
-  if [[ -n "$espacio" ]] && (( espacio < necesario )); then
-    die "No hay espacio suficiente: la copia ocupa $(bytes_legibles "$necesario") y hay $(bytes_legibles "$espacio") libres."
-  fi
+  exigir_espacio true
   if [[ "$ASUMIR_SI" != 1 ]]; then
     local r
     r="$(preguntar 'Escribe RESTAURAR para continuar')"
     [[ "$r" == RESTAURAR ]] || { info "Cancelado."; return 0; }
   fi
   en_curso restauracion "Restaurar todo"
-  nuevo_trabajo
+  [[ -n "$TRABAJO" && -d "$TRABAJO" ]] || nuevo_trabajo
 
   paso "1/7 Código y configuración"
   local snap_codigo
@@ -2390,6 +2488,7 @@ restaurar_todo() {
   if [[ -n "$snap_codigo" ]]; then
     restic_ -v "$TRABAJO/codigo:/salida" -- restore "$snap_codigo:/elementos/codigo" --target /salida >/dev/null || warn "No se ha podido leer el código de la copia."
   fi
+  superponer codigo "$TRABAJO/codigo"
   local dsky
   dsky="${COPIAS_DIR_SKYWAY:-$(jq -r '.skyway.ruta // empty' "$MANIFIESTO")}"
   [[ -n "$dsky" ]] || dsky=/root/Skyway
@@ -2418,7 +2517,7 @@ restaurar_todo() {
   fi
   # Las copias siguen configuradas igual en el servidor restaurado (hora,
   # retención, vigilante…); el destino y las claves son los que se acaban de usar.
-  [[ -z "$REPO_LOCAL" ]] && fusionar_config_copias
+  if [[ -z "$REPO_LOCAL" && "$SIN_CORREO" != 1 ]]; then fusionar_config_copias; fi
 
   paso "2/7 Parando lo que haya en marcha"
   if [[ "$nuevo" == 0 ]]; then
@@ -2433,14 +2532,26 @@ restaurar_todo() {
   [[ -n "$vol_panel" && "$nuevo" == 0 ]] && supresiones_actuales "$vol_panel"
 
   paso "3/7 Volúmenes"
-  local v snap et c2
-  while IFS=$'\t' read -r v snap et; do
+  local v snap et previo conservar c
+  local -a conservados=() c2=()
+  while IFS=$'\t' read -r v snap et previo conservar; do
     [[ -n "$v" ]] || continue
     local -a usan=()
-    while IFS= read -r c2; do [[ -n "$c2" ]] && usan+=("$c2"); done < <(contenedores_de_volumen "$v")
+    while IFS= read -r c; do [[ -n "$c" ]] && usan+=("$c"); done < <(contenedores_de_volumen "$v")
     if (( ${#usan[@]} > 0 )); then docker stop -t 60 "${usan[@]}" >/dev/null 2>&1 || true; fi
-    restaurar_volumen "$v" "$snap" "$et"
-  done < <(jq -r '.elementos[] | select(.tipo == "volumen" and .snapshot != null) | "\(.nombre)\t\(.snapshot)\t\(.etiquetas // null | tojson)"' "$MANIFIESTO")
+    # La marca de espera es de este servidor: si una restauración cortada ya la
+    # había puesto, repetirla no puede arrancar el panel sin ella.
+    conservados=()
+    if [[ "$v" == "$vol_panel" ]]; then conservados=("$FICHERO_ESPERA"); fi
+    if [[ "$previo" != - ]]; then
+      # Lo que la copia posterior no lleva (las copias locales de las bases) sale de la completa.
+      restaurar_volumen "$v" "$previo" "$et" ${conservados[@]+"${conservados[@]}"}
+      read -ra c2 <<< "$conservar"
+      conservados+=("${c2[@]}")
+    fi
+    restaurar_volumen "$v" "$snap" "$et" ${conservados[@]+"${conservados[@]}"}
+  done < <(jq -r '.elementos[] | select(.tipo == "volumen" and .snapshot != null)
+    | "\(.nombre)\t\(.snapshot)\t\(.etiquetas // null | tojson)\t\(.previo // "-")\t\(.conservar // [] | join(" "))"' "$MANIFIESTO")
 
   paso "4/7 Imágenes de las webs"
   local svc img
@@ -2464,6 +2575,7 @@ restaurar_todo() {
     [[ -n "$img_compose" ]] && docker image inspect "$img_compose" >/dev/null 2>&1 && IMAGEN_SKYWAY="$img_compose"
     supresiones_recientes "$vol_panel"
     dejar_supresiones "$vol_panel"
+    if [[ "$nuevo" == 1 ]]; then marcar_espera "$vol_panel"; fi
   fi
   ( cd "$SKYWAY_DIR" && $dc up -d ) || die "No se ha podido arrancar Skyway («cd $SKYWAY_DIR && docker compose up -d»)."
   esperar_panel 900 || die "Skyway no responde en $URL_PANEL/api/health tras 15 minutos: revisa «docker logs skyway»."
@@ -2475,7 +2587,9 @@ restaurar_todo() {
   ip_ant="$(jq -r '.skyway.inventario.ajustes.serverIp // .servidor.ipv4 // empty' "$MANIFIESTO")"
   if [[ -z "$ip_nueva" ]]; then ip_nueva="$(ip_publica || true)"; fi
   if [[ -t 0 && "$ASUMIR_SI" != 1 ]]; then ip_nueva="$(preguntar 'IP pública de este servidor' "$ip_nueva")"; fi
-  if [[ -n "$ip_ant" && -n "$ip_nueva" && "$ip_ant" != "$ip_nueva" && "$sin_dns" != 1 ]]; then
+  if [[ "$SIN_CORREO" == 1 ]]; then
+    poner_ip_en_ajustes "$ip_nueva"
+  elif [[ -n "$ip_ant" && -n "$ip_nueva" && "$ip_ant" != "$ip_nueva" && "$sin_dns" != 1 ]]; then
     cambiar_ip "$ip_ant" "$ip_nueva"
   elif [[ -n "$ip_ant" && "$ip_ant" == "$ip_nueva" ]]; then
     info "  La IP es la misma que la de la copia ($ip_nueva): el DNS no cambia."
@@ -2490,6 +2604,7 @@ restaurar_todo() {
   fi
   fin_en_curso
   ok "Restauración de la copia $EJECUCION terminada."
+  if [[ "$SIN_CORREO" == 1 ]]; then despedida_por_partes "los de las webs y el panel de Skyway" "$ip_nueva"; return 0; fi
   if [[ -z "$REPO_LOCAL" ]]; then
     # Solo con systemd como sistema de arranque (no dentro de un contenedor).
     if hay_systemd && [[ -d /run/systemd/system ]] && confirmar "¿Activar la copia diaria en este servidor (a las $CFG_HORA)?"; then
@@ -2811,7 +2926,8 @@ JQ_RETENCION='
      + ([$completas[] | {id, k: .id[0:8]}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $d then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
      + ([$completas[] | {id, k: (.id | epoca | strftime("%G-%V"))}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $w then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
      + ([$completas[] | {id, k: .id[0:6]}] | reduce .[] as $x ({v: [], ids: []}; if (.v | index($x.k)) or (.v | length) >= $mo then . else .v += [$x.k] | .ids += [$x.id] end) | .ids)
-     + ([$ej[] | select(.m != null and (.m | tag("motivo:")) == "horaria") | .id] | sort | reverse | .[:$h])
+     # Las de Skyway y las del correo se cuentan aparte.
+     + ([$ej[] | select(.m != null and (.m | tag("motivo:")) == "horaria") | {id, a: (.m | tag("alcance:"))}] | group_by(.a) | map(map(.id) | sort | reverse | .[:$h]) | add // [])
      + ([$ej[] | select(.m != null and (.m | tag("motivo:")) != "horaria" and (((.m | tag("alcance:")) != "todo") or ((.m | tag("resultado:")) == "incompleta")))
          | select(($ahora - (.id | epoca)) < 14 * 86400)] | sort_by(.id) | reverse | .[:20] | map(.id))
      + ([$ej[] | select(.m == null and ($ahora - (.id | epoca)) < 2 * 86400)] | map(.id))
@@ -3409,6 +3525,32 @@ systemd_ruta() {
   printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
 }
 
+# El servicio de la copia diaria. «preparar» lo pone al día en cada actualización. $1 = ExecStart sin la orden.
+escribir_servicio_diario() {
+  local exec="$1"
+  escribir_atomico "$SYSTEMD_DIR/$UNIDAD.service" 644 <<EOF
+# Generado por «skyway copias activar» o «preparar»: no lo edites a mano.
+[Unit]
+Description=Copias externas de Skyway y Mailway
+Documentation=https://github.com/NkrowOne/Skyway/blob/main/docs/COPIAS.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$exec copia --motivo programada --auto
+ExecStopPost=$exec reanudar --auto
+TimeoutStopSec=4min
+# La primera copia sube todo y puede tardar horas; las siguientes, minutos.
+TimeoutStartSec=12h
+# Que la copia no le quite CPU ni disco a las webs.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+EOF
+}
+
 cmd_activar() {
   local hora=''
   while [[ $# -gt 0 ]]; do
@@ -3424,25 +3566,7 @@ cmd_activar() {
   localizar_skyway
   local exec; exec="/bin/bash $(systemd_ruta "$SELF")"
   mkdir -p "$SYSTEMD_DIR"
-  escribir_atomico "$SYSTEMD_DIR/$UNIDAD.service" 644 <<EOF
-# Generado por «skyway copias activar»: no lo edites a mano.
-[Unit]
-Description=Copias externas de Skyway y Mailway
-Documentation=https://github.com/NkrowOne/Skyway/blob/main/docs/COPIAS.md
-Wants=network-online.target
-After=network-online.target docker.service
-
-[Service]
-Type=oneshot
-User=root
-ExecStart=$exec copia --motivo programada --auto
-# La primera copia sube todo y puede tardar horas; las siguientes, minutos.
-TimeoutStartSec=12h
-# Que la copia no le quite CPU ni disco a las webs.
-Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=7
-EOF
+  escribir_servicio_diario "$exec"
   escribir_atomico "$SYSTEMD_DIR/$UNIDAD.timer" 644 <<EOF
 # Generado por «skyway copias activar»: no lo edites a mano.
 [Unit]
@@ -3594,6 +3718,8 @@ After=docker.service
 Type=oneshot
 User=root
 ExecStart=$exec atender
+ExecStopPost=$exec reanudar --auto
+TimeoutStopSec=4min
 TimeoutStartSec=12h
 Nice=10
 EOF
@@ -3688,6 +3814,7 @@ cmd_preparar() {
   publicar_clave_panel
   if hay_systemd; then
     instalar_unidades_peticiones "/bin/bash $(systemd_ruta "$SELF")"
+    if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]]; then escribir_servicio_diario "/bin/bash $(systemd_ruta "$SELF")"; fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
   fi
@@ -4035,7 +4162,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}activar${C_RESET} [--hora HH:MM]        Copia diaria (por defecto 03:30) y peticiones del panel
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
   ${C_ACC}copia${C_RESET} [--alcance A]           Copia ahora (todo, skyway, correo o proyecto:<id>)
-  ${C_ACC}horaria${C_RESET} [on|off]              Copia de Skyway ahora, sin pausas; «on» y «off» activan o desactivan la de cada hora
+  ${C_ACC}horaria${C_RESET} [on|off]              Copia de Skyway y del correo ahora; «on» y «off» activan o desactivan las de cada hora
   ${C_ACC}borrado-correo${C_RESET} on|off         Borrar los buzones eliminados también de los ficheros del motor, tras la copia diaria
   ${C_ACC}lista${C_RESET} | ${C_ACC}ver${C_RESET} <copia>            Copias disponibles y su contenido
   ${C_ACC}restaurar${C_RESET} <qué> [opciones]   todo | skyway | correo | proyecto <x> | servicio <x> | volumen <x>
@@ -4051,7 +4178,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
   ${C_ACC}recuperar-bucket${C_RESET} --desde F    Deshace borrados del bucket (con la clave de administración)
 
-En un servidor nuevo: sudo bash restaurar.sh   (scripts/copias/restaurar.sh o el del kit)
+En un servidor nuevo: sudo bash restaurar.sh   (scripts/copias/restaurar.sh o el del kit; por partes, --sin-correo o --solo-correo)
 Guía completa: docs/COPIAS.md
 EOF
 }
@@ -4091,6 +4218,7 @@ main() {
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
     horaria) cmd_horaria "$@";;
+    reanudar) cmd_reanudar;;
     borrado-correo) cmd_borrado_correo "$@";;
     ensayo) cmd_ensayo "$@";;
     mantenimiento) cmd_mantenimiento;;

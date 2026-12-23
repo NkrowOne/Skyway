@@ -49,7 +49,9 @@ import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
-import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
+import { AjustesCookies } from './cookies/kit';
+import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos, tieneResenas } from './cookiesweb';
+import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
 import { buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { olvidarCorreoCuenta } from './cuentacorreo';
@@ -71,6 +73,7 @@ import {
   resolveAlertsByDedupe,
   transaction,
   uniqueServiceSlug,
+  updateService,
   updateWorkspace,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
@@ -125,7 +128,8 @@ import {
 } from './registrador';
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
 import { redireccionesGuardadas } from './redireccionesweb';
-import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
+import { muestraResenas } from './resenasgoogle';
+import { borrarRuta, escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { webResponde } from './sondaweb';
 import { esProveedorDeCorreo } from './proveedorescorreo';
 import { ImageConfig, ServiceRow } from './types';
@@ -197,6 +201,8 @@ export interface AltaRow {
   primeros_pasos_at: number | null;
   /** La web está entera y desplegada; null = falta o se cortó a mitad y se repite. */
   web_at: number | null;
+  /** 1 mientras cambia el aviso de cookies de la web publicada: si se corta, se repite entero. */
+  cookies_pendiente: number;
   /** Sus registros están en Cloudflare (solo con el dominio que compra Nubimio). */
   dns_web_at: number | null;
   publicando_at: number | null;
@@ -632,6 +638,13 @@ export async function alCobrarDominio(quoteId: string, _workspaceId: string): Pr
 // El circuito
 // ---------------------------------------------------------------------------
 
+/**
+ * Con el contrato terminado, el alta se queda donde está: no se compra nada, no
+ * se pide nada al cliente y no cambia de estado. Si el fin se deshace, sigue.
+ * Lo pagado y sin entregar sale en «Pendiente» (`contratosPorRevisar`).
+ */
+const detenidaPorFin = (a: Pick<AltaRow, 'workspace_id'>): boolean => finDeContrato(a.workspace_id) !== null;
+
 /** Un alta solo avanza en una ejecución a la vez (la tarea, una ruta y el aprovisionamiento se pueden cruzar). */
 const enCurso = new Set<string>();
 
@@ -642,7 +655,7 @@ export async function avanzarAlta(altaId: string): Promise<void> {
   try {
     for (let vuelta = 0; vuelta < 6; vuelta++) {
       const a = getAlta(altaId);
-      if (!a) return;
+      if (!a || detenidaPorFin(a)) return;
       const antes = a.estado;
       try {
         await paso(a);
@@ -752,7 +765,7 @@ async function avisarRetrasoAlCliente(now: number): Promise<void> {
   );
   for (const a of abiertas) {
     const desde = retrasadaDesde(a);
-    if (!retrasoNuestro(a) || desde == null || now - desde < RETRASO_CLIENTE_MS || finDeContrato(a.workspace_id) !== null) continue;
+    if (!retrasoNuestro(a) || desde == null || now - desde < RETRASO_CLIENTE_MS || detenidaPorFin(a)) continue;
     // Se marca antes de enviar: dos pasadas no mandan dos.
     if (negocioRun('UPDATE altas_web SET retraso_cliente_at = ? WHERE id = ? AND retraso_cliente_at IS NULL', now, a.id) !== 1) continue;
     const que = a.tipo === 'web' ? 'Tu web' : 'Tu correo';
@@ -1287,7 +1300,7 @@ function maquetaDe(a: AltaRow): ServiceRow {
 }
 
 /** El servicio de la web, sin archivos todavía, en el proyecto del cliente. */
-function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow): ServiceRow {
+function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow, resenasGoogle: boolean): ServiceRow {
   const dominio = a.dominio!;
   // La misma regla que para un cliente: nunca un nombre de Mailway ni uno reservado por el operador.
   const claim = { projectId: proyectoId, serviceId: null, isAdmin: false };
@@ -1302,6 +1315,8 @@ function crearServicioWeb(a: AltaRow, proyectoId: string, maqueta: ServiceRow): 
     port: 80,
     staticSite: redirecciones.length > 0 ? { redirecciones } : {},
     visitas: CUENTA_VISITAS ? 'auto' : false,
+    // Con esto el negocio puede elegir su ficha en el Área de clientes.
+    resenasGoogle: resenasGoogle || undefined,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
@@ -1332,20 +1347,24 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     throw new FalloPaso(`La web no se puede publicar sin su aviso legal. Falta ${faltan.join(', ') || 'que el cliente lo revise'}. Completa los datos fiscales de la cuenta y pulsa «Reintentar».`, false);
   }
 
-  // Antes de crear nada: el aviso legal dice que no hay formularios ni cookies.
+  // Antes de crear nada: el aviso legal dice que no hay formularios, y cookies solo las del aviso.
   const { files } = await listarSitio(maqueta.id);
   let portada = '';
+  const paginasHtml: string[] = [];
   for (const f of files) {
     if (!/\.(html?|m?js|css)$/i.test(f.path)) continue;
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
+    if (/\.html?$/i.test(f.path)) paginasHtml.push(texto);
     if (/\.html?$/i.test(f.path) && sigueSiendoPropuesta(f.path, texto)) {
       throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
     }
-    const extra = fueraDelModelo(texto);
+    const extra = fueraDelModelo(sinMarcosPermitidos(texto));
     if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
   }
+  // Las reseñas no cuentan todavía: el negocio elige su ficha con la web publicada (`rehacerCookies`).
+  const cookies = cookiesDe(paginasHtml, aviso, false);
 
   let proyectoId = a.proyecto_id && getProject(a.proyecto_id) ? a.proyecto_id : null;
   if (!proyectoId) {
@@ -1357,8 +1376,9 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     proyectoId = a.proyecto_id!;
   }
   // Si un corte la dejó a mitad, se continúa en la misma: los archivos se vuelven a copiar enteros.
-  const servicio = creada ?? crearServicioWeb(a, proyectoId, maqueta);
+  const servicio = creada ?? crearServicioWeb(a, proyectoId, maqueta, tieneResenas(paginasHtml));
   a = getAlta(a.id)!;
+  guardarPrueba(servicio, cookies);
   const { domains, staticSite } = servicio.config as ImageConfig;
 
   let copiados = 0;
@@ -1369,8 +1389,8 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
-      if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
-      let pagina = conEnlaceAlAviso(sinPropuesta(html));
+      if (esSoloPropuesta(html) || f.path === RUTA_AVISO || (cookies && f.path === RUTA_COOKIES)) continue;
+      let pagina = conAvisoDeCookies(conEnlaceAlAviso(sinPropuesta(html)), a.negocio, cookies);
       // La página de error no tiene dirección propia, y la que pide no salir en buscadores no se anuncia.
       if (f.path !== '404.html' && !NOINDEX.test(pagina)) {
         const url = urlDePagina(dominio, f.path);
@@ -1383,7 +1403,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
-  await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirLegales(servicio.id, a.negocio, aviso, portada, cookies);
   await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
@@ -1393,6 +1413,81 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     return actualizar(a.id, { web_at: Date.now() });
   });
   return asegurarDnsWeb(a, servicio);
+}
+
+/** Los ajustes del aviso de cookies de la web, o null si no lleva nada que lo necesite. */
+function cookiesDe(paginas: string[], aviso: DatosAviso, resenas: boolean): AjustesCookies | null {
+  try {
+    // Una profesión regulada es casi siempre sanitaria o jurídica: el mapa, solo con su botón, y nada más.
+    return ajustesDeCookies(paginas, { delicada: aviso.profesion !== null, resenas });
+  } catch (err) {
+    throw new FalloPaso(`El aviso de cookies de la web no se puede preparar: ${(err as Error).message}. Pide a Legal que lo revise.`, false);
+  }
+}
+
+/** Con aviso de cookies, Skyway guarda la prueba de cada decisión de sus visitantes. */
+function guardarPrueba(servicio: ServiceRow, cookies: AjustesCookies | null): void {
+  const config = servicio.config as ImageConfig;
+  const pruebaCookies = cookies ? true : undefined;
+  if (config.pruebaCookies !== pruebaCookies) updateService(servicio.id, servicio.name, { ...config, pruebaCookies });
+}
+
+/** El aviso legal y, si la web lleva aviso de cookies, su política y su programa. */
+async function escribirLegales(servicioId: string, negocio: string, aviso: DatosAviso, portada: string, cookies: AjustesCookies | null): Promise<void> {
+  const guardar = (ruta: string, contenido: string | Buffer) => escribirArchivo(servicioId, ruta, Buffer.from(contenido), { bytesSitio: MAX_BYTES_SITIO });
+  const legal = paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS, cookies: cookies ?? undefined }), negocio, portada);
+  await guardar(RUTA_AVISO, conAvisoDeCookies(legal, negocio, cookies));
+  if (!cookies) return;
+  await guardar(RUTA_COOKIES, paginaCookies(negocio, cookies, portada));
+  await guardar(RUTA_PROGRAMA_COOKIES, programaCookies());
+}
+
+/**
+ * Pone el aviso de cookies al día en una web ya publicada, cuando el negocio elige o quita su ficha de Google o la
+ * administración apaga las reseñas, y la vuelve a desplegar. No hace nada si no cambia nada, ni en una web que no se
+ * publicó desde un alta: esa lleva su propio aviso (`docs/cookies.md` de skyway-tools).
+ */
+export async function rehacerCookies(servicioId: string): Promise<boolean> {
+  const servicio = getService(servicioId);
+  const a = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE servicio_id = ?', servicioId);
+  if (!servicio || !a?.web_at) return false;
+  if (enCurso.has(a.id)) throw new AltaError(409, 'web_ocupada', 'La web se está publicando. Prueba de nuevo en un minuto.');
+  enCurso.add(a.id);
+  try {
+    return await cambiarCookies(a, servicio, muestraResenas(servicio));
+  } finally {
+    enCurso.delete(a.id);
+  }
+}
+
+async function cambiarCookies(a: AltaRow, servicio: ServiceRow, resenas: boolean): Promise<boolean> {
+  const leer = async (ruta: string) => (await leerArchivo(servicio.id, ruta, MAX_BYTES_SITIO)).toString('utf8');
+  const rutas = (await listarSitio(servicio.id)).files.map((f) => f.path);
+  const paginas = new Map<string, string>();
+  for (const ruta of rutas) if (/\.html?$/i.test(ruta) && ruta !== RUTA_AVISO && ruta !== RUTA_COOKIES) paginas.set(ruta, await leer(ruta));
+  const aviso = datosAviso(a);
+  let cookies: AjustesCookies | null;
+  try {
+    cookies = cookiesDe([...paginas.values()], aviso, resenas);
+  } catch {
+    // Lo lee el cliente: sin el motivo interno (en salud y abogacía no caben las reseñas).
+    throw new AltaError(409, 'cookies_sin_preparar', 'Esta web no puede mostrar las reseñas de Google. Escríbenos si tienes dudas.');
+  }
+  const cambiadas = [...paginas].map(([ruta, html]) => [ruta, conAvisoDeCookies(html, a.negocio, cookies)] as const).filter(([ruta, html]) => html !== paginas.get(ruta));
+  if (cambiadas.length === 0 && !a.cookies_pendiente) return false;
+  // Con las páginas ya escritas no se vería que falta desplegar: se anota antes de tocar nada.
+  actualizar(a.id, { cookies_pendiente: 1 });
+  // Antes que las páginas: ninguna pide permiso sin que se pueda guardar su prueba ni leer su política.
+  if (cookies) guardarPrueba(servicio, cookies);
+  await escribirLegales(servicio.id, a.negocio, aviso, sinAvisoDeCookies(paginas.get('index.html') ?? ''), cookies);
+  for (const [ruta, html] of cambiadas) await escribirArchivo(servicio.id, ruta, Buffer.from(html, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  if (!cookies) {
+    guardarPrueba(servicio, null);
+    for (const ruta of [RUTA_COOKIES, RUTA_PROGRAMA_COOKIES]) await borrarRuta(servicio.id, ruta);
+  }
+  triggerDeploy(servicio.id, 'cookies');
+  actualizar(a.id, { cookies_pendiente: 0 });
+  return true;
 }
 
 /** Dominio comprado por Nubimio: la zona es nuestra y el DNS de la web se pone aquí, hasta que esté entero. */
@@ -1496,6 +1591,7 @@ function botonesDeBuzones(a: AltaRow): { label: string; url: string }[] {
 
 function asegurarAbierta(a: AltaRow): void {
   if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
+  if (detenidaPorFin(a)) throw new AltaError(409, 'alta_cerrada', 'El contrato ha terminado y esta alta está detenida.');
 }
 
 function dominioPropioValido(texto: string): string | null {
@@ -1885,7 +1981,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
 export async function reintentarAlta(altaId: string, motivo = 'Reintento pedido desde el panel.'): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
-  if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
+  asegurarAbierta(a);
   if (a.estado === 'atencion') {
     // Vuelve al paso que corresponde a lo que ya se tiene.
     const estado: EstadoAlta = a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
@@ -2001,8 +2097,31 @@ export function vistaPortal(a: AltaRow) {
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
     aviso: puedeConfirmarAviso(a) ? vistaAviso(a) : null,
+    /** El contrato terminó con el alta a medias: no se le pide nada más. */
+    contratoTerminado: false,
+    ...(a.estado !== 'hecho' && detenidaPorFin(a) ? ALTA_DETENIDA : {}),
   };
 }
+
+/** Lo que ve el cliente de un alta detenida: la web ya sabe enseñar una cancelada. */
+const ALTA_DETENIDA = {
+  estado: 'cancelada' as const,
+  opciones: [],
+  registros: [],
+  puedeElegir: false,
+  direccionesAlElegir: null,
+  faltaTitular: [],
+  puedeIndicarPropio: false,
+  puedeCorregirDominio: false,
+  puedeIndicarBuzones: false,
+  puedePedirNuevo: false,
+  nombrePerdido: null,
+  retrasada: false,
+  preciosDominio: [],
+  presupuestoUrl: null,
+  aviso: null,
+  contratoTerminado: true,
+};
 
 /** Lo que revisa el cliente antes de publicar: sus datos, si es una sociedad y el texto completo. */
 function vistaAviso(a: AltaRow) {
@@ -2407,6 +2526,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
       now,
     );
     for (const { id } of listas) await avanzarAlta(id);
+    await terminarCookies();
     await recordatorios(now);
     await avisarRetrasoAlCliente(now);
     await primerosPasos(now);
@@ -2418,12 +2538,24 @@ export async function altasTick(now = Date.now()): Promise<void> {
   }
 }
 
+/** Avisos de cookies que se quedaron a medias (un reinicio, un disco lleno): se terminan aquí. */
+async function terminarCookies(): Promise<void> {
+  for (const { servicio_id } of negocioAll<{ servicio_id: string }>('SELECT servicio_id FROM altas_web WHERE cookies_pendiente = 1 AND servicio_id IS NOT NULL')) {
+    try {
+      await rehacerCookies(servicio_id);
+    } catch {
+      /* sigue anotado: la próxima pasada lo intenta otra vez */
+    }
+  }
+}
+
 async function recordatorios(now: number): Promise<void> {
   const esperando = negocioAll<AltaRow>(
     `SELECT * FROM altas_web WHERE recordatorio_at IS NOT NULL
       AND (estado IN ('esperando_dominio', 'esperando_dns') OR (estado = 'publicando' AND aviso_pedido_at IS NOT NULL AND aviso_legal IS NULL))`,
   );
   for (const a of esperando) {
+    if (detenidaPorFin(a)) continue;
     const desde = a.recordatorio_at!;
     // Cada fase cuenta sus propios plazos: no se reclama hoy lo que se ha pedido hoy.
     const primero = a.fase_at ?? a.created_at;

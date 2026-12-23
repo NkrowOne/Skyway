@@ -152,7 +152,7 @@ export default function AccountPage() {
                           dominio <span className="font-mono">{p.rp_id}</span>
                         </>,
                         `creada ${timeAgo(p.created_at)}`,
-                        p.last_used_at ? `último uso ${timeAgo(p.last_used_at)}` : 'sin usar',
+                        p.last_used_at ? `último uso: ${timeAgo(p.last_used_at)}` : 'sin uso',
                       ]}
                     />
                   </p>
@@ -212,7 +212,7 @@ export default function AccountPage() {
                       datos={[
                         <span className="font-mono">{t.prefix}…</span>,
                         `creado ${timeAgo(t.created_at)}`,
-                        t.last_used_at ? `último uso ${timeAgo(t.last_used_at)}` : 'sin usar',
+                        t.last_used_at ? `último uso: ${timeAgo(t.last_used_at)}` : 'sin uso',
                         t.expires_at && `caduca el ${fmtDate(t.expires_at)}`,
                       ]}
                     />

@@ -22,6 +22,7 @@ import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
+import { siActivo } from './esperavigia';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
@@ -36,6 +37,7 @@ import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
 import { cortesImpagoTick } from './corteimpago';
+import { finesDeContratoTick } from './fincontrato';
 import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
@@ -69,9 +71,14 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-async function systemBackupTick(now: Date): Promise<void> {
+export async function systemBackupTick(now: Date): Promise<void> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
-  if (!isDue('daily', newestTs, now)) return;
+  if (!isDue('daily', newestTs, now)) {
+    // La copia que deja cada actualización (`scripts/skyway`) vale por la del día. Sin aplicar
+    // aquí la retención, con una actualización diaria no se aplicaba nunca y se acumulaban todas.
+    pruneSystemBackups(undefined, undefined, now);
+    return;
+  }
   try {
     const entry = await createSystemBackup();
     pruneSystemBackups();
@@ -103,6 +110,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch (err: any) {
     log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
   }
+  // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
+  // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.
+  void finesDeContratoTick(nowDate.getTime());
   try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
@@ -162,7 +172,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void conexionesTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
   void saldoDondominioTick(nowDate.getTime());
-  // Impago: parar o volver a arrancar la web y suspender o reactivar el correo
+  // Impago y fin del contrato: parar o volver a arrancar la web y suspender o reactivar el correo
   // de las cuentas que lo tengan pendiente (Docker o Mailway pudieron no estar).
   // Sin esperarlo y nunca lanza.
   void cortesImpagoTick();
@@ -266,7 +276,7 @@ export function startScheduler(log: { warn: (msg: string) => void }): void {
     // encima del que aún está en marcha.
     if (tickRunning) return;
     tickRunning = true;
-    tick(log)
+    siActivo(() => tick(log))
       .catch((err) => log.warn(`scheduler: ${err?.message || err}`))
       .finally(() => {
         tickRunning = false;

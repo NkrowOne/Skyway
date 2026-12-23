@@ -18,6 +18,7 @@ import { triggerDeploy } from './deploy/deployer';
 import { apiHeadSha, parseGithubSlug } from './github/client';
 import { resolveGitToken } from './github/resolve';
 import { dockerAvailable } from './docker/client';
+import { siActivo } from './esperavigia';
 import { markManualAction } from './monitor';
 import { GitConfig, ProjectRow } from './types';
 import { pooled } from './util';
@@ -296,7 +297,7 @@ export function startAutoDeploy(log: { warn: (msg: string) => void }): void {
       if (!running) {
         running = true;
         try {
-          await tick(log);
+          await siActivo(() => tick(log));
         } catch (err: any) {
           log.warn(`autodeploy: ${err?.message || err}`);
         } finally {

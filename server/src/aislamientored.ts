@@ -20,7 +20,7 @@
  *    compartida: es la vuelta atrás.
  */
 import { fireAlert } from './alerts';
-import { cortadoPorImpago } from './cortado';
+import { corteDeServicio } from './cortado';
 import { activeDeploymentIdsForServices, getProject, getService, lastSuccessfulImage, listProjects } from './db';
 import { awaitDeployment, triggerDeploy } from './deploy/deployer';
 import { dockerAvailable, dockerQuery } from './docker/client';
@@ -328,7 +328,7 @@ async function pasarServicio(acc: Acumulado): Promise<ResultadoMigracion> {
     if (activeDeploymentIdsForServices([service.id]).length > 0) {
       return omitido('Tiene un despliegue en curso, que lo conectará a la red que le corresponde.');
     }
-    if (cortadoPorImpago(service)) return omitido('La cuenta está suspendida por impago: cambiará de red en su próximo despliegue.');
+    if (corteDeServicio(service)) return omitido('Los servicios de la cuenta están suspendidos: cambiará de red en su próximo despliegue.');
     let imagen: string | null = null;
     if (service.type === 'git' || esWebSubida(service)) {
       imagen = await imagenParaVolverADesplegar(service, acc.imagen);

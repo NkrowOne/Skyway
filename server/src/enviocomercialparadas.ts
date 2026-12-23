@@ -10,7 +10,7 @@ import { auditSystem } from './audit';
 import type { Correo, UsoLeido } from './captacionrespuestas';
 import { tipoDeEntrega } from './correosdevueltos';
 import { insertAlert, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
-import { diaMadrid } from './fechamadrid';
+import { fechaLargaMadrid } from './fechamadrid';
 import { id as newId } from './util';
 
 export const CAUSAS = ['queja', 'netcup', 'proveedor', 'lista', 'reputacion', 'devueltos', 'retrasos', 'prueba', 'otra'] as const;
@@ -26,7 +26,7 @@ export const QUE_HA_PASADO: Readonly<Record<Causa, string>> = {
   proveedor: 'Ha llegado un aviso sobre uno de los servidores que envían. Si es de netcup, hay que indicarlo antes de reanudar.',
   lista: 'Una dirección de envío está en una lista de bloqueo.',
   reputacion: 'Un servidor ha rechazado un correo por la reputación del remitente.',
-  devueltos: 'Han vuelto dos de los últimos cuarenta correos.',
+  devueltos: 'Se han devuelto dos de los últimos cuarenta correos.',
   retrasos: 'Los servidores de destino han retrasado correos en dos días distintos.',
   prueba: 'Una prueba ha llegado a la carpeta de correo no deseado.',
   otra: 'Se ha detenido manualmente.',
@@ -93,7 +93,7 @@ export function detenerEnvio(p: { causa: Causa; clave: string; detalle?: string;
     severity: 'critical',
     type: 'envio_comercial',
     title: 'Envío de correos a negocios detenido',
-    message: `${QUE_HA_PASADO[p.causa]} ${p.hasta ? `No sale ninguno hasta el ${diaMadrid(p.hasta)}.` : 'No sale ninguno hasta que una persona lo reanude en el panel de Nubimio, en Captación.'}`,
+    message: `${QUE_HA_PASADO[p.causa]} ${p.hasta ? `El envío seguirá detenido hasta el ${fechaLargaMadrid(p.hasta)}.` : 'El envío seguirá detenido hasta que lo reanudes en el panel de Nubimio, en Captación.'}`,
     dedupe_key: claveAlerta(id),
   });
   return true;
