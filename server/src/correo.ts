@@ -298,6 +298,26 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
   }));
 }
 
+export interface FilaEnvio {
+  ts: number;
+  workspace_id: string | null;
+  kind: string;
+  transport: string;
+  status: string;
+  devuelto_at: number | null;
+}
+
+/** Los envíos desde una fecha, sin leer a quién ni con qué asunto: es lo que ven los agentes (`agentesvistas.ts`). */
+export function enviosDesde(desde: number, estado: 'sent' | 'failed' | null, limite: number): FilaEnvio[] {
+  return negocioAll<FilaEnvio>(
+    `SELECT ts, workspace_id, kind, transport, status, devuelto_at FROM mail_log
+      WHERE ts >= ? AND status = COALESCE(?, status) ORDER BY ts DESC, rowid DESC LIMIT ?`,
+    desde,
+    estado,
+    limite,
+  );
+}
+
 // El plazo del registro (12 meses, y el asunto vaciado a los 30 días) vive en
 // la tabla común de conservación: `plazos.ts`.
 

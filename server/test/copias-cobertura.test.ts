@@ -27,15 +27,17 @@ const RESTAURAR = path.join(RAIZ, 'scripts/copias/restaurar.sh');
  */
 const CUBIERTOS: Record<string, string[]> = {
   'skyway-data': ['montaje_de skyway /data', '_skyway-data'],
-  // En memoria y borrado cada minuto: el plan lo conoce para no copiarlo.
-  'registro-visitas': ['--arg visitas "${PROYECTO_COMPOSE}_registro-visitas"', '[$datos, $certs, $visitas, $medicion]'],
   // Permisos y totales, sí; los recorridos, nunca (restaurarlos devolvería los retirados).
   medicion: ['montaje_de skyway /medicion', '_medicion', 'excluir: ["recorridos.db*"'],
   'traefik-letsencrypt': ['montaje_de skyway-traefik /letsencrypt', '_traefik-letsencrypt'],
 };
 
-/** Volúmenes que no se copian, con su motivo. */
+/**
+ * Volúmenes que no se copian, con su motivo. copias.sh también tiene que
+ * conocerlos: si no, los copia como «sin regla» y avisa en cada copia.
+ */
 const NO_SE_COPIAN: Record<string, string> = {
+  'registro-visitas': 'el registro de accesos de las webs: en memoria y borrado cada minuto',
   'escudo-clave': 'la clave entre Traefik y CrowdSec: si falta, escudo/arranque-traefik.sh genera otra',
 };
 
@@ -59,8 +61,12 @@ describe('copias externas: cobertura del docker-compose.yml', () => {
     const script = fs.readFileSync(COPIAS, 'utf8');
     const volumenes = volumenesDelCompose(compose);
     expect(volumenes.length).toBeGreaterThan(0);
+    const sinCopiar = /^VOLUMENES_SIN_COPIAR='([^']*)'$/m.exec(script)?.[1].split(' ') ?? [];
     for (const v of volumenes) {
-      if (NO_SE_COPIAN[v]) continue;
+      if (NO_SE_COPIAN[v]) {
+        expect(sinCopiar, `copias.sh debe llevar «${v}» en VOLUMENES_SIN_COPIAR`).toContain(v);
+        continue;
+      }
       const reglas = CUBIERTOS[v];
       expect(
         reglas,
