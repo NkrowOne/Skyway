@@ -5,13 +5,16 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Boxes,
+  Check,
   CreditCard,
   Cpu,
   Download,
+  FileCheck,
   Gauge,
   HardDrive,
   KeyRound,
   Layers,
+  MailCheck,
   MemoryStick,
   Ban,
   Pause,
@@ -34,7 +37,7 @@ import { OpcionesDeCatalogo } from '../components/OpcionesDeCatalogo';
 import { QuotaMeter } from '../components/QuotaMeter';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
-import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
+import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
@@ -72,6 +75,7 @@ import {
 import { SIN_INFORMAR } from '../datosCliente';
 import { cobroDe } from '../lanzamiento';
 import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo } from '../utils';
+import { EnLinea, MenuFila, descargar } from '../components/listas';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -665,11 +669,12 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
   const projectName = (id: string) => detail.projects.find((p) => p.id === id)?.name ?? id;
   const toggleProject = (id: string) =>
     setDraft((d) => (d ? { ...d, projectIds: d.projectIds.includes(id) ? d.projectIds.filter((p) => p !== id) : [...d.projectIds, id] } : d));
+  const enlace = useEnlaceContrasena(ws.id, isAdmin);
   // Copia ordenada: los datos de react-query no se mutan.
   const members = useMemo(() => [...detail.members].sort((a, b) => a.email.localeCompare(b.email, 'es')), [detail.members]);
 
   return (
-    <section className="card overflow-hidden">
+    <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Usuarios de la cuenta</h2>
@@ -685,42 +690,29 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
         <p className="px-4 py-8 text-center text-xs text-subtle">No hay usuarios. Crea uno para dar acceso a esta cuenta.</p>
       ) : (
         members.map((m, i) => (
-          <div key={m.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
+          <div key={m.id} className={cx('flex items-center gap-2 py-2.5 pl-4 pr-2', i > 0 && 'border-t border-line')}>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate text-sm font-medium">{m.email}</span>
-                <Chip size="sm" tone={m.role === 'owner' ? 'info' : 'neutral'}>
-                  {m.role === 'owner' ? 'propietario' : 'miembro'}
-                </Chip>
-              </div>
+              <p className="text-sm font-medium [overflow-wrap:anywhere]">{m.email}</p>
               <p className="mt-0.5 text-xs text-subtle">
-                {m.role === 'owner'
-                  ? 'acceso a todos los proyectos de la cuenta'
-                  : m.projectIds.length === 0
-                    ? 'sin proyectos asignados'
-                    : m.projectIds.map(projectName).join(', ')}
-                {' · '}alta {timeAgo(m.created_at)}
+                <EnLinea
+                  datos={[
+                    m.role === 'owner' ? 'Propietario' : 'Miembro',
+                    // Un propietario entra en todos los proyectos: solo se dice de quien tiene unos cuantos.
+                    m.role !== 'owner' && (m.projectIds.length === 0 ? 'sin proyectos' : m.projectIds.map(projectName).join(', ')),
+                    `alta ${timeAgo(m.created_at)}`,
+                  ]}
+                />
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <EnlaceContrasenaBoton workspaceId={ws.id} member={m} isAdmin={isAdmin} />
-              <button onClick={() => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds })} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar">
-                <Pencil size={14} />
-              </button>
-              {isAdmin && (
-                <button
-                  onClick={() => { setMoveTarget(''); setToMove(m); }}
-                  className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                  title="Mover a otra cuenta"
-                  aria-label="Mover a otra cuenta"
-                >
-                  <ArrowRightLeft size={14} />
-                </button>
-              )}
-              <button onClick={() => setToDelete(m)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar" aria-label="Eliminar">
-                <Trash2 size={14} />
-              </button>
-            </div>
+            <MenuFila
+              de={m.email}
+              acciones={[
+                { texto: 'Editar', icono: <Pencil size={14} />, onClick: () => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds }) },
+                ...(enlace.puede(m) ? [{ texto: 'Enviar enlace de contraseña', icono: <MailCheck size={14} />, onClick: () => enlace.enviar(m), disabled: enlace.enviandoA === m.id }] : []),
+                ...(isAdmin ? [{ texto: 'Mover a otra cuenta', icono: <ArrowRightLeft size={14} />, onClick: () => { setMoveTarget(''); setToMove(m); } }] : []),
+                { texto: 'Eliminar', icono: <Trash2 size={14} />, onClick: () => setToDelete(m), peligro: true },
+              ]}
+            />
           </div>
         ))
       )}
@@ -1048,6 +1040,15 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
+  // Emitir es un acto legal IRREVERSIBLE: numera la factura en la serie y la congela. A partir de ahí
+  // solo se corrige con una rectificativa, así que se confirma antes.
+  const emitir = (inv: Invoice) => setConfirming({ inv, status: 'issued' });
+  // «Cobrada» es un estado terminal: no admite vuelta atrás.
+  const marcarCobrada = (inv: Invoice) => {
+    setCobrado(importesDeCobro(inv)[0]);
+    setConfirming({ inv, status: 'paid' });
+  };
+
   const alertsQ = useQuery({ queryKey: ['ws-alerts', ws.id], queryFn: () => api.get<{ alerts: WorkspaceAlert[] }>(`/workspaces/${ws.id}/alerts`) });
   const u = usage.data;
   const alerts = alertsQ.data?.alerts ?? [];
@@ -1055,10 +1056,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   return (
     <div className="flex flex-col gap-5">
       {dunLabel && (
-        <div className={cx('flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
-          <span className="font-semibold">{dunLabel}.</span>
+        <p className={cx('rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
+          <span className="font-semibold">{dunLabel}.</span>{' '}
           <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_issue ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
-        </div>
+        </p>
       )}
       {isAdmin && ws.overdue_notice_issue && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} motivo={ws.overdue_notice_issue} onChanged={invalidate} />}
       {alerts.length > 0 && (
@@ -1066,10 +1067,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           <h2 className="border-b border-line px-4 py-2.5 eyebrow text-subtle">Avisos de la cuenta</h2>
           {alerts.slice(0, 5).map((a, i) => (
             <div key={a.id} className={cx('px-4 py-2.5', i > 0 && 'border-t border-line')}>
-              <div className="flex items-center gap-2">
-                <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', a.severity === 'critical' || a.severity === 'serious' ? 'bg-err' : a.severity === 'warning' ? 'bg-warn' : 'bg-info')} />
-                <span className="text-sm font-medium">{a.title}</span>
-                <span className="ml-auto text-xs text-subtle">{timeAgo(a.ts)}</span>
+              <div className="flex items-baseline gap-2">
+                <span className={cx('h-1.5 w-1.5 shrink-0 -translate-y-px rounded-full', a.severity === 'critical' || a.severity === 'serious' ? 'bg-err' : a.severity === 'warning' ? 'bg-warn' : 'bg-info')} />
+                <span className="min-w-0 text-sm font-medium">{a.title}</span>
+                <span className="ml-auto shrink-0 text-xs text-subtle">{timeAgo(a.ts)}</span>
               </div>
               <p className="mt-0.5 pl-3.5 text-xs text-sub">{a.message}</p>
             </div>
@@ -1096,7 +1097,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 
       <HistorialPlan detail={detail} />
 
-      <section className="card overflow-hidden">
+      <section className="card">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
           <h2 className="min-w-0 text-base font-semibold">Facturas</h2>
           {isAdmin && (
@@ -1131,85 +1132,84 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           />
         ) : (
           data!.invoices.map((inv, i) => (
-            <div key={inv.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
-              <button onClick={() => setViewing(inv)} className="min-w-0 flex-1 text-left">
-                <div className="flex flex-wrap items-center gap-2">
-                  {inv.number && <span className="font-mono text-xs text-subtle">{inv.number}</span>}
-                  <span className="text-sm font-semibold tnum">{fmtMoney(inv.total_cents, inv.currency)}</span>
-                  <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />
-                </div>
-                <p className="mt-0.5 text-xs text-subtle">
-                  {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
-                  {periodoDe(inv)}
-                  {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
-                      con «> 0» desaparecían de la línea. */}
-                  {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
-                  {inv.irpf_cents !== 0 ? ` · IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}` : ''}
-                  {inv.paid_at ? ` · ${isAdmin ? 'cobrada' : 'pagada'} ${timeAgo(inv.paid_at)}` : inv.issued_at ? ` · emitida ${timeAgo(inv.issued_at)}` : ''}
-                </p>
-              </button>
-              <div className="flex shrink-0 flex-wrap items-center gap-1">
-                {/* La factura en PDF la descarga TAMBIÉN el cliente: es suya. El
-                    resto de acciones (cobrar, emitir, rectificar) son del admin. */}
-                <a
-                  href={`/api/invoices/${inv.id}/pdf`}
-                  download
-                  className="inline-flex rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                  title="Descargar la factura en PDF"
-                  aria-label="Descargar la factura en PDF"
-                >
-                  <Download size={14} />
-                </a>
-              </div>
-              {isAdmin && (
-                <div className="flex shrink-0 flex-wrap items-center gap-1">
-                  {data?.stripeEnabled && inv.status !== 'paid' && inv.status !== 'void' && inv.total_cents > 0 && (
-                    <Button size="sm" variant="ghost" loading={stripeLink.isPending} onClick={() => stripeLink.mutate(inv.id)}>
-                      <CreditCard size={13} /> Cobrar
-                    </Button>
-                  )}
-                  {inv.status !== 'draft' && inv.status !== 'void' && (
-                    <button
-                      onClick={() => email.mutate(inv.id)}
-                      disabled={email.isPending}
-                      className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt disabled:opacity-50 max-sm:p-2.5"
-                      title="Enviar la factura al correo electrónico de facturación del cliente"
-                      aria-label="Enviar la factura al cliente"
-                    >
-                      <Send size={14} />
-                    </button>
-                  )}
-                  {/* Una factura emitida es inmutable: solo se editan/borran los borradores. */}
-                  {inv.status === 'draft' && (
-                    <>
-                      <button onClick={() => setEditing(inv)} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar líneas" aria-label="Editar líneas">
-                        <Pencil size={14} />
-                      </button>
-                      {/* Emitir es un acto legal IRREVERSIBLE: numera la factura en
-                          la serie y la congela. A partir de ahí solo se corrige con
-                          una rectificativa, así que se confirma antes. */}
-                      <Button size="sm" variant="ghost" onClick={() => setConfirming({ inv, status: 'issued' })}>
-                        Emitir
-                      </Button>
-                      <button onClick={() => setDeleting(inv)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar borrador" aria-label="Eliminar borrador">
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  )}
-                  {inv.status === 'issued' && (
-                    // «Cobrada» es un estado terminal: no admite vuelta atrás.
-                    <Button size="sm" variant="ghost" onClick={() => { setCobrado(importesDeCobro(inv)[0]); setConfirming({ inv, status: 'paid' }); }}>
-                      Marcar como cobrada
-                    </Button>
-                  )}
-                  {/* Una factura emitida no se edita: se corrige con una rectificativa. */}
-                  {(inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa' && (
-                    <button onClick={() => setRectifying(inv)} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Emitir factura rectificativa" aria-label="Emitir factura rectificativa">
-                      <Undo2 size={14} />
-                    </button>
-                  )}
-                </div>
+            // La fila entera abre la factura: el botón es su número, y su zona ocupa toda la fila.
+            <div
+              key={inv.id}
+              className={cx(
+                'relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 py-2.5 pl-4 pr-2 transition-colors duration-[--dur-1] last:rounded-b-xl hover:bg-surface2/60',
+                i > 0 && 'border-t border-line',
               )}
+            >
+              <div className="min-w-0">
+                <button type="button" onClick={() => setViewing(inv)} className="rounded text-left text-sm font-medium after:absolute after:inset-0">
+                  {inv.number ?? 'Borrador'}
+                </button>
+                <p className="mt-0.5 text-xs text-subtle">
+                  <EnLinea
+                    datos={[
+                      // Un borrador ya lo dice donde iría su número.
+                      inv.number && <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />,
+                      `${inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}${periodoDe(inv)}`,
+                      // !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y con «> 0» desaparecían de la línea.
+                      inv.tax_cents !== 0 && `IVA ${fmtMoney(inv.tax_cents, inv.currency)}`,
+                      inv.irpf_cents !== 0 && `IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}`,
+                      inv.paid_at ? `${isAdmin ? 'cobrada' : 'pagada'} ${timeAgo(inv.paid_at)}` : inv.issued_at && `emitida ${timeAgo(inv.issued_at)}`,
+                    ]}
+                  />
+                </p>
+              </div>
+              <span className={cx('whitespace-nowrap text-sm font-semibold tnum', inv.status === 'void' && 'text-subtle line-through')}>{fmtMoney(inv.total_cents, inv.currency)}</span>
+              <div className="relative flex items-center gap-1">
+                {isAdmin && inv.status === 'draft' && (
+                  <Button size="sm" variant="secondary" className="max-sm:hidden" onClick={() => emitir(inv)}>
+                    Emitir
+                  </Button>
+                )}
+                {isAdmin && inv.status === 'issued' && (
+                  <Button size="sm" variant="secondary" className="max-sm:hidden" onClick={() => marcarCobrada(inv)}>
+                    Marcar como cobrada
+                  </Button>
+                )}
+                {/* La factura en PDF la descarga TAMBIÉN el cliente: es suya. Lo demás
+                    (cobrar, emitir, rectificar) es del administrador. */}
+                {isAdmin ? (
+                  <MenuFila
+                    de={inv.number ? `la factura ${inv.number}` : 'este borrador'}
+                    acciones={[
+                      ...(inv.status === 'draft'
+                        ? [
+                            { texto: 'Emitir', icono: <FileCheck size={14} />, onClick: () => emitir(inv), soloMovil: true },
+                            // Una factura emitida es inmutable: solo se editan y se borran los borradores.
+                            { texto: 'Editar líneas', icono: <Pencil size={14} />, onClick: () => setEditing(inv) },
+                          ]
+                        : []),
+                      ...(inv.status === 'issued' ? [{ texto: 'Marcar como cobrada', icono: <Check size={14} />, onClick: () => marcarCobrada(inv), soloMovil: true }] : []),
+                      ...(inv.status === 'issued' || inv.status === 'paid'
+                        ? [{ texto: 'Enviar por correo al cliente', icono: <Send size={14} />, onClick: () => email.mutate(inv.id), disabled: email.isPending }]
+                        : []),
+                      ...(data?.stripeEnabled && inv.status !== 'paid' && inv.status !== 'void' && inv.total_cents > 0
+                        ? [{ texto: 'Crear enlace de pago', icono: <CreditCard size={14} />, onClick: () => stripeLink.mutate(inv.id), disabled: stripeLink.isPending }]
+                        : []),
+                      { texto: 'Descargar PDF', icono: <Download size={14} />, onClick: () => descargar(`/api/invoices/${inv.id}/pdf`) },
+                      // Una factura emitida no se edita: se corrige con una rectificativa.
+                      ...((inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa'
+                        ? [{ texto: 'Emitir rectificativa', icono: <Undo2 size={14} />, onClick: () => setRectifying(inv) }]
+                        : []),
+                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => setDeleting(inv), peligro: true }] : []),
+                    ]}
+                  />
+                ) : (
+                  <a
+                    href={`/api/invoices/${inv.id}/pdf`}
+                    download
+                    className="inline-flex rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5"
+                    title="Descargar la factura en PDF"
+                    aria-label="Descargar la factura en PDF"
+                  >
+                    <Download size={14} />
+                  </a>
+                )}
+              </div>
             </div>
           ))
         )}
@@ -1658,13 +1658,17 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                   <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
-                  {s.service_group && s.billing_model === 'subscription' ? `${cobroDe(s)} · ` : ''}
-                  {s.billing_model === 'metered' || s.billing_model === 'tiered'
-                    ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
-                    : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
-                  {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
-                  {/* Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra. */}
-                  {s.status === 'active' && s.started_at > Date.now() && ` · primera cuota el ${fmtDate(s.started_at)}`}
+                  <EnLinea
+                    datos={[
+                      s.service_group && s.billing_model === 'subscription' && cobroDe(s),
+                      ...(s.billing_model === 'metered' || s.billing_model === 'tiered'
+                        ? [`${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'}`, 'por uso']
+                        : [`${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`]),
+                      s.frozen ? 'precio fijo' : 'precio de catálogo',
+                      // Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra.
+                      s.status === 'active' && s.started_at > Date.now() && `primera cuota el ${fmtDate(s.started_at)}`,
+                    ]}
+                  />
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -2235,7 +2239,7 @@ export default function WorkspacePage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   // `?tab=` permite enlazar a una pestaña (p. ej. las facturas desde un presupuesto).
-  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
+  const [pedida, setPedida] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
   const [toDelete, setToDelete] = useState(false);
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
@@ -2305,6 +2309,8 @@ export default function WorkspacePage() {
     { key: 'modulos', label: 'Módulos' },
     ...(isAdmin ? [{ key: 'datos', label: 'Datos' }] : []),
   ];
+  // Un enlace antiguo a una pestaña que ya no está abre la primera, no una página vacía.
+  const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
     <div className="mx-auto max-w-[900px] px-4 py-7 sm:px-6 sm:py-9">
@@ -2327,18 +2333,18 @@ export default function WorkspacePage() {
             <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
               <Rocket size={13} /> Ampliar servicios
             </Button>
-            {suspended ? (
+            {suspended && (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>
                 <Play size={13} /> Reactivar
               </Button>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('suspended')} loading={setStatus.isPending}>
-                <Pause size={13} /> Suspender
-              </Button>
             )}
-            <button onClick={() => setToDelete(true)} className="inline-flex items-center justify-center rounded-lg border border-err/35 bg-err/[.10] p-2 text-err hover:bg-err/20 max-sm:h-10 max-sm:w-10" title="Eliminar cuenta" aria-label="Eliminar cuenta">
-              <Trash2 size={15} />
-            </button>
+            <MenuFila
+              de={ws.name}
+              acciones={[
+                ...(suspended ? [] : [{ texto: 'Suspender la cuenta', icono: <Pause size={14} />, onClick: () => setStatus.mutate('suspended'), disabled: setStatus.isPending }]),
+                { texto: 'Eliminar la cuenta', icono: <Trash2 size={14} />, onClick: () => setToDelete(true), peligro: true },
+              ]}
+            />
           </div>
         )}
       </div>
@@ -2349,21 +2355,21 @@ export default function WorkspacePage() {
         </div>
       )}
 
-      <Tabs enPagina tabs={tabs} active={tab} onChange={setTab} className="mb-5" />
+      <Tabs enPagina tabs={tabs} active={tab} onChange={setPedida} className="mb-5" />
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
         <Suspense fallback={<Skeleton className="h-64 w-full" />}>
           {tab === 'resumen' && (
             <div className="flex flex-col gap-5">
-              <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
+              <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setPedida} />
               <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
               {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
               {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
             </div>
           )}
           {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
-          {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
+          {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setPedida} />}
           {tab === 'uso' && <UsoTab detail={d} />}
           {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
           {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}

@@ -131,6 +131,8 @@ interface EntradaAuditoria {
   cliente?: (f: FilaAuditoria, c: Contexto) => ParaCliente | null;
 }
 
+const ESTADO_FACTURA: Record<string, string> = { draft: 'Borrador', issued: 'Emitida', paid: 'Cobrada', void: 'Anulada' };
+
 interface FilaAuditoria {
   id: string;
   ts: number;
@@ -364,6 +366,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   invoice_updated: {
     cat: 'billing',
     admin: 'Factura modificada',
+    // Se guarda el estado como en la base («paid · 108,90 €»).
+    detalle: (f) => recortar((f.detail ?? '').replace(/^(draft|issued|paid|void)\b/, (e) => ESTADO_FACTURA[e] ?? e), 400),
     // El cambio a pagada o emitida ya sale de la propia factura; la anulación, no.
     cliente: (f) => (f.detail === 'void' ? { title: 'Factura anulada' } : null),
   },

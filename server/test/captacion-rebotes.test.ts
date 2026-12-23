@@ -297,7 +297,7 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
     vuelve();
     await respuestasCaptacionTick();
     const [q] = await pendientes();
-    expect(q.detalle).toMatch(/«Segundo aviso».*ni 1 otro anterior/);
+    expect(q.detalle).toMatch(/«Segundo aviso».* no ha llegado al destinatario\. Tampoco ha llegado otro anterior\. Contacta/);
     sale('ml_c', 'Segundo aviso', 0, { kind: 'invoice_overdue', a: 'nuevo@cliente.example' });
     expect(await pendientes()).toEqual([]);
   });
@@ -316,7 +316,7 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
     vuelve();
     await respuestasCaptacionTick();
     expect(avisoSinRecibir(cuenta, 1)).toBe('devuelto');
-    expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/El corte por impago espera mientras tanto\.$/) });
+    expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/La suspensión por impago queda en espera\.$/) });
     negocioRun('UPDATE workspaces SET dunning_stage = 0 WHERE id = ?', cuenta);
     negocioRun('DELETE FROM avisos_impago');
   });

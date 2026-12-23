@@ -177,6 +177,16 @@ export function portalAiDetail(ws: WorkspaceRow, selfService: boolean) {
 }
 
 /**
+ * ¿Hay ya una clave sin revocar con ese nombre? El Área de clientes no lleva
+ * JavaScript: una doble pulsación o una respuesta que se pierde repiten el alta,
+ * y la primera clave quedaría viva sin que nadie hubiera visto su secreto.
+ */
+export function tieneClaveConNombre(workspaceId: string, name: string): boolean {
+  const igual = (n: string) => n.trim().toLocaleLowerCase('es');
+  return listWorkspaceApiKeys(workspaceId).some((k) => igual(k.name) === igual(name));
+}
+
+/**
  * Alta de una clave de IA con las reglas de un propietario en el panel: solo
  * el nombre; presupuesto y ritmo, los de por defecto de las cuentas; todos los
  * modelos permitidos. El secreto se devuelve aquí y no se guarda (solo su hash).

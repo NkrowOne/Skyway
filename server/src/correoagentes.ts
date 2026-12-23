@@ -114,9 +114,9 @@ function contarApertura(ahora: number): void {
   fireAlert({
     severity: 'warning',
     type: 'security',
-    title: 'Tope de lectura del correo alcanzado',
-    message: `Los agentes han abierto ${pasado === 'dia' ? `${TOPE_DIA} mensajes en un día` : `${TOPE_HORA} mensajes en una hora`}. No pueden abrir más hasta que pase ese plazo.`,
-    explanation: 'Si no se espera, desactiva la lectura en «Área de clientes» → «Buzones de respuestas» y revisa la actividad (correo_agentes_abierto).',
+    title: 'Límite de lectura del correo alcanzado',
+    message: `Los agentes han abierto ${pasado === 'dia' ? `${TOPE_DIA} mensajes en un día` : `${TOPE_HORA} mensajes en una hora`}, el máximo permitido. Podrán abrir más cuando termine ese plazo.`,
+    explanation: 'Si esta actividad no es la prevista, desactiva la lectura en «Área de clientes» → «Buzones de respuestas» y revisa el registro de actividad (correo_agentes_abierto).',
     dedupeKey: `correo-agentes:tope:${pasado}`,
   });
   throw new LecturaError(429, 'tope_lectura', pasado === 'dia' ? 'Se ha alcanzado el tope de aperturas del día.' : 'Se ha alcanzado el tope de aperturas de la hora.');

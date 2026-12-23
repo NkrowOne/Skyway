@@ -44,7 +44,7 @@ import {
 } from '../db';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { ensureFreshPrices } from '../aiprices';
-import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView } from '../portalai';
+import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView, tieneClaveConNombre } from '../portalai';
 import { disableProjectAi } from '../projectai';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { workspaceQuotaSummary } from '../quota';
@@ -221,6 +221,10 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       }
       if (block === 'suspended') {
         return portalError(reply, 409, 'ai_suspended', 'La IA de la cuenta está suspendida por un pago pendiente. No se pueden crear claves hasta regularizarlo.');
+      }
+      // Antes que el tope: si la primera petición ha creado la última clave posible, la repetida debe decir que ya existe.
+      if (tieneClaveConNombre(ws.id, body.name)) {
+        return portalError(reply, 409, 'ai_key_name', 'La cuenta ya tiene una clave activa con ese nombre. Usa otro nombre o revoca la anterior.');
       }
       if (block === 'limit') {
         return portalError(reply, 409, 'ai_key_limit', 'La cuenta ya tiene el máximo de claves activas. Revoca alguna antes de crear otra.');

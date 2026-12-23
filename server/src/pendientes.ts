@@ -925,8 +925,8 @@ function recogerCorreo(ahora: number): Borrador[] {
 /** Correos que han vuelto sin entregar, uno por destinatario. Se quita al revisarlo o cuando el mismo aviso sale a otra dirección de la cuenta. */
 function recogerDevueltos(ahora: number): Borrador[] {
   // Con un solo MAX, SQLite toma las demás columnas de la fila del último devuelto: no añadas otro.
-  const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; n: number }>(
-    `SELECT m.id, m.workspace_id, w.name AS cuenta, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
+  const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
+    `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
             SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
@@ -938,7 +938,8 @@ function recogerDevueltos(ahora: number): Borrador[] {
     LIMITE,
   );
   return filas.map((f): Borrador => {
-    const cual = f.subject ? `«${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    const cual = f.subject ? `El correo «${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
+    const tampoco = f.n === 1 ? '' : f.n === 2 ? ' Tampoco ha llegado otro anterior.' : ` Tampoco han llegado otros ${f.n - 1} anteriores.`;
     return {
       // El del último envío devuelto: uno nuevo vuelve a traerlo aunque el anterior esté revisado.
       id: `correo:devuelto:${f.id}`,
@@ -946,7 +947,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
       grupo: 'correo',
       gravedad: f.urgente ? 'urgente' : 'atencion',
       titulo: f.cuenta ? `Correo devuelto: ${f.cuenta}` : 'Correo devuelto',
-      detalle: `${cual} no ha llegado al destinatario${f.n > 1 ? `, ni ${plural(f.n - 1, 'otro anterior', 'otros anteriores')}` : ''}. Contacta por otra vía y corrige la dirección de correo.${f.espera ? ' El corte por impago espera mientras tanto.' : ''}`,
+      detalle: `${cual} no ha llegado al destinatario.${tampoco} Contacta con el cliente por otra vía y corrige su dirección de correo.${f.espera ? ` ${(f.etapa ?? 0) >= 2 ? 'El fin del contrato' : 'La suspensión'} por impago queda en espera.` : ''}`,
       cuenta: f.workspace_id && f.cuenta ? { id: f.workspace_id, nombre: f.cuenta } : null,
       enlace: f.workspace_id && f.cuenta ? `/workspaces/${f.workspace_id}` : '/settings#correo',
       accion: f.workspace_id && f.cuenta ? 'Abrir la cuenta' : 'Ver los envíos',
