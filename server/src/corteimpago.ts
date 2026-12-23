@@ -31,6 +31,7 @@ import { corteDeCuenta, type MotivoCorte } from './cortado';
 import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
+import { enOtroServidor } from './enotroservidor';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
 import { safeParse } from './util';
@@ -203,6 +204,10 @@ async function pararWeb({ workspace_id: workspaceId, motivo }: FilaCorte): Promi
   let fallo: unknown = null;
   for (const project of listWorkspaceProjects(workspaceId)) {
     if (project.id === mailway) continue;
+    if (enOtroServidor(project.id)) {
+      fallo = new Error(`El proyecto «${project.name}» está en otro servidor: hay que detenerlo allí.`);
+      continue;
+    }
     for (const service of listServices(project.id)) {
       if (service.type === 'database') continue;
       const ya = negocioGet<FilaServicioCortado>('SELECT * FROM cortes_impago_servicios WHERE service_id = ?', service.id);

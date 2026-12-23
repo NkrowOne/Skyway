@@ -34,17 +34,20 @@ import {
   getEnv,
   getOpenDomainMigration,
   getProject,
+  getProjectAiKey,
   getProjectVars,
   getService,
   getSetting,
+  getWorkspace,
   insertDomainRedirects,
   lastSuccessfulDeployment,
   listDomainRedirects,
   listGithubConnectors,
   listGithubInstallationsForProject,
-  getWorkspace,
   listProjects,
   listServices,
+  listSubscriptions,
+  listWorkspaceUsers,
   negocioAll,
   negocioGet,
   negocioRun,
@@ -57,13 +60,17 @@ import {
   setSetting,
   transaction,
   updateService,
+  workspaceHasInvoices,
 } from './db';
 import type { Pieza } from './dnsservidor';
 import { domainClaimError } from './domainguard';
 import { enOtroServidor, marcarEnOtroServidor, quitarEnOtroServidor } from './enotroservidor';
 import { AJUSTES_GITHUB_APP } from './github/app';
+import { esCuentaDeCliente, finDeContrato } from './legal';
 import { mailwayProject, publicBaseConflict, readMailwayConfig } from './mailway';
-import type { GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow } from './types';
+import { applyProjectAiEnv } from './projectai';
+import { skywayPublicUrl } from './sso';
+import type { GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, WorkspaceRow } from './types';
 import { now } from './util';
 import { mideVisitas } from './visitasregla';
 
@@ -207,6 +214,9 @@ export function comprobarCorreoTrasladable(): void {
 
 function exportarServicio(s: ServiceRow, marcaDeOrigen: ReadonlySet<string>): z.infer<typeof servicioSchema> {
   const env = getEnv(s.id);
+  // La IA del proyecto se resuelve al desplegar con una clave que se queda en el
+  // servidor de origen: viaja como variables propias, que siguen valiendo.
+  if (s.type !== 'database') applyProjectAiEnv(env, s.project_id);
   const ultimo = s.type === 'git' ? lastSuccessfulDeployment(s.id) : undefined;
   const d = ultimo && getDeployment(ultimo.id);
   const acceso = negocioGet<{ username: string; secret_hash: string; created_at: number; created_by: string | null }>(
@@ -277,21 +287,25 @@ export function avisosDeTraslado(project: ProjectRow): string[] {
   return avisos;
 }
 
+/** La cuenta que agrupa lo nuestro: sin plan, personas, contrato, suscripciones ni facturas. Con cualquiera de ellos, puede ser de un cliente. */
+const esCuentaInterna = (ws: WorkspaceRow): boolean =>
+  !ws.plan_id && !listWorkspaceUsers(ws.id).length && !esCuentaDeCliente(ws.id) && !finDeContrato(ws.id) && !listSubscriptions(ws.id).length && !workspaceHasInvoices(ws.id);
+
 /**
  * Lo que impide trasladar un proyecto suelto.
  *
- * La baja, el impago y la supresión de los datos de una cuenta solo actúan en
- * este servidor: con su web en otro, se darían por hechos (y se le certificarían
- * al cliente) mientras allí sigue en marcha. Hasta que ese control llegue al otro
- * servidor, lo de una cuenta solo se mueve con el servidor entero.
+ * La baja, el impago y la supresión de los datos de un cliente solo actúan en
+ * este servidor: su web seguiría en marcha en el otro. Hasta que ese control
+ * llegue allí, lo de un cliente solo se mueve con el servidor entero.
  *
  * Un cambio de dominio reparte su estado entre este panel, Traefik y Mailway: no
  * se puede llevar a medias.
  */
 export function comprobarProyectoTrasladable(project: ProjectRow): void {
-  if (project.workspace_id) {
+  const cuenta = project.workspace_id ? getWorkspace(project.workspace_id) : undefined;
+  if (cuenta && !esCuentaInterna(cuenta)) {
     throw new ErrorTraslado(
-      `Está en la cuenta «${getWorkspace(project.workspace_id)?.name ?? project.workspace_id}». Lo de un cliente solo se traslada con el servidor entero: su baja, sus pagos y la eliminación de sus datos se gestionan aquí y no llegan a otro servidor.`,
+      `Está en la cuenta «${cuenta.name}». Lo de un cliente solo se traslada con el servidor entero: su baja, sus pagos y la eliminación de sus datos se gestionan aquí y no llegan a otro servidor.`,
     );
   }
   const cambio = getOpenDomainMigration(project.id);
@@ -301,6 +315,9 @@ export function comprobarProyectoTrasladable(project: ProjectRow): void {
 
 export function exportarProyecto(project: ProjectRow): PaqueteProyecto {
   comprobarProyectoTrasladable(project);
+  if (getProjectAiKey(project.id) && !skywayPublicUrl()) {
+    throw new ErrorTraslado('El proyecto utiliza la IA de Nubimio y no se conoce la dirección pública del panel: indícala en Ajustes → Área de clientes.');
+  }
   const enMarcha = new Set(enOtroServidor(project.id)?.enMarcha ?? []);
   return {
     formato: 1,

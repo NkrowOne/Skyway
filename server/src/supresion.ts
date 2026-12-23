@@ -80,6 +80,7 @@ import {
 } from './db';
 import { faltaPorBorrar } from './borradoreal';
 import { dockerAvailable } from './docker/client';
+import { enOtroServidor } from './enotroservidor';
 import {
   MailwayError,
   deleteMailwayClient,
@@ -491,6 +492,9 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
 async function pasoProyectos(workspaceId: string): Promise<NonNullable<Pasos['proyectos']>> {
   const proyectos = listWorkspaceProjects(workspaceId);
   if (proyectos.length === 0) return { hecho: true, proyectos: 0 };
+  // Aquí solo queda su copia detenida: borrarla y certificarlo dejaría en marcha la de allí.
+  const fuera = proyectos.find((p) => enOtroServidor(p.id));
+  if (fuera) throw new Pendiente(`El proyecto «${fuera.name}» está en otro servidor: elimínalo allí y después aquí.`);
   if (!(await dockerAvailable(true))) throw new Pendiente('Docker no responde: los proyectos se borrarán cuando vuelva.');
   for (const p of proyectos) {
     try {

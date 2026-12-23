@@ -236,7 +236,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const reassigning = user.role === 'admin' && (body.workspaceId !== undefined || body.client !== undefined);
     if (reassigning) {
       // Lo que se hace con una cuenta (impago, baja, supresión) no llega al otro servidor.
-      if ((body.workspaceId || body.client?.trim()) && enOtroServidor(id)) {
+      const otraCuenta = body.workspaceId ? body.workspaceId !== project.workspace_id : !!body.client?.trim() && body.client.trim() !== project.client;
+      if (otraCuenta && enOtroServidor(id)) {
         return reply.code(409).send({ error: 'Este proyecto está en otro servidor y no se puede asignar a una cuenta. Vuelve a traerlo antes a este.' });
       }
       let workspace: WorkspaceRow | undefined;

@@ -160,12 +160,44 @@ describe('llevar un proyecto a otro servidor', () => {
     expect(b.db.getService(web.id)!.stopped_at).toBeNull();
   });
 
-  it('lo de una cuenta no se traslada suelto, ni se asigna a una cuenta lo trasladado', async () => {
+  it('la IA del proyecto llega como variables de sus servicios', async () => {
+    const { a, web, bd } = await origen();
+    const { db } = a;
+    const admin = db.createUser('admin@test.local', 'x', 'admin');
+    const ws = db.createWorkspaceRow('Lo nuestro');
+    db.updateWorkspace(ws.id, { max_projects: 10, max_services: 20 });
+    db.updateWorkspaceAi(ws.id, { ai_enabled: 1, ai_billing_mode: 'cost_plus' });
+    a.gateway.setAnthropicApiKey('sk-ant-operador');
+    a.gateway.setAllowedModels(['claude-sonnet-5-5']);
+    db.setModelPrice({ model: 'claude-sonnet-5-5', cost_micros_in: 200e6, cost_micros_cache: 10e6, cost_micros_out: 1000e6, margin_pct: 20, currency: 'EUR', source: 'auto' });
+    a.sso.saveSkywayUrlSetting('https://panel.origen.es');
+    db.setProjectWorkspace(web.project_id, ws.id, ws.name);
+    await a.ia.enableProjectAi(web.project_id, admin);
+
+    const b = await servidor('destino');
+    await llevar(a, b);
+    const env = b.db.getEnv(web.id);
+    expect(Object.values(env).some((v) => v.startsWith('skai_'))).toBe(true);
+    expect(Object.values(env).some((v) => v.startsWith('https://panel.origen.es/'))).toBe(true);
+    expect(b.db.getEnv(bd.id)).toEqual({ POSTGRES_PASSWORD: 'p' });
+    expect(b.db.getProject(web.project_id)).toMatchObject({ workspace_id: null, client: null });
+
+    // Sin la dirección del panel no se sabría a dónde llamar: se dice, no se pierde en silencio.
+    a.sso.saveSkywayUrlSetting('');
+    const sin = await a.mudanza(['exportar', '--pieza', 'proyecto:tienda']);
+    expect(sin).toMatchObject({ code: 1, out: '' });
+    expect(sin.err).toContain('dirección pública del panel');
+  });
+
+  it('lo de un cliente no se traslada suelto, ni se le asigna lo trasladado', async () => {
     const { a, web, p } = await origen();
     const { db } = a;
     const ws = db.createWorkspaceRow('Peluquería Ñandú');
     db.setProjectWorkspace(p.id, ws.id, ws.name);
     const pieza = ['--pieza', 'proyecto:tienda'];
+    // La cuenta que agrupa lo nuestro no tiene nada de esto; con cualquiera de ellos, puede ser de un cliente.
+    expect((await a.mudanza(['avisos', ...pieza])).code).toBe(0);
+    const persona = db.createUser('cliente@test.local', 'x', 'owner', ws.id);
     for (const orden of [['avisos', ...pieza], ['exportar', ...pieza], ['cerrar', ...pieza, '--servidor', '203.0.113.9']]) {
       const r = await a.mudanza(orden);
       expect(r, orden[0]).toMatchObject({ code: 1, out: '' });
@@ -174,21 +206,31 @@ describe('llevar un proyecto a otro servidor', () => {
     expect(a.marca.enOtroServidor(p.id)).toBeNull();
     expect(db.getService(web.id)!.stopped_at).toBeNull();
 
-    db.setProjectWorkspace(p.id, null, null);
+    db.deleteUser(persona.id);
+    const plan = db.listPlans()[0]!.id;
+    for (const [pone, quita] of [
+      [() => db.updateWorkspace(ws.id, { plan_id: plan }), () => db.updateWorkspace(ws.id, { plan_id: null })],
+      [() => db.negocioRun('INSERT INTO contratos_fin (workspace_id, fin_at) VALUES (?, 1)', ws.id), () => db.negocioRun('DELETE FROM contratos_fin')],
+    ] as const) {
+      pone();
+      expect((await a.mudanza(['avisos', ...pieza])).err).toContain('solo se traslada con el servidor entero');
+      quita();
+    }
     expect((await a.mudanza(['cerrar', ...pieza, '--servidor', '203.0.113.9'])).code).toBe(0);
+    const cliente = db.createWorkspaceRow('Cliente');
     const { buildApp } = await import('../src/app');
     const auth = await import('../src/auth');
     const app = await buildApp();
     const token = `${auth.API_TOKEN_PREFIX}prueba`;
     const admin = db.createUser('admin@test.local', 'x', 'admin');
     db.insertApiToken({ user_id: admin.id, name: 'prueba', token_hash: auth.hashApiToken(token), prefix: token.slice(0, 8), expires_at: null });
-    for (const payload of [{ workspaceId: ws.id }, { client: 'Otra' }]) {
+    for (const payload of [{ workspaceId: cliente.id }, { client: 'Otra' }]) {
       const r = await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}`, headers: { authorization: `Bearer ${token}` }, payload });
       expect(r.statusCode).toBe(409);
       expect(r.json().error).toContain('está en otro servidor');
     }
-    expect(db.getProject(p.id)).toMatchObject({ workspace_id: null });
-    expect(db.listWorkspaces().map((w) => w.name)).toEqual(['Peluquería Ñandú']);
+    expect(db.getProject(p.id)).toMatchObject({ workspace_id: ws.id });
+    expect(db.listWorkspaces().map((w) => w.name)).toEqual(['Cliente', 'Peluquería Ñandú']);
     await app.close();
   });
 

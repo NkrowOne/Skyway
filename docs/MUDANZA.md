@@ -73,11 +73,15 @@ sudo skyway mudanza pasar mi-web --a 203.0.113.20 --ipv6 2001:db8::20
 El proyecto queda detenido en el servidor actual y allí no se puede arrancar ni desplegar. A partir de
 una semana se puede eliminar.
 
-**Un proyecto que está en la cuenta de un cliente no se traslada suelto**: la orden lo rechaza. Su
-baja, el corte por impago y la eliminación de sus datos solo actúan en el Skyway principal
-([MULTISERVIDOR.md](MULTISERVIDOR.md), §4), y se darían por hechos con la web todavía en marcha en el
-otro. Se mueve con el servidor entero (§4). Un proyecto trasladado tampoco se puede asignar a una
-cuenta mientras esté fuera.
+**El proyecto de un cliente no se traslada suelto**: la orden lo rechaza. Su baja, el corte por impago
+y la eliminación de sus datos solo actúan en el Skyway principal
+([MULTISERVIDOR.md](MULTISERVIDOR.md), §4), y su web seguiría en marcha en el otro. Se mueve con el
+servidor entero (§4). Se trata como de un cliente toda cuenta que tenga plan, personas, contrato,
+suscripciones o facturas; la que solo agrupa los proyectos propios no tiene nada de eso.
+
+Un proyecto que está en otro servidor no se puede asignar a otra cuenta. Si la suya llega a ser de un
+cliente, la eliminación de datos y el corte por impago no se dan por hechos: quedan pendientes y dicen
+qué proyecto hay que eliminar o detener allí.
 
 **Volver:** en el nuevo, `sudo skyway mudanza parar mi-web`; después, en el actual,
 `sudo skyway mudanza volver mi-web`. Vuelve con los datos que tenía al detenerse. Para conservar lo
@@ -181,7 +185,7 @@ El orden recomendado, de menos a más molestia ([MULTISERVIDOR.md](MULTISERVIDOR
 2. **Proyectos propios**, que no están en ninguna cuenta de cliente.
 3. **Webs nuevas**, dadas de alta directamente en el segundo Skyway.
 
-Las webs que ya están en la cuenta de un cliente no se mueven sueltas: solo con el servidor entero.
+Las webs de clientes que ya funcionan no se mueven sueltas: solo con el servidor entero.
 
 Dos proyectos propios se quedan siempre en el Skyway principal, porque los agentes trabajan con su
 clave y solo llegan a lo que tiene él: **la web de Nubimio** (los vídeos de redes) y **«Maquetas»**
