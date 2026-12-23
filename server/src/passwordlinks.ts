@@ -68,7 +68,7 @@ export function assertPasswordLinkPossible(user: UserRow): string {
     throw new PasswordLinkError(
       409,
       'panel_url_missing',
-      'Falta la dirección pública del panel. Indícala en Ajustes → Área de clientes para poder enviar enlaces.',
+      'Falta la dirección pública del panel. Indícala en Área de clientes → Conexión con la web pública para poder enviar enlaces.',
     );
   }
   return base;

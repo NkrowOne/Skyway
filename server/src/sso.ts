@@ -43,7 +43,7 @@ export function normalizePublicBase(raw: string | null | undefined): string {
 
 /**
  * URL pública del panel de Skyway: `https://SKYWAY_DOMAIN` si está definido
- * y, si no, la de Ajustes → Área de clientes. Nunca la de la petición: la que
+ * y, si no, la de «Área de clientes». Nunca la de la petición: la que
  * pide el salto es la web pública, que puede llegar por la red interna.
  */
 export function skywayPublicUrl(): string {

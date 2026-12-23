@@ -102,10 +102,10 @@ function ProvidersCard() {
     <section className="card p-5">
       <h2 className="text-base font-semibold">Modo de cobro y límites</h2>
       <p className="mt-1 max-w-2xl text-xs text-subtle">
-        La misma clave <span className="font-mono">skai_…</span> de cada cuenta sirve para todos los proveedores: Gemini (<span className="font-mono">/gw</span>), Anthropic (<span className="font-mono">/gw/anthropic</span>) y OpenAI (<span className="font-mono">/gw/openai/v1</span>). Anthropic y OpenAI se cobran siempre por coste del proveedor más el margen de cada modelo; en Gemini se puede elegir.
+        Cada cuenta utiliza la misma clave <span className="font-mono">skai_…</span> con los tres proveedores. Anthropic y OpenAI se cobran siempre por coste más margen; en Gemini se puede elegir.
       </p>
       <div className="mt-4 grid gap-3">
-        <Field label="Modo de cobro de Gemini" group hint="Catálogo: medidores de tokens y productos del catálogo. Coste + margen: coste del proveedor por modelo más su margen, con una línea por modelo en la factura. Cada cuenta puede tener el suyo.">
+        <Field label="Modo de cobro de Gemini" group hint="Catálogo: los productos de IA del catálogo. Coste + margen: el coste de cada modelo más su margen. Cada cuenta puede tener el suyo.">
           <Segmented<AiBillingMode>
             value={mode}
             onChange={setMode}
@@ -182,10 +182,10 @@ function ModelPricesTable() {
       <div className="border-b border-line p-5">
         <h2 className="text-base font-semibold">Precios por modelo</h2>
         <p className="mt-1 max-w-2xl text-xs text-subtle">
-          Coste del proveedor por millón de tokens en la moneda de facturación ({d.billing_currency}). Con coste + margen, el precio de venta es coste / (1 − margen), el mismo margen sobre la venta que en «Beneficio por modelo». Un modelo sin precio no se sirve.
+          Coste por millón de tokens, en {d.billing_currency}. Con coste + margen, el precio de venta es coste / (1 − margen). Un modelo sin precio no está disponible.
         </p>
         <p className="mt-2 max-w-2xl text-xs text-subtle">
-          El coste de cada modelo procede de la tarifa oficial de su proveedor y se actualiza cada día (ver «Beneficio por modelo»). Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
+          El coste procede de la tarifa oficial de cada proveedor y se actualiza cada día. Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
         </p>
       </div>
 

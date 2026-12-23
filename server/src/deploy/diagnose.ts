@@ -65,9 +65,10 @@ function cleanExitFix(_error: string, logs: string): string {
  * escrito cuál eligió antes de intentarlo.
  */
 function credentialFix(_error: string, logs: string): string {
-  if (has(logs, 'conector de GitHub')) {
+  // «conector de GitHub» es como lo llamaban los registros anteriores, que se siguen diagnosticando.
+  if (has(logs, 'token de la cuenta de GitHub') || has(logs, 'conector de GitHub')) {
     return (
-      'El token de ese conector ya no es válido. Elimínalo y vuelve a crearlo con un token nuevo en Ajustes del servicio → GitHub. ' +
+      'El token de esa cuenta ya no es válido. Elimínala y vuelve a conectarla con un token nuevo en el proyecto → Cuentas de GitHub. ' +
       'Se recomienda conectar la GitHub App al proyecto y seleccionar esa conexión en el servicio: emite un token por despliegue ' +
       'y no caduca, por lo que el problema no se repite.'
     );
@@ -78,7 +79,7 @@ function credentialFix(_error: string, logs: string): string {
       'haya retirado el repositorio. Revísala en Ajustes → GitHub y, si es necesario, vuelve a instalarla en la cuenta.'
     );
   }
-  return 'El token global de GitHub ya no es válido. Actualízalo en Ajustes → GitHub (requiere el permiso `repo` para repositorios privados).';
+  return 'El token global de GitHub ya no es válido. Actualízalo en Ajustes → Token global de GitHub (requiere el permiso `repo` para repositorios privados).';
 }
 
 /**
@@ -111,8 +112,8 @@ const RULES: Rule[] = [
     title: 'El repositorio es privado y no hay credencial',
     cause: 'GitHub solicitó autenticación y Skyway no disponía de ninguna credencial para este servicio.',
     fix:
-      'Conecta la GitHub App al proyecto (Ajustes → GitHub): es la opción que no caduca. Como alternativa, añade un token ' +
-      'personal en el conector del servicio o un token global en Ajustes → GitHub.',
+      'Conecta la cuenta con la GitHub App en el proyecto → Cuentas de GitHub: es la opción que no caduca. Como alternativa, añade ' +
+      'allí un token personal, o un token global en Ajustes → Token global de GitHub.',
   },
   {
     id: 'repo-not-found',
@@ -146,7 +147,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'código de salida: 137', 'exit code 137', 'oom-kill', 'out of memory'),
     title: 'El proceso se finalizó por falta de memoria (OOM)',
     cause: 'El contenedor superó su límite de RAM (o el servidor se quedó sin memoria) y el kernel finalizó el proceso. El código de salida 137 corresponde a SIGKILL.',
-    fix: 'Aumenta el límite de RAM en Ajustes → Recursos del servicio (o elimínalo), reduce el consumo de la aplicación o libera memoria del servidor. Si ocurre durante la compilación, construye una imagen más ligera.',
+    fix: 'Aumenta el límite de RAM en Ajustes del servicio → Recursos (o elimínalo), reduce el consumo de la aplicación o libera memoria del servidor. Si ocurre durante la compilación, construye una imagen más ligera.',
   },
   {
     id: 'port-in-use',

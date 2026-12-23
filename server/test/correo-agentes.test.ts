@@ -18,6 +18,7 @@ import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, listAlerts, l
 import { CASOS_COPIA } from '../src/pruebascopia';
 import { dmarcCorrecto } from '../src/respuestascorreo';
 import { hablaDeCodigo, restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
+import { createRequest, deleteRequest, getRequest, updateRequest } from '../src/requests';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -662,5 +663,53 @@ describe('las piezas', () => {
     const inicio = performance.now();
     for (const t of ['pass ', 'cvv ', 'abcd ', 'abcd-', 'recovery ', 'frase de ']) taparAccesos(t.repeat(4_000));
     expect(performance.now() - inicio).toBeLessThan(2_000);
+  });
+});
+
+describe('fotografías de un cambio, por el código del asunto', () => {
+  const de = 'marta@panaderia-cambio.es';
+  const foto = [{ type: 'image/jpeg' }, { type: 'image/jpeg' }];
+  let ska = '';
+  beforeAll(() => {
+    ska = crearClaveAgentes({ name: 'Solicitudes', projectId: null, dominio: null, createdBy: null }).secret;
+  });
+  const pedir = () => createRequest({ kind: 'change', source: 'portal', name: 'Marta', email: de, subject: 'Cambio en la página web', message: 'Cambiad la portada.', conReferencia: true }).id;
+  const unido = (id: string) => negocioGet<{ s: string | null }>('SELECT solicitud_id AS s FROM captacion_respuestas WHERE id = ?', id)!.s;
+  const enSolicitudes = async (id: string) => (await call('GET', '/api/agentes/solicitudes', { authorization: `Bearer ${ska}` })).json.solicitudes.find((x: Json) => x.id === id);
+
+  it('el correo del cliente se une a su petición y los agentes ven que ha llegado', async () => {
+    const id = pedir();
+    const codigo = getRequest(id)!.referencia!;
+    expect(await enSolicitudes(id)).toMatchObject({ codigo, correos: 0 });
+    // En minúsculas, con espacio y tras «Re:», como lo escribe una persona.
+    const correo = await llega({ de, asunto: `Re: ${codigo.toLowerCase().replace('-', ' ')} fotos`, texto: 'Aquí van.', adjuntos: foto });
+    expect(unido(correo)).toBe(id);
+    expect(await enSolicitudes(id)).toMatchObject({ codigo, correos: 1 });
+    const enLista = (await call('GET', RUTA, agente())).json.mensajes.find((x: Json) => x.id === correo);
+    expect(enLista).toMatchObject({ solicitud: id, adjuntos: 2 });
+    expect(listAlerts({}).some((a: Json) => a.title === `Correo nuevo de la petición ${codigo}`)).toBe(true);
+    deleteRequest(id);
+    expect(unido(correo)).toBeNull();
+  });
+
+  it('no se une si lo envía otra persona, si el remitente no está comprobado o si el código no existe', async () => {
+    const id = pedir();
+    const codigo = getRequest(id)!.referencia!;
+    expect(unido(await llega({ de: 'otra@persona.es', asunto: codigo, adjuntos: foto }))).toBeNull();
+    expect(unido(await llega({ de, asunto: codigo, auth: 'mail.example.com; dmarc=fail header.from=panaderia-cambio.es', adjuntos: foto }))).toBeNull();
+    expect(unido(await llega({ de, asunto: codigo, auth: 'mail.example.com; dkim=pass header.d=panaderia-cambio.es; spf=pass', adjuntos: foto }))).toBeNull();
+    expect(unido(await llega({ de, asunto: `${codigo}9`, adjuntos: foto }))).toBeNull();
+    expect(unido(await llega({ de, asunto: 'Cambio hora', adjuntos: foto }))).toBeNull();
+    expect(unido(await llega({ de, asunto: `${codigo} y ${getRequest(pedir())!.referencia}`, adjuntos: foto }))).toBeNull();
+    expect(await enSolicitudes(id)).toMatchObject({ correos: 0 });
+  });
+
+  it('no se une a una solicitud cerrada ni de hace más de 30 días, y como mucho cinco correos', async () => {
+    const [cerrada, antigua, id] = [pedir(), pedir(), pedir()];
+    updateRequest(cerrada, { status: 'done' });
+    negocioRun('UPDATE requests SET created_at = ? WHERE id = ?', Date.now() - 31 * 86_400_000, antigua);
+    for (const x of [cerrada, antigua]) expect(unido(await llega({ de, asunto: getRequest(x)!.referencia!, adjuntos: foto }))).toBeNull();
+    for (let i = 0; i < 5; i++) expect(unido(await llega({ de, asunto: getRequest(id)!.referencia!, adjuntos: foto }))).toBe(id);
+    expect(unido(await llega({ de, asunto: getRequest(id)!.referencia!, adjuntos: foto }))).toBeNull();
   });
 });

@@ -136,6 +136,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
   cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
   orden, un mensaje de error ni el registro.
+- **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
+  `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
+  nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
+  restic por la entrada estándar. La que usa el servidor no se quita desde ahí.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
@@ -163,6 +167,13 @@ identificador nuevo se apunta en `SEGMENTOS`.
   primero, el estado normal en gris, nada repetido), en
   [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
+- **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
+  sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace
+  solo nombra la sección (`/settings#correo`). Un formulario con su propio botón de
+  guardar llama a `useSinGuardar`: su pestaña lleva un punto mientras falte guardar.
+  Un mensaje que envía a un ajuste lo nombra por su título («Ajustes → Canal de
+  avisos») y, si es de un servicio, «Ajustes del servicio → Recursos». Lo comprueban
+  dos pruebas de `web/test/`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`). Nunca envíes una señal a un contenedor con `kill` de Docker
@@ -259,7 +270,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
   cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
-  antes de llamar a Mailway. Si tocas la lista, actualiza
+  antes de llamar a Mailway. Lo que se ofrece para contratar está en
+  `whatsappservicios.ts`, siempre con el precio del catálogo. Si tocas la lista, actualiza
   `server/test/whatsapp.test.ts`.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):

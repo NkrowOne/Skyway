@@ -272,8 +272,8 @@ export async function tick(): Promise<void> {
             message: `«${service.name}» lleva más de ${sustainMin} min al ${pct} % de ${cfg.cpus > 0 ? 'su límite de CPU' : 'la CPU del servidor'} (${enNucleos(nucleos)}).`,
             explanation:
               cfg.cpus > 0
-                ? 'Aumenta su límite en Ajustes → Recursos o revisa el registro del servicio.'
-                : 'No tiene límite y puede dejar sin CPU a los demás servicios. Establece uno en Ajustes → Recursos o revisa el registro del servicio.',
+                ? 'Aumenta su límite en Ajustes del servicio → Recursos o revisa el registro del servicio.'
+                : 'No tiene límite y puede dejar sin CPU a los demás servicios. Establece uno en Ajustes del servicio → Recursos o revisa el registro del servicio.',
             dedupe: true,
             repetirTrasMs: REPETIR_USO_ALTO_MS,
           });
@@ -293,8 +293,8 @@ export async function tick(): Promise<void> {
             title: `Memoria alta: ${service.name}`,
             message: `«${service.name}» utiliza el ${pct} % de ${conLimite ? `su límite (${cfg.memoryMb} MB)` : 'la RAM del servidor'}.`,
             explanation: conLimite
-              ? 'Si llega al límite, el servicio se detiene. Aumenta su límite en Ajustes → Recursos o revisa el consumo de memoria.'
-              : 'No tiene límite y puede dejar sin memoria a los demás servicios. Establece uno en Ajustes → Recursos.',
+              ? 'Si llega al límite, el servicio se detiene. Aumenta su límite en Ajustes del servicio → Recursos o revisa el consumo de memoria.'
+              : 'No tiene límite y puede dejar sin memoria a los demás servicios. Establece uno en Ajustes del servicio → Recursos.',
             dedupe: true,
             repetirTrasMs: REPETIR_USO_ALTO_MS,
           });

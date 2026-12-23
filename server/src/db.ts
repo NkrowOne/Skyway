@@ -13,6 +13,7 @@ import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { config } from './config';
 import {
@@ -1158,6 +1159,9 @@ export function initDb(): void {
   // Cuándo salió el correo que avisa a la administración; vacío, falta por
   // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
   if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  // Código que el cliente escribe en el asunto del correo con el que envía fotografías (`requests.ts`).
+  ensureColumn('requests', 'referencia', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_referencia ON requests(referencia) WHERE referencia IS NOT NULL');
   // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
   ensureColumn('requests', 'acuse', 'TEXT');
   ensureColumn('requests', 'acuse_at', 'INTEGER');
@@ -1502,6 +1506,28 @@ export function compactarBase(): void {
 export function vaciarRegistroDeEscritura(): boolean {
   const [r] = db.pragma('wal_checkpoint(TRUNCATE)') as { busy: number }[];
   return r?.busy === 0;
+}
+
+/** Filas cambiadas que ya se sabe que están en el disco (`asegurarEnDisco`). */
+let filasEnDisco = 0;
+
+/**
+ * Espera a que todo lo guardado hasta ahora esté en el disco. Las escrituras
+ * sueltas no esperan (`transaction`), pero lo que la API da por hecho no puede
+ * llevárselo un corte de luz: la contraseña anterior volvería a valer, y una
+ * clave revocada, también.
+ */
+export function asegurarEnDisco(): void {
+  const { n } = stmt('SELECT total_changes() AS n').get() as { n: number };
+  if (n === filasEnDisco) return;
+  // Solo el registro de escritura: abrir y cerrar aquí la base o su `-shm` soltaría los bloqueos de SQLite.
+  const registro = fs.openSync(`${db.name}-wal`, 'r');
+  try {
+    fs.fdatasyncSync(registro);
+  } finally {
+    fs.closeSync(registro);
+  }
+  filasEnDisco = n;
 }
 
 /** Lo que espera a que lo escrito quede guardado de verdad (`trasGuardar`). */
@@ -3861,6 +3887,20 @@ export function insertAlert(alert: {
 
 /** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
 export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
+
+/** ¿Sigue abierta la alerta de esa clave? Para lo que se comprueba cada poco y puede volver: un correo por incidencia. */
+export const alertaAbierta = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL LIMIT 1').get(clave);
+
+/**
+ * Si la alerta de esa clave se cerró hace menos de `ms`, la reabre con el texto de ahora y devuelve `true`: no es una
+ * incidencia nueva. La que cerró una persona se queda cerrada, porque ya lo sabe.
+ */
+export function reabrirAlerta(clave: string, ms: number, titulo: string, mensaje: string): boolean {
+  const ultima = stmt('SELECT id, dismissed_at FROM alerts WHERE dedupe_key = ? AND resolved_at > ? ORDER BY ts DESC LIMIT 1')
+    .get(clave, now() - ms) as Pick<AlertRow, 'id' | 'dismissed_at'> | undefined;
+  if (ultima && !ultima.dismissed_at) stmt('UPDATE alerts SET resolved_at = NULL, title = ?, message = ? WHERE id = ?').run(titulo, mensaje, ultima.id);
+  return !!ultima;
+}
 
 function insertAlertTx(alert: Parameters<typeof insertAlert>[0]): AlertRow | null {
   if (alert.dedupe_key) {
@@ -6461,6 +6501,9 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'ia_motivo', 'TEXT');
   ensureColumn('captacion_respuestas', 'ia_intentos', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
+  // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
+  ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');
@@ -6745,13 +6788,18 @@ function ensureRenovacionesSchema(): void {
   // Contrato terminado: desde cuándo sus buzones rechazan el correo que llega (NULL, lo reciben) y si Mailway ya lo tiene así.
   ensureColumn('cortes_impago', 'recepcion_at', 'INTEGER');
   ensureColumn('cortes_impago', 'recepcion_hecho', 'INTEGER NOT NULL DEFAULT 1');
+  // Desde cuándo todos sus dominios reciben el correo en otro proveedor (NULL, alguno sigue aquí).
+  ensureColumn('cortes_impago', 'correo_fuera_at', 'INTEGER');
+  // Reactivada tras el pago: desde cuándo se debe al cliente el correo que se lo dice (NULL, ninguno; al volver todo se pone esa hora) y su último intento.
+  ensureColumn('cortes_impago', 'vuelta_at', 'INTEGER');
+  ensureColumn('cortes_impago', 'vuelta_intento_at', 'INTEGER');
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.
   ensureColumn('avisos_impago', 'buzon_cerrado', 'INTEGER NOT NULL DEFAULT 0');
   // Avisos de cada periodo: cuándo salió cada uno y el último intento, para
   // repetir solo el que no llegó a salir.
-  for (const c of ['primer_aviso_at', 'cliente_avisado_at', 'aviso_admin_at', 'ultimo_aviso_at', 'aviso_tarde_at', 'aviso_intento_at']) {
+  for (const c of ['primer_aviso_at', 'cliente_avisado_at', 'aviso_admin_at', 'ultimo_aviso_at', 'aviso_tarde_at', 'aviso_intento_at', 'caducado_avisado_at', 'caducado_admin_at']) {
     ensureColumn('renovaciones_dominio', c, 'INTEGER');
   }
 }

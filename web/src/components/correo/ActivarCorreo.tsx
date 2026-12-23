@@ -183,9 +183,9 @@ export function ActivateForm({
       {workspace && workspaceClient ? (
         <>
           <p className="text-sm leading-relaxed text-sub">
-            Los proyectos de la cuenta «{workspace.name}» comparten un único cliente de correo en Mailway. Al activar el correo, este
-            proyecto se vinculará al cliente <span className="font-semibold text-txt">{workspaceClient.name}</span>
-            {workspaceClient.planName ? ` (plan ${workspaceClient.planName})` : ''} y utilizará sus dominios, buzones y plan.
+            Este proyecto utilizará el correo de la cuenta «{workspace.name}»: el cliente{' '}
+            <span className="font-semibold text-txt">{workspaceClient.name}</span>
+            {workspaceClient.planName ? ` (plan ${workspaceClient.planName})` : ''}, con sus dominios y sus buzones.
           </p>
           {dominiosSugeridos}
           {enviar}
@@ -194,8 +194,8 @@ export function ActivateForm({
         <>
           <p className="text-sm leading-relaxed text-sub">
             {workspace
-              ? `Al activar el correo se crea en Mailway el cliente de correo de la cuenta «${workspace.name}», que compartirán todos sus proyectos que activen el correo. Después podrás añadir tus dominios, crear buzones y conectarlos a los servicios.`
-              : 'Al activar el correo se crea en Mailway un cliente para este proyecto. Después podrás añadir tus dominios, crear buzones y conectarlos a los servicios.'}
+              ? `Se creará en Mailway el cliente de correo de la cuenta «${workspace.name}», común a todos sus proyectos.`
+                : 'Se creará en Mailway un cliente de correo para este proyecto.'}
           </p>
 
           {modes.length > 1 && (
@@ -211,9 +211,9 @@ export function ActivateForm({
 
           {mode === 'previous' && previous ? (
             <p className="rounded-lg border border-line bg-bg px-3 py-2.5 text-sm text-sub">
-              Se volverá a vincular el cliente <span className="font-semibold text-txt">{previous.clientName}</span>, que este proyecto
-              utilizaba antes, con sus dominios, buzones y credenciales.
-              {workspace ? ` Se convertirá en el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre.` : ''}
+              Se volverá a vincular el cliente <span className="font-semibold text-txt">{previous.clientName}</span>, con sus dominios, buzones y
+              credenciales.
+              {workspace ? ` Será el de toda la cuenta «${workspace.name}» y tomará su nombre.` : ''}
             </p>
           ) : mode === 'create' ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -264,7 +264,7 @@ export function ActivateForm({
               label="Cliente de Mailway"
               hint={
                 workspace
-                  ? `Se convertirá en el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre. Los clientes vinculados a otra cuenta, a otro proyecto o a otra integración no se pueden seleccionar.`
+                  ? `Será el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre. Los que ya están vinculados no se pueden seleccionar.`
                   : 'Los clientes ya vinculados a otro proyecto o integración no se pueden seleccionar.'
               }
             >

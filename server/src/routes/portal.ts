@@ -30,7 +30,6 @@ import {
   listSubscriptions,
   listWorkspaceAlerts,
   listWorkspaceProjects,
-  markInvoiceTransferNotified,
   updateWorkspace,
   getWorkspace,
   transaction,
@@ -45,6 +44,7 @@ import {
   workspaceExternalRef,
 } from '../mailway';
 import { productInterval, quotableProduct } from './launch';
+import { avisarTransferencia } from '../avisotransferencia';
 import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { finParaCliente } from '../fincontrato';
@@ -940,41 +940,14 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const ws = req.portalWorkspace!;
       const inv = getInvoice(id);
       if (!visibleInvoice(inv, ws.id)) return portalError(reply, 404, 'invoice_not_found', 'La factura no existe.');
-      if (inv.transfer_notified_at) return { ok: true, transferNotifiedAt: inv.transfer_notified_at };
-      if (inv.status !== 'issued') {
-        return portalError(reply, 409, 'invoice_not_open', 'La factura ya está cobrada o anulada.');
-      }
-      const pendiente = pendienteDeFactura(inv);
-      if (pendiente <= 0) return portalError(reply, 409, 'invoice_not_open', 'La factura no tiene ningún importe pendiente.');
-      // La marca y el aviso se guardan juntos: al cliente ya no se le pide otra vez, así que nadie más lo diría.
-      const mark = transaction(() => {
-        const m = markInvoiceTransferNotified(inv.id);
-        if (!m.first) return m;
-        const numero = inv.number ?? inv.id;
-        const importe = fmtEur(pendiente, inv.currency);
-        const panel = skywayPublicUrl();
-        portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
-        void notifyAdmin({
-          subject: `Transferencia notificada · factura ${numero}`,
-          heading: 'El cliente indica que ha realizado la transferencia',
-          preheader: `${ws.name} indica que ha pagado la factura ${numero} por transferencia.`,
-          paragraphs: ['El cliente indica desde el Área de clientes que ha pagado la factura por transferencia. Comprueba el ingreso en el banco y marca la factura como cobrada.'],
-          details: [
-            { label: 'Cuenta', value: ws.name },
-            { label: 'Notificado por', value: req.portalUser!.email },
-            { label: 'Factura', value: numero },
-            { label: 'Importe', value: importe },
-          ],
-          action: panel ? { label: 'Abrir la facturación de la cuenta', url: `${panel}/workspaces/${ws.id}?tab=facturacion` } : undefined,
-          alertTitle: `Transferencia notificada: factura ${numero}`,
-          alertMessage: `${ws.name} indica que ha pagado ${importe} por transferencia.`,
-          workspaceId: ws.id,
-          type: 'portal_invoice_transfer_notified',
-          dedupeKey: `invoice:${inv.id}:transfer`,
-        }).catch(() => undefined);
-        return m;
+      const r = avisarTransferencia(ws, inv, {
+        desde: 'desde el Área de clientes',
+        por: req.portalUser!.email,
+        auditar: (numero) => portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero }),
       });
-      return { ok: true, transferNotifiedAt: mark.at };
+      if (r === 'cerrada') return portalError(reply, 409, 'invoice_not_open', 'La factura ya está cobrada o anulada.');
+      if (r === 'sin_pendiente') return portalError(reply, 409, 'invoice_not_open', 'La factura no tiene ningún importe pendiente.');
+      return { ok: true, transferNotifiedAt: r.at };
     });
 
     // Pago con tarjeta de una factura emitida de la cuenta (un borrador no existe para el cliente).

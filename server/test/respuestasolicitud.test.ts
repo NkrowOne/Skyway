@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { canSendMail } from '../src/brandmail';
 import { ajustarEsperaReintentoMailway } from '../src/correo';
 import { closeDb, getUserByEmail, initDb, insertApiToken, listAudit, setSetting } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
@@ -67,7 +68,10 @@ beforeEach(() => {
   envio.estado = 200;
 });
 
-it('sin correo conectado lo dice antes de escribir', async () => {
+it('sin Mailway lo dice antes de escribir, aunque haya un SMTP de respaldo', async () => {
+  setSetting('smtpHost', 'smtp.respaldo.test');
+  setSetting('smtpFrom', 'hola@nubimio.test');
+  expect(canSendMail()).toBe(true);
   const { json } = await call('GET', `/api/requests/${solicitud()}`, sesion);
   expect(json.respuesta).toEqual({ texto: 'Hola, Ana:\n\n\n\nUn saludo,\nEl equipo de Nubimio', puedeEnviar: false });
 
@@ -113,7 +117,8 @@ describe('contestar una solicitud', () => {
   it('un fallo no la da por contestada, y repetir el mismo texto usa la misma clave', async () => {
     const id = solicitud();
     envio.estado = 503;
-    expect((await call('POST', `/api/requests/${id}/responder`, sesion, { texto: TEXTO })).json.code).toBe('envio');
+    const fallo = await call('POST', `/api/requests/${id}/responder`, sesion, { texto: TEXTO });
+    expect(fallo).toMatchObject({ status: 409, json: { code: 'envio', error: expect.stringMatching(/^No se ha enviado\. ./) } });
     expect(getRequest(id)).toMatchObject({ status: 'new', respondidaAt: null });
     envio.estado = 200;
     expect((await call('POST', `/api/requests/${id}/responder`, sesion, { texto: TEXTO })).status).toBe(200);

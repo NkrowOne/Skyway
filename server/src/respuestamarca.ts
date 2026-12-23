@@ -10,6 +10,7 @@ export const MAX_TEXTO_RESPUESTA = 20_000;
 /** Lo que admite un párrafo en la plantilla: uno mayor se cortaría. */
 const MAX_PARRAFO = 5000;
 
+/** Con 4xx, también si falla el envío: el panel de Nubimio enseña el motivo; un 5xx lo cambia por «Skyway no responde». */
 export class EnvioRespuestaError extends Error {
   constructor(
     readonly code: string,

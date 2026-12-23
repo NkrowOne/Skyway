@@ -617,7 +617,7 @@ async function runDeployment(deploymentId: string): Promise<void> {
     // Cuenta suspendida: se detienen los despliegues (los servicios ya en marcha siguen vivos).
     const workspace = workspaceOfProject(project.id);
     if (workspace && !isWorkspaceActive(workspace)) {
-      throw new Error(`El workspace «${workspace.name}» está suspendido: los despliegues están detenidos hasta reactivarlo.`);
+      throw new Error(`La cuenta «${workspace.name}» está suspendida: los despliegues están detenidos hasta reactivarla.`);
     }
     if (!(await dockerAvailable(true))) {
       throw new Error('Docker no está disponible. Comprueba que el daemon está en ejecución y que Skyway tiene acceso a /var/run/docker.sock');
@@ -1564,7 +1564,7 @@ export async function resolveGitPort(
   log(
     `⚠ La imagen declara EXPOSE ${expuestos.join(', ')} y el puerto interno del servicio es ${configurado}. Si la ` +
       `aplicación escucha en el puerto que indica la imagen y no en ${configurado}, Traefik enrutará a un puerto sin proceso (502) ` +
-      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes → Puerto interno si es necesario.',
+      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes del servicio → Puerto interno si es necesario.',
   );
   return configurado;
 }
@@ -1813,7 +1813,7 @@ async function deployContainer(
   // gestiona en el panel: se avisa en vez de aplicarlo a espaldas de nadie.
   if (repoConfig?.numReplicas && repoConfig.numReplicas !== configuredReplicas(service)) {
     log(
-      `ℹ La configuración del repositorio solicita ${repoConfig.numReplicas} réplicas; en Skyway las réplicas se establecen en Ajustes del servicio (consumen cuota del workspace). Se mantienen ${configuredReplicas(service)}.`,
+      `ℹ La configuración del repositorio solicita ${repoConfig.numReplicas} réplicas; en Skyway las réplicas se establecen en Ajustes del servicio (cuentan en la cuota de la cuenta). Se mantienen ${configuredReplicas(service)}.`,
     );
   }
   if (repoConfig?.watchPatterns.length) {

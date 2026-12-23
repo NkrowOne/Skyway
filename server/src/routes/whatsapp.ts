@@ -51,6 +51,9 @@ import {
   vistaConversacion,
   vistaNumero,
 } from '../whatsapp';
+import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } from '../whatsappservicios';
+import { admiteBuzones } from '../whatsappprivacidad';
+import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
@@ -180,6 +183,7 @@ function vistaAjustes() {
     topeIaDiario: a.topeIaDiario,
     topeIaPorNumero: a.topeIaPorNumero,
     topeAccionesDiario: a.topeAccionesDiario,
+    correoCambios: a.correoCambios,
     verifyToken: a.verifyToken,
     webhookUrl: urlWebhook(a.serviceId),
     hasToken: hayTokenWhatsapp(),
@@ -210,6 +214,7 @@ const ajustesSchema = z
     topeIaDiario: z.number().int().min(0).max(100_000),
     topeIaPorNumero: z.number().int().min(0).max(10_000),
     topeAccionesDiario: z.number().int().min(0).max(100_000),
+    correoCambios: z.union([z.literal(''), z.string().trim().toLowerCase().email('El correo para los cambios no es válido.').max(200)]),
     /** Cadena vacía = borrar; ausente = no cambiar. */
     token: z.string().trim().max(2000).optional(),
     appSecret: z.string().trim().max(500).optional(),
@@ -250,6 +255,9 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         topeIaDiario: a.topeIaDiario,
         topeIaPorNumero: a.topeIaPorNumero,
         topeAccionesDiario: a.topeAccionesDiario,
+        // La web y el correo de ayuda, para los botones con enlace: el bot nunca los lleva escritos.
+        webUrl: portalPublicUrl() || null,
+        correoAyuda: supportEmail() || null,
       };
     });
 
@@ -309,15 +317,53 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       if (!ws) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
-      return ficha;
+      // Los buzones son datos de los empleados del cliente: por aquí, solo con el contrato que lo recoge.
+      return admiteBuzones(ws.id) ? ficha : { ...ficha, correo: null, correoEnArea: true };
+    });
+
+    /** La cuenta del número verificado; sin ella, `no_verificado`. */
+    const cuentaDe = (numero: string) => {
+      const ws = cuentaDeNumero(numero);
+      if (!ws) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
+      return ws;
+    };
+
+    bot.post('/api/whatsapp/bot/historial', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      cuentaDe(b.waId);
+      return { mensajes: historialDe(b.waId, b.wamid).map(({ autor, texto }) => ({ autor, texto })) };
+    });
+
+    // También para quien no es cliente: sin cuenta, los servicios para empezar, con los precios públicos.
+    bot.post('/api/whatsapp/bot/servicios', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      return { servicios: serviciosOfrecidos(cuentaDeNumero(b.waId) ?? null) };
+    });
+
+    bot.post('/api/whatsapp/bot/visitas', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      probar(b);
+      return visitasDeCuenta(cuentaDe(b.waId));
+    });
+
+    bot.post('/api/whatsapp/bot/documento', async (req) => {
+      const b = parse(z.object({ ...conPrueba, tipo: z.enum(['factura', 'presupuesto']), como: z.enum(['correo', 'enlace']), id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, 'El identificador no es válido.') }).strict(), req.body);
+      // Un documento por mensaje del cliente.
+      probar(b, 'documento');
+      const doc = await documentoDeCuenta(cuentaDe(b.waId), b.tipo, b.id, b.como);
+      if (!doc) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
+      anotar(req, 'whatsapp_documento', { type: b.tipo === 'factura' ? 'invoice' : 'quote', id: b.id, detail: b.como });
+      return doc;
     });
 
     bot.post('/api/whatsapp/bot/ia', async (req) => {
       const b = parse(z.object(conPrueba).strict(), req.body);
       // Una respuesta con IA por mensaje de texto del cliente.
-      probar(b, 'ia', esTexto);
-      const r = usarIa(b.waId);
-      if (!r.permitido) anotar(req, 'whatsapp_tope_ia', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: r.motivo });
+      const m = probar(b, 'ia', esTexto);
+      const r = usarIa(b.waId, { wamid: b.wamid, texto: m.texto });
+      if (!r.permitido) anotar(req, r.motivo === 'persona' ? 'whatsapp_ia_persona' : 'whatsapp_tope_ia', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: r.motivo });
       return r;
     });
 
@@ -457,6 +503,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         ...(b.topeIaDiario !== undefined ? { topeIaDiario: b.topeIaDiario } : {}),
         ...(b.topeIaPorNumero !== undefined ? { topeIaPorNumero: b.topeIaPorNumero } : {}),
         ...(b.topeAccionesDiario !== undefined ? { topeAccionesDiario: b.topeAccionesDiario } : {}),
+        ...(b.correoCambios !== undefined ? { correoCambios: b.correoCambios } : {}),
       };
       guardarAjustesWhatsapp(siguiente);
       if (b.token !== undefined) guardarSecretoWhatsapp('token', b.token);

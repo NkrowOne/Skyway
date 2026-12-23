@@ -87,7 +87,7 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remi
     // La misma respuesta repetida no sale dos veces; una corregida tras un fallo, sí.
     const huella = crypto.createHash('sha256').update(listo).digest('hex').slice(0, 24);
     const r = await enviarConClaveDeBuzon(envio.clave, m, { kind: 'respuesta', idempotencyKey: `respuesta:${f.id}:${huella}`, referencia: f.id });
-    if (!r.ok) throw new EnvioRespuestaError('envio', `No se ha enviado. ${r.error}`, 502);
+    if (!r.ok) throw new EnvioRespuestaError('envio', `No se ha enviado. ${r.error}`);
     negocioRun('UPDATE captacion_respuestas SET enviada_at = ? WHERE id = ?', Date.now(), f.id);
     atenderRespuesta(f.id);
   } finally {

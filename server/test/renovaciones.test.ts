@@ -11,12 +11,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { msg: Record<string, unknown> }[] }));
+const smtp = vi.hoisted(() => ({ fallar: false, enviados: [] as { msg: Record<string, unknown> }[] }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (_cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
+      if (smtp.fallar) throw new Error('connect ECONNREFUSED');
       smtp.enviados.push({ msg });
     },
   };
@@ -43,6 +44,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { reactivateWorkspaceIfCurrent, dunningTick } from '../src/billingauto';
+import { setBillingAutomation } from '../src/billingsettings';
 import { cortesImpagoTick } from '../src/corteimpago';
 import {
   closeDb,
@@ -395,6 +397,102 @@ describe('vencimiento por impago: web y correo', () => {
     expect(getService(c.aMano.id)?.stopped_at).toBeTruthy();
     expect(negocioGet('SELECT * FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
     expect(negocioAll('SELECT * FROM cortes_impago_servicios WHERE workspace_id = ?', c.ws.id)).toHaveLength(0);
+  });
+
+  const suspenderYPagar = async (nombre: string, alPagar: () => void) => {
+    const c = cuentaConWeb(nombre);
+    dunningTick(Date.now());
+    await asentarCortes();
+    alPagar();
+    updateInvoice(c.factura.id, { status: 'paid', paid_at: Date.now() });
+    reactivateWorkspaceIfCurrent(c.ws.id);
+    await asentarCortes();
+    return c;
+  };
+  const deVuelta = (c: { ws: { billing_email: string | null } }) => correosA(c.ws.billing_email!).filter((e) => String(e.msg.subject).startsWith('Servicio reactivado'));
+
+  it('el cliente sabe que sus servicios han vuelto cuando ya han vuelto, una sola vez', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Panadería Alba', () => (mw.fallarSuspension = true));
+      // El correo sigue cerrado: todavía no se le dice nada.
+      expect(deVuelta(c)).toHaveLength(0);
+      mw.fallarSuspension = false;
+      await asentarCortes();
+      expect(c.cliente.suspended).toBe(false);
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(deVuelta(c)[0].msg.text).toContain('el acceso al correo');
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+      expect(listAudit({ limit: 50, action: 'reactivated_notice_sent' }).filter((a) => a.target_id === c.ws.id)).toHaveLength(1);
+    } finally {
+      mw.fallarSuspension = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si los servicios tardan días en volver, el cliente lo sabe ese día', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    const t0 = Date.now();
+    try {
+      const c = await suspenderYPagar('Vivero Sur', () => (mw.fallarSuspension = true));
+      mw.fallarSuspension = false;
+      vi.spyOn(Date, 'now').mockImplementation(() => t0 + 3 * DAY);
+      await asentarCortes();
+      expect(c.cliente.suspended).toBe(false);
+      expect(deVuelta(c)).toHaveLength(1);
+    } finally {
+      vi.mocked(Date.now).mockRestore?.();
+      mw.fallarSuspension = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si ese correo no sale, se repite cada hora durante un día y la administración lo ve', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    const ahora = vi.spyOn(Date, 'now');
+    try {
+      const c = await suspenderYPagar('Óptica Mar', () => (smtp.fallar = true));
+      const t0 = Date.now();
+      const alerta = () => listWorkspaceAlerts(c.ws.id).filter((a) => a.type === 'portal_mail_failed' && !a.resolved_at);
+      expect(alerta()).toHaveLength(1);
+      smtp.fallar = false;
+      await cortesImpagoTick();
+      expect(deVuelta(c)).toHaveLength(0); // aún no ha pasado una hora
+      ahora.mockImplementation(() => t0 + 3_700_000);
+      await cortesImpagoTick();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(alerta()).toHaveLength(0);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+
+      ahora.mockRestore();
+      const otra = await suspenderYPagar('Óptica Sol', () => (smtp.fallar = true));
+      const t1 = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => t1 + 25 * 3_600_000);
+      smtp.fallar = false;
+      await cortesImpagoTick();
+      expect(deVuelta(otra)).toHaveLength(0); // un día después ya no es noticia
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', otra.ws.id)).toBeUndefined();
+    } finally {
+      vi.mocked(Date.now).mockRestore?.();
+      smtp.fallar = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('sin los avisos de impago activados, o con el contrato terminado, no sale ese correo', async () => {
+    const sinAvisos = await suspenderYPagar('Zapatería Luz', () => undefined);
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Zapatería Rey', () => undefined);
+      expect(deVuelta(c)).toHaveLength(1);
+      const terminada = await suspenderYPagar('Zapatería Sur', () => negocioRun("UPDATE workspaces SET dunning_stage = 3 WHERE name = 'Zapatería Sur'"));
+      expect(terminada.cliente.suspended).toBe(false);
+      expect(deVuelta(terminada)).toHaveLength(0);
+    } finally {
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+    expect(deVuelta(sinAvisos)).toHaveLength(0);
   });
 
   it('un servicio que el operador arranca durante la suspensión no se toca al pagar', async () => {

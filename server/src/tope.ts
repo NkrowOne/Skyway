@@ -47,7 +47,7 @@ import {
 } from './quota';
 import { ConsumptionMode, PlanRow, ServiceConfig, ServiceRow, ServiceType, SubscriptionRow, WorkspaceRow } from './types';
 
-/** Límite mínimo de CPU por contenedor (núcleos): el mismo que admite Ajustes → Recursos. */
+/** Límite mínimo de CPU por contenedor (núcleos): el mismo que admite Ajustes del servicio → Recursos. */
 export const CPU_MINIMA = 0.1;
 /** Límite mínimo de RAM por contenedor (MB). */
 export const RAM_MINIMA_MB = 64;
@@ -431,7 +431,7 @@ export function guardaAlta(projectId: string, type: ServiceType, cfg: ServiceCon
  *
  * Si la configuración nueva llega sin un límite que el servicio tenía (un
  * camino que la reconstruye entera), se conserva el anterior: modifica `cfg`.
- * Quitarlo adrede desde Ajustes → Recursos lo rechaza antes la ruta, con su
+ * Quitarlo adrede desde Ajustes del servicio → Recursos lo rechaza antes la ruta, con su
  * mensaje.
  */
 export function guardaEdicion(serviceId: string, cfg: ServiceConfig): void {

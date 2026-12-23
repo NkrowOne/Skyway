@@ -28,6 +28,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import { solicitudesTick } from '../src/requests';
+import { leerCobros } from '../src/scheduler';
 import { sincronizarQonto } from '../src/transferencias';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { arrancarCon, contenido, cortesDe, diferencias } from './apagados';
@@ -46,6 +47,12 @@ vi.mock('../src/mailer', async (importOriginal) => {
     },
   };
 });
+/** Sin Docker, salvo en los casos que lo piden: no hay ningún contenedor que tocar. */
+const docker = vi.hoisted(() => ({ disponible: false }));
+vi.mock('../src/docker/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/docker/client')>()),
+  dockerAvailable: async () => docker.disponible,
+}));
 
 const DIA = 86_400_000;
 const COMIENZO = Date.UTC(2027, 1, 10, 10);
@@ -140,6 +147,7 @@ async function tareas(): Promise<void> {
   await espera();
   for (const pausa of [11 * 60_000, 7 * 3_600_000]) {
     vi.setSystemTime(Date.now() + pausa);
+    await leerCobros();
     await finesDeContratoTick(Date.now());
     billingAutomationTick(new Date());
     await espera();
@@ -158,6 +166,7 @@ const correoRepetido = (d: string) => /^sobra en (mail_log|altas_web_eventos): .
 async function probar(preparar: () => Promise<unknown>, operacion: () => Promise<{ status: number }>): Promise<{ cortes: number; fallos: string[] }> {
   arrancarCon(inicial);
   vi.setSystemTime(COMIENZO);
+  movimientos = [];
   await preparar();
   const cuando = Date.now();
   let estado = 0;
@@ -211,8 +220,9 @@ async function transferencia(quote: string): Promise<{ status: number }> {
   ];
   return { status: (await sincronizarQonto()).error ? 500 : 200 };
 }
-/** La tarea de facturación, sola. */
+/** La tarea de facturación, sola, después de leer los cobros. */
 async function ciclo(): Promise<{ status: number }> {
+  await leerCobros();
   billingAutomationTick(new Date());
   return { status: 200 };
 }
@@ -442,6 +452,27 @@ describe('Skyway se apaga a mitad de la facturación y del impago', () => {
     expect(r.fallos).toEqual([]);
     expect(cuenta(ia)).toMatchObject({ dunning_stage: 0, ai_suspended: 0 });
     expect(negocioGet('SELECT objetivo FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id)).toEqual({ objetivo: 'activo' });
+  });
+  it('sus servicios vuelven y el correo que se lo dice llega', async () => {
+    docker.disponible = true;
+    try {
+      const avisos = () => negocioAll("SELECT 1 FROM mail_log WHERE kind = 'services_active' AND subject LIKE 'Servicio reactivado%' AND status = 'sent'").length;
+      let vencida = '';
+      const r = await probar(
+        async () => {
+          await activo(ia, DIAS_HASTA_SUSPENDER + 1)();
+          await cortesImpagoTick();
+          vencida = pendiente(ia);
+        },
+        () => api('PATCH', `/api/invoices/${vencida}`, { status: 'paid', paymentMethod: 'bank_transfer' }),
+      );
+      expect(r.fallos).toEqual([]);
+      expect(r.cortes).toBeGreaterThan(5);
+      expect(avisos()).toBeGreaterThan(0);
+      expect(negocioAll('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', cuenta(ia).id)).toHaveLength(0);
+    } finally {
+      docker.disponible = false;
+    }
   });
 });
 

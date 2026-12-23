@@ -36,6 +36,7 @@ import {
   reservarPorConfirmar,
 } from './confirmaciones';
 import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import { lecturaDeCobros } from './cobroporconfirmar';
 import { cobrosRetiradosDe } from './cobroretirado';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
@@ -1618,6 +1619,13 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
   return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
 }
 
+/** El mismo presupuesto, otra vez a su correo (lo pide el cliente por WhatsApp). No cambia su estado ni su versión. */
+export async function reenviarPresupuesto(q: QuoteRow): Promise<{ ok: true } | { ok: false; error: string }> {
+  const r = await emailQuoteToClient(q, quotePublicUrl(q));
+  if (r.ok) addEvent(q.id, 'emailed', 'sistema', `Enviado a ${q.email}, a petición del cliente`, q.version);
+  return r;
+}
+
 async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensaje?: string; clave?: string } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
@@ -2652,6 +2660,9 @@ async function paymentRemindersTick(now: number): Promise<void> {
       }
       const c = acceptedContent(q);
       if (!pago.iban || !EMAIL_RE.test(c.email)) continue;
+      const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+      // Pudo pagar con el servidor parado: no se le reclama hasta haber leído los cobros.
+      if (lecturaDeCobros(factura ? [factura] : [], now) === 'esperar') continue;
       // Se cuenta ANTES de enviar: un tick que se solape no manda dos.
       if (negocioRun('UPDATE quotes SET payment_reminders = payment_reminders + 1, payment_reminder_at = ? WHERE id = ? AND payment_reminders = ? AND paid_at IS NULL', now, q.id, q.payment_reminders) !== 1) continue;
       const url = quotePublicUrl(q);

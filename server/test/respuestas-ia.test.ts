@@ -626,7 +626,7 @@ describe('contestar', () => {
     expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
     expect(await mal('Hola')).toBe('falta_firma');
     envioFalla = true;
-    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(502);
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(409);
     expect((await segura(id)).atendidaAt).toBeNull();
     envioFalla = false;
     envios.length = 0;

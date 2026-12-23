@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, PenLine } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { api } from '../../api';
 import { fecha } from '../../negocio';
 import { Button, ConfirmModal, ErrorState, Field, Modal, Skeleton, useToast } from '../ui';
@@ -75,9 +75,7 @@ export function FirmaAutomatica() {
   return (
     <section id="firma-automatica" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <PenLine size={15} className="text-acc-soft" aria-hidden /> Firma automática de contratos
-        </h2>
+        <h2 className="text-base font-semibold">Firma automática de contratos</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           Cuando un cliente acepta un presupuesto en línea, recibe su contrato de protección de datos ya firmado por Nubimio. Los contratos de despachos y de centros sanitarios, y los que tienen datos distintos, los prepara una persona.
         </p>

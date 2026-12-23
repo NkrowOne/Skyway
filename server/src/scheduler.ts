@@ -7,6 +7,8 @@ import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { conexionesTick } from './conexiones';
+import { sincronizarQonto } from './transferencias';
+import { repasarPagosStripe } from './routes/billing';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
@@ -57,6 +59,8 @@ const SYSTEM_BACKUP_DEDUPE = 'system:backup';
  * facturación, corte por impago— parado hasta reiniciar Skyway.
  */
 const BACKUP_DEADLINE_MS = 12 * 60_000;
+/** Lo que se espera al banco y a Stripe antes de seguir. Si no llega, la regla de impago ya no decide nada. */
+const COBROS_DEADLINE_MS = 60_000;
 
 function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boolean {
   if (now.getHours() < RUN_AFTER_HOUR) return false;
@@ -91,10 +95,18 @@ export async function systemBackupTick(now: Date): Promise<void> {
       title: 'Backup del panel fallido',
       message: `El backup diario de la base de datos de Skyway falló: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copia de seguridad del panel.',
+        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
   }
+}
+
+/**
+ * Lo cobrado, antes que nada que reclame, cancele o corte: si el servidor ha
+ * estado parado, el cliente pudo pagar mientras tanto.
+ */
+export async function leerCobros(): Promise<void> {
+  await withDeadline(Promise.allSettled([sincronizarQonto(), repasarPagosStripe()]), COBROS_DEADLINE_MS, 'La lectura de los cobros no ha terminado a tiempo');
 }
 
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
@@ -109,6 +121,11 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     cerrarMeses(nowDate.getTime());
   } catch (err: any) {
     log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
+  }
+  try {
+    await leerCobros();
+  } catch (err: any) {
+    log.warn(err?.message || String(err));
   }
   // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
   // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
+import { PaginaPestanas, PanelPestana, useSinGuardar } from '../components/ajustes/PaginaPestanas';
+import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
-import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
+import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -30,13 +33,8 @@ export default function AreaClientesPage() {
   useAncla();
 
   return (
-    <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        title="Área de clientes"
-        description="Conexión con la web pública, gestiones de los clientes y presupuestos."
-        className="mb-6"
-      />
-      <div className="flex flex-col gap-5">
+    <PaginaPestanas titulo="Área de clientes" pestanas={PESTANAS_AREA_CLIENTES}>
+      <PanelPestana clave="general">
         <Comprobacion
           perfil={perfil.data}
           portal={portal.data}
@@ -47,18 +45,30 @@ export default function AreaClientesPage() {
         />
         <AjustesPortal q={portal} />
         <Autoservicio q={portal} />
+      </PanelPestana>
+
+      <PanelPestana clave="claves">
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
+      </PanelPestana>
+
+      <PanelPestana clave="correos">
         <BuzonesCaptacion />
         <CorreosNegocios web={portal.data?.publicUrl} />
+      </PanelPestana>
+
+      <PanelPestana clave="contratos">
         <DocumentosLegales />
         <FirmaAutomatica />
         <CertificadosSupresion />
+      </PanelPestana>
+
+      <PanelPestana clave="presupuestos">
         <AjustesPresupuestos />
         <AjustesRecomendaciones />
-      </div>
-    </div>
+      </PanelPestana>
+    </PaginaPestanas>
   );
 }
 
@@ -104,7 +114,7 @@ function Comprobacion({
     },
     {
       ok: (claves ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de conexión',
+      texto: 'Clave de la web de Nubimio',
       detalle: 'La web pública la utiliza para comunicarse con Skyway.',
       to: '#claves',
       accion: 'Crear',
@@ -119,17 +129,19 @@ function Comprobacion({
     },
     {
       ok: (gestion ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de gestión',
-      detalle: 'Opcional. Panel de Nubimio.',
+      texto: 'Clave del panel de Nubimio',
+      detalle: 'Opcional. Gestión del negocio desde la web pública.',
       to: '#panel-nubimio',
       accion: 'Crear',
       opcional: true,
     },
   ];
   const pendientes = items.filter((i) => !i.ok && !i.opcional).length;
+  // Con todo hecho basta con decirlo: la lista solo sirve para completar lo que falta.
+  const hecho = !cargando && items.every((i) => i.ok);
   return (
     <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <div className={cx('flex flex-wrap items-center justify-between gap-2 px-4 py-3', !hecho && 'border-b border-line')}>
         <h2 className="text-base font-semibold">Lista de comprobación</h2>
         {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
       </div>
@@ -139,7 +151,7 @@ function Comprobacion({
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
         </div>
-      ) : (
+      ) : hecho ? null : (
         <ul className="divide-y divide-line">
           {items.map((i) => (
             <li key={i.texto} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -250,11 +262,10 @@ function LogoCorreos({ custom }: { custom: boolean }) {
 function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [d, setD] = useState<PortalSettings | null>(null);
+  // Solo lo que se ha cambiado: «Gestiones disponibles para el cliente» guarda en los mismos ajustes y lo escrito aquí no se pierde.
+  const [cambios, setCambios] = useState<Partial<PortalSettings>>({});
+  const d = q.data ? { ...q.data, ...cambios } : null;
   const [saved, flash] = useFlash();
-  useEffect(() => {
-    if (q.data) setD(q.data);
-  }, [q.data]);
 
   const esUrl = (v: string) => !v.trim() || /^https?:\/\/[^\s/]+[^\s]*$/.test(v.trim());
   const sinBarra = (v: string) => v.trim().replace(/\/+$/, '');
@@ -276,14 +287,16 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
     onSuccess: (r) => {
       if (r && typeof r === 'object' && 'publicUrl' in r) queryClient.setQueryData(['portal-settings'], r);
       queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      setCambios({});
       flash();
       toast('Ajustes del Área de clientes guardados', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(q.data);
-  const set = (patch: Partial<PortalSettings>) => setD((prev) => (prev ? { ...prev, ...patch } : prev));
+  const dirty = !!q.data && (Object.keys(cambios) as (keyof PortalSettings)[]).some((k) => (cambios[k] ?? '') !== (q.data[k] ?? ''));
+  useSinGuardar(dirty);
+  const set = (patch: Partial<PortalSettings>) => setCambios((antes) => ({ ...antes, ...patch }));
 
   return (
     <section id="portal" className="card scroll-mt-20">
@@ -356,7 +369,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
           </div>
           <div className="flex justify-end gap-2">
             {dirty && (
-              <Button variant="ghost" onClick={() => setD(q.data!)}>
+              <Button variant="ghost" onClick={() => setCambios({})}>
                 Descartar
               </Button>
             )}
@@ -967,6 +980,8 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(b.buzon ?? '');
+  useEffect(() => setBuzon(b.buzon ?? ''), [b.buzon]);
+  useSinGuardar(buzon.trim().toLowerCase() !== (b.buzon ?? ''));
   const [quitando, setQuitando] = useState(false);
   const { titulo, texto } = TEXTO_BUZON[b.uso];
   // Una credencial que sigue activa en Mailway no se puede callar: hay que revocarla allí.
@@ -988,7 +1003,6 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
     mutationFn: () => api.del<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}`),
     onSuccess: (r) => {
       setQuitando(false);
-      setBuzon('');
       poner(r);
       avisar('Buzón desconectado', r.sinRevocar);
     },
@@ -1016,14 +1030,16 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
           if (buzon.trim()) conectar.mutate();
         }}
       >
-        <Field label="Buzón en Mailway">
-          <input className="input" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-        </Field>
-        <Button type="submit" size="sm" loading={conectar.isPending} disabled={!buzon.trim()}>
+        <div className="w-full sm:w-72">
+          <Field label="Buzón en Mailway">
+            <input className="input" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+          </Field>
+        </div>
+        <Button type="submit" loading={conectar.isPending} disabled={!buzon.trim()}>
           {b.buzon ? 'Volver a conectar' : 'Conectar'}
         </Button>
         {b.buzon && (
-          <Button type="button" size="sm" variant="danger" onClick={() => setQuitando(true)}>
+          <Button type="button" variant="danger" onClick={() => setQuitando(true)}>
             Desconectar
           </Button>
         )}
@@ -1108,6 +1124,7 @@ function AjustesPresupuestos() {
   };
   const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.cancelUnpaidDays && !errs.notifyEmail;
   const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(aDraft(q.data));
+  useSinGuardar(dirty);
 
   const guardar = useMutation({
     mutationFn: () =>
@@ -1142,9 +1159,7 @@ function AjustesPresupuestos() {
   return (
     <section id="presupuestos" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <FileText size={15} className="text-acc-soft" aria-hidden /> Presupuestos
-        </h2>
+        <h2 className="text-base font-semibold">Presupuestos</h2>
         <p className="mt-0.5 text-xs text-subtle">Valores por defecto de los presupuestos nuevos.</p>
       </div>
       {q.isError ? (
@@ -1166,17 +1181,17 @@ function AjustesPresupuestos() {
               <input className="input" type="email" autoCapitalize="none" value={d.notifyEmail} onChange={(e) => set({ notifyEmail: e.target.value })} aria-invalid={!!errs.notifyEmail} />
             </Field>
           </div>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
-              <Segmented
-                size="sm"
-                label="Inicio de las cuotas y los servicios"
-                value={d.defaultStart}
-                onChange={(k) => set({ defaultStart: k })}
-                options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-              />
-            </Field>
-            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
+          <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
+            <Segmented
+              size="sm"
+              label="Inicio de las cuotas y los servicios"
+              value={d.defaultStart}
+              onChange={(k) => set({ defaultStart: k })}
+              options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
               <input
                 className="input tnum"
                 inputMode="numeric"
@@ -1185,20 +1200,20 @@ function AjustesPresupuestos() {
                 aria-invalid={!!errs.paymentReminderDays}
               />
             </Field>
+            <Field
+              label="Cancelar el pedido sin pagar (días)"
+              error={errs.cancelUnpaidDays}
+              hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
+            >
+              <input
+                className="input tnum"
+                inputMode="numeric"
+                value={d.cancelUnpaidDays}
+                onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
+                aria-invalid={!!errs.cancelUnpaidDays}
+              />
+            </Field>
           </div>
-          <Field
-            label="Cancelar el pedido sin pagar (días)"
-            error={errs.cancelUnpaidDays}
-            hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
-          >
-            <input
-              className="input tnum"
-              inputMode="numeric"
-              value={d.cancelUnpaidDays}
-              onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
-              aria-invalid={!!errs.cancelUnpaidDays}
-            />
-          </Field>
           <Field label="Al aceptar el cliente" group hint={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>
             <Segmented
               size="sm"
@@ -1232,21 +1247,26 @@ function AjustesPresupuestos() {
           <Field label="Condiciones por defecto">
             <textarea className="input min-h-28" value={d.defaultTerms} onChange={(e) => set({ defaultTerms: e.target.value })} />
           </Field>
-          <Field label="Condiciones de «Solo correo»" hint="Sustituyen a las anteriores en los presupuestos de correo sin web. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
-          </Field>
-          <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado. Vacías, vuelve el texto de Legal.">
-            <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
-          </Field>
+          <Plegado titulo="Condiciones de correo y de dominios">
+            <div className="flex flex-col gap-3.5">
+              <p className="text-xs text-subtle">Si dejas una vacía, se utiliza el texto predeterminado.</p>
+              <Field label="Condiciones de «Solo correo»" hint="En los presupuestos de correo sin web, en lugar de las condiciones por defecto.">
+                <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de «Solo correo» con dominio nuevo">
+                <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene.">
+                <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio.">
+                <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
+              </Field>
+              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">
+                <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
+              </Field>
+            </div>
+          </Plegado>
           <div className="flex justify-end gap-2">
             {dirty && (
               <Button variant="ghost" onClick={() => setD(aDraft(q.data!))}>
@@ -1299,9 +1319,7 @@ function DocumentosLegales() {
   return (
     <section id="documentos-legales" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <FileText size={15} className="text-acc-soft" aria-hidden /> Contrato de encargo y condiciones de dominios
-        </h2>
+        <h2 className="text-base font-semibold">Contrato de encargo y condiciones de dominios</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           El cliente los acepta con el presupuesto. Sin esa aceptación no se activan el correo, la web ni el dominio.
         </p>
@@ -1369,6 +1387,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
   const errVersion = version.trim() === '' || /^[0-9A-Za-z][0-9A-Za-z.-]{0,39}$/.test(version.trim()) ? null : 'Letras, números, puntos y guiones';
   const errUrl = url.trim() === '' || /^https:\/\/[^\s@]+$/.test(url.trim()) ? null : 'Debe empezar por https://';
   const dirty = version.trim() !== doc.version || url.trim() !== doc.url;
+  useSinGuardar(dirty);
   const valido = version.trim() !== '' && url.trim() !== '' && !errVersion && !errUrl;
   const refrescar = () => queryClient.invalidateQueries({ queryKey: ['legal-documentos'] });
 

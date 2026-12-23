@@ -49,7 +49,7 @@ import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { anioMadrid, diaMadrid, trimestreDe } from '../fechamadrid';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
-import { siActivo } from '../esperavigia';
+import { cuandoActivo, siActivo } from '../esperavigia';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
 import { diaDeImputacion } from '../librosregistro';
 import { lineaWhatsapp } from '../whatsappavisos';
@@ -63,6 +63,7 @@ import { parseProvision } from '../provision';
 import { fechaValida } from '../gastos';
 import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
+import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -2036,8 +2037,6 @@ export async function enlaceStripeFactura(
 
 /** Cada cuánto se pregunta a Stripe por las sesiones de facturas sin cobrar. */
 const REPASO_PAGOS_MS = 15 * 60_000;
-/** Sesiones que ya no pueden cobrar una factura (caducadas o con aviso dado): no se vuelve a preguntar. */
-const sesionesCerradas = new Set<string>();
 
 /**
  * Pregunta a Stripe por la sesión de cada factura emitida sin cobrar y concilia
@@ -2048,21 +2047,29 @@ const sesionesCerradas = new Set<string>();
 export async function repasarPagosStripe(): Promise<number> {
   const secret = getStripeSecretKey();
   if (!secret) return 0;
-  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC LIMIT 500").filter(
-    (f) => !sesionesCerradas.has(f.stripe_session_id!) && stripeAdmiteCuenta(f.workspace_id),
-  );
+  // Primero las que hace más que no se preguntan: con muchas abiertas, ninguna se queda sin turno.
+  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC")
+    .filter((f) => !sesionCerrada(f.stripe_session_id!) && stripeAdmiteCuenta(f.workspace_id))
+    .sort((a, b) => ultimaConsulta(a.stripe_session_id!) - ultimaConsulta(b.stripe_session_id!));
   let cobradas = 0;
+  let sinRespuesta = 0;
   for (const f of facturas.slice(0, 50)) {
     let sesion: StripeCheckoutSession;
     try {
       sesion = await retrieveStripeCheckout(secret, f.stripe_session_id!);
     } catch {
-      return cobradas; // Stripe no responde: se repite en el próximo repaso
+      // Una sesión que falla no deja sin mirar a las demás. Si fallan varias, Stripe no
+      // responde: se repite en el próximo repaso.
+      if (++sinRespuesta === 3) return cobradas;
+      continue;
     }
-    if (sesion.status === 'open') continue;
+    if (sesion.status === 'open') {
+      anotarConsulta(f.stripe_session_id!, false);
+      continue;
+    }
+    let cerrada = true;
     if (sesion.status === 'expired') {
       limpiarCobroEnCurso(f.id, sesion.id);
-      sesionesCerradas.add(sesion.id);
     } else if (sesion.paymentStatus === 'paid') {
       const r = conciliarCobroStripe({
         id: sesion.id,
@@ -2071,19 +2078,22 @@ export async function repasarPagosStripe(): Promise<number> {
         amount_total: sesion.amountTotal,
         currency: sesion.currency,
       });
-      if (r.result === 'pagada') cobradas++;
-      else sesionesCerradas.add(sesion.id); // ya hay un aviso para la administración
+      if (r.result === 'pagada') cobradas++; // si no, ya hay un aviso para la administración
     } else if (cobroDiferidoFallido(sesion)) {
       limpiarCobroEnCurso(f.id, sesion.id);
-      sesionesCerradas.add(sesion.id);
     } else {
       marcarCobroEnCurso(f.id, sesion.id);
+      cerrada = false;
     }
+    anotarConsulta(f.stripe_session_id!, cerrada);
   }
+  if (!sinRespuesta) anotarRepasoStripe();
   return cobradas;
 }
 
 export function iniciarRepasoPagosStripe(): void {
+  // Ya al arrancar: el aviso de un pago hecho con el servidor parado puede tardar horas en repetirse.
+  cuandoActivo(() => repasarPagosStripe().catch(() => undefined));
   setInterval(() => void siActivo(repasarPagosStripe).catch(() => undefined), REPASO_PAGOS_MS).unref();
 }
 
@@ -2094,7 +2104,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/invoices', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     // Los borradores (y sus notas) son trabajo interno del operador hasta que
     // se emiten: el propietario ve solo las facturas emitidas.
@@ -2122,7 +2132,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/invoices/generate', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     // Si hay un periodo ya CERRADO sin facturar, se factura ese (es el que toca y
     // el que avanza el ancla); si no, se genera la previsión del periodo en curso.
     // Sin esta distinción, una previsión que se solapa con el periodo cerrado
@@ -2153,7 +2163,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/invoices', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const plan = contractedPlan(ws);
     const profile = getBillingProfile();
     const cycle = currentCycle(ws);

@@ -4,7 +4,8 @@
  * la plantilla de Nubimio, y a la dirección de la solicitud, nunca a otra.
  */
 import crypto from 'crypto';
-import { BrandMail, EMAIL_RE, canSendMail, saludoCorreo, sendBrandMail } from './brandmail';
+import { BrandMail, EMAIL_RE, saludoCorreo, sendBrandMail } from './brandmail';
+import { getMailTransport, mailwayReady } from './correo';
 import { RequestRow, marcarRespondida } from './requests';
 import { EnvioRespuestaError, comprobarTexto, respuestaDeMarca, vistaDeRespuesta } from './respuestamarca';
 
@@ -13,7 +14,8 @@ const extra = (r: RequestRow): Partial<BrandMail> => ({ workspaceId: r.workspace
 /** El texto con el que se abre la respuesta y si se puede enviar. */
 export const respuestaInicial = (r: RequestRow): { texto: string; puedeEnviar: boolean } => ({
   texto: `${saludoCorreo(r.name)}\n\n\n\nUn saludo,\nEl equipo de Nubimio`,
-  puedeEnviar: canSendMail() && EMAIL_RE.test(r.email),
+  // Sale solo por Mailway: el SMTP de respaldo no cuenta.
+  puedeEnviar: getMailTransport() === 'mailway' && mailwayReady() && EMAIL_RE.test(r.email),
 });
 
 export const vistaDeSolicitud = (r: RequestRow, texto?: string): { html: string } => vistaDeRespuesta(texto ?? respuestaInicial(r).texto, extra(r));
@@ -32,6 +34,6 @@ export async function responderSolicitud(r: RequestRow, texto: string): Promise<
     // Con el SMTP de respaldo saldría de otra dirección.
     sinRespaldo: true,
   });
-  if (!res.ok) throw new EnvioRespuestaError('envio', `No se ha enviado. ${res.error}`, 502);
+  if (!res.ok) throw new EnvioRespuestaError('envio', `No se ha enviado. ${res.error}`);
   marcarRespondida(r.id);
 }

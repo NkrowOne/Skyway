@@ -65,7 +65,7 @@ export default function AiUsagePage() {
             ))}
           </section>
           <p className="mt-3 text-xs text-subtle">
-            La venta de los modelos cobrados por catálogo es una estimación con el primer tramo del producto; la factura usa los medidores. Los modelos cobrados por coste y margen se facturan con una línea por modelo.
+            La venta de los modelos cobrados por catálogo es una estimación: la factura utiliza el consumo medido.
           </p>
         </>
       )}

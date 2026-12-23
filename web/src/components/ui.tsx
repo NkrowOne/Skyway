@@ -588,7 +588,8 @@ export function Field({
   const Rotulo = group ? 'legend' : 'span';
   return (
     <Envoltorio className="block min-w-0">
-      <Rotulo className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
+      {/* 18 px, el alto de una etiqueta «Configurado»: así el campo de al lado queda a la misma altura */}
+      <Rotulo className="mb-1.5 flex min-h-[18px] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
       {children}
       {error ? (
         <span className="mt-1 flex items-center gap-1 text-xs text-err">
@@ -678,7 +679,8 @@ export function EditorBar({
     <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
         <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-        <span className="truncate">{dirtyLabel}</span>
+        {/* En un móvil estrecho no cabe junto a los dos botones: queda el punto, y el texto para el lector de pantalla */}
+        <span className="line-clamp-2 leading-4 max-[379px]:sr-only">{dirtyLabel}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
         {dirty && onDiscard && (
@@ -789,8 +791,14 @@ export function Skeleton({ className }: { className?: string }) {
 const FOCUSABLES =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Si el panel que contiene la ventana está a la vista. Las de una pestaña que se oculta sin
+ * desmontarse se retiran con ella y vuelven al abrirla: con «Atrás» se quedaban encima de otra.
+ */
+export const PanelVisible = createContext(true);
+
 export function Modal({
-  open,
+  open: pedida,
   onClose,
   title,
   children,
@@ -811,6 +819,7 @@ export function Modal({
    */
   dirty?: boolean;
 }) {
+  const open = useContext(PanelVisible) && pedida;
   // Presencia: el modal permanece montado durante la animación de salida.
   const { mounted, closing } = usePresence(open, 220);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
@@ -1052,26 +1061,34 @@ export function ConfirmModal({
 }
 
 // ---------- Tabs ----------
+/** Identificadores de una pestaña y de su panel, para relacionarlos. */
+export const idsPestana = (key: string) => ({ pestana: `pestana-${key}`, panel: `panel-${key}` });
+
 /** Tabs 13px con subrayado de 2px animado (transición de left/width). */
 export function Tabs({
   tabs,
   active,
   onChange,
   enPagina,
+  conPanel,
   className,
 }: {
-  tabs: { key: string; label: string }[];
+  /** `pendiente`: la pestaña tiene cambios sin guardar, y se marca aunque esté abierta otra. */
+  tabs: { key: string; label: string; pendiente?: boolean }[];
   active: string;
   onChange: (key: string) => void;
   /** Bajo el título de una página: la primera pestaña empieza en su misma vertical. */
   enPagina?: boolean;
+  /** Cada pestaña abre un panel con `idsPestana`: el lector de pantalla los relaciona. */
+  conPanel?: boolean;
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const mascara = useDesborde(listRef);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
-  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian.
-  const tabKeys = tabs.map((t) => t.key).join('|');
+  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian. El punto de «sin guardar»
+  // ensancha la suya y desplaza las siguientes.
+  const tabKeys = tabs.map((t) => (t.pendiente ? `${t.key}*` : t.key)).join('|');
 
   useLayoutEffect(() => {
     const c = listRef.current;
@@ -1079,21 +1096,46 @@ export function Tabs({
     if (!c || !el) return;
     // La marca de la pestaña activa es el guion del logo: corto y bajo el
     // principio de la etiqueta, no una raya de lado a lado.
-    const { paddingLeft, paddingRight } = getComputedStyle(el);
-    const izquierda = parseFloat(paddingLeft);
-    setBar({ left: el.offsetLeft + izquierda, width: Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight)) });
+    const colocar = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(el);
+      const izquierda = parseFloat(paddingLeft);
+      const left = el.offsetLeft + izquierda;
+      const width = Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight));
+      setBar((b) => (b?.left === left && b.width === width ? b : { left, width }));
+    };
+    colocar();
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
-    // con muchas pestañas), sin arrastrar el scroll de la página.
-    const left = el.offsetLeft;
-    const right = left + el.offsetWidth;
-    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
-    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth + 12, behavior: 'smooth' });
+    // con muchas pestañas), sin arrastrar el scroll de la página. Con 12 px a cada lado, fuera del borde desvanecido.
+    const left = el.offsetLeft - 12;
+    const right = el.offsetLeft + el.offsetWidth + 12;
+    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth, behavior: 'smooth' });
+    // En la primera visita la fuente llega después de pintar y mueve las pestañas: la marca va detrás.
+    const cambios = new ResizeObserver(colocar);
+    cambios.observe(el);
+    return () => cambios.disconnect();
   }, [active, tabKeys]);
+
+  // Flechas, Inicio y Fin mueven el foco; Intro o la barra espaciadora abren la pestaña. Abrirla al
+  // pasar por ella llenaría el historial del navegador, porque muchas viven en la dirección.
+  const moverFoco = (e: React.KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt y flecha es «Atrás» en el navegador.
+    const i = tabs.findIndex((t) => t.key === (e.target as HTMLElement).dataset.tabKey);
+    const destino = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (i < 0 || destino === undefined) return;
+    e.preventDefault();
+    const { key } = tabs[(destino + tabs.length) % tabs.length];
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-tab-key="${CSS.escape(key)}"]`)?.focus();
+  };
+
+  // Una sola parada del tabulador: la pestaña abierta.
+  const conFoco = tabs.some((t) => t.key === active) ? active : tabs[0]?.key;
 
   return (
     <div
       ref={listRef}
       role="tablist"
+      onKeyDown={moverFoco}
       style={mascara}
       className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line [scrollbar-width:none]', !enPagina && 'px-2', className)}
     >
@@ -1101,8 +1143,11 @@ export function Tabs({
         <button
           key={t.key}
           data-tab-key={t.key}
+          id={conPanel ? idsPestana(t.key).pestana : undefined}
           role="tab"
           aria-selected={active === t.key}
+          aria-controls={conPanel && active === t.key ? idsPestana(t.key).panel : undefined}
+          tabIndex={conFoco === t.key ? 0 : -1}
           onClick={() => onChange(t.key)}
           className={cx(
             // La fila desplaza en horizontal y recorta lo que sobresale: el
@@ -1113,6 +1158,7 @@ export function Tabs({
           )}
         >
           {t.label}
+          {t.pendiente && <span role="img" aria-label="(cambios sin guardar)" className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warn align-middle" />}
         </button>
       ))}
       {bar && (

@@ -131,6 +131,11 @@ const estadoSchema = z.object({
   borradoCorreo: campo(z.boolean()),
   /** El host ya guarda la contraseña de las copias: cambiarla dejaría ilegibles las existentes. */
   contrasenaGuardada: campo(z.boolean()),
+  /**
+   * Las que abren las copias además de la del servidor (`segunda-contrasena.sh`). Ausente con unas
+   * herramientas anteriores, y con «otras» en null hasta que el host lee el repositorio.
+   */
+  segundaContrasena: campo(z.object({ otras: campo(numero), etiqueta: campo(texto(60)), desde: campo(fecha) })),
   programacion: campo(
     z.object({
       activa: campo(z.boolean()),
@@ -561,6 +566,8 @@ export type PeticionCopias =
       retencion?: RetencionCopias;
       cifrado: CifradoCopias;
     }
+  | { accion: 'segunda-contrasena'; operacion: 'anadir' | 'cambiar'; etiqueta: string; cifrado: Pick<CifradoCopias, 'contrasena'> }
+  | { accion: 'segunda-contrasena'; operacion: 'quitar' }
   | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; borradoCorreo?: boolean; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
 
 /** Lo que se escribe en `peticiones/<id>.json` (formato del host). */
@@ -600,6 +607,7 @@ export function hayFicheroKit(): boolean {
 
 export const ALERTA_COPIAS_ATRASADAS = 'copias_externas_atrasadas';
 export const ALERTA_COPIAS_FALLIDAS = 'copias_externas_fallidas';
+export const ALERTA_COPIAS_CONTRASENA = 'copias_externas_contrasena';
 
 const DEDUPE_ATRASO = 'system:copias-externas:atrasadas';
 const dedupeFallo = (id: string) => `system:copias-externas:fallida:${id}`;
@@ -658,6 +666,24 @@ function avisarFallo(estado: EstadoCopias): void {
     dedupeKey: dedupeFallo(ultima.id),
   });
   setSetting(MARCA_FALLO, ultima.id);
+}
+
+const TEXTO_CONTRASENA = { anadir: 'añadir', cambiar: 'cambiar', quitar: 'quitar' } as const;
+
+/**
+ * Quién abre las copias cambia: se avisa siempre, y al pedirlo, sin esperar al
+ * host. Con una sesión robada, alguien podría añadir la suya sin que se notara.
+ */
+export function avisarSegundaContrasena(operacion: keyof typeof TEXTO_CONTRASENA, email: string, etiqueta: string | null): void {
+  fireAlert({
+    severity: 'warning',
+    type: ALERTA_COPIAS_CONTRASENA,
+    title: `Copias externas: petición para ${TEXTO_CONTRASENA[operacion]} la segunda contraseña`,
+    message: `${email} ha pedido ${TEXTO_CONTRASENA[operacion]} la segunda contraseña de las copias externas${etiqueta ? ` («${etiqueta}»)` : ''}.`,
+    explanation:
+      'Si no has sido tú, cambia tu contraseña de Skyway, que cierra las demás sesiones, y revisa la segunda contraseña en ' +
+      'Ajustes → Copias externas. Quien la tenga y llegue a las copias puede leerlas.',
+  });
 }
 
 interface Atraso {

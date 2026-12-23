@@ -80,7 +80,7 @@ import { confirmsDeletion } from '../purge';
 import { isWorkspaceActive } from '../quota';
 import { listQuotes, quoteSummary } from '../quotes';
 import { rateLimit } from '../ratelimit';
-import { listRequests } from '../requests';
+import { correosPorSolicitud, listRequests } from '../requests';
 import { saldosDeFacturas } from '../saldofacturas';
 import { bytesSitio, publicarWeb } from '../sitioacceso';
 import { borrarRuta, esBasura, escribirArchivo, listarSitio, normalizarRuta } from '../sitios';
@@ -544,7 +544,10 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       };
     });
 
-    scope.get('/api/agentes/solicitudes', async () => ({ solicitudes: listRequests().map(vistaSolicitud) }));
+    scope.get('/api/agentes/solicitudes', async () => {
+      const correos = correosPorSolicitud();
+      return { solicitudes: listRequests().map((r) => vistaSolicitud(r, correos.get(r.id))) };
+    });
     scope.get('/api/agentes/altas', async (req) => ({ altas: listAltas({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaAlta) }));
     scope.get('/api/agentes/trabajos', async (req) => ({ trabajos: listProvisionJobs({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaTrabajo) }));
 

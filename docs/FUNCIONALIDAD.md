@@ -96,6 +96,7 @@ server/src/
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
   cobroporconfirmar.ts  pagos que quizá ya se han hecho y no constan: con uno no se suspende ni se cancela
+  sesionesstripe.ts     cuándo contestó Stripe por última vez a cada sesión de pago; solo lo de este arranque
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
@@ -340,6 +341,7 @@ web/src/
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
   conexiones.ts, pages/Conexiones.tsx  «Conexiones» (`/connections`, §6.10.1)
+  components/ajustes/            pestañas de «Ajustes» y «Área de clientes», y las secciones «Sistema», «Copias de seguridad del panel» y «Cuentas de GitHub de los clientes»
   components/useAncla.ts         lleva a la sección de un enlace (`/settings#correo`) aunque la pantalla aún se esté cargando
   components/AislamientoRed.tsx  Ajustes → Aislamiento de red: interruptor, servicios pendientes y proyectos de plataforma
   components/CopiasExternas.tsx  copias externas en S3: estado, copias, kit y órdenes para restaurar (Ajustes)
@@ -1451,13 +1453,19 @@ supresión, en ese orden:
   `{ confirm, closed, request }` la cierra o la vuelve a abrir, y `request` (fecha y vía)
   queda en la actividad (`contrato_recepcion_admin`). Lo aplica Mailway
   (`receptionClosed`, si declara `features.receptionClosed`) y se repite cada 10 minutos
-  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Al deshacer el
+  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Si todos los
+  dominios de la cuenta ya reciben en otro proveedor (`recepcionExterna`, que mide Mailway),
+  se cierra a los tres días (`cerrarSiRecibeFuera`, cada hora; desde cuándo, en
+  `correo_fuera_at`): con los buzones abiertos, lo que otros clientes escriban a esa
+  dirección se quedaría aquí. Si uno vuelve, o al abrirla una persona, se cuenta de nuevo; si
+  Mailway no responde, no se cierra. Al deshacer el
   fin vuelve a abrirse, también si la cuenta queda suspendida por impago.
 - **Qué cuenta como volver**: un presupuesto aceptado o una cuota contratada después del fin
   (`HA_VUELTO`, en `legal.ts`). Aceptar un documento legal suelto, no: con el contrato
   terminado ni se ofrece ni se admite (`409 contract_ended`).
 - El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
-  descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
+  descargar sus datos (cuentan desde el aviso, que sale al empezar el día siguiente al fin; es la
+  misma fecha que se anunció, `descargaPrevista`), cómo pedir los mensajes de sus buzones y el código de traslado de
   sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
   antes si lo pide por escrito. Un aviso que no sale se repite cada hora
   (`contratos_fin.aviso_at`) y, pasada la primera, está en «Pendiente» (`fin_contrato_sin_aviso`).
@@ -1640,7 +1648,7 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
   solo suma lo que cada servicio declara) y es donde quedan las cuentas que ya
   existían: al actualizar no se frena a nadie. Las gates de módulo se aplican de verdad a
   propietarios y miembros (el admin las traspasa): bases de datos, consola de
-  datos, archivos, backups, terminal, réplicas, dominios y conectores de GitHub.
+  datos, archivos, backups, terminal, réplicas, dominios y cuentas de GitHub.
 - **Token de Cloudflare del operador**: lo guarda el administrador (Ajustes →
   Cloudflare o `tools/cloudflare.ts`) y da acceso a **sus** zonas. Solo se usa
   en peticiones de un administrador (cookie o token `sky_` de un admin): para
@@ -1774,7 +1782,7 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
   un id de otra cuenta responde 404 como si no existiera y no cambia nada.
   Activar el correo de una cuenta y ver su actividad en Mailway son solo de
   administración.
-- **Autoservicio (`selfService`)**: en Ajustes → Área de clientes
+- **Autoservicio (`selfService`)**: en «Área de clientes»
   (`PUT /api/portal-admin/settings`), tres interruptores, todos activos por
   defecto: `ai` (crear claves de IA), `mail` (buzones y alias) y `team` (personas
   con acceso). Con uno apagado, las escrituras de esa área responden
@@ -2258,7 +2266,7 @@ Railway, y el despliegue y el resolutor aplican la regla al leer: un servicio
 guardado con el orden antiguo publica el principal correcto en el siguiente
 despliegue. Reordenar no es añadir ni quitar: ni el DNS automático (§7.13) ni la
 comprobación de `domainsBase` lo cuentan como cambio, y el enrutado de Traefik
-sigue atendiendo todos los dominios. Ajustes → Dominios enseña la lista en ese
+sigue atendiendo todos los dominios. Ajustes del servicio → Dominios enseña la lista en ese
 orden con el chip «Principal» en el primero (con dos dominios o más).
 
 **Pareja con o sin www.** Una web pública responde con y sin www, así que la
@@ -2799,7 +2807,7 @@ publicar hasta pulsar «Publicar».
   cuota de disco, deploy y backup fallidos, copias externas atrasadas
   (`copias_externas_atrasadas`: la última correcta tiene más de 26 h con la
   copia diaria activa) o fallidas (`copias_externas_fallidas`, una vez por
-  copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
+  copia) y cada cambio de su segunda contraseña (`copias_externas_contrasena`); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
   clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
   nunca se devuelve.
   - **Una alerta por problema**: mientras dura, no se repite. La de CPU o memoria
@@ -2807,11 +2815,16 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
     ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+    El correo que falla a ratos sigue la misma regla, con una hora desde que se
+    cerró (`reabrirAlerta`). Lo que se comprueba cada pocos minutos y avisa por
+    correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
+    incidencia, no uno por comprobación.
   - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
     5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
-    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+    texto las dejan atrás, o cuando la web se vuelve a leer bien; la de una versión
+    nueva sin clientes que avisar, a las 24 horas.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
@@ -2918,9 +2931,10 @@ publicar hasta pulsar «Publicar».
   operaciones nuevas. La UI vive en «Cuentas y clientes» con medidores de cuota en
   vivo. Detalle de datos en §3, seguridad en §4 y API en §7.2.1.
 - **Multi-empresa y usuarios/roles**: proyectos por cliente; admins, propietarios y miembros.
-- **Conectores de GitHub por proyecto**: cada cliente conecta su cuenta (token)
-  y asigna sus repos a los servicios con selector de repo y rama; el admin ve y
-  revoca todos los conectores desde Ajustes. Sin conector se usa el token global.
+- **Cuentas de GitHub por proyecto** (`connectors` en la API): cada cliente
+  conecta la suya (token) y asigna sus repos a los servicios con selector de repo
+  y rama; el admin las ve todas y las elimina en Ajustes → Cuentas de GitHub de
+  los clientes. Sin una cuenta se usa el token global.
 - **Correo (Mailway)**: Skyway se conecta con la instancia de Mailway del
   operador (Ajustes → Correo (Mailway)) mediante un **token de gestión de administrador**
   y, desde el botón «Correo» de cada proyecto, permite activar el correo con
@@ -3468,7 +3482,7 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
 
 Referencia completa en **[AREA-CLIENTES.md](AREA-CLIENTES.md)**. La web pública
 habla con Skyway de servidor a servidor por `/api/portal/*` con una clave
-`skp_…` (Ajustes → Área de clientes). Esa clave solo abre esas rutas y nunca el
+`skp_…` (Área de clientes → Claves). Esa clave solo abre esas rutas y nunca el
 resto de la API. El cliente accede con un enlace de un solo uso que recibe por
 correo y ve sus presupuestos, facturas, servicios, correo y consumo de IA (a
 precio de venta). Desde ahí salta a su panel de Skyway o de Mailway con un
@@ -3476,7 +3490,7 @@ ticket de un solo uso; los saltos nunca valen para la administración.
 
 Además de leer, el propietario puede gestionar desde ahí sus claves de IA, sus
 buzones y alias y su equipo (§6.6), ver su actividad (§6.7) y pedir ampliaciones
-del catálogo (§6.4). Cada área se puede apagar en Ajustes → Área de clientes
+del catálogo (§6.4). Cada área se puede apagar en «Área de clientes»
 (`selfService`, visible en `features.selfService` de `GET /api/portal/ping`).
 
 Pago con tarjeta: si Stripe está configurado, el cliente pide él mismo el enlace
@@ -3786,7 +3800,7 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
   en «Área de clientes» y en cada pasada del planificador, y solo escribe si
   algo cambia. Solo hay una presentación a la vez (`cuentaTick`): la que
   llega durante otra la espera y se repite con los ajustes nuevos. Sin URL
-  pública del panel (`SKYWAY_DOMAIN` o Ajustes → Área de clientes) no hay
+  pública del panel (`SKYWAY_DOMAIN` o «Área de clientes») no hay
   nada que guardar.
 - **Salida encadenada**: al cerrar sesión, cambiar la contraseña, o cuando la
   administración elimina a un usuario, le cambia el perfil o le restablece la
@@ -4256,7 +4270,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos y si está reservado. Sin remitente ni asunto |
+| `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos, si está reservado y `solicitud` (la petición del cliente, por el código del asunto). Sin remitente ni asunto |
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
 | `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
@@ -4432,7 +4446,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, buzones que no
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que
+  vuelve sin entregar (el que falló y salió después no cuenta), buzones que no
   cuadran con los contratados (§6.6), IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
@@ -4569,7 +4584,7 @@ seguir: repetir no duplica nada.
   pone la misma línea a 0 €. Un producto de pago único se cobra una sola vez.
 - **Dominio nuevo**: se proponen nombres `.com` y `.es` libres (`nombresdominio.ts`)
   con un botón por nombre. Solo se compra tras el cobro y solo el que elige el
-  cliente, con un tope (Ajustes → Dominios, 15 € por defecto). Uno más caro se
+  cliente, con un tope (Ajustes → Compra de dominios, 15 € por defecto). Uno más caro se
   ofrece solo si es más corto o encaja mejor, y se compra tras cobrar la
   diferencia en otro presupuesto. La elección se reserva con una sola
   actualización atómica (`… WHERE estado = 'esperando_dominio' AND dominio IS NULL`)
@@ -4671,7 +4686,7 @@ seguir: repetir no duplica nada.
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
 - **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
-- **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
+- **Ajustes** (Ajustes → Compra de dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)
   los puede cambiar también la clave de gestión (`PUT /api/registrador/limites`);
@@ -4737,8 +4752,11 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
-    repite cada 6 horas. Pasados 30 días de la caducidad, la cuota se cancela y se avisa de la factura que
-    sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
+    repite cada 6 horas. Terminado el plazo de recuperación (10 días tras caducar en
+    los `.es`, 30 en los `.com`), la cuota se cancela y se avisa de la factura que
+    sigue sin cobrar. Si solo cobra ese dominio (`esFacturaDeUnDominio`), no se
+    reclama: la administración emite su rectificativa, como dice el correo al cliente
+    (Legal, 23-12-2026). Si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -4779,9 +4797,20 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     mano en su panel (hasta 40 días después de caducar).
   - Sin cobro, nada se renueva. A 15 días de caducar se avisa una vez a la
     administración (`notifyAdmin`: alerta y correo). Si
-    el pago llega antes de caducar o en los 30 días siguientes, se renueva (en
+    el pago llega antes de caducar o dentro del plazo de recuperación, se renueva (en
     Cloudflare, a mano desde la víspera);
-    después, el periodo queda `caducado` y la alerta se cierra.
+    después, el periodo queda `caducado` y la alerta se cierra. El plazo es de 10
+    días en los `.es` (Dondominio): después el registro elimina el dominio y queda
+    libre. En los `.com` (Cloudflare) es de 30, cuando deja de funcionar.
+  - Antes de reclamar el pago o de dar el dominio por perdido se leen los cobros
+    (`lecturaDeCobros`): el cliente pudo pagar con el servidor parado.
+  - Al caducar sin cobrar, un correo al cliente con la fecha límite para pagar, un
+    día antes de que termine el plazo (`caducado_avisado_at`). Antes se pregunta al
+    registrador: si ya consta renovado o trasladado, no se le dice que ha caducado.
+    Va a una dirección que no sea del propio dominio, porque deja de recibir, ni un
+    buzón cerrado por impago; lo segundo vale también para el aviso de los 15 días.
+    Si no se le puede avisar, lo sabe la administración, una vez. Con los servicios
+    terminados no sale: ya tuvo sus dos avisos y no hay factura que pagar.
   - Con los servicios terminados (baja o impago), dos avisos al titular, a 45 y a
     15 días de caducar (Legal: con 15 no da tiempo a trasladarlo), sin precios ni
     otros servicios; con facturas sin cobrar, dicen que puede trasladarlo igual.
@@ -4835,8 +4864,9 @@ pagos diferidos que ya estaban en curso se siguen conciliando con
 ### 6.13 Transferencias con Qonto (`qonto.ts`, `transferencias.ts`, `cobro.ts`)
 
 El cobro tiene dos proveedores (`metodosDeCobro()` en `cobro.ts`): Stripe para
-la tarjeta y la transferencia al IBAN de Ajustes → «Cobro por transferencia».
-Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
+la tarjeta y la transferencia al IBAN de Contabilidad → Ajustes → «Cobro por
+transferencia». Si esa cuenta es de Qonto y está conectada, los ingresos se
+cuadran solos.
 
 - **Conexión** (Contabilidad → Ajustes → «Transferencias con Qonto»): el
   identificador y la clave secreta de la clave de API de Qonto (Ajustes →
@@ -4846,7 +4876,8 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   clave de `registrador-secrets.key`, fuera de la base de datos).
   Al guardar se prueba con `GET /v2/organization` y se elige la cuenta del
   IBAN de las facturas (si no está, la principal en euros, con aviso).
-- **Lectura**: cada 10 minutos (`iniciarRepasoQonto`) se piden los ingresos
+- **Lectura**: al arrancar, antes de cada ciclo de facturación (`leerCobros`, en
+  `scheduler.ts`) y cada 10 minutos (`iniciarRepasoQonto`) se piden los ingresos
   completados de esa cuenta desde la última lectura menos 15 minutos de
   solape (`GET /v2/transactions`, `side=credit`, por `updated_at`). Es la vía
   principal: funciona aunque el aviso falle.
@@ -4891,7 +4922,7 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
 
-### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
+### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
 
 Los clientes hablan con Nubimio por WhatsApp. El bot (un servicio aparte,
 desplegado en Skyway, que recibe el webhook de Meta y llama a la IA) no guarda
@@ -4923,7 +4954,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
 - **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
   nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
-  confirmar el código, ficha, IA, proponer y confirmar acciones, derivar,
+  confirmar el código, ficha, historial, servicios, visitas, documento, IA,
+  proponer y confirmar acciones, derivar,
   avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
   firma } }`: el cuerpo crudo del webhook en base64 y su
   `X-Hub-Signature-256`. Skyway comprueba el HMAC SHA-256 con el secreto de la
@@ -4940,8 +4972,9 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   `401 prueba_invalida`, otro mensaje o contenido `403 prueba_no_corresponde`,
   más de 10 minutos `403 prueba_caducada`, reutilizada `409 prueba_usada`.
   La prueba nunca se guarda ni se registra (puede llevar el PIN).
-- Acciones (`enlace_pago`, `transferencia`, `elegir_dominio`,
-  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`):
+- Acciones (`enlace_pago`, `elegir_dominio`,
+  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
+  `contratar`, `cambio_web`, `aviso_transferencia`):
   se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
   los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
   estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
@@ -4953,10 +4986,59 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   contraseña** (sin `enlace_contrasena`, veto de Ciberseguridad): el bot
   ofrece una persona o el Área de clientes. Una acción pendiente de un tipo
   retirado responde `410`.
+- **Contratar** (`contratar {servicio}`) nunca cobra ni activa nada: crea la
+  misma solicitud que «Ampliar servicios» del Área de clientes
+  (`pedirAmpliacion`, `ampliaciones.ts`), con los productos del catálogo y el
+  origen WhatsApp. Si todos se ofrecen en el Área y los presupuestos
+  automáticos están activados, devuelve el enlace del presupuesto; si no, lo
+  prepara una persona. `cambio_web {texto}` registra una solicitud de cambio
+  con las palabras del cliente. Entre las dos, 5 confirmadas por cuenta y día
+  (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
+  hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
+  pendiente hasta que llega el ingreso.
+- **Fotografías de un cambio**: al confirmar `cambio_web`, la solicitud recibe un
+  código (`requests.referencia`, «CAMBIO-7K4Q»), y el bot pide enviar las
+  fotografías por correo con ese código en el asunto. La dirección es
+  `correoCambios` (Ajustes → WhatsApp); vacía, el correo de ayuda. Tiene que ser un
+  buzón que Skyway lea (§6.9.2). Al leerlo, `solicitudDelCorreo` une el correo a su
+  solicitud (`captacion_respuestas.solicitud_id`) solo si el dominio está
+  comprobado (DMARC) y es el correo de la solicitud o el de facturación de la cuenta: el
+  código no es un secreto. Además, la solicitud sigue abierta, tiene menos de 30
+  días y no pasa de 5 correos; con dos códigos no se une. No se descarga ningún archivo. La alerta nombra el
+  código, y `GET /api/agentes/solicitudes` devuelve `codigo` y `correos`.
+- **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
+  el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
+  producto o está inactivo, el servicio no se ofrece. Es lo único que se
+  responde a un número sin cuenta: son precios públicos.
+- **Lo que no pasa por Meta** (Legal, 23-12-2026; `whatsappprivacidad.ts`): su
+  norma no admite documentos de identidad, tarjetas ni cuentas completas. Ni el
+  PDF de una factura o de un presupuesto ni el IBAN salen por el chat: la
+  transferencia se consulta en el Área de clientes. Los números de cuenta, de
+  tarjeta, DNI y NIE que escribe el cliente se sustituyen por «[dato retirado]»
+  antes de guardarlos y antes de la IA.
+- **Facturas y presupuestos** (`documento`): solo facturas emitidas y presupuestos
+  enviados de la cuenta, con un enlace o en PDF al correo de la cuenta (nunca a
+  uno escrito en el chat). Uno por mensaje del cliente (consume la prueba), 10
+  correos por cuenta y día (`409 tope_documentos`) y con su apunte en la
+  auditoría. Lo ajeno, un borrador o lo que no existe responde lo mismo
+  (`404 no_encontrado`).
+- **Buzones y alias**: solo con el contrato de encargo 1.3 o posterior aceptado y
+  vigente (`admiteBuzones`). Sin él, la ficha del bot lleva `correo: null` y
+  `correoEnArea: true`, y sus acciones responden `409 correo_en_area`.
+- **Lo que contesta una persona**: `POST /ia` aplica al mensaje y a lo que escribió
+  el cliente en el historial el filtro del correo (`motivoAMano`, con el nombre de
+  la cuenta). Si da un motivo, responde `motivo: 'persona'`, no gasta un uso y el
+  bot deriva la conversación.
+- **Historial** para la IA: los 10 últimos mensajes de las últimas 24 horas y
+  posteriores a la vinculación del número, sin los que solo llevan cifras
+  (códigos).
+- **Visitas**: totales de 30 días de las webs de la cuenta que miden visitas;
+  nunca direcciones ni nada de una persona.
 - Topes de IA (`POST /ia`, antes de cada uso de la IA): por número y día de
   Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
   (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
-  `{ permitido }` (y `motivo`: `numero`, `global` o `no_verificado`); al
+  `{ permitido, texto }` (`texto`, el mensaje que puede leer la IA) o `{ permitido:
+  false, motivo }` (`numero`, `global`, `no_verificado` o `persona`); al
   agotar el global, un aviso a la administración al día.
 - PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
   redactado («pin ······») y Skyway redacta además cualquier texto del número
@@ -4992,15 +5074,19 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 
 | Ruta (clave `skw_`, prefijo `/api/whatsapp/bot`) | Qué hace |
 |---|---|
-| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`). |
+| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`), la dirección de la web (`webUrl`) y el correo de ayuda (`correoAyuda`). |
 | `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
 | `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
 | `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
 | `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
-| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, altas, dominios, correo. |
-| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, motivo? }`. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo. |
+| `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
+| `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
+| `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, masVistas }] }`. |
+| `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', como: 'correo'\|'enlace', id }` → `{ texto, url?, boton? }`. |
+| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
-| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez. |
+| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
@@ -5212,16 +5298,27 @@ booleanos, igual que el token de GitHub).
 | Cobros | `cobros` | pendiente de cobro, vencido y dentro de plazo, y las facturas por cobrar ordenadas por vencimiento | `ver=vencidas` |
 | Clientes | `clientes` | facturado, cobrado, pendiente y vencido por cliente | — |
 | IA | `ia` | gateway de IA, beneficio por modelo y proveedores, fuera del día a día | `#gateway`, `#margen`, `#proveedores` |
-| Ajustes | `ajustes` | datos de la empresa, numeración e impuestos, cobro por transferencia, Stripe, facturación automática, vencimiento e impago y correo saliente; cada sección se guarda por separado | `#empresa`, `#impuestos`, `#banco`, `#qonto`, `#stripe`, `#automatizacion`, `#impago`, `#correo` |
+| Ajustes | `ajustes` | datos de la empresa, numeración e impuestos, cobro por transferencia, Stripe, facturación automática, vencimiento e impago y servidor SMTP; cada sección se guarda por separado | `#empresa`, `#impuestos`, `#banco`, `#qonto`, `#stripe`, `#automatizacion`, `#impago`, `#correo` |
 
 Un ancla sin `tab` abre su pestaña (`/accounting#correo` lleva a Ajustes →
-«Correo saliente»; también valen `#smtp`, `#correo-saliente`, `#iban`, `#banco`,
+«Servidor SMTP»; también valen `#smtp`, `#correo-saliente`, `#iban`, `#banco`,
 `#gateway-ia`…), de modo que los enlaces antiguos a `/accounting` siguen
 funcionando. La tabla de anclas está en `contabilidad.ts` (`destinoAncla`), junto
 con el resto de la lógica sin React (estado visible de cada factura, filtros,
 orden de los cobros, «Para hacer» y validación del IBAN), que cubre
 `web/test/contabilidad.test.ts`. Ver, editar, rectificar y anular una factura
 siguen en la ficha de su cuenta (Facturación).
+
+**«Ajustes» y «Área de clientes», en pestañas.** «Ajustes» (`/settings`) tiene «Dominios»,
+«Correo y avisos», «GitHub y claves», «Copias» y «Servidor»; «Área de clientes» (`/client-area`),
+«General», «Claves», «Correos», «Contratos» y «Presupuestos». Un enlace nombra la sección
+(`/settings#correo`, `/client-area#buzones`) y su pestaña sale de la tabla de
+`web/src/components/ajustes/pestanas.ts`; `?tab=` abre una pestaña entera. Una sección nueva se
+apunta en esa tabla. Una pestaña abierta no se desmonta al pasar a otra: lo escrito sin guardar sigue
+ahí, su pestaña lleva un punto (`useSinGuardar`, que llama cada formulario con su botón de guardar) y
+sus ventanas se retiran con ella; lo comprueba `scripts/pantallas/pestanas.mjs`. Un mensaje que envía a
+un ajuste lo nombra por su título («Ajustes → Canal de avisos») y, si es de un servicio, «Ajustes del
+servicio → Recursos»: lo comprueba `web/test/enlaces-internos.test.ts`.
 
 **Libros registro** (`librosregistro.ts`). Un Excel con las hojas
 `EXPEDIDAS_INGRESOS` y `RECIBIDAS_GASTOS` de la plantilla oficial de 2026, para
@@ -5478,7 +5575,11 @@ o arrancado a mano durante la suspensión, no se toca), y solo se reactiva un
 cliente de Mailway que suspendió el impago. Si el contenedor ya no existe (alguien
 ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
 (despliegue `sin-contenedor`, desde su imagen o, si también falta, desde su
-commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
+commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`.
+Cuando ya ha vuelto todo, el cliente recibe un correo que se lo dice (con
+`emailOnOverdue`, como los avisos que cierra; `cortes_impago.vuelta_at`): si no
+sale, se repite cada hora durante un día. Tras una cancelación no se envía, porque
+el contrato ha terminado y lo que sigue lo acuerda una persona. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
 (`contract_ended` si el corte es por fin de contrato, §3.3; la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
@@ -5536,9 +5637,17 @@ pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
 `overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
+**Antes de reclamar o de cortar se leen los cobros** (`lecturaDeCobros`, en
+`cobroporconfirmar.ts`): cada ciclo empieza leyendo Qonto y las sesiones de
+Stripe, y una etapa, también la primera, solo avanza con una lectura completa
+hecha **después de arrancar** y hace menos de 15 minutos (30 en la sesión de
+Stripe de sus facturas). Si el servidor ha estado parado, o ha fallado la red, el
+cliente pudo pagar mientras tanto; sin esa lectura se espera al ciclo siguiente,
+sin alerta. Lo mismo vale para la cancelación de un pedido sin pagar y para sus
+recordatorios de pago.
 **Con un pago por confirmar no hay corte** (`cobroporconfirmar.ts`): antes de
 suspender o cancelar se comprueba si hace más de un día que no se leen los
-ingresos de Qonto, si Stripe tiene un pago de esas facturas en curso, si ha
+ingresos de Qonto o que Stripe no contesta, si Stripe tiene un pago de esas facturas en curso, si ha
 llegado una transferencia que no cuadra pero cubre lo pendiente, o si el
 cliente ha notificado la suya hace menos de siete días. En esos casos espera y
 lanza la alerta interna `overdue_unconfirmed`. Un pago de menos no detiene el
@@ -5946,6 +6055,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. Con `drive`, `driveToken`, `driveClienteId` y `driveClienteSecreto` son obligatorios (cliente de Google propio, docs/COPIAS.md §1.6). La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
 | POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?, borradoCorreo?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |
+| POST | `/system/copias-externas/segunda-contrasena` | admin + session | `{operacion: 'anadir'\|'cambiar', contrasena, etiqueta, actual}` o `{operacion: 'quitar', actual}` → 202 `{ok, peticion}`: otra contraseña que abre las mismas copias (docs/COPIAS.md §9.4). `actual` es la de la cuenta de quien lo pide; `contrasena`, de 20 a 128 caracteres, viaja cifrada para el host, que no la guarda. El resultado, en `estado.segundaContrasena` (`{otras, etiqueta, desde}`) y en `estado.ultimaPeticion`. Límite de 10 cada 15 minutos. 400 `peticion_no_valida` o `invalid_password`; 409 `segunda_contrasena` (ya hay una, o no hay ninguna), `copias_no_instaladas`, `copias_no_preparadas` o `copias_ocupadas`. Audita `copias_externas_segunda_contrasena` (o `…_segunda_rechazada`) y crea la alerta `copias_externas_contrasena` |
 | PUT | `/system/copias-externas/repositorios` | admin + session | `{repositorios: ['propietario/repositorio', …]}` (20 como máximo) → `{ok, repositorios}`: los que guarda la copia diaria además de los que se despliegan (docs/COPIAS.md §2.4). Los nuevos se comprueban con la conexión de GitHub del operador. 400 `repositorios_no_validos` o `repositorio_sin_acceso`. Audita `copias_externas_repositorios` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
 | GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
@@ -6500,7 +6610,7 @@ printf '%s' "$TOKEN_MWT" | docker exec -i skyway node server/dist/tools/mailway.
 # (stdout: {"ok":true,"zones":N}; un token en los argumentos se rechaza sin leer nada):
 printf '%s' "$CF_TOKEN" | docker exec -i skyway node server/dist/tools/cloudflare.js conectar
 
-# Aviso por los canales de Ajustes → Alertas, como «Enviar notificación de prueba»; el texto
+# Aviso por los canales de Ajustes → Canal de avisos, como «Enviar notificación de prueba»; el texto
 # va como argumento (stdout: {"ok":true,"channels":["discord"],"failures":[]}; sin canales, código 0):
 docker exec skyway node server/dist/tools/aviso.js --nivel error --titulo "Actualización automática" --mensaje "…"
 
@@ -6713,7 +6823,7 @@ reintenta hasta que haya otro commit nuevo; `skyway update` a mano sí.
 estado sano. Si antes de empezar el panel no responde o Traefik está detenido,
 no aplica nada ni arranca nada (alguien puede haberlo detenido a propósito, por
 ejemplo para restaurar la base de datos) y termina con código 1; si lo detuvo
-una actualización cortada, sí sigue. Avisa por los canales de Ajustes → Alertas
+una actualización cortada, sí sigue. Avisa por los canales de Ajustes → Canal de avisos
 con `aviso.js` (sin canales, no envía nada): un aviso breve de información al
 actualizar («Skyway se ha actualizado a la versión X (commit abc1234).») y uno
 de error, con el motivo, cuando no se aplica, cuando se vuelve atrás y cuando la
