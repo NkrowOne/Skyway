@@ -572,12 +572,15 @@ const RESPUESTAS_SUELTAS = 5;
  * Lo que han escrito negocios y clientes a los buzones que lee Skyway. Un negocio
  * que muestra interés tiene su propio asunto: no se le contesta hasta que se
  * aprueba la respuesta. Lo demás se atiende en la misma lista, en un solo asunto.
+ * Lo automático (códigos, altas en otros servicios) no espera respuesta: va
+ * aparte y nunca es urgente, para que no tape a una persona.
  */
 function recogerRespuestas(ahora: number): Borrador[] {
   const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at ASC');
   const interesados = filas.filter((f) => f.slug && muestraInteres(f));
   const sueltas = interesados.length <= RESPUESTAS_SUELTAS ? interesados : [];
-  const resto = filas.filter((f) => !sueltas.includes(f));
+  const automaticos = filas.filter((f) => f.categoria === 'automatico');
+  const resto = filas.filter((f) => !sueltas.includes(f) && !automaticos.includes(f));
   const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion');
   const items = sueltas.map(
     (f): Borrador => ({
@@ -593,11 +596,11 @@ function recogerRespuestas(ahora: number): Borrador[] {
       desde: f.recibida_at,
     }),
   );
-  if (resto.length === 0) return items;
-  const desde = resto[0].recibida_at;
-  return [
-    ...items,
-    {
+  /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
+  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso === 'soporte') ? 'soporte' : 'negocios');
+  if (resto.length > 0) {
+    const desde = resto[0].recibida_at;
+    items.push({
       id: 'respuestas:sin_atender',
       tipo: 'respuestas_sin_atender',
       grupo: 'ventas',
@@ -605,11 +608,26 @@ function recogerRespuestas(ahora: number): Borrador[] {
       titulo: resto.length === 1 ? '1 mensaje de correo sin atender' : `${resto.length} mensajes de correo sin atender`,
       detalle: `De negocios o clientes. ${resto.length === 1 ? 'Recibido' : 'El más antiguo, recibido'} ${hace(desde, ahora)}. Se responde en el panel de Nubimio, en Captación → Respuestas.`,
       cuenta: null,
-      enlace: '/client-area#buzones',
+      enlace: `/client-area?ver=${apartado(resto)}#buzones`,
       accion: 'Ver los mensajes',
       desde,
-    },
-  ];
+    });
+  }
+  if (automaticos.length > 0) {
+    items.push({
+      id: 'respuestas:automaticas',
+      tipo: 'respuestas_sin_atender',
+      grupo: 'ventas',
+      gravedad: 'info',
+      titulo: automaticos.length === 1 ? '1 mensaje automático por revisar' : `${automaticos.length} mensajes automáticos por revisar`,
+      detalle: 'Códigos y avisos de otros servicios. No esperan respuesta.',
+      cuenta: null,
+      enlace: `/client-area?ver=${apartado(automaticos)}&clase=automaticas#buzones`,
+      accion: 'Ver los mensajes',
+      desde: automaticos[0].recibida_at,
+    });
+  }
+  return items;
 }
 
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */

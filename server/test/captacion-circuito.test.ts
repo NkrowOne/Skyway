@@ -431,7 +431,7 @@ describe('buzones de captación y soporte', () => {
       'No queremos cambiar de web.', 'Ya tenemos quien nos lleva la web.', 'Estamos contentos con la que tenemos.', 'No es para nosotros.', 'Lo hemos hablado y no vamos a seguir.',
       'Hemos decidido no hacerlo.', 'Declinamos la oferta, un saludo.', 'No ens interessa, gràcies.', "No m'interessa, moltes gràcies.", 'Non nos interesa, grazas.', 'Ez zaigu interesatzen, eskerrik asko.',
       'No me molestéis más.', 'No insistáis.', 'Sacadme de esta lista.', 'Borradme.', 'Olvidadme.', 'Olvidaos de nosotros, por favor.',
-      'Buenos días:\n\nMuchas gracias por el trabajo, es muy bonito. No necesitamos web.\n\nUn saludo,\nAna López\nBar López · 910 000 000', 'No, muchas gracias. No me llaméis.', 'Gracias, pero no. ¿Me confirmáis la baja?',
+      'Buenos días:\n\nMuchas gracias por el trabajo. No necesitamos web.\n\nUn saludo,\nAna López\nBar López · 910 000 000', 'No, muchas gracias. No me llaméis.', 'Gracias, pero no. ¿Me confirmáis la baja?',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
     for (const t of [
       // Quedan para la IA o una persona: no son rotundos, dicen otra cosa o son una queja.
@@ -446,8 +446,61 @@ describe('buzones de captación y soporte', () => {
     ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
     // Un mensaje enorme no detiene el servidor.
     const antes = Date.now();
-    for (const t of ['gracias '.repeat(20_000) + 'x', 'no ' + 'gracias '.repeat(20_000) + 'x', 'no '.repeat(20_000) + 'x', 'no necesitamos web ' + 'un saludo '.repeat(20_000) + 'x']) pideBaja('Re: Su web', t);
-    expect(Date.now() - antes).toBeLessThan(1000);
+    for (const t of ['gracias '.repeat(20_000) + 'x', 'no ' + 'gracias '.repeat(20_000) + 'x', 'no '.repeat(20_000) + 'x', 'no necesitamos web ' + 'un saludo '.repeat(20_000) + 'x',
+      ...['a@', '@', ' ', '1 ', '(', 'Ana ', 'un ', '. ', 'no. ', '\n ', 'correo ', '910 ', 'confirm '].map((s) => `No, gracias.\nUn saludo\n${s.repeat(50_000)}x`), 'no gracias '.repeat(15_000) + 'x', 'gracias por todo '.repeat(10_000) + 'x', 'no. '.repeat(40_000) + 'x', 'confirm '.repeat(20_000) + 'x',
+    ]) pideBaja('Re: Su web', t);
+    expect(Date.now() - antes).toBeLessThan(2000);
+  });
+
+  // Auditoría, 23-12-2026 (A-33): con una lista de palabras que «salvan» el mensaje siempre faltaba alguna.
+  it('un «no» solo da de baja si se conoce todo lo que lo acompaña: quien dice que sí no pierde su propuesta', () => {
+    for (const t of [
+      'No nos hace falta cambiar nada. Está genial.', 'No hace falta cambiar nada, nos la quedamos.', 'No hace falta. La cogemos tal cual.', 'No necesito nada. La compro.',
+      'No necesitamos nada. Aceptamos la propuesta.', 'No, gracias. La versión con reservas está bien así. Aceptamos.', 'No quiero nada. Bueno, los 200 euros me parecen bien, seguimos.',
+      'No queremos web nueva. Correo sí.', 'No necesitamos web. El correo con nuestro dominio, sí que nos vendría bien.', 'No nos hace falta web.\nCorreo profesional sí.',
+      'No necesito web. Tengo que cambiar el correo.', 'No queremos cambiar de web. El correo lo cambiaríamos.', 'Ya tenemos quien nos lleva la web. El correo nos da problemas.',
+      'Ya tenemos quien nos lleva la web. Le paso vuestro mensaje.', 'Ya tenemos quien nos lleva la web. Se lo reenvío, a ver qué dice.',
+      'Estamos contentos con nuestra web. El correo no nos funciona.', 'Estoy contenta con mi web actual. La vuestra está mejor hecha.',
+      'No es para nosotros. Es para la tienda de mi hermana, que no tiene web.', 'No es para mí. Os paso el correo de mi socio.', 'No, gracias a vosotros. Empezamos el lunes.',
+      'No, gracias. A vosotros. Cuándo empezamos', 'Lo siento, no. He tardado en contestar. Aceptamos.', 'No, no. No me molesta. Seguid.', 'No no. Al contrario, muy bien.',
+      'Mejor no. Mejor la segunda opción.', 'Que no. Que la de la portada verde.', 'Que no se vea el teléfono. El resto, bien.',
+      'No vamos a seguir con la empresa actual. Contratamos con vosotros.', 'No vamos a seguir. Con la empresa anterior. Con vosotros empezamos en enero.',
+      'Hemos decidido no seguir con nuestro proveedor. Hacemos la web con vosotros.', 'Lo hemos hablado y no vamos a contratarlo. Este mes. En febrero sí.',
+      'Lo hemos hablado y no vamos a hacerlo hasta febrero.', 'Lo hemos pensado y no vamos a seguir hasta ver el contrato.', 'Declinamos la oferta. El correo solo lo contratamos.',
+      'No insistáis. Ya he firmado.', 'No nos interesa. El dominio .com. Con el .es vale.', 'No gracias, prefiero transferencia', 'No, gracias. Prefiero pagar por transferencia.',
+      'No, gracias. Con tres páginas llega.', 'No gracias\nLa foto de portada cambiadla y listo', 'No quiero la propuesta en PDF. En la web la he leído y vale.',
+      'No quiero la oferta de correo. La web la contrato.', 'No quiero otra web. Esta misma.', 'No quiero otra propuesta. Esta vale, firmamos.', 'No necesito otra propuesta. Con esta seguimos.',
+      'No necesitamos otra web. Con esta es suficiente, seguid.', 'No me hace falta otra web. La que habéis hecho está muy bien.', 'No me hacen falta. Las fotos ya las tengo.',
+      'No nos hace falta nada. Está todo. Procedemos.', 'No quiero nada. De lo que pone en opcionales. Lo básico.',
+      'Olvidaos de mí. Hablad con mi mujer, que es la que lleva la tienda: 600 000 000.', 'Olvidaos de nosotros. Es broma, la web está muy bien.', 'Molestad cuando queráis. Interesada.',
+      'Non me interesa. O correo. A web, si.', 'No ens interessa. El correu. La web, sí.', 'No, gracias, ya he visto el precio. Vale.', 'Lo siento, no. Hoy no. Mañana os contesto.',
+      'No. Todavía no he podido verla. Esta semana la miro.', 'No gracias. De momento. En marzo lo vemos.', 'No nos interesa. Ahora. En verano, puede.',
+      'No nos hace falta ahora. Después de Semana Santa hablamos.', 'Gracias, no. Ahora mismo estamos de reforma. Abrimos en marzo.', 'No voy a seguir con Movistar. Con vosotros, vale.',
+      'No, gracias. Un saludo. Firmamos el lunes.', 'No, gracias. Un saludo.\nFirmamos', 'No. Feliz año. Empezamos el 7', 'No, gracias. Felices fiestas. Nos la quedamos.',
+      'No necesitamos nada más. Un saludo', 'No, gracias.\nAna López\nEl correo sí nos interesa', 'No, gracias.\nAna López\nPD: el correo sí', 'No, gracias.\nUn saludo\nP.D. Llamadme en marzo',
+      'No, gracias. No me llaméis por la tarde.', 'No, gracias. No me escribáis a este correo, mejor a info@bar.es', 'No, gracias. Confirmadme el precio.', 'NO GRACIAS\nACEPTO LA PROPUESTA',
+      'No, gracias\nAcepto', 'No, gracias\nVale', 'No. Vale.', 'No. Perfecto así.', 'No, gracias. Ya tenemos web y queremos cambiarla.', 'Estamos contentos con la web. No necesitamos nada.',
+      'Estamos contentos con la web.', 'Gracias por la propuesta. Nos la quedamos.', 'Gracias por la propuesta.', 'Muchas gracias por el trabajo.', 'Ya tenemos web.', 'No quiero otra propuesta.',
+      'No, gracias. Un saludo, Marta. Firmamos.', 'No, gracias. Un saludo y hablamos el lunes', 'No nos interesa el correo. La web sí. Un saludo', 'No, gracias. 200 euros me parece bien.',
+      'No nos interesa. Un saludo\nAna\nPasaos el martes por el bar', 'No, gracias. Os llamo yo.', 'no. la quiero', 'No. Gracias a vosotros', 'No me interesa la oferta. Me interesa la web.',
+      'No interesado en el correo, web sí', 'Perdona, no. Si.', 'No, gracias. Disculpad, me equivoqué de correo.', 'No, gracias. Enviado desde mi iPhone. La web sí.',
+      'No gracias.\n\nEnviado desde mi iPhone\n\n¿Y si solo quiero el correo?', 'No, gracias.\nEnviado desde mi iPhone\nPerdón, sí que la quiero',
+      'No, gracias.\n\nAna López\nEnviado desde mi iPhone\nLa compro', 'No, gracias.\nEnviado desde mi iPhone, pero la quiero', 'No, gracias.\n\nUn saludo\nEste correo sí me interesa',
+      'No, gracias.\nSaludos\nLa información me ha gustado', 'No, gracias.\nCompro La Web', 'No, gracias.\nContrato Firmado', 'No gracias\nBuena Idea',
+    ]) expect(pideBaja('Re: Propuesta de web para Bar Prueba', t), t).toBe(false);
+    for (const t of [
+      'No insistas más, por favor.', 'Muchas gracias, pero no.', 'No, gracias. Ya tenemos web. Un saludo, Marta. Bar Prueba. Calle Mayor 1.',
+      'Buenos días:\n\nMuchas gracias por vuestro interés, pero no nos hace falta.\n\nUn saludo,\nPepe', 'Hola, no nos interesa. Gracias por pensar en nosotros.', 'No quiero web',
+      'No quiero ninguna web, gracias', 'Buenas tardes, hemos decidido no contratarlo. Gracias.', 'No, no me interesa nada.', 'Quitadme de esta lista.', 'Saquenme de su lista', 'No molesten más',
+      'No nos molestéis más, por favor.', 'Olvídate de mí.', 'Bórreme', 'Eliminadme, por favor.', 'Rechazo la propuesta.', 'Rechazamos su oferta. Gracias.', 'Moltes gràcies, però no.',
+      'Eskerrik asko, baina ez.', 'Non, grazas.', 'No, gràcies.', 'No me hace falta, gracias', 'No nos hace falta ninguna web',
+      'No, no y no.', 'No. Gracias.', 'No, gracias. Felices fiestas.', 'No nos interesa. Feliz año, Carmen', 'Hola Eduardo, no nos interesa, gracias.',
+      'Buenos días Eduardo:\n\nNo nos interesa.\n\nSaludos cordiales\n\nCarmen Ruiz\nGerente', 'No, gracias.\nAna López',
+      'No, gracias\n\nAna López\nBar López\nTel. 910 000 000\nwww.barlopez.es\ninfo@barlopez.es\n\nAVISO LEGAL: si no es el destinatario, elimine este mensaje.',
+      'No nos interesa. Ya tenemos web. Gracias.', 'Hola. Gracias por la propuesta. No nos interesa. Un saludo', 'Os lo agradezco, pero no.', 'Lo siento, no me interesa.',
+      'Lo sentimos, no estamos interesados. Saludos.', 'Gracias por pensar en nosotros, pero no nos hace falta. Un abrazo', 'No, gracias, ya tenemos web', 'No gracias.\n\nEnviado desde mi iPhone',
+      'Estamos contentos con nuestra web actual, gracias', 'No nos interesa. Un saludo, Marta Ramos', 'No, gracias.\nUn saludo\nMarta\n28901 Getafe',
+    ]) expect(pideBaja('Re: Propuesta de web para Bar Prueba', t), t).toBe(true);
   });
 
   it('distingue una baja de lo que no lo es', () => {
@@ -463,7 +516,8 @@ describe('buzones de captación y soporte', () => {
       'Soy del Bar López. No me escribáis más.', 'No estamos interesados. Un saludo.', 'No, gracias.', 'Les ruego que no me contacten.', 'Borren mis datos.',
       'No deseo recibir más correos suyos.', 'No quiero publicidad', 'No vuelvan a escribir a este correo.', 'BAJA BAJA BAJA', 'Dejen de molestar.',
       'Not interested, please remove me.', 'No quiero saber nada de esto, no me escribáis.', 'Ya tenemos web, no nos interesa.', 'No nos interesa la web, gracias por escribir.',
-      'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone',
+      'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone', 'No, gracias.\n\nObtener Outlook para Android', 'No me interesa.\n\nAviso legal: este mensaje es confidencial.', 'No, gracias.\nEnviado desde mi iPhone\n\nAna López\nTel. 910 000 000',
+      'No, gracias.\n\nUn saludo,\nMarta\n\nEste mensaje es confidencial y va dirigido solo a su destinatario. Si no lo es usted, avise.',
       'No quiero más correos.', 'Basta ya de correos.', 'No me interesa en absoluto.', 'No necesitamos nada, gracias.', 'Quite mi dirección de su lista, por favor.',
       'Le agradecería que no me escribiera más.', 'No nos interesa ninguna web.', 'Déjenme en paz.', 'No me manden propaganda.', 'Estoy harto de estos correos, no quiero recibir ninguno.',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
@@ -544,7 +598,7 @@ describe('cierre', () => {
   };
 
   it('con el buzón sin leer o un correo sin identificar no se cierra ninguna', async () => {
-    oportunidad('callado', 'presentada', {}, 31 * DIA);
+    oportunidad('callado', 'presentada', {}, 61 * DIA);
     maqueta('callado');
     jmap.caido = true;
     await respuestasCaptacionTick();
@@ -557,12 +611,12 @@ describe('cierre', () => {
     expect(docker.borrados).toEqual([]);
   });
 
-  it('a los 30 días sin respuesta pasa a rechazada y se retira la maqueta; las demás siguen', async () => {
+  it('a los 60 días sin respuesta pasa a rechazada y se retira la maqueta; las demás siguen', async () => {
     await atenderTodo();
-    oportunidad('reciente', 'presentada', {}, 29 * DIA);
-    oportunidad('contesto', 'presentada', {}, 40 * DIA);
+    oportunidad('reciente', 'presentada', {}, 59 * DIA);
+    oportunidad('contesto', 'presentada', {}, 70 * DIA);
     await call('POST', '/api/captacion/oportunidades/contesto/respondio', con(claveLee), {});
-    oportunidad('con-presupuesto', 'presentada', {}, 40 * DIA);
+    oportunidad('con-presupuesto', 'presentada', {}, 70 * DIA);
     await call('POST', '/api/captacion-admin/oportunidades/con-presupuesto/presupuesto', admin(), {});
     for (const s of ['reciente', 'contesto', 'con-presupuesto']) maqueta(s);
     docker.disponible = false;

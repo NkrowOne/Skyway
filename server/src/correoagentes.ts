@@ -485,6 +485,23 @@ export function clasificarMensaje(f: FilaRespuesta, categoria: Categoria): void 
 }
 
 /**
+ * Un agente tampoco puede cerrar un mensaje reservado: las solicitudes de datos
+ * tienen plazo legal y dejarían de verse sin que nadie las contestara
+ * (Ciberseguridad y Legal, 23-12-2026). Lo que ya leyó la IA pasó antes por las
+ * mismas reglas; lo demás se lee ahora.
+ */
+export async function exigirNoReservado(f: FilaRespuesta): Promise<void> {
+  if (f.ia_motivo === 'datos' || f.ia_motivo === 'legal' || f.ia_motivo === 'delicada') throw reservado(f, f.ia_motivo);
+  if (f.categoria === 'datos') throw reservado(f, 'datos');
+  if (f.atendida_at || f.ia_estado === 'hecha') return;
+  const c = await leerDe(f);
+  if (esPropio(c) || esDeProveedor(c)) return;
+  const { texto, otra } = cuerpo(c);
+  const reserva = reservaDe(f, c, `${texto}\n${otra}`);
+  if (reserva) throw reservado(f, reserva);
+}
+
+/**
  * Da por atendido un aviso automático o lo vuelve a dejar pendiente. Lo que
  * escribe una persona lo cierra una persona, o quien lo contesta (Legal).
  */

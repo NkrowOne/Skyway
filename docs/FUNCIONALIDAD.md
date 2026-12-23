@@ -112,6 +112,7 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
@@ -1427,7 +1428,8 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    que no queda ningún cliente de la cuenta.
 2. **Proyectos**: `purgeProject` de cada uno (sin Docker, pendiente).
 3. **Datos**: se borran las personas (y con ellas sesiones, llaves, códigos y
-   enlaces), WhatsApp, las claves de IA, los avisos y los ZIP de sus
+   enlaces), WhatsApp, las claves de IA, los avisos, los de la administración que
+   la nombran (`avisosdecuenta.ts`) y los ZIP de sus
    exportaciones (con una en preparación, `409 export_in_progress` al pedirla); se vacían los datos
    personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
    con sus versiones y eventos), `mail_log` (también los correos anteriores a la
@@ -3903,7 +3905,10 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   cuándo salió, y el que falla se repite (`avisoseguro.ts`).
 - Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
   urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
-  hasta cinco; los demás van juntos (`respuestas_sin_atender`).
+  hasta cinco; los demás van juntos (`respuestas_sin_atender`). Los que la IA da
+  por automáticos (códigos, altas en otros servicios) van en otra fila, que nunca
+  es urgente. Lo que llega a `abuse@`, `security@` o `seguridad@` no pasa por la
+  IA: se avisa siempre, aunque lo envíe un programa.
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
@@ -3923,18 +3928,20 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
   por un asunto de ausencia.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
-  pide o lo rechaza sin matices: «no me interesa») se registra sola, aunque no se
+  pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
   sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
-- Las formas corteses de decir que no («no, muchas gracias», «ya tenemos quien nos
-  lleva la web», también en catalán, gallego y euskera) son frases enteras
-  (`RECHAZO_CORTES`) y solo valen si nada de lo demás que escribe puede ser
-  interés (`PUEDE_INTERESAR`). Las leen la IA o una persona, a propósito: las que
-  no son rotundas («de momento no», «no lo vemos») y las quejas («esto es spam»,
-  «no he pedido esto»), que hay que conocer.
+- Un «no» a la propuesta (`RECHAZO`: «no, muchas gracias», «ya tenemos quien nos
+  lleva la web», también en catalán, gallego y euskera) solo da de baja si **todo**
+  lo que lo acompaña se conoce: saludo, gracias, otro «no», la pregunta por la baja,
+  la despedida y la firma (`rechaza`). Con cualquier otra frase («No necesito nada.
+  La compro.») lo lee la IA o una persona: una baja de más retira la propuesta y
+  nace atendida, así que nadie la vería (Auditoría, A-33). Tampoco dan de baja, a
+  propósito, lo que no es rotundo («de momento no», «no lo vemos») ni las quejas
+  («esto es spam», «no he pedido esto»), que hay que conocer.
 - Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
   lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
   (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
@@ -3983,11 +3990,11 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
-| `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
+| `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. Si el mensaje es reservado, `423`: lo cierra una persona con la ruta de arriba. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
 | `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones ni textos. No exige `lee_respuestas`: la orden de envío la usa y no necesita leer respuestas. |
 | `GET /api/captacion-admin/buzones` | Administrador: estado de los tres buzones. |
@@ -4037,7 +4044,7 @@ panel de Nubimio.
   (`POST /api/workspaces/:id/dominios-trasladados`).
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
-  copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
+  copiada en la cuenta del cliente. A los 60 días de presentarla sin respuesta ni
   presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
   de captación no se ha leído bien en las últimas 24 horas o hay un correo
   posterior sin identificar, no se cierra ninguna. De baja, en la pasada siguiente:
@@ -4594,7 +4601,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 
 Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_in`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
-`dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
+`dunning_mail_suspended|resumed`, `dunning_service_stopped|started|recreated`,
 `dunning_cut_failed`.
 
 **Buzones casi llenos** (`avisosbuzon.ts`, `billing.emailOnMailboxFull`, apagado
@@ -5232,7 +5239,10 @@ reintenta mientras Docker o Mailway no respondan (alerta `dunning_cut_failed`).
 Solo se deshace lo que hizo el impago: los servicios parados quedan en
 `cortes_impago_servicios` y al pagar se arrancan esos (uno parado a mano antes,
 o arrancado a mano durante la suspensión, no se toca), y solo se reactiva un
-cliente de Mailway que suspendió el impago. **Mientras dura el corte nada vuelve
+cliente de Mailway que suspendió el impago. Si el contenedor ya no existe (alguien
+ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
+(despliegue `sin-contenedor`, desde su imagen o, si también falta, desde su
+commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
 (la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,

@@ -14,7 +14,11 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const docker = vi.hoisted(() => ({ acciones: [] as string[], despliegue: null as Promise<void> | null }));
+const docker = vi.hoisted(() => ({ acciones: [] as string[], despliegue: null as Promise<void> | null, sinContenedor: new Set<string>(), imagenes: new Set<string>() }));
+vi.mock('../src/docker/containers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/docker/containers')>()),
+  imageExists: async (tag: string) => docker.imagenes.has(tag),
+}));
 vi.mock('../src/docker/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/docker/client')>()),
   // El despliegue pregunta con `true`: aquí termina sin clonar ni construir
@@ -30,7 +34,9 @@ vi.mock('../src/routes/services', async (importOriginal) => {
     ...(await importOriginal<typeof import('../src/routes/services')>()),
     pararOArrancarServicio: async (_p: unknown, service: { id: string }, action: 'start' | 'stop') => {
       docker.acciones.push(`${action}:${service.id}`);
+      if (action === 'start' && docker.sinContenedor.has(service.id)) return 0;
       db.setServiceStopped(service.id, action === 'stop');
+      return 1;
     },
   };
 });
@@ -84,6 +90,8 @@ afterAll(async () => {
 beforeEach(() => {
   docker.acciones = [];
   docker.despliegue = null;
+  docker.sinContenedor.clear();
+  docker.imagenes.clear();
 });
 
 let n = 0;
@@ -228,6 +236,48 @@ describe('web cortada por impago', () => {
     const fila = listDeployments(c.web.id).find((x) => x.id === d.id);
     expect([fila?.status, fila?.error]).toEqual(['canceled', MOTIVO_RETENIDO]);
     expect(getService(c.web.id)?.stopped_at).toBeTruthy();
+  });
+
+  it('si al pagar falta el contenedor, se recrea la versión que había, y nunca la cabeza de la rama', async () => {
+    const c = await cuenta();
+    const publicado = (id: string, imagen: string, commit: string | null) => {
+      const d = createDeployment(id, 'manual', imagen, { conservarParada: true });
+      updateDeployment(d.id, { status: 'success', commit_sha: commit });
+    };
+    publicado(c.repo.id, 'skyway/app:1', 'd'.repeat(40));
+    publicado(c.web.id, 'nginx:1.27.0', null);
+    await llevarA(c.ws.id, 'suspendido');
+    docker.sinContenedor.add(c.repo.id).add(c.web.id);
+
+    // Con su imagen en el servidor no se compila nada; una imagen pública se vuelve a descargar.
+    docker.imagenes.add('skyway/app:1');
+    await llevarA(c.ws.id, 'activo');
+    const ultimo = (id: string) => listDeployments(id)[0];
+    expect(ultimo(c.repo.id)).toMatchObject({ trigger: 'sin-contenedor', image_tag: 'skyway/app:1', target_commit: null });
+    expect(ultimo(c.web.id)).toMatchObject({ trigger: 'sin-contenedor', image_tag: null, target_commit: null });
+    expect([getService(c.repo.id)?.stopped_at, getService(c.web.id)?.stopped_at]).toEqual([null, null]);
+    expect(negocioGet('SELECT 1 FROM cortes_impago_servicios WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+
+    // Sin la imagen (`docker system prune -a`), se reconstruye el mismo commit; y lo publicado durante el corte sale después.
+    await llevarA(c.ws.id, 'suspendido');
+    await avisoDeGithub(c.repo.id, 'e'.repeat(40));
+    docker.imagenes.clear();
+    const antes = listDeployments(c.repo.id).length;
+    await llevarA(c.ws.id, 'activo');
+    const nuevos = listDeployments(c.repo.id);
+    expect(nuevos.slice(0, nuevos.length - antes).map((d) => [d.trigger, d.target_commit])).toEqual([
+      ['webhook', null],
+      ['sin-contenedor', 'd'.repeat(40)],
+    ]);
+  });
+
+  it('un servicio que nunca se desplegó no bloquea la vuelta ni crea despliegues', async () => {
+    const c = await cuenta();
+    await llevarA(c.ws.id, 'suspendido');
+    docker.sinContenedor.add(c.repo.id);
+    await llevarA(c.ws.id, 'activo');
+    expect(listDeployments(c.repo.id)).toHaveLength(0);
+    expect(getService(c.repo.id)?.stopped_at).toBeFalsy();
   });
 
   it('el proyecto de Mailway sigue funcionando aunque sea de la cuenta', async () => {
