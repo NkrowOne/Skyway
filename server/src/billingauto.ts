@@ -216,6 +216,17 @@ function facturasDeMora(): InvoiceRow[] {
 }
 
 /**
+ * Cuándo se suspendería la cuenta y terminaría su contrato si esta factura no se
+ * paga; null si su impago no suspende nada.
+ */
+export function plazosDeImpago(inv: InvoiceRow): { suspension: number; fin: number } | null {
+  const ws = getWorkspace(inv.workspace_id);
+  if (!ws || ws.dunning_exempt || inv.due_at === null || corteDeCuenta(ws.id) === 'contrato' || !facturasDeMora().some((f) => f.id === inv.id)) return null;
+  const { dunningGraceDays, dunningCancelDays } = getBillingAutomation();
+  return { suspension: inv.due_at + dunningGraceDays * DAY, fin: inv.due_at + dunningCancelDays * DAY };
+}
+
+/**
  * Lleva la cuenta a la etapa de impago que le toca. Avanza de una en una y solo
  * con el aviso de la etapa anterior enviado y con su fecha cumplida: ni un
  * servidor parado semanas ni un correo caído pueden cortar a un cliente que no

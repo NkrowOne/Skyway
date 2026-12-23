@@ -5097,6 +5097,7 @@ con el contrato `{error, code}` de §6.6.
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id`. Una factura admite varias: cada una revierte lo que dejó la anterior, que tiene que estar emitida (409 si sigue en borrador), y 409 si ya está abonada por completo |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
+| POST | `/invoices/:id/withdrawn-payment` | admin (sesión) | el banco ha devuelto al cliente el dinero de una factura pagada (`{reason: 'reclamacion'\|'transferencia_devuelta', amountCents, withdrawnOn: 'AAAA-MM-DD'}`): vuelve a estar pendiente con siete días de plazo (ver «Cobro retirado»). 409 si no está pagada (`invoice_not_paid`), es una rectificativa (`not_applicable`), se cobró de otra forma (`payment_method_mismatch`) o el importe no es el cobro entero (`amount_mismatch`); 400 con una fecha futura o anterior al cobro. Repetir la misma petición no hace nada más. Ni un token de API ni la clave de gestión la abren |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
 servidor: la cuota de IVA se agrupa por tipo y se redondea **una vez por base de
@@ -5121,6 +5122,29 @@ sujeción y otras exenciones. Reservado: la estructura Verifactu (cadena de hash
 QR, registros de alta/anulación y remisión a la AEAT — obligatoria desde el 6-10-2028,
 RDL 43/2026).
 
+**Cobro retirado** (`cobroretirado.ts`, tabla `cobros_retirados`). Cuando el banco
+devuelve al cliente lo que pagó (reclamación de tarjeta perdida o transferencia
+devuelta) y el servicio se ha prestado, la factura no cambia: conserva su número, su
+contenido y el vencimiento de su PDF, y vuelve a estar pendiente. Emitir otra
+declararía el IVA dos veces. Lo registra una persona en Contabilidad → Facturas →
+«Registrar cobro retirado»; el aviso de Stripe («Reclamación perdida») solo lo pide, y
+queda resuelto al registrarlo.
+- Se debe otra vez lo que se cobró: las rectificativas saldadas con la factura vuelven
+  a descontar de ella. El plazo nuevo son siete días y después sigue la regla de impago.
+- El primer cobro y su devolución quedan en el historial de la cuenta (también en el
+  Área de clientes) y en el cuadre de Stripe, con su comisión.
+- La sesión de Stripe devuelta no vuelve a pagar la factura aunque Stripe repita su
+  aviso: hace falta un pago nuevo, con tarjeta o por transferencia. La transferencia
+  devuelta tampoco cuenta: ni paga la factura si Qonto la entrega tarde ni hace que
+  el pago nuevo parezca un cobro duplicado (`transferencias.ts`).
+- El presupuesto sigue cobrado y sus servicios no se inician otra vez, pero su página
+  vuelve a pedir el pago.
+- Solo admite el cobro entero. Uno retirado en parte se anota en el cierre del mes.
+- Al enviar la factura al cliente, el correo lleva el texto de Legal: qué ha pasado, el
+  pago por transferencia, qué hacer si no está de acuerdo y las fechas de suspensión y
+  de fin de contrato, solo si ese impago suspende algo (`plazosDeImpago`). Si contesta
+  que no está de acuerdo, se marca la cuenta como exenta hasta resolverlo.
+
 ### 7.2.1 Contabilidad de la empresa y facturación (nosotros como emisor)
 Perfil fiscal, resumen contable y cobros con Stripe. **Solo admin.** Las claves
 secretas de Stripe se guardan en `settings` y nunca se devuelven (se exponen como
@@ -5141,7 +5165,7 @@ booleanos, igual que el token de GitHub).
 | POST | `/accounting/plazos/:id/presentado` | admin (y clave de gestión) | `{ presentado }`: quita el aviso y guarda fecha y persona; con `false` se deshace |
 | PUT | `/accounting/plazos/:id` | admin + sesión del navegador | `{ desde?, hasta?, domiciliarHasta?, estadoFecha?, nota? }` |
 | PUT | `/accounting/regimen-iva` | admin + sesión del navegador | `{ regimen }`: `trimestral` (por defecto) o `anual` |
-| GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed` |
+| GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed`. Un cobro que el banco devolvió lleva `withdrawnAt` y suma en `retirado`, sin descontarse del bruto |
 | GET | `/accounting/gastos` | admin (y clave de gestión) | gastos y facturas recibidas: `desde`, `hasta` (AAAA-MM-DD, incluidos), `categoria`, `workspaceId`, `sinPdf=1`, `q`, `orden` (`fecha`, `proveedor`, `categoria`, `base` o `total`), `sentido` (`asc` o `desc`), `pagina`, `porPagina`. Devuelve `gastos`, el `orden` y el `sentido` aplicados, `totales` del filtro entero (`baseCents`, `cuotaIvaCents`, `retencionCents`, `totalCents`, `sinPdf`), `porCategoria`, `porRetencion` (lo retenido por clase: con las fechas de un trimestre, lo que se ingresa en los modelos 111 y 115) y las listas `categorias`, `clases` y `retenciones`. `totalCents` es lo que se paga: base más IVA menos retención |
 | POST | `/accounting/gastos` | admin (y clave de gestión) | apunta un gasto, siempre en euros: `fecha`, `proveedor`, `nif`, `pais`, `numeroFactura`, `concepto`, `categoria`, `baseCents`, `tipoIva`, `cuotaIvaCents`, `clase` (`interior`, `inversion_sujeto_pasivo`, `exenta`, `no_deducible`), `deduciblePct`, `retencionPct`, `retencionCents` y `retencionClase` (`profesional` o `alquiler`; las tres o ninguna, sobre la base y sin reducir el gasto), `workspaceId`, `periodicidad` y `pdf` (`{ nombre, contenido }` en base64, 10 MB, opcional). Comprueba el NIF español, que la cuota y la retención cuadren con la base y su tipo (margen de 0,50 €) y que la factura no esté ya apuntada (409 `duplicate`). Una fecha de un año cerrado da 409 `year_closed`: el año se cierra el 1 de febrero siguiente |
 | GET | `/accounting/gastos/:id` · `/accounting/gastos/:id/pdf` | admin (y clave de gestión) | ficha y descarga del justificante, siempre como adjunto; la descarga queda registrada |

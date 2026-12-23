@@ -381,6 +381,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
       return { title: 'Factura rectificada', ...(m ? { detail: `Rectifica la factura ${m[1]}.` } : {}) };
     },
   },
+  // Al cliente se lo cuenta el propio cobro (`mapCobroRetirado`).
+  invoice_payment_withdrawn: { cat: 'billing', admin: 'Cobro de una factura retirado por el banco' },
   invoice_emailed: { cat: 'email', admin: 'Factura enviada por correo', cliente: fijo('Factura enviada por correo') },
   invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
   overdue_notice_confirmed: { cat: 'account', admin: 'Confirmado que el cliente conoce el impago' },
@@ -1098,6 +1100,21 @@ function mapFactura(evento: 'issued' | 'paid') {
   };
 }
 
+/** El cobro que tuvo una factura y su retirada: al volver a estar pendiente, la propia factura ya no los recuerda. */
+function mapCobroRetirado(evento: 'paid' | 'withdrawn') {
+  return (f: Fila): Mapeado => {
+    const numero = texto(f.number) || 'sin número';
+    const title = evento === 'paid' ? `Factura ${numero} pagada` : `Pago de la factura ${numero} devuelto por el banco`;
+    const detail = `Importe: ${dinero(num(f.importe_cents), texto(f.currency))}`;
+    return {
+      category: 'billing',
+      link: { type: 'invoice', id: texto(f.invoice_id) },
+      admin: { title, detail, actor: 'sistema' },
+      cliente: { title, detail },
+    };
+  };
+}
+
 const TITULO_SOLICITUD: Record<string, string> = {
   quote: 'Solicitud de presupuesto enviada',
   change: 'Solicitud de cambio enviada',
@@ -1297,6 +1314,21 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
       ts: `i.${columna}`,
       idCol: 'i.id',
       map: mapFactura(evento),
+    });
+  }
+  for (const [evento, columna] of [
+    ['paid', 'cobrado_at'],
+    ['withdrawn', 'retirado_at'],
+  ] as const) {
+    lista.push({
+      prefix: evento === 'paid' ? 'cr-p:' : 'cr-r:',
+      select: 'c.id, c.invoice_id, c.importe_cents, i.number, i.currency',
+      from: 'cobros_retirados c JOIN workspace_invoices i ON i.id = c.invoice_id',
+      where: 'c.workspace_id = ?',
+      params: [workspaceId],
+      ts: `c.${columna}`,
+      idCol: 'c.id',
+      map: mapCobroRetirado(evento),
     });
   }
 

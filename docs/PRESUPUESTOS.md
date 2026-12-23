@@ -440,8 +440,11 @@ Ampliar servicios es presupuestar de nuevo, nunca tocar la cuenta a mano:
   además se crea y se envía solo el presupuesto de la cuenta con esas líneas (autor
   «sistema»); el cliente lo acepta como cualquier otro y todo sigue el camino de
   siempre. Sin él, la administración ve la solicitud y la convierte en presupuesto
-  con un clic. Si crear o enviar el presupuesto automático falla, la solicitud
-  se conserva y la prepara la administración.
+  con un clic. Si crear el presupuesto automático falla, la solicitud
+  se conserva y la prepara la administración. La solicitud y su presupuesto, ya
+  enviado, se guardan de una vez; su correo queda anotado (`quotes.envio_pendiente`)
+  y se repite durante un día aunque Skyway se apague o el correo no responda. Lo
+  mismo vale para el presupuesto de un dominio extra del alta.
 - El cliente solo pide productos ofrecidos en el Área de clientes y en la moneda de
   su cuenta; el precio sale siempre del catálogo, no de lo que envíe la web.
 

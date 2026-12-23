@@ -6,6 +6,7 @@ import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth'
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
+import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
 import { finDeTrimestre, inicioDiaMadrid, inicioMesMadrid, Trimestre } from '../fechamadrid';
@@ -528,11 +529,14 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     const hasta = month && month < 12 ? inicioDiaMadrid(year, month + 1, 1) : inicioDiaMadrid(year + 1, 1, 1);
     const cobros = listStripeCobros(desde, hasta);
     const facturas = new Map(cobros.map((c) => [c.invoice_id, getInvoice(c.invoice_id)]));
-    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number }>();
+    const retirados = retiradosPorSesion(cobros.map((c) => c.session_id));
+    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number; retirado: number }>();
     for (const c of cobros) {
       const moneda = (c.currency ?? facturas.get(c.invoice_id)?.currency ?? 'EUR').toUpperCase();
-      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0 };
+      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0, retirado: 0 };
       totales.set(moneda, t);
+      // El cobro existió, y con él su comisión: lo que el banco devolvió va aparte.
+      t.retirado += retirados.get(c.session_id)?.importe_cents ?? 0;
       if (c.fee_cents === null) {
         t.sinCuadrar += 1;
         continue;
@@ -562,6 +566,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
           payoutArrivalAt: c.payout_arrival_at,
           payoutStatus: c.payout_status,
           cuadrado: c.fee_cents !== null,
+          // Cuándo se lo devolvió el banco al cliente (null: no lo ha hecho).
+          withdrawnAt: retirados.get(c.session_id)?.retirado_at ?? null,
         };
       }),
       totales: [...totales.values()],

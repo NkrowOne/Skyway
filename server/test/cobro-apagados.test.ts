@@ -20,12 +20,14 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { cortesImpagoTick } from '../src/corteimpago';
 import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, setSetting, transaction, trasGuardar } from '../src/db';
+import { diaMadrid } from '../src/fechamadrid';
 import { contratosAutomaticosTick } from '../src/firmaautomatica';
 import { deshacerFin, finesDeContratoTick, ponerFinDeContrato } from '../src/fincontrato';
 import { finDeContrato } from '../src/legal';
 import { generatePortalKey } from '../src/portalauth';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
+import { solicitudesTick } from '../src/requests';
 import { sincronizarQonto } from '../src/transferencias';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { arrancarCon, contenido, cortesDe, diferencias } from './apagados';
@@ -34,10 +36,16 @@ import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-vi.mock('../src/mailer', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/mailer')>()),
-  sendMail: async () => undefined,
-}));
+const correo = vi.hoisted(() => ({ fallar: false }));
+vi.mock('../src/mailer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/mailer')>();
+  return {
+    ...real,
+    sendMail: async () => {
+      if (correo.fallar) throw new real.MailError('servidor caído');
+    },
+  };
+});
 
 const DIA = 86_400_000;
 const COMIENZO = Date.UTC(2027, 1, 10, 10);
@@ -47,11 +55,14 @@ const SIN = ['audit_log', 'api_tokens', 'tokens_administrador_uso', 'portal_keys
 let app: FastifyInstance;
 let admin: Record<string, string> = {};
 let portal: Record<string, string> = {};
+let sesion: Record<string, string> = {};
 let movimientos: Record<string, unknown>[] = [];
 /** Presupuestos enviados y sin aceptar: una web con su cuota, solo IA, y una web en dos pagos. */
 let web = '';
 let ia = '';
 let dosPagos = '';
+/** Producto que un cliente puede pedir desde su Área. */
+let ampliable = '';
 let inicial: Buffer;
 
 const respuesta = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -95,11 +106,15 @@ beforeAll(async () => {
   savePortalSettings({ publicUrl: 'https://nubimio.test', supportEmail: 'hola@nubimio.test' });
   app = buildApp();
   await app.ready();
+  const sitio = { 'sec-fetch-site': 'same-origin' };
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: sitio, payload: { email: u.email, password: 'contraseña-de-prueba-1' } });
+  sesion = { cookie: String([login.headers['set-cookie']].flat()[0]).split(';')[0], ...sitio };
 
-  await bien(api('PUT', '/api/quotes/settings', { onAccept: 'issue' }));
+  await bien(api('PUT', '/api/quotes/settings', { onAccept: 'issue', autoQuoteUpgrades: true }));
   const producto = async (datos: Json): Promise<string> => (await bien(api('POST', '/api/products', { category: 'web', taxRate: 21, ...datos }))).product.id;
   const cuota = await producto({ name: 'Mantenimiento', billingModel: 'subscription', interval: 'monthly', priceCents: 3900 });
   const pagina = await producto({ name: 'Página web', priceCents: 20000, provision: { kind: 'web' } });
+  ampliable = await producto({ name: 'Copias diarias', portalOffer: true, billingModel: 'subscription', interval: 'monthly', priceCents: 500 });
   const asistente = await producto({ name: 'Inteligencia artificial', priceCents: 5000, provision: { kind: 'ai', budgetCentsMonth: 1000 } });
   const mensual = { label: 'Mantenimiento', qty: 1, unitCents: 3900, taxRate: 21, period: 'monthly', productId: cuota };
   const presupuesto = async (nombre: string, extra: Json): Promise<string> => {
@@ -132,6 +147,7 @@ async function tareas(): Promise<void> {
     await contratosAutomaticosTick(Date.now());
     await cortesImpagoTick();
     await avisosTick(Date.now());
+    await solicitudesTick(Date.now());
     await espera();
   }
 }
@@ -292,10 +308,62 @@ describe('Skyway se apaga a mitad del cobro', () => {
   it('la administración registra el cobro del presupuesto', async () => {
     expect((await probar(aceptado(web), () => api('POST', `/api/quotes/${web}/paid`, {}))).fallos).toEqual([]);
   });
+  // El banco devuelve al cliente lo que pagó: la factura vuelve a estar pendiente y se paga otra vez.
+  const retirar = (quote: string) => api('POST', `/api/invoices/${factura(quote).id}/withdrawn-payment`, { reason: 'reclamacion', amountCents: factura(quote).total_cents, withdrawnOn: diaMadrid(Date.now()) }, sesion);
+  const pagada = async (): Promise<void> => {
+    await aceptado(web)();
+    await avisoDeStripe(web);
+    await espera();
+  };
+  it('la administración registra que el banco ha retirado el cobro', async () => {
+    const r = await probar(pagada, () => retirar(web));
+    expect(r.fallos).toEqual([]);
+    expect(negocioAll('SELECT 1 FROM cobros_retirados')).toHaveLength(1);
+    expect(factura(web).status).toBe('issued');
+  });
+  it('se vuelve a pagar la factura de un cobro retirado', async () => {
+    const r = await probar(
+      async () => {
+        await pagada();
+        await bien(retirar(web));
+      },
+      () => transferencia(web),
+    );
+    expect(r.fallos).toEqual([]);
+    expect(factura(web)).toMatchObject({ status: 'paid', payment_method: 'bank_transfer' });
+  });
   it('el cobro activa los servicios y el aviso de que están activos llega', async () => {
     const r = await probar(aceptado(ia), () => avisoDeStripe(ia));
     expect(r.fallos).toEqual([]);
     expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'services_active'")).toHaveLength(1);
+  });
+});
+
+describe('Skyway se apaga mientras un cliente pide una ampliación', () => {
+  const pedir = () => {
+    const ws = cuenta(ia).id;
+    const dueno = negocioGet<{ id: string }>("SELECT id FROM users WHERE workspace_id = ? AND role = 'owner'", ws)!.id;
+    return api('POST', `/api/portal/accounts/${ws}/upgrades`, { externalId: 'ampliacion-1', items: [{ productId: ampliable, qty: 1 }] }, { ...portal, 'x-portal-user': dueno });
+  };
+  const enviados = () => negocioAll<{ status: string; envio_pendiente: number }>("SELECT status, envio_pendiente FROM quotes WHERE title = 'Ampliación de servicios'");
+  it('la solicitud, su presupuesto y el correo salen una vez, repita o no la petición', async () => {
+    const r = await probar(activo(ia, 1), pedir);
+    expect(r.fallos).toEqual([]);
+    expect(r.cortes).toBeGreaterThan(2);
+    expect(enviados()).toEqual([{ status: 'sent', envio_pendiente: 0 }]);
+    expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'quote' AND status = 'sent'").length).toBeGreaterThan(0);
+  });
+  it('si el correo no responde, el presupuesto sale en cuanto vuelve, sin que nadie lo pida', async () => {
+    arrancarCon(inicial);
+    vi.setSystemTime(COMIENZO);
+    await activo(ia, 1)();
+    correo.fallar = true;
+    expect((await pedir()).json.quote).toMatchObject({ status: 'sent' });
+    expect(enviados()).toEqual([{ status: 'sent', envio_pendiente: 2 }]);
+    correo.fallar = false;
+    await quotesTick(Date.now());
+    expect(enviados()).toEqual([{ status: 'sent', envio_pendiente: 0 }]);
+    expect(negocioAll("SELECT 1 FROM mail_log WHERE kind = 'quote' AND status = 'sent'")).toHaveLength(1);
   });
 });
 
