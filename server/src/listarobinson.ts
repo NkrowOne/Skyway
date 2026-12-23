@@ -7,12 +7,15 @@
  * - Solo sale la huella SHA-256 de la dirección, nunca la dirección.
  * - Cada petición va firmada con AWS Signature V4: las credenciales son dos y
  *   no viajan. Se guardan cifradas y nunca se devuelven.
- * - Cada dirección consultada se cobra: una consulta vale treinta días y en ese
- *   plazo no se repite. `TOPE_DIARIO` acota un error de quien pregunta. Comprobar
- *   las claves también se cobra: se hace al guardarlas, nunca de forma periódica.
+ * - Cada dirección consultada cuenta para la tarifa, que es la gratuita: hasta
+ *   30.000 al año (`TOPE_ANUAL`; Eduardo, 23-12-2026). Una consulta vale 28 días
+ *   y en ese plazo no se repite. `TOPE_DIARIO` acota un error de quien pregunta.
+ *   Comprobar las claves también cuenta: se hace al guardarlas, nunca de forma
+ *   periódica.
  * - Cada respuesta trae un comprobante que hay que conservar para poder
  *   demostrar la consulta. Se guarda cifrado, porque lleva la huella de la
- *   dirección. Una respuesta sin él no vale.
+ *   dirección. Una respuesta sin él no vale. Solo se conserva si se escribe a esa
+ *   dirección (`anotarUsoRobinson`); si no, se elimina al mes (`plazos.ts`).
  * - Lo que no se ha podido saber es `null`: quien envía no escribe.
  */
 import crypto from 'node:crypto';
@@ -20,7 +23,7 @@ import { type AjusteSecreto, guardarSecreto, leerSecreto, secretoIlegible } from
 import { huellaRobinson, normalizarCorreo } from './captacionbajas';
 import { getSetting, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { diaMadrid } from './fechamadrid';
-import { probarClave } from './probarclave';
+import { ClaveRechazada, probarClave } from './probarclave';
 import { cifrarSecreto } from './registrador';
 import { id as newId, safeParse } from './util';
 
@@ -30,17 +33,19 @@ const SERVICIO = 'execute-api';
 const TIMEOUT_MS = 30_000;
 const DIA_MS = 86_400_000;
 
-/** El plazo de Legal (23-12-2026). El servicio permite un mes. */
-export const DIAS_VALIDEZ = 30;
+/** El servicio da por buena la consulta un mes, y febrero tiene 28 días (Legal, 23-12-2026). */
+export const DIAS_VALIDEZ = 28;
 /** Direcciones que se preguntan al servicio en un día, contesten o no: puede cobrar también lo que no llega. */
 export const TOPE_DIARIO = 200;
+/** El máximo de la tarifa gratuita, por año natural y con las comprobaciones de las claves. La siguiente cuesta 1.900 €. */
+export const TOPE_ANUAL = 30_000;
 /** Las que admite una petición. */
 export const MAX_DIRECCIONES = 100;
 
 const SECRETOS = ['listaRobinson.claveAcceso', 'listaRobinson.secreto'] as const satisfies readonly AjusteSecreto[];
 /** Cómo fue la última petición: `{ at, error }`. */
 const AJUSTE_ULTIMA = 'listaRobinson.ultima';
-/** Cuántas direcciones se han preguntado hoy: `{ dia, n }`. */
+/** Cuántas direcciones se han preguntado hoy y este año: `{ dia, n, anual }`. */
 const AJUSTE_PEDIDAS = 'listaRobinson.pedidas';
 
 export interface CredencialesRobinson {
@@ -48,11 +53,12 @@ export interface CredencialesRobinson {
   secreto: string;
 }
 
-export type CodigoRobinson = 'sin_configurar' | 'tope' | 'clave_rechazada' | 'sin_respuesta';
+export type CodigoRobinson = 'sin_configurar' | 'tope' | 'tope_anual' | 'clave_rechazada' | 'sin_respuesta';
 
 const TEXTO: Record<CodigoRobinson, string> = {
   sin_configurar: 'Faltan las claves de la Lista Robinson.',
   tope: `Se ha alcanzado el máximo de ${TOPE_DIARIO} consultas al día.`,
+  tope_anual: `Se ha alcanzado el máximo de ${TOPE_ANUAL.toLocaleString('es-ES')} consultas al año de la tarifa gratuita.`,
   clave_rechazada: 'La Lista Robinson ha rechazado las claves.',
   sin_respuesta: 'La Lista Robinson no ha respondido correctamente. Inténtalo de nuevo más tarde.',
 };
@@ -81,11 +87,18 @@ export function guardarCredencialesRobinson(c: CredencialesRobinson | null): voi
 
 const anotarUltima = (error: CodigoRobinson | null, at = Date.now()): void => setSetting(AJUSTE_ULTIMA, JSON.stringify({ at, error }));
 
-function pedidasHoy(now: number): number {
-  const p = safeParse<{ dia: string; n: number } | null>(getSetting(AJUSTE_PEDIDAS), null);
-  return p?.dia === diaMadrid(now) ? p.n : 0;
+/** Lo preguntado hasta ahora. Al cambiar el día o el año, su cuenta empieza en cero. */
+function pedidas(now: number): { hoy: number; anual: number } {
+  const p = safeParse<{ dia: string; n: number; anual?: number } | null>(getSetting(AJUSTE_PEDIDAS), null);
+  const dia = diaMadrid(now);
+  if (!p?.dia) return { hoy: 0, anual: 0 };
+  return { hoy: p.dia === dia ? p.n : 0, anual: p.dia.slice(0, 4) === dia.slice(0, 4) ? (p.anual ?? p.n) : 0 };
 }
-const anotarPedidas = (n: number, now: number): void => setSetting(AJUSTE_PEDIDAS, JSON.stringify({ dia: diaMadrid(now), n: pedidasHoy(now) + n }));
+/** `n` direcciones, o la comprobación de las claves, que solo cuenta para el año. */
+function anotarPedidas(n: number, now: number, soloAnual = false): void {
+  const { hoy, anual } = pedidas(now);
+  setSetting(AJUSTE_PEDIDAS, JSON.stringify({ dia: diaMadrid(now), n: hoy + (soloAnual ? 0 : n), anual: anual + n }));
+}
 
 // ---------- la petición ----------
 
@@ -116,7 +129,13 @@ export function firmar(metodo: 'GET' | 'POST', ruta: string, cuerpo: string, c: 
  */
 export async function probarRobinson(c: CredencialesRobinson): Promise<void> {
   const ruta = '/v1/api/requests';
-  await probarClave('La Lista Robinson', `https://${HOST}${ruta}`, { headers: firmar('GET', ruta, '', c), admite: [404] });
+  anotarPedidas(1, Date.now(), true);
+  try {
+    await probarClave('La Lista Robinson', `https://${HOST}${ruta}`, { headers: firmar('GET', ruta, '', c), admite: [404] });
+  } catch (err) {
+    if (err instanceof ClaveRechazada) anotarPedidas(-1, Date.now(), true);
+    throw err;
+  }
 }
 
 interface Respuesta {
@@ -154,13 +173,14 @@ async function preguntar(huellas: readonly string[], c: CredencialesRobinson): P
 // ---------- la consulta ----------
 
 interface Fila {
+  id: string;
   inscrito: number;
   consultada_at: number;
 }
 
 const vigente = (huella: string, now: number): Fila | undefined =>
   negocioGet<Fila>(
-    'SELECT inscrito, consultada_at FROM lista_robinson WHERE huella = ? AND consultada_at > ? AND consultada_at <= ? ORDER BY consultada_at DESC LIMIT 1',
+    'SELECT id, inscrito, consultada_at FROM lista_robinson WHERE huella = ? AND consultada_at > ? AND consultada_at <= ? ORDER BY consultada_at DESC LIMIT 1',
     huella,
     now - DIAS_VALIDEZ * DIA_MS,
     now,
@@ -188,7 +208,8 @@ async function consultar(correos: readonly string[], now: number): Promise<Consu
   if (pendientes.size > 0) {
     const c = credenciales();
     if (!c) fallo = 'sin_configurar';
-    else if (pedidasHoy(now) + pendientes.size > TOPE_DIARIO) fallo = 'tope';
+    else if (pedidas(now).anual + pendientes.size > TOPE_ANUAL) fallo = 'tope_anual';
+    else if (pedidas(now).hoy + pendientes.size > TOPE_DIARIO) fallo = 'tope';
     else {
       // Antes de preguntar: si no contesta o contesta algo que no se entiende, también cuenta.
       anotarPedidas(pendientes.size, now);
@@ -232,6 +253,17 @@ async function consultar(correos: readonly string[], now: number): Promise<Consu
   };
 }
 
+/**
+ * Se va a escribir a estas direcciones: su consulta pasa a ser la prueba de que se
+ * podía, y se conserva 37 meses. Sin envío no hay nada que demostrar.
+ */
+export function anotarUsoRobinson(correos: readonly string[], now: number): void {
+  for (const correo of correos) {
+    const f = vigente(huellaRobinson(correo), now);
+    if (f?.inscrito === 0) negocioRun('UPDATE lista_robinson SET usada_at = ? WHERE id = ?', now, f.id);
+  }
+}
+
 let enCurso: Promise<unknown> = Promise.resolve();
 
 /** Una cada vez: dos a la vez para la misma dirección se cobrarían las dos. */
@@ -247,8 +279,9 @@ export interface EstadoRobinson {
   problema: string | null;
   /** La última petición. */
   comprobadaEn: number | null;
-  /** Direcciones consultadas en los últimos treinta días. */
-  consultas: number;
+  /** Consultas de este año, con las comprobaciones de las claves, y las que admite la tarifa. */
+  consultasAnio: number;
+  topeAnual: number;
 }
 
 /** Lo que se sabe sin preguntar al servicio. Nunca lleva una clave. */
@@ -260,6 +293,7 @@ export function estadoRobinson(now = Date.now()): EstadoRobinson {
     configurada,
     problema: ilegible ? 'No se han podido leer las claves guardadas. Introduce las claves de nuevo.' : configurada && ultima?.error ? TEXTO[ultima.error] : null,
     comprobadaEn: ultima?.at ?? null,
-    consultas: negocioGet<{ n: number }>('SELECT count(*) AS n FROM lista_robinson WHERE consultada_at > ?', now - DIAS_VALIDEZ * DIA_MS)!.n,
+    consultasAnio: pedidas(now).anual,
+    topeAnual: TOPE_ANUAL,
   };
 }

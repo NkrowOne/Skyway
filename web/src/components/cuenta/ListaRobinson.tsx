@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { api } from '../../api';
-import { timeAgo } from '../../utils';
+import { fmtNum, timeAgo } from '../../utils';
 import { useSinGuardar } from '../ajustes/PaginaPestanas';
 import { Pasos } from '../ajustes/Seccion';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../ui';
@@ -11,7 +11,8 @@ interface EstadoRobinson {
   configurada: boolean;
   problema: string | null;
   comprobadaEn: number | null;
-  consultas: number;
+  consultasAnio: number;
+  topeAnual: number;
 }
 
 const CLAVE = ['lista-robinson'];
@@ -121,7 +122,7 @@ function Formulario({ estado }: { estado: EstadoRobinson }) {
       </div>
       {estado.configurada && (
         <p className="border-t border-line pt-3 text-xs text-subtle">
-          Direcciones consultadas en 30 días: <span className="tabular-nums text-sub">{estado.consultas}</span>
+          Consultas de este año: <span className="tabular-nums text-sub">{fmtNum(estado.consultasAnio)} de {fmtNum(estado.topeAnual)}</span>
           {estado.comprobadaEn !== null && `. Última respuesta: ${timeAgo(estado.comprobadaEn)}`}
         </p>
       )}

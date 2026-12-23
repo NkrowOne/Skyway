@@ -16,6 +16,7 @@
  * `empresa/ventas/calendario-por-pasos.md`, apartado 4.
  */
 import dns from 'dns';
+import { contactoDe } from './captacionficha';
 import { ajuste, respuestasCaptacionTick, type UsoLeido } from './captacionrespuestas';
 import { AVISO_PERSONA } from './captacionrebotes';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
@@ -34,6 +35,7 @@ import {
   type Motivo,
 } from './enviocomercialparadas';
 import { diaMadrid } from './fechamadrid';
+import { anotarUsoRobinson } from './listarobinson';
 import { consultarListas, type ResultadoLista } from './listasbloqueo';
 import { safeParse } from './util';
 
@@ -298,6 +300,7 @@ export function darPermiso(slug: string, servidor: Servidor, proveedor: string, 
     const e = estadoServidores(now, proveedor)[servidor];
     if (!e.puede) throw new EnvioComercialError(409, 'envio_detenido', `No se puede enviar ahora. ${e.motivos.map((m) => m.texto).join(' ')}`, e.motivos);
     negocioRun('INSERT INTO envio_comercial_permisos (slug, servidor, proveedor, at) VALUES (?, ?, ?, ?)', slug, servidor, proveedor, now);
+    anotarUsoRobinson(contactoDe(o).correos, now);
     return { dia, quedan: e.quedan - 1, esperaMs: ENTRE_CORREOS_MS };
   });
 }
