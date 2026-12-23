@@ -100,7 +100,7 @@ export default function ClavesAgentes() {
                       : 'Sin proyecto de webs'}
                   </p>
                   <p className="text-xs text-subtle">
-                    <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
+                    <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
                   </p>
                 </div>
                 {k.status === 'active' && (
@@ -266,7 +266,7 @@ function CrearClave({
               <option value="">Ninguno</option>
               {tokens.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.nombre} ({t.prefijo}…{t.ultimoUso ? `, último uso ${timeAgo(t.ultimoUso)}` : ', sin usar'})
+                  {t.nombre} ({t.prefijo}…{t.ultimoUso ? `, último uso: ${timeAgo(t.ultimoUso)}` : ', sin uso'})
                 </option>
               ))}
             </select>

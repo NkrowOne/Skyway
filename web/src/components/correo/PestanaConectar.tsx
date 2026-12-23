@@ -500,7 +500,7 @@ export function ConnectTab({
                 key={k.id}
                 kind="API"
                 name={k.name}
-                detail={`${k.prefix}… · ${k.senderEmail}${k.lastUsedAt ? ` · último uso ${fmtDateTime(k.lastUsedAt)}` : ''}`}
+                detail={`${k.prefix}… · ${k.senderEmail}${k.lastUsedAt ? ` · último uso: ${fmtDateTime(k.lastUsedAt)}` : ''}`}
                 createdAt={k.createdAt}
                 canManage={view.canManage}
                 onRevoke={() => onRevoke({ kind: 'key', item: k })}

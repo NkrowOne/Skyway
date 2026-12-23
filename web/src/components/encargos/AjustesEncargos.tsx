@@ -133,7 +133,7 @@ function Claves() {
                 </p>
                 <p className="text-xs text-subtle">{k.permisos.map((p) => PERMISO[p]).join(', ')}</p>
                 <p className="text-xs text-subtle">
-                  <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía']} />
+                  <EnLinea datos={[`Caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
                 </p>
               </div>
               {k.status === 'active' && (

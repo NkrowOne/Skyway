@@ -267,7 +267,7 @@ export default function GithubAppPanel() {
                   <p className="mt-px truncate text-xs text-subtle">
                     {inst.repoSelection === 'all' ? 'todos los repositorios' : 'repositorios seleccionados'} · conectada por {inst.createdBy} ·{' '}
                     {timeAgo(inst.createdAt)}
-                    {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin usar'}
+                    {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin uso'}
                   </p>
                 </div>
                 {inst.manageUrl && (

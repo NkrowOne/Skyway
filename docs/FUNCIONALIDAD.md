@@ -4153,7 +4153,8 @@ Qué se entrega, en este orden:
    (`pruebascopia.ts`): mientras falle alguno no se entrega ninguna copia, y
    `GET /api/correo-agentes` dice cuáles (`prueba.fallan`). Si algo no pasa, `texto: null` y
    `motivo` (`acceso`, si habla de un código, `sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
-   `politica`, mientras la política de privacidad de la web no lo diga).
+   `politica`, mientras la política de privacidad de la web no lo diga). Con `sin_comprobar`,
+   `falla` dice qué comprobación no ha pasado (`nombre`, `web`, `numero`, `vacia`…), nunca lo encontrado.
 
 Ni el texto ni la copia se guardan o se registran. Cada apertura y cada cambio,
 también los rechazados, quedan en la actividad con el identificador, el motivo y
