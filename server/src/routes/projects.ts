@@ -125,7 +125,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/projects', async (req, reply) => {
     const user = currentUser(req)!;
     if (user.role === 'member') {
-      return reply.code(403).send({ error: 'Requiere ser administrador o propietario del workspace' });
+      return reply.code(403).send({ error: 'Requiere ser administrador o propietario de la cuenta' });
     }
     // `ai`: activar la IA del proyecto al crearlo (emite su clave del gateway).
     const body = projectSchema.extend({ ai: z.boolean().optional() }).parse(req.body);
@@ -133,30 +133,30 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     // Resolver el workspace destino según el rol.
     let workspace: WorkspaceRow | undefined;
     if (user.role === 'owner') {
-      if (!user.workspace_id) return reply.code(403).send({ error: 'Tu cuenta no tiene un workspace asignado' });
+      if (!user.workspace_id) return reply.code(403).send({ error: 'Tu usuario no tiene ninguna cuenta asignada' });
       workspace = getWorkspace(user.workspace_id);
       // No es un error de la petición: la cuenta apunta a un workspace que ya no
       // existe (borrado sin reasignar a sus usuarios). Solo el admin lo arregla.
       if (!workspace) {
         return reply.code(409).send({
-          error: 'El workspace de tu cuenta ya no existe. Solicita a un administrador que reasigne tu usuario a un workspace.',
+          error: 'La cuenta de tu usuario ya no existe. Solicita a un administrador que te asigne otra.',
         });
       }
     } else if (body.workspaceId) {
       workspace = getWorkspace(body.workspaceId);
-      if (!workspace) return reply.code(400).send({ error: 'Workspace desconocido' });
+      if (!workspace) return reply.code(400).send({ error: 'Cuenta desconocida' });
     } else if (body.client && body.client.trim()) {
       workspace = getOrCreateWorkspaceByName(body.client.trim());
     }
 
     if (workspace) {
       if (!isWorkspaceActive(workspace)) {
-        return reply.code(403).send({ error: 'El workspace está suspendido: no se pueden crear proyectos.' });
+        return reply.code(403).send({ error: 'La cuenta está suspendida: no se pueden crear proyectos.' });
       }
       const quota = effectiveQuota(workspace, workspacePlan(workspace));
       if (countWorkspaceProjects(workspace.id) >= quota.maxProjects) {
         return reply.code(409).send({
-          error: `El workspace ha alcanzado su límite de ${quota.maxProjects} proyectos. Un administrador puede ampliar la cuota.`,
+          error: `La cuenta ha alcanzado su límite de ${quota.maxProjects} proyectos. Un administrador puede ampliar la cuota.`,
         });
       }
     }
@@ -237,7 +237,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       let workspace: WorkspaceRow | undefined;
       if (body.workspaceId) {
         workspace = getWorkspace(body.workspaceId);
-        if (!workspace) return reply.code(400).send({ error: 'Workspace desconocido' });
+        if (!workspace) return reply.code(400).send({ error: 'Cuenta desconocida' });
       } else if (body.client && body.client.trim()) {
         workspace = getOrCreateWorkspaceByName(body.client.trim());
       }
@@ -245,7 +245,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       if (workspace && changingWorkspace) {
         const quota = effectiveQuota(workspace, workspacePlan(workspace));
         if (countWorkspaceProjects(workspace.id) >= quota.maxProjects) {
-          return reply.code(409).send({ error: `El workspace destino ha alcanzado su límite de ${quota.maxProjects} proyectos.` });
+          return reply.code(409).send({ error: `La cuenta de destino ha alcanzado su límite de ${quota.maxProjects} proyectos.` });
         }
       }
       // Cuenta destino con tope real: los servicios del proyecto entran con
@@ -262,7 +262,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           const motivo =
             repartoEntrada.bloqueos.map((b) => b.message).join(' ') ||
             (repartoEntrada.riesgos.length > 0
-              ? `Algún servicio quedaría con menos RAM de la que usa ahora: ${repartoEntrada.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ')}. Fija antes su límite en Ajustes → Recursos.`
+              ? `Algún servicio quedaría con menos RAM de la que usa ahora: ${repartoEntrada.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ')}. Fija antes su límite en Ajustes del servicio → Recursos.`
               : '');
           if (motivo) {
             return reply.code(409).send({ error: `La cuenta destino tiene tope de recursos y el proyecto no cabe. ${motivo}`, code: 'cap_conflict', reparto: repartoEntrada });

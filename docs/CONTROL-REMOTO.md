@@ -473,7 +473,7 @@ vuelta atrás). Requiere `git`, `docker` y Docker Compose en el servidor.
 
 `sudo skyway auto-update on` lo programa cada noche con systemd (`skyway update
 --auto` a las 04:30, o a la hora de `--hora HH:MM`), con aviso por los canales
-de Ajustes → Alertas; `--sistema` añade los parches de seguridad del sistema con
+de Ajustes → Canal de avisos; `--sistema` añade los parches de seguridad del sistema con
 unattended-upgrades en Debian y Ubuntu. `off` lo retira y `status` muestra el
 último resultado. Detalle en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §9.1.
 

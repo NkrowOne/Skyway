@@ -268,7 +268,6 @@ export default function Dashboard() {
       <PageHeader
         className="mb-7"
         title="Proyectos"
-        description="Cada proyecto agrupa servicios que comparten una red privada."
         actions={
           isManager && (
             <>

@@ -277,7 +277,7 @@ export interface ContextoMarca {
   whatsapp: string;
 }
 
-/** Número público de WhatsApp (Ajustes → WhatsApp), solo si está activo; si no, vacío. */
+/** Número público de WhatsApp («WhatsApp»), solo si está activo; si no, vacío. */
 function whatsappPublico(): string {
   const a = leerAjustesWhatsapp();
   return a.activo && a.numeroPublico ? telefonoLegible(a.numeroPublico) : '';

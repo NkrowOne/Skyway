@@ -559,7 +559,7 @@ export default function ServiceSettingsTab({
                   </Field>
                   <Field
                     label="Ruta de healthcheck"
-                    hint="Opcional, por ejemplo /health. Si responde 2xx, la nueva versión se considera correcta: despliegues sin interrupción con reversión automática."
+                    hint="Opcional, por ejemplo /health. La versión nueva solo sustituye a la anterior si responde 2xx."
                   >
                     <input
                       className="input font-mono text-xs"
@@ -716,8 +716,7 @@ export default function ServiceSettingsTab({
 
             {webhook?.coveredByApp ? (
               <p className="mt-2.5 text-xs leading-relaxed text-subtle">
-                Este repositorio ya recibe los push al instante por la GitHub App: no es necesario configurar un webhook en el
-                repositorio (con los dos, cada push llegaría dos veces).
+                Este repositorio ya recibe los push por la GitHub App. No añadas también un webhook: cada push llegaría dos veces.
               </p>
             ) : (
               <details className="group mt-2.5">
@@ -769,9 +768,8 @@ export default function ServiceSettingsTab({
               <span className="text-sm">
                 <span className="font-medium">Importar las variables del .env del repositorio al desplegar</span>
                 <span className="mt-1 block text-xs leading-relaxed text-subtle">
-                  Lee <span className="font-mono">.env.example</span>, <span className="font-mono">.env</span> y similares al
-                  clonar y crea las variables que falten. No sobrescribe las variables existentes; las que no tienen valor se
-                  indican en la pestaña «Variables».
+                  Crea las que falten, a partir de <span className="font-mono">.env.example</span>, <span className="font-mono">.env</span> y
+                  similares, sin cambiar las existentes. Las que no tienen valor se indican en «Variables».
                 </span>
               </span>
             </label>
@@ -892,16 +890,14 @@ export default function ServiceSettingsTab({
               <AlertTriangle size={12} className="mt-0.5 shrink-0 text-warn" aria-hidden />
               {botSinDominio ? (
                 <span className="leading-relaxed">
-                  El repositorio usa una biblioteca de bots de Telegram o Discord: con {replicasN} réplicas hay {replicasN} copias del bot en
-                  marcha a la vez de forma permanente, y un bot que solicita actualizaciones (polling) o se conecta al gateway de Discord solo
-                  admite una. Vuelve a 1 réplica.
+                  El repositorio usa una biblioteca de bots de Telegram o Discord. Un bot que solicita actualizaciones (polling) o se conecta al
+                  gateway de Discord solo admite una copia en marcha. Vuelve a 1 réplica.
                 </span>
               ) : (
                 <span className="leading-relaxed">
-                  Este servicio no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios): con {replicasN} réplicas hay{' '}
-                  {replicasN} copias en marcha a la vez de forma permanente. Un bot de polling (Telegram, Discord…) solo admite una; un
-                  worker tiene que repartir el trabajo con <span className="font-mono">SKYWAY_REPLICA</span> y{' '}
-                  <span className="font-mono">SKYWAY_REPLICAS</span> o usar una cola.
+                  Este servicio no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios). Un bot de polling (Telegram,
+                  Discord…) solo admite una copia en marcha; un worker tiene que repartir el trabajo con{' '}
+                  <span className="font-mono">SKYWAY_REPLICA</span> y <span className="font-mono">SKYWAY_REPLICAS</span> o usar una cola.
                 </span>
               )}
             </p>
@@ -909,7 +905,7 @@ export default function ServiceSettingsTab({
           {!isDb && replicasN > 1 && (
             <p className="mt-2.5 rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5 text-xs text-sub">
               {efectiva === 'overlap'
-                ? `Con ${replicasN} réplicas el tráfico se distribuye y los despliegues son progresivos: siempre queda una réplica en servicio. `
+                ? `Con ${replicasN} réplicas, el tráfico se reparte y siempre queda una en servicio al desplegar. `
                 : 'Con una sola copia, todas las réplicas se detienen antes de iniciar las nuevas. '}
               Requiere un servicio <strong className="text-txt">sin volúmenes ni puerto público</strong>
               {(form.volumePaths.length > 0 || form.hostPort) && (

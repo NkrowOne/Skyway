@@ -622,7 +622,7 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'web' && (
           <p className="text-xs leading-5 text-sub">
-            Al cobrarse, publica en la cuenta del cliente la maqueta del presupuesto, le pide el dominio (o le propone nombres si el presupuesto incluye «Dominio nuevo») y crea el buzón.
+            Al cobrarse, publica la maqueta del presupuesto en la cuenta del cliente, le pide el dominio y crea el buzón.
           </p>
         )}
 
@@ -643,7 +643,7 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'mailboxes' && (
           <p className="text-xs leading-5 text-sub">
-            Al cobrarse, pide al cliente su dominio y las direcciones que utiliza, crea tantos buzones como unidades contratadas y le envía los registros DNS. El correo no se cambia hasta que los buzones existen.
+            Al cobrarse, pide al cliente su dominio y sus direcciones, crea los buzones contratados y le envía los registros DNS. El correo no se cambia hasta que los buzones existen.
           </p>
         )}
 

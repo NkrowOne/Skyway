@@ -307,9 +307,8 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
           <div className="flex items-start gap-3 rounded-lg border border-line bg-surface2 p-3 text-xs text-sub">
             <TrainFront size={16} className="mt-0.5 shrink-0 text-acc" />
             <p>
-              Skyway leerá tus proyectos mediante la API oficial de Railway y recreará los servicios, las variables (las referencias{' '}
-              <span className="font-mono text-info">{'${{Servicio.VAR}}'}</span> funcionan igual), los dominios propios y los
-              volúmenes. El token se utiliza solo durante la importación y <strong className="text-txt">no se guarda</strong>.
+              Skyway leerá tus proyectos con la API de Railway y recreará los servicios, las variables, los dominios propios y los volúmenes. El
+              token se utiliza solo durante la importación y <strong className="text-txt">no se guarda</strong>.
             </p>
           </div>
           <Field
@@ -460,9 +459,8 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
                 <Cloud size={13} className="text-warn" /> DNS en Cloudflare
               </legend>
               <p className="text-xs leading-5 text-sub">
-                Estos dominios vienen del proyecto de Railway. Marca solo los que quieras que Skyway configure en tu Cloudflare: se crea su
-                registro A hacia este servidor si el nombre no tiene ninguno; si ya lo tiene (por ejemplo, el que apunta a Railway), se
-                informa como conflicto y no se modifica.
+                Marca los dominios que quieras configurar en tu Cloudflare: se crea su registro A hacia este servidor. Si el nombre ya tiene uno, no
+                se modifica y se indica como conflicto.
               </p>
               <div className="flex flex-col gap-1.5">
                 {dominiosDelPlan(plan).map((d) => (

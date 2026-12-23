@@ -138,8 +138,8 @@ export default function GithubModal({
                       </span>
                       <p className="mt-3 text-sm font-medium">Conectar una cuenta de GitHub</p>
                       <p className="mx-auto mt-1 max-w-md text-xs text-sub">
-                        En GitHub se seleccionan los repositorios visibles para Skyway. Solo aparecen los de las cuentas donde se
-                        instale la App; para un repositorio ajeno en el que seas colaborador, utiliza un token personal (más abajo).
+                        En GitHub se eligen los repositorios que puede ver Skyway. Para un repositorio ajeno en el que colaboras, utiliza un token
+                        personal, más abajo.
                       </p>
                       <Button className="mt-4" onClick={connectAccount}>
                         <ModuleLogo kind="github" size={14} /> Conectar con GitHub
@@ -302,8 +302,8 @@ export default function GithubModal({
               </summary>
 
               <p className="mt-2 text-xs text-subtle">
-                Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que solo seas colaborador:
-                un token clásico con permiso «repo» tiene los mismos accesos que tu usuario (los de tipo fine-grained, solo los permisos concedidos). Los tokens caducan: se recomienda la App en cuanto esté disponible.
+                Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que colaboras. Un token clásico con
+                permiso «repo» tiene los mismos accesos que tu usuario. Los tokens pueden caducar: es preferible utilizar la App.
               </p>
 
               {pats.length > 0 && (

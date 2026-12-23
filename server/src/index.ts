@@ -198,7 +198,7 @@ async function revisarIntegridad(app: FastifyInstance): Promise<void> {
       title: 'Base de datos del panel dañada',
       message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
       explanation:
-        'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
+        'Restaura la copia más reciente (Ajustes → Copias de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
       dedupeKey: 'system:db-integrity',
     });
     auditSystem('db_integrity_failed', integrity.slice(0, 300));

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useToast } from './ui';
 
 /**
@@ -23,9 +23,10 @@ const RETURN_MESSAGE: Record<string, { text: string; tone: 'ok' | 'err' }> = {
 };
 
 export function useGithubReturnNotice(): void {
-  const [params, setParams] = useSearchParams();
+  const { search, hash } = useLocation();
+  const navigate = useNavigate();
   const toast = useToast();
-  const code = params.get('github');
+  const code = new URLSearchParams(search).get('github');
 
   // Solo actúa mientras `github` esté en la URL: al limpiarlo, `code` queda a
   // null y las siguientes pasadas (por cambios de otros parámetros) no hacen nada.
@@ -33,8 +34,9 @@ export function useGithubReturnNotice(): void {
     if (!code) return;
     const message = RETURN_MESSAGE[code];
     toast(message?.text ?? `GitHub: ${code}`, message?.tone ?? 'info');
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(search);
     next.delete('github');
-    setParams(next, { replace: true });
-  }, [code, params, setParams, toast]);
+    // Con su ancla: es la que dice en qué pestaña de Ajustes estaba.
+    navigate({ search: next.toString(), hash }, { replace: true });
+  }, [code, search, hash, navigate, toast]);
 }

@@ -697,7 +697,7 @@ export function mailwayReservedHosts(cfg: MailwayConfig = readMailwayConfig()): 
   return [...new Set([...mailwayCurrentHosts(cfg), ...anterioresGuardados().map((x) => x.host)])];
 }
 
-/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo. */
+/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo (Mailway). */
 export function mailwayPreviousHosts(): MailwayPreviousHost[] {
   const actuales = new Set(mailwayCurrentHosts());
   return anterioresGuardados().filter((x) => !actuales.has(x.host));
@@ -1534,7 +1534,7 @@ export function appendWebRecords(
     if (!ip) {
       lines.push(
         `;  No se incluyen (${hosts.join(', ')}): no hay IP pública del servidor configurada en`,
-        ';  Skyway (Ajustes → IP pública del servidor). Configúrala y vuelve a descargar el fichero.',
+        ';  Skyway (Ajustes → Dominios y TLS). Configúrala y vuelve a descargar el fichero.',
       );
     } else {
       lines.push(

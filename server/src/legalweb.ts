@@ -72,9 +72,14 @@ function guardarAjuste(cambios: Guardado): void {
   setSetting(AJUSTE, JSON.stringify({ ...leerAjuste(), ...cambios }));
 }
 
+const SIN_DIRECCIONES = 'Falta la dirección de la web o la de algún documento';
+const faltanDirecciones = () => !getPortalSettings().publicUrl || getDocumentosLegales().some((d) => !d.version || !d.url);
+
 export function estadoLegalWeb(): EstadoLegalWeb {
   const g = leerAjuste();
-  return { activo: g.activo !== false, enlazada: g.enlazada === true, leidaAt: g.leidaAt ?? null, error: g.error || null };
+  // Lo que faltaba puede estar ya escrito: no se sigue pidiendo hasta la lectura siguiente.
+  const error = g.error === SIN_DIRECCIONES && !faltanDirecciones() ? '' : g.error;
+  return { activo: g.activo !== false, enlazada: g.enlazada === true, leidaAt: g.leidaAt ?? null, error: error || null };
 }
 
 export function activarLegalWeb(activo: boolean): EstadoLegalWeb {
@@ -361,7 +366,7 @@ async function leerYGuardar(): Promise<boolean> {
   try {
     const base = getPortalSettings().publicUrl;
     const docs = getDocumentosLegales();
-    if (!base || docs.some((d) => !d.version || !d.url)) throw new Error('Falta la dirección de la web o la de algún documento');
+    if (faltanDirecciones()) throw new Error(SIN_DIRECCIONES);
     const origen = new URL(base);
     if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
     const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));

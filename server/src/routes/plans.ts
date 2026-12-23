@@ -201,7 +201,7 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
     const inUse = countWorkspacesOnPlan(id);
     if (inUse > 0) {
       return reply.code(409).send({
-        error: `No es posible eliminarlo: ${inUse} workspace${inUse === 1 ? '' : 's'} utiliza${inUse === 1 ? '' : 'n'} este plan. Archívalo o reasigna esos workspaces a otro plan primero.`,
+        error: `No es posible eliminarlo: ${inUse} cuenta${inUse === 1 ? '' : 's'} utiliza${inUse === 1 ? '' : 'n'} este plan. Archívalo o cambia esas cuentas a otro plan primero.`,
       });
     }
     deletePlan(id);

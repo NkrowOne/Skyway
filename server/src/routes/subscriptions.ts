@@ -99,7 +99,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workspaces/:id/subscriptions', async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
     const products = new Map(listProducts(true).map((p) => [p.id, p]));
     return {
@@ -111,7 +111,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/subscriptions', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = z
       .object({
         productId: z.string().trim().min(1),
@@ -165,7 +165,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/dominios-trasladados', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = z
       .object({
         dominio: z.string().trim().toLowerCase().min(4).max(80),
@@ -239,7 +239,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workspaces/:id/charges', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
-    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = z
       .object({
         // Producto del catálogo (p. ej. de pago único): autocompleta concepto, precio e impuestos.
