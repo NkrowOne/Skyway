@@ -70,7 +70,7 @@ import { RespuestasError } from '../respuestascorreo';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
 import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
 import { importesDesconocidos, respuestasIaTick } from '../respuestasia';
-import { otrasDelNegocio, propuestaDe, respuestasDelPanel, textoSugerido, vistaDelPanel } from '../respuestaspanel';
+import { listaDelPanel, otrasDelNegocio, propuestaDe, respuestasDelPanel, textoSugerido, vistaDelPanel } from '../respuestaspanel';
 import { ConexionRespuestasError } from '../respuestasmailway';
 import { negocioErrorHandler, parseBody } from './quotes';
 
@@ -383,7 +383,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       await respuestasCaptacionTick();
       void respuestasIaTick();
       return {
-        respuestas: (q.data.todas === '1' ? respuestasDelPanel() : filasRespuestas({ pendientes: true })).map(vistaDelPanel),
+        respuestas: await listaDelPanel(q.data.todas === '1' ? respuestasDelPanel() : filasRespuestas({ pendientes: true })),
         buzones: vistaBuzones(),
         ia: estadoIaInterna(),
       };

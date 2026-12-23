@@ -3905,7 +3905,10 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   cuándo salió, y el que falla se repite (`avisoseguro.ts`).
 - Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
   urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
-  hasta cinco; los demás van juntos (`respuestas_sin_atender`).
+  hasta cinco; los demás van juntos (`respuestas_sin_atender`). Los que la IA da
+  por automáticos (códigos, altas en otros servicios) van en otra fila, que nunca
+  es urgente. Lo que llega a `abuse@`, `security@` o `seguridad@` no pasa por la
+  IA: se avisa siempre, aunque lo envíe un programa.
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
@@ -3985,7 +3988,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |

@@ -48,7 +48,7 @@ import {
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
-import { CredencialesJmap, Respuesta, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, direccionDe, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -943,6 +943,17 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
   const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
   const porJmap = new Map((Array.isArray(lista) ? lista.map((e) => correoDeJmap(e, c.sessionUrl)) : []).map((x) => [x.id, x]));
   return new Map(suyas.flatMap((f) => (porJmap.has(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
+}
+
+/** Quién escribe cada una de esas filas, leído ahora del buzón y sin pedir el mensaje. La que falta ya no está en él. */
+export async function remitentesDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]): Promise<Map<string, string>> {
+  const a = ajuste(uso);
+  const suyas = filas.filter((f) => f.uso === uso);
+  if (!a || suyas.length === 0) return new Map();
+  const r = await leer(credencialesDe(a), [['Email/get', { ids: suyas.map((f) => f.jmap_id), properties: ['id', 'from'] }, 'g']]);
+  const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
+  const porJmap = new Map((Array.isArray(lista) ? lista : []).map((e) => [e?.id, direccionDe(e).slice(0, 254)]));
+  return new Map(suyas.flatMap((f) => (porJmap.get(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
 }
 
 /**
