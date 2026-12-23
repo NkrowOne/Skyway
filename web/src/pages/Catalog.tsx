@@ -21,7 +21,7 @@ import {
   provisionDeBorrador,
   textoActiva,
 } from '../lanzamiento';
-import { cx, EMPTY_LIST, fmtMoney } from '../utils';
+import { cx, EMPTY_LIST, fmtMoney, fmtNum } from '../utils';
 
 const MODELS: Record<BillingModel, string> = { flat_one_off: 'Pago único', subscription: 'Cuota', metered: 'Por uso', tiered: 'Por tramos' };
 /** Explicación de cada modelo de precio (se muestra bajo el selector, para que quede claro cómo se cobra). */
@@ -76,6 +76,8 @@ interface Draft {
   category: ProductCategory;
   /** Servicio al que pertenece; vacío = el producto es el servicio. */
   serviceGroup: string;
+  mailboxes: string;
+  extraMailbox: string;
   billingModel: BillingModel;
   priceUnits: string;
   currency: string;
@@ -98,7 +100,7 @@ interface Draft {
 }
 
 const EMPTY: Draft = {
-  name: '', category: 'web', serviceGroup: '', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
+  name: '', category: 'web', serviceGroup: '', mailboxes: '0', extraMailbox: '', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
   unit: 'mes', unitSize: '1', meter: 'ai_tokens_out', tierMode: 'graduated', taxRate: '21', irpfRate: '0', taxExempt: false,
   description: '', active: true, tiers: [{ id: tierId(), upTo: '', unitUnits: '0' }],
   prov: borradorProvision(undefined), portalOffer: false,
@@ -107,6 +109,7 @@ const EMPTY: Draft = {
 function fromProduct(p: Product): Draft {
   return {
     id: p.id, name: p.name, category: p.category, serviceGroup: p.service_group ?? '', billingModel: p.billing_model,
+    mailboxes: String(p.mailboxes ?? 0), extraMailbox: p.extra_mailbox_product_id ?? '',
     priceUnits: String(p.price_cents / 100), currency: p.currency,
     interval: p.interval === 'yearly' ? 'yearly' : 'monthly', firstChargeMonths: String(p.first_charge_months ?? 0),
     unit: p.unit, unitSize: String(p.unit_size || 1),
@@ -117,6 +120,13 @@ function fromProduct(p: Product): Draft {
     prov: borradorProvision(p.provision), portalOffer: !!p.portal_offer,
   };
 }
+
+/** Buzones por unidad del borrador; solo una cuota puede incluirlos. */
+const buzonesDe = (d: Draft): number => (d.billingModel === 'subscription' ? Math.min(1000, Math.max(0, Math.trunc(Number(d.mailboxes) || 0))) : 0);
+
+/** Se puede ofrecer como buzón adicional: un buzón por unidad, con cuota anual que se paga al contratar (lo comprueba el servidor). */
+const esBuzonAdicional = (p: Product): boolean =>
+  !p.archived && !!p.active && p.billing_model === 'subscription' && p.interval === 'yearly' && !p.first_charge_months && p.mailboxes === 1;
 
 export default function CatalogPage() {
   const toast = useToast();
@@ -161,6 +171,9 @@ export default function CatalogPage() {
         portalOffer: metered ? false : d.portalOffer,
         // Solo una cuota fija puede aplazar su primer cobro (el servidor rechaza el resto).
         firstChargeMonths: d.billingModel === 'subscription' ? Math.min(60, Math.max(0, Math.trunc(Number(d.firstChargeMonths) || 0))) : 0,
+        // Los buzones se cuentan mientras se paga una cuota.
+        mailboxes: buzonesDe(d),
+        extraMailboxProductId: (buzonesDe(d) > 0 && d.extraMailbox) || null,
       };
       if (d.billingModel === 'tiered') {
         payload.tiers = d.tiers
@@ -322,6 +335,24 @@ export default function CatalogPage() {
               )}
             </div>
 
+            {draft.billingModel === 'subscription' && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Field label="Buzones por unidad" hint="Los que puede crear el cliente mientras paga la cuota">
+                  <input className="input tnum" type="number" inputMode="numeric" min={0} max={1000} step={1} value={draft.mailboxes} onChange={(e) => set({ mailboxes: e.target.value })} />
+                </Field>
+                {buzonesDe(draft) > 0 && (
+                  <div className="col-span-2 sm:col-span-3">
+                    <Field label="Buzón adicional" hint="El que se ofrece en el Área de clientes al completar los contratados. Solo cuotas anuales de un buzón">
+                      <select className="input" value={draft.extraMailbox} onChange={(e) => set({ extraMailbox: e.target.value })}>
+                        <option value="">No se ofrece</option>
+                        {list.filter(esBuzonAdicional).map((p) => <option key={p.id} value={p.id}>{p.name} · {importe(p)}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+              </div>
+            )}
+
             {metered && draft.meter && METER_HELP[draft.meter] && (
               <p className="rounded-lg border border-line bg-bg px-3 py-2 text-xs text-sub">{METER_HELP[draft.meter]}</p>
             )}
@@ -434,6 +465,7 @@ function PrecioDeServicio({
     p.meter && METERS[p.meter],
     p.tax_exempt ? 'Exento de IVA' : `IVA ${p.tax_rate} %`,
     aplazamiento(p),
+    !!p.mailboxes && (p.mailboxes === 1 ? '1 buzón' : `${fmtNum(p.mailboxes)} buzones`),
     p.in_use && !p.archived && 'Contratado',
     !p.active && !p.archived && 'Inactivo',
     !!p.archived && 'Archivado',
