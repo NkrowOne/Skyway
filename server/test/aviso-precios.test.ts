@@ -73,8 +73,8 @@ async function llamar(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, 
 }
 const producto = async (extra: object = {}) =>
   (await llamar('POST', '/api/products', { name: 'Mantenimiento', category: 'web', billingModel: 'subscription', priceCents: 5900, currency: 'EUR', interval: 'monthly', taxRate: 21, ...extra })).product.id as string;
-/** Lo anotado, sin el orden inverso de la auditoría. */
-const anotado = () => listAudit({ action: ACCION_REBAJA }).map((a) => a.detail).reverse();
+/** Lo anotado, sin el orden inverso de la auditoría y con espacios normales. */
+const anotado = () => listAudit({ action: ACCION_REBAJA }).map((a) => a.detail?.replaceAll('\u00a0', ' ')).reverse();
 const cuenta = (planId: string | null = null) => {
   const ws = createWorkspaceRow('Cliente');
   updateWorkspace(ws.id, { plan_id: planId });
@@ -288,8 +288,9 @@ describe('el aviso', () => {
     expect(await avisoPreciosTick(Date.now() + 2 * MINUTO)).toBe(true);
     expect(correos).toHaveLength(1);
     expect(correos[0].to).toBe(admin.email);
-    expect(correos[0].text).toContain('59,00 € al mes → 49,00 € al mes');
-    expect(correos[0].text).toContain('49,00 € al mes → 0,00 € al mes');
+    // El importe y su «€» no se separan al cambiar de línea.
+    expect(correos[0].text).toContain('59,00\u00a0€ al mes → 49,00\u00a0€ al mes');
+    expect(correos[0].text).toContain('49,00\u00a0€ al mes → 0,00\u00a0€ al mes');
     expect(correos[0].text).toContain('admin@precios.test · gestión:panel');
     expect(negocioAll("SELECT id FROM alerts WHERE type = 'negocio'")).toHaveLength(1);
     expect(await avisoPreciosTick(Date.now() + 5 * MINUTO)).toBe(false);
