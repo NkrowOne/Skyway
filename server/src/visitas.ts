@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { getProject, getService, getSetting, getWorkspace, listProjects, listServicesForProjects, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
-import { dockerQuery } from './docker/client';
+import { execInContainer } from './docker/containers';
 import { dominioPrincipal } from './dominioprincipal';
 import { TRAEFIK_CONTAINER } from './redesborde';
 import { ProjectRow, ServiceRow } from './types';
@@ -203,7 +203,16 @@ export function registroDeVisitasActivo(): boolean {
   return fs.existsSync(path.join(CARPETA, REGISTRO));
 }
 
-const abrirDeNuevo = (): Promise<unknown> => dockerQuery.getContainer(TRAEFIK_CONTAINER).kill({ signal: 'SIGUSR1' });
+/**
+ * La señal se envía desde dentro del contenedor, nunca con `kill` de la API de
+ * Docker: Docker apunta como parada manual cualquier señal que envía él, y un
+ * contenedor con esa marca no vuelve a arrancar si falla ni al reiniciar el
+ * servidor. El 23-12-2026 todas las webs quedaron sin entrada por eso.
+ */
+export async function abrirDeNuevo(): Promise<void> {
+  const { exitCode, output } = await execInContainer(TRAEFIK_CONTAINER, 'kill -USR1 1', { timeoutMs: 10_000 });
+  if (exitCode !== 0) throw new Error(`la señal a Traefik ha fallado: ${output.trim().slice(0, 200) || 'sin respuesta'}`);
+}
 
 /**
  * Aparta lo escrito hasta ahora, lo cuenta y lo borra. Con SIGUSR1, Traefik

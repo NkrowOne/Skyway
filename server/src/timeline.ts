@@ -611,6 +611,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   registros_recorte_activado: 'Eliminación de registros antiguos activada',
   registros_recorte_desactivado: 'Eliminación de registros antiguos desactivada',
   orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
+  contenedores_encendidos: 'Contenedores encendidos tras un reinicio',
+  traefik_encendido: 'Entrada de las webs encendida: estaba parada',
   cuenta_panel: 'Panel de Nubimio abierto con la cuenta',
   data_migration_canceled: 'Migración de datos cancelada',
   data_migration_started: 'Migración de datos iniciada',

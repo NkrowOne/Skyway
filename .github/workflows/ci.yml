@@ -96,3 +96,10 @@ jobs:
           docker logs skyway-panel-ci
           echo "El panel no responde en /api/health." >&2
           exit 1
+      # Un reinicio del servidor no puede dejar las webs sin entrada: aquí se
+      # reinicia Docker de verdad, con la imagen que se acaba de construir.
+      - name: Reiniciar Docker y comprobar que vuelve todo
+        run: |
+          docker rm -f skyway-panel-ci
+          shellcheck -S warning scripts/reinicio/*.sh
+          IMAGEN=skyway-panel:ci bash scripts/reinicio/prueba-real.sh

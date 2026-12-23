@@ -351,9 +351,9 @@ Un volumen en uso no se puede copiar «en caliente» sin riesgo: una base de
 datos cambia mientras se lee. Cada volumen se copia en dos pasadas:
 
 1. **En caliente**, con todo en marcha: sube casi todo.
-2. Con sus contenedores **en pausa** (`docker pause`; el motor de correo,
-   **parado** para que RocksDB cierre limpio), otra pasada que solo lee lo
-   que ha cambiado desde la primera. Dura segundos.
+2. Con sus contenedores **en pausa** (el motor de correo, **parado** para que
+   RocksDB cierre limpio), otra pasada que solo lee lo que ha cambiado desde
+   la primera. Dura segundos.
 
 El resultado es el de un corte de luz en ese instante, del que cualquier base
 de datos (PostgreSQL, MySQL, SQLite, Redis, RocksDB) sabe recuperarse. Si la
@@ -362,6 +362,13 @@ servicios se reanudan y queda la primera con un aviso. Ningún contenedor se
 queda en pausa ni parado aunque la copia falle o se interrumpa. Mientras el
 motor de correo está parado, el panel de Mailway pasa a modo mantenimiento
 para que su vigilante no lo tome por una caída.
+
+La pausa congela el grupo de control del contenedor (`suspender`, en
+`reanudar.sh`), sin pasar por `docker pause`, que solo se usa si el núcleo no lo
+permite. Con `docker pause`, al reanudar, Docker da por mala la salud del
+contenedor hasta la siguiente comprobación, y Traefik deja de enviarle visitas:
+0,4 s de pausa eran entre 15 y 30 s de errores 503 (medido el 23-12-2026). Por
+eso, durante la pausa, `docker ps` no muestra el contenedor como pausado.
 
 ### 2.2 Lo nuevo entra solo
 
@@ -391,6 +398,9 @@ hace además dos copias a los 20 minutos de cada hora
 | Del correo (`horaria-correo.sh`, desde #376) | Buzones y su correo, webmail, Bulwark, panel de Mailway, configuración y código | Menos de un segundo; la duración sale en el resultado |
 
 Las webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
+
+En el servidor (22 y 23-12-2026): la de Skyway tarda 33 s y sube unos 26 MB; la
+del correo, 1 min 12 s y 11 MB, con 0,4 s de pausa.
 
 - **Skyway, sin pausas.** SQLite hace una copia coherente de la base con el panel
   en marcha (`copias.js base`); el resto se lee en caliente.
@@ -1092,6 +1102,9 @@ en el minuto 20.
   ejecuta como root, igual que las copias (`sudo bash
   scripts/copias/prueba-real.sh`), y la ejecuta la CI
   (`.github/workflows/copias.yml`).
+- `scripts/copias/prueba-pausa.sh`: que la pausa no deja sin servicio la web de un
+  contenedor con comprobación de salud (Traefik de verdad y una petición cada
+  décima), que lo detiene de verdad y que una copia cortada lo reanuda.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.

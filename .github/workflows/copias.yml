@@ -51,6 +51,8 @@ jobs:
         run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh
       - name: Ensayo de restauración (PostgreSQL y Stalwart de verdad)
         run: sudo bash scripts/copias/prueba-ensayo.sh
+      - name: La pausa de las copias no corta ninguna web (Traefik de verdad)
+        run: sudo bash scripts/copias/prueba-pausa.sh
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh

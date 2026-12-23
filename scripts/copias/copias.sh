@@ -1170,7 +1170,7 @@ usuarios_volumen() { docker ps --filter "volume=$1" --format '{{.ID}} {{.Names}}
 
 suspender_usuarios() {
   # suspender_usuarios <volumen> <pausar|parar>
-  local vol="$1" modo="$2" id nombre pausado
+  local vol="$1" modo="$2" id nombre
   while read -r id nombre; do
     [[ -n "$id" ]] || continue
     if [[ "$modo" == parar ]]; then
@@ -1179,11 +1179,9 @@ suspender_usuarios() {
       apuntar_suspendidos parado "$id"
       if docker stop -t 120 "$id" >/dev/null 2>&1; then PARADOS+=("$id"); else warn "No se ha podido parar $nombre: se copia sin pararlo."; fi
     else
-      pausado="$(docker inspect -f '{{.State.Paused}}' "$id" 2>/dev/null || true)"
       # Uno que ya estaba en pausa lo dejó así alguien: no se toca.
-      [[ "$pausado" == true ]] && continue
-      apuntar_suspendidos pausa "$id"
-      if docker pause "$id" >/dev/null 2>&1; then PAUSADOS+=("$id"); else warn "No se ha podido pausar $nombre: se copia sin pausa."; fi
+      if sigue_suspendido pausa "$id"; then continue; fi
+      suspender "$id" || { reanudar_uno pausa "$id" || true; warn "No se ha podido pausar $nombre: se copia sin pausa."; }
     fi
   done < <(usuarios_volumen "$vol")
 }

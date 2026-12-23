@@ -74,12 +74,11 @@ fotografiar_correo() {
     ficheros_vivos "$datos" "$rol" -exec cat {} + > /dev/null 2>&1 || true
     while read -r id _; do
       # Uno que ya estaba en pausa lo dejó así alguien: no se toca.
-      if [[ -n "$id" && " ${ids[*]:-} " != *" $id "* && "$(docker inspect -f '{{.State.Paused}}' "$id" 2>/dev/null)" != true ]]; then ids+=("$id"); fi
+      if [[ -n "$id" && " ${ids[*]:-} " != *" $id "* ]] && ! sigue_suspendido pausa "$id"; then ids+=("$id"); fi
     done < <(usuarios_volumen "$vol")
   done
   t0="${EPOCHREALTIME/[.,]/}"
-  PAUSADOS=(${ids[@]+"${ids[@]}"})
-  if (( ${#ids[@]} > 0 )); then apuntar_suspendidos pausa "${ids[@]}"; docker pause "${ids[@]}" >/dev/null 2>&1 || fallo="No se han podido pausar los contenedores del correo."; fi
+  if (( ${#ids[@]} > 0 )); then suspender "${ids[@]}" || fallo="No se han podido pausar los contenedores del correo."; t0="$SUSPENDIDO_DESDE"; fi
   for fila in "${filas[@]}"; do
     [[ -z "$fallo" ]] || break
     IFS=$'\t' read -r vol rol <<< "$fila"
@@ -88,11 +87,10 @@ fotografiar_correo() {
       && ( cd "$datos" && ficheros_vivos . "$rol" -print0 | xargs -0r cp -a --parents -t "$foto" ); } 2> "$TRABAJO/foto.err" \
       || fallo="No se ha podido hacer la foto del volumen $vol: $(head -n 1 "$TRABAJO/foto.err")"
   done
-  # shellcheck disable=SC2034 # la usa reanudar_contenedores (reanudar.sh)
-  if (( ${#ids[@]} > 0 )) && docker unpause "${ids[@]}" >/dev/null 2>&1; then PAUSADOS=(); rm -f "$ESTADO_DIR/suspendidos"; fi
-  # Los que no se hayan reanudado en la misma orden, uno a uno y con aviso.
-  reanudar_contenedores
+  soltar
   PAUSA_FOTO=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
+  # Comprueba uno a uno que han vuelto, y avisa si alguno no.
+  reanudar_contenedores
   [[ -z "$fallo" ]] || die "$fallo"
 }
 
