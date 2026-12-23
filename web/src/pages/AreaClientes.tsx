@@ -8,6 +8,7 @@ import { PaginaPestanas, PanelPestana, useSinGuardar } from '../components/ajust
 import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
+import { ListaRobinson } from '../components/cuenta/ListaRobinson';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
@@ -56,6 +57,7 @@ export default function AreaClientesPage() {
       <PanelPestana clave="correos">
         <BuzonesCaptacion />
         <CorreosNegocios web={portal.data?.publicUrl} />
+        <ListaRobinson />
       </PanelPestana>
 
       <PanelPestana clave="contratos">

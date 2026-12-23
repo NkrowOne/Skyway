@@ -62,6 +62,7 @@ describe('tabla de plazos', () => {
       encargos: 12,
       minutos: 24,
       respuestas: 12,
+      lista_robinson: 36,
       aceptaciones: 60,
       declaraciones: 60,
       documentos: 60,
