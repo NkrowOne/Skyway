@@ -279,6 +279,9 @@ describe('puesta en marcha', () => {
     const cambio = await call('POST', '/api/products', admin, { name: 'Recursos extra', category: 'hosting', billingModel: 'subscription', interval: 'monthly', priceCents: 500, provision: { kind: 'resources', cpuCores: 1 } });
     expect(cambio.status, JSON.stringify(cambio.json)).toBe(201);
     negocioRun("UPDATE catalog_products SET provision = ? WHERE name = 'Alojamiento Pro'", JSON.stringify({ kind: 'resources', memoryMb: 1024 }));
+    // El asistente con IA no tiene nada que activar desde el catálogo: no se pide.
+    const asistente = await call('POST', '/api/products', admin, { name: 'Asistente con IA, cuota', category: 'ia', billingModel: 'subscription', interval: 'monthly', priceCents: 3900 });
+    expect(asistente.status, JSON.stringify(asistente.json)).toBe(201);
     expect(ids(await bandeja())).not.toContain('config:catalogo_activacion');
 
     // Las recomendaciones de automatización siguen la misma regla.
@@ -581,7 +584,12 @@ describe('elementos de la bandeja', () => {
     correo('sent', ahora - HORA, null, 'Tu factura');
     b = await bandeja();
     item = deTipo(b, 'correo_fallido')[0];
-    expect(item).toMatchObject({ gravedad: 'atencion', titulo: '1 correo sin entregar' });
+    // El número va una vez, en el título.
+    expect(item).toMatchObject({
+      gravedad: 'atencion',
+      titulo: '1 correo sin entregar',
+      detalle: 'En los últimos 7 días. El último, «Tu presupuesto» para cliente@cliente.test: Invalid login: 535 Authentication failed',
+    });
 
     // Revisado: desaparece hasta el siguiente fallo.
     expect((await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true })).status).toBe(200);
