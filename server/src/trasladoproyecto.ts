@@ -316,7 +316,7 @@ export function comprobarProyectoTrasladable(project: ProjectRow): void {
 export function exportarProyecto(project: ProjectRow): PaqueteProyecto {
   comprobarProyectoTrasladable(project);
   if (getProjectAiKey(project.id) && !skywayPublicUrl()) {
-    throw new ErrorTraslado('El proyecto utiliza la IA de Nubimio y no se conoce la dirección pública del panel: indícala en Ajustes → Área de clientes.');
+    throw new ErrorTraslado('El proyecto utiliza la IA de Nubimio y no se conoce la dirección pública del panel: indícala en Área de clientes → Conexión con la web pública.');
   }
   const enMarcha = new Set(enOtroServidor(project.id)?.enMarcha ?? []);
   return {
