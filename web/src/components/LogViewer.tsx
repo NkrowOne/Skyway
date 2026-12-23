@@ -2309,6 +2309,7 @@ function LogViewerImpl({
                     fitMenu(e.currentTarget);
                     setHelpOpen((o) => !o);
                   }}
+                  aria-haspopup="menu"
                   aria-expanded={helpOpen}
                   className={cx(
                     'press -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded',
@@ -2388,6 +2389,7 @@ function LogViewerImpl({
                     fitMenu(e.currentTarget);
                     setViewMenuOpen((o) => !o);
                   }}
+                  aria-haspopup="menu"
                   aria-expanded={viewMenuOpen}
                   className={cx(
                     'press flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors max-sm:w-9 max-sm:justify-center max-sm:px-0 sm:h-8',

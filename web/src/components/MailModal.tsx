@@ -2315,6 +2315,7 @@ function MailboxRow({
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
+            aria-haspopup="menu"
             aria-expanded={menuOpen}
             className="press flex h-9 min-w-9 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-txt max-sm:h-11 max-sm:min-w-11"
             title={`Acciones de ${mailbox.email}`}

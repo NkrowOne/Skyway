@@ -6,9 +6,11 @@ import { chromium } from 'playwright-core';
 import { ANCHOS, ESPERADOS, ROTA, comoIphone, defectos } from './defectos.mjs';
 
 const MAX_PANTALLAS = 150;
+/** El ancho en el que se abren los menús: el de un iPhone, donde más se aprietan. */
+const ANCHO_MENUS = 390;
 
 /**
- * `sesiones`: `{ nombre, entrar(pagina), inicio: [rutas] }`. Devuelve `{ fallos, vistas }`.
+ * `sesiones`: `{ nombre, entrar(pagina), inicio: [rutas] }`. Devuelve `{ fallos, vistas, menus }`.
  * Una dirección que no se quiere abrir se dice en `omitir`.
  */
 export async function recorrer(base, sesiones, { omitir = /$^/, capturas = process.env.PANTALLAS_CAPTURAS } = {}) {
@@ -19,6 +21,7 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
   /** Cada defecto, con las pantallas donde sale: una cabecera rota se repite en todas y tapa lo demás. */
   const fallos = new Map();
   let vistas = 0;
+  let menus = 0;
   if (capturas) await mkdir(capturas, { recursive: true });
   try {
     for (const { nombre, entrar, inicio } of sesiones) {
@@ -60,7 +63,42 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
             await pagina.screenshot({ path: join(capturas, `${`${nombre} ${donde}`.replace(/[^a-z0-9]+/gi, '-').slice(0, 90)}-${ancho}.png`), fullPage: true });
           }
         }
+        await abrirMenus(donde);
         vistas += 1;
+      };
+
+      // Los menús «…», abiertos en el móvil: cerrados no se ven, y uno que se abre hacia el lado que no es deja
+      // sus iconos fuera de la pantalla. Se abre uno por columna, que las filas de una lista lo repiten.
+      const abrirMenus = async (donde) => {
+        await pagina.setViewportSize({ width: ANCHO_MENUS, height: 900 });
+        await pintada();
+        // Con el elemento y no con su posición: una lista que se actualiza cambia cuántos hay.
+        const botones = await pagina.locator('button[aria-haspopup="menu"]:visible').elementHandles();
+        const columnas = new Set();
+        for (const boton of botones) {
+          const caja = await boton.boundingBox();
+          if (!caja || columnas.has(Math.round(caja.x))) continue;
+          columnas.add(Math.round(caja.x));
+          await boton.evaluate((el) => el.click());
+          await pintada();
+          const fuera = await boton.evaluate((el) => {
+            const suyo = document.getElementById(el.getAttribute('aria-controls')) ?? el.closest('div:has([role="menu"])')?.querySelector('[role="menu"]');
+            const menu = suyo?.getBoundingClientRect();
+            return menu ? Math.round(Math.max(-menu.left, menu.right - document.documentElement.clientWidth)) : null;
+          });
+          if (fuera === null) continue;
+          menus += 1;
+          if (fuera > 1) {
+            const d = `el menú «${await boton.getAttribute('aria-label')}» se sale ${fuera} px de la pantalla`;
+            fallos.set(d, (fallos.get(d) ?? new Map()).set(donde, [ANCHO_MENUS]));
+          }
+          // Con su botón y no con Esc, que cerraría también el cajón donde está el menú y dejaría sus pestañas sin mirar.
+          await boton.evaluate((el) => el.click());
+          await pintada();
+        }
+        // Al ancho mayor otra vez: los enlaces y las pestañas que siguen se leen de lo que hay a la vista.
+        await pagina.setViewportSize({ width: ANCHOS.at(-1), height: 900 });
+        await pintada();
       };
 
       const listo = async () => {
@@ -104,5 +142,5 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
     const [[donde, anchos]] = sitios;
     return `${donde}${anchos.length > 0 ? ` a ${anchos.join(', ')} px` : ''}${sitios.size > 1 ? ` y en ${sitios.size - 1} más` : ''}: ${d}.`;
   });
-  return { fallos: lineas, vistas };
+  return { fallos: lineas, vistas, menus };
 }

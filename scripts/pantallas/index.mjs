@@ -125,7 +125,7 @@ try {
     presupuestos.push(`/quotes/${quote.id}/edit`);
   }
 
-  const { fallos, vistas } = await recorrer(base, [
+  const { fallos, vistas, menus } = await recorrer(base, [
     { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, ...presupuestos] },
     ...CLIENTES.map((c) => ({ nombre: c.web, entrar: entrarPor('/api/auth/login', { email: c.correo, password: CLAVE }), inicio: RUTAS })),
     { nombre: 'sin sesión', entrar: async () => undefined, inicio: ['/login', '/acceso', '/crear-contrasena'] },
@@ -134,7 +134,7 @@ try {
     codigo = 1;
     console.error(`${fallos.length} fallos en ${vistas} pantallas:`);
     for (const f of fallos) console.error(`  - ${f}`);
-  } else console.log(`${vistas} pantallas revisadas en el móvil y en la tableta: ninguna se rompe.`);
+  } else console.log(`${vistas} pantallas revisadas en el móvil y en la tableta, y ${menus} menús abiertos: ninguno se rompe.`);
 } catch (e) {
   codigo = 1;
   console.error(e.message, `\n${registro.join('').split('\n').filter((l) => /"level":[56]0/.test(l)).slice(-20).join('\n')}`);
