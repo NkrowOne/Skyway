@@ -4280,6 +4280,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
 | `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
+| `GET /api/agentes/solicitudes/:id/cambio` y `…/imagenes/:numero` | Un cambio de la web y sus fotografías (§6.13, «Fotografías de un cambio»). Mismo interruptor y mismos topes |
 | `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
 
 Qué se entrega, en este orden:
@@ -5032,16 +5033,41 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
-- **Fotografías de un cambio**: al confirmar `cambio_web`, la solicitud recibe un
-  código (`requests.referencia`, «CAMBIO-7K4Q»), y el bot pide enviar las
-  fotografías por correo con ese código en el asunto. La dirección es
+- **Fotografías de un cambio**: el mensaje que se confirma en `cambio_web` termina
+  con la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
+  recorta el cambio. Al confirmar, y no antes, el cliente recibe un código
+  (`requests.referencia`, «CAMBIO-7K4Q») para enviarlas por correo con él en el
+  asunto. La declaración queda en `declaraciones_contenidos` con la
+  solicitud, el canal y el número verificado; cuando llegan fotografías, otra fila
+  dice cuántas. La dirección es
   `correoCambios` (Ajustes → WhatsApp); vacía, el correo de ayuda. Tiene que ser un
   buzón que Skyway lea (§6.9.2). Al leerlo, `solicitudDelCorreo` une el correo a su
   solicitud (`captacion_respuestas.solicitud_id`) solo si el dominio está
   comprobado (DMARC) y es el correo de la solicitud o el de facturación de la cuenta: el
   código no es un secreto. Además, la solicitud sigue abierta, tiene menos de 30
-  días y no pasa de 5 correos; con dos códigos no se une. No se descarga ningún archivo. La alerta nombra el
+  días y no pasa de 5 correos; con dos códigos no se une. Al llegar no se descarga ningún archivo. La alerta nombra el
   código, y `GET /api/agentes/solicitudes` devuelve `codigo` y `correos`.
+- **Entrega de un cambio a los agentes** (`cambiosweb.ts`, condiciones de Legal y
+  Ciberseguridad, 23-12-2026). Solo una petición abierta con código, de una cuenta
+  con el contrato 1.3 y sin nada reservado (`423 reservado`, con `motivo`).
+  - `GET /api/agentes/solicitudes/:id/cambio`: `codigo`, `cuenta` (código de
+    cliente), `servicios`, `estado`, `texto`, `confirmar`, `imagenes` (los números que
+    se pueden pedir), `otrosArchivos` y `declaracion`. El texto lleva los datos del
+    negocio y, en lugar de cada persona, `[nombre 1]` o `[dato]`. Los tapa la IA
+    interna, y `soloTapa` comprueba que no ha cambiado nada más; si no, `texto: null`
+    y `motivo`. `confirmar` dice qué tiene que confirmar antes una persona con el
+    cliente (teléfono, correo, pago, formulario, enlace, código o textos legales):
+    suma lo que encuentran las expresiones y lo que añade la IA. Si el texto lleva una
+    orden para quien prepara el cambio, `motivo: posible_orden`.
+  - `GET /api/agentes/solicitudes/:id/imagenes/:numero`: la imagen, sin datos ocultos.
+    JPEG, PNG o WebP por su contenido y de un solo fotograma (`415`), hasta 10 MB y 40 megapíxeles leídos
+    en la cabecera (`413`) y 10 por correo; el correo `n` numera de `10(n-1)+1` a `10n`.
+    Sin declaración, `409 sin_declaracion`. La IA interna la mira antes: con una
+    persona, un documento, datos de alguien, un código QR, una marca de agua, una orden escrita, o si
+    duda o no contesta, `423 imagen_reservada` con las medidas y, si es una persona, una
+    descripción hecha con palabras de una lista. El resultado se guarda por la huella
+    (`cambio_imagenes`, hasta 90 días después de cerrar la petición) y no cambia al
+    volver a pedirla. Las imágenes se miran de una en una y no se guardan.
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
@@ -5126,7 +5152,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|

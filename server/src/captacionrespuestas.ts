@@ -49,8 +49,9 @@ import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
+import { anotarFotografias } from './declaracioncambio';
 import { getRequest, solicitudDelCorreo } from './requests';
-import { CredencialesJmap, Respuesta, direccionDe, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -211,6 +212,10 @@ export interface Correo {
   adjuntos: boolean;
   /** Cuántos archivos lleva, sin contar las imágenes que van dentro del texto. */
   numAdjuntos: number;
+  /** Los que dicen ser una fotografía, también dentro del texto: el contenido se comprueba al descargarlos (`cambiosweb.ts`). */
+  imagenes: { blobId: string; bytes: number }[];
+  /** Los que no son una fotografía que se pueda utilizar. */
+  otrosArchivos: number;
   /** El nombre que lleva el remitente. */
   nombreDe: string;
   /** El servidor comprobó que lo envió el dominio que dice (DMARC). Más estricto que `autenticado`. */
@@ -280,6 +285,19 @@ function esAutomatico(e: any, de: string, asunto: string): boolean {
   );
 }
 
+/** Dentro del texto y más pequeña que esto es el logotipo de una firma. */
+const MIN_FOTO_EN_TEXTO = 30_000;
+
+function archivosDeJmap(e: any): Pick<Correo, 'imagenes' | 'otrosArchivos'> {
+  const partes: any[] = Array.isArray(e.attachments) ? e.attachments : [];
+  const enTexto = (p: any) => typeof p?.cid === 'string' && /^image\//.test(p?.type ?? '');
+  const utiles = partes.filter((p) => !enTexto(p) || Number(p?.size) >= MIN_FOTO_EN_TEXTO);
+  const imagenes = utiles
+    .filter((p) => /^image\/(?:jpe?g|png|webp)$/i.test(p?.type ?? '') && typeof p?.blobId === 'string')
+    .map((p) => ({ blobId: p.blobId as string, bytes: Number(p.size) || 0 }));
+  return { imagenes, otrosArchivos: utiles.length - imagenes.length };
+}
+
 function correoDeJmap(e: any, sessionUrl: string): Correo {
   const base = respuestaDeJmap(e, sessionUrl);
   const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[^\s<>]{1,300}$/.test(x)) : []);
@@ -291,6 +309,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     automatico: esAutomatico(e, base.de, base.asunto),
     adjuntos: e.hasAttachment === true,
     numAdjuntos: Array.isArray(e.attachments) ? e.attachments.filter((p: any) => !(typeof p?.cid === 'string' && /^image\//.test(p?.type ?? ''))).length : e.hasAttachment === true ? 1 : 0,
+    ...archivosDeJmap(e),
     nombreDe: Array.isArray(e.from) && typeof e.from[0]?.name === 'string' ? e.from[0].name.slice(0, 200) : '',
     dominioComprobado: Array.isArray(e.from) && e.from.length === 1 && dmarcCorrecto(e['header:Authentication-Results:asText:all'], sessionUrl, dominioDe(base.de)),
     messageId: ids(e.messageId)[0] ?? null,
@@ -878,7 +897,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   // qué negocio es, porque el negocio al que se escribió sigue sin estar de baja hasta que una persona lo indica.
   const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?')) || (tipo === 'baja' && diceAlgoMas(c.texto));
   const cerrada = tipo === 'automatica' || (tipo === 'baja' && !espera && slug !== null);
-  negocioRun(
+  const nuevas = negocioRun(
     'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at, solicitud_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
     uso,
@@ -895,6 +914,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     nuestra ? Date.now() : null,
     solicitud,
   );
+  if (solicitud && nuevas > 0) anotarFotografias(solicitud, c.imagenes.length);
   if (!cerrada) avisar({ uso, slug, solicitud_id: solicitud });
 }
 
@@ -1052,6 +1072,13 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
   const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
   const porJmap = new Map((Array.isArray(lista) ? lista.map((e) => correoDeJmap(e, c.sessionUrl)) : []).map((x) => [x.id, x]));
   return new Map(suyas.flatMap((f) => (porJmap.has(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
+}
+
+/** Un archivo de un correo de ese buzón; null si pasa de `max` bytes. */
+export async function descargarAdjunto(uso: UsoBuzon, blobId: string, max: number): Promise<Buffer | null> {
+  const a = ajuste(uso);
+  if (!a) throw new Error('El buzón ya no está conectado.');
+  return descargarJmap(credencialesDe(a), blobId, max);
 }
 
 /** Quién escribe cada una de esas filas, leído ahora del buzón y sin pedir el mensaje. La que falta ya no está en él. */

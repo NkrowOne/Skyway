@@ -690,6 +690,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   captacion_respuesta_atendida: 'Respuesta de captación o soporte atendida',
   correo_agentes_abierto: 'Mensaje de un buzón de Nubimio abierto por un agente',
   correo_agentes_rechazado: 'Lectura o cambio de un mensaje rechazado a un agente',
+  cambio_agentes_abierto: 'Petición de cambio abierta por un agente',
+  cambio_agentes_rechazado: 'Lectura de una petición de cambio rechazada a un agente',
   correo_agentes_cambiado: 'Mensaje clasificado o atendido por un agente',
   correo_agentes_activado: 'Lectura del correo por los agentes activada',
   correo_agentes_desactivado: 'Lectura del correo por los agentes desactivada',

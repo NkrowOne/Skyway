@@ -1254,6 +1254,20 @@ export function initDb(): void {
   crearEsquemaAsistente(db);
   // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
   crearEsquemaContenidos(db);
+  // La declaración de un cambio pedido por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
+  ensureColumn('declaraciones_contenidos', 'solicitud_id', 'TEXT');
+  ensureColumn('declaraciones_contenidos', 'canal', 'TEXT');
+  ensureColumn('declaraciones_contenidos', 'numero', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_declaraciones_contenidos_solicitud ON declaraciones_contenidos(solicitud_id) WHERE solicitud_id IS NOT NULL');
+  // Lo que vio la IA interna en cada imagen de un cambio (`cambiosweb.ts`): la huella y una palabra. Sin esto, pedirla otra vez sería otra oportunidad de que se equivocara.
+  db.exec(`CREATE TABLE IF NOT EXISTS cambio_imagenes (
+    solicitud_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    resultado TEXT NOT NULL,
+    descripcion TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (solicitud_id, sha256)
+  )`);
   // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
