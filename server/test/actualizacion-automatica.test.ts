@@ -112,6 +112,8 @@ const DOBLES: Record<string, string[]> = {
     'esac',
   ],
   ip: [
+    'if [ "$2" = route ]; then echo "default via fe80::1 dev eth0 proto ${FALSO_RUTA_IPV6:-static} metric 1024"; exit 0; fi',
+    'if [ -n "${FALSO_IPV6_AUTOMATICA:-}" ]; then echo "2: eth0 inet6 2001:db8::5/64 scope global dynamic mngtmpaddr"; exit 0; fi',
     'if [ -n "${FALSO_SIN_IPV6:-}" ]; then echo "2: eth0 inet6 fd00::5/64 scope global"; exit 0; fi',
     'echo "2: eth0    inet6 2001:db8::aa/64 scope global temporary dynamic"',
     'echo "2: eth0    inet6 2001:db8::5/64 scope global"',
@@ -1002,12 +1004,25 @@ describe('skyway ipv6', () => {
   });
 
   it('no toca nada sin IPv6 pública, con un Docker antiguo, sin root o con otros cambios en el fichero', () => {
-    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_SIN_IPV6: '1' }).salida).toMatch(/ninguna IPv6 pública/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_SIN_IPV6: '1' }).salida).toMatch(/ninguna IPv6 pública y fija/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_IPV6_AUTOMATICA: '1' }).salida).toMatch(/ninguna IPv6 pública y fija/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_RUTA_IPV6: 'ra' }).salida).toMatch(/ruta IPv6 de salida es automática/);
     expect(skyway(['ipv6', 'on', '--yes'], { FALSO_DOCKER: '27.3.1' }).salida).toMatch(/Docker 28/);
     expect(skyway(['ipv6', 'on', '--yes'], { FALSO_UID: '1000' }).salida).toMatch(/sudo/);
     fs.writeFileSync(extra(), 'services: {}\n');
     expect(skyway(['ipv6', 'on', '--yes']).salida).toMatch(/otros cambios/);
     expect(leer(extra())).toBe('services: {}\n');
     expect(recreaciones()).toBe(0);
+  });
+
+  it('desactivarla no borra lo que otra persona añadió al fichero', () => {
+    const conMas = `${leer(path.join(servidor, 'docker-compose.ipv6.yml'))}# algo más\n`;
+    fs.writeFileSync(extra(), conMas);
+    const r = skyway(['ipv6', 'off', '--yes']);
+    expect(r.code).toBe(1);
+    expect(r.salida).toMatch(/otros cambios/);
+    expect(leer(extra())).toBe(conMas);
+    expect(recreaciones()).toBe(0);
+    expect(skyway(['ipv6', 'estado']).salida).toMatch(/activada, con otros cambios/);
   });
 });

@@ -746,10 +746,13 @@ cmd_reiniciar() {
 }
 
 # IPv6 pública y fija del servidor: ni temporal, ni caducada, ni privada (fc00::/7).
+# Tampoco la automática («dynamic»): con una red IPv6 de Docker, el núcleo deja de
+# escuchar al router y esa dirección y su ruta desaparecen a los pocos minutos.
 ipv6_del_servidor() {
   ip -6 -o addr show scope global 2>/dev/null \
-    | awk '!/ temporary| deprecated| tentative| dadfailed/ { split($4, a, "/"); if (a[1] !~ /^f[cd]/) { print a[1]; exit } }'
+    | awk '!/ temporary| dynamic| deprecated| tentative| dadfailed/ { split($4, a, "/"); if (a[1] !~ /^f[cd]/) { print a[1]; exit } }'
 }
+ruta_ipv6_fija() { ip -6 route show default 2>/dev/null | grep -v ' proto ra' | grep -q '^default'; }
 # ¿Contesta Traefik en esa IPv6? Vale cualquier código: sin nombre de web, es un 404.
 responde_ipv6() {
   local i c
@@ -768,11 +771,14 @@ cmd_ipv6() {
   repo="$(cd "$(dirname "$SELF")/.." && pwd)"
   extra="$repo/docker-compose.override.yml"
   propio="$repo/docker-compose.ipv6.yml"
+  # Solo es de esta orden si es idéntico: con algo más dentro, no se toca.
   local activa=0
-  if grep -qs 'sudo skyway ipv6 on' "$extra"; then activa=1; fi
+  if cmp -s "$extra" "$propio"; then activa=1; fi
   case "$1" in
     estado|status)
-      if (( activa )); then printf '%s\n' 'Entrada por IPv6: activada.'; else printf '%s\n' 'Entrada por IPv6: desactivada.'; fi
+      if (( activa )); then printf '%s\n' 'Entrada por IPv6: activada.'
+      elif grep -qs 'skyway-ipv6' "$extra"; then printf '%s\n' "Entrada por IPv6: activada, con otros cambios en $extra."
+      else printf '%s\n' 'Entrada por IPv6: desactivada.'; fi
       direccion="$(ipv6_del_servidor)"
       printf '%s\n' "IPv6 del servidor: ${direccion:-ninguna}."
       return 0;;
@@ -784,13 +790,14 @@ cmd_ipv6() {
   gitdir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)" || die "git no puede leer el repositorio $repo."
   dc="$(compose_cmd)" || die "Falta Docker Compose."
   if [[ -f "$extra" ]] && (( ! activa )); then
-    die "Ya existe $extra con otros cambios. Añade a mano lo que hay en docker-compose.ipv6.yml o retíralo antes."
+    die "Ya existe $extra con otros cambios. No se toca: añade o quita a mano lo que hay en docker-compose.ipv6.yml."
   fi
   if [[ "$1" == off ]] && (( ! activa )); then ok 'La entrada por IPv6 ya estaba desactivada.'; return 0; fi
   if [[ "$1" == on ]]; then
     need ip
     direccion="$(ipv6_del_servidor)"
-    [[ -n "$direccion" ]] || die "El servidor no tiene ninguna IPv6 pública. Configúrala antes en el proveedor y en la red del servidor."
+    [[ -n "$direccion" ]] || die "El servidor no tiene ninguna IPv6 pública y fija. Configúrala antes en la red del servidor: una automática se pierde al activar esta entrada."
+    ruta_ipv6_fija || die "La ruta IPv6 de salida es automática y se perdería al activar esta entrada. Configura una fija en la red del servidor."
     version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
     # Antes de la 28, Docker publica todos los puertos por una sola red, y la de IPv6 no sería.
     [[ "${version%%.*}" =~ ^[0-9]+$ ]] && (( ${version%%.*} >= 28 )) || die "Hace falta Docker 28 o posterior (este servidor tiene ${version:-una versión desconocida})."
@@ -814,7 +821,7 @@ cmd_ipv6() {
   if ( cd "$repo" && $dc up -d --no-deps traefik ) && reconectar_traefik && esperar_salud ''; then
     if responde_ipv6 "$direccion"; then
       ok "Entrada por IPv6 activada en $direccion."
-      info "Antes de crear un registro AAAA, comprueba desde fuera del servidor que responde y que la auditoría del panel muestra tu IPv6. Después, escribe la dirección en Ajustes → «IPv6 pública del servidor»."
+      info "Antes de crear un registro AAAA, comprueba desde fuera del servidor que responde y que la auditoría del panel muestra tu IPv6. Repítelo al cabo de una hora y tras reiniciar el servidor. Después, escribe la dirección en Ajustes → «IPv6 pública del servidor»."
       return 0
     fi
     FALLO="Traefik no responde en [$direccion]"
