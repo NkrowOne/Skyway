@@ -415,7 +415,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
     workspaceId: una?.workspaceId ?? null,
     label: 'Solicitud',
     preheader: una
-      ? `${una.company || una.name} ha enviado una solicitud. Contéstala desde el panel de Nubimio.`
+      ? `${una.company || una.name} ha enviado una solicitud. Puedes responder desde el panel de Nubimio.`
       : `Han llegado ${filas.length} solicitudes nuevas.`,
     action: url ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url } : undefined,
     subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
@@ -439,7 +439,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
       : undefined,
-    footnote: una ? 'Contéstala desde el panel, con «Responder por correo»: la respuesta lleva la plantilla de Nubimio.' : undefined,
+    footnote: una ? 'Responde desde el panel, con el botón «Responder por correo». Así, el mensaje lleva la plantilla de Nubimio.' : undefined,
     replyTo: una?.email,
   };
   return avisarSeguro({

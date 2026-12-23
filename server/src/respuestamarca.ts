@@ -28,7 +28,7 @@ export function comprobarTexto(texto: string): string {
   const t = normalizar(texto);
   if (!t) throw new EnvioRespuestaError('texto_vacio', 'Escribe la respuesta antes de enviarla.', 400);
   if (t.length > MAX_TEXTO_RESPUESTA) throw new EnvioRespuestaError('texto_largo', 'La respuesta es demasiado larga.', 400);
-  if (parrafosDe(t).some((p) => p.length > MAX_PARRAFO)) throw new EnvioRespuestaError('parrafo_largo', 'Un párrafo es demasiado largo: divídelo en varios.', 400);
+  if (parrafosDe(t).some((p) => p.length > MAX_PARRAFO)) throw new EnvioRespuestaError('parrafo_largo', 'Hay un párrafo demasiado largo. Divide el texto en párrafos más cortos.', 400);
   const hueco = /\[[^\]\n]*\]/.exec(t);
   if (hueco) throw new EnvioRespuestaError('falta_dato', `Completa el dato entre corchetes: ${hueco[0].slice(0, 80)}`, 400);
   if (!/^\s*(El equipo de )?Nubimio\s*$/m.test(t)) throw new EnvioRespuestaError('falta_firma', 'Falta la firma «El equipo de Nubimio», en una línea propia al final.', 400);
