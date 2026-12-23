@@ -175,6 +175,13 @@ servidor_vacio() {
   en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-skyway
   en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-medidor
   en "$s" tee /root/ca.crt < "$TMP/cf/ca.crt" >/dev/null
+  # El extractor de Mailway comprueba el certificado con las autoridades de su imagen.
+  # Sin la de prueba, cada instalación esperaría 150 s que con uno de verdad no espera.
+  local i
+  for i in ${IMAGENES[@]+"${IMAGENES[@]}"}; do
+    [[ "$i" != python:* ]] || printf 'FROM %s\nCOPY ca.crt /tmp/ca.crt\nRUN cat /tmp/ca.crt >> /etc/ssl/certs/ca-certificates.crt\n' "$i" \
+      | en "$s" docker build -q --network none -t "$i" -f - /root >/dev/null || return 1
+  done
 }
 # servidor <nombre> <IP> <nombre del panel>: además, con su Skyway.
 servidor() {
