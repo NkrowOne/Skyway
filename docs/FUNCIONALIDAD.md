@@ -4866,7 +4866,7 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
 
-### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
+### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
 
 Los clientes hablan con Nubimio por WhatsApp. El bot (un servicio aparte,
 desplegado en Skyway, que recibe el webhook de Meta y llama a la IA) no guarda
@@ -4898,7 +4898,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
 - **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
   nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
-  confirmar el código, ficha, IA, proponer y confirmar acciones, derivar,
+  confirmar el código, ficha, historial, servicios, visitas, documento, IA,
+  proponer y confirmar acciones, derivar,
   avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
   firma } }`: el cuerpo crudo del webhook en base64 y su
   `X-Hub-Signature-256`. Skyway comprueba el HMAC SHA-256 con el secreto de la
@@ -4916,7 +4917,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   más de 10 minutos `403 prueba_caducada`, reutilizada `409 prueba_usada`.
   La prueba nunca se guarda ni se registra (puede llevar el PIN).
 - Acciones (`enlace_pago`, `transferencia`, `elegir_dominio`,
-  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`):
+  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
+  `contratar`, `cambio_web`, `aviso_transferencia`):
   se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
   los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
   estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
@@ -4928,6 +4930,29 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   contraseña** (sin `enlace_contrasena`, veto de Ciberseguridad): el bot
   ofrece una persona o el Área de clientes. Una acción pendiente de un tipo
   retirado responde `410`.
+- **Contratar** (`contratar {servicio}`) nunca cobra ni activa nada: crea la
+  misma solicitud que «Ampliar servicios» del Área de clientes
+  (`pedirAmpliacion`, `ampliaciones.ts`), con los productos del catálogo y el
+  origen WhatsApp. Si todos se ofrecen en el Área y los presupuestos
+  automáticos están activados, devuelve el enlace del presupuesto; si no, lo
+  prepara una persona. `cambio_web {texto}` registra una solicitud de cambio
+  con las palabras del cliente. Entre las dos, 5 confirmadas por cuenta y día
+  (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
+  hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
+  pendiente hasta que llega el ingreso.
+- **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
+  el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
+  producto o está inactivo, el servicio no se ofrece. Es lo único que se
+  responde a un número sin cuenta: son precios públicos.
+- **PDF** (`documento`): solo facturas emitidas y presupuestos enviados de la
+  cuenta, uno por mensaje del cliente (consume la prueba) y con su apunte en
+  la auditoría. Lo ajeno, un borrador o lo que no existe responde lo mismo
+  (`404 no_encontrado`).
+- **Historial** para la IA: los 10 últimos mensajes de las últimas 24 horas y
+  posteriores a la vinculación del número, sin los que solo llevan cifras
+  (códigos).
+- **Visitas**: totales de 30 días de las webs de la cuenta que miden visitas;
+  nunca direcciones ni nada de una persona.
 - Topes de IA (`POST /ia`, antes de cada uso de la IA): por número y día de
   Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
   (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
@@ -4967,15 +4992,19 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 
 | Ruta (clave `skw_`, prefijo `/api/whatsapp/bot`) | Qué hace |
 |---|---|
-| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`). |
+| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`), la dirección de la web (`webUrl`) y el correo de ayuda (`correoAyuda`). |
 | `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
 | `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
 | `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
 | `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
-| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, altas, dominios, correo. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo. |
+| `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
+| `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
+| `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, masVistas }] }`. |
+| `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', id }` → `{ nombre, contenido (PDF en base64), texto, url? }`. |
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
-| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez. |
+| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
 | `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |

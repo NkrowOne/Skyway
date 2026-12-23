@@ -984,6 +984,7 @@ describe('servicios, documentos y solicitudes', () => {
     // Quien no es cliente ve los servicios para empezar.
     const nuevo = await pedir('servicios', {}, '34655000111');
     expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'reservas']);
+    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ y 39\u00a0€ al año a partir del segundo año, más IVA. El dominio se paga aparte');
   });
 
   it('contratar: al confirmar queda la solicitud con sus productos, sin presupuesto ni cobro, una sola vez', async () => {

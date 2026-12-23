@@ -34,6 +34,10 @@ interface ServicioChat {
   cuota?: string;
   /** Otra forma de pago de la misma cuota. */
   alternativa?: string;
+  /** La primera cuota llega a los 12 meses: el alta cubre el primer año. */
+  desdeSegundoAno?: boolean;
+  /** Con dominio, que se paga aparte. */
+  dominioAparte?: boolean;
   /** A quién se ofrece: quien ya es cliente, quien todavía no, o ambos. */
   para: 'cliente' | 'nuevo' | 'todos';
 }
@@ -46,12 +50,12 @@ const CLAVE_BUZON = 'buzon-adicional';
  * adicional y «Hablar con una persona», las diez filas que admite WhatsApp).
  */
 export const SERVICIOS_CHAT: readonly ServicioChat[] = [
-  { clave: 'web-una-pagina', titulo: 'Web de una página', descripcion: 'Tu negocio en internet, en una sola página', alta: 'pack-arranque', cuota: 'renovacion-pack-arranque', para: 'nuevo' },
+  { clave: 'web-una-pagina', titulo: 'Web de una página', descripcion: 'Tu negocio en internet, en una sola página', alta: 'pack-arranque', cuota: 'renovacion-pack-arranque', desdeSegundoAno: true, dominioAparte: true, para: 'nuevo' },
   { clave: 'web-esencial', titulo: 'Web Esencial', descripcion: 'Página web con cuota mensual o anual', alta: 'web-esencial-alta', cuota: 'web-esencial-cuota', alternativa: 'web-esencial-cuota-anual', para: 'nuevo' },
   { clave: 'web-profesional', titulo: 'Web Profesional', descripcion: 'Página web más completa, con cuota mensual o anual', alta: 'web-profesional-alta', cuota: 'web-profesional-cuota', alternativa: 'web-profesional-cuota-anual', para: 'todos' },
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
-  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', para: 'todos' },
+  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, para: 'todos' },
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'La página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'cliente' },
   { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'cliente' },
   { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'cliente' },
@@ -78,12 +82,12 @@ function porPeriodo(p: ProductRow): string {
   return `${euros(p.price_cents)} al ${p.interval === 'yearly' ? 'año' : 'mes'}${p.unit ? ` por ${p.unit}` : ''}`;
 }
 
-function textoPrecio(alta?: ProductRow, cuota?: ProductRow, alternativa?: ProductRow): string {
+function textoPrecio(alta?: ProductRow, cuota?: ProductRow, alternativa?: ProductRow, s: Pick<ServicioChat, 'desdeSegundoAno' | 'dominioAparte'> = {}): string {
   const partes: string[] = [];
-  if (alta) partes.push(cuota ? `${euros(alta.price_cents)} de alta` : euros(alta.price_cents));
-  if (cuota) partes.push(`${porPeriodo(cuota)}${alternativa ? ` (o ${porPeriodo(alternativa)})` : ''}`);
+  if (alta) partes.push(cuota && !s.desdeSegundoAno ? `${euros(alta.price_cents)} de alta` : euros(alta.price_cents));
+  if (cuota) partes.push(`${porPeriodo(cuota)}${s.desdeSegundoAno ? ' a partir del segundo año' : ''}${alternativa ? ` (o ${porPeriodo(alternativa)})` : ''}`);
   const exento = [alta, cuota, alternativa].every((p) => !p || p.tax_exempt);
-  return `${partes.join(' y ')}${exento ? '' : ', más IVA'}`;
+  return `${partes.join(' y ')}${exento ? '' : ', más IVA'}${s.dominioAparte ? '. El dominio se paga aparte' : ''}`;
 }
 
 /** Los servicios que se ofrecen a esta cuenta o, sin cuenta, a quien todavía no es cliente. */
@@ -117,7 +121,7 @@ function serviciosPara(ws: WorkspaceRow | null): ServicioConProductos[] {
       clave: s.clave,
       titulo: s.titulo,
       descripcion: s.descripcion,
-      precio: textoPrecio(alta, cuota, alternativa),
+      precio: textoPrecio(alta, cuota, alternativa, s),
       productos: [alta, cuota].filter((p): p is ProductRow => !!p),
     });
   }

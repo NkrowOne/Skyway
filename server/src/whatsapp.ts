@@ -1034,7 +1034,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         todoElCatalogo: true,
         notaInterna: 'Creado automáticamente desde una petición por WhatsApp.',
         alCrear: (id, detail) => auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · ${detail}`, { type: 'request', id }),
-        alFallar: () => auditSystem('whatsapp_presupuesto_fallido', `${ws.client_code ?? ws.id} · el presupuesto se prepara a mano`, { type: 'workspace', id: ws.id }),
+        alFallar: () => auditSystem('whatsapp_presupuesto_fallido', `${ws.client_code ?? ws.id} · el presupuesto se prepara manualmente`, { type: 'workspace', id: ws.id }),
       });
       const q = r.quote ? getQuote(r.quote.id) : null;
       const url = q ? quotePublicUrl(q) : null;
