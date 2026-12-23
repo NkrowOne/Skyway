@@ -342,7 +342,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 // ---------- Ajustes ----------
 
 function AjustesWhatsApp() {
-  const datos = useQuery({ queryKey: ['whatsapp', 'ajustes'], queryFn: () => api.get<{ ajustes: Ajustes }>('/whatsapp/ajustes') });
+  const datos = useQuery({ queryKey: ['whatsapp', 'ajustes'], queryFn: () => api.get<Ajustes>('/whatsapp/ajustes') });
   const proyectos = useQuery({ queryKey: ['projects'], queryFn: listarProyectos });
 
   if (datos.isLoading)
@@ -353,7 +353,7 @@ function AjustesWhatsApp() {
       </div>
     );
   if (datos.isError || !datos.data) return <ErrorState error={datos.error} onRetry={() => datos.refetch()} retrying={datos.isFetching} />;
-  return <FormAjustes key={JSON.stringify(datos.data.ajustes)} ajustes={datos.data.ajustes} proyectos={proyectos.data?.projects ?? []} />;
+  return <FormAjustes key={JSON.stringify(datos.data)} ajustes={datos.data} proyectos={proyectos.data?.projects ?? []} />;
 }
 
 function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Project[] }) {

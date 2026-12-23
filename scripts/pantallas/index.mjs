@@ -133,7 +133,7 @@ try {
   }
 
   const { fallos, vistas, menus } = await recorrer(base, [
-    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, ...presupuestos] },
+    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, '/whatsapp?ver=ajustes', ...presupuestos] },
     ...CLIENTES.map((c) => ({ nombre: c.web, entrar: entrarPor('/api/auth/login', { email: c.correo, password: CLAVE }), inicio: RUTAS })),
     { nombre: 'sin sesión', entrar: async () => undefined, inicio: ['/login', '/acceso', '/crear-contrasena'] },
   ], { omitir: /^\/(api|gw|webhooks)\// });
