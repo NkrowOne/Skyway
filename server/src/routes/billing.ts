@@ -2048,16 +2048,20 @@ export async function repasarPagosStripe(): Promise<number> {
   const secret = getStripeSecretKey();
   if (!secret) return 0;
   // Primero las que hace más que no se preguntan: con muchas abiertas, ninguna se queda sin turno.
-  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC LIMIT 500")
+  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC")
     .filter((f) => !sesionCerrada(f.stripe_session_id!) && stripeAdmiteCuenta(f.workspace_id))
     .sort((a, b) => ultimaConsulta(a.stripe_session_id!) - ultimaConsulta(b.stripe_session_id!));
   let cobradas = 0;
+  let sinRespuesta = 0;
   for (const f of facturas.slice(0, 50)) {
     let sesion: StripeCheckoutSession;
     try {
       sesion = await retrieveStripeCheckout(secret, f.stripe_session_id!);
     } catch {
-      return cobradas; // Stripe no responde: se repite en el próximo repaso
+      // Una sesión que falla no deja sin mirar a las demás. Si fallan varias, Stripe no
+      // responde: se repite en el próximo repaso.
+      if (++sinRespuesta === 3) return cobradas;
+      continue;
     }
     if (sesion.status === 'open') {
       anotarConsulta(f.stripe_session_id!, false);
@@ -2083,7 +2087,7 @@ export async function repasarPagosStripe(): Promise<number> {
     }
     anotarConsulta(f.stripe_session_id!, cerrada);
   }
-  anotarRepasoStripe();
+  if (!sinRespuesta) anotarRepasoStripe();
   return cobradas;
 }
 

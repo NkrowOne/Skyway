@@ -49,6 +49,8 @@ interface Sesion {
 }
 const sesiones = new Map<string, Sesion>();
 let stripeCaido = false;
+/** Sesión que Stripe no sabe leer, aunque conteste por las demás. */
+let stripeFalla = '';
 let consultas = 0;
 
 async function stripeFalso(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -68,6 +70,7 @@ async function stripeFalso(input: string | URL | Request, init?: RequestInit): P
     s.status = 'expired';
     return json(200, { id: m[1], status: 'expired' });
   }
+  if (m[1] === stripeFalla) return json(500, { error: { message: 'fallo interno' } });
   consultas++;
   return json(200, {
     id: m[1],
@@ -687,6 +690,20 @@ describe('impago con un pago por confirmar', () => {
       await repasarPagosStripe();
       dunningTick(Date.now());
       expect([a, b].map((x) => etapa(x.id))).toEqual([0, 2]);
+    });
+    it('una sesión que Stripe no sabe leer no deja sin mirar a las demás', async () => {
+      const a = aPuntoDeSuspender();
+      const b = aPuntoDeSuspender();
+      for (const x of [a, b]) await enlace(x.id);
+      paga(getInvoice(a.id)!.stripe_session_id!);
+      vuelve();
+      await llega();
+      stripeFalla = getInvoice(b.id)!.stripe_session_id!;
+      await repasarPagosStripe();
+      stripeFalla = '';
+      dunningTick(Date.now());
+      expect(getInvoice(a.id)!.status).toBe('paid');
+      expect([a, b].map((x) => etapa(x.id))).toEqual([0, 1]);
     });
     it('Stripe lleva más de un día sin contestar: no suspende y avisa a la administración', async () => {
       const a = aPuntoDeSuspender();
