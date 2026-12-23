@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Check, CreditCard, Download, FileCheck, MoreHorizontal, Send } from 'lucide-react';
+import { ArrowUpRight, Check, CreditCard, Download, FileCheck, Landmark, MoreHorizontal, Send } from 'lucide-react';
 import { Orden } from '../../orden';
 import { cx, fmtDate, fmtMoney } from '../../utils';
 import { CabeceraLista, ColumnaOrden, descargar } from '../listas';
 import { Button, Chip, Menu, MenuItem, StatusBadge } from '../ui';
 import { AccionesFactura } from './AccionesFactura';
+import { admiteCobroRetirado } from './CobroRetirado';
 import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento } from './contabilidad';
 
 /** Columnas de la lista en escritorio; la cabecera y cada fila usan la misma rejilla. */
@@ -157,6 +158,11 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
             {conTarjeta && cobrable && (
               <MenuItem icon={<CreditCard size={14} />} onClick={elegir(() => acciones.crearEnlaceDePago(inv))} className="max-sm:py-2.5">
                 Crear enlace de pago
+              </MenuItem>
+            )}
+            {admiteCobroRetirado(inv) && (
+              <MenuItem icon={<Landmark size={14} />} onClick={elegir(() => acciones.retirarCobro(inv))} className="max-sm:py-2.5">
+                Registrar cobro retirado
               </MenuItem>
             )}
             <MenuItem icon={<Download size={14} />} onClick={elegir(() => descargar(pdf))} className="max-sm:py-2.5 lg:hidden">

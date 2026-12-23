@@ -192,6 +192,7 @@ server/src/
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
+  alertasnombre.ts      el nombre de cada tipo de alerta, para Alertas y para el panel de Nubimio
   incidenciascorreo.ts  las incidencias abiertas de Mailway, como alertas de aquí; las lee cada dos minutos
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
@@ -1419,8 +1420,8 @@ supresión, en ese orden:
   ese momento. Con otra (`AAAA-MM-DD`, hasta un año: `400 invalid_end_date`) termina al
   acabar ese día en Madrid: se guarda en `contratos_fin_previsto`, el cliente recibe la fecha
   (`legal_fin_previsto`) y todo sigue igual hasta entonces, también las cuotas mensuales. La
-  ficha propone el final de lo que el cliente ya ha pagado (`pagadoHasta`). Si después
-  de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
+  ficha propone el final de lo que el cliente ya ha pagado (`pagadoHasta`) y, si faltan menos
+  de 30 días, 30 días después de la solicitud (`fechaPropuesta`). Si después de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
 - **Cuotas anuales** (Legal, 23-12-2026): la que vence después de pedir la baja
   (`pedido_at`, que no cambia al mover la fecha) no se cobra otro año ni se recuerda. Si el
   fin llega más de 30 días después de ese vencimiento, los días que pasen de 30 se cobran a
@@ -1439,9 +1440,20 @@ supresión, en ese orden:
   `contratos_fin` (idempotente), cancela el plan y las cuotas (guarda cómo estaban en
   `contratos_fin.antes`) y pide el corte de la web y el correo, el mismo que el del impago
   con `cortes_impago.motivo = 'contrato'`. Las claves de IA responden 403 y no se crean
-  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**: los buzones siguen
-  recibiendo, para entregar sus mensajes al cliente. Pagar una factura antigua no levanta
+  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**. Pagar una factura antigua no levanta
   este corte, y una factura sin pagar se reclama sin anunciar una suspensión.
+- **Recepción del correo** (Legal, 23-12-2026): los buzones cerrados siguen recibiendo
+  durante el plazo de descarga, para entregar los mensajes al cliente. Al día siguiente de
+  acabar (`cerrarRecepciones`) rechazan el correo y quien escribe recibe el error. Si el
+  cliente lo pide antes por escrito, `POST /api/workspaces/:id/fin-contrato/recepcion`
+  `{ confirm, closed, request }` la cierra o la vuelve a abrir, y `request` (fecha y vía)
+  queda en la actividad (`contrato_recepcion_admin`). Lo aplica Mailway
+  (`receptionClosed`, si declara `features.receptionClosed`) y se repite cada 10 minutos
+  hasta que lo confirma (`cortes_impago.recepcion_at` y `recepcion_hecho`). Al deshacer el
+  fin vuelve a abrirse, también si la cuenta queda suspendida por impago.
+- **Qué cuenta como volver**: un presupuesto aceptado o una cuota contratada después del fin
+  (`HA_VUELTO`, en `legal.ts`). Aceptar un documento legal suelto, no: con el contrato
+  terminado ni se ofrece ni se admite (`409 contract_ended`).
 - El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
   descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
   sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
@@ -1452,7 +1464,7 @@ supresión, en ese orden:
   estado `cancelada`). Sale en «Pendiente» (`fin_contrato_alta_a_medias`), porque está pagada
   y sin entregar. Si el fin se deshace, continúa donde estaba.
 - `contract_end` en la cuenta (`GET /api/workspaces` y `/:id`): `null` o
-  `{ at, ended, downloadUntil }`, la misma forma que `contractEnd` en el Área de clientes.
+  `{ at, ended, downloadUntil, mailClosedAt }`, la misma forma que `contractEnd` en el Área de clientes.
 - `POST /api/workspaces/:id/fin-contrato/deshacer` `{ confirm }` → `{ cuotas, avisado }`:
   quita la fecha o anula el fin, y vuelven el plan, las cuotas, la web y el correo. Deshecho
   el mismo día se factura como si no hubiera terminado; después, desde ese momento. El año
@@ -2798,8 +2810,10 @@ publicar hasta pulsar «Publicar».
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
     texto las dejan atrás, o cuando la web se vuelve a leer bien.
-  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
-    apunta ahí (`server/test/alertas-destino.test.ts`).
+  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
+    (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
+    (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
+    `enlace` y `nombre`; `null` si no hay pantalla o nombre.
   - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
     minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
     gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa
@@ -3988,6 +4002,7 @@ no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
 | `PUT /api/captacion/oportunidades/:slug` | Crea o sustituye: `{ idFuente?, nombre, estado, datos, correos?, dominios?, version? }`. Si alguno de esos contactos ya está de baja, queda `noContactar` y `descartada`. `datos` hasta 256 KB. `409 id_fuente_duplicado` si el negocio ya está con otro `slug`; `409 baja` si pidió la baja y el estado no es `descartada`. `version` es la que devolvió la lectura (`null` al crear): si la ficha ha cambiado desde entonces, `409 ficha_cambiada` y no se guarda nada; sin ella no se compara. `409 ya_presentada` si el negocio ya ha recibido su propuesta y el estado es `nueva` o `maqueta`, o si vuelve de `aceptada` a `presentada`: con otra fase recibiría un segundo correo. |
 | `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
 | `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
+| `POST /api/captacion/dominios` | `{ dominios }`, de uno a diez → `{ resultados: [{ dominio, libre }] }`. Pregunta al registrador si se pueden registrar ahora, para proponer uno a un negocio sin web. No compra nada ni devuelve el precio. `libre: null` si no se ha podido saber; uno de precio especial sale como no libre. |
 
 Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
 administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
@@ -5106,6 +5121,7 @@ con el contrato `{error, code}` de §6.6.
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id`. Una factura admite varias: cada una revierte lo que dejó la anterior, que tiene que estar emitida (409 si sigue en borrador), y 409 si ya está abonada por completo |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
+| POST | `/invoices/:id/withdrawn-payment` | admin (sesión) | el banco ha devuelto al cliente el dinero de una factura pagada (`{reason: 'reclamacion'\|'transferencia_devuelta', amountCents, withdrawnOn: 'AAAA-MM-DD'}`): vuelve a estar pendiente con siete días de plazo (ver «Cobro retirado»). 409 si no está pagada (`invoice_not_paid`), es una rectificativa (`not_applicable`), se cobró de otra forma (`payment_method_mismatch`) o el importe no es el cobro entero (`amount_mismatch`); 400 con una fecha futura o anterior al cobro. Repetir la misma petición no hace nada más. Ni un token de API ni la clave de gestión la abren |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
 servidor: la cuota de IVA se agrupa por tipo y se redondea **una vez por base de
@@ -5130,6 +5146,29 @@ sujeción y otras exenciones. Reservado: la estructura Verifactu (cadena de hash
 QR, registros de alta/anulación y remisión a la AEAT — obligatoria desde el 6-10-2028,
 RDL 43/2026).
 
+**Cobro retirado** (`cobroretirado.ts`, tabla `cobros_retirados`). Cuando el banco
+devuelve al cliente lo que pagó (reclamación de tarjeta perdida o transferencia
+devuelta) y el servicio se ha prestado, la factura no cambia: conserva su número, su
+contenido y el vencimiento de su PDF, y vuelve a estar pendiente. Emitir otra
+declararía el IVA dos veces. Lo registra una persona en Contabilidad → Facturas →
+«Registrar cobro retirado»; el aviso de Stripe («Reclamación perdida») solo lo pide, y
+queda resuelto al registrarlo.
+- Se debe otra vez lo que se cobró: las rectificativas saldadas con la factura vuelven
+  a descontar de ella. El plazo nuevo son siete días y después sigue la regla de impago.
+- El primer cobro y su devolución quedan en el historial de la cuenta (también en el
+  Área de clientes) y en el cuadre de Stripe, con su comisión.
+- La sesión de Stripe devuelta no vuelve a pagar la factura aunque Stripe repita su
+  aviso: hace falta un pago nuevo, con tarjeta o por transferencia. La transferencia
+  devuelta tampoco cuenta: ni paga la factura si Qonto la entrega tarde ni hace que
+  el pago nuevo parezca un cobro duplicado (`transferencias.ts`).
+- El presupuesto sigue cobrado y sus servicios no se inician otra vez, pero su página
+  vuelve a pedir el pago.
+- Solo admite el cobro entero. Uno retirado en parte se anota en el cierre del mes.
+- Al enviar la factura al cliente, el correo lleva el texto de Legal: qué ha pasado, el
+  pago por transferencia, qué hacer si no está de acuerdo y las fechas de suspensión y
+  de fin de contrato, solo si ese impago suspende algo (`plazosDeImpago`). Si contesta
+  que no está de acuerdo, se marca la cuenta como exenta hasta resolverlo.
+
 ### 7.2.1 Contabilidad de la empresa y facturación (nosotros como emisor)
 Perfil fiscal, resumen contable y cobros con Stripe. **Solo admin.** Las claves
 secretas de Stripe se guardan en `settings` y nunca se devuelven (se exponen como
@@ -5150,7 +5189,7 @@ booleanos, igual que el token de GitHub).
 | POST | `/accounting/plazos/:id/presentado` | admin (y clave de gestión) | `{ presentado }`: quita el aviso y guarda fecha y persona; con `false` se deshace |
 | PUT | `/accounting/plazos/:id` | admin + sesión del navegador | `{ desde?, hasta?, domiciliarHasta?, estadoFecha?, nota? }` |
 | PUT | `/accounting/regimen-iva` | admin + sesión del navegador | `{ regimen }`: `trimestral` (por defecto) o `anual` |
-| GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed` |
+| GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed`. Un cobro que el banco devolvió lleva `withdrawnAt` y suma en `retirado`, sin descontarse del bruto |
 | GET | `/accounting/gastos` | admin (y clave de gestión) | gastos y facturas recibidas: `desde`, `hasta` (AAAA-MM-DD, incluidos), `categoria`, `workspaceId`, `sinPdf=1`, `q`, `orden` (`fecha`, `proveedor`, `categoria`, `base` o `total`), `sentido` (`asc` o `desc`), `pagina`, `porPagina`. Devuelve `gastos`, el `orden` y el `sentido` aplicados, `totales` del filtro entero (`baseCents`, `cuotaIvaCents`, `retencionCents`, `totalCents`, `sinPdf`), `porCategoria`, `porRetencion` (lo retenido por clase: con las fechas de un trimestre, lo que se ingresa en los modelos 111 y 115) y las listas `categorias`, `clases` y `retenciones`. `totalCents` es lo que se paga: base más IVA menos retención |
 | POST | `/accounting/gastos` | admin (y clave de gestión) | apunta un gasto, siempre en euros: `fecha`, `proveedor`, `nif`, `pais`, `numeroFactura`, `concepto`, `categoria`, `baseCents`, `tipoIva`, `cuotaIvaCents`, `clase` (`interior`, `inversion_sujeto_pasivo`, `exenta`, `no_deducible`), `deduciblePct`, `retencionPct`, `retencionCents` y `retencionClase` (`profesional` o `alquiler`; las tres o ninguna, sobre la base y sin reducir el gasto), `workspaceId`, `periodicidad` y `pdf` (`{ nombre, contenido }` en base64, 10 MB, opcional). Comprueba el NIF español, que la cuota y la retención cuadren con la base y su tipo (margen de 0,50 €) y que la factura no esté ya apuntada (409 `duplicate`). Una fecha de un año cerrado da 409 `year_closed`: el año se cierra el 1 de febrero siguiente |
 | GET | `/accounting/gastos/:id` · `/accounting/gastos/:id/pdf` | admin (y clave de gestión) | ficha y descarga del justificante, siempre como adjunto; la descarga queda registrada |
@@ -5904,11 +5943,12 @@ distroless), el explorador lo indica y no está disponible.
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
 | GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
 | POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}`, `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway', motivo}`, `{accion: 'activar', pieza: 'parches'\|'traslado', motivo}` o `{accion: 'desactivar', pieza: 'traslado', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
-| GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
+| GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave, repositorios}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}`, `{accion: 'ensayo', proyecto?, buzon?, web?, documento?, ejecucion?}` (al menos uno de los cuatro primeros; docs/COPIAS.md §8.2) o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado` o `web_no_encontrada`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. Con `drive`, `driveToken`, `driveClienteId` y `driveClienteSecreto` son obligatorios (cliente de Google propio, docs/COPIAS.md §1.6). La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
 | POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?, borradoCorreo?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |
+| PUT | `/system/copias-externas/repositorios` | admin + session | `{repositorios: ['propietario/repositorio', …]}` (20 como máximo) → `{ok, repositorios}`: los que guarda la copia diaria además de los que se despliegan (docs/COPIAS.md §2.4). Los nuevos se comprueban con la conexión de GitHub del operador. 400 `repositorios_no_validos` o `repositorio_sin_acceso`. Audita `copias_externas_repositorios` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
 | GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
 | PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |
@@ -6546,10 +6586,15 @@ opción desconocida o repetida es un error.
   entra solo en las copias), `volcado` (`{orden, restaurar, extension}`, las
   órdenes de `backups.ts`, que corren dentro del contenedor) y `despliegue`
   (`{id, imagen, commit}`: el último correcto con imagen de los servicios de
-  repositorio) o `imagen` (la configurada en los de imagen); y `ajustes`
-  (`serverIp`, `serverIpv6`, `rootDomain`, `cloudflare`). Solo lee la base y no
+  repositorio) o `imagen` (la configurada en los de imagen), y `repositorio`
+  (`propietario/repositorio` en GitHub, sin credenciales); `ajustes`
+  (`serverIp`, `serverIpv6`, `rootDomain`, `cloudflare`); y `repositorios`, los
+  añadidos en Ajustes → Copias externas. Solo lee la base y no
   usa Docker: con el panel parado, el orquestador la lanza con la imagen de
   Skyway sobre el volumen de datos, sin el socket. Nunca devuelve secretos.
+- `copias.js repositorio <svc_… | propietario/repositorio>`: el repositorio entero
+  como paquete de git, por la salida estándar (docs/COPIAS.md §2.4). Solo con la
+  conexión de GitHub del operador; código 3 si no se guarda a propósito.
 - `copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]`:
   tras restaurar en otro servidor, cambia `serverIp` si era la anterior y, con
   el token de Ajustes → Cloudflare, el destino (solo el contenido: proxy, TTL y
@@ -6844,10 +6889,11 @@ el servidor volvió sin él: ninguna web respondió durante más de dos horas.
 
 - **40 segundos y 3 minutos después de arrancar** compara cada contenedor parado con la última parada
   del propio Skyway. Los que se pararon a la vez (hasta tres minutos antes) y tienen la política `always` o
-  `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni un
-  servicio que alguien detuvo en el panel o por impago (`services.stopped_at`).
+  `unless-stopped` se encienden, Traefik el primero. Los que ya estaban parados no se tocan, ni lo que
+  se detiene más de un minuto después de volver Skyway (por ejemplo, el motor en `mailway migrar-motor`),
+  ni un servicio que alguien detuvo en el panel o por impago (`services.stopped_at`).
 - **Cada 20 segundos** mira Traefik. Si lleva parado más de 45, lo enciende. Para mantenerlo parado
-  hay que detener antes Skyway.
+  hay que detener antes Skyway: `docker stop skyway` y después `docker stop skyway-traefik`.
 - **No enciende nada** con el servidor en espera (§9.3) ni con una restauración a medias. Con una copia
   externa en marcha espera a que termine.
 

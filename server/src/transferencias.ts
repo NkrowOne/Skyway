@@ -22,8 +22,10 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
+import { CobroRetiradoRow, cobrosRetiradosDe } from './cobroretirado';
 import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { siActivo } from './esperavigia';
+import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
@@ -176,13 +178,40 @@ function partesAnteriores(claves: string[]): IngresoRow[] {
   return ingresosPorResolver(claves[0]).filter((i) => i.facturas === claves.join(','));
 }
 
-/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) */
-function cobradoPorOtroIngreso(invoiceId: string, qontoId: string): boolean {
-  return !!negocioGet<{ n: number }>(
-    "SELECT 1 AS n FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND qonto_id <> ? AND (',' || facturas || ',') LIKE ? LIMIT 1",
-    qontoId,
-    `%,${invoiceId},%`,
+/** ¿Llegó este dinero a la cuenta antes del día en que el banco devolvió esa transferencia? El pago nuevo siempre es posterior. */
+function anteriorALaDevolucion(liquidadoEn: number | null, c: CobroRetiradoRow): boolean {
+  return c.motivo === 'transferencia_devuelta' && liquidadoEn !== null && diaMadrid(liquidadoEn) < diaMadrid(c.retirado_at);
+}
+
+/**
+ * Las transferencias que constan como el pago de este documento, sin las que el
+ * banco devolvió, y las devoluciones cuya transferencia aún no se ha leído (Qonto
+ * llevaba días sin responder y el cobro se había anotado a mano). Cada devolución
+ * se lleva un solo pago: si el cliente pagó dos veces, el otro sigue contando.
+ */
+function transferenciasDe(clave: string): { vigentes: IngresoRow[]; sinLeer: CobroRetiradoRow[] } {
+  let vigentes = negocioAll<IngresoRow>(
+    "SELECT * FROM qonto_ingresos WHERE resultado IN ('cobrada', 'ya_cobrada') AND (',' || facturas || ',') LIKE ? ORDER BY procesado_en, rowid",
+    `%,${clave},%`,
   );
+  const sinLeer: CobroRetiradoRow[] = [];
+  for (const c of cobrosRetiradosDe(clave)) {
+    const leidas = vigentes.filter((i) => i.procesado_en <= c.created_at);
+    const devueltas = leidas.length > 0 ? leidas : vigentes.filter((i) => anteriorALaDevolucion(i.liquidado_en, c)).slice(0, 1);
+    if (devueltas.length === 0) sinLeer.push(c);
+    vigentes = vigentes.filter((i) => !devueltas.includes(i));
+  }
+  return { vigentes, sinLeer };
+}
+
+/** ¿Consta ya otra transferencia como el pago de este documento? (Para distinguirla de un pago de más.) */
+function cobradoPorOtroIngreso(clave: string, qontoId: string): boolean {
+  return transferenciasDe(clave).vigentes.some((i) => i.qonto_id !== qontoId);
+}
+
+/** La devolución de esta transferencia, si ya estaba registrada al leerla: ese dinero ya no está y no puede cobrar la factura. */
+function devueltaAntesDeLeerla(o: Objetivo, m: QontoMovimiento): CobroRetiradoRow | null {
+  return transferenciasDe(claveDe(o)).sinLeer.find((c) => anteriorALaDevolucion(m.liquidadoEn, c)) ?? null;
 }
 
 function fmt(cents: number, moneda: string): string {
@@ -251,6 +280,12 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
     );
     return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+  }
+
+  const devueltas = objetivos.map((o) => devueltaAntesDeLeerla(o, m));
+  if (devueltas.every((d) => d !== null) && devueltas.reduce((s, d) => s + d!.importe_cents, 0) === m.importeCents) {
+    auditSystem('qonto_ingreso_ya_cobrado', `${nombres} · ${recibido} · devuelta después por el banco`);
+    return guardar(m, 'ya_cobrada', `${nombres}, devuelta después por el banco`, claves);
   }
 
   const abiertos = objetivos.filter((o) => pendienteDe(o) !== null);

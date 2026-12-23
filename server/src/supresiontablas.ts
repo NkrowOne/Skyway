@@ -45,6 +45,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],
   gastos: ['se_conserva', '6 años (art. 30 del Código de Comercio); la cuenta, solo por su código'],
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
+  cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
   workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
   workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],

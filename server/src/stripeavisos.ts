@@ -14,6 +14,7 @@ import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getStripeKeyMode } from './company';
 import { fechaCorreo } from './brandmail';
+import { claveReclamacionPerdida } from './cobroretirado';
 import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
 
 /** Eventos de Stripe que solo avisan. */
@@ -110,7 +111,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: 'Devolución en Stripe',
           message: `Se ha devuelto ${importe(obj.amount_refunded, obj.currency)} de ${importe(obj.amount, obj.currency)} cobrados por ${ref}.`,
           explanation:
-            'La factura sigue marcada como pagada y el servicio sigue activo. Si la devolución es definitiva, emite la factura rectificativa y decide si se suspende el servicio.',
+            'La factura sigue marcada como pagada y el servicio sigue activo. Si la devolución se debe a una baja o a un descuento, emite una factura rectificativa. Si corrige un cobro duplicado, la factura no cambia.',
           dedupeKey: `stripe:devolucion:${eventId}`,
           workspaceId: factura?.workspaceId ?? cuentaDeCliente(obj.customer),
         },
@@ -139,9 +140,9 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
             title: 'Reclamación perdida en Stripe',
             message: `El banco ha resuelto a favor ${quien ? `de ${quien}` : 'del titular'}. Stripe ha devuelto ${importe(obj.amount, obj.currency)} ${ref}.`,
             explanation: factura
-              ? 'La factura sigue marcada como pagada y el servicio sigue activo. Revisa la factura y decide si vuelves a solicitar el pago o suspendes el servicio.'
+              ? 'La factura sigue marcada como pagada y el servicio sigue activo. Si el servicio se ha prestado y el importe es correcto, la factura no cambia: registra el cobro retirado en Contabilidad → Facturas y solicita el pago por transferencia, sin emitir otra factura. Si el servicio se anula o cambia el precio, emite una factura rectificativa.'
               : 'El cargo no corresponde a ninguna factura de Skyway. Revísalo en el panel de Stripe (Pagos → Disputas).',
-            dedupeKey: `${abierta}:perdida`,
+            dedupeKey: cargo ? claveReclamacionPerdida(cargo) : `${abierta}:perdida`,
           },
           'stripe_dispute_lost',
         );

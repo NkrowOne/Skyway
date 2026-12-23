@@ -58,6 +58,8 @@ source "$DIR_COPIAS/espera.sh"
 source "$DIR_COPIAS/posteriores.sh"
 # shellcheck source=scripts/copias/certificados.sh
 source "$DIR_COPIAS/certificados.sh"
+# shellcheck source=scripts/copias/repositorios.sh
+source "$DIR_COPIAS/repositorios.sh"
 # shellcheck source=scripts/copias/por-partes.sh
 source "$DIR_COPIAS/por-partes.sh"
 # shellcheck source=scripts/copias/borrado-correo.sh
@@ -1035,8 +1037,8 @@ plan_copia() {
         if $e.tipo == "volumen" then
           if (.vistos | index($e.nombre)) then . else .vistos += [$e.nombre] | .lista += [$e] end
         else .lista += [$e] end)
-    | .lista[]
-    | select(.tipo != "volumen" or (.nombre as $n | $existen | index($n)))'
+    # El código, al final: descargarlo de GitHub no separa en el tiempo las bases del correo.
+    | (.lista[] | select(.tipo != "volumen" or (.nombre as $n | $existen | index($n)))), '"$JQ_REPOSITORIOS"
 }
 
 # ---------- ejecución de cada elemento ----------
@@ -1409,6 +1411,7 @@ cmd_copia() {
         elemento_volumen "$e";;
       volcado) paso "[$n/$total] Volcado de $(jq -r '.servicio' <<< "$e")"; elemento_volcado "$e";;
       imagen) paso "[$n/$total] Imagen $(jq -r '.imagen' <<< "$e")"; elemento_imagen "$e";;
+      repositorio) paso "[$n/$total] Código de $(jq -r '.repositorio' <<< "$e")"; elemento_repositorio "$e";;
     esac
   done <<< "$plan"
 
@@ -1686,7 +1689,7 @@ cmd_ver() {
     ((.skyway.inventario.proyectos // [])[] | "    · \(.nombre) (\(.slug)): \([.servicios[] | .slug] | join(", "))"),
     "",
     "  Elementos:",
-    (.elementos[] | "    \(if .estado == "ok" then "✓" elif .estado == "omitido" then "·" else "!" end) \(.tipo) \(.nombre // .servicio // .imagen // "")\(if .bytes then " · " + (.bytes | tam) else "" end)\(if .detalle then " — " + .detalle else "" end)"),
+    (.elementos[] | "    \(if .estado == "ok" then "✓" elif .estado == "omitido" then "·" else "!" end) \(.tipo) \(.nombre // .repositorio // .servicio // .imagen // "")\(if .bytes then " · " + (.bytes | tam) else "" end)\(if .detalle then " — " + .detalle else "" end)"),
     (if (.avisos | length) > 0 then "", "  Avisos:", (.avisos[] | "    ! " + .) else empty end)' "$MANIFIESTO"
 }
 
@@ -3579,6 +3582,7 @@ Persistent=true
 WantedBy=timers.target
 EOF
   instalar_unidades_peticiones "$exec"
+  instalar_unidad_arranque "$exec"
   systemctl daemon-reload || die "No se ha podido recargar systemd."
   systemctl enable --now "$UNIDAD.timer" >/dev/null || die "No se ha podido activar $UNIDAD.timer."
   instalar_unidad_horaria
@@ -3593,6 +3597,7 @@ EOF
 cmd_desactivar() {
   exigir_root
   quitar_unidad_horaria
+  quitar_unidad_arranque
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now "$UNIDAD.timer" "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || true
   fi
@@ -3812,6 +3817,7 @@ cmd_preparar() {
   publicar_clave_panel
   if hay_systemd; then
     instalar_unidades_peticiones "/bin/bash $(systemd_ruta "$SELF")"
+    instalar_unidad_arranque "/bin/bash $(systemd_ruta "$SELF")"
     if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]]; then escribir_servicio_diario "/bin/bash $(systemd_ruta "$SELF")"; fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."

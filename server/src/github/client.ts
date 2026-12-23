@@ -157,6 +157,8 @@ export interface GithubRepo {
   defaultBranch: string;
   pushedAt: string | null;
   description: string | null;
+  /** Lo que ocupa con toda su historia, según GitHub (aproximado). */
+  sizeKb: number | null;
 }
 
 // Hasta 1000 repos, ordenados por último push: lo que se recorta es lo que
@@ -174,6 +176,7 @@ export function toGithubRepo(raw: any): GithubRepo | null {
     defaultBranch: raw.default_branch || 'main',
     pushedAt: raw.pushed_at ?? null,
     description: raw.description ?? null,
+    sizeKb: typeof raw.size === 'number' ? raw.size : null,
   };
 }
 

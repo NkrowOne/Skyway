@@ -344,6 +344,7 @@ describe('temporizadores del servidor', () => {
     'routes/services.ts': 'interno',
     'routes/streams.ts': 'interno',
     'deploy/deployer.ts': 'interno',
+    'deploy/paqueterepo.ts': 'interno',
     'medicion/webs.ts': 'interno',
   };
 

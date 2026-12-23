@@ -10,7 +10,8 @@ import { audit } from '../audit';
 import { requireAdmin, requireAuth, requireSession, userIdFromRequest } from '../auth';
 import { getUser, getWorkspace } from '../db';
 import { direccionDeAviso } from '../direccionaviso';
-import { DIAS_MAXIMO, anualidadesProximas, deshacerFin, finPrevisto, pagadoHasta, ponerFinDeContrato, serviciosDeCuenta } from '../fincontrato';
+import { DIAS_MAXIMO, anualidadesProximas, cambiarRecepcion, deshacerFin, fechaPropuesta, finPrevisto, pagadoHasta, ponerFinDeContrato, serviciosDeCuenta } from '../fincontrato';
+import { recepcionDe } from '../corteimpago';
 import { corteDeCuenta } from '../cortado';
 import { diaMadrid } from '../fechamadrid';
 import { finDeContrato, finDeDescarga } from '../legal';
@@ -37,6 +38,7 @@ const finSchema = confirmar.extend({
   noticeEmail: z.string().trim().email().max(200).nullable().optional(),
   noticeVia: z.string().trim().min(5).max(200).nullable().optional(),
 });
+const recepcionSchema = confirmar.extend({ closed: z.boolean(), request: z.string().trim().min(5).max(200) });
 const supresionSchema = confirmar.extend({
   via: z.enum(['correo_cuenta', 'sesion_cliente', 'fin_contrato']),
   renuncia: z.string().trim().max(500).optional(),
@@ -84,13 +86,16 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
         finPrevisto: previsto?.fin_at ?? null,
         // Hasta qué día se puede aplazar, para el selector de fecha.
         finMaximo: diaMadrid(Date.now() + DIAS_MAXIMO * 86_400_000),
-        // Hasta qué día tiene pagado el cliente: es la fecha que se propone.
+        // Hasta qué día tiene pagado el cliente y la fecha que se propone.
         pagadoHasta: fin === null ? pagadoHasta(id) : null,
+        fechaPropuesta: fin === null ? fechaPropuesta(id) : null,
         // A dónde irá el aviso; sin dirección, hay que pedir otra o anotar cómo se le ha avisado.
         aviso: s ? null : { ...(await direccionDeAviso(getWorkspace(id)!)), elegida: previsto?.aviso_correo ?? null },
         servicios,
         // Terminado antes de que el fin los retirara: siguen en marcha hasta que alguien lo decida.
         retirados: corteDeCuenta(id) === 'contrato',
+        // Con el acceso cerrado, si sus buzones siguen recibiendo correo.
+        recepcion: recepcionDe(id),
         avisado: fin === null ? previsto?.aviso_at != null : avisoDeFin(id) !== null,
         anualidades: fin === null ? anualidadesProximas(id, Date.now(), previsto?.pedido_at) : [],
         impago: (getWorkspace(id)?.dunning_stage ?? 0) >= 2,
@@ -106,7 +111,7 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
       const ws = getWorkspace(id);
       if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
       if (!body.success && body.error.issues.every((i) => String(i.path[0]).startsWith('notice'))) {
-        return reply.code(400).send({ error: 'Revisa la dirección del cliente o cómo se le ha avisado.', code: 'validation' });
+        return reply.code(400).send({ error: 'Revisa la dirección del cliente o el medio y la fecha del aviso.', code: 'validation' });
       }
       if (!body.success || body.data.confirm !== ws.name) return sinConfirmar(reply, ws.name);
       try {
@@ -128,6 +133,25 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
         const r = await deshacerFin(id);
         audit(req, 'contrato_fin_deshecho_admin', { type: 'workspace', id, detail: ws.client_code ?? undefined });
         return r;
+      } catch (err) {
+        return fallo(reply, err);
+      }
+    });
+
+    // Con el contrato terminado, el cliente puede pedir por escrito que sus buzones dejen de recibir correo antes de que acabe el plazo.
+    admin.post('/api/workspaces/:id/fin-contrato/recepcion', { preHandler: [...guardas, rateLimit({ max: 5, windowMs: 60_000 })] }, async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = recepcionSchema.safeParse(req.body);
+      const ws = getWorkspace(id);
+      if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
+      if (!body.success && body.error.issues.every((i) => i.path[0] === 'request')) {
+        return reply.code(400).send({ error: 'Anota la fecha y el medio de la petición del cliente.', code: 'validation' });
+      }
+      if (!body.success || body.data.confirm !== ws.name) return sinConfirmar(reply, ws.name);
+      try {
+        const recepcion = cambiarRecepcion(id, body.data.closed);
+        audit(req, 'contrato_recepcion_admin', { type: 'workspace', id, detail: `${body.data.closed ? 'Cerrada' : 'Abierta'} · ${body.data.request}` });
+        return { recepcion };
       } catch (err) {
         return fallo(reply, err);
       }

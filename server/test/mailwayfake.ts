@@ -23,6 +23,8 @@ export interface FakeClient {
   buzonesContratados?: number | null;
   /** Interruptor del webmail automático del cliente (activado si no se indica, como en Mailway). */
   webmailAutomatico?: boolean;
+  /** Desde cuándo sus buzones rechazan el correo que llega. */
+  receptionClosedAt?: number | null;
 }
 export interface FakeDomain {
   id: string;
@@ -176,6 +178,10 @@ export const mw = {
   role: 'admin' as 'admin' | 'client',
   /** El motor no aplica la suspensión a los buzones: Mailway responde con buzones fallidos. */
   fallarSuspension: false,
+  /** El Mailway conectado declara `features.receptionClosed`. false = uno anterior. */
+  recepcionSoportada: true,
+  /** Si es true, cerrar o abrir la recepción se guarda, pero el motor no lo aplica (`reception.applied: false`). */
+  fallarRecepcion: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
   /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
@@ -541,6 +547,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         ...(mw.cuentaNubimioObligatoria ? { cuentaNubimioObligatoria: true } : {}),
         ...(mw.invalidacionSoportada ? { appPasswordInvalidation: true } : {}),
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
+        ...(mw.recepcionSoportada ? { receptionClosed: true } : {}),
         ...(mw.contratadosSoportado ? { buzonesContratados: true } : {}),
       },
       ...(mw.invalidacionSoportada ? { engine: { api: mw.motor } } : {}),
@@ -663,8 +670,17 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
           return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '' }, suspension: { updated: 0, skipped: 0, failed: [{ email: 'buzon@example.com', error: 'motor' }] } });
         }
         client.suspended = b.suspended;
+        // Como Mailway: reactivar el cliente vuelve a abrir la recepción.
+        if (!b.suspended) client.receptionClosedAt = null;
         const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
         return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] }, suspension: { updated: 0, skipped: 0, failed: [] } });
+      }
+      if (b.receptionClosed !== undefined && mw.recepcionSoportada) {
+        if (typeof b.receptionClosed !== 'boolean') return badRequest('Indica si la recepción de correo debe quedar cerrada.');
+        if (b.receptionClosed && !client.suspended) return json(409, { error: 'Solo se puede cerrar la recepción de un cliente suspendido.', code: 'client_active' });
+        client.receptionClosedAt = b.receptionClosed ? (client.receptionClosedAt ?? Date.now()) : null;
+        const applied = !mw.fallarRecepcion;
+        return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '' }, reception: { applied, error: applied ? null : 'El motor no responde.' } });
       }
     }
     const plan = planDe(client.id);
