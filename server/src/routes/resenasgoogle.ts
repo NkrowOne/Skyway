@@ -84,7 +84,9 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
       // Sin su aviso de cookies, la web no puede enseñar nada de Google.
       await rehacerCookies(web.id);
     } catch (err) {
-      if (!anterior) quitarFicha(web.id);
+      // Quien recibe un error no puede encontrarse la ficha nueva en su web.
+      if (anterior) guardarFicha(web.id, anterior.place_id, anterior.elegida_at);
+      else quitarFicha(web.id);
       if (err instanceof AltaError) return portalError(reply, err.status, err.code, err.message);
       throw err;
     }

@@ -4,16 +4,29 @@
  * puede cambiar qué.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, initDb, insertApiToken, listAlerts, listAudit, negocioAll, negocioRun, setSetting } from '../src/db';
 import { placeIdDeEnlace, placeIdDePar, usarFetchDeEnlaces } from '../src/enlacegoogle';
 import { mezclarConfiguracion } from '../src/redirecciones';
-import { TOPE_DIARIO, configuracionDeResenas, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, resenasParaLaWeb, usosDeHoy } from '../src/resenasgoogle';
+import { TOPE_DIARIO, configuracionDeResenas, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, quitarFicha, resenasParaLaWeb, usosDeHoy } from '../src/resenasgoogle';
 import { setTraefikAcmeStateForTests } from '../src/tls';
 import type { ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+
+/** La web, ocupada publicándose: el aviso de cookies no se puede rehacer. */
+const ocupada = vi.hoisted(() => ({ si: false }));
+vi.mock('../src/altaweb', async (original) => {
+  const m = await original<typeof import('../src/altaweb')>();
+  return {
+    ...m,
+    rehacerCookies: async (id: string) => {
+      if (ocupada.si) throw new m.AltaError(409, 'web_ocupada', 'La web se está publicando.');
+      return m.rehacerCookies(id);
+    },
+  };
+});
 
 const FICHA = 'ChIJmee0CCaIQQ0RmSOyOYB9J-0';
 const PAR = '0xd41882608b4e799:0xed277d8039b22399';
@@ -183,6 +196,23 @@ describe('las webs', () => {
     ]);
     // De lo que dice Google, solo se conserva el identificador.
     expect(Object.keys(fichaDe(web.id)!)).toEqual(['place_id', 'elegida_at']);
+  });
+
+  it('si la web no se puede rehacer, queda la ficha que tenía', async () => {
+    const elegir = () => pedir('PUT', `${base()}/${web.id}`, portal, { link: LARGO, textsVersion: '2026-12-23' });
+    const actual = fichaDe(web.id)!;
+    ocupada.si = true;
+    try {
+      guardarFicha(web.id, 'ChIJN1t_tDeuEmsRUsoyG83frY4', 5);
+      expect(await elegir()).toMatchObject({ status: 409, json: { code: 'web_ocupada' } });
+      expect(fichaDe(web.id)).toEqual({ place_id: 'ChIJN1t_tDeuEmsRUsoyG83frY4', elegida_at: 5 });
+      quitarFicha(web.id);
+      expect((await elegir()).status).toBe(409);
+      expect(fichaDe(web.id)).toBeUndefined();
+    } finally {
+      ocupada.si = false;
+      guardarFicha(web.id, actual.place_id, actual.elegida_at);
+    }
   });
 
   it('la web recibe su ficha y la clave, y nadie más', async () => {
