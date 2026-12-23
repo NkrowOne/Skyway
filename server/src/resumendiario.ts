@@ -185,10 +185,11 @@ const TIPOS_CON_ALERTA = new Set([
 const MAX_CORREOS_POR_PASADA = 3;
 
 /**
- * Lo que se cierra y vuelve antes de esto es la misma incidencia: el correo que sale a ratos cambia de «urgente» a
- * «atención» en cada intento, y el disco sube y baja del límite.
+ * El correo que sale a ratos cambia de «urgente» a «atención» en cada intento, y el disco sube y baja del límite: si
+ * vuelven antes de esto es la misma incidencia. Una web o un dominio que vuelven a caer avisan siempre.
  */
 const MISMA_INCIDENCIA_MS = 3_600_000;
+const VAN_Y_VIENEN = new Set(['correo_fallido', 'disco']);
 /** Lo que una persona da por resuelto y sigue igual vuelve a avisar al día siguiente. */
 const RECORDAR_MS = 24 * 3_600_000;
 
@@ -225,7 +226,7 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
     const clave = claveAlerta(p);
     vigentes.add(clave);
     // Se reabre la que se acaba de cerrar, sin enviar otro mensaje a los canales.
-    if (!yaAbiertas.has(clave) && (yaAtendida(clave, p) || reabrirAlerta(clave, MISMA_INCIDENCIA_MS, p.titulo, p.detalle))) continue;
+    if (!yaAbiertas.has(clave) && (yaAtendida(clave, p) || (VAN_Y_VIENEN.has(p.tipo) && reabrirAlerta(clave, MISMA_INCIDENCIA_MS, p.titulo, p.detalle)))) continue;
     // Si ya está abierta, solo cambia su texto. Sin proyecto ni cuenta: solo la ve la administración, nunca el cliente.
     const nueva = fireAlert({
       severity: p.gravedad === 'urgente' ? 'critical' : 'warning',
