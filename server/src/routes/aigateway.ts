@@ -1016,7 +1016,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       await ensureFreshPrices();
       const ws = getWorkspace(id);
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
-      // El autoservicio de la IA (Ajustes → Área de clientes) rige también el panel
+      // El autoservicio de la IA («Área de clientes») rige también el panel
       // para quien no es administrador. Solo para CREAR: revocar sigue abierto
       // (es lo que corta una clave filtrada) y leer también.
       if (currentUser(req)?.role !== 'admin' && !getPortalSettings().selfService.ai) {

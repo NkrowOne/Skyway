@@ -7,7 +7,7 @@ import { cx, fmtBytes, safeHref, timeAgo } from '../utils';
 import { Button, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /**
- * Conexión con Mailway (Ajustes → Correo). Es una sección de acción inmediata,
+ * Conexión con Mailway (Ajustes → Correo (Mailway)). Es una sección de acción inmediata,
  * con su propio botón de guardar: el token es un secreto que solo se escribe
  * (nunca se lee de vuelta) y la barra de guardado global no debe mezclarlo con
  * el resto de ajustes.

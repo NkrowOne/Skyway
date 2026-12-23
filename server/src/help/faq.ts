@@ -32,7 +32,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Accede al proyecto y pulsa **Nuevo servicio → Repositorio de GitHub**. Selecciona la cuenta de GitHub con la que se va a clonar, el repositorio y la rama (puedes pegar la URL o escribir `owner/repo` si no aparece en la lista).\n\n' +
       'Skyway construye la imagen con el `Dockerfile` del repositorio o, si no existe, detecta el lenguaje con Nixpacks y la construye automáticamente. El primer despliegue se inicia al crear el servicio y puede seguirse en tiempo real en la pestaña **Despliegues**.\n\n' +
-      'Si la aplicación escucha en un puerto distinto del 3000, modifícalo en **Ajustes → Puerto interno** (Skyway inyecta la variable `PORT`; se recomienda que la aplicación la lea).',
+      'Si la aplicación escucha en un puerto distinto del 3000, modifícalo en **Ajustes del servicio → Puerto interno** (Skyway inyecta la variable `PORT`; se recomienda que la aplicación la lea).',
     keywords: ['nuevo servicio', 'crear', 'desplegar', 'deploy', 'repositorio', 'repo', 'github', 'empezar', 'primera vez', 'aplicacion', 'app', 'subir'],
   },
   {
@@ -116,7 +116,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Necesito un Dockerfile o Skyway construye mi aplicación automáticamente?',
     answer:
       'No es necesario. Si el repositorio contiene un `Dockerfile`, se utiliza. En caso contrario, **Nixpacks** detecta el lenguaje (Node, Python, Go, Ruby, PHP, Rust, Java…) a partir de los archivos del repositorio y construye la imagen con un comando de compilación y de arranque adecuados.\n\n' +
-      'Es posible forzar una u otra opción en **Ajustes → Constructor** (Automático, Dockerfile o Nixpacks). Con Nixpacks también se dispone de **Comando de compilación** y de la variable `NIXPACKS_NODE_VERSION` para fijar la versión de Node.\n\n' +
+      'Es posible forzar una u otra opción en **Ajustes del servicio → Constructor** (Automático, Dockerfile o Nixpacks). Con Nixpacks también se dispone de **Comando de compilación** y de la variable `NIXPACKS_NODE_VERSION` para fijar la versión de Node.\n\n' +
       'Un `Dockerfile` ofrece control total y compilaciones reproducibles: si la detección de Nixpacks no es correcta (por ejemplo, en monorepos con varios lenguajes), es la opción recomendada.',
     keywords: ['dockerfile', 'nixpacks', 'constructor', 'builder', 'build', 'construir', 'detecta', 'lenguaje', 'node', 'python', 'railpack', 'version de node'],
   },
@@ -191,7 +191,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Cómo ejecuto varias copias de mi servicio?',
     answer:
-      'En **Ajustes → Recursos → Réplicas** (de 1 a 10). Traefik reparte el tráfico del dominio entre todas y el panel muestra cuántas están en ejecución. Con la estrategia **Sin corte**, los despliegues sustituyen las réplicas una a una y siempre queda una en servicio; con **Una sola copia**, todas las réplicas se detienen antes de iniciar las nuevas.\n\n' +
+      'En **Ajustes del servicio → Recursos → Réplicas** (de 1 a 10). Traefik reparte el tráfico del dominio entre todas y el panel muestra cuántas están en ejecución. Con la estrategia **Sin corte**, los despliegues sustituyen las réplicas una a una y siempre queda una en servicio; con **Una sola copia**, todas las réplicas se detienen antes de iniciar las nuevas.\n\n' +
       'Requisitos: el servicio no puede tener **volúmenes** (varias copias escribiendo en el mismo disco se sobrescribirían) ni **Puerto público** (solo una puede ocuparlo). Las réplicas consumen CPU y RAM de la cuota de la cuenta.\n\n' +
       'En un servicio que no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios, como un bot o un worker), cada réplica es una copia más en marcha **a la vez y de forma permanente**, y Ajustes lo avisa. Un bot de polling (Telegram, Discord…) solo admite una réplica; un worker tiene que repartir el trabajo con `SKYWAY_REPLICA` y `SKYWAY_REPLICAS` o usar una cola.\n\n' +
       'En la pestaña **Logs**, las líneas de las réplicas 2 en adelante incluyen el prefijo `[r2]`, `[r3]`…',
@@ -202,7 +202,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Cómo despliego un bot o un worker sin que haya dos copias a la vez?',
     answer:
-      'Skyway sustituye la versión en marcha de una de estas dos formas, que se eligen en **Ajustes → Despliegue y parada → Al desplegar**:\n\n' +
+      'Skyway sustituye la versión en marcha de una de estas dos formas, que se eligen en **Ajustes del servicio → Despliegue y parada → Al desplegar**:\n\n' +
       '- **Sin corte**: la versión nueva se inicia y se valida mientras la anterior sigue atendiendo, por lo que durante unos segundos hay dos copias. Es lo adecuado para una web o una API.\n' +
       '- **Una sola copia**: se detiene la versión anterior y después se inicia la nueva. Hay unos segundos sin servicio, pero nunca dos copias a la vez. Es lo adecuado para un bot que solicita actualizaciones (con dos copias, Telegram responde con un error 409 «Conflict: terminated by other getUpdates request») y para un worker que procesa trabajos de una cola.\n\n' +
       'Con **Automático (recomendado)**, Skyway elige «Una sola copia» si el servicio no tiene dominio, ni ruta de healthcheck (en Ajustes o en el `railway.json` del repositorio), ni otros servicios del proyecto que lo llamen por la red interna (con `${{bot.INTERNAL_URL}}` o `http://bot:3000` en sus variables, build args o comando de arranque); en otro caso, «Sin corte». Un bot de **Telegram o Discord** sin dominio, reconocido por su biblioteca en el repositorio (telegraf, grammy, python-telegram-bot, aiogram, discord.js, discord.py…), va siempre con «Una sola copia», aunque tenga healthcheck o lo llamen otros servicios. El selector indica cuál se aplica en cada momento y por qué. Con volúmenes o puerto público siempre se usa «Una sola copia». Skyway no ve una llamada escrita en el código o en un fichero de configuración de otro servicio (por ejemplo, un `proxy_pass` de nginx): si un servicio sin dominio recibe llamadas así, elige **Sin corte**. Los servicios ya desplegados que pasan a «Una sola copia» al actualizar Skyway reciben un aviso en Alertas.\n\n' +
@@ -215,7 +215,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cuánta CPU y memoria consume mi servicio y cómo cambio sus límites?',
     answer:
       'La pestaña **Métricas** muestra CPU, memoria, red y disco en tiempo real y el histórico a 24 h / 7 d / 30 d con media y pico. En **Monitor** se muestran todos los servicios a la vez.\n\n' +
-      'Los límites se ajustan en **Ajustes → Recursos** (CPUs, RAM, Disco) y se aplican **en caliente**, sin volver a desplegar. Si un proceso supera la RAM asignada, el sistema lo finaliza (código de salida 137) y Skyway lo diagnostica como falta de memoria.\n\n' +
+      'Los límites se ajustan en **Ajustes del servicio → Recursos** (CPUs, RAM, Disco) y se aplican **en caliente**, sin volver a desplegar. Si un proceso supera la RAM asignada, el sistema lo finaliza (código de salida 137) y Skyway lo diagnostica como falta de memoria.\n\n' +
       'La suma de recursos de todos los servicios está limitada por la **cuota de la cuenta**; puedes consultarla en Cuentas y clientes y, si necesitas ampliarla, solicítalo al administrador.',
     keywords: ['metricas', 'cpu', 'memoria', 'ram', 'recursos', 'limite', 'cuota', 'consumo', '137', 'oom', 'out of memory', 'lento', 'disco'],
   },
@@ -239,7 +239,7 @@ export const FAQ: FaqEntry[] = [
       '1. Si hay **comando al parar**, se ejecuta dentro del contenedor (por ejemplo, para vaciar una cola o cerrar conexiones), con el mismo plazo que la gracia. Si falla, la parada continúa.\n' +
       '2. Se envía **SIGTERM** al proceso principal para que termine de forma ordenada.\n' +
       '3. Si no ha terminado al agotar la **gracia de parada**, se envía **SIGKILL**.\n\n' +
-      'La gracia y el comando se configuran en **Ajustes → Despliegue y parada** (en una base de datos, solo la gracia). La gracia es de 30 segundos por defecto, de 0 a 600; si el servicio viene de Railway y define `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`, se usa ese valor. En una base de datos va de 10 a 600 y esa variable no se aplica.\n\n' +
+      'La gracia y el comando se configuran en **Ajustes del servicio → Despliegue y parada** (en una base de datos, solo la gracia). La gracia es de 30 segundos por defecto, de 0 a 600; si el servicio viene de Railway y define `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`, se usa ese valor. En una base de datos va de 10 a 600 y esa variable no se aplica.\n\n' +
       'Las aplicaciones se ejecutan con un **init** como proceso principal del contenedor, que entrega SIGTERM a la aplicación: sin manejador, termina al momento. No lo incluyen las bases de datos ni las imágenes con su propio proceso de inicio (s6-overlay, systemd, tini…).\n\n' +
       'Si el registro indica que una copia **no terminó con SIGTERM y se detuvo con SIGKILL** (código de salida 137), la causa depende de la copia:\n\n' +
       '- **La copia se creó sin init** (antes de que Skyway lo añadiera). La aplicación, como proceso principal, no recibe la señal, y Detener o Reiniciar esperan la gracia completa sin efecto aparente. **Vuelve a desplegar el servicio una vez**: la copia nueva incluye el init y la parada es inmediata.\n' +
@@ -266,7 +266,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Qué se pierde al eliminar un servicio o un proyecto?',
     answer:
-      'Al eliminar un servicio (**Ajustes → Zona de peligro → Eliminar servicio**) o un proyecto (menú del proyecto → **Eliminar proyecto**) se eliminan **siempre todos sus datos**: contenedores, volúmenes con los datos de las bases de datos y de las rutas persistentes, copias de seguridad guardadas en el servidor, imágenes compiladas, variables e historial de despliegues. No es posible recuperarlos.\n\n' +
+      'Al eliminar un servicio (**Ajustes del servicio → Zona de peligro → Eliminar servicio**) o un proyecto (menú del proyecto → **Eliminar proyecto**) se eliminan **siempre todos sus datos**: contenedores, volúmenes con los datos de las bases de datos y de las rutas persistentes, copias de seguridad guardadas en el servidor, imágenes compiladas, variables e historial de despliegues. No es posible recuperarlos.\n\n' +
       'Para confirmar, escribe el nombre exacto del servicio o del proyecto. Si necesitas conservar algún dato, descarga antes una copia desde la pestaña **Backups** de cada base de datos.\n\n' +
       'Los volúmenes que un servicio comparte con otro del mismo proyecto (por ejemplo, en una aplicación completa) se conservan hasta que se elimina el último servicio que los utiliza. Eliminar un proyecto solo está disponible para el propietario de la cuenta y para la administración de la plataforma.\n\n' +
       'Los buzones y dominios de correo de Mailway no se eliminan con el proyecto: el cliente de correo queda desvinculado.\n\n' +
@@ -348,7 +348,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Cuando una web no carga, quien la visita ve una página con el código del error y un título. El código indica la causa.\n\n' +
       '**502 «Error de conexión» o 504 «Tiempo de espera agotado»**: Traefik llega al contenedor pero no hay respuesta en el puerto esperado. Casi siempre se debe a que el **Puerto interno** (Ajustes) no coincide con el puerto en el que escucha la aplicación, o a que la aplicación escucha en `localhost` en lugar de `0.0.0.0`. Comprueba en **Logs** en qué puerto se inicia y ajusta uno u otro; lo recomendable es que la aplicación lea la variable `PORT`.\n\n' +
-      '**404 «Web no encontrada»**: el dominio no está asignado a ningún servicio. Comprueba que está escrito exactamente igual en Ajustes → Dominios.\n\n' +
+      '**404 «Web no encontrada»**: el dominio no está asignado a ningún servicio. Comprueba que está escrito exactamente igual en Ajustes del servicio → Dominios.\n\n' +
       '**503 «Servicio no disponible»**: el dominio es de un servicio que no está en ejecución (detenido, sin desplegar o con el último despliegue fallido), o que se desplegó antes de añadir el dominio o sin puerto interno. Consulta su estado y el registro, y vuelve a desplegarlo.\n\n' +
       'Si la aplicación responde ella misma un 404, un 500 o un 503, se ve su propia página, no esta.',
     keywords: ['502', '503', '504', 'bad gateway', 'gateway timeout', '404', 'not found', 'dominio no funciona', 'no carga', 'no responde', 'se queda cargando', 'caido', 'traefik', 'error de conexion', 'tiempo de espera agotado', 'servicio no disponible', 'web no encontrada', 'pagina de error'],
@@ -378,7 +378,7 @@ export const FAQ: FaqEntry[] = [
     category: 'dominios',
     question: '¿Cómo se conectan entre sí los servicios de un proyecto sin salir a internet?',
     answer:
-      'Todos los servicios de un proyecto están en la misma red privada y se resuelven por el **nombre del servicio** (en minúsculas y con guiones, tal como aparece en Ajustes → Dirección interna). Por ejemplo, desde la aplicación se accede a la base de datos como `postgres:5432` o a otra API como `http://api:3000`.\n\n' +
+      'Todos los servicios de un proyecto están en la misma red privada y se resuelven por el **nombre del servicio** (en minúsculas y con guiones, tal como aparece en Ajustes del servicio → Dirección interna). Por ejemplo, desde la aplicación se accede a la base de datos como `postgres:5432` o a otra API como `http://api:3000`.\n\n' +
       'No es necesario un dominio ni un **Puerto público** para la comunicación entre servicios; el puerto público expone el servicio directamente en la IP del servidor sin pasar por Traefik y, en bases de datos, las deja accesibles desde internet.\n\n' +
       'Para no escribir los hosts manualmente, utiliza referencias `${{Servicio.VARIABLE}}` en Variables.',
     keywords: ['interno', 'interna', 'red', 'privada', 'conectar servicios', 'hostname', 'host', 'puerto publico', 'exponer', 'direccion interna', 'nombre del servicio'],
@@ -463,7 +463,7 @@ export const FAQ: FaqEntry[] = [
       '- **Falta una variable** (`X is not defined`, `KeyError`, `Missing required env`): añádela en Variables y vuelve a desplegar.\n' +
       '- **No conecta con la base de datos** (`ECONNREFUSED`, `getaddrinfo ENOTFOUND`): el host debe ser el nombre del servicio, no `localhost`; utiliza una referencia `${{Base.DATABASE_URL}}`.\n' +
       '- **Credenciales rechazadas** (`password authentication failed`, `Access denied`): la referencia apunta a otra variable o hay un valor copiado manualmente que ha caducado.\n' +
-      '- **Falta memoria** (código 137, `heap out of memory`): aumenta la RAM en Ajustes → Recursos.\n' +
+      '- **Falta memoria** (código 137, `heap out of memory`): aumenta la RAM en Ajustes del servicio → Recursos.\n' +
       '- **Módulo no encontrado** (`Cannot find module`, `ModuleNotFoundError`): la dependencia no está en `package.json`/`requirements.txt`, o falta un paso de compilación.\n\n' +
       'El asistente puede realizar esta revisión: consulta «mi servicio no arranca» con el servicio seleccionado.',
     keywords: ['no arranca', 'no funciona', 'se cierra', 'se cae', 'crash', 'reinicia', 'bucle', 'restarting', 'loop', 'caido', 'caida', 'excepcion', 'error', 'falla', 'exit', 'codigo de salida', 'econnrefused', 'not defined', 'cannot find module', 'app', 'aplicacion', 'servicio'],
@@ -496,7 +496,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'La opción recomendada es la **GitHub App**: en el proyecto (o al crear el servicio), pulsa **Conectar con GitHub**, selecciona tu cuenta u organización e indica qué repositorios puede ver Skyway. No caduca, no almacena contraseñas ni tokens y activa el despliegue automático por webhook.\n\n' +
       'Si no puedes instalar Apps en tu cuenta, conecta un **token personal** (conector) desde el proyecto: un token clásico con permiso `repo` ve los mismos repositorios que tu usuario. El token se almacena en el servidor y no se vuelve a mostrar.\n\n' +
-      'A continuación, en cada servicio, selecciona en **Ajustes → Cuenta de GitHub para clonar** la cuenta con la que se clona.',
+      'A continuación, en cada servicio, selecciona en **Ajustes del servicio → Cuenta de GitHub para clonar** la cuenta con la que se clona.',
     keywords: ['github', 'conectar', 'github app', 'instalar', 'privado', 'repositorio privado', 'token', 'conector', 'permiso', 'autorizar', 'cuenta'],
   },
   {
@@ -646,13 +646,13 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Qué puede hacer el cliente por su cuenta en el Área de clientes?',
     answer:
-      'En **Área de clientes → Lo que el cliente puede hacer por su cuenta** activas o desactivas tres bloques, y el cambio se guarda al momento:\n\n' +
+      'En **Área de clientes → Gestiones disponibles para el cliente** activas o desactivas tres bloques, y el cambio se guarda al momento:\n\n' +
       '- **IA**: crear y revocar sus claves de IA.\n' +
       '- **Correo**: crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.\n' +
       '- **Equipo**: añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.\n\n' +
       'Si desactivas uno, el cliente lo sigue viendo pero no puede cambiarlo: lo gestionas tú desde su ficha.',
     keywords: ['autoservicio', 'area de clientes', 'portal', 'cliente gestiona', 'permisos del cliente', 'buzones', 'claves de ia', 'equipo', 'desactivar'],
-    links: [{ label: 'Área de clientes', to: '/client-area' }],
+    links: [{ label: 'Gestiones disponibles para el cliente', to: '/client-area#autoservicio' }],
   },
   {
     id: 'enlace-crear-contrasena',

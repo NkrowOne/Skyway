@@ -5,8 +5,8 @@
  * Acceso: administrador o propietario de la cuenta (`requireManager` +
  * `assertWorkspaceAccess`). Lo que devuelve una contraseña exige además sesión
  * de navegador (un token `sky_` robado no puede fabricarse credenciales de
- * correo). Un propietario está sujeto al autoservicio del correo de Ajustes →
- * Área de clientes, igual que en la web pública; la administración, no.
+ * correo). Un propietario está sujeto al autoservicio del correo (Área de
+ * clientes), igual que en la web pública; la administración, no.
  * Activar el correo y ver la actividad en Mailway son solo de administración.
  */
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';

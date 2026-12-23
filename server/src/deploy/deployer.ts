@@ -1564,7 +1564,7 @@ export async function resolveGitPort(
   log(
     `⚠ La imagen declara EXPOSE ${expuestos.join(', ')} y el puerto interno del servicio es ${configurado}. Si la ` +
       `aplicación escucha en el puerto que indica la imagen y no en ${configurado}, Traefik enrutará a un puerto sin proceso (502) ` +
-      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes → Puerto interno si es necesario.',
+      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes del servicio → Puerto interno si es necesario.',
   );
   return configurado;
 }

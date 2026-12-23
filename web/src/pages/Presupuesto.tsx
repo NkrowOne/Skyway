@@ -505,7 +505,7 @@ export default function PresupuestoPage() {
             {!url && quote.sentAt && (
               <p className="mt-4 text-xs leading-5 text-warn">
                 Sin enlace público: configura la URL pública en{' '}
-                <Link to="/client-area" className="underline">
+                <Link to="/client-area#portal" className="underline">
                   Área de clientes
                 </Link>
                 .
@@ -572,7 +572,7 @@ export default function PresupuestoPage() {
             ) : (
               <p className="text-xs text-warn">
                 No hay enlace público porque falta la URL pública del Área de clientes.{' '}
-                <Link to="/client-area" className="underline">
+                <Link to="/client-area#portal" className="underline">
                   Configurarla
                 </Link>
               </p>

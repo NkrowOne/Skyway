@@ -416,14 +416,16 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
      */
     const adminSinEstado = !state && user.role === 'admin' && !!query.installation_id;
     const projectId = state?.projectId ?? null;
-    const back = projectId ? `/projects/${projectId}` : '/settings';
+    // A Ajustes, con su ancla: sin ella abriría la primera pestaña.
+    const vuelta = (resultado: string) =>
+      projectId ? `/projects/${projectId}?github=${resultado}` : `/settings?github=${resultado}#github`;
 
     if (!query.installation_id || (!adminSinEstado && (!state || state.userId !== user.id))) {
-      return redirectToPanel(reply, `${back}?github=estado_invalido`);
+      return redirectToPanel(reply, vuelta('estado_invalido'));
     }
     // El proyecto pudo borrarse mientras el usuario estaba en GitHub.
     if (projectId && !getProject(projectId)) {
-      return redirectToPanel(reply, '/settings?github=proyecto_no_existe');
+      return redirectToPanel(reply, '/settings?github=proyecto_no_existe#github');
     }
     /*
      * El id de instalación no viaja firmado en el estado (lo asigna GitHub al
@@ -434,7 +436,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
      */
     if (user.role !== 'admin') {
       const ajena = listGithubInstallationsByNumber(query.installation_id).some((r) => r.project_id !== projectId);
-      if (ajena) return redirectToPanel(reply, `${back}?github=instalacion_ajena`);
+      if (ajena) return redirectToPanel(reply, vuelta('instalacion_ajena'));
     }
 
     try {
@@ -453,10 +455,10 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
         id: row.id,
         detail: `@${info.accountLogin} (instalación ${info.installationId})${projectId ? ` en proyecto ${projectId}` : ' global'}`,
       });
-      return redirectToPanel(reply, `${back}?github=conectado`);
+      return redirectToPanel(reply, vuelta('conectado'));
     } catch (err: any) {
       req.log.error(err);
-      return redirectToPanel(reply, `${back}?github=error`);
+      return redirectToPanel(reply, vuelta('error'));
     }
   });
 

@@ -1,6 +1,6 @@
 /**
  * Envía un aviso por los canales de alertas del panel (Discord, Telegram o
- * webhook de Ajustes → Alertas) desde la terminal del servidor: lo mismo que
+ * webhook de Ajustes → Canal de avisos) desde la terminal del servidor: lo mismo que
  * «Enviar notificación de prueba», con el texto que se indique. Lo usa
  * `skyway update --auto` (`scripts/skyway`) para contar al operador cómo ha
  * ido la actualización nocturna; quien puede ejecutarlo ya administra la
@@ -61,7 +61,7 @@ export async function ejecutarAviso(argv: readonly string[], io: EntradaSalida):
     const opts = avisoSchema.parse(leerOpciones(argv, ['nivel', 'mensaje', 'titulo']));
     const channels = channelsConfigured();
     if (channels.length === 0) {
-      io.err('No hay ningún canal de notificación configurado (Ajustes → Alertas): no se ha enviado el aviso.');
+      io.err('No hay ningún canal de notificación configurado (Ajustes → Canal de avisos): no se ha enviado el aviso.');
       io.out(JSON.stringify({ ok: true, channels, failures: [] }));
       return 0;
     }

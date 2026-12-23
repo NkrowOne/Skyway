@@ -228,7 +228,7 @@ const limiteEnlacesPersona = rateLimit({
 });
 
 /**
- * El autoservicio del equipo (Ajustes → Área de clientes) rige también el panel
+ * El autoservicio del equipo («Área de clientes») rige también el panel
  * para quien no es administrador: apagarlo en el Área de clientes y dejar la
  * misma puerta abierta en el panel no lo apagaba. La administración no cambia.
  */

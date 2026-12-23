@@ -7,7 +7,7 @@ import { cx } from '../utils';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /**
- * Ajustes → Dominios: compra automática de dominios tras el cobro (Cloudflare
+ * Ajustes → Compra de dominios: compra automática de dominios tras el cobro (Cloudflare
  * para los .com y la zona DNS, Dondominio para los .es) y el buzón del que se
  * leen las respuestas de los clientes. Cada bloque se guarda con su propio
  * botón: los secretos solo se escriben y nunca vuelven del servidor.

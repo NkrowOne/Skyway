@@ -799,7 +799,7 @@ export async function runRailwayImport(
   const gitCount = report.created.filter((c) => c.kind === 'repositorio').length;
   const domainCount = plan.services.flatMap((s) => s.domains).length;
   if (gitCount > 0) {
-    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura primero el token de GitHub en Ajustes.`);
+    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura primero la conexión de GitHub en Ajustes → GitHub.`);
   }
   if (report.dataCopy.some((d) => d.automatable)) {
     report.nextSteps.push('Copia los datos de las bases de datos desde el informe («Copiar datos ahora»); el registro se muestra en tiempo real.');

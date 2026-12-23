@@ -8,8 +8,8 @@ import { fmtMoney } from '../../utils';
 import { Button, ErrorState, Field, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 
 /*
- * Recomendaciones entre clientes: los ajustes del programa (Ajustes → Área de
- * clientes) y el código de un presupuesto. Está apagado hasta que se activa aquí.
+ * Recomendaciones entre clientes: los ajustes del programa (Área de clientes →
+ * Presupuestos) y el código de un presupuesto. Está apagado hasta que se activa aquí.
  */
 
 type Estado = 'indicada' | 'concedida' | 'utilizada' | 'descartada' | 'anulada';

@@ -78,7 +78,7 @@ export async function conectarBuzonDeMailway(
   guardar: (b: BuzonConectado) => void,
 ): Promise<{ anteriorRevocada: boolean }> {
   if (!mailwayConfigured()) {
-    throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo.', 'mailway_not_configured', 409);
+    throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo (Mailway).', 'mailway_not_configured', 409);
   }
   if (!esBuzonPropio(direccion)) {
     throw new ConexionRespuestasError(

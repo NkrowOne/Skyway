@@ -86,7 +86,7 @@ formulario público: la solicitud entra igual y no se dice si el código vale.
 
 ## Activar el programa
 
-En Ajustes → Área de clientes → Recomendaciones de clientes: elegir las webs que
+En Área de clientes → Recomendaciones de clientes: elegir las webs que
 cuentan, la renovación de los clientes que participan y el importe, y activarlo. La fecha de las condiciones
 es la de la primera activación de cada versión. La web publica las condiciones, el
 campo del código y las frases de privacidad en cuanto Skyway dice que está activo.

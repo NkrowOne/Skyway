@@ -262,7 +262,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           const motivo =
             repartoEntrada.bloqueos.map((b) => b.message).join(' ') ||
             (repartoEntrada.riesgos.length > 0
-              ? `Algún servicio quedaría con menos RAM de la que usa ahora: ${repartoEntrada.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ')}. Fija antes su límite en Ajustes → Recursos.`
+              ? `Algún servicio quedaría con menos RAM de la que usa ahora: ${repartoEntrada.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ')}. Fija antes su límite en Ajustes del servicio → Recursos.`
               : '');
           if (motivo) {
             return reply.code(409).send({ error: `La cuenta destino tiene tope de recursos y el proyecto no cabe. ${motivo}`, code: 'cap_conflict', reparto: repartoEntrada });

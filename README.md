@@ -85,7 +85,7 @@ skyway update                          # actualizar ahora, a mano
 
 **Qué no lo es.** Las versiones menores y mayores (llegan en PR que revisa una persona), las versiones nuevas de la distribución o de Docker y restaurar datos: una actualización nunca toca los volúmenes, las migraciones de la base de datos del panel solo añaden tablas y columnas y, si alguna vez hiciera falta, la copia diaria del panel se restaura a mano. Con las [copias externas](#copias-externas) activas, cada actualización hace antes una copia del panel, y se vuelve a ese momento con `sudo skyway copias restaurar skyway`.
 
-`skyway update` termina con **0** (actualizado, o sin nada nuevo), **1** (no se ha actualizado: el servidor sigue con la versión anterior) o **2** (también ha fallado la vuelta atrás: hay que revisar el servidor). El resultado de cada noche está en `sudo skyway auto-update status` y en `journalctl -u skyway-auto-update`, y llega por los canales de Ajustes → Alertas: un aviso breve al actualizar y otro, con el motivo, si algo falla. Detalle en [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.1.
+`skyway update` termina con **0** (actualizado, o sin nada nuevo), **1** (no se ha actualizado: el servidor sigue con la versión anterior) o **2** (también ha fallado la vuelta atrás: hay que revisar el servidor). El resultado de cada noche está en `sudo skyway auto-update status` y en `journalctl -u skyway-auto-update`, y llega por los canales de Ajustes → Canal de avisos: un aviso breve al actualizar y otro, con el motivo, si algo falla. Detalle en [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.1.
 
 ## Copias externas
 
@@ -114,7 +114,7 @@ En un servidor nuevo, sin nada instalado: `sudo bash restaurar.sh` (de `scripts/
    Para lo común de una empresa (SMTP, claves de API, `TZ`...), usa **Variables compartidas** del proyecto: se heredan en todos sus servicios (las del servicio ganan si repiten clave) y se referencian con `${{shared.VAR}}`.
 6. **Ponle dominio** — en **Ajustes** del servicio añade `app.midominio.com` (con el DNS apuntando a tu servidor). Con el correo de Let's Encrypt configurado en Ajustes y en el `.env` del servidor, TLS automático.
 7. **Auto-deploy** — activado por defecto: con la GitHub App cada push despliega al instante; sin ella, Skyway comprueba la rama cada minuto. Ajustes del servicio → Despliegue automático muestra la última comprobación y, si no puede leer la rama (token caducado, App sin acceso), lo dice y lanza una alerta.
-8. **Activa las notificaciones** — en Ajustes → Alertas configura Discord, Telegram o un webhook y pulsa "Enviar notificación de prueba". Si un servicio de un cliente se cae, te llega al momento con la explicación del código de salida.
+8. **Activa las notificaciones** — en Ajustes → Canal de avisos configura Discord, Telegram o un webhook y pulsa "Enviar notificación de prueba". Si un servicio de un cliente se cae, te llega al momento con la explicación del código de salida.
 9. **Revisa el panel de seguridad** (icono del escudo) — corrige los hallazgos hasta subir la nota: límites de recursos en todos los servicios, TLS activado, sin puertos de bases de datos expuestos.
 10. **Vigila y depura desde el Monitor** (icono de actividad, o `g m`) — todos los servicios con su consumo y espacio; si algo falla, busca el texto del error en los logs de todos los contenedores a la vez.
 11. **Comparte el estado con tu cliente** — en el proyecto, botón **Página de estado**: actívala y pásale el enlace. Verá disponibilidad e incidencias sin entrar al panel.
@@ -221,7 +221,7 @@ web/src/
 | `TRUST_PROXY`         | Traefik     | Confianza en `X-Forwarded-*` para la IP real (por defecto, loopback y las IP del contenedor de Traefik leídas de Docker; `true`/`false`/nº/CIDRs) |
 | `DOCKER_SOCK`         | socket std  | Ruta alternativa al socket de Docker           |
 
-En **Ajustes** (UI): dominio raíz para subdominios generados, email de Let's Encrypt, la **GitHub App** del servidor (o, como alternativa, un token global de GitHub para repos privados) y la conexión con **Mailway** (Ajustes → Correo: URL del panel o su servicio en Skyway y un token de gestión de administrador `mwt_…`).
+En **Ajustes** (UI): dominio raíz para subdominios generados, email de Let's Encrypt, la **GitHub App** del servidor (o, como alternativa, un token global de GitHub para repos privados) y la conexión con **Mailway** (Ajustes → Correo (Mailway): URL del panel o su servicio en Skyway y un token de gestión de administrador `mwt_…`).
 
 ## ¿Y Kubernetes?
 

@@ -3,10 +3,12 @@ import { UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
+import { PanelPestana, usePestana } from '../components/ajustes/Pestanas';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
-import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
+import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Tabs, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -27,16 +29,15 @@ export default function AreaClientesPage() {
   const claves = useQuery({ queryKey: ['portal-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/portal-admin/keys') });
   const gestion = useQuery({ queryKey: ['gestion-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/gestion-admin/keys') });
   const mailway = useQuery({ queryKey: ['mailwayConfig'], queryFn: () => api.get<MailwayConfigView>('/mailway/config'), staleTime: 60_000 });
+  const [pestana, abrir] = usePestana(PESTANAS_AREA_CLIENTES);
   useAncla();
 
   return (
     <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        title="Área de clientes"
-        description="Conexión con la web pública, gestiones de los clientes y presupuestos."
-        className="mb-6"
-      />
-      <div className="flex flex-col gap-5">
+      <PageHeader title="Área de clientes" className="mb-5" />
+      <Tabs enPagina tabs={[...PESTANAS_AREA_CLIENTES]} active={pestana} onChange={abrir} className="mb-6" />
+
+      <PanelPestana activa={pestana === 'general'}>
         <Comprobacion
           perfil={perfil.data}
           portal={portal.data}
@@ -47,17 +48,29 @@ export default function AreaClientesPage() {
         />
         <AjustesPortal q={portal} />
         <Autoservicio q={portal} />
+      </PanelPestana>
+
+      <PanelPestana activa={pestana === 'claves'}>
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
+      </PanelPestana>
+
+      <PanelPestana activa={pestana === 'correos'}>
         <BuzonesCaptacion />
         <CorreosNegocios web={portal.data?.publicUrl} />
+      </PanelPestana>
+
+      <PanelPestana activa={pestana === 'contratos'}>
         <DocumentosLegales />
         <FirmaAutomatica />
         <CertificadosSupresion />
+      </PanelPestana>
+
+      <PanelPestana activa={pestana === 'presupuestos'}>
         <AjustesPresupuestos />
         <AjustesRecomendaciones />
-      </div>
+      </PanelPestana>
     </div>
   );
 }
@@ -104,7 +117,7 @@ function Comprobacion({
     },
     {
       ok: (claves ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de conexión',
+      texto: 'Clave de la web de Nubimio',
       detalle: 'La web pública la utiliza para comunicarse con Skyway.',
       to: '#claves',
       accion: 'Crear',
@@ -119,17 +132,19 @@ function Comprobacion({
     },
     {
       ok: (gestion ?? []).some((k) => k.status === 'active'),
-      texto: 'Clave de gestión',
-      detalle: 'Opcional. Panel de Nubimio.',
+      texto: 'Clave del panel de Nubimio',
+      detalle: 'Opcional. Gestión del negocio desde la web pública.',
       to: '#panel-nubimio',
       accion: 'Crear',
       opcional: true,
     },
   ];
   const pendientes = items.filter((i) => !i.ok && !i.opcional).length;
+  // Con todo hecho basta con decirlo: la lista solo sirve para completar lo que falta.
+  const hecho = !cargando && items.every((i) => i.ok);
   return (
     <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <div className={cx('flex flex-wrap items-center justify-between gap-2 px-4 py-3', !hecho && 'border-b border-line')}>
         <h2 className="text-base font-semibold">Lista de comprobación</h2>
         {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
       </div>
@@ -139,7 +154,7 @@ function Comprobacion({
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
         </div>
-      ) : (
+      ) : hecho ? null : (
         <ul className="divide-y divide-line">
           {items.map((i) => (
             <li key={i.texto} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">

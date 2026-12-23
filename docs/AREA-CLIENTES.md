@@ -221,7 +221,7 @@ Notas del resumen (`overview`):
 ### Gestión por el cliente
 
 La web puede dejar que el propietario gestione tres áreas. Cada una tiene su
-interruptor en Ajustes → Área de clientes (`selfService`: `ai`, `mail` y `team`,
+interruptor en «Área de clientes» (`selfService`: `ai`, `mail` y `team`,
 todos activos por defecto); la web lo lee en `features.selfService` del ping y en
 el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
 con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
@@ -482,7 +482,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   ya emitida. Con la factura del pago al aceptar en borrador, la ruta responde
   `card_payment_not_ready` y `cardPayment` es `false`; el cliente puede pagar
   por transferencia o esperar a que la administración la emita. **Para que el
-  cobro con tarjeta sea automático** al aceptar, pon en Ajustes → Área de
+  cobro con tarjeta sea automático** al aceptar, pon en Área de
   clientes → Presupuestos «Al aceptar el cliente: Emitir factura»
   (`onAccept: 'issue'` en los ajustes de presupuestos, ver PRESUPUESTOS.md): la
   factura nace emitida y el botón sale solo. Si faltan datos fiscales, se queda
@@ -512,8 +512,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   cuando está configurada, porque la reutiliza el cliente; solo sin URL
   configurada vuelve al panel.
 - Vuelta: `vuelta` es la página de la web a la que vuelve la persona. Solo se
-  admite el origen de la URL pública del Área de clientes (Ajustes → Área de
-  clientes), en https (http solo en `localhost`), sin usuario ni contraseña:
+  admite el origen de la URL pública del Área de clientes (Área de clientes →
+  Conexión con la web pública), en https (http solo en `localhost`), sin usuario ni contraseña:
   nada de redirección abierta. Stripe vuelve a ella con `?pago=ok` o
   `?pago=cancelado`. Sin `vuelta`, la del presupuesto (`/presupuesto/<token>`)
   o `/clientes/facturas`. Una sesión que se reutiliza conserva la vuelta con la
