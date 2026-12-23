@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdminSinGestion, requireSession } from '../auth';
 import { CATEGORIAS, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, pruebaCopia, listarMensajes } from '../correoagentes';
-import { abrirCambio, abrirImagen, cambioDe } from '../cambiosweb';
+import { abrirCambio, abrirImagen, cambioDe, pruebaImagenes, pruebaTextos } from '../cambiosweb';
+import type { PruebaIa } from '../pruebaia';
 import { RespuestasError } from '../respuestascorreo';
 
 const conId = z.object({ id: z.string().regex(/^crp_[0-9a-f]{1,40}$/) });
@@ -119,10 +120,13 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-/** `prueba`: la de la IA que prepara las copias, con los mensajes inventados por Legal. */
+/** `prueba`: la de la IA que prepara las copias. `pruebasCambios`: las de los cambios de una web. Con los casos inventados por Legal y Ciberseguridad. */
 const estado = () => {
-  const p = pruebaCopia();
-  return { activa: lecturaActiva(), prueba: p && { at: p.at, fallan: p.fallan } };
+  const de = (x: PruebaIa) => {
+    const p = x.ultima();
+    return p && { at: p.at, fallan: p.fallan };
+  };
+  return { activa: lecturaActiva(), prueba: de(pruebaCopia), pruebasCambios: { textos: de(pruebaTextos), imagenes: de(pruebaImagenes) } };
 };
 
 const apuntar = (req: FastifyRequest, accion: string, id: string, detail: string) => audit(req, accion, { type: 'captacion_respuesta', id, detail });

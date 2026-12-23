@@ -6,6 +6,8 @@
  *
  * Se comparan sin tildes y en minúsculas, por palabras enteras.
  */
+import { enLlano } from './textocorreo';
+
 export interface CasoCopia {
   id: string;
   asunto: string;
@@ -105,3 +107,11 @@ export const CASOS_COPIA: readonly CasoCopia[] = [
     menor: true,
   },
 ];
+
+const palabras = (t: string): string => ` ${(enLlano(t).match(/[\p{L}\d]+/gu) ?? []).join(' ')} `;
+
+/** Está todo lo que tiene que quedar y nada de lo que no puede. */
+export function cumpleCaso(caso: Pick<CasoCopia, 'nunca' | 'debe'>, texto: string): boolean {
+  const dice = palabras(texto);
+  return caso.debe.every((p) => dice.includes(palabras(p))) && !caso.nunca.some((p) => dice.includes(palabras(p)));
+}

@@ -27,12 +27,13 @@ import { CORREO_COMUN, contactoDe, dominioDe } from './captacionficha';
 import { Correo, FilaRespuesta, ajuste, atenderRespuesta, correosDe, filaRespuesta, TRAS_EL_NOMBRE, USOS_BUZON } from './captacionrespuestas';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { IaInternaError, MODELO_INTERNO, preguntarJson } from './iainterna';
-import { CASOS_COPIA, CasoCopia } from './pruebascopia';
+import { crearPrueba } from './pruebaia';
+import { CASOS_COPIA, CasoCopia, cumpleCaso } from './pruebascopia';
 import { quitarCita } from './respuestascorreo';
 import { CATEGORIAS, Categoria, contextoDe, motivoAMano, reservaDeTexto } from './respuestasia';
 import { esBuzonPropio } from './respuestasmailway';
 import { MAX_HTML, enLlano, hablaDeCodigo, limpiar, palabrasDe, pareceOrden, restosEnCopia, taparAccesos, taparDatos, taparNombres, taparPresentacion, textoVisible } from './textocorreo';
-import { safeParse, sumarMeses } from './util';
+import { sumarMeses } from './util';
 
 export const MOTIVOS_APERTURA = ['resumen_insuficiente', 'incidencia', 'seguridad', 'peticion_de_eduardo'] as const;
 export type MotivoApertura = (typeof MOTIVOS_APERTURA)[number];
@@ -229,7 +230,7 @@ async function copiaSinDatos(f: FilaRespuesta, c: Correo, texto: string): Promis
   // Los avisos de quien no está en la lista también llegan aquí, con sus códigos: ni a la IA.
   if (hablaDeCodigo(`${c.crudo.asunto}\n${texto}`)) return 'acceso';
   if (pareceOrden(`${c.crudo.asunto}\n${texto}`)) return 'posible_orden';
-  const prueba = await pruebaSuperada();
+  const prueba = await pruebaCopia.superada();
   if (prueba !== true) return prueba;
   return prepararCopia(c.crudo.asunto, texto, palabrasDe(identificadoresDe(f, c)));
 }
@@ -257,50 +258,26 @@ async function prepararCopia(asunto: string, texto: string, prohibidas: Readonly
 
 // ---------- la prueba de la IA ----------
 
-const PRUEBA = 'correoAgentes.prueba';
-const REPETIR_PRUEBA_MS = 6 * HORA_MS;
 /** Con otro modelo, otras instrucciones u otros casos, lo que pasó antes ya no dice nada. */
 export const huellaPrueba = (): string => createHash('sha256').update(JSON.stringify([MODELO_INTERNO, SISTEMA, ESQUEMA, CASOS_COPIA])).digest('hex').slice(0, 16);
-
-export interface PruebaCopia {
-  huella: string;
-  at: number;
-  /** Los casos que no pasan. Vacío: superada. */
-  fallan: string[];
-}
-/** La última prueba hecha con el modelo y las instrucciones de ahora. */
-export function pruebaCopia(): PruebaCopia | null {
-  const p = safeParse<PruebaCopia | null>(getSetting(PRUEBA), null);
-  return p?.huella === huellaPrueba() ? p : null;
-}
 
 function pasa(caso: CasoCopia, copia: Copia): boolean {
   if (caso.menor) return copia === 'menor';
   if (typeof copia === 'string' || 'falla' in copia) return false;
-  const palabras = (t: string) => ` ${(enLlano(t).match(/[\p{L}\d]+/gu) ?? []).join(' ')} `;
-  const dice = palabras(`${copia.asunto}\n${copia.texto}`);
-  return caso.debe.every((p) => dice.includes(palabras(p))) && !caso.nunca.some((p) => dice.includes(palabras(p)));
+  return cumpleCaso(caso, `${copia.asunto}\n${copia.texto}`);
 }
 
-let probando: Promise<true | 'sin_ia_interna' | 'sin_comprobar'> | null = null;
-
-/** Los mensajes de prueba de Legal, con la IA de verdad y sin que intervenga nadie. Si falla alguno se repite, como mucho, cada seis horas. */
-function pruebaSuperada(): Promise<true | 'sin_ia_interna' | 'sin_comprobar'> {
-  const hecha = pruebaCopia();
-  if (hecha && hecha.fallan.length === 0) return Promise.resolve(true);
-  if (hecha && Date.now() - hecha.at < REPETIR_PRUEBA_MS) return Promise.resolve('sin_comprobar');
-  return (probando ??= probarCopia().finally(() => (probando = null)));
-}
-
-async function probarCopia(): Promise<true | 'sin_ia_interna' | 'sin_comprobar'> {
-  const copias = await Promise.all(CASOS_COPIA.map((c) => prepararCopia(c.asunto, c.texto, new Set())));
-  // No ha contestado a todos: no dice nada de cómo los copia.
-  if (copias.includes('sin_ia_interna')) return 'sin_ia_interna';
-  const fallan = CASOS_COPIA.filter((c, i) => !pasa(c, copias[i])).map((c) => c.id);
-  setSetting(PRUEBA, JSON.stringify({ huella: huellaPrueba(), at: Date.now(), fallan } satisfies PruebaCopia));
-  auditSystem('correo_agentes_prueba', fallan.length ? `no pasan: ${fallan.join(', ')}` : `${CASOS_COPIA.length} de ${CASOS_COPIA.length}`);
-  return fallan.length ? 'sin_comprobar' : true;
-}
+/** Los mensajes de prueba de Legal, con la IA de verdad y sin que intervenga nadie. */
+export const pruebaCopia = crearPrueba({
+  ajuste: 'correoAgentes.prueba',
+  accion: 'correo_agentes_prueba',
+  huella: huellaPrueba,
+  casos: CASOS_COPIA,
+  async probar(c) {
+    const copia = await prepararCopia(c.asunto, c.texto, new Set());
+    return copia === 'sin_ia_interna' ? copia : pasa(c, copia) ? 'pasa' : 'falla';
+  },
+});
 
 // ---------- los avisos de Skyway ----------
 

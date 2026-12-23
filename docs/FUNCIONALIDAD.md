@@ -5068,6 +5068,12 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     descripción hecha con palabras de una lista. El resultado se guarda por la huella
     (`cambio_imagenes`, hasta 90 días después de cerrar la petición) y no cambia al
     volver a pedirla. Las imágenes se miran de una en una y no se guardan.
+  - Antes de entregar nada, la IA de verdad tiene que superar los casos inventados por
+    Legal y Ciberseguridad (`pruebascambios.ts`, y las imágenes en
+    `server/pruebas/cambios`): una prueba para los textos y otra para las imágenes. Se
+    hacen automáticamente y se repiten si cambian el modelo, las instrucciones o los
+    casos; si fallan, como mucho cada seis horas. Mientras no se superen, `sin_comprobar`.
+    El resultado, en `GET /api/correo-agentes` (`pruebasCambios`).
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
