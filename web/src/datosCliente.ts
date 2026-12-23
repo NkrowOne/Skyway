@@ -151,7 +151,19 @@ export function textoFin(e: EstadoDatos): string {
 export const hayServicios = (e: EstadoDatos): boolean => e.servicios.web || e.servicios.correo || e.servicios.ia;
 
 const mayuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+/** Terminado y avisado, el plazo ya corre desde entonces; si no, desde el día elegido. */
+function descargaTrasElFin(e: EstadoDatos, fecha: number, ahora: number): string {
+  if (e.finContrato === null || !e.avisado || e.descargaHasta === null) return `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + DIAS_DESCARGA * DIA)}.`;
+  return e.descargaHasta > ahora ? `El cliente puede descargar sus datos hasta el ${fmtDate(e.descargaHasta)}.` : `El plazo del cliente para descargar sus datos terminó el ${fmtDate(e.descargaHasta)}.`;
+}
+
 const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? ''));
+
+/** Ayuda del selector de fecha: con una ya guardada, la que se ve es esa y no la propuesta. */
+export function ayudaDeLaFecha(e: EstadoDatos): string {
+  if (e.finPrevisto !== null) return `La fecha guardada es el ${fmtDate(e.finPrevisto)}. Sin fecha, el contrato termina ahora.`;
+  return e.pagadoHasta !== null ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, el contrato termina ahora.' : 'Sin fecha, el contrato termina ahora. Como máximo, dentro de un año.';
+}
 
 /** Qué se retira, en qué fecha y hasta cuándo se pueden descargar los datos: se lee antes de confirmar. `dia`, AAAA-MM-DD; null, ahora. */
 export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.now()): string[] {
@@ -162,7 +174,7 @@ export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.n
   return [
     retira ? `${mayuscula(cuando)}, ${retira}. No se elimina nada.` : `El contrato termina ${cuando}. No se elimina nada.`,
     ...(correo ? ['Los buzones siguen recibiendo mensajes, para entregarlos al cliente.'] : []),
-    `El cliente puede descargar sus datos hasta el ${fmtDate(fecha + DIAS_DESCARGA * DIA)}.`,
+    descargaTrasElFin(e, fecha, ahora),
     e.finContrato !== null ? '' : 'Se cancelan el plan y todas las cuotas, y el cliente recibe un correo con estas fechas.',
     ...(e.pagadoHasta !== null && (dia ?? diaMadrid(ahora)) < e.pagadoHasta
       ? [`El cliente tiene pagado hasta el ${fmtDate(Date.parse(`${e.pagadoHasta}T12:00:00Z`))}. Termina antes solo si lo ha pedido por escrito.`]

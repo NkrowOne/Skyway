@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { coincide, normalizar } from '../src/busqueda';
-import { COLUMNAS_CUENTAS, buscarCuentas, contarCuentas, filtrarCuentas, filtroCuentaDe, recursoMasLleno } from '../src/cuentas';
+import { COLUMNAS_CUENTAS, buscarCuentas, contarCuentas, estadoDeCuenta, filtrarCuentas, filtroCuentaDe, recursoMasLleno } from '../src/cuentas';
 import { Columna, alPulsar, leerOrden, opcionActual, opcionesDeOrden, ordenarPor, sentidoDe, textoDeOrden } from '../src/orden';
 import type { Workspace } from '../src/types';
 
@@ -89,9 +89,19 @@ describe('cuentas y clientes', () => {
   ];
 
   it('cada filtro cuenta lo mismo que enseña', () => {
-    expect(contarCuentas(cuentas)).toEqual({ '': 3, activas: 2, suspendidas: 1, cuota: 1 });
+    expect(contarCuentas(cuentas)).toEqual({ '': 3, activas: 2, suspendidas: 1, terminadas: 0, cuota: 1 });
     expect(filtrarCuentas(cuentas, 'cuota').map((c) => c.name)).toEqual(['Cafetería']);
     expect(filtroCuentaDe('inventado')).toBe('');
+  });
+
+  it('una cuenta con el contrato terminado no cuenta como activa ni como suspendida', () => {
+    const at = Date.parse('2027-02-01T12:00:00Z');
+    const fin = (ended: boolean, status = 'active') => cuenta('Óptica', { status, contract_end: { at, ended, downloadUntil: at } } as Partial<Workspace>);
+    expect(estadoDeCuenta(cuenta('Bar'))).toEqual({ tone: 'ok', label: 'Activa', normal: true });
+    expect(estadoDeCuenta(fin(true, 'suspended')).label).toBe('Contrato terminado');
+    expect(estadoDeCuenta(fin(false)).label).toBe('Termina el 1 feb 2027');
+    expect(estadoDeCuenta(fin(false, 'suspended')).label).toBe('Suspendida');
+    expect(contarCuentas([fin(true), fin(true, 'suspended'), fin(false)])).toEqual({ '': 3, activas: 1, suspendidas: 0, terminadas: 2, cuota: 0 });
   });
 
   it('busca por nombre y por NIF', () => {

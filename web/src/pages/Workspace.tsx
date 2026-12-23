@@ -40,6 +40,7 @@ import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
 import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
+import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
 import { importesDeCobro } from '../components/contabilidad/contabilidad';
 // La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
@@ -2321,7 +2322,7 @@ export default function WorkspacePage() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
-            <StatusBadge tone={suspended ? 'err' : 'ok'} label={suspended ? 'Suspendida' : 'Activa'} />
+            <StatusBadge tone={estadoDeCuenta(ws).tone} label={estadoDeCuenta(ws).label} />
           </div>
           <p className="mt-1 text-sm text-sub">
             {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}

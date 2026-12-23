@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, diaMadrid, efectosDeAnular, efectosDelFin, hayServicios, pasosDe, pideDireccion, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, ayudaDeLaFecha, diaMadrid, efectosDeAnular, efectosDelFin, hayServicios, pasosDe, pideDireccion, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -242,7 +242,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
           onConfirm={(confirm) => (abierta === 'anular' ? anular : terminar).mutate(confirm)}
         >
           {abierta === 'terminar' && (
-            <Field label="Último día con servicio" hint={estado.pagadoHasta ? 'La fecha propuesta es el final de lo que el cliente ha pagado. Sin fecha, el contrato termina ahora.' : 'Sin fecha, el contrato termina ahora. Como máximo, dentro de un año.'}>
+            <Field label="Último día con servicio" hint={ayudaDeLaFecha(estado)}>
               <input type="date" className="input" value={dia} min={diaMadrid()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
             </Field>
           )}

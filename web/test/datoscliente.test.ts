@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Anualidad, EstadoDatos, Supresion, avisoArchivados, efectosDeAnular, efectosDelFin, pasosDe, pideRenuncia, queQueda, pideDireccion, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
+import { Anualidad, EstadoDatos, Supresion, avisoArchivados, ayudaDeLaFecha, efectosDeAnular, efectosDelFin, pasosDe, pideRenuncia, queQueda, pideDireccion, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
+import { fmtDate } from '../src/utils';
 
 const DIA = 86_400_000;
 const AHORA = Date.UTC(2027, 0, 20, 12);
@@ -82,6 +83,21 @@ describe('pestaña «Datos» de la cuenta', () => {
     // Un contrato que ya había terminado solo retira lo que seguía en marcha.
     expect(efectosDelFin(estado({ retirados: false }), null, AHORA).join('\n')).not.toContain('Se cancelan el plan');
     expect(efectosDelFin(estado({ finContrato: null, servicios: { web: false, correo: false, ia: false } }), null, AHORA)[0]).toBe('El contrato termina ahora. No se elimina nada.');
+  });
+
+  it('al retirar los servicios de un contrato ya terminado y avisado, el plazo de descarga es el que ya corre', () => {
+    const plazo = (e: Partial<EstadoDatos>) => efectosDelFin(estado({ retirados: false, ...e }), null, AHORA).find((t) => t.includes('descargar'));
+    expect(plazo({ descargaHasta: AHORA + 5 * DIA })).toBe(`El cliente puede descargar sus datos hasta el ${fmtDate(AHORA + 5 * DIA)}.`);
+    expect(plazo({ descargaHasta: AHORA - 10 * DIA })).toBe(`El plazo del cliente para descargar sus datos terminó el ${fmtDate(AHORA - 10 * DIA)}.`);
+    // Sin avisar, los 30 días cuentan desde el aviso, que sale ahora.
+    expect(plazo({ avisado: false, descargaHasta: AHORA - 10 * DIA })).toBe(`El cliente puede descargar sus datos hasta el ${fmtDate(AHORA + 30 * DIA)}.`);
+  });
+
+  it('al cambiar la fecha, la ayuda habla de la guardada y no de la propuesta', () => {
+    const con = (e: Partial<EstadoDatos>) => ayudaDeLaFecha(estado({ finContrato: null, descargaHasta: null, retirados: false, avisado: false, ...e }));
+    expect(con({ pagadoHasta: '2027-01-24' })).toContain('La fecha propuesta es');
+    expect(con({ pagadoHasta: '2027-01-24', finPrevisto: AHORA + 5 * DIA })).toBe(`La fecha guardada es el ${fmtDate(AHORA + 5 * DIA)}. Sin fecha, el contrato termina ahora.`);
+    expect(con({})).toContain('dentro de un año');
   });
 
   it('pasados los 30 días del traslado, dice cuántos paga el cliente y cuánto', () => {
