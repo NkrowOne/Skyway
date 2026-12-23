@@ -970,7 +970,8 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     r = await call('POST', `/api/quotes/${id}/paid`, admin, {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(await cerrar()).toBe(2);
-    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([]);
+    // Queda el trabajo pagado: lo cierra quien lo entrega.
+    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([`quote:${id}:trabajo`]);
   });
 
   it('el aviso de «cambios pedidos» se cierra al dejar de estar pendiente el presupuesto', async () => {
