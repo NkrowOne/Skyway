@@ -555,7 +555,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   tax_deadline_updated: 'Plazo fiscal modificado',
   tax_vat_period_updated: 'Régimen de IVA del calendario fiscal modificado',
   invoice_archive_created: 'Paquete anual de facturas creado',
-  ai_interna_actualizada: 'Configuración de la IA de uso interno modificada',
+  ai_interna_actualizada: 'Configuración de la IA interna modificada',
   ai_gateway_config_updated: 'Configuración de la IA modificada',
   ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
   ai_model_price_set: 'Precio de un modelo de IA fijado',

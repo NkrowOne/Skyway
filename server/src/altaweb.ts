@@ -807,7 +807,7 @@ function pasarAAtencion(a: AltaRow, motivo: string): void {
     label: 'Alta web',
       preheader: 'Un alta automática se ha detenido y necesita revisión.',
       heading: 'Un alta necesita revisión',
-      paragraphs: ['El alta automática se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+      paragraphs: ['El alta automática se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en la ficha del alta.'],
     details: detallesAviso(a, motivo),
     workspaceId: a.workspace_id,
     type: 'alta_web',

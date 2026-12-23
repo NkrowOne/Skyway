@@ -153,6 +153,8 @@ describe('conexión con Mailway', () => {
     expect(guardado).not.toContain('ClaveApiSecreta');
     expect(fs.existsSync(path.join(config.dataDir, 'mail-secrets.key'))).toBe(true);
     expect(canSendMail()).toBe(true);
+    // Los dos paneles miran aquí si pueden ofrecer un envío: sin SMTP, Mailway basta.
+    expect((await call('GET', '/api/billing/profile', admin())).json.smtp).toMatchObject({ configured: true, host: '' });
   });
 
   it('crear y borrar la clave exige sesión de navegador', async () => {

@@ -170,7 +170,7 @@ export type ProjectAiReason =
   | 'not_billable';
 
 const REASON_TEXT: Record<ProjectAiReason, string> = {
-  no_gateway: 'El gateway de IA no está configurado. Añade la clave de un proveedor en Ajustes → IA.',
+  no_gateway: 'Falta la clave de un proveedor de IA. Añádela en Contabilidad → IA de los clientes.',
   no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Ajustes → Área de clientes.',
   no_workspace: 'El proyecto no pertenece a ninguna cuenta de cliente: el consumo de IA no se podría facturar. Asígnalo a una cuenta para activar la IA.',
   forbidden: 'Solo la administración o el propietario de la cuenta pueden gestionar la IA del proyecto.',

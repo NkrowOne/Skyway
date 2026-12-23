@@ -11,9 +11,9 @@
  * alcanzarlo terminan y se cuentan: el gasto puede pasarse un poco. Por eso
  * conviene poner además un límite en la cuenta de cada proveedor.
  */
-import { CUENTA_USO_INTERNO } from './aiusage';
+import { CLAVE_DE_CLIENTES, CUENTA_USO_INTERNO } from './aiusage';
 import { fireAlert } from './alerts';
-import { aiUsageAggregate, getSetting, resolveAlertsByDedupe, setSetting } from './db';
+import { aiUsageAggregate, aiUsageByKeysAndModel, getSetting, resolveAlertsByDedupe, setSetting } from './db';
 
 const AJUSTE = 'ai.topeTotalCents';
 /** Una alerta por mes: la de un mes anterior sin cerrar no puede tapar la de este. */
@@ -34,15 +34,19 @@ export function topeTotalCents(): number {
   return Number.isInteger(n) && n >= 0 ? n : TOPE_TOTAL_DEFECTO_CENTS;
 }
 
-/** El uso interno con clave propia (`iainterna.ts`) tiene su tope aparte y no cuenta en este. */
+/**
+ * El uso interno con su propia clave (`iainterna.ts`) tiene su tope aparte y no
+ * cuenta en este; con la clave de los clientes, sí, porque lo paga la misma cuenta.
+ */
 function gastoCents(now: number): number {
   const d = new Date(now);
   const desde = Math.floor(new Date(d.getFullYear(), d.getMonth(), 1).getTime() / HORA_MS);
-  return (
-    aiUsageAggregate(null, desde, Math.floor(now / HORA_MS) + 1)
-      .filter((r) => !(r.workspace_id === CUENTA_USO_INTERNO && r.provider === 'anthropic'))
-      .reduce((t, r) => t + r.cost_micros, 0) / 1e6
-  );
+  const hasta = Math.floor(now / HORA_MS) + 1;
+  const filas = [
+    ...aiUsageAggregate(null, desde, hasta).filter((r) => !(r.workspace_id === CUENTA_USO_INTERNO && r.provider === 'anthropic')),
+    ...aiUsageByKeysAndModel(CUENTA_USO_INTERNO, [CLAVE_DE_CLIENTES], desde, hasta),
+  ];
+  return filas.reduce((t, r) => t + r.cost_micros, 0) / 1e6;
 }
 
 export function estadoTopeIa(now = Date.now()): EstadoTopeIa {

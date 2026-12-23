@@ -474,7 +474,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo recibo aviso de que un servicio ha dejado de funcionar?',
     answer:
       'Skyway supervisa todos los servicios y crea una **alerta** cuando uno deja de funcionar, entra en bucle de reinicios, mantiene CPU o RAM al límite, supera su cuota de disco o falla un despliegue o una copia de seguridad. Las alertas se muestran en el **panel de notificaciones** y en la página **Alertas**, con una explicación de la causa probable.\n\n' +
-      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Alertas y notificaciones. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
+      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Canal de avisos. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
       'Para compartir el estado con tus usuarios, activa la **Página de estado** pública del proyecto: disponibilidad de 90 días e incidencias, sin necesidad de iniciar sesión.',
     keywords: ['alertas', 'alerta', 'notificacion', 'aviso', 'discord', 'telegram', 'caida', 'monitorizar', 'uptime', 'disponibilidad', 'pagina de estado', 'status page', 'campana'],
   },
@@ -635,11 +635,11 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Cómo envía Skyway el correo a los clientes (presupuestos, enlaces, avisos)?',
     answer:
-      'En **Ajustes → Correo a clientes** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
+      'En **Ajustes → Correo saliente** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
       'Con el interruptor «Si Mailway falla, enviar por SMTP» el correo se envía por SMTP cuando Mailway no responde. **Enviar correo de prueba** comprueba la vía y **Últimos envíos** lista cada correo con su estado y el error, si lo hubo.\n\n' +
       'Si Mailway no está conectado en Skyway, esa sección te lo indica y enlaza a su ajuste.',
     keywords: ['correo a clientes', 'mailway', 'smtp', 'remitente', 'enviar correo', 'correo de prueba', 'no se envia', 'no llega', 'ultimos envios', 'presupuesto no llega'],
-    links: [{ label: 'Correo a clientes', to: '/settings#correo' }],
+    links: [{ label: 'Correo saliente', to: '/settings#correo' }],
   },
   {
     id: 'autoservicio-area-clientes',
@@ -661,11 +661,11 @@ export const FAQ: FaqEntry[] = [
     answer:
       'En **Usuarios**, pulsa **Enviar enlace para crear contraseña** en el usuario. Recibe un correo con un enlace a `/crear-contrasena` donde elige su contraseña.\n\n' +
       'El enlace es válido **una sola vez** y caduca (2 horas para restablecer, 72 horas para una invitación). Al usarlo se cierran sus sesiones y se revocan sus tokens y llaves de acceso. Solicitar uno nuevo anula el anterior.\n\n' +
-      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo a clientes**. También es necesaria la dirección pública del panel.',
+      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo saliente**. También es necesaria la dirección pública del panel.',
     keywords: ['enlace contraseña', 'crear contraseña', 'restablecer contraseña', 'olvide contraseña', 'invitar usuario', 'enlace caducado', 'enlace no valido', 'reset', 'password'],
     links: [
       { label: 'Usuarios', to: '/users' },
-      { label: 'Correo a clientes', to: '/settings#correo' },
+      { label: 'Correo saliente', to: '/settings#correo' },
     ],
   },
   {

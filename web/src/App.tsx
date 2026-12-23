@@ -27,6 +27,7 @@ const WorkspacesPage = lazy(() => import('./pages/Workspaces'));
 const WorkspacePage = lazy(() => import('./pages/Workspace'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
+const ConexionesPage = lazy(() => import('./pages/Conexiones'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
 const AiUsagePage = lazy(() => import('./pages/AiUsage'));
 const HelpPage = lazy(() => import('./pages/Help'));
@@ -78,6 +79,7 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/accounting$/, () => import('./pages/Accounting')],
   [/^\/ai-usage$/, () => import('./pages/AiUsage')],
   [/^\/settings$/, () => import('./pages/Settings')],
+  [/^\/connections$/, () => import('./pages/Conexiones')],
   [/^\/security$/, () => import('./pages/Security')],
   [/^\/users$/, () => import('./pages/Users')],
   [/^\/quotes$/, () => import('./pages/Presupuestos')],
@@ -199,6 +201,7 @@ export default function App() {
               <Route path="/accounting" element={<AccountingPage />} />
               <Route path="/ai-usage" element={<AiUsagePage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/connections" element={<ConexionesPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/quotes" element={<PresupuestosPage />} />
