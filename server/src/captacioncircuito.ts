@@ -61,7 +61,7 @@ const DIA_MS = 86_400_000;
 const vivo = (q: QuoteRow) => !['rejected', 'cancelled', 'expired'].includes(q.status);
 const peso = (q: QuoteRow) => (q.status === 'accepted' ? 2 : vivo(q) ? 1 : 0);
 
-function presupuestosPorSlug(slug?: string): Map<string, QuoteRow> {
+export function presupuestosPorSlug(slug?: string): Map<string, QuoteRow> {
   const filas = slug
     ? negocioAll<QuoteRow>('SELECT * FROM quotes WHERE propuesta_slug = ? ORDER BY created_at DESC', slug)
     : negocioAll<QuoteRow>('SELECT * FROM quotes WHERE propuesta_slug IS NOT NULL ORDER BY created_at DESC');
@@ -82,11 +82,12 @@ function altasPorSlug(): Map<string, AltaRow[]> {
 }
 
 /** Las maquetas publicadas, por slug: solo webs estáticas `maqueta-<slug>` del proyecto «Maquetas». */
-function maquetas(): Map<string, ServiceRow> {
+export function maquetas(slug?: string): Map<string, ServiceRow> {
   const out = new Map<string, ServiceRow>();
   const filas = negocioAll<{ id: string; slug: string }>(
-    "SELECT s.id, s.slug FROM services s JOIN projects p ON p.id = s.project_id WHERE LOWER(p.name) = ? AND s.slug LIKE 'maqueta-%'",
+    `SELECT s.id, s.slug FROM services s JOIN projects p ON p.id = s.project_id WHERE LOWER(p.name) = ? AND ${slug ? 's.slug = ?' : "s.slug LIKE 'maqueta-%'"}`,
     PROYECTO_MAQUETAS,
+    ...(slug ? [`maqueta-${slug}`] : []),
   );
   for (const f of filas) {
     const s = getService(f.id);

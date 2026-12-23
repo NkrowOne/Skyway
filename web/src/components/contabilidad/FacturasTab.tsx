@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { Receipt } from 'lucide-react';
 import { ordenarPor } from '../../orden';
 import { cx, fmtMoney } from '../../utils';
-import { BarraLista, Buscador, FilaFiltros, SelectorOrden, useBusqueda, useOrden, useParametro } from '../listas';
-import { Button, Chip, EmptyState, ErrorState, Skeleton } from '../ui';
+import { BarraLista, Buscador, FiltroUnico, SelectorOrden, useBusqueda, useOrden, useParametro } from '../listas';
+import { Button, EmptyState, ErrorState, Skeleton } from '../ui';
 import { useAccionesFactura } from './AccionesFactura';
 import { COLUMNAS_FACTURAS, FILTROS_ESTADO, FiltroEstado, contarPorEstado, filtrarFacturas, filtroDe, totalDe } from './contabilidad';
 import { useFacturas, usePerfil } from './datos';
@@ -44,6 +44,7 @@ export function FacturasTab() {
   // cuántas hay en cada uno sin tener que ir probando.
   const porTexto = useMemo(() => filtrarFacturas(todas, { texto }), [todas, texto]);
   const cuenta = useMemo(() => contarPorEstado(porTexto), [porTexto]);
+  const enTotal = useMemo(() => contarPorEstado(todas), [todas]);
   const lista = useMemo(() => filtrarFacturas(porTexto, { estado }), [porTexto, estado]);
   const total = totalDe(lista.filter((f) => f.status !== 'void'));
   const conTarjeta = !!perfil.data?.stripe.hasSecretKey;
@@ -53,13 +54,12 @@ export function FacturasTab() {
       <BarraLista
         className="border-b border-line px-4 py-3"
         filtros={
-          <FilaFiltros etiqueta="Filtrar por estado">
-            {FILTROS_ESTADO.map((f) => (
-              <Chip key={f.key || 'todas'} active={estado === f.key} onClick={() => setEstado(f.key)}>
-                {f.label} <span className="tnum text-subtle">{cuenta[f.key]}</span>
-              </Chip>
-            ))}
-          </FilaFiltros>
+          <FiltroUnico
+            etiqueta="Filtrar por estado"
+            valor={estado}
+            onChange={setEstado}
+            opciones={FILTROS_ESTADO.map((f) => ({ ...f, cuenta: cuenta[f.key], cuantas: enTotal[f.key] }))}
+          />
         }
       >
         <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar facturas" marcador="Número, cliente o NIF" />

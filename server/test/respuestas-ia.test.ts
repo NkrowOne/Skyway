@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAnthropicApiKey } from '../src/aigateway';
 import { buildApp } from '../src/app';
+import * as avisoseguro from '../src/avisoseguro';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
@@ -25,7 +26,10 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
-import { estadoIaInterna, gastoInternoCents } from '../src/iainterna';
+import { estadoIaInterna, gastoInternoCents, guardarIaInterna } from '../src/iainterna';
+import { listarPendientes } from '../src/pendientes';
+import { createQuote, getQuote, quotePublicUrl } from '../src/quotes';
+import { getRemitente, guardarRemitente } from '../src/remitente';
 import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
 import { referencias } from '../src/respuestasenvio';
 import { TOPE_TOTAL_DEFECTO_CENTS, estadoTopeIa, guardarTopeTotal } from '../src/topeia';
@@ -613,8 +617,11 @@ describe('contestar', () => {
     expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
     expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
     expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toMatch(/^Hola:\n\n\nUn saludo,/);
-    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
-    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
+    // Un «no» lo corta todo: solo se le contesta por un motivo legal que confirma una persona, y queda en el rastro.
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).status).toBe(200);
+    expect(JSON.stringify(listAudit({ limit: 5 }))).toContain('de baja: caso legal');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, excepcionBaja: true })).json.code).toBe('atendida');
     const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });
     expect((await call('POST', `${ADMIN}/${otro}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
   });
@@ -623,6 +630,121 @@ describe('contestar', () => {
     const r = referencias(Array.from({ length: 40 }, (_, i) => `mensaje-${i}@ejemplo.es`), 'ultimo@ejemplo.es');
     expect(r.length).toBeLessThanOrEqual(500);
     expect(r.startsWith('<mensaje-0@ejemplo.es>') && r.endsWith('<ultimo@ejemplo.es>')).toBe(true);
+  });
+});
+
+describe('lo que enseña el panel', () => {
+  const CON_HUECO = 'Hola:\n\nGracias. Aquí tienes el presupuesto de tu nueva web:\n[enlace del presupuesto]\n\nLos datos de facturación los escribes al aceptarlo.';
+  const presupuesto = (slug: string, status: string) => {
+    const q = createQuote({ title: 'Web PRUEBA', customerName: `Negocio ${slug}`, propuestaSlug: slug, lines: [{ label: 'Web', qty: 1, unitCents: 20000, taxRate: 21 }] } as never, 'prueba');
+    negocioRun('UPDATE quotes SET status = ? WHERE id = ?', status, q.id);
+    return quotePublicUrl(getQuote(q.id)!)!;
+  };
+  const ficha = async (id: string) => (await call('GET', `${ADMIN}/${id}`, persona())).json;
+
+  it('a quien le interesa se le sugiere el enlace de su presupuesto y firma el titular', async () => {
+    savePortalSettings({ publicUrl: 'https://nubimio.test' });
+    guardarRemitente({ ...getRemitente(), titular: 'Nombre Apellido Segundo' });
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'con-presupuesto', texto: 'Me interesa, adelante' });
+    const enlace = presupuesto('con-presupuesto', 'sent');
+    const d = await ficha(id);
+    expect(d.borrador).toContain(`\n${enlace}\n`);
+    expect(d.borrador).toContain('\n\n¡Un saludo!\nNombre Apellido\nNubimio\n');
+    expect(d.borrador).not.toContain('El equipo de Nubimio');
+    expect(d.propuesta).toMatchObject({ sector: 'taller', noContactar: false, quote: { status: 'sent' } });
+    guardarRemitente({ ...getRemitente(), titular: 'Nubimio' });
+    expect((await ficha(id)).borrador).toContain('Un saludo,\nEl equipo de Nubimio');
+    savePortalSettings({ publicUrl: '' });
+  });
+
+  it('un presupuesto sin enviar deja el corchete, y con un corchete no sale', async () => {
+    ia.salida.borrador = CON_HUECO;
+    const id = await llega({ slug: 'en-borrador', texto: 'Me interesa' });
+    presupuesto('en-borrador', 'draft');
+    const { borrador } = await ficha(id);
+    expect(borrador).toContain('[enlace del presupuesto]');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: borrador })).status).toBe(400);
+  });
+
+  it('las pendientes salen siempre, y las cerradas, treinta días; con las anteriores del mismo negocio', async () => {
+    const vieja = await llega({ slug: 'dos-mensajes', texto: '¿Cuánto cuesta?' });
+    const id = await llega({ de: 'ana.lopez@dos-mensajes.es', slug: 'dos-mensajes', texto: '¿Incluye el dominio?' });
+    const enLista = async () => ((await call('GET', `${ADMIN}?todas=1`, persona())).json.respuestas as Json[]).filter((r) => r.negocio === 'Negocio dos-mensajes').map((r) => r.id);
+    negocioRun('UPDATE captacion_respuestas SET recibida_at = ? WHERE id = ?', Date.now() - 45 * 86_400_000, vieja);
+    expect((await enLista()).sort()).toEqual([id, vieja].sort());
+    negocioRun('UPDATE captacion_respuestas SET atendida_at = ? WHERE id = ?', Date.now(), vieja);
+    expect(await enLista()).toEqual([id]);
+    expect((await ficha(id)).anteriores.map((r: Json) => r.id)).toEqual([vieja]);
+  });
+});
+
+describe('se avisa antes de contestar', () => {
+  /** Los avisos por correo a la administración que salen mientras se hace algo. */
+  async function avisos(hacer: () => Promise<unknown>): Promise<{ titulo: string; mensaje: string }[]> {
+    const espia = vi.spyOn(avisoseguro, 'avisarSeguro').mockResolvedValue(true);
+    await hacer();
+    const dichos = espia.mock.calls.map(([a]) => ({ titulo: a.correo.heading ?? '', mensaje: (a.correo.paragraphs ?? []).join(' ') }));
+    espia.mockRestore();
+    return dichos;
+  }
+  const limpia = () => negocioRun('UPDATE captacion_respuestas SET aviso_at = COALESCE(aviso_at, 1), atendida_at = COALESCE(atendida_at, 1)');
+  beforeEach(() => {
+    limpia();
+    // Sin correo configurado, un aviso anterior que no salió deja una espera antes del siguiente.
+    avisoseguro._reiniciarAvisos();
+  });
+
+  it.each([
+    ['pregunta', '¿Qué incluye?', 'pide información'],
+    ['interesado', 'Adelante', 'quiere seguir adelante'],
+    ['cambio', '¿Podéis poner otra foto?', 'pide cambios en su propuesta'],
+    ['otro', 'Ya hablaremos', 'ha respondido a la propuesta'],
+  ])('%s: dice qué quiere, sin el texto ni la dirección', async (categoria, texto, dice) => {
+    ia.salida = { categoria, resumen: 'RESUMEN PRIVADO.', borrador: 'Hola:\n\nBORRADOR PRIVADO.' };
+    const slug = `avisa-${categoria}`;
+    const dichos = await avisos(() => llega({ slug, texto }));
+    expect(dichos).toHaveLength(1);
+    expect(dichos[0].titulo).toBe(`Negocio ${slug} ${dice}`);
+    expect(JSON.stringify(dichos)).not.toMatch(/PRIVADO|ana\.lopez|Qué incluye/);
+    if (categoria !== 'otro') expect(dichos[0].mensaje).toContain('no se envía hasta que la apruebes');
+    expect(envios.filter((e) => JSON.stringify(e.cuerpo).includes(slug))).toHaveLength(0);
+  });
+
+  it('un «no», una respuesta automática o la IA sin leerlo todavía: ningún aviso', async () => {
+    expect(await avisos(() => llega({ texto: 'No, gracias.' }))).toEqual([]);
+    ia.salida = { categoria: 'automatico', resumen: 'Fuera de la oficina.', borrador: '' };
+    expect(await avisos(() => llega({ texto: 'Estoy de vacaciones hasta el lunes' }))).toEqual([]);
+    limpia();
+    ia.estado = 500;
+    let id = '';
+    expect(await avisos(async () => (id = await llega({ slug: 'sin-leer', texto: 'Hola' })))).toEqual([]);
+    // Una hora sin que la IA pueda leerlo: se avisa igual, sin decir qué quiere.
+    negocioRun('UPDATE captacion_respuestas SET created_at = created_at - 3700000 WHERE id = ?', id);
+    expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-leer ha respondido a la propuesta']);
+  });
+
+  it('sin la clave de la IA interna, lo nuevo se avisa igual y una sola vez', async () => {
+    ia.estado = 500;
+    expect(await avisos(() => llega({ slug: 'sin-clave', texto: 'Hola' }))).toEqual([]);
+    guardarIaInterna({ clave: '' });
+    try {
+      // La pasada de la IA no tiene nada que leer, pero avisa de lo que estaba esperando.
+      expect((await avisos(() => respuestasIaTick())).map((a) => a.titulo)).toEqual(['Negocio sin-clave ha respondido a la propuesta']);
+      avisoseguro._reiniciarAvisos();
+      expect((await avisos(() => llega({ slug: 'sin-clave-nueva', texto: '¿Qué incluye?' }))).map((a) => a.titulo)).toHaveLength(1);
+      expect(await avisos(() => respuestasIaTick())).toEqual([]);
+    } finally {
+      guardarIaInterna({ clave: CLAVE_IA });
+    }
+  });
+
+  it('«Pendiente» lo nombra y lleva a su respuesta', async () => {
+    ia.salida = { categoria: 'pregunta', resumen: 'Pregunta el precio.', borrador: 'Hola:\n\nGracias.' };
+    const id = await llega({ slug: 'quiere-saber', texto: '¿Qué precio tiene?' });
+    const { pendientes } = await listarPendientes();
+    expect(pendientes.find((p) => p.tipo === 'respuesta_por_aprobar')).toMatchObject({ titulo: 'Negocio quiere-saber pide información', enlace: `/client-area?respuesta=${id}#buzones` });
+    expect(pendientes.some((p) => p.tipo === 'respuestas_sin_atender')).toBe(false);
   });
 });
 
