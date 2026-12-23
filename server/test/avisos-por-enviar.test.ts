@@ -21,9 +21,11 @@ vi.mock('../src/mailer', async (importOriginal) => {
 
 import { _olvidarAvisosEnMarcha, claveDeEnvio, quitarAvisosDeCuenta } from '../src/avisosporenviar';
 import { _reiniciarAvisos, avisosTick } from '../src/avisoseguro';
-import { notifyAdmin } from '../src/brandmail';
+import { notifyAdmin, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createWorkspaceRow, initDb, listAlerts, negocioAll, negocioRun } from '../src/db';
+import { closeDb, createWorkspaceRow, initDb, listAlerts, negocioAll, negocioRun, resolveAlertsByDedupe, setSetting } from '../src/db';
+import { guardarDocumentoLegal } from '../src/legal';
+import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
 
 const HORA = 3_600_000;
 const TRANSFERENCIA = {
@@ -59,6 +61,32 @@ describe('avisos a la administración', () => {
     await avisosTick(Date.now() + HORA);
     expect(correo.enviados).toHaveLength(1);
     expect(pendientes()).toEqual([]);
+  });
+
+  it('la web deja de responder: cada lectura vuelve a fallar y el correo sale una vez por incidencia', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed');
+    });
+    try {
+      savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+      for (const id of ['encargo', 'dominios']) guardarDocumentoLegal(id, { version: '1.0', url: `https://www.nubimio.test/${id}` });
+      activarLegalWeb(true);
+      setSetting('legal_web', JSON.stringify({ enlazada: true, leidaAt: Date.now() - 2 * HORA }));
+      const leer = async (veces: number) => {
+        for (let i = 0; i < veces; i++) await sincronizarLegalWeb();
+        await new Promise((r) => setTimeout(r, 30));
+      };
+      await leer(6);
+      expect(correo.enviados.map((c) => c.subject)).toEqual(['No se pueden leer los documentos legales de la web']);
+      expect(pendientes()).toEqual([]);
+
+      // Resuelta y caída otra vez: es otra incidencia.
+      for (const a of listAlerts({ openOnly: true })) resolveAlertsByDedupe(a.dedupe_key!);
+      await leer(3);
+      expect(correo.enviados).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('el correo no funciona: se repite igual hasta que sale, una sola vez', async () => {

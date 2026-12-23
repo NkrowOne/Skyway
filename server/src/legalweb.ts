@@ -26,7 +26,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
-import { getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { alertaAbierta, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
@@ -348,18 +348,20 @@ function cerrarSuperados(leidos: Leido[]): void {
 let ultima: { at: number; ok: boolean } | null = null;
 let enCurso: Promise<boolean> | null = null;
 
+/** La lectura se repite cada pocos minutos y falla igual: el correo sale una vez, no en cada una. La alerta la cierra la primera que salga bien. */
+function avisarFallo(clave: string, titulo: string, parrafos: string[]): void {
+  if (alertaAbierta(clave)) return;
+  void notifyAdmin({ type: 'legal_version', dedupeKey: clave, subject: titulo, soloSkyway: true, heading: titulo, paragraphs: parrafos });
+}
+
 /** Un corte de la web se arregla en la siguiente lectura. Si dura, los clientes no pueden aceptar y nadie lo sabría. */
 function avisarSiLlevaRato(error: string): void {
   const { enlazada, leidaAt } = estadoLegalWeb();
   if (!enlazada || !leidaAt || Date.now() - leidaAt < AVISO_SIN_LEER_MS) return;
-  void notifyAdmin({
-    type: 'legal_version',
-    dedupeKey: `legal:sin-leer:${new Date().toISOString().slice(0, 10)}`,
-    subject: 'No se pueden leer los documentos legales de la web',
-    soloSkyway: true,
-    heading: 'No se pueden leer los documentos legales de la web',
-    paragraphs: [`${error.replace(/\.$/, '')}.`, 'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.'],
-  });
+  avisarFallo(`legal:sin-leer:${new Date().toISOString().slice(0, 10)}`, 'No se pueden leer los documentos legales de la web', [
+    `${error.replace(/\.$/, '')}.`,
+    'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.',
+  ]);
 }
 
 async function leerYGuardar(): Promise<boolean> {
@@ -382,14 +384,10 @@ async function leerYGuardar(): Promise<boolean> {
     const error = err instanceof z.ZodError || err instanceof SyntaxError ? '/publicado.json no tiene el formato esperado' : err instanceof Error ? err.message : String(err);
     guardarAjuste({ error: error.replace(/\.$/, '').slice(0, 300) });
     if (err instanceof Incoherencia) {
-      void notifyAdmin({
-        type: 'legal_version',
-        dedupeKey: `legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`,
-        subject: 'Los documentos legales de la web no cuadran con Skyway',
-        soloSkyway: true,
-        heading: 'Los documentos legales de la web no cuadran con Skyway',
-        paragraphs: [`${error.replace(/\.$/, '')}.`, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
-      });
+      avisarFallo(`legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`, 'Los documentos legales de la web no cuadran con Skyway', [
+        `${error.replace(/\.$/, '')}.`,
+        'Mientras no se corrija, los clientes no pueden aceptar presupuestos.',
+      ]);
     } else {
       avisarSiLlevaRato(error);
     }

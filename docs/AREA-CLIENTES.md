@@ -648,7 +648,7 @@ automática (`docs/DOCUMENTOS.md`). Si algo no cuadra, avisa a la administració
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
 versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
-leer, se avisa a la administración una vez al día.
+leer, se avisa a la administración una vez por corte, y otra cada día que siga.
 
 Si la web publica la huella de cada texto (`huella` y `huellaPartes`; formato en
 `docs/PLATAFORMA.md` de Nubimio, «Huella de los textos legales»), Skyway la

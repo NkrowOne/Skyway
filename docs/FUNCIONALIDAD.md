@@ -2806,6 +2806,10 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
     ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+    El correo que falla a ratos sigue la misma regla, con una hora desde que se
+    cerró (`reabrirAlerta`). Lo que se comprueba cada pocos minutos y avisa por
+    correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
+    incidencia, no uno por comprobación.
   - **Un aviso que no sale se repite** por el mismo canal a los 15 segundos, al minuto y a los
     5 minutos. Si el canal rechaza la clave o no llega a la última, queda en Actividad.
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada

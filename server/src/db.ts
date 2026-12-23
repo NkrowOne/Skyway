@@ -3860,6 +3860,20 @@ export function insertAlert(alert: {
 /** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
 export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
 
+/** ¿Sigue abierta la alerta de esa clave? Para lo que se comprueba cada poco y puede volver: un correo por incidencia. */
+export const alertaAbierta = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL LIMIT 1').get(clave);
+
+/**
+ * Si la alerta de esa clave se cerró hace menos de `ms`, la reabre con el texto de ahora y devuelve `true`: no es una
+ * incidencia nueva. La que cerró una persona se queda cerrada, porque ya lo sabe.
+ */
+export function reabrirAlerta(clave: string, ms: number, titulo: string, mensaje: string): boolean {
+  const ultima = stmt('SELECT id, dismissed_at FROM alerts WHERE dedupe_key = ? AND resolved_at > ? ORDER BY ts DESC LIMIT 1')
+    .get(clave, now() - ms) as Pick<AlertRow, 'id' | 'dismissed_at'> | undefined;
+  if (ultima && !ultima.dismissed_at) stmt('UPDATE alerts SET resolved_at = NULL, title = ?, message = ? WHERE id = ?').run(titulo, mensaje, ultima.id);
+  return !!ultima;
+}
+
 function insertAlertTx(alert: Parameters<typeof insertAlert>[0]): AlertRow | null {
   if (alert.dedupe_key) {
     const open = stmt('SELECT id FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL')

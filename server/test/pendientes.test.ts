@@ -28,7 +28,7 @@ import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, listAlerts, negocioAll, negocioGet, negocioRun, resolveAlert, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -897,6 +897,41 @@ describe('alertas que se abren y se cierran solas', () => {
     negocioRun('DELETE FROM provision_jobs');
     expect(await sincronizarAlertas(await listarPendientes())).toEqual({ abiertas: 0, cerradas: 2 });
     expect(abiertas()).toEqual([]);
+  });
+
+  it('el correo falla, sale y vuelve a fallar: es una incidencia y se envía un mensaje', async () => {
+    const mensajes = () => canal.filter((c) => c.url.includes('discord.test')).length;
+    const antes = mensajes();
+    const hace = (minutos: number) => Date.now() - minutos * 60_000;
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+
+    correo('failed', hace(60), 'Connection timeout');
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(abiertas()).toMatchObject([{ type: 'pendiente_correo_fallido', severity: 'critical' }]);
+    expect(mensajes() - antes).toBe(1);
+
+    for (const minutos of [50, 30, 10]) {
+      // Uno sale: quedan los que no se entregaron, a la vista y sin otro mensaje.
+      correo('sent', hace(minutos));
+      await pasada();
+      expect(abiertas()).toMatchObject([{ severity: 'warning' }]);
+      correo('failed', hace(minutos - 5), 'Connection timeout');
+      await pasada();
+      expect(abiertas()).toMatchObject([{ severity: 'critical' }]);
+    }
+    expect(mensajes() - antes).toBe(1);
+    expect(negocioAll("SELECT 1 FROM alerts WHERE type = 'pendiente_correo_fallido'")).toHaveLength(2);
+
+    // La que cierra una persona no vuelve a los diez minutos, aunque siga fallando.
+    resolveAlert(listAlerts({ openOnly: true })[0].id);
+    await pasada();
+    expect(abiertas()).toEqual([]);
+    expect(mensajes() - antes).toBe(1);
+
+    // Pasada una hora es otra incidencia, y se avisa.
+    negocioRun('UPDATE alerts SET resolved_at = resolved_at - ?', 2 * HORA);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(mensajes() - antes).toBe(2);
   });
 
   it('la tarea periódica nunca lanza y hace las dos cosas', async () => {

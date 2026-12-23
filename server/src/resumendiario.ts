@@ -17,7 +17,7 @@ import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
 import { solicitudesDeDatos } from './captacionrespuestas';
-import { getSetting, negocioAll, resolveAlertsByDedupe, setSetting } from './db';
+import { getSetting, negocioAll, reabrirAlerta, resolveAlertsByDedupe, setSetting } from './db';
 import { GrupoPendiente, listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
 import { skywayPublicUrl } from './sso';
 
@@ -184,15 +184,18 @@ const TIPOS_CON_ALERTA = new Set([
 /** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
 const MAX_CORREOS_POR_PASADA = 3;
 
+/** Un correo que sale a ratos cambia de «urgente» a «atención» en cada intento. Antes de esto es la misma incidencia. */
+const MISMA_INCIDENCIA_MS = 3_600_000;
+
 /**
  * Clave de la alerta. Lleva la gravedad para que el paso de «atención» a
  * «urgente» abra una alerta nueva (y cierre la anterior) en vez de quedarse
  * callado detrás de la que ya estaba abierta.
  */
-function claveAlerta(p: Pendiente): string {
+function claveAlerta(p: Pendiente, gravedad: Pendiente['gravedad'] = p.gravedad): string {
   // El id de los correos fallidos cambia con cada fallo; la alerta es una sola.
   const base = p.tipo === 'correo_fallido' ? 'correo:fallidos' : p.id;
-  return `pendiente:${base}:${p.gravedad}`;
+  return `pendiente:${base}:${gravedad}`;
 }
 
 /** Abre las alertas nuevas y cierra las de lo que ya no está pendiente. Devuelve cuántas ha abierto y cerrado. */
@@ -210,6 +213,8 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
     const clave = claveAlerta(p);
     vigentes.add(clave);
     if (yaAbiertas.has(clave)) continue;
+    // Se reabre la que se acaba de cerrar, sin enviar otro mensaje a los canales.
+    if (p.tipo === 'correo_fallido' && reabrirAlerta(clave, MISMA_INCIDENCIA_MS, p.titulo, p.detalle)) continue;
     // Sin proyecto ni cuenta: solo la ve la administración, nunca el cliente.
     fireAlert({
       severity: p.gravedad === 'urgente' ? 'critical' : 'warning',
@@ -218,6 +223,8 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
       message: p.detalle,
       explanation: `Se cerrará automáticamente cuando se resuelva. Figura en «Pendiente», en la página de inicio del panel: ${p.accion.toLowerCase()}.`,
       dedupeKey: clave,
+      // De «urgente» a «atención» mejora: cambia en el panel, sin otro mensaje.
+      quiet: p.gravedad !== 'urgente' && yaAbiertas.has(claveAlerta(p, 'urgente')),
     });
     nuevas.push(p);
   }
