@@ -2147,7 +2147,7 @@ reconectar_mailway() {
   revocar_token
   # El 401 es de Mailway (server/src/mailway.ts); si no hay conexión configurada o Mailway está parado, no es esto.
   [[ "$respuesta" == *'(401)'* ]] || return 0
-  info "  La conexión con Mailway que trae la copia ya no vale: se vuelve a emparejar…"
+  info "  La conexión con Mailway de la copia ya no es válida. Se vuelve a emparejar…"
   bash "$MAILWAY_DIR/deploy/copias.sh" reaplicar ${con_ip[@]+"${con_ip[@]}"} || warn "No se ha podido emparejar Skyway con Mailway: «sudo mailway update --reaplicar» lo reintenta."
 }
 
