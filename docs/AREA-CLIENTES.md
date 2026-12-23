@@ -413,8 +413,8 @@ cobrar: el buzón se puede crear cuando está pagado.
 (`none`, `hosting_plan`, `resources`, `mail`, `mailboxes` o `ai`), nunca sus detalles ni costes.
 `serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
 null si el producto es un servicio por sí mismo.
-`autoQuote` dice si la petición genera sola un presupuesto
-(`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
+`autoQuote` dice si la petición de esta cuenta genera sola un presupuesto
+(`autoQuoteUpgrades`, con la cuenta al corriente y sin agotar su cupo del día). `POST …/upgrades` guarda una solicitud de cambio
 (idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si
 `autoQuote` está activo, crea y envía el presupuesto de la cuenta:
 

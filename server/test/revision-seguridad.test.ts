@@ -175,6 +175,8 @@ afterAll(async () => {
 describe('M1 · presupuesto automático de ampliaciones solo para lo prudente', () => {
   const pedir = (ws: WorkspaceRow, u: UserRow, externalId: string, items: { productId: string; qty: number }[]) =>
     call('POST', `/api/portal/accounts/${ws.id}/upgrades`, portal(u), { externalId, items });
+  /** Lo que se le anuncia al cliente antes de pedir: si el presupuesto llega en el momento. */
+  const anuncia = async (ws: WorkspaceRow, u: UserRow) => (await call('GET', `/api/portal/accounts/${ws.id}/catalog`, portal(u))).json.autoQuote;
   const presupuestosDe = (requestId: string) => negocioAll('SELECT id FROM quotes WHERE request_id = ?', requestId);
   const motivoDe = async (requestId: string) => (await call('GET', `/api/requests/${requestId}`, adminBearer)).json.request.meta.autoQuoteSkipped;
 
@@ -221,6 +223,7 @@ describe('M1 · presupuesto automático de ampliaciones solo para lo prudente', 
       let r = await pedir(ws, owner, 'm1-vencida-0001', [{ productId: prod.recursos, qty: 1 }]);
       expect(r.json).toMatchObject({ created: true, quote: null });
       expect(await motivoDe(r.json.requestId)).toBe('La cuenta tiene facturas vencidas.');
+      expect(await anuncia(ws, owner)).toBe(false);
       updateInvoice(inv.id, { status: 'paid', paid_at: Date.now() });
 
       // Con avisos por impago, tampoco.
@@ -230,6 +233,7 @@ describe('M1 · presupuesto automático de ampliaciones solo para lo prudente', 
       updateWorkspace(ws.id, { dunning_stage: 0 });
 
       // Al corriente y prudente: presupuesto enviado.
+      expect(await anuncia(ws, owner)).toBe(true);
       r = await pedir(ws, owner, 'm1-buena-00001', [{ productId: prod.recursos, qty: 10 }, { productId: prod.ia, qty: 1 }]);
       expect(r.json.quote).toMatchObject({ status: 'sent' });
       expect(await motivoDe(r.json.requestId)).toBeUndefined();
@@ -249,6 +253,7 @@ describe('M1 · presupuesto automático de ampliaciones solo para lo prudente', 
       const cuarta = await pedir(ws, owner, 'm1-cupo-0004', [{ productId: prod.recursos, qty: 1 }]);
       expect(cuarta.json).toMatchObject({ created: true, quote: null });
       expect(await motivoDe(cuarta.json.requestId)).toContain('24 horas');
+      expect(await anuncia(ws, owner)).toBe(false);
       // Otra cuenta tiene su propio cupo.
       const otra = cuenta('M1 cupo otra');
       expect((await pedir(otra.ws, otra.owner, 'm1-cupo-otra-1', [{ productId: prod.recursos, qty: 1 }])).json.quote).toMatchObject({ status: 'sent' });
