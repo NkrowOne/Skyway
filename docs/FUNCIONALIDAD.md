@@ -4708,7 +4708,8 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   pendiente (o a la suma de varias facturas nombradas), se cobra con
   `markIssuedInvoicePaid(…, 'bank_transfer', fecha de Qonto)` o
   `markQuotePaid`, lo que arranca el alta «al cobrar». Nunca se marca nada con
-  dudas: importe distinto, otra moneda, factura anulada o ya cobrada generan
+  dudas: importe distinto, otra moneda, factura anulada (también la de un
+  presupuesto anulada en borrador, sin número) o ya cobrada generan
   una alerta crítica (`qonto_importe_distinto`, `qonto_otra_moneda`,
   `qonto_cobro_duplicado`…) y se resuelven a mano. Un ingreso sin número solo
   avisa si su importe coincide con una factura pendiente

@@ -129,9 +129,10 @@ export function documentosDelConcepto(m: Pick<QontoMovimiento, 'referencia'>): O
     if (!p || !p.test(texto)) continue;
     // Con la factura del pago al aceptar ya emitida, se concilia la factura.
     const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
-    if (inv && inv.number && inv.status !== 'draft') {
+    // Anulada, también si no llegó a tener número: ese dinero no tiene dónde registrarse y hay que avisar.
+    if (inv && inv.status !== 'draft' && (inv.number || (inv.status === 'void' && !q.paid_at))) {
       if (facturasVistas.has(inv.id)) continue;
-      out.push({ tipo: 'factura', numero: inv.number, factura: inv, presupuesto: null, workspaceId: inv.workspace_id });
+      out.push({ tipo: 'factura', numero: inv.number ?? q.number, factura: inv, presupuesto: null, workspaceId: inv.workspace_id });
       facturasVistas.add(inv.id);
     } else {
       out.push({ tipo: 'presupuesto', numero: q.number, factura: null, presupuesto: q, workspaceId: q.workspace_id });
@@ -266,7 +267,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       alertar(
         'qonto_factura_anulada',
         'Transferencia a una factura anulada',
-        `${quien} ha transferido ${recibido} con el concepto «${m.referencia}», que nombra la factura anulada ${anulada.numero}.`,
+        `${quien} ha transferido ${recibido} con el concepto «${m.referencia}», que nombra ${anulada.factura!.number ? `la factura anulada ${anulada.numero}` : `el presupuesto ${anulada.numero}, cuya factura está anulada`}.`,
         'Una factura anulada no se marca como cobrada. Comprueba si el pago corresponde a la factura que la sustituyó o si procede devolverlo.',
       );
       return guardar(m, 'anulada', anulada.numero, []);
