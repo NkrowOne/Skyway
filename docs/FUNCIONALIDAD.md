@@ -118,6 +118,7 @@ server/src/
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
+  resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
   variables.ts          resolución de ${{Servicio.VAR}} y ${{shared.VAR}}; variables de sistema (INTERNAL_URL, PUBLIC_URL…)
@@ -4747,6 +4748,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   renueva (las cuotas que caen ese día, en un solo correo), el importe previsto
   (precio pactado, o el de tarifa con el descuento de la cuenta, más IVA), el
   dominio y su caducidad si Nubimio lo compró, y el enlace al Área de clientes.
+  El de 30 días añade qué hay activo (webs y buzones) y las visitas del último
+  año (`resumenservicios.ts`); un dato que no se puede saber no sale.
   Cada aviso sale una vez (`recordatorios_renovacion`, única por cuenta, fecha y
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
