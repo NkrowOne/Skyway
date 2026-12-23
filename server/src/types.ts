@@ -156,6 +156,8 @@ export interface GitConfig {
   analitica?: 'propia';
   /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
   pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -291,6 +293,8 @@ export interface ImageConfig {
   analitica?: 'propia';
   /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
   pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -458,6 +462,8 @@ export interface AlertRow {
   read_at: number | null;
   /** Despliegue correcto al que volvía el despliegue de la alerta (vuelta atrás), si lo era. */
   rollback_to?: string | null;
+  /** Cuándo la cerró una persona; vacío si se cerró al desaparecer la causa. */
+  dismissed_at?: number | null;
 }
 
 export interface AuditRow {

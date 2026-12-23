@@ -1900,7 +1900,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
               <p className="mt-0.5 text-xs text-subtle">
                 {k.allowed_models.length ? `${k.allowed_models.length} modelo(s) · ` : 'todos los modelos · '}
                 {k.rate_limit_rpm ? `${k.rate_limit_rpm}/min · ` : ''}
-                {k.last_used_at ? `último uso ${timeAgo(k.last_used_at)}` : 'todavía sin uso'}
+                {k.last_used_at ? `último uso: ${timeAgo(k.last_used_at)}` : 'sin uso'}
               </p>
               {k.budget_cents_month != null && (
                 <div className="mt-1.5 max-w-[220px]">

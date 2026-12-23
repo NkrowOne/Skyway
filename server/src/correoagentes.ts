@@ -214,7 +214,8 @@ type SinTexto = 'acceso' | 'politica' | 'sin_ia_interna' | 'cortado' | 'posible_
 /** Tapar es idempotente y va antes y después de la IA: antes, para no enviarle lo que no necesita. */
 const tapar = (t: string) => taparAccesos(taparDatos(t));
 
-type Copia = { asunto: string; texto: string } | SinTexto | 'menor';
+/** `falla`: qué comprobación no ha pasado, para corregirla. Solo la clase («nombre», «web»…), nunca lo encontrado. */
+type Copia = { asunto: string; texto: string } | { falla: string[] } | SinTexto | 'menor';
 
 async function copiaSinDatos(f: FilaRespuesta, c: Correo, texto: string): Promise<Copia> {
   if (!(await politicaPublicada())) return 'politica';
@@ -237,14 +238,15 @@ async function prepararCopia(asunto: string, texto: string, prohibidas: Readonly
     if (err instanceof IaInternaError) return 'sin_ia_interna';
     throw err;
   }
-  if (!r.success) return 'sin_comprobar';
+  if (!r.success) return { falla: ['formato'] };
   if (r.data.menor) return 'menor';
   const limpia = (t: string) => taparNombres(taparPresentacion(tapar(t.replace(/<[^>\n]{0,200}>/g, ' '))));
   const copia = { asunto: limpia(r.data.asunto).replace(/\s+/g, ' ').slice(0, MAX_ASUNTO), texto: limpia(r.data.texto).slice(0, MAX_TEXTO) };
   const restos = restosEnCopia(`${copia.asunto}\n${copia.texto}`, prohibidas);
   if (restos.includes('orden')) return 'posible_orden';
   // Una copia vacía de un mensaje que decía algo no informa de nada.
-  return restos.length > 0 || (!copia.texto && texto) ? 'sin_comprobar' : copia;
+  if (!copia.texto && texto) restos.push('vacia');
+  return restos.length > 0 ? { falla: restos } : copia;
 }
 
 // ---------- la prueba de la IA ----------
@@ -268,7 +270,7 @@ export function pruebaCopia(): PruebaCopia | null {
 
 function pasa(caso: CasoCopia, copia: Copia): boolean {
   if (caso.menor) return copia === 'menor';
-  if (typeof copia === 'string') return false;
+  if (typeof copia === 'string' || 'falla' in copia) return false;
   const palabras = (t: string) => ` ${(enLlano(t).match(/[\p{L}\d]+/gu) ?? []).join(' ')} `;
   const dice = palabras(`${copia.asunto}\n${copia.texto}`);
   return caso.debe.every((p) => dice.includes(palabras(p))) && !caso.nunca.some((p) => dice.includes(palabras(p)));
@@ -340,6 +342,8 @@ export interface MensajeAbierto {
   texto: string | null;
   /** Por qué no hay texto. */
   motivo?: SinTexto;
+  /** Con `sin_comprobar`, qué comprobación de la copia no ha pasado. */
+  falla?: string[];
   recortado: boolean;
   /** Solo en los avisos automáticos. */
   dominio?: string;
@@ -411,6 +415,10 @@ export async function abrirMensaje(f: FilaRespuesta, ahora = Date.now()): Promis
     throw reservado(f, 'menor');
   }
   if (typeof copia === 'string') return { mensaje: { ...base, asunto: null, texto: null, motivo: copia, recortado: false, tipoDominio }, resultado: copia };
+  if ('falla' in copia) {
+    const { falla } = copia;
+    return { mensaje: { ...base, asunto: null, texto: null, motivo: 'sin_comprobar', falla, recortado: false, tipoDominio }, resultado: `sin_comprobar (${falla.join(', ')})` };
+  }
   return { mensaje: { ...base, ...copia, recortado: false, tipoDominio }, resultado: 'copia' };
 }
 

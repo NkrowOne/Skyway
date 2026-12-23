@@ -191,8 +191,9 @@ server/src/
                         los nombres creados y su limpieza (§7.13)
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
+  alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
-  monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
+  monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
   scheduler.ts          bucle 10 min: backups programados de BBDD + snapshot diario del panel + renovación de
                         las contraseñas de aplicación invalidadas por Mailway (`mailwayrenovacion.ts`) + aviso
                         de copias externas atrasadas o fallidas (`copiasexternas.ts`) + paquete anual de
@@ -283,6 +284,8 @@ server/src/
   timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
   visitas.ts            visitas de las webs a partir del registro de accesos de Traefik ([VISITAS.md](VISITAS.md));
                         `visitasregla.ts`, qué webs y qué rutas se miden; `visitasesquema.ts`, sus dos tablas
+  resenasgoogle.ts      reseñas de Google en las webs ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)); `enlacegoogle.ts`, el enlace
+                        que pega el cliente
   medidor.ts            proceso aparte que recibe la analítica completa ([ANALITICA.md](ANALITICA.md)); `medicion/`, lo
                         que comparte con Skyway: permisos, recorridos, topes, zonas, consultas y rutas de Traefik
   servers.ts            registro de servidores, token cifrado con `servers.key` y comprobación cada 5 minutos (§6.8)
@@ -1180,7 +1183,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `deployment_logs` | `deployment_id`, `logs` (compilación y despliegue), `runtime_logs` (salida archivada de la aplicación). Aparte de `deployments` para que leer un despliegue no recorra sus registros; `trasladoregistros.ts` pasa los antiguos en segundo plano |
 | `autodeploy_state` | por servicio git con auto-deploy: `last_seen_sha` (última cabeza de la rama ya tratada, la línea base del sondeo), `checked_at`/`ok_at` (última comprobación y última correcta), `error` y `failing_since` (racha de fallos al leer la rama). Se borra al desactivar el auto-deploy y cae en cascada con el servicio |
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` y `workspace_id` (la cuenta a la que pertenece la acción; la rellena `insertAudit` por el destino o por quien actúa y, para lo anterior, una migración única; índice `(workspace_id, ts)`; alimenta la actividad de la cuenta, §6.7) |
-| `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
+| `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `dismissed_at` (la cerró una persona), `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
 | `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
 | `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d). `cpu_ns` y `mem_byte_s`: consumo real del cubo (nanosegundos de CPU y bytes × segundos de RAM); null en los cubos anteriores a 0.46.0, que se leen con la fórmula antigua |
 | `workspace_quota_hourly` | `(workspace_id, hour)` → `mode`, `cpu_cores`, `memory_mb`: la cuota vigente de la cuenta en cada hora (la anota el monitor), contra la que se calcula el exceso de una cuenta `ampliable` |
@@ -1195,6 +1198,9 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
 | `visitas_dia` | visitas de una web por día (hora de Madrid): `service_id` (cascada) y `dia` (PK), `visitas`, `paginas`, `movil`. Se conservan 25 meses ([VISITAS.md](VISITAS.md)) |
 | `visitas_detalle` | páginas y procedencias de cada día: `service_id` (cascada), `dia`, `tipo` (`pagina`/`origen`), `clave` (`''` = «otras»), `n`. Se conservan 13 meses |
+| `resenas_google` | negocio de Google que muestra una web: `service_id` (PK, cascada), `place_id`, `elegida_at`. Nunca el nombre ni la nota ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
+| `resenas_google_claves` | clave de Google Maps de cada web, cifrada: `service_id` (PK, cascada), `clave_enc` |
+| `resenas_google_usos` | veces que se ha mostrado el recuadro de Google cada día, entre todas las webs: `dia` (PK), `usos` |
 | `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails`; y la portada (`vigilaweb.ts`): `web` (`ok`/`mal`/`desconocido`), `web_detail`, `web_ok_at`, `web_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
@@ -2769,6 +2775,16 @@ publicar hasta pulsar «Publicar».
   copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
   clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
   nunca se devuelve.
+  - **Una alerta por problema**: mientras dura, no se repite. La de CPU o memoria
+    se abre tras `alertSustainMinutes` con el uso alto y se cierra con el mismo
+    tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
+    aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve en
+    ese plazo. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
+  - **Las variables pendientes** del repositorio se avisan una vez, no en cada
+    despliegue. Las de los documentos legales se cierran cuando otra versión u otro
+    texto las dejan atrás, o cuando la web se vuelve a leer bien.
+  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
+    apunta ahí (`server/test/alertas-destino.test.ts`).
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7
@@ -4190,7 +4206,8 @@ Qué se entrega, en este orden:
    (`pruebascopia.ts`): mientras falle alguno no se entrega ninguna copia, y
    `GET /api/correo-agentes` dice cuáles (`prueba.fallan`). Si algo no pasa, `texto: null` y
    `motivo` (`acceso`, si habla de un código, `sin_comprobar`, `posible_orden`, `cortado`, `sin_ia_interna` o
-   `politica`, mientras la política de privacidad de la web no lo diga).
+   `politica`, mientras la política de privacidad de la web no lo diga). Con `sin_comprobar`,
+   `falla` dice qué comprobación no ha pasado (`nombre`, `web`, `numero`, `vacia`…), nunca lo encontrado.
 
 Ni el texto ni la copia se guardan o se registran. Cada apertura y cada cambio,
 también los rechazados, quedan en la actividad con el identificador, el motivo y
@@ -4419,9 +4436,12 @@ lleva una clave, ni entera ni en parte.
   comprobación gasta, envía ni cambia nada. Se repite cada seis horas, una hora
   después de un fallo y en cuanto cambia el ajuste, que se reconoce por una huella.
 - **Una clave rechazada abre una alerta** (`conexion`) que lleva a su casilla y se
-  cierra al arreglarla o quitarla. Un corte de red solo se ve aquí: se pasa con el
-  tiempo. Lo que ya avisa por su cuenta (copias, saldo de Dondominio, buzones, IA
-  interna) no avisa dos veces.
+  cierra al arreglarla o quitarla. Un corte de red o un límite de peticiones solo se
+  ve aquí: se pasa con el tiempo. Lo que ya avisa por su cuenta (copias, saldo de
+  Dondominio, buzones, IA interna) no avisa dos veces.
+- Con la aplicación de GitHub conectada, el token de Ajustes sale aparte
+  (`github_token`, solo si hay uno guardado): uno caducado no tapa un fallo de la
+  aplicación, que es la que despliega, ni abre una alerta.
 - Una conexión nueva es una entrada en `FICHAS`: la lista, la comprobación y la alerta
   salen de ahí. Se llama igual que su ajuste y su enlace lleva a él
   (`web/test/enlaces-internos.test.ts`).
@@ -4545,10 +4565,22 @@ seguir: repetir no duplica nada.
   el correo le enseñan antes la maqueta y le ofrecen la ronda de ajustes que
   incluyen las condiciones: se aplican en la maqueta, de la que se copia. Hasta
   entonces tampoco recibe los registros A y CNAME. Una maqueta con formularios,
-  marcos, cookies o cualquier recurso de otra web (programas, imágenes, letras o
+  marcos (salvo el del mapa tras su botón), cookies o cualquier recurso de otra web (programas, imágenes, letras o
   estilos, también desde una hoja CSS) no encaja en el modelo: el alta pasa a
   `atencion`. Confirmar el aviso reanuda el alta solo si se detuvo por ese motivo. `CUENTA_VISITAS` añade el párrafo de estadísticas y va siempre a la
   par de `visitas` en `asegurarWeb`.
+- **Aviso de cookies** (`cookiesweb.ts`): solo en las webs que lo necesitan. Si una
+  página lleva un bloque `data-cookies-bloque` (un mapa de Google, o las reseñas con
+  la ficha ya elegida), se añaden el aviso, los enlaces del pie, `cookies.html`, el
+  programa `aviso-cookies.js` y los párrafos del aviso legal, y se activa
+  `config.pruebaCookies`. Todo va entre marcas `nubimio:cookies`, así que repetirlo no
+  duplica nada. `rehacerCookies` lo pone al día y despliega la web cuando el negocio
+  elige o quita su ficha, o la administración cambia la clave o apaga las reseñas. Con una profesión
+  regulada no hay aviso al entrar: el mapa solo se carga con su botón, y no caben las
+  reseñas. La pieza y sus textos son del kit de skyway-tools (`server/cookies/ORIGEN.json`
+  dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
+  Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
+  Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
@@ -4756,7 +4788,8 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   pendiente (o a la suma de varias facturas nombradas), se cobra con
   `markIssuedInvoicePaid(…, 'bank_transfer', fecha de Qonto)` o
   `markQuotePaid`, lo que arranca el alta «al cobrar». Nunca se marca nada con
-  dudas: importe distinto, otra moneda, factura anulada o ya cobrada generan
+  dudas: importe distinto, otra moneda, factura anulada (también la de un
+  presupuesto anulada en borrador, sin número) o ya cobrada generan
   una alerta crítica (`qonto_importe_distinto`, `qonto_otra_moneda`,
   `qonto_cobro_duplicado`…) y se resuelven a mano. Un ingreso sin número solo
   avisa si su importe coincide con una factura pendiente
@@ -5826,7 +5859,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/security` | admin | hallazgos, nota y logins fallidos 24 h |
 | GET | `/audit` | admin | registro de auditoría (`?limit=&action=`, `action` de hasta 80 caracteres) |
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
-| GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`) |
+| GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
 | POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
@@ -5837,6 +5870,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/visits?days=` | auth | visitas de las webs accesibles (`days` 1 a 366, 30 por defecto) → `{period, recording, count, sites}` ([VISITAS.md](VISITAS.md)). `recording: false`: Traefik no escribe el registro y los ceros no significan nada |
 | GET | `/visits/:id?days=` | auth | visitas de una web, por día, con sus páginas y procedencias → `{period, recording, site}`; 404 si no se mide |
 | GET | `/analytics?days=`, `/analytics/:id?days=` | auth | analítica completa de las webs propias: resumen y detalle ([ANALITICA.md](ANALITICA.md)); 404 si la web no la tiene |
+| GET, PUT, DELETE | `/google-reviews`, `/google-reviews/:id/key` | admin (la clave, con sesión) | reseñas de Google: usos de hoy, webs y la clave de cada una, que nunca se devuelve ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
 | GET | `/analytics/:id/visits?days=&page=&contact=1&path=`, `/analytics/:id/visits.csv?days=` | auth | visitas una a una, con sus pasos, y su descarga |
 | GET, DELETE | `/analytics/:id/visitors/:number` | admin | datos de un número de visitante y su borrado (solicitudes de acceso y supresión) |
 | GET | `/analytics/:id/consents?number=` | admin | prueba del permiso de cookies de una web (`config.pruebaCookies`), con el texto de cada versión del aviso; con `number`, la de un número; responde aunque la web ya no exista |
@@ -6197,6 +6231,7 @@ cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
 | POST | `/portal/accounts/:ws/team/:userId/password-link` | enlace de restablecimiento por correo → `{ok, sent}`; para uno mismo, siempre; para otro, con `team` activo; 5 por persona y hora |
 | GET | `/portal/accounts/:ws/activity?limit=&before=` | `{items: [{id, ts, category, title, detail}], nextBefore}`, solo la lista blanca |
 | GET | `/portal/accounts/:ws/visits?days=` | visitas de las webs de la cuenta → `{period, recording, sites}` ([VISITAS.md](VISITAS.md)) |
+| GET, PUT, DELETE | `/portal/accounts/:ws/reviews`, `/:id` | negocio de Google de cada web ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
 | GET | `/portal/tarifa` | precios del catálogo que enseña la web pública (sin `X-Portal-User`): `{items: [{slug, name, priceCents, currency, interval}]}`, solo productos activos a precio fijo; `slug` no cambia al renombrar el producto. No devuelve descripción, impuestos ni qué activa cada producto |
 | GET | `/portal/accounts/:ws/catalog` | productos ofrecidos: `{currency, autoQuote, items: [{id, name, description, category, kind, priceCents, interval, unit, taxRate}]}` |
 | POST | `/portal/accounts/:ws/upgrades` | `{externalId, items: [{productId, qty}], message?}` → `{requestId, created, quote}` |
@@ -6517,8 +6552,9 @@ para que actualizar el código no lo reescriba a mitad de ejecución.
    versión nueva aplica sus migraciones, copia la base del panel
    (`skyway.db`, con `VACUUM INTO` desde el contenedor, o con la imagen nueva
    si el panel está parado) a `backups/skyway/skyway-<fecha>.db`, la carpeta
-   que enseña Ajustes → Copias de seguridad. Esta copia no depende de las
-   copias externas. **Si falla, no se migra**: el código vuelve a la versión
+   que enseña Ajustes → Copias de seguridad. Vale por la diaria y sigue su
+   misma retención: las 7 más recientes y la última de cada uno de los 7 días
+   anteriores. Esta copia no depende de las copias externas. **Si falla, no se migra**: el código vuelve a la versión
    que corre, se avisa y termina con código 1. Después recrea los contenedores (`docker
    compose up -d --build`, que ya no compila nada). Si esa orden recrea
    Traefik (una versión nueva, un cambio en sus opciones), el contenedor nuevo

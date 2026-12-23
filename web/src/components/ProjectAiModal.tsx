@@ -339,7 +339,7 @@ function Activada({
             </div>
             <div>
               <dt className="text-micro uppercase tracking-wide text-subtle">Último uso</dt>
-              <dd>{k.lastUsedAt ? timeAgo(k.lastUsedAt) : 'Todavía sin uso'}</dd>
+              <dd>{k.lastUsedAt ? timeAgo(k.lastUsedAt) : 'Sin uso'}</dd>
             </div>
           </dl>
         </section>
