@@ -16,7 +16,7 @@
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
 #   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
 #   skyway reiniciar panel | traefik | servidor  Reinicia esa pieza; «servidor», la máquina entera
-#   skyway ipv6     on | off | estado Entrada de las webs por IPv6 (docs/ESCUDO.md)
+#   skyway ipv6     fijar | soltar | on | off | estado  Entrada de las webs por IPv6 (docs/ESCUDO.md)
 #   skyway parches  on | off          Parches de seguridad del sistema, sin tocar auto-update
 #   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
@@ -782,8 +782,10 @@ cmd_ipv6() {
       direccion="$(ipv6_del_servidor)"
       printf '%s\n' "IPv6 del servidor: ${direccion:-ninguna}."
       return 0;;
+    # Cambia la red del servidor, no a Skyway: va en su propio script.
+    fijar|soltar) bash "$repo/scripts/red/ipv6-fija.sh" "$1"; return;;
     on|off) ;;
-    *) die "Uso: skyway ipv6 on | off | estado";;
+    *) die "Uso: skyway ipv6 fijar | soltar | on | off | estado";;
   esac
   [[ "$(id -u)" == 0 ]] || die "Ejecútalo con sudo: «sudo skyway ipv6 $1»."
   for h in git docker curl; do need "$h"; done
@@ -796,8 +798,8 @@ cmd_ipv6() {
   if [[ "$1" == on ]]; then
     need ip
     direccion="$(ipv6_del_servidor)"
-    [[ -n "$direccion" ]] || die "El servidor no tiene ninguna IPv6 pública y fija. Configúrala antes en la red del servidor: una automática se pierde al activar esta entrada."
-    ruta_ipv6_fija || die "La ruta IPv6 de salida es automática y se perdería al activar esta entrada. Configura una fija en la red del servidor."
+    [[ -n "$direccion" ]] || die "El servidor no tiene ninguna IPv6 pública y fija. Usa antes «sudo skyway ipv6 fijar»: una automática se pierde al activar esta entrada."
+    ruta_ipv6_fija || die "La ruta IPv6 de salida es automática y se perdería al activar esta entrada. Usa antes «sudo skyway ipv6 fijar»."
     version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
     # Antes de la 28, Docker publica todos los puertos por una sola red, y la de IPv6 no sería.
     [[ "${version%%.*}" =~ ^[0-9]+$ ]] && (( ${version%%.*} >= 28 )) || die "Hace falta Docker 28 o posterior (este servidor tiene ${version:-una versión desconocida})."
@@ -1351,7 +1353,7 @@ En el servidor donde corre Skyway:
   ${C_ACC}skyway reiniciar${C_RESET} panel | traefik | servidor
                                    Reinicia el panel o Traefik y comprueba que responden; «servidor»,
                                    la máquina entera (con sudo y una copia completa reciente)
-  ${C_ACC}skyway ipv6${C_RESET} on | off | estado    Entrada de las webs por IPv6 (con sudo)
+  ${C_ACC}skyway ipv6${C_RESET} fijar | soltar | on | off | estado  Entrada de las webs por IPv6 (con sudo)
   ${C_ACC}skyway parches${C_RESET} on | off          Parches de seguridad del sistema (Debian y Ubuntu)
   ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
                                    Mailway (con sudo)

@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.83.1. Si el código y este documento discrepan,
+> Versión de este documento: 0.84.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -4084,18 +4084,22 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
 - Cada mensaje que espera respuesta avisa por correo a la administración antes de
-  que se le conteste (Eduardo, 22-12-2026). El aviso sale cuando la IA lo ha
-  leído y dice qué quiere («Panadería PRUEBA pide información»), sin el texto, el
-  resumen ni la dirección. Con la IA sin configurar o tras una hora sin poder
-  leerlo, sale igual y dice solo que ha respondido. Un «no» y una respuesta
-  automática no avisan. Los de una misma pasada van juntos. `aviso_at` dice
-  cuándo salió, y el que falla se repite (`avisoseguro.ts`).
+  que se le conteste (Eduardo, 22-12-2026), salvo los que ya están en el buzón
+  general: allí los lee una persona y el aviso le llegaría repetido (Eduardo,
+  23-12-2026). Tampoco se avisa de una respuesta de captación si ese mismo mensaje
+  (su `Message-ID`) ha llegado también al general; si no ha llegado, sí. Todos
+  quedan en la campana y en «Pendiente».
+- El aviso sale cuando la IA lo ha leído y dice qué quiere («Panadería PRUEBA pide
+  información»), sin el texto, el resumen ni la dirección. Con la IA sin configurar
+  o tras una hora sin poder leerlo, sale igual y dice solo que ha respondido. Un
+  «no» y una respuesta automática no avisan. Los de una misma pasada van juntos.
+  `aviso_at` dice cuándo salió, y el que falla se repite (`avisoseguro.ts`).
 - Los que siguen sin atender figuran en «Pendiente»; a las 48 horas, como
   urgentes. Cada negocio interesado tiene su asunto (`respuesta_por_aprobar`),
   hasta cinco; los demás van juntos (`respuestas_sin_atender`). Los que la IA da
   por automáticos (códigos, altas en otros servicios) van en otra fila, que nunca
   es urgente. Lo que llega a `abuse@`, `security@` o `seguridad@` no pasa por la
-  IA: se avisa siempre, aunque lo envíe un programa.
+  IA: cuenta siempre como sin atender, aunque lo envíe un programa.
 - Los avisos internos de Skyway que llegan a uno de esos buzones no son la
   petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
   atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía

@@ -820,6 +820,10 @@ describe('plazo de conservación', () => {
     expect(r.json.documento.finUso).toBeGreaterThan(1);
     expect(r.json.documento.eventos.at(-1).tipo).toBe('fin_uso');
     expect((await retirar('doc_permiso_a')).json.documento.finUso).toBe(r.json.documento.finUso);
+    // La lista también lo dice: el documento sigue «firmado» y se tomaría por vigente.
+    const enLista = (await call('GET', `/api/documentos?workspaceId=${con.id}`, conSesion())).json.filas as { id: string; estado: string; finUso: number | null }[];
+    expect(enLista.find((f) => f.id === 'doc_permiso_a')).toMatchObject({ estado: 'firmado', finUso: r.json.documento.finUso });
+    expect(enLista.find((f) => f.id === 'doc_permiso_b')?.finUso).toBeNull();
     suprimirDocumentos(con.id);
     expect(getDocumento('doc_permiso_a').fin_uso_at).toBe(r.json.documento.finUso);
     expect(getDocumento('doc_permiso_b').fin_uso_at).toBeGreaterThan(1);

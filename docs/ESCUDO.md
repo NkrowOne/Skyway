@@ -78,8 +78,11 @@ La entrada por IPv6 es opcional y está apagada. Para activarla:
 
 1. Una dirección IPv6 fija en el servidor (en netcup, una del rango asignado) y su ruta de
    salida, también fija. Las automáticas no sirven: al crear una red IPv6, Docker activa el
-   reenvío, el núcleo deja de escuchar al router y las dos desaparecen a los pocos minutos. La
-   orden lo comprueba y no sigue.
+   reenvío, el núcleo deja de escuchar al router y las dos desaparecen a los pocos minutos.
+   `sudo skyway ipv6 fijar` deja fijas las que ya tiene el servidor, con un fichero propio en
+   `/etc/netplan`. Compara la red antes y después y, si algo deja de funcionar, vuelve atrás. Si la
+   red no la gestiona netplan con systemd-networkd, lo dice y no cambia nada. `sudo skyway ipv6 soltar`
+   lo quita. Se usa desde la consola del proveedor, nunca desde una sesión que dependa de esa red.
 2. `sudo skyway ipv6 on`. Añade a Traefik una red propia con IPv6 (`docker-compose.ipv6.yml`),
    con la que Docker le pasa la dirección real. Ninguna otra red ni contenedor cambia. Comprueba
    que responde y, si no, vuelve a IPv4. Pide Docker 28 o posterior.
@@ -90,16 +93,20 @@ La entrada por IPv6 es opcional y está apagada. Para activarla:
    Ninguno para `mail.*` ni `webmail.*`: los puertos del correo no tienen red IPv6, y el motor vería a
    todos con la dirección del puente de Docker.
 
-Una copia restaurada en otro servidor deja esta entrada apagada, porque quizá no tenga IPv6: el
+Una copia restaurada en otro servidor deja esta entrada apagada, porque quizá no tenga IPv6 (el fichero
+de `/etc/netplan` es de cada servidor y no se copia): el
 fichero queda como `docker-compose.override.yml.de-la-copia` y se activa otra vez con la orden.
 
-Para quitarla, primero los AAAA y después `sudo skyway ipv6 off`. Let's Encrypt prueba antes la
+Para quitarla, primero los AAAA, después `sudo skyway ipv6 off` y al final `sudo skyway ipv6 soltar`. Let's Encrypt prueba antes la
 IPv6: un AAAA hacia un puerto cerrado puede impedir que se renueve el certificado.
 
 Quien tiene IPv6 dispone de un `/64` entero, así que todos los topes por IP cuentan el `/64` como un
 solo visitante: el del escudo, los de la analítica y los del panel (`server/src/claveip.ts`). Los bloqueos
 de CrowdSec son por dirección: quien cambie de dirección dentro de su `/64` vuelve a pasar, pero cada
 ataque se corta igual. Mailway tiene sus propios topes.
+
+`scripts/red/prueba-ipv6-fija.sh` prueba `fijar`, la vuelta atrás y `soltar` con un router de verdad.
+Cambia la red de la máquina: solo en la CI o en una desechable.
 
 Prueba: `sudo bash scripts/escudo/prueba-ipv6.sh`, con un visitante de verdad por IPv6. Necesita IPv6 en
 el núcleo; la CI la ejecuta.
