@@ -228,6 +228,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/captacion-admin/oportunidades/:slug/presupuesto',
   'GET /api/captacion-admin/respuestas',
   'GET /api/captacion-admin/respuestas/:id',
+  'POST /api/captacion-admin/respuestas/:id/vista',
   'POST /api/captacion-admin/respuestas/:id/enviar',
   'POST /api/captacion-admin/respuestas/:id/atendida',
   'POST /api/captacion-admin/respuestas/:id/baja',
@@ -243,6 +244,9 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'PATCH /api/requests/:id',
   'DELETE /api/requests/:id',
   'POST /api/requests/:id/quote',
+  // Contestarla por correo: una persona, mensaje a mensaje, y solo a quien la envió.
+  'POST /api/requests/:id/vista',
+  'POST /api/requests/:id/responder',
 
   // Alta de un cliente y lo que se le prepara. La clave de IA del alta sigue
   // exigiendo sesión del navegador (`routes/onboarding.ts`).

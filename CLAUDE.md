@@ -304,6 +304,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
   factura o del presupuesto (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
   nombre ni el importe del recomendado. No envían correos.
+- **Respuestas del panel** (`respuestamarca.ts`): lo que una persona contesta desde el
+  panel (Respuestas, Solicitudes) lleva siempre la plantilla de Nubimio y tiene vista
+  previa (Eduardo, 23-12-2026). Una pantalla nueva usa `respuestaDeMarca` y
+  `vistaDeRespuesta`, nunca un `mailto:` ni un HTML propio.
 - **Correos preparados** (`correospreparados.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md)
   §6.5): un correo suelto se envía solo con la sesión del navegador, con la huella de
   lo revisado y una sola vez. No abras el envío a un token ni a `RUTAS_GESTION`, y no
