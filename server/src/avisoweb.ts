@@ -193,6 +193,8 @@ function pideAOtraWeb(contenido: string): boolean {
  */
 export function fueraDelModelo(contenido: string): string | null {
   if (/<form\b/i.test(contenido)) return 'un formulario';
+  // Mapa, vídeo o reseñas tras el aviso de cookies: el modelo dice que no hay cookies.
+  if (/data-cookies-bloque/i.test(contenido)) return 'contenido externo con aviso de cookies';
   if (/<(iframe|embed|object)\b/i.test(contenido)) return 'contenido incrustado de otra web';
   if (/<script\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?\/\//i.test(contenido)) return 'un programa de otra web';
   if (/document\s*\.\s*cookie|cookieStore|localStorage|sessionStorage|indexedDB/.test(contenido)) return 'cookies o datos guardados en el navegador';

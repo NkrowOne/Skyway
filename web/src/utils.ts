@@ -339,6 +339,7 @@ const TIPO_ALERTA: Record<string, string> = {
   proxy_no_reconocido: 'Proxy no reconocido',
   registros_contenedores: 'Registros sin recortar',
   medidor: 'Analítica de las webs',
+  resenas: 'Reseñas de Google',
   sistema: 'Aviso del sistema',
   alta_web: 'Alta web detenida',
   alta_contenidos: 'Contenidos recibidos para una web',

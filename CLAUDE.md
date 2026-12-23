@@ -305,6 +305,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   ni importes en él algo que los necesite. `recorridos.db` nunca entra en las
   copias. Nunca muestres la hora de una visita ni el número del visitante.
   `medir.js` se cambia en `skyway-tools`, no aquí.
+- **Reseñas de Google** (`resenasgoogle.ts`, `enlacegoogle.ts`,
+  [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
+  Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
+  reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
