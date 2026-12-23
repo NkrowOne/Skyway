@@ -13,6 +13,7 @@
 import { getSetting, setSetting } from './db';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { normalizarDominio } from './nombresdominio';
+import { textoVisible } from './textocorreo';
 import { safeParse } from './util';
 
 const AJUSTES = 'respuestas.ajustes';
@@ -208,41 +209,6 @@ export interface Respuesta {
 const MAX_CUERPO = 200_000;
 
 /**
- * Cambia por `por` cada trozo desde `abre` hasta `cierre`, de una pasada: una
- * expresión con «lo que sea hasta el cierre» recorre el resto del correo desde
- * cada apertura que se queda sin cerrar.
- */
-function sustituirTrozos(html: string, abre: RegExp, cierre: string, por: string): string {
-  const minus = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
-  let out = '';
-  let desde = 0;
-  for (const m of minus.matchAll(abre)) {
-    if (m.index < desde) continue;
-    const fin = minus.indexOf(cierre, m.index + m[0].length);
-    if (fin < 0) break;
-    out += html.slice(desde, m.index) + por;
-    desde = fin + cierre.length;
-  }
-  return out + html.slice(desde);
-}
-
-/** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
-export function textoDeHtml(html: string): string {
-  let t = sustituirTrozos(html, /<script/g, '</script>', '');
-  t = sustituirTrozos(t, /<style/g, '</style>', '');
-  t = sustituirTrozos(t, /<blockquote/g, '</blockquote>', '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n');
-  return sustituirTrozos(t, /<[^>]/g, '>', '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&');
-}
-
-/**
  * Lo que escribió el cliente, sin la cita del mensaje original: se corta en
  * la primera línea citada («>») o en la cabecera de la cita («El … escribió:»,
  * «On … wrote:», «-----Mensaje original-----», «De: …»).
@@ -277,7 +243,8 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   // En un correo que solo es HTML, `textBody` trae esa misma parte (RFC 8621): no es texto plano.
   const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
   const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
-  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoDeHtml(html.slice(0, MAX_CUERPO)));
+  // Sin la marca de las listas: «· No me interesa» no se reconocería como un «no».
+  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoVisible(html.slice(0, MAX_CUERPO), true).replace(/^· /gm, ''));
   const de = direccionDe(e);
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
