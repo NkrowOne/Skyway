@@ -215,6 +215,7 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       // Comprobación y alta sin `await` de por medio: dos peticiones simultáneas
       // no pueden pasar las dos del tope de claves.
       const block = aiKeyBlock(ws, true);
+      if (block === 'disabled') return portalError(reply, 409, 'contract_ended', 'El contrato de la cuenta ha terminado. No se pueden crear claves.');
       if (block === 'not_enabled') {
         return portalError(reply, 403, 'ai_not_enabled', 'La IA no está activada para esta cuenta. Solicita su activación desde «Ayuda».');
       }

@@ -358,7 +358,9 @@ export interface Workspace {
   /** Cuenta exenta del corte automático por impago. */
   dunning_exempt?: number;
   /** El aviso de impago ha vuelto sin entregar y el paso siguiente espera (solo para la administración). */
-  overdue_notice_returned?: boolean;
+  overdue_notice_issue?: 'devuelto' | 'buzon_cerrado' | null;
+  /** Fin del contrato: ya terminado o con fecha. */
+  contract_end?: { at: number; ended: boolean; downloadUntil: number } | null;
   /** Etapa de morosidad: 0 al día · 1 vencida · 2 suspendida · 3 cancelada. */
   dunning_stage: number;
   created_at: number;

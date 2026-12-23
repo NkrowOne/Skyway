@@ -15,6 +15,7 @@
 import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
+import { FICHA_SIN_WEB, tituloDe } from './paginaerror';
 import { ProjectRow, ServiceRow } from './types';
 import { recortarTexto } from './util';
 
@@ -116,9 +117,10 @@ export class MailwayError extends Error {
 }
 
 /**
- * «No existe», dicho por Mailway. Con Mailway parado se prueba la dirección
- * pública y Traefik también contesta 404, pero en texto y sin `code`: eso no
- * dice nada del cliente ni del dominio y nunca puede darse por borrado.
+ * «No existe», dicho por Mailway, que siempre envía `code`. Con Mailway
+ * detenido, en su dirección pública contesta Traefik con otro 404
+ * (`parseResponse`): eso no dice nada del cliente ni del dominio y nunca puede
+ * darse por borrado.
  */
 export function noExisteEnMailway(err: unknown): boolean {
   return err instanceof MailwayError && err.status === 404 && err.code !== null;
@@ -667,6 +669,17 @@ export function mailwayCurrentHosts(cfg: MailwayConfig = readMailwayConfig()): s
 }
 
 /**
+ * Los nombres en los que Mailway sirve una web en este servidor: el de la URL
+ * configurada y los de las reglas de Traefik de sus contenedores. Sin el
+ * servidor de correo cuando no tiene web: quien lo abra en un navegador no
+ * espera ninguna.
+ */
+export function mailwayWebHosts(cfg: MailwayConfig = readMailwayConfig()): string[] {
+  const base = hostOf(cfg.baseUrl);
+  return [...new Set([...(base ? [base] : []), ...hostsGuardados(MAILWAY_SETTING.containerHosts)])];
+}
+
+/**
  * Hosts públicos de la instancia de Mailway: el de la URL configurada, los que
  * anunció Mailway (panel, webmail y servidor de correo), los de las reglas de
  * Traefik de sus contenedores y los que fueron suyos y el administrador aún no
@@ -858,6 +871,15 @@ async function parseResponse<T>(res: Response, credencial: string, texto = false
   const obj = (body && typeof body === 'object' ? body : {}) as { error?: unknown; code?: unknown };
   const mensaje = typeof obj.error === 'string' && obj.error.trim() ? obj.error.trim() : null;
   const code = typeof obj.code === 'string' ? obj.code : null;
+  if (res.status === 404 && code === null && (body === undefined || mensaje === tituloDe(FICHA_SIN_WEB))) {
+    // Con Mailway detenido, en su dirección pública contesta Traefik: su texto
+    // o la página de error de Skyway, que aquí llega en JSON. No es Mailway
+    // diciendo que algo no existe: no ha llegado a contestar.
+    throw new MailwayError(
+      'network',
+      'Mailway no responde en este momento. Inténtalo de nuevo en unos segundos. Si el error continúa, comprueba la dirección en Ajustes → Correo (Mailway).',
+    );
+  }
   if (res.status >= 300 && res.status < 400) {
     const destino = res.headers.get('location');
     throw new MailwayError(

@@ -359,7 +359,7 @@ const TIPO_ALERTA: Record<string, string> = {
   overdue_held: 'Impago sin aviso enviado',
   overdue_notice_failed: 'Aviso de impago sin enviar',
   overdue_unconfirmed: 'Impago con un pago por confirmar',
-  dunning_cut_failed: 'Suspensión por impago fallida',
+  dunning_cut_failed: 'Suspensión de la web o el correo fallida',
   billing_plan_currency_mixed: 'Cambio de divisa en un plan',
   invoice_archive_failed: 'Paquete de facturas fallido',
   plazos_facturas: 'Facturas con el plazo cumplido',

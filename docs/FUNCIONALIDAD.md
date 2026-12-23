@@ -102,9 +102,11 @@ server/src/
   pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
                         confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
-  corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
-                        Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
-  cortado.ts            «este servicio está cortado por impago»: la comprobación única de despliegues, Iniciar y Reiniciar
+  corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
+                        cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
+  cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
+  direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
+  fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
@@ -447,7 +449,7 @@ caído). A quien no pide HTML se le responde el título en JSON
 | Qué pasa | Qué se ve | Quién lo pone |
 | --- | --- | --- |
 | El contenedor no contesta (caído, arrancando, puerto equivocado) | 502 «Error de conexión» o 504 «Tiempo de espera agotado» | las etiquetas del servicio |
-| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido) | 503 «Servicio no disponible» | el proveedor HTTP |
+| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido), o del panel o de Mailway mientras se actualizan | 503 «Servicio no disponible» | el proveedor HTTP |
 | El dominio no es de ningún servicio (también la IP del servidor) | 404 «Web no encontrada» | el proveedor HTTP |
 | Una web estática: dirección que no existe, contraseña, método no admitido, fallo de nginx | 404, 401, 405 y 500 | la imagen de la web (§5.8) |
 
@@ -463,8 +465,9 @@ caído). A quien no pide HTML se le responde el título en JSON
   proveedor HTTP no deja a ningún servicio sin router. No retiene las
   respuestas (SSE, descargas) ni estorba a los WebSocket.
 - **Rutas de último recurso** (`configuracionDeErrores`, en el proveedor
-  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, en
-  reglas de 40 nombres, prioridad −1) y `skyway-error-sin-web`
+  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, los
+  del panel y los de Mailway, en reglas de 40 nombres, prioridad −1) y
+  `skyway-error-sin-web`
   (``PathPrefix(`/`)``, prioridad −2), hacia `noop@internal` (que responde 418)
   con un middleware `errors` que convierte ese 418 en 503 o en 404
   (`statusRewrites`). Quedan por debajo de todo lo demás: etiquetas,
@@ -499,6 +502,11 @@ caído). A quien no pide HTML se le responde el título en JSON
   copia el middleware como los demás (`…@docker`).
 - **Si Skyway no responde**: las webs se siguen sirviendo igual; el error sale
   con su código y el texto de Traefik.
+- **Mientras se actualiza el propio Skyway** (o Mailway), su dominio responde
+  503, nunca 404: la web de Nubimio, la captación y el bot de WhatsApp leen un
+  404 como «eso no existe» y se lo dirían así al cliente. Por el mismo motivo,
+  un 404 de Traefik en la dirección pública de Mailway cuenta para Skyway como
+  «no responde» (`parseResponse`, en `mailway.ts`).
 - La letra (`paginaerrorletra.ts`) es Figtree recortada a los caracteres de
   los textos, con licencia SIL OFL 1.1. Una prueba comprueba que todos los
   textos caben en el recorte: al añadir un texto con un carácter nuevo hay que
@@ -1403,17 +1411,62 @@ confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
 «Datos» (`DatosTab.tsx`), con la copia de los datos, el fin del contrato y la
 supresión, en ese orden:
 
-- `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
-  (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
-  traslado de sus dominios durante 30 días, y después se suprime en 30 días
-  como máximo, o antes si lo pide por escrito. Lleva la caducidad de cada dominio. Si el aviso no salió, repetir
-  la llamada lo reintenta (`contratos_fin.aviso_at`).
-  Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
+- `POST /api/workspaces/:id/fin-contrato` `{ confirm, date?, noticeEmail?, noticeVia? }` →
+  `{ finAt, avisado, previsto }` (`fincontrato.ts`). Sin `date`, o con la de hoy, termina en
+  ese momento. Con otra (`AAAA-MM-DD`, hasta un año: `400 invalid_end_date`) termina al
+  acabar ese día en Madrid: se guarda en `contratos_fin_previsto`, el cliente recibe la fecha
+  (`legal_fin_previsto`) y todo sigue igual hasta entonces, también las cuotas mensuales. La
+  ficha propone el final de lo que el cliente ya ha pagado (`pagadoHasta`). Si después
+  de ponerla contrata algo, no se aplica: sale en «Pendiente» (`fin_contrato_sin_aplicar`).
+- **Cuotas anuales** (Legal, 23-12-2026): la que vence después de pedir la baja
+  (`pedido_at`, que no cambia al mover la fecha) no se cobra otro año ni se recuerda. Si el
+  fin llega más de 30 días después de ese vencimiento, los días que pasen de 30 se cobran a
+  precio de la cuota (`ampliaciones`: un cargo puntual al terminar) y el correo de la fecha lo
+  dice antes. La del dominio es distinta: si caduca antes del fin se renueva, porque los
+  servicios lo necesitan; si caduca después, ni se factura ni se renueva y el titular recibe
+  sus dos avisos. Al deshacer el fin, el año pendiente se cobra entero y los días que ya
+  estén en una factura se descuentan.
+- **A qué dirección se avisa** (`direccionaviso.ts`): nunca a un buzón de la cuenta, porque se
+  cierra. Si el correo de facturación lo es, vale el del titular; si tampoco sirve, la ruta
+  responde `409 notice_address_needed` hasta que llega otra dirección (`noticeEmail`;
+  `400 notice_address_closing` si es de un dominio de la cuenta) o consta cómo se le ha
+  avisado (`noticeVia`, en la actividad como `contrato_fin_avisado_otra_via`). Desde el fin,
+  esa dirección es también la de facturación; al deshacerlo vuelve la anterior.
+- **En la fecha** (`finesDeContratoTick`, antes de facturar), todo en una transacción: anota
+  `contratos_fin` (idempotente), cancela el plan y las cuotas (guarda cómo estaban en
+  `contratos_fin.antes`) y pide el corte de la web y el correo, el mismo que el del impago
+  con `cortes_impago.motivo = 'contrato'`. Las claves de IA responden 403 y no se crean
+  claves, buzones ni alias (`409 contract_ended`). **No se borra nada**: los buzones siguen
+  recibiendo, para entregar sus mensajes al cliente. Pagar una factura antigua no levanta
+  este corte, y una factura sin pagar se reclama sin anunciar una suspensión.
+- El cliente recibe `legal_fin_contrato`, de tú: qué se ha retirado, los 30 días para
+  descargar sus datos, cómo pedir los mensajes de sus buzones y el código de traslado de
+  sus dominios, y la caducidad de cada uno. Después se suprime en 30 días como máximo, o
+  antes si lo pide por escrito. Un aviso que no sale se repite cada hora
+  (`contratos_fin.aviso_at`) y, pasada la primera, está en «Pendiente» (`fin_contrato_sin_aviso`).
+- **Un alta a medias se detiene** (`detenidaPorFin`, en `altaweb.ts`): no se compra el
+  dominio, no hay recordatorios y la página del cliente no pide nada (`contratoTerminado`,
+  estado `cancelada`). Sale en «Pendiente» (`fin_contrato_alta_a_medias`), porque está pagada
+  y sin entregar. Si el fin se deshace, continúa donde estaba.
+- `contract_end` en la cuenta (`GET /api/workspaces` y `/:id`): `null` o
+  `{ at, ended, downloadUntil }`, la misma forma que `contractEnd` en el Área de clientes.
+- `POST /api/workspaces/:id/fin-contrato/deshacer` `{ confirm }` → `{ cuotas, avisado }`:
+  quita la fecha o anula el fin, y vuelven el plan, las cuotas, la web y el correo. Deshecho
+  el mismo día se factura como si no hubiera terminado; después, desde ese momento. El año
+  que venció con la baja pedida se cobra entero (con un cargo aparte si el siguiente vence en
+  el mismo ciclo, que solo cobra un vencimiento). Con la
+  cuenta suspendida por impago, los servicios esperan al pago. No se puede con la supresión
+  pedida (`409 deletion_requested`). Se avisa solo a quien sabía que terminaba
+  (`legal_fin_anulado`, pendiente en `contratos_fin_anulado` hasta que sale).
+- Los contratos que terminaron antes de existir este corte no se cortan automáticamente:
+  salen en «Pendiente» (`contrato_con_servicios`) y una persona retira sus servicios con el
+  mismo botón.
+- Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
   posterior), ese fin deja de contar y queda en la actividad
   (`contrato_reanudado`): hay que terminar otra vez para suprimir, y los 5 años
   de sus documentos cuentan desde el último fin. Con una suscripción o un
-  proyecto en marcha no vence ninguno (`reanudarContratos`, en `legal.ts`).
+  proyecto en marcha no vence ninguno (`reanudarContratos`, en `legal.ts`). La web y el
+  correo vuelven con una cuota activa que no sea solo la de un dominio (`levantarAlVolver`).
 - `POST /api/workspaces/:id/supresion` `{ confirm, via, renuncia? }` →
   `200 { supresion }` (hecha) o `202` (pendiente). `via`: `correo_cuenta`,
   `sesion_cliente` o `fin_contrato` (cómo se comprobó que es el cliente).
@@ -1425,7 +1478,8 @@ supresión, en ese orden:
   escrito en `renuncia` (`409 delivery_missing`). `fin_contrato` exige además
   que el aviso haya salido (`409 notice_missing`). Idempotente: una supresión
   por cuenta. Las dos rutas POST admiten 5 peticiones por minuto.
-- `GET /api/workspaces/:id/supresion` → `{ finContrato, descargaHasta, deuda, archivadosQueSeBorran, supresion }`.
+- `GET /api/workspaces/:id/supresion` → `{ finContrato, finPrevisto, finMaximo, servicios, retirados, avisado,
+  anualidades, impago, descargaHasta, deuda, archivadosQueSeBorran, supresion }`.
 
 Pasos, en este orden e idempotentes (`pasos` en la fila):
 1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
@@ -4587,7 +4641,7 @@ de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 El Pack Arranque deja una cuota anual (suscripción `interval = 'yearly'` creada
 al iniciar las cuotas del presupuesto). El ciclo la factura entera en el periodo
 que contiene cada aniversario de su alta (`anualidadDelCiclo`); si vence durante
-una pausa, al reanudarla. Cada línea lleva `annualFee` (suscripción y
+una pausa, al reanudarla; si vence después de pedir la baja, nunca (§3.3). Cada línea lleva `annualFee` (suscripción y
 vencimiento), que es la constancia de lo cobrado. Con la primera cuota aplazada,
 la primera renovación es ese primer cargo. A partir de ahí,
 la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
@@ -4960,7 +5014,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
-| POST | `/workspaces/:id/overdue-notice/confirm` | admin (sesión) | Confirma que el cliente está avisado del impago por otra vía cuando el correo devolvió el aviso (`overdue_notice_returned` en la cuenta). `409 nothing_to_confirm` si no hay ninguno devuelto |
+| POST | `/workspaces/:id/overdue-notice/confirm` | admin (sesión) | Confirma que el cliente está avisado del impago por otra vía cuando su correo devolvió el aviso o es uno de los buzones suspendidos (`overdue_notice_issue` en la cuenta: `devuelto`, `buzon_cerrado` o `null`). `409 nothing_to_confirm` si no hay nada que confirmar |
 | PUT | `/workspaces/:id/offers` | admin (sesión) | Anota que el cliente ha pedido dejar de recibir ofertas de otros servicios, o volver a recibirlas: `{ rejected, request }`, donde `request` dice cuándo y cómo lo pidió (queda en la auditoría). El estado se lee en `offers` de la cuenta ([PRESUPUESTOS.md](PRESUPUESTOS.md)) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
@@ -5346,7 +5400,7 @@ ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
 commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
-(la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
+(`contract_ended` si el corte es por fin de contrato, §3.3; la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,
 venga de donde venga. Los que pide una persona (`deploy`, `deploy-all`,
 `rollback`, una pila o plantilla nueva) responden ese mismo 409; los demás (un
 aviso de GitHub, la consulta periódica, una web subida, las variables de correo)
@@ -5419,7 +5473,10 @@ devolución. El aviso sale de nuevo cuando la cuenta tiene otro correo de
 facturación (a la dirección que lo devolvió no se insiste), o una persona
 confirma en la ficha que el cliente está avisado
 (`POST /workspaces/:id/overdue-notice/confirm`). Desde entonces pasan al menos 7
-días hasta la suspensión y 30 hasta el fin del contrato. Siete días antes de la suspensión sale un **segundo aviso** con
+días hasta la suspensión y 30 hasta el fin del contrato. Con la cuenta suspendida
+tampoco se avisa a **uno de sus buzones**, porque están cerrados: el aviso va a la
+otra dirección de la cuenta y, si no hay, espera igual que uno devuelto
+(`avisos_impago.buzon_cerrado`). Siete días antes de la suspensión sale un **segundo aviso** con
 la misma fecha (tabla `recordatorios_impago`): una vez por factura, al menos 3
 días después del primero y con más de uno por delante. No es condición del
 corte: si falla, se reintenta cada 6 horas, queda la alerta interna y la fecha no
@@ -5857,7 +5914,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/import/railway/run` | admin | ejecuta la importación; los dominios propios que ya usa otro servicio (o el panel) se omiten con una nota en el informe. `dnsDomains` (opcional): los dominios que el admin marca en la vista previa para el DNS automático (§7.13); solo esos, y solo si el proyecto importado los sirve, reciben su registro (los demás los eligió quien los puso en Railway, que no exige demostrar la propiedad) y la respuesta añade `dns`. Los que aún apuntan a Railway son conflictos y no se tocan |
 | POST | `/webhooks/github/app` | público (HMAC de la App) | webhook **único** de la GitHub App: reparte cada push entre los servicios que apuntan a ese repo y esa rama y cuyo proyecto tenga conectada esa instalación; también sincroniza altas, bajas y suspensiones de instalaciones |
 | POST | `/webhooks/github/:serviceId` | público (HMAC) | auto-deploy por servicio en push (firma verificada); respeta `autoDeploy` y deduplica como el de la App: commit ya desplegado o en curso, o un despliegue vivo que aún no ha clonado → `ignored`; complementa al sondeo interno de `autodeploy.ts` |
-| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro (`checkout.session.completed` y `checkout.session.async_payment_succeeded`, con la misma conciliación que el enlace de pago, `conciliarCobroStripe`); firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente. `completed` sin cobrar marca la factura con el cobro en curso y `async_payment_failed` quita la marca. `charge.refunded`, `charge.dispute.created`, `payment_intent.partially_funded` y `cash_balance.funds_available` solo avisan (alerta crítica `stripe_…`, sin tocar la factura; `stripeavisos.ts`). Las peticiones a Stripe fijan `Stripe-Version` (`STRIPE_API_VERSION`, en `stripe.ts`): crea el endpoint con esa misma versión y esos eventos |
+| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro (`checkout.session.completed` y `checkout.session.async_payment_succeeded`, con la misma conciliación que el enlace de pago, `conciliarCobroStripe`); firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente. `completed` sin cobrar marca la factura con el cobro en curso y `async_payment_failed` quita la marca. `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `payment_intent.partially_funded` y `cash_balance.funds_available` solo avisan (alerta crítica `stripe_…`, sin tocar la factura; `stripeavisos.ts`). La de una reclamación dice de qué factura y cuenta es (por el cargo apuntado en `stripe_cobros`) y hasta cuándo se responde; al cerrarse se resuelve y, si se ha perdido, sale otra. Las peticiones a Stripe fijan `Stripe-Version` (`STRIPE_API_VERSION`, en `stripe.ts`): crea el endpoint con esa misma versión y esos eventos |
 | POST | `/webhooks/qonto` | público (firma Qonto) | aviso de Qonto (`v1/transactions`); comprueba `X-Qonto-Signature` con el secreto guardado (401 si no cuadra, 400 sin aviso activo) y solo programa una lectura de los ingresos por la API (§6.13); el cuerpo no se usa como dato |
 
 ### 7.11 Ayuda y asistente

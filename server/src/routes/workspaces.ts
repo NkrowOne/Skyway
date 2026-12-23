@@ -4,7 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
-import { aplazarCorte, confirmarAvisado, esperaPorAvisoDevuelto } from '../avisosimpago';
+import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { resolverGestion } from '../gestionauth';
 import {
@@ -43,6 +43,7 @@ import {
   workspaceUsageSeries,
 } from '../db';
 import { MAX_NOMBRE_CUENTA } from '../clientaccounts';
+import { finParaCliente } from '../fincontrato';
 import { registrarFinContrato } from '../legal';
 import { exigirCuentaViva } from '../cuentasuprimida';
 import { dockerAvailable } from '../docker/client';
@@ -167,13 +168,15 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean, contratado: Servici
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
   const interno = esAdmin
-    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, overdue_notice_returned: esperaPorAvisoDevuelto(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
+    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, overdue_notice_issue: avisoSinRecibir(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
     : {};
   return {
     id: ws.id,
     name: ws.name,
     slug: ws.slug,
     status: ws.status,
+    /** Fin del contrato: el que ya ha retirado los servicios o el que tiene fecha. La misma forma que ve el cliente. */
+    contract_end: finParaCliente(ws.id),
     plan_id: ws.plan_id,
     billing_email: ws.billing_email,
     billing_tax_id: ws.billing_tax_id,
@@ -483,7 +486,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
-    if (!confirmarAvisado(id, Date.now())) return reply.code(409).send({ error: 'No hay ningún aviso de impago devuelto.', code: 'nothing_to_confirm' });
+    if (!confirmarAvisado(id, Date.now())) return reply.code(409).send({ error: 'No hay ningún aviso de impago pendiente de confirmar.', code: 'nothing_to_confirm' });
     audit(req, 'overdue_notice_confirmed', { type: 'workspace', id, detail: ws.name });
     return { workspace: publicWorkspace(getWorkspace(id)!, true) };
   });

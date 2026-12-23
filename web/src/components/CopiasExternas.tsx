@@ -164,6 +164,12 @@ const MOTIVO: Record<string, string> = {
   mudanza: 'Para una mudanza',
 };
 
+/** Lo que lleva una copia parcial. La completa no está: su resumen ya dice si va con correo. */
+const ALCANCE: Record<string, string> = {
+  skyway: 'Skyway',
+  correo: 'correo',
+};
+
 const ACCION: Record<string, string> = {
   copia: 'Copia',
   horaria: 'Copia de cada hora',
@@ -1065,11 +1071,13 @@ function FilaEjecucion({
   const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
   const conCorreo = e.correo === true && !esHoraria(e);
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
+  const parte = ALCANCE[e.alcance ?? ''];
   const resumen = [
-    motivoDe(e.motivo),
+    // Las copias parciales dicen de qué son: hay dos cada hora y solo se distinguen por eso.
+    [motivoDe(e.motivo), parte].filter(Boolean).join(', '),
     e.tamano !== null ? fmtBytes(e.tamano) : null,
     e.proyectos.length > 0 ? plural(e.proyectos.length, 'proyecto', 'proyectos') : null,
-    e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
+    parte ? null : e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1161,6 +1169,7 @@ function FilaEjecucion({
               Ejecuta la orden en la terminal del servidor; pide confirmación antes de sustituir los datos actuales.
             </p>
             {completa && <Orden orden={`sudo skyway copias restaurar todo --ejecucion ${e.id}`} />}
+            {e.alcance === 'skyway' && <Orden orden={`sudo skyway copias restaurar skyway --ejecucion ${e.id}`} />}
             {e.correo === true && <Orden orden={`sudo skyway copias restaurar correo --ejecucion ${e.id}`} />}
             {e.proyectos.length > 0 && (
               <p className="mt-1.5 text-subtle">Para restaurar un solo proyecto, utiliza la orden de su apartado en «Proyectos».</p>
@@ -1351,6 +1360,15 @@ export default function CopiasExternas() {
 
   const ultima = estado.ultima;
   const proxima = programacion?.activa ? fmtFecha(programacion.proxima) : null;
+  const proximaCopia = (() => {
+    if (estado.sinCopias) return { valor: 'En pausa', detalle: 'Consulta el motivo en el aviso de esta página.' };
+    if (desactivada) return { valor: 'Sin programar', detalle: 'Copia diaria desactivada' };
+    if (!programacion?.activa) return { valor: 'Sin datos', detalle: 'El servidor no indica la programación.' };
+    return {
+      valor: proxima ?? 'Programada',
+      detalle: programacion.hora ? `Cada día a las ${programacion.hora}` : 'Copia diaria activada',
+    };
+  })();
   const programada = proxima ? `el ${proxima}` : programacion?.activa && programacion.hora ? `a las ${programacion.hora}` : null;
   const finCorrecta = instante(estado.ultimaCorrecta?.fin);
   const destino = estado.destino;
@@ -1439,19 +1457,7 @@ export default function CopiasExternas() {
           valor={fmtFecha(estado.ultimaCorrecta?.fin) ?? 'Ninguna'}
           detalle={finCorrecta !== null ? timeAgo(finCorrecta) : 'Todavía no hay ninguna copia correcta.'}
         />
-        <Dato
-          etiqueta="Próxima copia"
-          valor={programacion?.activa ? (proxima ?? 'Programada') : desactivada ? 'Sin programar' : 'Sin datos'}
-          detalle={
-            programacion?.activa
-              ? programacion.hora
-                ? `Cada día a las ${programacion.hora}`
-                : 'Copia diaria activada'
-              : desactivada
-                ? 'Copia diaria desactivada'
-                : 'El servidor no indica la programación.'
-          }
-        />
+        <Dato etiqueta="Próxima copia" {...proximaCopia} />
         <Dato
           etiqueta="Última comprobación"
           valor={fmtFecha(comprobacion?.fecha) ?? 'Ninguna'}

@@ -86,7 +86,7 @@ function FilaWeb({ web }: { web: Web }) {
             Ver el negocio en Google <ExternalLink size={11} aria-hidden />
           </a>
         ) : (
-          <span className="text-subtle">El cliente no ha elegido su negocio</span>
+          <span className="text-subtle">El cliente todavía no ha elegido su negocio</span>
         )}
       </div>
       <form

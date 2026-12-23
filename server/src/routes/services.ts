@@ -1511,7 +1511,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const found = loadService(id);
       if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
       if (!assertProjectAccess(req, reply, found.project.id)) return reply;
-      // Cortado por impago: solo la administración puede volver a ponerlo en marcha antes del pago.
+      // Con la cuenta cortada, solo la administración puede volver a ponerlo en marcha.
       if (action !== 'stop' && currentUser(req)!.role !== 'admin' && rechazarSiCortado(reply, found.service)) return reply;
       return accionSobreCopias(req, reply, found.project, found.service, action);
     });

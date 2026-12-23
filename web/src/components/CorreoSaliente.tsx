@@ -44,6 +44,8 @@ const TIPO_CORREO: Record<string, string> = {
   legal_copy: 'Copia de un documento firmado',
   legal_change: 'Cambio en un texto legal',
   legal_fin_contrato: 'Fin de los servicios',
+  legal_fin_previsto: 'Fecha de fin de los servicios',
+  legal_fin_anulado: 'Fin de los servicios anulado',
   legal_supresion: 'Certificado de supresión',
   access_export: 'Descarga de datos',
   whatsapp_codigo: 'Código de WhatsApp',

@@ -97,6 +97,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
 
 import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
+import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
 import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -198,6 +199,7 @@ async function pagar(quoteId: string): Promise<void> {
   await runProvisionJobs({ force: true });
 }
 
+const verAlta = async (token: string) => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
 const altaDe = (quoteId: string) => listAltas().find((a) => a.quote_id === quoteId)!;
 const correosA = (to: string) => smtp.enviados.filter((m) => m.to === to);
 
@@ -1198,8 +1200,6 @@ describe('«Solo correo»', () => {
 
 describe('presupuesto aparte del dominio que no se paga', () => {
   const cerrar = (id: string, estado: string) => negocioRun('UPDATE quotes SET status = ? WHERE id = ?', estado, id);
-  const verAlta = async (token: string) => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
-
   it('«Dominio nuevo» caducado: el cliente vuelve a poder indicar el suyo o pedir otro', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Librería Sol' });
     const token = tokenDe(email);
@@ -1259,6 +1259,48 @@ describe('errores', () => {
     expect(a.estado).toBe('atencion');
     expect(a.ultimo_error).toContain('maqueta');
     expect(listWorkspaceAlerts(workspaceId).some((x) => x.type === 'alta_web')).toBe(true);
+  });
+
+  it('con el contrato terminado no se compra, no se recuerda y la página no pide nada; al anular el fin, sigue', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Mercería Final' });
+    const token = tokenDe(email);
+    const alta = altaDe(quoteId);
+    const t0 = Date.now();
+    negocioRun('UPDATE altas_web SET recordatorio_at = ?, fase_at = ? WHERE id = ?', t0, t0, alta.id);
+    const compras = reg.compras.length;
+    await terminarContrato(workspaceId);
+    const vista = await verAlta(token);
+    expect(vista).toMatchObject({ estado: 'cancelada', contratoTerminado: true, opciones: [], puedeElegir: false, puedeIndicarPropio: false, puedePedirNuevo: false, presupuestoUrl: null });
+    for (const [ruta, body] of [['elegir', { dominio: 'merceriafinal.es' }], ['propio', { dominio: 'merceria-final.com' }], ['nuevo', undefined]] as const) {
+      const r = await call('POST', `/api/portal/altas/${token}/${ruta}`, portal, body);
+      expect([ruta, r.status, r.json.code]).toEqual([ruta, 409, 'alta_cerrada']);
+    }
+    expect((await call('POST', `/api/altas-web/${alta.id}/reintentar`, admin, {})).status).toBe(409);
+    for (const dias of [4, 8, 15, 29]) await altasTick(t0 + dias * DIA);
+    expect(correosA(email).filter((c) => c.subject.startsWith('Recordatorio:'))).toEqual([]);
+    expect(reg.compras.length).toBe(compras);
+    // Está pagado y sin entregar: lo decide una persona.
+    expect(contratosPorRevisar().filter((x) => x.id === workspaceId)).toMatchObject([{ motivo: 'alta_a_medias' }]);
+
+    await deshacerFin(workspaceId);
+    expect(contratosPorRevisar().filter((x) => x.id === workspaceId)).toEqual([]);
+    expect(await verAlta(token)).toMatchObject({ estado: 'esperando_dominio', contratoTerminado: false, puedeElegir: true });
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'merceriafinal.es' })).status).toBe(200);
+    expect(reg.compras.length).toBe(compras + 1);
+  });
+
+  it('si el contrato termina con la compra en marcha, no se repite y «Pendiente» dice qué dominio comprobar', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Bar Cortado' });
+    const token = tokenDe(email);
+    reg.caido = true;
+    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'barcortado.es' });
+    expect(altaDe(quoteId).estado).toBe('registrando');
+    await terminarContrato(workspaceId);
+    reg.caido = false;
+    const compras = reg.compras.length;
+    for (const h of [1, 5, 24, 72]) await altasTick(Date.now() + h * 3_600_000);
+    expect(reg.compras.length).toBe(compras);
+    expect(contratosPorRevisar().find((x) => x.id === workspaceId)?.motivo).toBe('alta_a_medias');
   });
 
   it('registrador caído: sigue registrando, con un reintento programado', async () => {

@@ -36,6 +36,7 @@ import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
 import { cortesImpagoTick } from './corteimpago';
+import { finesDeContratoTick } from './fincontrato';
 import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
@@ -108,6 +109,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch (err: any) {
     log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
   }
+  // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
+  // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.
+  void finesDeContratoTick(nowDate.getTime());
   try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
@@ -167,7 +171,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void conexionesTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
   void saldoDondominioTick(nowDate.getTime());
-  // Impago: parar o volver a arrancar la web y suspender o reactivar el correo
+  // Impago y fin del contrato: parar o volver a arrancar la web y suspender o reactivar el correo
   // de las cuentas que lo tengan pendiente (Docker o Mailway pudieron no estar).
   // Sin esperarlo y nunca lanza.
   void cortesImpagoTick();

@@ -40,6 +40,7 @@ import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
 import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
+import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
 import { importesDeCobro } from '../components/contabilidad/contabilidad';
 // La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
@@ -1058,10 +1059,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
       {dunLabel && (
         <p className={cx('rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
           <span className="font-semibold">{dunLabel}.</span>{' '}
-          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_returned ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
+          <span className="text-sub">{ws.dunning_stage >= 2 ? 'Se reactivará automáticamente al cobrarse las facturas pendientes.' : ws.overdue_notice_issue ? 'El servicio sigue activo.' : 'Se ha enviado un recordatorio; el servicio se suspenderá si no se realiza el pago.'}</span>
         </p>
       )}
-      {isAdmin && ws.overdue_notice_returned && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} onChanged={invalidate} />}
+      {isAdmin && ws.overdue_notice_issue && <AvisoDevuelto workspaceId={ws.id} etapa={ws.dunning_stage} motivo={ws.overdue_notice_issue} onChanged={invalidate} />}
       {alerts.length > 0 && (
         <section className="card overflow-hidden">
           <h2 className="border-b border-line px-4 py-2.5 eyebrow text-subtle">Avisos de la cuenta</h2>
@@ -2321,7 +2322,7 @@ export default function WorkspacePage() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
-            <StatusBadge tone={suspended ? 'err' : 'ok'} label={suspended ? 'Suspendida' : 'Activa'} />
+            <StatusBadge tone={estadoDeCuenta(ws).tone} label={estadoDeCuenta(ws).label} />
           </div>
           <p className="mt-1 text-sm text-sub">
             {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}

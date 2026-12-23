@@ -19,7 +19,8 @@ vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<t
 import { closeDb, createInvoice, createWorkspaceRow, getWorkspace, initDb, negocioGet, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { eliminarFichaStripe } from '../src/stripeficha';
 import { compactarBaseUnaVez } from '../src/borradoreal';
-import { SupresionRow, activarEnvioCertificados, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, terminarContrato, vistaSupresion } from '../src/supresion';
+import { SupresionRow, activarEnvioCertificados, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, vistaSupresion } from '../src/supresion';
+import { terminarContrato } from '../src/fincontrato';
 import { config } from '../src/config';
 import fs from 'fs';
 import path from 'path';
