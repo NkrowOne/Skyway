@@ -53,6 +53,8 @@ export const RUTAS_CAPTACION: ReadonlySet<string> = new Set([
   'POST /api/captacion/oportunidades/:slug/respondio',
   // Los correos de propuesta devueltos: solo qué negocio y cuándo, sin ese permiso.
   'GET /api/captacion/rebotes',
+  // Si un dominio se puede registrar ahora, para proponérselo a un negocio sin web. No compra ni dice el precio.
+  'POST /api/captacion/dominios',
   // El freno del envío: preguntar, pedir permiso para un negocio y detener. Reanudar es de una persona.
   'GET /api/captacion/envio',
   'POST /api/captacion/envio/permiso',
