@@ -84,7 +84,7 @@ beforeAll(async () => {
   guardarClaveQonto('clave');
   setSetting('qontoBankAccountId', 'cta-1');
   setSetting('qontoCursor', String(Date.now()));
-  setBillingAutomation({ autoIssue: true, emailOnIssue: true, emailOnOverdue: true });
+  setBillingAutomation({ autoIssue: true, emailOnIssue: true, emailOnPaid: true, emailOnOverdue: true });
   fijarFetchQontoParaPruebas(async () => respuesta(200, { transactions: movimientos, meta: { next_page: null } }));
   vi.stubGlobal('fetch', vi.fn(async () => respuesta(404, { error: { message: 'no existe' } })));
   const clave = generatePortalKey();

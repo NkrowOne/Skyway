@@ -6148,8 +6148,11 @@ function ensureVigilanciaDominiosSchema(): void {
  */
 function ensureCobroEnCursoSchema(): void {
   ensureColumn('workspace_invoices', 'stripe_pending_session', 'TEXT');
-  // Factura emitida que aún hay que enviar al cliente (`programarEnvioFactura`).
+  // Correo al cliente que aún no ha salido (`programarEnvioFactura`, `programarConfirmacionPago`):
+  // el intento que toca (0, ninguno), cuál es ('factura' o 'pago') y desde cuándo se puede intentar.
   ensureColumn('workspace_invoices', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('workspace_invoices', 'envio_motivo', "TEXT NOT NULL DEFAULT 'factura'");
+  ensureColumn('workspace_invoices', 'envio_intento_at', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 // ---------- Alta automática de la web: dominio, web y buzón ----------

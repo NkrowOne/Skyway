@@ -1045,9 +1045,14 @@ export default function SettingsPage() {
                 key={b.file}
                 className="flex items-center gap-3 border-b border-line/60 bg-bg px-3.5 py-2 text-xs last:border-b-0"
               >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-sub">{b.file}</span>
-                <span className="tnum shrink-0 text-xs text-subtle">{fmtDateTime(b.createdAt)}</span>
-                <span className="tnum w-16 shrink-0 text-right text-xs text-subtle">{fmtBytes(b.size)}</span>
+                {/* En el móvil el nombre lleva su propia línea: junto a la fecha y al tamaño solo se leía su primera letra. */}
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+                  <span className="min-w-0 truncate font-mono text-sub sm:flex-1">{b.file}</span>
+                  <span className="tnum flex shrink-0 gap-3 text-subtle">
+                    <span>{fmtDateTime(b.createdAt)}</span>
+                    <span className="sm:w-16 sm:text-right">{fmtBytes(b.size)}</span>
+                  </span>
+                </div>
                 <a
                   href={`/api/system/backups/${encodeURIComponent(b.file)}/download`}
                   className="rounded-md p-1 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
@@ -1106,9 +1111,11 @@ export default function SettingsPage() {
 
       {/* Barra de guardado: solo con ajustes cargados (sin ellos no hay nada que guardar).
           El relleno inferior suma el safe-area a mano: `.safe-b` pisaba el `py-3` y
-          en iPhone la barra quedaba pegada al gesto del sistema. */}
+          en iPhone la barra quedaba pegada al gesto del sistema. Los márgenes negativos
+          son los del contenedor: la barra ocupa el ancho entero y, al llegar al final,
+          no deja un vacío debajo. */}
       {settingsReady && (
-        <div className="sticky bottom-0 mt-1 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg">
+        <div className="sticky bottom-0 -mx-4 -mb-7 mt-1 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg sm:-mx-6 sm:-mb-10 sm:px-6">
           {dirty ? (
             <span className="flex items-center gap-1.5 text-xs text-warn">
               <span className="pulse-soft h-1.5 w-1.5 rounded-full bg-current" />
