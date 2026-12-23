@@ -57,7 +57,7 @@ const HOST_CPUS = os.cpus().length;
 
 export async function systemRoutes(app: FastifyInstance): Promise<void> {
   // `instancia` y `enEspera`: así sabe un servidor si es él quien atiende el nombre del panel (`esperavigia.ts`).
-  app.get('/api/health', async () => ({ ok: true, version: config.version, instancia: INSTANCIA, enEspera: enEspera() !== null }));
+  app.get('/api/health', async () => ({ ok: true, name: 'skyway', version: config.version, instancia: INSTANCIA, enEspera: enEspera() !== null }));
 
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);

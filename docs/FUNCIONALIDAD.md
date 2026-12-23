@@ -6530,8 +6530,8 @@ ruta nueva queda fuera.
 - Al cerrar un servidor para mudarlo (`--motivo mudanza`). La marca viaja en la copia final.
 - Cuando otro servidor atiende el nombre del panel. Skyway pregunta por `https://<panel>/api/health`
   al arrancar y cada cuatro minutos, y compara `instancia` con la suya, que cambia en cada arranque. Si
-  contesta otro tres veces seguidas, pasa a espera y lo avisa por los canales de alertas. Si no contesta
-  nadie, sigue trabajando, salvo en los cinco minutos siguientes a un arranque.
+  contesta otro Skyway tres veces seguidas, pasa a espera y lo avisa por los canales de alertas. Si no
+  contesta nadie, o contesta otro programa (también Mailway), sigue trabajando, salvo en los cinco minutos siguientes a un arranque.
 
 **Cómo sale:** una persona lo activa con el botón de la barra del panel, con su sesión del navegador. Un
 token no puede. El orden es siempre el mismo: primero el DNS del panel, después activar. Mientras el

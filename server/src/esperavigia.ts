@@ -28,7 +28,7 @@ import { primaryPanelDomain } from './paneldomain';
 export type Atiende =
   | { quien: 'este' }
   /** Otro Skyway. `enEspera` es null si su versión todavía no lo dice. */
-  | { quien: 'otro'; enEspera: boolean | null; version: string | null }
+  | { quien: 'otro'; enEspera: boolean | null; version: string }
   | { quien: 'desconocido' }
   /** Instalación sin dominio del panel: no hay nombre por el que preguntar. */
   | { quien: 'sin_nombre' };
@@ -44,9 +44,16 @@ const CONFIRMACIONES = 3;
 const MARGEN_ARRANQUE_S = 5 * 60;
 const DEDUPE = 'system:espera';
 
+/**
+ * Solo un Skyway cuenta como «otro». Mailway y muchos programas también contestan
+ * `{"ok":true}` en su comprobación de salud: si el nombre del panel llegara a uno
+ * de ellos por un error de rutas, este servidor dejaría de cobrar y de renovar.
+ * Las versiones anteriores a `name` no lo llevan, pero siempre dicen su versión.
+ */
 const saludSchema = z.object({
   ok: z.literal(true),
-  version: z.string().max(40).optional(),
+  name: z.literal('skyway').optional(),
+  version: z.string().max(40),
   instancia: z.string().max(64).optional(),
   enEspera: z.boolean().optional(),
 });
@@ -75,7 +82,7 @@ export async function quienAtiende(instancia: string = INSTANCIA): Promise<Atien
     const salud = saludSchema.safeParse(await res.json());
     if (!salud.success) return { quien: 'desconocido' };
     if (salud.data.instancia === instancia) return { quien: 'este' };
-    return { quien: 'otro', enEspera: salud.data.enEspera ?? null, version: salud.data.version ?? null };
+    return { quien: 'otro', enEspera: salud.data.enEspera ?? null, version: salud.data.version };
   } catch {
     return { quien: 'desconocido' };
   }

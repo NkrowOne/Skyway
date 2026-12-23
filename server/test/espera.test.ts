@@ -97,8 +97,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const ESTE = { ok: true, version: '1.0.0', instancia: INSTANCIA, enEspera: false };
-const OTRO = { ok: true, version: '1.0.0', instancia: 'ffffffffffffffff', enEspera: false };
+const ESTE = { ok: true, name: 'skyway', version: '1.0.0', instancia: INSTANCIA, enEspera: false };
+const OTRO = { ok: true, name: 'skyway', version: '1.0.0', instancia: 'ffffffffffffffff', enEspera: false };
 
 describe('la marca', () => {
   it('se pone antes de arrancar, conserva la primera fecha y la salud la dice', async () => {
@@ -190,9 +190,11 @@ describe('quién atiende el nombre del panel', () => {
     // Una versión anterior a la espera no dice quién es: seguro que no es este.
     salud = { ok: true, version: '0.76.0' };
     expect(await quienAtiende()).toEqual({ quien: 'otro', enEspera: null, version: '0.76.0' });
-    // Una web cualquiera en ese nombre no detiene nada.
-    salud = { hola: 'mundo' };
-    expect(await quienAtiende()).toEqual({ quien: 'desconocido' });
+    // Una web cualquiera en ese nombre no detiene nada, tampoco otro programa que diga que está bien.
+    for (const ajeno of [{ hola: 'mundo' }, { ok: true }, { ok: true, name: 'mailway', version: '1.17.1' }]) {
+      salud = ajeno;
+      expect(await quienAtiende()).toEqual({ quien: 'desconocido' });
+    }
     salud = null;
     expect(await quienAtiende()).toEqual({ quien: 'desconocido' });
     expect(new Set(pedidas)).toEqual(new Set([`${PANEL}/api/health`]));
