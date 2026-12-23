@@ -33,7 +33,7 @@ import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './c
 import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
 import { corteDeCuenta } from './cortado';
-import { direccionDeAviso, direccionFueraDe } from './direccionaviso';
+import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
@@ -625,7 +625,11 @@ async function cobroPendiente(d: FilaDominio, expiraMs: number, caducado: boolea
   const cortada = corteDeCuenta(ws.id) !== null;
   const correo = cortada ? (await direccionDeAviso(ws)).correo : caducado ? direccionFueraDe(ws, d.dominio) : ws.billing_email?.trim();
   if (!correo) {
-    const motivo = cortada ? 'sus buzones están cerrados y no consta otra dirección' : caducado ? 'no consta una dirección que no sea de este dominio' : 'falta su correo de facturación';
+    const motivo = cortada
+      ? 'sus buzones están cerrados y no consta otra dirección'
+      : caducado && direccionesDelCliente(ws).length > 0
+        ? 'la única dirección que consta es de este dominio'
+        : 'falta su correo de facturación';
     return sinAviso(`No se ha podido avisar al cliente por correo: ${motivo}. Contacta con el cliente por otra vía o indica otro correo de facturación.`);
   }
   return { ws, factura, correo };

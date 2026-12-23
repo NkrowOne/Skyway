@@ -4738,7 +4738,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
-    repite cada 6 horas. Pasados 30 días de la caducidad, la cuota se cancela y se avisa de la factura que
+    repite cada 6 horas. Terminado el plazo de recuperación (10 días tras caducar en
+    los `.es`, 30 en los `.com`), la cuota se cancela y se avisa de la factura que
     sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):

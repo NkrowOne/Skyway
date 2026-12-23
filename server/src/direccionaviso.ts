@@ -35,7 +35,7 @@ export interface DireccionAviso {
 }
 
 /** Las direcciones del cliente que se conocen, por orden: la de facturación y la de su acceso. */
-function direccionesDelCliente(ws: WorkspaceRow): string[] {
+export function direccionesDelCliente(ws: WorkspaceRow): string[] {
   const propietario = listWorkspaceUsers(ws.id).find((u) => u.role === 'owner')?.email;
   return [...new Set([ws.billing_email, propietario].map((c) => (c ?? '').trim().toLowerCase()).filter(Boolean))];
 }

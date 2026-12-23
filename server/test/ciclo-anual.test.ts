@@ -293,14 +293,16 @@ describe('cliente que no paga', () => {
   });
 
   it('si su dirección es del dominio que ha caducado, el aviso va a la de su acceso; sin otra, lo sabe la administración una vez', async () => {
-    const [c, otro] = [cliente(), cliente()];
+    const [c, otro, ninguna] = [cliente(), cliente(), cliente()];
     for (const x of [c, otro]) updateWorkspace(x.ws.id, { billing_email: `info@${x.dominio}` });
+    updateWorkspace(ninguna.ws.id, { billing_email: null });
     createUser(`acceso@${c.nombre}.test`, 'x', 'owner', c.ws.id);
     await vivirHasta(c.expira + 5 * DAY);
     expect(caducado(c).map((e) => e.to)).toEqual([`acceso@${c.nombre}.test`]);
     expect(sinAvisar(c)).toHaveLength(0);
     expect(caducado(otro)).toHaveLength(0);
-    expect(sinAvisar(otro)).toHaveLength(1);
+    expect(sinAvisar(otro).map((e) => e.text)).toEqual([expect.stringContaining('la única dirección que consta es de este dominio')]);
+    expect(sinAvisar(ninguna).map((e) => e.text)).toEqual([expect.stringContaining('falta su correo de facturación')]);
     // Con otra dirección, el aviso sale.
     updateWorkspace(otro.ws.id, { billing_email: otro.correo });
     await vivirHasta(Date.now() + DAY);

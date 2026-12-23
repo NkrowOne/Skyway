@@ -477,7 +477,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Cliente sin avisar de la caducidad de su dominio',
       paragraphs: [
         'El dominio ha caducado sin pagar. Se puede recuperar si el pago llega antes del 29 de enero de 2027.',
-        'No se ha podido avisar al cliente por correo: no consta una dirección que no sea de este dominio. Contacta con el cliente por otra vía o indica otro correo de facturación.',
+        'No se ha podido avisar al cliente por correo: la única dirección que consta es de este dominio. Contacta con el cliente por otra vía o indica otro correo de facturación.',
       ],
       details: [
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
