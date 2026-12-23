@@ -244,6 +244,8 @@ export const mw = {
    */
   whitelabelListDelayMs: 0,
   traefikConfig: {} as unknown,
+  /** Incidencias abiertas que devuelve `GET /api/alerts`; cualquier otra cosa simula una respuesta rara. */
+  incidencias: [] as unknown,
   /** Campos con los que se sobrescribe la respuesta de `/api/integrations/info`. */
   infoOverride: {} as Record<string, unknown>,
   /** Si es true, los dominios nuevos nacen con la propiedad pendiente (como Mailway). */
@@ -495,6 +497,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   const forbidden = () => json(403, { error: 'No tienes permiso para hacer esto.', code: 'forbidden' });
   let m: RegExpMatchArray | null;
 
+  if (path === '/api/alerts' && method === 'GET') return json(200, { alerts: mw.incidencias });
   if (path === '/api/integrations/info' && method === 'GET') {
     // Como Mailway 1.1: declara `cloudflareSoloCrear` (el DNS automático solo
     // crea lo que falta). Para simular uno anterior, `mw.infoOverride` con
