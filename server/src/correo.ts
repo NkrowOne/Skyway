@@ -371,8 +371,8 @@ type ResultadoMailway =
       reintentable: boolean;
       /**
        * Mailway ha respondido que NO lo ha enviado (`status: 'failed'`: su motor de correo lo rechazó o
-       * no estaba). Repetirlo contra Mailway no sirve (devolvería el mismo resultado guardado), pero por
-       * SMTP no hay riesgo de duplicarlo.
+       * no estaba). Repetirlo enseguida contra Mailway daría el mismo resultado, pero por SMTP no hay
+       * riesgo de duplicarlo.
        */
       respaldo?: boolean;
       /** Puede haber salido: la petición llegó, pero no hay una respuesta que lo confirme. */

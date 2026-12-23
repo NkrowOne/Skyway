@@ -29,7 +29,7 @@ export function ListaRobinson() {
           <h2 className="text-base font-semibold">Lista Robinson</h2>
           {d && <StatusBadge tone={d.problema ? 'err' : d.configurada ? 'ok' : 'neutral'} label={d.problema ? 'Con errores' : d.configurada ? 'Conectada' : 'Sin configurar'} />}
         </div>
-        <p className="mt-0.5 text-xs leading-5 text-subtle">Se consulta antes de escribir a un negocio cuyo titular es una persona. Si está inscrito, no se le escribe.</p>
+        <p className="mt-0.5 text-xs leading-5 text-subtle">Skyway consulta esta lista antes de enviar un correo a un negocio cuyo titular es una persona física. Si la dirección está inscrita, el correo no se envía.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se ha podido cargar la Lista Robinson" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -82,7 +82,7 @@ function Formulario({ estado }: { estado: EstadoRobinson }) {
         onConfirm={() => quitar.mutate()}
         loading={quitar.isPending}
         title="Eliminar las claves de la Lista Robinson"
-        message="No se podrá escribir a ningún negocio cuyo titular sea una persona. Las consultas ya hechas se conservan."
+        message="Sin estas claves, no se enviarán correos a negocios cuyo titular sea una persona física. Las consultas ya realizadas se conservan."
         confirmLabel="Eliminar claves"
       />
       {estado.problema && (
@@ -98,7 +98,7 @@ function Formulario({ estado }: { estado: EstadoRobinson }) {
           </a>
           .
         </li>
-        <li>Copia aquí la clave de acceso y el secreto. Si generas otros, los anteriores dejan de valer.</li>
+        <li>Copia aquí la clave de acceso y el secreto. Si generas otros, los anteriores dejan de ser válidos.</li>
       </Pasos>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Clave de acceso">
@@ -108,7 +108,7 @@ function Formulario({ estado }: { estado: EstadoRobinson }) {
           <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={ejemplo('Secreto')} value={secreto} onChange={(e) => setSecreto(e.target.value)} />
         </Field>
       </div>
-      <p className="text-xs leading-5 text-subtle">Se guardan cifradas y no se vuelven a mostrar.</p>
+      <p className="text-xs leading-5 text-subtle">Las dos claves se guardan cifradas y no vuelven a mostrarse.</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" type="submit" loading={guardar.isPending} disabled={!completas}>
           Comprobar y guardar

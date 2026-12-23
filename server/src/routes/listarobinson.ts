@@ -18,8 +18,8 @@ import { anotarCaptacion, captacionOAdmin } from './captacion';
 
 const clavesSchema = z
   .object({
-    claveAcceso: z.string().trim().regex(/^A[A-Z0-9]{15,127}$/, 'La clave de acceso empieza por «AKIA» y solo lleva mayúsculas y números.'),
-    secreto: z.string().trim().regex(/^[A-Za-z0-9/+=]{30,128}$/, 'El secreto no es válido: cópialo entero, sin espacios.'),
+    claveAcceso: z.string().trim().regex(/^A[A-Z0-9]{15,127}$/, 'La clave de acceso empieza por «AKIA» y solo contiene mayúsculas y números.'),
+    secreto: z.string().trim().regex(/^[A-Za-z0-9/+=]{30,128}$/, 'El secreto no es válido. Copia el texto completo, sin espacios.'),
   })
   .strict();
 
