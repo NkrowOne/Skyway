@@ -58,10 +58,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck -S warning scripts/escudo/*.sh escudo/crowdsec/arranque.sh escudo/*.sh
+      - run: shellcheck -S warning scripts/escudo/*.sh scripts/red/*.sh escudo/crowdsec/arranque.sh escudo/*.sh
       - run: bash scripts/escudo/verificar-complemento.sh
       - run: bash scripts/escudo/prueba-real.sh
       - run: sudo bash scripts/escudo/prueba-ipv6.sh
+      - run: sudo apt-get install -y -q radvd > /dev/null && sudo env PRUEBA_RED=si bash scripts/red/prueba-ipv6-fija.sh
 
   # Cada pantalla del panel en el móvil y en la tableta, con datos largos (scripts/pantallas/).
   pantallas:
