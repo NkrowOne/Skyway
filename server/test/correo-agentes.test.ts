@@ -243,7 +243,9 @@ describe('avisos automáticos', () => {
     expect(r.json.texto).toContain('[enlace a cloudflare.com]');
     expect(r.json.texto).toMatch(/2026-12-22/);
     expect(r.json.texto).toContain('25 GB, 12,50 €');
-    expect(r.body).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
+    // Sin el identificador ni la hora: sus cifras cambian en cada prueba y pueden contener «913».
+    const { id: _id, recibidaAt: _hora, ...contenido } = r.json;
+    expect(JSON.stringify(contenido)).not.toMatch(/482|913|mi clave|reset\?|abcDEF|0055c1|ana@|600 123/);
     expect(ia.peticiones).toHaveLength(0);
   });
 
