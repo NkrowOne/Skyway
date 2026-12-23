@@ -54,6 +54,8 @@ export class IaInternaError extends Error {
   constructor(
     readonly code: MotivoParada | 'clave_rechazada' | 'sin_respuesta' | 'no_valida',
     message: string,
+    /** La IA se ha negado a contestar: no es una respuesta mal hecha. */
+    readonly negativa = false,
   ) {
     super(message);
   }
@@ -226,7 +228,7 @@ export async function preguntarJson(p: { sistema: string; mensaje: string; image
     throw new IaInternaError('sin_respuesta', `La IA no ha respondido${estado}.`);
   }
   apuntarGasto(r, enUso.origen);
-  if (r.stop_reason !== 'end_turn') throw new IaInternaError('no_valida', `La IA no ha dado una respuesta que se pueda usar (${r.stop_reason ?? 'sin motivo'}).`);
+  if (r.stop_reason !== 'end_turn') throw new IaInternaError('no_valida', `La IA no ha dado una respuesta que se pueda usar (${r.stop_reason ?? 'sin motivo'}).`, r.stop_reason === 'refusal');
   try {
     return JSON.parse(r.content.map((b) => (b.type === 'text' ? b.text : '')).join(''));
   } catch {
