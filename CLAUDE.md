@@ -141,6 +141,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
   cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
   orden, un mensaje de error ni el registro.
+- **Escudo de las webs** ([docs/ESCUDO.md](docs/ESCUDO.md)): las webs van sin
+  el proxy de Cloudflare (los bloqueos de LaLiga lo tumban) y las protegen un
+  tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
+  aplica a todo el 443: nada de lo que falle en él puede cerrar la entrada
+  de las webs (`escudo/arranque-traefik.sh`). Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
 - **Segunda contraseña de las copias** (`scripts/copias/segunda-contrasena.sh`,
   `docs/COPIAS.md` §9.4): solo con la sesión del navegador y la contraseña de la cuenta,
   nunca con una clave; se audita y se avisa siempre. El servidor no la guarda, y va a
@@ -305,6 +310,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
   factura o del presupuesto (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
   nombre ni el importe del recomendado. No envían correos.
+- **Respuestas del panel** (`respuestamarca.ts`): lo que una persona contesta desde el
+  panel (Respuestas, Solicitudes) lleva siempre la plantilla de Nubimio y tiene vista
+  previa (Eduardo, 23-12-2026). Una pantalla nueva usa `respuestaDeMarca` y
+  `vistaDeRespuesta`, nunca un `mailto:` ni un HTML propio.
 - **Correos preparados** (`correospreparados.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md)
   §6.5): un correo suelto se envía solo con la sesión del navegador, con la huella de
   lo revisado y una sola vez. No abras el envío a un token ni a `RUTAS_GESTION`, y no

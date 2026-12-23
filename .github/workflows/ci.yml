@@ -48,6 +48,20 @@ jobs:
           TRAEFIK_BIN="$RUNNER_TEMP/traefik" npm run test -w server -- test/visitas-traefik.test.ts test/medicion-traefik.test.ts
       - run: npm run build
 
+  escudo:
+    # Todas las webs pasan por el escudo: una versión nueva de Traefik o de
+    # CrowdSec no se fusiona sin probarlo con contenedores reales.
+    name: escudo de las webs con Traefik y CrowdSec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck -S warning scripts/escudo/*.sh escudo/crowdsec/arranque.sh escudo/*.sh
+      - run: bash scripts/escudo/verificar-complemento.sh
+      - run: bash scripts/escudo/prueba-real.sh
+
   # Cada pantalla del panel en el móvil y en la tableta, con datos largos (scripts/pantallas/).
   pantallas:
     name: Pantallas en el móvil

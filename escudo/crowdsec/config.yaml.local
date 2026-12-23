@@ -1,0 +1,10 @@
+# Se suma al config.yaml de la imagen. Solo avisos y errores, en los tres
+# registros de CrowdSec: los de Docker van a disco y, con el nivel normal,
+# llevarían la IP de cada visitante cortado.
+common:
+  log_level: warning
+db_config:
+  log_level: warning
+api:
+  server:
+    log_level: warning

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Mail, Package, Phone, Trash2 } from 'lucide-react';
+import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Package, Phone, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { coincide } from '../busqueda';
 import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorFiltro, SelectorOrden, useBusqueda, useOrden } from '../components/listas';
@@ -336,9 +336,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Correo electrónico</dt>
             <dd className="mt-0.5 break-all text-sm">
-              <a href={`mailto:${r.email}`} className="inline-flex items-center gap-1 text-acc-soft hover:underline">
-                <Mail size={12} aria-hidden /> {r.email}
-              </a>
+              {r.email}
             </dd>
           </div>
           <div className="min-w-0">

@@ -51,12 +51,15 @@ panel() { docker exec skyway curl -fsS -m 3 http://127.0.0.1:4000/api/health; }
 # Traefik contesta 404 a un nombre que no conoce: la entrada está abierta.
 entrada() { [[ "$(docker exec skyway curl -s -m 3 -o /dev/null -w '%{http_code}' -H 'Host: nadie.invalid' http://skyway-traefik/)" == 404 ]]; }
 registro_nuevo() { docker exec skyway sh -c 'test -e /registro-visitas/accesos.log && ! grep -q prueba-de-reinicio /registro-visitas/accesos.log && ! ls /registro-visitas | grep -q contando'; }
+# El escudo de las webs corta un ataque de prueba (docs/ESCUDO.md).
+escudo() { docker exec skyway-traefik sh /escudo/sonda.sh; }
 suelto() { docker run -d --name "$1" --restart unless-stopped --entrypoint sleep "$IMAGEN" 3600 >/dev/null; }
 
 echo "== Skyway y Traefik, en marcha"
 componer up -d --no-build
 esperar 90 "el panel responde" panel
 esperar 30 "la entrada responde" entrada
+esperar 120 "el escudo protege" escudo
 
 echo "== Uno parado a propósito, otro que Docker cree parado y otro normal"
 for c in "${SUELTOS[@]}"; do suelto "$c"; done
@@ -79,6 +82,7 @@ esperar 60 "Docker responde" docker info
 esperar 30 "Traefik vuelve por su cuenta" en_marcha skyway-traefik
 esperar 60 "el panel responde" panel
 esperar 30 "la entrada responde" entrada
+esperar 120 "el escudo vuelve a proteger" escudo
 esperar 20 "vuelve el normal" en_marcha reinicio-normal
 esperar 90 "Skyway enciende el que Docker daba por parado" en_marcha reinicio-marcado
 if en_marcha reinicio-parado; then fallo "se ha encendido el que estaba parado a propósito"; fi

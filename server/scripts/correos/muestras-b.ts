@@ -7,6 +7,7 @@
  */
 import type { BrandMail } from '../../src/brandmail';
 import { correoPrimerosPasos } from '../../src/correobienvenida';
+import { respuestaDeMarca } from '../../src/respuestamarca';
 
 type Antes = {
   heading: string;
@@ -611,5 +612,15 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       ],
       action: { label: 'Pagar con tarjeta', url: 'https://checkout.stripe.com/c/pay/cs_ejemplo' },
     },
+  },
+
+  // ---------------------------------------------- respuestamarca.ts
+  {
+    id: 'respuesta-panel',
+    titulo: 'Respuesta escrita en el panel de Nubimio (negocio o cliente)',
+    msg: respuestaDeMarca(
+      'Re: Una web para Panadería Luna',
+      'Hola, Laura:\n\nGracias por tu respuesta. Aquí tienes el presupuesto de tu nueva web:\nhttps://nubimio.com/presupuesto/ejemplo-57FfvooAo3DP5gXgj2_49ZRe5SEvzaKTFH20DghIqKs\n\nPodrás indicar tus datos de facturación al aceptar el presupuesto. El precio incluye una ronda de ajustes de textos, fotografías y horario.\n\n¡Un saludo!\nEduardo Rubio\nNubimio',
+    ),
   },
 ];

@@ -29,8 +29,8 @@ const STATUS_META: Record<DomainCheck['status'], { label: string; tone: Tone }> 
   ok: { label: 'Configurado', tone: 'ok' },
   no_record: { label: 'Esperando DNS', tone: 'warn' },
   wrong_ip: { label: 'Apunta a otra IP', tone: 'err' },
-  // Información y no aviso: el proxy de Cloudflare es la forma recomendada de
-  // servir la web. Solo falta saber a dónde lleva el tráfico, que desde fuera
+  // Información y no aviso: la web funciona con el proxy de Cloudflare.
+  // Solo falta saber a dónde lleva el tráfico, que desde fuera
   // no se ve (a un administrador se le comprueba con la API de Cloudflare
   // cuando su token ve la zona, y entonces sale «Configurado»).
   cloudflare_proxy: { label: 'Proxy de Cloudflare', tone: 'info' },
@@ -1200,13 +1200,12 @@ export default function DomainsEditor({
       {isAdmin && cloudflare.data?.configured && (
         <p className="flex items-start gap-1.5 text-xs text-subtle">
           <Cloud size={12} className="mt-0.5 shrink-0" aria-hidden />
-          {/* Misma regla que el servidor: el registro lleva el proxy solo con
-              HTTPS. El de un dominio guardado se cambia en su detalle, y con
-              el DNS correcto ese detalle no se abre por sí mismo: la nota dice
+          {/* El proxy de un dominio guardado se cambia en su detalle, y con el
+              DNS correcto ese detalle no se abre por sí mismo: la nota dice
               dónde está. */}
           <span>
             {tls
-              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A con el proxy activado. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
+              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A directo a este servidor, sin el proxy de Cloudflare. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro servidor, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
               : 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A sin proxy: el proxy de Cloudflare requiere HTTPS. Un registro existente no se modifica; si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'}
           </span>
         </p>

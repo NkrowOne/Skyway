@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.80.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.81.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -279,6 +279,8 @@ server/src/
                         cliente (`setClientPlan`), para el aprovisionamiento y «Lanzar cliente», y sus buzones contratados
   buzonescontratados.ts cuántos buzones paga cada cuenta, su envío a Mailway y el buzón adicional que le corresponde
                         (§6.6; esquema en `buzonescontratadosesquema.ts`)
+  respuestamarca.ts     lo que se contesta desde el panel, siempre con la plantilla de Nubimio, y su vista previa (§6.9.2)
+  respuestasolicitud.ts contestar por correo una solicitud (§6.9.1)
   correospreparados.ts  correos sueltos que se revisan en el panel y se envían una sola vez (§6.5; esquema en
                         `correospreparadosesquema.ts`)
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
@@ -1224,7 +1226,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca al terminar: si Skyway se reinicia a mitad, el aviso sale en la tarea periódica, hasta 3 días después). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
-| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se borra a los 12 meses y el asunto se vacía a los 30 días (`plazos.ts`) |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se borra a los 12 meses y el asunto se vacía a los 30 días (`plazos.ts`) |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
 | `recovery_codes` | códigos de recuperación de la cuenta (§4): `id`, `user_id` (cae en cascada con el usuario), `code_hash` (único; el código nunca se guarda), `created_at`, `used_at`. Generar una tanda nueva sustituye la anterior; `revocarCredencialesDeUsuario` los borra junto con los tokens y las llaves de acceso |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
@@ -2576,7 +2578,9 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
 - Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
   publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
   recursos con huella en el nombre (`app-3f9a1c2b.js`), que van con un año e
-  `immutable`. `gzip` para texto, `X-Content-Type-Options: nosniff`, tipos MIME
+  `immutable`, y las imágenes y letras sin huella: diez minutos y, durante un
+  día, la guardada mientras se pide la nueva (`stale-while-revalidate`). Una foto
+  sustituida con el mismo nombre se ve, como tarde, en la segunda visita. `gzip` para texto, `X-Content-Type-Options: nosniff`, tipos MIME
   propios (también `.mjs`, `.avif`, `.webmanifest`, `.wasm`) y UTF-8 en texto.
 - `auth: {user, hash}`: autenticación básica de nginx para toda la web. Se
   guarda el hash `$6$` de crypt (`cryptsha512.ts`, el formato que nginx
@@ -2884,8 +2888,8 @@ publicar hasta pulsar «Publicar».
   primeros minutos, después cada minuto y hasta 30 minutos, solo con la pestaña
   visible y con el intervalo alargado según el número de dominios para no pasar
   de 20 comprobaciones por minuto (el tope del servidor es 30).
-  **Proxy de Cloudflare** (nube naranja), la forma recomendada de servir una
-  web: desde fuera, un dominio con el proxy solo resuelve a IP de Cloudflare.
+  **Proxy de Cloudflare** (nube naranja), para emergencias (lo normal es
+  ir directo al servidor, ver `docs/ESCUDO.md`): desde fuera, un dominio con el proxy solo resuelve a IP de Cloudflare.
   Para el administrador, si la zona está en su Cloudflare, se pregunta a la API
   (solo lectura) a dónde lleva el registro: si apunta a este servidor la fila
   dice «Configurado» con el proxy y, con HTTPS, se pide la portada a través de
@@ -3635,7 +3639,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
-  `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
+  `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`,
   `services_active`, `ai_key`, `invite`, `password`, `preparado` y `test`; `brand` si quien envía
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
 - **Aviso de un correo sin enviar** (`sendBrandMail`): si un correo a un cliente
@@ -3953,7 +3957,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Facturas | listar, generar y crear en una cuenta; `PATCH`/`DELETE /api/invoices/:id`, su PDF, enviarla por correo y rectificarla. Sin el enlace de pago de Stripe. |
 | Contabilidad | `GET`/`PUT /api/billing/profile` (con el límite de arriba), `GET`/`PUT /api/billing/automation`, `GET /api/accounting/summary`, `…/invoices` y `…/export.csv`. |
 | Presupuestos | todo su ciclo (`/api/quotes*`: crear, previsualizar, ajustes, cambiar, enviar, duplicar, cancelar, aceptar, factura del resto, activar lo recurrente, registrar el pago y PDF). |
-| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id` y `POST /api/requests/:id/quote`. |
+| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id`, `POST /api/requests/:id/quote` y, para contestarla por correo con la plantilla de Nubimio (`respuestasolicitud.ts`), `POST /api/requests/:id/vista` (`{ texto? }` → `{ html }`, no envía nada) y `POST /api/requests/:id/responder` (`{ texto }`): solo una persona con su sesión y solo a la dirección de la solicitud. `respondidaAt` dice cuándo se contestó por última vez. |
 | Altas | `POST /api/clients/onboard` (sin `ai`), `GET /api/launch/options`, `POST /api/launch` y los trabajos de aprovisionamiento (listar, reintentar, cancelar). |
 | Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
 | IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |
@@ -4128,6 +4132,11 @@ sesiones de agente no pueden ver datos personales de los clientes:
   remitente que no se ha podido comprobar. A quien está de baja tampoco, salvo
   con `excepcionBaja`: la persona confirma que pide una confirmación, pregunta por
   sus datos, se queja o ha vuelto a escribir (Legal), y queda en la auditoría.
+- Toda respuesta sale con la plantilla de Nubimio (Eduardo, 23-12-2026): cabecera,
+  el texto tal como se ha escrito y el pie con la dirección y los textos legales
+  (`respuestamarca.ts`). No se elige y vale para cualquier buzón. Conserva el hilo
+  (`In-Reply-To` y `References`) y lleva su versión en texto. `…/vista` devuelve el
+  mismo HTML que se envía, con las imágenes dentro.
 - Ninguna ruta contesta por su cuenta: el texto es una sugerencia
   (`respuestaspanel.ts`). A un negocio interesado se le añade el enlace de su
   presupuesto, si ya está enviado, y firma el titular de «Remitente y dominios».
@@ -4137,6 +4146,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
 | `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `POST /api/captacion-admin/respuestas/:id/vista` | Una persona: `{ texto? }` → `{ html }`, el correo como lo recibirá. Sin `texto`, el de la respuesta sugerida. No envía nada. |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
@@ -4607,7 +4617,8 @@ seguir: repetir no duplica nada.
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
   Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
   desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
-  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente. Si al pedirlo se ha
+  retirado DNSSEC, la respuesta lleva `dnssecRetirado: true` y quien envía el código avisa de la espera de 48 horas.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
@@ -4781,6 +4792,16 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
     reintenta. Cloudflare: también apagada (`auto_renew: false`, que es como nace
     cada registro). Su API no renueva a demanda.
+  - DNSSEC (`dnssec.ts`): activado en todos los dominios registrados con Nubimio.
+    El cliente lo desactiva o lo activa en su Área (`…/dominios/:id/dnssec`). En
+    Cloudflare basta con la zona; en Dondominio, Skyway publica y retira el DS
+    (`domain/dnsseccreate`, `domain/dnssecdelete`), siempre con la zona firmada al
+    menos una hora antes. Los que ya existían se activan de uno en uno, con una hora
+    entre ellos. Después se comprueba que el dominio se valida: si no, se retira, se
+    avisa y no se activa ninguno más en una semana. Se retira también al pedir el
+    código de traslado y cuando la cuenta se queda sin servicios, porque con él
+    puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
+    registrador necesita «Zone → DNS → Edit».
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con
@@ -6276,14 +6297,11 @@ hay token, para cada dominio que **escribe esa petición**:
    otro sitio → `conflict` (crear el A cambiaría a dónde va hoy el tráfico);
    si es el del padre y ya apunta a la IP → `kept`.
 4. Si no, se crea un A hacia la IP (TTL automático, comentario «Skyway») →
-   `created`. Con HTTPS configurado (correo de Let's Encrypt), con el proxy de
-   Cloudflare (`proxied: true`): Let's Encrypt valida igualmente porque
-   Cloudflare deja pasar `/.well-known/acme-challenge/` hasta el servidor. Sin
-   HTTPS, sin proxy (`proxied: false`): Cloudflare solo podría entregar la web
-   en el modo «Flexible». Tampoco en un nombre que no cubre el certificado
-   gratuito de Cloudflare (la zona y un nivel de subdominio):
-   `api.tienda.ejemplo.com` daría un error de certificado con el proxy
-   (`cubiertoPorCertificadoCloudflare`). Un A que ya existía no se toca, tenga o no el proxy
+   `created`. Siempre sin el proxy de Cloudflare (`proxied: false`,
+   `PROXY_AL_CREAR`): los bloqueos de LaLiga en España tumban las IP de
+   Cloudflare, que comparten muchas webs. La protección la pone el escudo de
+   Traefik (`docs/ESCUDO.md`) y el proxy se activa a mano en un dominio durante
+   un ataque. Un A que ya existía no se toca, tenga o no el proxy
    (`kept` lo dice).
 
 Sin IP del servidor (Ajustes o autodetectada) → `skipped` sin llamar a
@@ -6324,10 +6342,9 @@ registros, el proxy y los avisos; la confirmación
 responde 409 sin tocar nada. El cambio va en **un solo lote atómico** de
 Cloudflare (`/dns_records/batch`: borrados y alta, o nada). También se retiran
 los AAAA del hosting anterior (con ellos, los visitantes con IPv6 y Let's
-Encrypt seguirían llegando allí); el A nuevo sigue la regla del DNS automático
-(con el proxy de Cloudflare si la plataforma tiene HTTPS y el certificado
-gratuito de Cloudflare cubre el nombre; la revisión lo dice en `proxied`) y la
-revisión avisa si el anterior tenía el proxy y el nuevo no lo llevará. Nunca se reemplazan el
+Encrypt seguirían llegando allí); el A nuevo va sin el proxy de
+Cloudflare, como el del DNS automático (`proxied` en la revisión), y la
+revisión avisa si el anterior lo tenía. Nunca se reemplazan el
 dominio del panel (`SKYWAY_DOMAIN`), el `rootDomain`, los nombres de Mailway
 (actuales, anteriores, publicados o de marca blanca) ni un nombre reservado a
 otro proyecto; nunca MX, TXT ni otros nombres. Lo borrado se guarda en
