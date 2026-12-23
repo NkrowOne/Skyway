@@ -138,7 +138,7 @@ export function admitidaEnEspera(metodo: string, patron: string, esAdministrador
 /** Lo que se contesta a lo que no se admite. Stripe y otros programas repiten un 503 más tarde. */
 export const RECHAZO_EN_ESPERA = {
   error:
-    'Este servidor está en espera y no guarda cambios. Si se acaba de cambiar de servidor, vuelve a intentarlo en unos minutos.',
+    'Este servidor está en espera y no guarda cambios. Si hay un cambio de servidor en curso, vuelve a intentarlo en unos minutos.',
   code: 'en_espera',
 } as const;
 export const REINTENTAR_EN_S = 300;

@@ -135,8 +135,8 @@ export function cuandoActivo(trabajo: () => unknown): void {
 
 const DETALLE_MOTIVO: Record<MotivoEspera, string> = {
   restauracion: 'restaurado desde una copia',
-  mudanza: 'cerrado para mudarse a otro servidor',
-  otro_servidor: 'otro servidor atiende el nombre del panel',
+  mudanza: 'cerrado por el traslado a otro servidor',
+  otro_servidor: 'el dominio del panel apunta a otro servidor',
 };
 
 let estabaEnEspera: boolean | null = null;
@@ -152,13 +152,13 @@ function revisarCambio(): void {
   if (espera && antes === false) {
     auditSystem('servidor_en_espera', DETALLE_MOTIVO[espera.motivo]);
     if (espera.motivo === 'otro_servidor') {
-      const nombre = primaryPanelDomain() ?? 'el nombre del panel';
+      const dominio = primaryPanelDomain() ?? 'del panel';
       fireAlert({
         severity: 'critical',
         type: 'servidor_en_espera',
         title: 'Este servidor ha pasado a espera',
-        message: `Otro servidor de Skyway atiende ${nombre}. Este ha dejado de cobrar, facturar, renovar dominios y enviar correos para no repetir el trabajo del otro.`,
-        explanation: `Si te has mudado de servidor, es el resultado previsto: comprueba el nuevo y apaga este. En caso contrario, revisa a qué dirección apunta ${nombre} y, cuando llegue a este servidor, actívalo desde el panel.`,
+        message: `El dominio ${dominio} apunta a otro servidor de Skyway. Este ha detenido los cobros, las facturas, la renovación de dominios y los correos para no duplicarlos.`,
+        explanation: `Si has cambiado de servidor, es el comportamiento previsto: comprueba el nuevo y apaga este. En caso contrario, corrige la dirección del dominio ${dominio} y, cuando vuelva a apuntar a este servidor, actívalo desde el panel.`,
         dedupeKey: DEDUPE,
         aunEnEspera: true,
       });
@@ -178,14 +178,14 @@ export function impedimentoParaActivar(atiende: Atiende, sinComprobar: boolean):
   if (atiende.quien === 'otro') {
     return {
       code: 'otro_servidor',
-      error: `Otro servidor atiende todavía ${nombre}. Cambia antes la dirección del dominio y espera a que llegue a este servidor.`,
+      error: `El dominio ${nombre} apunta todavía a otro servidor. Cambia antes su dirección y espera a que llegue a este.`,
     };
   }
   if (atiende.quien !== 'este' && !sinComprobar) {
     return {
       code: 'sin_comprobar',
       error: nombre
-        ? `No se ha podido comprobar qué servidor atiende ${nombre}. Activa este solo si el anterior está apagado.`
+        ? `No se ha podido comprobar a qué servidor apunta el dominio ${nombre}. Activa este solo si el anterior está apagado.`
         : 'Este servidor no tiene dominio del panel y no se puede comprobar si hay otro en marcha. Actívalo solo si el anterior está apagado.',
     };
   }

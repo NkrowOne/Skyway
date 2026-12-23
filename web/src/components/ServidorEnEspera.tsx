@@ -15,8 +15,8 @@ interface EstadoEspera {
 
 const MOTIVO: Record<Espera['motivo'], string> = {
   restauracion: 'Restaurado desde una copia.',
-  mudanza: 'Cerrado para mudarse a otro servidor.',
-  otro_servidor: 'Otro servidor atiende el panel.',
+  mudanza: 'Cerrado por el traslado a otro servidor.',
+  otro_servidor: 'El dominio del panel apunta a otro servidor.',
 };
 
 /**
@@ -33,7 +33,8 @@ export default function ServidorEnEspera({ espera, isAdmin }: { espera: Espera; 
       {isAdmin ? (
         <>
           <p className="min-w-0 flex-1 basis-64">
-            <strong className="font-semibold">Servidor en espera.</strong> {MOTIVO[espera.motivo]} No cobra, no factura y no envía correos.
+            <strong className="font-semibold">Servidor en espera.</strong> {MOTIVO[espera.motivo]} Los cobros, las facturas, las renovaciones y los
+            correos están detenidos.
           </p>
           <Button size="sm" variant="outline" onClick={() => setAbierto(true)}>
             Activar este servidor
@@ -41,7 +42,7 @@ export default function ServidorEnEspera({ espera, isAdmin }: { espera: Espera; 
           {abierto && <Activar onClose={() => setAbierto(false)} />}
         </>
       ) : (
-        <p className="min-w-0 flex-1">Cambio de servidor en curso. Puedes consultar el panel, pero todavía no guarda cambios.</p>
+        <p className="min-w-0 flex-1">Cambio de servidor en curso. Puedes consultar el panel, pero por ahora no se guardan los cambios.</p>
       )}
     </div>
   );
@@ -77,7 +78,7 @@ function Activar({ onClose }: { onClose: () => void }) {
         title={titulo}
         message={
           comprobado
-            ? `${datos.dominio} ya llega a este servidor. Al activarlo, vuelven los cobros, las facturas, las renovaciones y los correos a clientes.`
+            ? `El dominio ${datos.dominio} ya apunta a este servidor. Al activarlo, se reanudan los cobros, las facturas, las renovaciones y los correos a clientes.`
             : (datos.impedimento?.error ?? 'Activa este servidor solo si el anterior está apagado.')
         }
         confirmLabel="Activar servidor"
