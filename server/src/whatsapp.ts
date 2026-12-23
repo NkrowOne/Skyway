@@ -741,7 +741,7 @@ function altaDeCuenta(ws: WorkspaceRow, altaId: string): AltaRow {
 
 /** Correo de la cuenta en Mailway, con los recursos comprobados contra ella. Sin correo: `no_encontrado`. */
 async function correoDeLaCuenta(ws: WorkspaceRow) {
-  if (!admiteBuzones(ws.id)) throw new WhatsappError(409, 'correo_en_area', 'Los buzones se gestionan en tu Área de clientes, en «Correo».');
+  if (!admiteBuzones(ws.id)) throw new WhatsappError(409, 'correo_en_area', 'Tus buzones se gestionan en tu Área de clientes, en «Correo».');
   let v;
   try {
     v = await vistaCorreoCuenta(ws.id, { canManage: true });
@@ -817,7 +817,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
-      return `¿Envío este cambio al equipo de Nubimio?\n«${recortado(String(params.texto), 600)}»\n${String(params.texto).includes(DATO_RETIRADO) ? 'Por seguridad, he retirado un número de cuenta, de tarjeta o de documento de identidad.\n' : ''}Si tiene un coste adicional, recibirás antes el presupuesto.`;
+      return `¿Envío este cambio al equipo de Nubimio?\n«${recortado(String(params.texto), 600)}»\n${String(params.texto).includes(DATO_RETIRADO) ? 'Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.\n' : ''}Si tiene un coste adicional, recibirás antes el presupuesto.`;
     }
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));

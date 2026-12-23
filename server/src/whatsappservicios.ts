@@ -177,7 +177,7 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
   }
   registrarIntento('documento', ws.id);
   const r = inv ? await sendInvoiceEmail(inv, { manual: true }) : await reenviarPresupuesto(q!);
-  if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Perdona, ahora no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
+  if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Perdona, no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
   return { texto: `¡Hecho! Te he enviado ${nombre} en PDF a ${correoEnmascarado(destino)}.` };
 }
 
