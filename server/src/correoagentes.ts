@@ -308,8 +308,8 @@ function taparClientes(texto: string): string {
     .map((x) => limpiar(x.n).replace(/\s+/g, ' '))
     .filter((x) => x.length >= 3 && enLlano(x) !== 'nubimio')
     .sort((a, b) => b.length - a.length);
-  // Aunque su ficha ya no exista o haya cambiado de nombre.
-  let t = limpiar(texto).replace(/^(· )?[^\n]{1,300}(?= ha respondido a la propuesta)/gm, '$1[negocio]');
+  // Aunque su ficha ya no exista o haya cambiado de nombre: los titulares de `textoAviso`.
+  let t = limpiar(texto).replace(/^(· )?[^\n]{1,300}(?= (?:ha respondido a la propuesta|quiere seguir adelante|pide información|pide cambios en su propuesta|necesita ayuda|ha enviado una queja|pregunta por sus datos|no quiere más mensajes)(?![\p{L}]))/gmu, '$1[negocio]');
   const minus = t.toLowerCase().replace(/\s+/g, ' ');
   for (const x of nombres) {
     if (!minus.includes(x.toLowerCase())) continue;
