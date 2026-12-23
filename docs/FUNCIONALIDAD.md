@@ -4386,7 +4386,7 @@ seguir: repetir no duplica nada.
   programa `aviso-cookies.js` y los párrafos del aviso legal, y se activa
   `config.pruebaCookies`. Todo va entre marcas `nubimio:cookies`, así que repetirlo no
   duplica nada. `rehacerCookies` lo pone al día y despliega la web cuando el negocio
-  elige o quita su ficha, o la administración apaga las reseñas. Con una profesión
+  elige o quita su ficha, o la administración cambia la clave o apaga las reseñas. Con una profesión
   regulada no hay aviso al entrar: el mapa solo se carga con su botón, y no caben las
   reseñas. La pieza y sus textos son del kit de skyway-tools (`server/cookies/ORIGEN.json`
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de

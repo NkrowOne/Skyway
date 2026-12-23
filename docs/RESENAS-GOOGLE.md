@@ -20,9 +20,9 @@ qué ficha es la del negocio, la clave de Google Maps y el límite de usos.
 
 Sin cualquiera de las tres, la web no muestra nada.
 
-Al publicar una web en serie con el apartado, el segundo paso se hace solo. El aviso
-de cookies se añade al elegir la ficha y se quita al retirarla (`rehacerCookies`, en
-`altaweb.ts`): en cada caso, la web se despliega de nuevo.
+Al publicar una web en serie con el apartado, el primer paso es automático. El aviso
+de cookies se añade cuando están las tres y se quita al faltar alguna
+(`rehacerCookies`, en `altaweb.ts`): en cada caso, la web se despliega de nuevo.
 
 ## Del enlace a la ficha
 

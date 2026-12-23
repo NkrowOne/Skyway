@@ -3,7 +3,7 @@
  * negocio, la elección de su ficha desde el Área de clientes y la clave de
  * Google Maps, que solo se escribe.
  */
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { AltaError, rehacerCookies } from '../altaweb';
@@ -26,6 +26,10 @@ const FALLO: Record<FalloEnlace, string> = {
 
 const enlaceSchema = z.object({ link: z.string().trim().min(1).max(3000) }).strict();
 const claveSchema = z.object({ key: z.string().trim().regex(CLAVE_MAPS_RE, 'La clave de Google Maps empieza por «AIza» y tiene 39 caracteres.') }).strict();
+
+/** El aviso de cookies sigue a las reseñas. Si no se puede cambiar ahora, nada de Google se carga sin permiso: no es un error de quien lo pide. */
+const avisoAlDia = (req: FastifyRequest, servicioId: string) =>
+  rehacerCookies(servicioId).catch((err) => req.log.warn({ err }, 'El aviso de cookies de la web no se ha actualizado'));
 
 function vista(s: ServiceRow) {
   const ficha = fichaDe(s.id);
@@ -89,8 +93,7 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
     if (!web) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
     if (quitarFicha(web.id)) {
       portalAudit(req, 'portal_resenas_quitada', { type: 'service', id: web.id, detail: web.name });
-      // La ficha ya no se usa: si el aviso no se puede quitar ahora, la web sigue siendo correcta.
-      await rehacerCookies(web.id).catch((err) => req.log.warn({ err }, 'El aviso de cookies de la web no se ha actualizado'));
+      await avisoAlDia(req, web.id);
     }
     return vista(web);
   });
@@ -114,6 +117,7 @@ export async function resenasAdminRoutes(app: FastifyInstance): Promise<void> {
     const body = claveSchema.safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? 'La clave no es válida.' });
     guardarClave(s.id, body.data.key);
+    await avisoAlDia(req, s.id);
     audit(req, 'resenas_clave_guardada', { type: 'service', id: s.id, detail: s.name });
     return estado();
   });
@@ -121,7 +125,10 @@ export async function resenasAdminRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/google-reviews/:id/key', { preHandler: requireSession }, async (req, reply) => {
     const s = web(req);
     if (!s) return reply.code(404).send({ error: NO_ESTA });
-    if (quitarClave(s.id)) audit(req, 'resenas_clave_eliminada', { type: 'service', id: s.id, detail: s.name });
+    if (quitarClave(s.id)) {
+      audit(req, 'resenas_clave_eliminada', { type: 'service', id: s.id, detail: s.name });
+      await avisoAlDia(req, s.id);
+    }
     return estado();
   });
 }

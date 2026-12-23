@@ -56,6 +56,8 @@ export interface SeccionAviso {
 }
 
 export interface ParrafoAviso {
+  /** Para los enlaces a este párrafo. */
+  id?: string;
   titulo?: string;
   texto: string;
   trozos?: Trozo[];
@@ -93,7 +95,7 @@ const sinPunto = (t: string) => t.trim().replace(/\.+$/, '');
  */
 export function seccionesAviso(d: DatosAviso, o: { visitas: boolean; cookies?: AjustesCookies }): SeccionAviso[] {
   const legales = o.cookies ? parrafosLegales(o.cookies) : { privacidad: [], condiciones: [], cesion: undefined };
-  const conTitulo = (apartados: typeof legales.privacidad): ParrafoAviso[] => apartados.flatMap(({ titulo, parrafos }) => parrafos.map((p) => parrafoDe(p, titulo)));
+  const conTitulo = (apartados: typeof legales.privacidad): ParrafoAviso[] => apartados.flatMap(({ titulo, id, parrafos }) => parrafos.map((p) => ({ ...parrafoDe(p, titulo), id })));
   const datos = [
     { nombre: 'Titular', valor: d.titular },
     { nombre: 'Nombre comercial', valor: d.nombreComercial },
@@ -223,7 +225,7 @@ export function paginaAviso(secciones: SeccionAviso[], nombre: string, portada: 
   const cuerpo = secciones
     .map((s, i) => {
       const datos = s.datos?.length ? `<ul>${s.datos.map((d) => `<li><strong>${esc(d.nombre)}:</strong> ${esc(d.valor)}</li>`).join('')}</ul>` : '';
-      return `<section><h2>${i + 1}. ${esc(s.titulo)}</h2>${datos}${s.parrafos.map((p) => `<p>${p.titulo ? `<strong>${esc(p.titulo)}.</strong> ` : ''}${textoHtml(p)}</p>`).join('')}</section>`;
+      return `<section><h2>${i + 1}. ${esc(s.titulo)}</h2>${datos}${s.parrafos.map((p) => `<p${p.id ? ` id="${esc(p.id)}"` : ''}>${p.titulo ? `<strong>${esc(p.titulo)}.</strong> ` : ''}${textoHtml(p)}</p>`).join('')}</section>`;
     })
     .join('\n');
   return `<!doctype html>

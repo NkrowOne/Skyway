@@ -151,8 +151,8 @@ export function configAviso(negocio: string, ajustes: AjustesCookies, politica: 
 /** For a `<script type="application/json">`: nothing in it can close the element. */
 export const comoJson = (config: ReturnType<typeof configAviso>): string => JSON.stringify(config).replace(/</g, "\\u003c");
 
-/** The table goes before the paragraphs. */
-export type Apartado = { titulo: string; parrafos: Trozo[][]; tabla?: Cookie[] };
+/** The table goes before the paragraphs. `id`: where a link of the site leads. */
+export type Apartado = { titulo: string; id?: string; parrafos: Trozo[][]; tabla?: Cookie[] };
 
 /** The cookie policy. The same for tú and usted. `tecnicas`: the ones of the site itself, such as the session of its panel. */
 export function politicaDe(negocio: string, ajustes: AjustesCookies, tecnicas: Cookie[] = []): Apartado[] {
@@ -276,6 +276,7 @@ export function parrafosLegales(ajustes: AjustesCookies): { privacidad: Apartado
             ? [
                 {
                   titulo: "Reseñas",
+                  id: "resenas",
                   parrafos: [
                     [
                       "Las reseñas se publican en Google, que decide cuáles se muestran y calcula la nota media. No las seleccionamos ni comprobamos que quien las escribe haya sido cliente ni en qué fecha. ",

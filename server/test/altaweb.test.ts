@@ -125,7 +125,7 @@ import { MAILWAY_SETTING, ensureClient, resetMailwayCaches, workspaceExternalRef
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
-import { guardarFicha, quitarFicha } from '../src/resenasgoogle';
+import { guardarClave, guardarFicha, quitarFicha } from '../src/resenasgoogle';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
@@ -876,12 +876,16 @@ describe('aviso de cookies de la web', () => {
 
     const despliegue = () => despliegues.servicios.filter((s) => s === id).length;
     const previos = despliegue();
+    // Sin la clave de Google no hay nada que mostrar.
     guardarFicha(id, 'ChIJN1t_tDeuEmsRUsoyG83frY4');
+    expect(await rehacerCookies(id)).toBe(false);
+    guardarClave(id, `AIza${'x'.repeat(35)}`);
     expect(await rehacerCookies(id)).toBe(true);
     expect(await rehacerCookies(id)).toBe(false);
     expect(despliegue()).toBe(previos + 1);
     expect(await leer(id, 'index.html')).toContain('data-cookies-ajustes');
     expect(await leer(id, 'cookies.html')).toContain('Google');
+    expect(await leer(id, 'aviso-legal.html')).toContain('<p id="resenas"><strong>Reseñas.</strong>');
     expect(getService(id)!.config).toMatchObject({ pruebaCookies: true });
 
     quitarFicha(id);
