@@ -215,6 +215,8 @@ clave de la aplicación.
 - **Pruebas:** `sudo bash scripts/copias/prueba-mudanza.sh` (un proyecto) y
   `sudo bash scripts/copias/prueba-mudanza-correo.sh --mailway <carpeta>` (el correo y el servidor
   entero) montan dos servidores completos en contenedores (`prueba-dos-servidores.sh`), hacen los
-  traslados y los cortan en cada paso. Cada una se puede pasar por partes: su cabecera las nombra. La
-  CI (`.github/workflows/mudanza.yml`) ejecuta la primera en los cambios de estos ficheros, y la
-  segunda cada semana y a mano.
+  traslados y los cortan en cada paso. Cada una se puede pasar por partes: su cabecera las nombra.
+  `bash scripts/copias/prueba-mudanza-avisos.sh` comprueba en segundos los avisos entre los dos
+  servidores: de otro intento, repetidos, atrasados o de otra pieza. La CI
+  (`.github/workflows/mudanza.yml`) ejecuta esta y la primera en los cambios de estos ficheros, y la
+  del correo y el servidor entero cada semana y a mano.

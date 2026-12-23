@@ -1099,8 +1099,8 @@ en el minuto 20.
   ejecuta como root, igual que las copias (`sudo bash
   scripts/copias/prueba-real.sh`), y la ejecuta la CI
   (`.github/workflows/copias.yml`).
-- `scripts/copias/mudanza*.sh` y sus pruebas (`prueba-mudanza.sh` y
-  `prueba-mudanza-correo.sh`): [MUDANZA.md](MUDANZA.md), §8.
+- `scripts/copias/mudanza*.sh` y sus pruebas (`prueba-mudanza*.sh`):
+  [MUDANZA.md](MUDANZA.md), §8.
 - `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
   Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
   cada PR que toca las copias, y con Mailway cada semana.
