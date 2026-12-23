@@ -458,6 +458,8 @@ export interface AlertRow {
   read_at: number | null;
   /** Despliegue correcto al que volvía el despliegue de la alerta (vuelta atrás), si lo era. */
   rollback_to?: string | null;
+  /** Cuándo la cerró una persona; vacío si se cerró al desaparecer la causa. */
+  dismissed_at?: number | null;
 }
 
 export interface AuditRow {

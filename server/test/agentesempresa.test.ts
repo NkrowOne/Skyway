@@ -92,6 +92,27 @@ it('de la captación, cuántos negocios hay en cada paso y ninguno en concreto',
   expect(x.texto).not.toMatch(/bar.prueba/i);
 });
 
+it('de las solicitudes, cuántas llegan y por dónde, sin decir de quién', async () => {
+  const pedida = (id: string, source: string, meta: object, hace = 0) =>
+    negocioRun("INSERT INTO requests (id, kind, source, name, email, message, meta, created_at, updated_at) VALUES (?, 'quote', ?, 'Ana Prueba', 'ana@cliente.test', 'Hola', ?, ?, 1)", id, source, JSON.stringify(meta), Date.now() - hace * 86_400_000);
+  pedida('req_1', 'web_form', { origen: 'Buscando en Google' });
+  pedida('req_2', 'web_form', { origen: 'Buscando en Google' }, 30);
+  pedida('req_3', 'web_form', { recomendacion: 'ana-prueba', origen: 'Buscando en Google' });
+  pedida('req_4', 'web_form', { origen: '<b>ana@cliente.test</b>' });
+  pedida('req_5', 'web_form', {});
+  pedida('req_6', 'portal', {});
+  const x = await pedir('/api/agentes/captacion');
+  expect(x.json.solicitudes).toMatchObject({ total: 5, semana: 4, ampliaciones: 1 });
+  expect(x.json.solicitudes.porOrigen).toHaveLength(4);
+  expect(x.json.solicitudes.porOrigen).toEqual(expect.arrayContaining([
+    { origen: 'Buscando en Google', total: 2 },
+    { origen: 'Recomendación de un cliente', total: 1 },
+    { origen: '…', total: 1 },
+    { origen: null, total: 1 },
+  ]));
+  expect(x.texto).not.toMatch(/ana@|ana.prueba|cliente\.test/i);
+});
+
 it('de cada conexión, si funciona; ni el detalle ni dónde se cambia', async () => {
   guardarSecreto('githubToken', 'ghp_secreto-de-prueba');
   const { json, texto } = await pedir('/api/agentes/conexiones');

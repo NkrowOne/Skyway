@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
-import { anotarRebaja, bajoCatalogo, rebajaDeSuscripcion } from '../avisoprecios';
+import { anotarRebaja, bajoCatalogo, importe, rebajaDeSuscripcion } from '../avisoprecios';
 import { alCambiarCantidad } from '../buzonescontratados';
 import { programarBuzonesContratados } from '../cuentacorreo';
 import { bajaDeExcesoBloqueada } from '../tope';
@@ -288,7 +288,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     cancelPendingCharge(chargeId);
     audit(req, 'charge_cancelled', { type: 'workspace', id: charge.workspace_id });
     const cuenta = getWorkspace(charge.workspace_id);
-    const total = `${((charge.qty * charge.unit_cents) / 100).toFixed(2).replace('.', ',')} ${cuenta ? workspaceCurrency(cuenta) : ''}`.trim();
+    const total = importe(charge.qty * charge.unit_cents, cuenta ? workspaceCurrency(cuenta) : '').trim();
     anotarRebaja(req, `Cargo «${charge.label}» de «${cuenta?.name ?? charge.workspace_id}»`, [`${total} → eliminado`], { type: 'workspace', id: charge.workspace_id });
     return { ok: true };
   });

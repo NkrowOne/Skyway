@@ -4,7 +4,7 @@ import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
 import { esBuzonAdicional } from '../buzonescontratados';
 import { PRIMERA_CUOTA_MESES_MAX, buzonesPorUnidad, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
-import { anotarRebaja, rebajaDeProducto } from '../avisoprecios';
+import { anotarRebaja, formaDeCobro, rebajaDeProducto } from '../avisoprecios';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
@@ -151,8 +151,6 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
   };
 }
 
-const COBRO_ES: Record<string, string> = { flat_one_off: 'pago único', subscription: 'cuota', metered: 'por uso', tiered: 'por tramos' };
-
 /**
  * Qué condiciones de cobro cambia una edición, para la auditoría: «precio
  * 30,00 → 0,00 EUR · primera cuota 12 → 0 meses». El precio, cuándo empieza a
@@ -167,8 +165,7 @@ function cambiosDeCobro(antes: ProductRow, despues: ProductRow, tramos: boolean)
     partes.push(`precio ${importe(antes.price_cents)} ${antes.currency} → ${importe(despues.price_cents)} ${despues.currency}`);
   }
   if (antes.billing_model !== despues.billing_model || antes.interval !== despues.interval) {
-    const cobro = (p: ProductRow) => `${COBRO_ES[p.billing_model] ?? p.billing_model}${p.billing_model === 'subscription' ? (p.interval === 'yearly' ? ' anual' : ' mensual') : ''}`;
-    partes.push(`cobro ${cobro(antes)} → ${cobro(despues)}`);
+    partes.push(`cobro ${formaDeCobro(antes)} → ${formaDeCobro(despues)}`);
   }
   const mesesAntes = antes.first_charge_months ?? 0;
   const mesesDespues = despues.first_charge_months ?? 0;

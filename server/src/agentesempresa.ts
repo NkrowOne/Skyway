@@ -7,7 +7,7 @@
  */
 import { embudoCaptacion } from './captacioncircuito';
 import { listarConexiones } from './conexiones';
-import { getSetting, listAudit, listProjects, listServicesForProjects } from './db';
+import { getSetting, listAudit, listProjects, listServicesForProjects, negocioAll } from './db';
 import { dominioPrincipal } from './dominioprincipal';
 import type { detalle } from './medicion/consultas';
 import { almacen, consultor } from './medicion/webs';
@@ -26,6 +26,7 @@ const MAX_WEBS = 20;
  */
 const BOTON = /^\p{L}[\p{L}\d :.-]{0,59}$/u;
 const CAMPANA = /^[\p{L}\d_.-]{0,40}$/u;
+const ORIGEN = /^\p{L}[\p{L}\d ,'()-]{0,39}$/u;
 const RUTA = /^(?:\/[\p{L}\d._~-]{0,80})*$/u;
 const siEs = (forma: RegExp, v: string): string => (forma.test(v) ? v : '…');
 /** Las páginas de una lista; `null` son las que se cuentan juntas. */
@@ -77,10 +78,32 @@ export async function visitasPropias(dias: number) {
   };
 }
 
-/** Cuántos negocios hay en cada paso y en cada estado de la captación, sin nombrar ninguno. */
-export function resultadosCaptacion() {
+const SEMANA_MS = 7 * 86_400_000;
+
+/**
+ * Cuántas solicitudes han llegado por la web y cómo conocieron a la empresa, y
+ * cuántas ampliaciones han pedido los clientes. Ninguna en concreto ni de quién es.
+ */
+function solicitudesRecibidas(now: number) {
+  const filas = negocioAll<{ origen: string; total: number; semana: number }>(
+    `SELECT CASE WHEN json_extract(meta, '$.recomendacion') IS NOT NULL THEN 'Recomendación de un cliente' ELSE COALESCE(json_extract(meta, '$.origen'), '') END AS origen,
+            COUNT(*) AS total, SUM(created_at >= ?) AS semana
+       FROM requests WHERE source = 'web_form' GROUP BY 1 ORDER BY total DESC, origen`,
+    now - SEMANA_MS,
+  );
+  const [ampliaciones] = negocioAll<{ n: number }>("SELECT COUNT(*) AS n FROM requests WHERE source = 'portal' AND kind = 'quote'");
+  return {
+    total: filas.reduce((n, f) => n + f.total, 0),
+    semana: filas.reduce((n, f) => n + f.semana, 0),
+    porOrigen: filas.map((f) => ({ origen: f.origen ? siEs(ORIGEN, f.origen) : null, total: f.total })),
+    ampliaciones: ampliaciones.n,
+  };
+}
+
+/** Cuántos negocios hay en cada paso y en cada estado de la captación, y cuántas solicitudes, sin nombrar a nadie. */
+export function resultadosCaptacion(now = Date.now()) {
   const { pasos, estados, bajas } = embudoCaptacion().embudo;
-  return { pasos, estados: Object.fromEntries(ESTADOS_CAPTACION.map((e) => [e, estados[e] ?? 0])), bajas };
+  return { pasos, estados: Object.fromEntries(ESTADOS_CAPTACION.map((e) => [e, estados[e] ?? 0])), bajas, solicitudes: solicitudesRecibidas(now) };
 }
 
 /** Qué servicio externo está conectado y si funciona. El detalle puede llevar el nombre de una cuenta o el error de un proveedor: no sale. */

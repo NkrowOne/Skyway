@@ -17,6 +17,7 @@ import { useAncla } from '../components/useAncla';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
+import type { Conexion } from '../conexiones';
 import { DockerUsage, GithubConnector, SystemInfo } from '../types';
 import { cx, fmtBytes, fmtDateTime, fmtNum, timeAgo } from '../utils';
 
@@ -323,6 +324,7 @@ export default function SettingsPage() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['conexiones'] });
       setGithubToken('');
       setTelegramToken('');
       setGithubIssuesToken('');
@@ -378,10 +380,16 @@ export default function SettingsPage() {
     setGithubIssuesToken('');
   };
 
+  // Guardado no es lo mismo que válido: si funciona, lo sabe «Conexiones». Sin la App, su fila es la de GitHub.
+  const conexiones = useQuery({ queryKey: ['conexiones'], queryFn: () => api.get<{ conexiones: Conexion[] }>('/conexiones') });
+  const delToken = conexiones.data?.conexiones.find((c) => c.id === 'github_token') ?? conexiones.data?.conexiones.find((c) => c.id === 'github');
+  const falloDelToken = settings.data?.settings.hasGithubToken && delToken?.estado === 'error' ? delToken.detalle : null;
+
   const removeGithub = useMutation({
     mutationFn: () => api.del('/settings/github'),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.invalidateQueries({ queryKey: ['conexiones'] });
       setGithubToken('');
       setGithubTest(null);
       toast('Token de GitHub eliminado', 'ok');
@@ -599,6 +607,7 @@ export default function SettingsPage() {
       {settingsReady && (
         <>
           <SettingsSection
+            id="github-token"
             icon={<KeyRound size={15} />}
             iconClass="text-subtle"
             title="Token global de GitHub"
@@ -607,10 +616,10 @@ export default function SettingsPage() {
                 Alternativa a la App: un token personal con permiso <span className="font-mono">repo</span>. Caduca.
               </>
             }
-            aside={settings.data?.settings.hasGithubToken ? <OkPill label="Conectado" /> : undefined}
+            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill label="Conectado" /> : undefined}
             pending={pending.github}
           >
-            <Field label="Token de GitHub" hint="Lo utilizan los servicios sin conexión propia.">
+            <Field label="Token de GitHub" hint={falloDelToken ? <span className="text-err">{falloDelToken}</span> : 'Lo utilizan los servicios sin conexión propia.'}>
               <input
                 className="input font-mono text-xs"
                 type="password"

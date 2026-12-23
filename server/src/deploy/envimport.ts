@@ -332,6 +332,12 @@ function listaClaves(keys: string[], max = 6): string {
   return keys.length > max ? `${keys.slice(0, max).join(', ')}, …` : keys.join(', ');
 }
 
+/** Las mismas claves en una frase: «A, B y 3 más». */
+function enumerarClaves(keys: string[], max = 6): string {
+  const lista = keys.length > max ? [...keys.slice(0, max), `${keys.length - max} más`] : keys;
+  return new Intl.ListFormat('es', { type: 'conjunction' }).format(lista);
+}
+
 /**
  * Convierte el plan en informe y, si se pide, lo aplica: escribe las variables,
  * guarda el informe (sin valores) en la config del servicio y avisa con la
@@ -382,7 +388,10 @@ export function finalizeEnvImport(
   // guardar `service.config` más adelante (puerto detectado) y borraría esto.
   (service.config as GitConfig).envImport = report;
 
-  if (plan.imported.length > 0 || plan.pending.length > 0) {
+  // Cada despliegue vuelve a leer el fichero: solo se avisa de lo que no se había dicho ya.
+  // Lo pendiente de antes sigue a la vista en la pestaña «Variables» y en el registro.
+  const yaDichas = new Set(previous?.pending.map((p) => p.key) ?? []);
+  if (plan.imported.length > 0 || plan.pending.some((p) => !yaDichas.has(p.key))) {
     const importadas = plan.imported.map((i) => i.key);
     const pendientes = plan.pending.map((p) => p.key);
     const fichero = plan.files[plan.files.length - 1] ?? '.env';
@@ -391,7 +400,8 @@ export function finalizeEnvImport(
       partes.push(`Se ${importadas.length === 1 ? 'ha importado 1 variable' : `han importado ${importadas.length} variables`} de ${fichero} (${listaClaves(importadas)}).`);
     }
     if (pendientes.length > 0) {
-      partes.push(`${pendientes.length === 1 ? '1 pendiente de valor' : `${pendientes.length} pendientes de valor`}: ${listaClaves(pendientes)}.`);
+      // El título ya dice que están pendientes: solo se repite detrás de las importadas.
+      partes.push(`${importadas.length > 0 ? 'Pendientes de valor: ' : ''}${enumerarClaves(pendientes)}.`);
     }
     const aplicacion =
       opts.source === 'deploy'
@@ -408,11 +418,12 @@ export function finalizeEnvImport(
           ? `Variables pendientes de valor: ${service.name}`
           : `Variables importadas del repositorio: ${service.name}`,
       message: partes.join(' '),
-      explanation:
-        `${aplicacion} ` +
-        (pendientes.length > 0
-          ? 'Las variables pendientes tienen un valor vacío o de ejemplo en el repositorio. Completa su valor en la pestaña «Variables» del servicio y vuelve a desplegar.'
-          : 'Puedes revisarlas en la pestaña «Variables» del servicio.'),
+      explanation: [
+        importadas.length > 0 ? aplicacion : '',
+        pendientes.length > 0
+          ? 'En el repositorio no tienen valor o tienen uno de ejemplo. Si el servicio las necesita, complétalas en la pestaña «Variables» y vuelve a desplegar.'
+          : 'Puedes revisarlas en la pestaña «Variables» del servicio.',
+      ].filter(Boolean).join(' '),
       dedupeKey: `env_imported:${service.id}`,
     });
   }
