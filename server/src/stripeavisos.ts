@@ -13,12 +13,14 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getStripeKeyMode } from './company';
-import { getInvoice, negocioGet } from './db';
+import { fechaCorreo } from './brandmail';
+import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
 
 /** Eventos de Stripe que solo avisan. */
 export const EVENTOS_AVISO_STRIPE = [
   'charge.refunded',
   'charge.dispute.created',
+  'charge.dispute.closed',
   'payment_intent.partially_funded',
   'cash_balance.funds_available',
 ] as const;
@@ -50,6 +52,13 @@ function cuentaDeCliente(customer: unknown): string | null {
   const id = texto(customer);
   if (!id) return null;
   return negocioGet<{ id: string }>('SELECT id FROM workspaces WHERE stripe_customer_id = ?', id)?.id ?? null;
+}
+
+/** Factura que se pagó con ese cargo. Una disputa no trae los metadatos: se busca en los cobros ya cuadrados. */
+function facturaDelCargo(cargo: string | null, pago: string | null): { id: string; numero: string; workspaceId: string } | null {
+  if (!cargo && !pago) return null;
+  const cobro = negocioGet<{ invoice_id: string }>('SELECT invoice_id FROM stripe_cobros WHERE charge_id = ? OR payment_intent_id = ?', cargo, pago);
+  return facturaDe(cobro && { invoiceId: cobro.invoice_id });
 }
 
 interface Aviso {
@@ -97,18 +106,44 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
       );
       return;
     }
-    case 'charge.dispute.created': {
-      // La disputa no trae los metadatos del cargo: se cita por su cargo y PaymentIntent.
-      const cargo = texto(obj.charge) ?? '?';
+    case 'charge.dispute.created':
+    case 'charge.dispute.closed': {
+      const cargo = texto(obj.charge);
+      const factura = facturaDelCargo(cargo, texto(obj.payment_intent));
+      const cuenta = factura && getWorkspace(factura.workspaceId)?.name;
+      const ref = factura ? `la factura ${factura.numero}${cuenta ? ` (${cuenta})` : ''}` : `el cargo ${cargo ?? '?'} (sin factura de Skyway)`;
+      const abierta = `stripe:disputa:${texto(obj.id) ?? eventId}`;
+      const comun = { type: 'stripe_disputa', workspaceId: factura?.workspaceId ?? null };
+      if (event.type === 'charge.dispute.closed') {
+        // Ganada, o cerrada sin llegar a reclamación: el dinero sigue en su sitio y no queda nada por hacer.
+        resolveAlertsByDedupe(abierta);
+        if (obj.status !== 'lost') {
+          auditSystem('stripe_dispute_closed', `${ref} · ${texto(obj.status) ?? 'sin estado'}`);
+          return;
+        }
+        lanzar(
+          {
+            ...comun,
+            title: 'Reclamación perdida en Stripe',
+            message: `El banco ha dado la razón al titular: Stripe ha devuelto ${importe(obj.amount, obj.currency)} de ${ref}.`,
+            explanation:
+              'La factura sigue marcada como pagada y el servicio sigue activo. Emite la factura rectificativa y decide si se suspende el servicio o se pide de nuevo el pago.',
+            dedupeKey: `${abierta}:perdida`,
+          },
+          'stripe_dispute_lost',
+        );
+        return;
+      }
+      const limite = obj.evidence_details?.due_by;
+      // Una consulta (`warning_…`) aún no retiene dinero, pero sin respuesta acaba en reclamación.
+      const consulta = texto(obj.status)?.startsWith('warning_') ?? false;
       lanzar(
         {
-          type: 'stripe_disputa',
-          title: 'Reclamación de un cobro en Stripe',
-          message: `El titular ha reclamado ${importe(obj.amount, obj.currency)} del cargo ${cargo} (motivo: ${texto(obj.reason) ?? 'sin indicar'}).`,
-          explanation:
-            'Stripe retiene el importe hasta que se resuelva. Hay un plazo para responder con pruebas en el panel de Stripe (Pagos → Disputas); si no se responde, se pierde.',
-          dedupeKey: `stripe:disputa:${eventId}`,
-          workspaceId: null,
+          ...comun,
+          title: consulta ? 'Consulta del banco sobre un cobro de Stripe' : 'Reclamación de un cobro en Stripe',
+          message: `${consulta ? 'El banco del titular pregunta por' : 'El titular ha reclamado'} ${importe(obj.amount, obj.currency)} de ${ref} (motivo: ${texto(obj.reason) ?? 'sin indicar'}).${typeof limite === 'number' ? ` Se puede responder hasta el ${fechaCorreo(limite * 1000)}.` : ''}`,
+          explanation: `${consulta ? 'Stripe no ha retenido el importe. Si no se responde, puede pasar a reclamación.' : 'Stripe retiene el importe hasta que se resuelva. Si no se responde a tiempo, se pierde.'} Responde con pruebas en el panel de Stripe (Pagos → Disputas).`,
+          dedupeKey: abierta,
         },
         'stripe_dispute',
       );

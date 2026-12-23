@@ -714,6 +714,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   invoice_paid_huerfano: 'Pago recibido sin factura',
   stripe_refund: 'Devolución en Stripe',
   stripe_dispute: 'Reclamación de un cobro en Stripe',
+  stripe_dispute_closed: 'Reclamación de un cobro cerrada sin pérdida',
+  stripe_dispute_lost: 'Reclamación de un cobro perdida',
   stripe_partially_funded: 'Transferencia por menos importe del facturado',
   stripe_cash_balance: 'Dinero sin aplicar en Stripe',
   billing_qonto_set: 'Conexión con Qonto guardada',
