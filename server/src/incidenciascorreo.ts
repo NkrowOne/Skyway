@@ -13,6 +13,7 @@
  */
 import { avisarResuelto, fireAlert } from './alerts';
 import { negocioAll, resolveAlertsByDedupe } from './db';
+import { siActivo } from './esperavigia';
 import { mailwayConfigured, mailwayFetch } from './mailway';
 import { AlertSeverity } from './types';
 
@@ -125,12 +126,12 @@ export async function leerIncidenciasCorreo(ahora = Date.now()): Promise<void> {
 
 let leyendo = false;
 
-/** Cada dos minutos y en segundo plano. Un fallo no sale de aquí y se reintenta en la siguiente. */
+/** Cada dos minutos y en segundo plano; un servidor en espera no pregunta: ya lo hace el que trabaja. Un fallo no sale de aquí y se reintenta en la siguiente. */
 export function iniciarIncidenciasCorreo(): void {
   setInterval(() => {
     if (leyendo) return;
     leyendo = true;
-    void leerIncidenciasCorreo()
+    void siActivo(() => leerIncidenciasCorreo())
       .catch(() => undefined)
       .finally(() => {
         leyendo = false;
