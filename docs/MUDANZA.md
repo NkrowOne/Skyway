@@ -115,7 +115,10 @@ Las mismas órdenes, con `correo` en lugar del proyecto. Lo propio:
 4. Su propia clave de los agentes ([AGENTES.md](AGENTES.md)). Se guarda en los secretos del entorno de
    los agentes, con la dirección de ese panel, y nunca se envía por un chat.
 5. La conexión con Cloudflare (Ajustes → Cloudflare). Hace falta para volver con lo recibido allí: sin
-   ella, `pasar` no empieza.
+   ella, `pasar` no empieza. Lleva una clave propia, nunca la del servidor actual, con permiso solo de
+   DNS y solo en las zonas que cambia el traslado: si ese servidor falla, no se pierde el control de los
+   demás dominios. La crea el titular de la cuenta, no se envía por un chat y se retira en Cloudflare
+   cuando el correo vuelve o el traslado se da por definitivo.
 
 En el servidor actual quedan los buzones de antes, parados. Las órdenes de `mailway` que los
 arrancarían (`update`, `reiniciar`…) se niegan y dicen en qué servidor está el correo (desde Mailway

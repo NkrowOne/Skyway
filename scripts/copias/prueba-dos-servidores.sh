@@ -138,7 +138,7 @@ mkdir -p "$TMP/s3/datos/copias" "$TMP/s3/datos/copias-despues" "$TMP/s3/versione
 docker run -d --name "$S3" --network "$RED" --ip "$IP_S3" -v "$TMP/s3:/s3" \
   -e ROOT_ACCESS_KEY=clave-prueba -e ROOT_SECRET_KEY=secreto-prueba-123 "$IMG_S3" --port :7071 posix /s3/datos >/dev/null
 
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=PRUEBA' -keyout "$TMP/cf/ca.key" -out "$TMP/cf/ca.crt" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=PRUEBA' -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$TMP/cf/ca.key" -out "$TMP/cf/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj '/CN=api.cloudflare.com' -keyout "$TMP/cf/cf.key" -out "$TMP/cf/cf.csr" 2>/dev/null
 openssl x509 -req -in "$TMP/cf/cf.csr" -CA "$TMP/cf/ca.crt" -CAkey "$TMP/cf/ca.key" -CAcreateserial -days 2 \
   -extfile <(printf 'subjectAltName=DNS:api.cloudflare.com') -out "$TMP/cf/cf.crt" 2>/dev/null
