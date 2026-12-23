@@ -239,6 +239,7 @@ parte_traslado() {
   git -C "$TMP/web" push -q "$TMP/repos/web.git" main
   LENTA="$(api "$A" POST "/services/$SVC_WEB/deploy" '{}' | jq -r '.deployment.id')"
   comprobar "El primero está compilando" esperar 90 compilando
+  comprobar "y así no se puede cerrar el servidor entero" no mudanza "$A" cerrar-servidor
   desde=$(date +%s)
   trasladar "$A" "$D" "$IP_DESPUES"
   if termina pasar && termina recibir; then bien "Las dos órdenes terminan bien"; else tail -n 30 "$TMP/pasar.log" "$TMP/recibir.log" >&2; mal "Las dos órdenes terminan bien"; fi

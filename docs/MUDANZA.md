@@ -73,9 +73,11 @@ sudo skyway mudanza pasar mi-web --a 203.0.113.20 --ipv6 2001:db8::20
 El proyecto queda detenido en el servidor actual y allí no se puede arrancar ni desplegar. A partir de
 una semana se puede eliminar.
 
-**Un proyecto de un cliente** sale de su Área de clientes, que solo habla con el Skyway principal
-([MULTISERVIDOR.md](MULTISERVIDOR.md), §4). Por eso hace falta `--cliente si`. Tampoco viajan sus
-facturas, su consumo ni sus avisos: siguen en el principal.
+**Un proyecto que está en la cuenta de un cliente no se traslada suelto**: la orden lo rechaza. Su
+baja, el corte por impago y la eliminación de sus datos solo actúan en el Skyway principal
+([MULTISERVIDOR.md](MULTISERVIDOR.md), §4), y se darían por hechos con la web todavía en marcha en el
+otro. Se mueve con el servidor entero (§4). Un proyecto trasladado tampoco se puede asignar a una
+cuenta mientras esté fuera.
 
 **Volver:** en el nuevo, `sudo skyway mudanza parar mi-web`; después, en el actual,
 `sudo skyway mudanza volver mi-web`. Vuelve con los datos que tenía al detenerse. Para conservar lo
@@ -125,7 +127,8 @@ El servidor nuevo tiene que estar vacío: `restaurar.sh` lo instala todo.
 curl -fsSLO https://raw.githubusercontent.com/NkrowOne/Skyway/main/scripts/copias/restaurar.sh
 sudo bash restaurar.sh --preparar
 
-# El día del cambio, en el actual: lo detiene todo y hace la copia final
+# El día del cambio, en el actual: lo detiene todo y hace la copia final. Con un despliegue
+# en curso no empieza: hay que esperar a que termine
 sudo skyway mudanza cerrar-servidor
 
 # Y en el nuevo: baja lo que haya cambiado, cambia las direcciones y arranca
@@ -135,7 +138,7 @@ sudo bash restaurar.sh --ipv6 2001:db8::20      # o «--ipv6 ninguna»
 Después:
 
 1. Apagar el servidor anterior en el panel de su proveedor. No se elimina hasta pasados unos días.
-2. Entrar en el panel nuevo y pulsar **Activar**. Skyway arranca en espera: enseña el panel y sirve las
+2. Entrar en el panel nuevo y pulsar **Activar este servidor**. Skyway arranca en espera: enseña el panel y sirve las
    webs, pero no cobra, no renueva ni escribe a nadie hasta que una persona lo activa
    ([FUNCIONALIDAD.md](FUNCIONALIDAD.md), §9.3).
 3. `sudo skyway copias activar`.
@@ -147,7 +150,7 @@ Después:
 **Volver:** se apaga el nuevo, se enciende el anterior y allí
 `sudo skyway mudanza reabrir-servidor --desde <IP del nuevo>`. Con todo cerrado, al encenderse no
 arranca nada hasta esa orden. Vuelve con los datos del cierre y en espera: también aquí hay que entrar
-en el panel y pulsar **Activar**.
+en el panel y pulsar **Activar este servidor**.
 
 Si el servidor actual ya no responde, no hay cierre: `sudo bash restaurar.sh` con la última copia
 ([COPIAS.md](COPIAS.md), §4).
@@ -163,7 +166,7 @@ Si el servidor actual ya no responde, no hay cierre: `sudo bash restaurar.sh` co
 | Se pierde la conexión con el terminal del actual | Antes de la copia final, vuelve a arrancar; después, termina (`/var/lib/skyway-copias/mudanza.log`) |
 | Cloudflare rechaza una dirección | La pieza queda en el nuevo y la orden lo dice: `sudo skyway mudanza dns <pieza>` repite solo ese paso |
 | El nuevo no recibe el aviso final, con las direcciones ya cambiadas | Allí, `sudo skyway mudanza confirmar <pieza>` |
-| Se corta `cerrar-servidor` | El servidor se vuelve a abrir, en espera: una persona pulsa **Activar** en su panel |
+| Se corta `cerrar-servidor` | El servidor se vuelve a abrir, en espera: una persona pulsa **Activar este servidor** en su panel |
 
 La regla es una: **la pieza nunca está en marcha en los dos sitios.** Ante la duda queda detenida y se
 dice qué hacer.
@@ -178,7 +181,7 @@ El orden recomendado, de menos a más molestia ([MULTISERVIDOR.md](MULTISERVIDOR
 2. **Proyectos propios**, que no están en ninguna cuenta de cliente.
 3. **Webs nuevas**, dadas de alta directamente en el segundo Skyway.
 
-La web de un cliente se mueve solo si hace falta, y sabiendo que sale de su Área de clientes.
+Las webs que ya están en la cuenta de un cliente no se mueven sueltas: solo con el servidor entero.
 
 Dos proyectos propios se quedan siempre en el Skyway principal, porque los agentes trabajan con su
 clave y solo llegan a lo que tiene él: **la web de Nubimio** (los vídeos de redes) y **«Maquetas»**

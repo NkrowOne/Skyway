@@ -17,6 +17,7 @@ import {
   serieDiaria,
   servidoresDeCuenta,
   unirPaginas,
+  usoCorreo,
   usoDe,
 } from '../src/cuenta';
 
@@ -24,7 +25,7 @@ const err = (status: number, code: string, message = 'mensaje del servidor') => 
 
 describe('mensajeErrorCorreo', () => {
   it('traduce cada código a un texto claro', () => {
-    expect(mensajeErrorCorreo(err(409, 'mail_limit'), 'buzon')).toBe('El plan de correo no admite más buzones. Solicita una ampliación.');
+    expect(mensajeErrorCorreo(err(409, 'mail_limit'), 'buzon')).toContain('todos los buzones contratados');
     expect(mensajeErrorCorreo(err(409, 'mail_limit'), 'alias')).toContain('más alias');
     expect(mensajeErrorCorreo(err(403, 'self_service_disabled'))).toContain('ha desactivado la gestión del correo');
     expect(mensajeErrorCorreo(err(409, 'mail_in_use'))).toContain('remitente de una clave de envío');
@@ -77,11 +78,13 @@ describe('ocupación y límites', () => {
     expect(ocupacionBuzon(950 * 1024 * 1024, 1000).tono).toBe('warn');
     expect(ocupacionBuzon(2000 * 1024 * 1024, 1000)).toEqual({ pct: 100, tono: 'err' });
   });
-  it('un máximo de 0 no limita', () => {
+  it('un máximo de 0 no limita, salvo en el correo: allí es que no puede crear ninguno', () => {
     expect(usoDe(3, 5)).toBe('3 de 5');
     expect(usoDe(3, 0)).toBe('3');
+    expect(usoCorreo(0, 0)).toBe('0 de 0');
+    expect(enElLimite(4, 5)).toBe(false);
     expect(enElLimite(5, 5)).toBe(true);
-    expect(enElLimite(9, 0)).toBe(false);
+    expect(enElLimite(0, 0)).toBe(true);
   });
   it('importe de una cuota', () => {
     expect(importeCuota({ qty: 1.5, unitCents: 1001 })).toBe(1502);

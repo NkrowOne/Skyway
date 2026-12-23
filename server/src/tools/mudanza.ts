@@ -18,6 +18,8 @@
  *     → stdout: [{"id":"stripe","nombre":"Stripe","funcionaba":true,"error":null},…]. Pregunta, y no guarda ni avisa
  *   … mudanza.js canales
  *     → stdout: ["telegram"]. Los canales de avisos de este panel, sin sus datos
+ *   … mudanza.js despliegues
+ *     → stdout: ["«Web» (Tienda)"]. Los que no han terminado, de cualquier proyecto
  *   … mudanza.js puertos --nombre <servidor de correo> [--ip <IPv4>]
  *     → stdout: {"25":"220","993":"* OK · certificado 3f2a…"}. Sin --ip, los de este servidor
  *   … mudanza.js exportar --pieza <pieza> | … mudanza.js importar
@@ -45,7 +47,7 @@ import { getServerIp, getServerIpv6 } from '../domains';
 import { channelsConfigured } from '../notify';
 import { respuestasDelCorreo } from '../puertoscorreo';
 import { guardarAcme, leerAcme, unirCertificados } from '../trasladocertificados';
-import { abrirProyecto, avisosDeTraslado, cerrarProyecto, comprobarCorreoTrasladable, comprobarProyectoTrasladable, exportarProyecto, importarProyecto, proyectoDePieza } from '../trasladoproyecto';
+import { abrirProyecto, avisosDeTraslado, cerrarProyecto, comprobarCorreoTrasladable, comprobarProyectoTrasladable, desplieguesEnCurso, exportarProyecto, importarProyecto, proyectoDePieza } from '../trasladoproyecto';
 import type { ProjectRow } from '../types';
 import { ENTRADA_SALIDA_PROCESO, EntradaSalida, ErrorHerramienta, leerOpciones, mensajeDeError } from './argumentos';
 import { direccionesDe, direccionesShape, falloDe, ipsDistintas, OPCIONES_DIRECCIONES } from './direcciones';
@@ -60,6 +62,7 @@ const USO = [
   '  mudanza avisos --pieza <pieza>',
   '  mudanza conexiones',
   '  mudanza canales',
+  '  mudanza despliegues',
   '  mudanza puertos --nombre <servidor de correo> [--ip <IPv4>]',
   '  mudanza exportar --pieza <pieza> | mudanza importar',
   '  mudanza certificados --nombres <a,b> --origen <fichero> --destino <fichero> [--aplicar si]',
@@ -167,6 +170,8 @@ function cerrar(argv: readonly string[], io: EntradaSalida): number {
   const { pieza, servidor } = leerOpciones(argv, ['pieza', 'servidor']);
   const proyecto = proyectoDePieza(piezaSchema.parse(pieza));
   const ip = z.string().ip({ version: 'v4', message: 'La opción --servidor es una dirección IPv4.' }).optional().parse(servidor);
+  // Entre «avisos» y este paso puede haber pasado una hora esperando al otro servidor.
+  if (ip && pieza !== 'correo') comprobarProyectoTrasladable(proyecto);
   io.out(JSON.stringify({ proyecto: deProyecto(proyecto), servicios: cerrarProyecto(proyecto, ip ?? null) }));
   return 0;
 }
@@ -185,7 +190,7 @@ function avisos(argv: readonly string[], io: EntradaSalida): number {
   const proyecto = proyectoDePieza(pieza);
   if (pieza === 'correo') comprobarCorreoTrasladable();
   else comprobarProyectoTrasladable(proyecto);
-  io.out(JSON.stringify({ proyecto: deProyecto(proyecto), cliente: !!proyecto.workspace_id, avisos: avisosDeTraslado(proyecto) }));
+  io.out(JSON.stringify({ proyecto: deProyecto(proyecto), avisos: avisosDeTraslado(proyecto) }));
   return 0;
 }
 
@@ -210,6 +215,12 @@ async function conexiones(argv: readonly string[], io: EntradaSalida): Promise<n
 function canales(argv: readonly string[], io: EntradaSalida): number {
   leerOpciones(argv, []);
   io.out(JSON.stringify(channelsConfigured()));
+  return 0;
+}
+
+function despliegues(argv: readonly string[], io: EntradaSalida): number {
+  leerOpciones(argv, []);
+  io.out(JSON.stringify(desplieguesEnCurso()));
   return 0;
 }
 
@@ -278,6 +289,7 @@ export async function ejecutarMudanza(argv: readonly string[], io: EntradaSalida
     if (orden === 'avisos') return avisos(resto, io);
     if (orden === 'conexiones') return await conexiones(resto, io);
     if (orden === 'canales') return canales(resto, io);
+    if (orden === 'despliegues') return despliegues(resto, io);
     if (orden === 'puertos') return await puertos(resto, io);
     if (orden === 'exportar') return exportar(resto, io);
     if (orden === 'importar') return await importar(resto, io);

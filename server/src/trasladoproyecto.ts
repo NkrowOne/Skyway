@@ -34,7 +34,6 @@ import {
   getEnv,
   getOpenDomainMigration,
   getProject,
-  getProjectAiKey,
   getProjectVars,
   getService,
   getSetting,
@@ -43,6 +42,7 @@ import {
   listDomainRedirects,
   listGithubConnectors,
   listGithubInstallationsForProject,
+  getWorkspace,
   listProjects,
   listServices,
   negocioAll,
@@ -63,8 +63,6 @@ import { domainClaimError } from './domainguard';
 import { enOtroServidor, marcarEnOtroServidor, quitarEnOtroServidor } from './enotroservidor';
 import { AJUSTES_GITHUB_APP } from './github/app';
 import { mailwayProject, publicBaseConflict, readMailwayConfig } from './mailway';
-import { applyProjectAiEnv } from './projectai';
-import { skywayPublicUrl } from './sso';
 import type { GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow } from './types';
 import { now } from './util';
 import { mideVisitas } from './visitasregla';
@@ -209,9 +207,6 @@ export function comprobarCorreoTrasladable(): void {
 
 function exportarServicio(s: ServiceRow, marcaDeOrigen: ReadonlySet<string>): z.infer<typeof servicioSchema> {
   const env = getEnv(s.id);
-  // La IA del proyecto se resuelve al desplegar con una clave que se queda en el
-  // servidor de origen: viaja como variables propias, que siguen valiendo.
-  if (s.type !== 'database') applyProjectAiEnv(env, s.project_id);
   const ultimo = s.type === 'git' ? lastSuccessfulDeployment(s.id) : undefined;
   const d = ultimo && getDeployment(ultimo.id);
   const acceso = negocioGet<{ username: string; secret_hash: string; created_at: number; created_by: string | null }>(
@@ -247,11 +242,6 @@ function exportarServicio(s: ServiceRow, marcaDeOrigen: ReadonlySet<string>): z.
 /** Lo que une el proyecto con otros de este servidor o con el negocio y no funciona igual desde otro. */
 export function avisosDeTraslado(project: ProjectRow): string[] {
   const avisos: string[] = [];
-  if (project.workspace_id) {
-    avisos.push(
-      'Es de una cuenta de cliente: la facturación se queda en este servidor, pero el cliente dejará de ver el estado de la web en su Área de clientes y de poder gestionarla.',
-    );
-  }
   const compartidos = negocioAll<{ servicio: string; propio: number; otro: string }>(
     `SELECT s.name AS servicio, s.project_id = ? AS propio, p.name AS otro
        FROM service_shares c JOIN services s ON s.id = c.service_id
@@ -287,8 +277,23 @@ export function avisosDeTraslado(project: ProjectRow): string[] {
   return avisos;
 }
 
-/** Un cambio de dominio reparte su estado entre este panel, Traefik y Mailway: no se puede llevar a medias. */
+/**
+ * Lo que impide trasladar un proyecto suelto.
+ *
+ * La baja, el impago y la supresión de los datos de una cuenta solo actúan en
+ * este servidor: con su web en otro, se darían por hechos (y se le certificarían
+ * al cliente) mientras allí sigue en marcha. Hasta que ese control llegue al otro
+ * servidor, lo de una cuenta solo se mueve con el servidor entero.
+ *
+ * Un cambio de dominio reparte su estado entre este panel, Traefik y Mailway: no
+ * se puede llevar a medias.
+ */
 export function comprobarProyectoTrasladable(project: ProjectRow): void {
+  if (project.workspace_id) {
+    throw new ErrorTraslado(
+      `Está en la cuenta «${getWorkspace(project.workspace_id)?.name ?? project.workspace_id}». Lo de un cliente solo se traslada con el servidor entero: su baja, sus pagos y la eliminación de sus datos se gestionan aquí y no llegan a otro servidor.`,
+    );
+  }
   const cambio = getOpenDomainMigration(project.id);
   if (!cambio) return;
   throw new ErrorTraslado(`Tiene un cambio de dominio sin terminar (${cambio.from_domain} → ${cambio.to_domain}): termínalo o cancélalo antes de trasladar el proyecto.`);
@@ -296,9 +301,6 @@ export function comprobarProyectoTrasladable(project: ProjectRow): void {
 
 export function exportarProyecto(project: ProjectRow): PaqueteProyecto {
   comprobarProyectoTrasladable(project);
-  if (getProjectAiKey(project.id) && !skywayPublicUrl()) {
-    throw new ErrorTraslado('El proyecto utiliza la IA de Nubimio y no se conoce la dirección pública del panel: indícala en Ajustes → Área de clientes.');
-  }
   const enMarcha = new Set(enOtroServidor(project.id)?.enMarcha ?? []);
   return {
     formato: 1,
@@ -513,6 +515,14 @@ export function cerrarProyecto(project: ProjectRow, servidor: string | null): Se
     return desplegando || activos.includes(s) ? [{ ...deServicio(s), ...(desplegando && { desplegando }) }] : [];
   });
 }
+
+/** Los servicios con un despliegue sin terminar: con uno en marcha no se puede cerrar el servidor entero. */
+export const desplieguesEnCurso = (): string[] =>
+  listProjects().flatMap((p) =>
+    listServices(p.id)
+      .filter((s) => activeDeploymentIdsForServices([s.id]).length > 0)
+      .map((s) => `«${s.name}» (${p.name})`),
+  );
 
 /** El proyecto pasa a atenderse aquí. Devuelve los servicios que estaban en marcha cuando se cerró. */
 export function abrirProyecto(project: ProjectRow): ServicioDelProyecto[] {

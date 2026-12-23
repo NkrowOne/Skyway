@@ -1,13 +1,14 @@
 import { memo, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Archive, Bell, Check, Cpu, FileText, Inbox, KeyRound, ListChecks, MemoryStick, Power, Receipt, RefreshCw, Rocket, RotateCcw, SearchX } from 'lucide-react';
+import { Archive, Bell, Check, Cpu, FileText, Inbox, KeyRound, ListChecks, Mail, MemoryStick, Power, Receipt, RefreshCw, Rocket, RotateCcw, SearchX } from 'lucide-react';
 import { GrupoAlertas, agruparAlertas } from '../alertas';
 import { api } from '../api';
 import { coincide } from '../busqueda';
 import { BarraLista, Buscador, FiltroUnico, useBusqueda, useParametro } from '../components/listas';
 import { ResumenDiarioAjuste } from '../components/pendientes/ResumenDiarioAjuste';
 import { Button, Chip, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { RUTA_SALTO_CORREO } from '../cuentanubimio';
 import { Alert, Me } from '../types';
 import { cx, EMPTY_LIST, fmtDateTime, SEVERITY_LABEL, Severity, timeAgo, tipoAlerta } from '../utils';
 
@@ -40,6 +41,7 @@ const TYPE_ICON: Record<string, typeof Rocket> = {
   copias_externas_atrasadas: Archive,
   copias_externas_fallidas: Archive,
   conexion: KeyRound,
+  correo_incidencia: Mail,
   env_imported: KeyRound,
 };
 
@@ -67,6 +69,7 @@ interface Acciones {
 function textoDestino(enlace: string, type: string): string {
   if (enlace.startsWith('/projects/')) return enlace.includes('?s=') ? 'Ir al servicio' : 'Ir al proyecto';
   if (enlace.startsWith('/workspaces/')) return 'Abrir la cuenta';
+  if (enlace === RUTA_SALTO_CORREO) return 'Abrir Mailway';
   return type.startsWith('pendiente_') ? 'Ver en Pendiente' : 'Revisar';
 }
 

@@ -74,7 +74,8 @@ Nada de esto está hecho. Está escrito para que el siguiente paso tenga dueño 
    periódica del uso de cada nodo (CPU·h, memoria, tráfico) para las cuotas por uso.
 5. **Mover una cuenta entre servidores.** Un proyecto ya se pasa con sus datos y sus direcciones
    (`skyway mudanza`, [MUDANZA.md](MUDANZA.md)). Falta la cuenta: mientras los puntos 1 y 3 estén
-   pendientes, el proyecto de un cliente que se mueve sale de su Área de clientes.
+   pendientes, un proyecto de una cuenta no se puede trasladar. Hace falta además que el corte por
+   impago, la baja y la supresión de datos lleguen al otro servidor y esperen su respuesta.
 6. **Alta disponibilidad del control.** Skyway usa SQLite en un volumen: es simple y fiable,
    pero es un solo punto. Opciones, de menos a más: copia continua del fichero a otro servidor
    (por ejemplo con Litestream) y arranque manual en frío; después, IP flotante del proveedor.

@@ -192,6 +192,7 @@ server/src/
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
+  incidenciascorreo.ts  las incidencias abiertas de Mailway, como alertas de aquí; las lee cada dos minutos
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
   scheduler.ts          bucle 10 min: backups programados de BBDD + snapshot diario del panel + renovación de
@@ -271,8 +272,10 @@ server/src/
   provision.ts          aprovisionamiento (§6.4): qué activa cada producto del catálogo al iniciarse el servicio de un
                         presupuesto aceptado, tabla de trabajos `provision_jobs`, ejecución en fila, reintentos del
                         correo y aviso «Tus servicios están activos»
-  mailwayplanes.ts      planes de correo de Mailway con plazo propio (`listMailPlansWithin`) y cambio de plan de un
-                        cliente (`setClientPlan`), para el aprovisionamiento y «Lanzar cliente»
+  mailwayplanes.ts      planes de correo de Mailway con plazo propio (`listMailPlansWithin`), cambio de plan de un
+                        cliente (`setClientPlan`), para el aprovisionamiento y «Lanzar cliente», y sus buzones contratados
+  buzonescontratados.ts cuántos buzones paga cada cuenta, su envío a Mailway y el buzón adicional que le corresponde
+                        (§6.6; esquema en `buzonescontratadosesquema.ts`)
   correospreparados.ts  correos sueltos que se revisan en el panel y se envían una sola vez (§6.5; esquema en
                         `correospreparadosesquema.ts`)
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
@@ -2796,6 +2799,14 @@ publicar hasta pulsar «Publicar».
     texto las dejan atrás, o cuando la web se vuelve a leer bien.
   - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
     apunta ahí (`server/test/alertas-destino.test.ts`).
+  - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
+    minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
+    gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa
+    de un corte de menos de dos minutos ni de las informativas, envía como mucho
+    cinco mensajes por lectura y no los envía de lo que ya llevaba más de un día
+    abierto. Ninguna dirección de correo sale de Mailway y, si la incidencia es de
+    un cliente, solo viaja su título. Si no puede leerlas durante una hora, avisa. No
+    pregunta un servidor en espera ni uno con `mailway.cuenta` en «no».
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7
@@ -3649,6 +3660,33 @@ otra persona y claves de IA) para quien no es administrador.
   es falso. Un buzón de otra cuenta responde 404. Activar el correo de una cuenta
   (`POST /api/workspaces/:id/mail/enable`) y ver su actividad en Mailway son solo de
   administración.
+- **Buzones contratados** (`buzonescontratados.ts`): el cliente crea los buzones que
+  paga, aunque su plan de Mailway admita más.
+  - Cada producto de cuota dice cuántos da su unidad (`mailboxes`; el que activa
+    `mailboxes` da uno aunque no lo diga). Se copia a la cuota al contratar: cambiar
+    el catálogo no altera lo vendido. El número de la cuenta es la suma de sus cuotas
+    y nunca es menor que los buzones de un alta abierta.
+  - Sube con el cobro, que es cuando nace la cuota. Baja en la renovación: una cuota
+    cancelada, o a la que se le baja la cantidad (`mailboxes_extra`,
+    `mailboxes_extra_until`), cuenta hasta el final del periodo pagado. Si su última
+    anualidad no está cobrada (`unidadesCobradas`), deja de contar en la baja; si se
+    cobra después, vuelve a contar hasta el final de ese año. Una pausada, también por
+    impago, sigue contando.
+  - Los buzones de una cuenta se crean de uno en uno (`altaDeBuzonEnTurno`): varias
+    altas a la vez no pasan del número.
+  - Una cuenta que nunca ha tenido una cuota con buzones no tiene número: manda su
+    plan y no se le envía nada.
+  - Mailway aplica el menor de los dos límites (`features.buzonesContratados`,
+    `PATCH /api/clients/:id { buzonesContratados }`). El número se envía al cobrar,
+    antes de crear un buzón y cada 10 minutos si no coincide
+    (`buzonesContratadosTick`). A un Mailway anterior no se le envía, y Skyway aplica
+    el límite en el Área, el panel y WhatsApp.
+  - **Buzón adicional**: el producto de cada cuota dice con cuál se contrata uno más
+    (`extra_mailbox_product_id`: el precio depende de si la cuenta tiene web). El
+    Área lo ofrece solo a esa cuenta y hasta lo que admite su plan, y su cuota
+    empieza siempre al cobrar. Para regalar un buzón se le añade esa misma cuota a 0 €.
+  - Nunca se elimina ni se suspende un buzón, y no cambia ningún cobro. Los creados
+    de más y los contratados que no caben en el plan salen en «Pendiente», salvo con el contrato terminado.
 - **Equipo**: lista de personas y proyectos de la cuenta; alta de un miembro por
   correo y proyectos asignados (con contraseña aleatoria que nadie conoce y una
   invitación por correo, `inviteSent`), cambio de proyectos y baja. Respeta el
@@ -4370,7 +4408,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, IA
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, buzones que no
+  cuadran con los contratados (§6.6), IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas).
@@ -5182,7 +5221,7 @@ y el servicio del original.
 | --- | --- | --- | --- |
 | GET | `/products` | auth | catálogo de productos (con sus tramos y si están en uso) |
 | POST | `/products` | admin | crea un producto (`{name, category, serviceGroup?, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`; `serviceGroup`, hasta 80 caracteres, vacío o null = ninguno; `service_group` en la respuesta); `metered`/`tiered` exigen `meter` (400), también al editar |
-| PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer`. `firstChargeMonths` (0–60, `first_charge_months` en la respuesta) aplaza la primera cuota de un producto `subscription` (ver PRESUPUESTOS, «Cuota con la primera aplazada»); en otro modelo, 400 `validation`, y un producto que deja de ser de cuota lo pierde. `{archived: false}` **recupera** un producto archivado y lo vuelve a poner a la venta (`archived: true` se rechaza: archivar lo decide `DELETE`). |
+| PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer`. `firstChargeMonths` (0–60, `first_charge_months` en la respuesta) aplaza la primera cuota de un producto `subscription` (ver PRESUPUESTOS, «Cuota con la primera aplazada»); en otro modelo, 400 `validation`, y un producto que deja de ser de cuota lo pierde. `mailboxes` (0–1000) y `extraMailboxProductId` (`extra_mailbox_product_id` en la respuesta) son los buzones que da cada unidad de una cuota y el producto con el que se contrata uno más (§6.6): solo en `subscription`, y el adicional tiene que estar a la venta con cuota anual, sin primera aplazada y dar un buzón; si no, 400 `validation`. `{archived: false}` **recupera** un producto archivado y lo vuelve a poner a la venta (`archived: true` se rechaza: archivar lo decide `DELETE`). |
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |

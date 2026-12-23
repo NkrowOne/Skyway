@@ -34,6 +34,13 @@ programas_en_marcha() {
     < <(docker exec skyway node server/dist/tools/copias.js inventario | jq -r '.proyectos[].servicios[] | select(.tipo != "database") | .id')
 }
 
+# Uno a medias arrancaría su programa después de detenerlos todos, durante la copia final.
+exigir_sin_despliegues() {
+  local hay
+  hay="$(herramienta_mudanza despliegues | jq -r 'join(", ")')" || die "Skyway no ha podido decir si hay despliegues en curso."
+  [[ -z "$hay" ]] || die "Hay despliegues en curso: $hay. Espera a que terminen y repite la orden."
+}
+
 cmd_mudanza_cerrar_servidor() {
   [[ $# -eq 0 ]] || die "«cerrar-servidor» no lleva nada detrás."
   abrir_mudanza
@@ -42,6 +49,7 @@ cmd_mudanza_cerrar_servidor() {
   [[ ! -f "$(fichero_cierre)" ]] || die "Este servidor ya está cerrado. Para abrirlo otra vez: sudo skyway mudanza reabrir-servidor"
   [[ "$(espera_ estado | jq -r '.enEspera')" == false ]] || die "Este servidor está en espera: no es el que está en uso."
   localizar_mailway
+  exigir_sin_despliegues
   titulo "Cerrar este servidor para pasarlo a otro"
   confirmar "Las webs, el correo y el panel dejan de funcionar hasta que arranquen en el servidor nuevo. ¿Empezar?" || { info "Cancelado."; return 0; }
 
@@ -55,6 +63,8 @@ cmd_mudanza_cerrar_servidor() {
   espera_ poner --motivo mudanza >/dev/null || die "Skyway no ha podido quedar en espera."
   for c in $temporizadores; do systemctl disable --now "$c" >/dev/null 2>&1 || true; done
   docker stop -t 30 skyway-traefik >/dev/null || die "No se ha podido detener la entrada de visitas."
+  # Otra vez, ahora que ya no puede llegar ninguno más.
+  exigir_sin_despliegues
   if [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]] && ! correo_en_otro_servidor; then parar_pila_de_correo; fi
   programas_en_marcha | xargs -r docker stop -t 60 >/dev/null || die "Hay programas que no se han detenido."
   ok "Detenido. Solo quedan en marcha las bases, para copiarlas."

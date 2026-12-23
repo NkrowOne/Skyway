@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Boxes, Clock, FileText, Mail, Sparkles } from 'lucide-react';
 import { api } from '../../api';
-import { importeCuota, ServiciosDeCuenta, usoDe } from '../../cuenta';
+import { importeCuota, ServiciosDeCuenta, usoCorreo, usoDe } from '../../cuenta';
 import { serviciosQueryKey } from '../../lanzamiento';
 import { QUOTE_STATUS_LABEL, QuoteStatus } from '../../negocio';
 import { cx, fmtMb, fmtMoney } from '../../utils';
@@ -113,7 +113,7 @@ export function ServiciosCuenta({
               ) : (
                 <>
                   <Linea label="Plan" valor={d.mail.plan ?? 'Sin plan'} />
-                  <Linea label="Buzones" valor={usoDe(d.mail.mailboxes, d.mail.maxMailboxes)} />
+                  <Linea label="Buzones" valor={usoCorreo(d.mail.mailboxes, d.mail.maxMailboxes)} />
                   <Linea label="Dominios" valor={String(d.mail.domains)} />
                 </>
               )}

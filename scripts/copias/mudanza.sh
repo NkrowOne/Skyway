@@ -595,13 +595,12 @@ mostrar_dns() {
 }
 
 cmd_mudanza_pasar() {
-  local quien="${1:-}" ip='' ipv6='' cliente=no
+  local quien="${1:-}" ip='' ipv6=''
   [[ $# -eq 0 ]] || shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --a) ip="${2:-}"; shift;;
       --ipv6) ipv6="${2:-}"; shift;;
-      --cliente) cliente="${2:-}"; shift;;
       *) die "Opción desconocida para «pasar»: $1";;
     esac
     shift
@@ -619,9 +618,6 @@ cmd_mudanza_pasar() {
   avisos="$(herramienta_mudanza avisos --pieza "$PIEZA")" || die "No se puede trasladar «$QUIEN»."
   if [[ "$PIEZA" == correo ]]; then exigir_mailway; else PIEZA_ID="$(jq -r '.proyecto.id' <<< "$avisos")"; fi
   while IFS= read -r a; do [[ -z "$a" ]] || warn "$a"; done < <(jq -r '.avisos[]' <<< "$avisos")
-  if [[ "$(jq -r '.cliente' <<< "$avisos")" == true && "$cliente" != si ]]; then
-    die "Es el proyecto de un cliente y saldría de su Área de clientes. Si es lo que quieres, repite la orden con «--cliente si»."
-  fi
   if [[ "$PIEZA" != correo ]] && proyecto_excluido "$PIEZA_ID"; then die "Este proyecto está excluido de las copias externas, y el traslado se hace con una copia. Inclúyelo antes: sudo skyway copias proyectos-excluidos incluir $PIEZA_ID"; fi
   nombres="$(herramienta_mudanza nombres --pieza "$PIEZA" | jq -r '.nombres[]')"
   local -a lista=() v6=()
@@ -813,7 +809,6 @@ En el servidor nuevo, con Skyway instalado:
 En el servidor actual, mientras el nuevo espera en «recibir»:
   ${C_ACC}pasar${C_RESET} <proyecto> --a IP      Detiene, copia, espera al servidor nuevo y cambia las direcciones
       --ipv6 IP | ninguna       dirección IPv6 del servidor nuevo
-      --cliente si              permite trasladar el proyecto de un cliente
   ${C_ACC}dns${C_RESET} <proyecto>               Repite solo el cambio de direcciones
   ${C_ACC}volver${C_RESET} <proyecto>            Lo arranca otra vez aquí y devuelve las direcciones
 

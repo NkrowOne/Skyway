@@ -11,7 +11,7 @@ import {
   mensajeErrorCorreo,
   minusculaInicial,
   ocupacionBuzon,
-  usoDe,
+  usoCorreo,
 } from '../../cuenta';
 import { cx, fmtBytes, fmtDateTime, fmtMb } from '../../utils';
 import { Button, ConfirmModal, EmptyState, Field, Menu, MenuItem, Modal, StatusBadge, useToast } from '../ui';
@@ -107,15 +107,15 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Buzones</h2>
-          <p className="mt-0.5 text-xs text-subtle tnum">{usoDe(correo.usage.mailboxes, correo.limits.maxMailboxes)}</p>
+          <p className="mt-0.5 text-xs text-subtle tnum">{usoCorreo(correo.usage.mailboxes, correo.limits.maxMailboxes)}</p>
         </div>
         {puede && (
-          <Button size="sm" onClick={() => setCreando(true)} disabled={lleno || correo.domains.length === 0} title={lleno ? 'El plan no admite más buzones' : undefined}>
+          <Button size="sm" onClick={() => setCreando(true)} disabled={lleno || correo.domains.length === 0} title={lleno ? 'No quedan buzones por crear' : undefined}>
             <Plus size={13} /> Crear buzón
           </Button>
         )}
       </div>
-      {puede && lleno && <p className="border-b border-line px-4 py-2 text-xs text-warn">El plan de correo no admite más buzones. Solicita una ampliación para crear otros.</p>}
+      {puede && lleno && <p className="border-b border-line px-4 py-2 text-xs text-subtle">No quedan buzones por crear. Para añadir otro, contrata un buzón adicional o cambia el plan de correo.</p>}
 
       {buzones.length === 0 ? (
         <EmptyState

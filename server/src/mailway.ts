@@ -206,6 +206,8 @@ export interface MailwayInfo {
     cuentaNubimioObligatoria?: boolean;
     /** Informa de cuándo deja de estar en sus ficheros lo eliminado (Mailway 1.17+): ver `borradoreal.ts`. */
     borradoReal?: boolean;
+    /** `PATCH /api/clients/:id` admite `buzonesContratados`: ver `buzonescontratados.ts`. */
+    buzonesContratados?: boolean;
   };
   /** Solo para la administración y desde Mailway 1.17; fechas en milisegundos. */
   borradoReal?: {
@@ -238,6 +240,8 @@ export interface MailwayClient {
   suspended: boolean;
   externalRef?: string | null;
   createdAt?: number;
+  /** Buzones que paga, si los contrata por unidades; null = manda el plan. Ausente en un Mailway que no lo tiene. */
+  buzonesContratados?: number | null;
 }
 
 export interface MailwayDnsCheck {

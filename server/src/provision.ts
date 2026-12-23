@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
+import { programarBuzonesContratados } from './cuentacorreo';
 import { DocumentoLegalId, cuentaConContrato } from './legal';
 import { skywayPublicUrl } from './sso';
 import {
@@ -602,6 +603,7 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
     // Lo cancelado mientras se hablaba con Mailway no se marca como hecho.
     if (getProvisionJob(job.id)?.status !== 'pending') return;
     markDone(job, pl, outcome);
+    programarBuzonesContratados(job.workspace_id);
   } catch (err) {
     const f = mailFailure(err);
     if (getProvisionJob(job.id)?.status !== 'pending') return;
@@ -757,6 +759,9 @@ export function provisionAfterCommit(quoteId: string): void {
     } catch {
       /* lo que quede pendiente lo recoge la tarea periódica */
     }
+    // Un buzón adicional no siempre tiene trabajo propio: con su cuota ya creada, sube el límite de la cuenta.
+    const cuenta = negocioGet<{ ws: string | null }>('SELECT workspace_id AS ws FROM quotes WHERE id = ?', quoteId)?.ws;
+    if (cuenta) programarBuzonesContratados(cuenta);
     void runProvisionJobs({ quoteId });
   });
 }
@@ -816,6 +821,7 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   }
   if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
+  if (p.kind === 'mailboxes') return { label: pl.label, value: `Ya ${pl.qty === 1 ? 'puedes crearlo' : 'puedes crearlos'} en el Área de clientes, en «Correo»` };
   return { label: pl.label, value: 'Activo' };
 }
 
@@ -829,8 +835,10 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
  * El trabajo de una web, un dominio o unos buzones termina al ponerse en marcha
  * su alta, no al acabarla: esos servicios aún no están activos y el alta escribe
  * sus propios correos (el dominio y «Tu web y tu correo ya están activos»). Aquí
- * solo se anuncia lo demás y, si no hay nada más, no se envía este correo.
+ * solo se anuncia lo demás y, si no hay nada más, no se envía este correo. Los
+ * buzones que se suman a un correo ya en marcha no abren ningún alta: se anuncian.
  */
+const enUnAlta = (j: ProvisionJobRow): boolean => KINDS_DEL_ALTA.has(j.kind) && !safeParse<{ enSuArea?: unknown }>(j.result ?? '', {})?.enSuArea;
 const avisando = new Set<string>();
 
 async function notifyIfAllDone(quoteId: string): Promise<void> {
@@ -846,9 +854,9 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
     );
     if (!q) return;
     const hechos = negocioAll<ProvisionJobRow>("SELECT * FROM provision_jobs WHERE quote_id = ? AND status = 'done' ORDER BY created_at ASC", quoteId);
-    const conAlta = hechos.some((j) => KINDS_DEL_ALTA.has(j.kind));
+    const conAlta = hechos.some(enUnAlta);
     // El plan de correo que acompaña a un alta no sirve hasta que esta crea los buzones.
-    const activos = hechos.filter((j) => !KINDS_DEL_ALTA.has(j.kind) && !(conAlta && j.kind === 'mail'));
+    const activos = hechos.filter((j) => !enUnAlta(j) && !(conAlta && j.kind === 'mail'));
     if (!activos.length) {
       avisado(quoteId, 'Alta en marcha. El aviso de servicios activos llegará al cliente con el último correo del alta.');
       return;

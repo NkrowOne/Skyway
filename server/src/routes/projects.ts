@@ -36,6 +36,7 @@ import { dockerSnapshot, runtimeIn, Snapshot } from '../docker/sampler';
 import { triggerDeploy } from '../deploy/deployer';
 import { bloqueoPorCambioConCorreo } from '../domainmigration';
 import { markManualAction } from '../monitor';
+import { enOtroServidor } from '../enotroservidor';
 import { mailwayConfigured, releaseProjectClient } from '../mailway';
 import { disableProjectAi, enableProjectAi, ProjectAiError } from '../projectai';
 import { confirmsDeletion, purgeProject, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
@@ -234,6 +235,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     // el propietario únicamente renombra dentro del suyo.
     const reassigning = user.role === 'admin' && (body.workspaceId !== undefined || body.client !== undefined);
     if (reassigning) {
+      // Lo que se hace con una cuenta (impago, baja, supresión) no llega al otro servidor.
+      if ((body.workspaceId || body.client?.trim()) && enOtroServidor(id)) {
+        return reply.code(409).send({ error: 'Este proyecto está en otro servidor y no se puede asignar a una cuenta. Vuelve a traerlo antes a este.' });
+      }
       let workspace: WorkspaceRow | undefined;
       if (body.workspaceId) {
         workspace = getWorkspace(body.workspaceId);

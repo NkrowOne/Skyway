@@ -160,34 +160,36 @@ describe('llevar un proyecto a otro servidor', () => {
     expect(b.db.getService(web.id)!.stopped_at).toBeNull();
   });
 
-  it('la IA del proyecto llega como variables de sus servicios', async () => {
-    const { a, web, bd } = await origen();
+  it('lo de una cuenta no se traslada suelto, ni se asigna a una cuenta lo trasladado', async () => {
+    const { a, web, p } = await origen();
     const { db } = a;
+    const ws = db.createWorkspaceRow('Peluquería Ñandú');
+    db.setProjectWorkspace(p.id, ws.id, ws.name);
+    const pieza = ['--pieza', 'proyecto:tienda'];
+    for (const orden of [['avisos', ...pieza], ['exportar', ...pieza], ['cerrar', ...pieza, '--servidor', '203.0.113.9']]) {
+      const r = await a.mudanza(orden);
+      expect(r, orden[0]).toMatchObject({ code: 1, out: '' });
+      expect(r.err).toContain('Está en la cuenta «Peluquería Ñandú»');
+    }
+    expect(a.marca.enOtroServidor(p.id)).toBeNull();
+    expect(db.getService(web.id)!.stopped_at).toBeNull();
+
+    db.setProjectWorkspace(p.id, null, null);
+    expect((await a.mudanza(['cerrar', ...pieza, '--servidor', '203.0.113.9'])).code).toBe(0);
+    const { buildApp } = await import('../src/app');
+    const auth = await import('../src/auth');
+    const app = await buildApp();
+    const token = `${auth.API_TOKEN_PREFIX}prueba`;
     const admin = db.createUser('admin@test.local', 'x', 'admin');
-    const ws = db.createWorkspaceRow('Cliente');
-    db.updateWorkspace(ws.id, { max_projects: 10, max_services: 20 });
-    db.updateWorkspaceAi(ws.id, { ai_enabled: 1, ai_billing_mode: 'cost_plus' });
-    a.gateway.setAnthropicApiKey('sk-ant-operador');
-    a.gateway.setAllowedModels(['claude-sonnet-5-5']);
-    db.setModelPrice({ model: 'claude-sonnet-5-5', cost_micros_in: 200e6, cost_micros_cache: 10e6, cost_micros_out: 1000e6, margin_pct: 20, currency: 'EUR', source: 'auto' });
-    a.sso.saveSkywayUrlSetting('https://panel.origen.es');
-    db.setProjectWorkspace(web.project_id, ws.id, ws.name);
-    await a.ia.enableProjectAi(web.project_id, admin);
-
-    const b = await servidor('destino');
-    const { res } = await llevar(a, b);
-    const env = b.db.getEnv(web.id);
-    expect(Object.values(env).some((v) => v.startsWith('skai_'))).toBe(true);
-    expect(Object.values(env).some((v) => v.startsWith('https://panel.origen.es/'))).toBe(true);
-    expect(b.db.getEnv(bd.id)).toEqual({ POSTGRES_PASSWORD: 'p' });
-    expect(res.avisos[0]).toContain('Área de clientes');
-    expect(b.db.getProject(web.project_id)).toMatchObject({ workspace_id: null, client: null });
-
-    // Sin la dirección del panel no se sabría a dónde llamar: se dice, no se pierde en silencio.
-    a.sso.saveSkywayUrlSetting('');
-    const sin = await a.mudanza(['exportar', '--pieza', 'proyecto:tienda']);
-    expect(sin).toMatchObject({ code: 1, out: '' });
-    expect(sin.err).toContain('dirección pública del panel');
+    db.insertApiToken({ user_id: admin.id, name: 'prueba', token_hash: auth.hashApiToken(token), prefix: token.slice(0, 8), expires_at: null });
+    for (const payload of [{ workspaceId: ws.id }, { client: 'Otra' }]) {
+      const r = await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}`, headers: { authorization: `Bearer ${token}` }, payload });
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error).toContain('está en otro servidor');
+    }
+    expect(db.getProject(p.id)).toMatchObject({ workspace_id: null });
+    expect(db.listWorkspaces().map((w) => w.name)).toEqual(['Peluquería Ñandú']);
+    await app.close();
   });
 
   it('repetirlo lo pone al día, y vuelve al primero con lo que cambió en el otro', async () => {
@@ -361,6 +363,7 @@ describe('la herramienta', () => {
     const enCurso = a.deployer.triggerDeploy(web.id, 'manual').id;
     const enCola = a.deployer.triggerDeploy(web.id, 'manual').id;
     await vi.waitFor(() => expect(estado(enCurso)).toMatchObject({ status: 'building', error: null }));
+    expect((await a.mudanza(['despliegues'])).res).toEqual(['«Web» (Tienda)']);
     // Detenido mientras se desplegaba: también hay que cortarlo.
     a.db.setServiceStopped(web.id, true);
 
@@ -373,6 +376,7 @@ describe('la herramienta', () => {
     soltar();
     expect(await a.deployer.cortarDesplieguesPorTraslado(web.id, 5_000)).toBe(true);
     expect(estado(enCurso)).toMatchObject({ status: 'canceled', error: a.marca.MOTIVO_EN_OTRO_SERVIDOR });
+    expect((await a.mudanza(['despliegues'])).res).toEqual([]);
   });
 
   it('uno en cola no empieza si el proyecto se cierra antes de su turno', async () => {
@@ -392,7 +396,7 @@ describe('la herramienta', () => {
     const otro = a.db.createProject('Informes', 'informes');
     a.db.setServiceShares(bd.id, [otro.id]);
     expect((await a.mudanza(['avisos', '--pieza', 'proyecto:tienda'])).res).toMatchObject({
-      cliente: false, avisos: [
+      avisos: [
         '«Base» está compartido con el proyecto «Informes», que dejará de llegar a él por la red interna.',
         'Las visitas de «Web», «Folleto» y «Antiguo» se contarán en el otro servidor y dejarán de verse en el panel de Nubimio.',
       ],
@@ -431,7 +435,7 @@ describe('la herramienta', () => {
     // Sin ella dejaría de encontrarlo: se dice antes de mover nada.
     expect((await a.mudanza(['avisos', '--pieza', 'correo'])).err).toContain('URL pública');
     a.db.setSetting('mailway.baseUrl', 'https://panel.correo.test');
-    expect((await a.mudanza(['avisos', '--pieza', 'correo'])).res).toMatchObject({ cliente: false });
+    expect((await a.mudanza(['avisos', '--pieza', 'correo'])).code).toBe(0);
 
     const llamadas: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {

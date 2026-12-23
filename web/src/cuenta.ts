@@ -117,7 +117,7 @@ export function mensajeErrorCorreo(err: unknown, contexto: ContextoCorreo = 'gen
       return contexto === 'alias'
         ? 'El plan de correo no admite más alias. Solicita una ampliación.'
         : contexto === 'buzon'
-          ? 'El plan de correo no admite más buzones. Solicita una ampliación.'
+          ? 'No se ha creado: la cuenta ya tiene todos los buzones contratados o los que admite su plan.'
           : 'Se ha alcanzado el máximo del plan de correo. Solicita una ampliación.';
     case 'mail_exists':
       return 'Ya existe un buzón o un alias con esa dirección.';
@@ -188,9 +188,14 @@ export function usoDe(usado: number, maximo: number): string {
   return maximo > 0 ? `${usado} de ${maximo}` : String(usado);
 }
 
-/** El plan ya no admite más (con máximo fijado). */
+/** «3 de 5» en el correo: allí un máximo de 0 es que no puede crear ninguno. */
+export function usoCorreo(usado: number, maximo: number): string {
+  return `${usado} de ${maximo}`;
+}
+
+/** El correo de la cuenta ya no admite más. */
 export function enElLimite(usado: number, maximo: number): boolean {
-  return maximo > 0 && usado >= maximo;
+  return usado >= maximo;
 }
 
 /** Reserva para un Mailway que aún no envía `label`. No se amplía: los nombres nuevos se añaden en Mailway (`core/acciones.ts`). */
