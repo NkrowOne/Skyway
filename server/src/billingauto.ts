@@ -14,7 +14,7 @@ import { fireWorkspaceAlert } from './alerts';
 import { avisoSinRecibir, claveCorteRetenido, claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
-import { pagoPorConfirmar } from './cobroporconfirmar';
+import { lecturaDeCobros, pagoPorConfirmar } from './cobroporconfirmar';
 import { programarCorte } from './corteimpago';
 import { corteDeCuenta } from './cortado';
 import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
@@ -235,6 +235,8 @@ export function plazosDeImpago(inv: InvoiceRow): { suspension: number; fin: numb
 function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCents: number, graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
   const ws = getWorkspace(workspaceId) as any;
   if (!ws || ws.dunning_exempt) return;
+  // Pudo pagar con el servidor parado: ni se reclama ni se corta hasta haberlo mirado.
+  if (lecturaDeCobros(overdue, nowMs) === 'esperar') return;
   const masAntigua = overdue[0]; // `overdueBalance` las devuelve por vencimiento
   const oldestDue = invoiceDueMs(masAntigua, termsDays);
   const daysOverdue = Math.floor((nowMs - oldestDue) / DAY);

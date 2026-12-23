@@ -14,7 +14,7 @@ import { dunningTick, workspaceOverdueCents } from '../src/billingauto';
 import { savePortalSettings } from '../src/brandmail';
 import { cobrosRetiradosDe } from '../src/cobroretirado';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAlerts, listUsers, negocioRun, resolveAlert, setSetting, updateInvoice, updateWorkspace } from '../src/db';
+import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAlerts, listUsers, negocioAll, negocioRun, resolveAlert, setSetting, updateInvoice, updateWorkspace } from '../src/db';
 import { diaMadrid } from '../src/fechamadrid';
 import { generatePortalKey } from '../src/portalauth';
 import { listarPendientes } from '../src/pendientes';
@@ -22,7 +22,9 @@ import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote } from '../src/quotes';
 import { invoicePdf, issueInvoice, markIssuedInvoicePaid, repasarPagosStripe } from '../src/routes/billing';
 import { saldosDeFacturas } from '../src/saldofacturas';
-import { sincronizarQonto } from '../src/transferencias';
+import { leerCobros } from '../src/scheduler';
+import { olvidarSesionesParaPruebas } from '../src/sesionesstripe';
+import { olvidarLecturaParaPruebas, sincronizarQonto } from '../src/transferencias';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 import { textoPdf } from './textopdf';
@@ -47,6 +49,10 @@ interface Sesion {
 }
 const sesiones = new Map<string, Sesion>();
 let stripeCaido = false;
+/** Sesión que Stripe no sabe leer, aunque conteste por las demás. */
+let stripeFalla = '';
+/** Sesiones que no son de la clave actual: Stripe contesta 404, como con las creadas en pruebas. */
+const deOtraClave = new Set<string>();
 let consultas = 0;
 
 async function stripeFalso(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -60,12 +66,13 @@ async function stripeFalso(input: string | URL | Request, init?: RequestInit): P
   }
   const m = /\/checkout\/sessions\/([A-Za-z0-9_]+)(\/expire)?/.exec(url);
   const s = m && sesiones.get(m[1]);
-  if (!m || !s) return json(404, { error: { message: 'no existe' } });
+  if (!m || !s || deOtraClave.has(m[1])) return json(404, { error: { code: 'resource_missing', message: 'no existe' } });
   if (m[2]) {
     if (s.status !== 'open') return json(400, { error: { message: 'cerrada' } });
     s.status = 'expired';
     return json(200, { id: m[1], status: 'expired' });
   }
+  if (m[1] === stripeFalla) return json(500, { error: { message: 'fallo interno' } });
   consultas++;
   return json(200, {
     id: m[1],
@@ -627,6 +634,124 @@ describe('impago con un pago por confirmar', () => {
     await llega();
     dunningTick(Date.now());
     expect(etapa(a.id)).toBe(2);
+  });
+
+  describe('el servidor vuelve tras unas horas parado y el cliente pagó mientras tanto (A-48)', () => {
+    /** Como recién arrancado: la última lectura es de antes de la parada. */
+    function vuelve(horas = 3) {
+      olvidarLecturaParaPruebas();
+      olvidarSesionesParaPruebas();
+      const antes = String(Date.now() - horas * 3_600_000);
+      setSetting('qontoUltimaLectura', antes);
+      setSetting('stripeUltimoRepaso', antes);
+    }
+    const avisos = (id: string) => negocioAll<Json>('SELECT etapa FROM avisos_impago WHERE workspace_id = ? ORDER BY etapa', getInvoice(id)!.workspace_id).map((x) => x.etapa);
+
+    it('ni suspende ni termina el contrato antes de leer el banco; al leerlo, la factura queda pagada', async () => {
+      const a = aPuntoDeSuspender();
+      const b = aPuntoDeSuspender();
+      updateInvoice(b.id, { due_at: Date.now() - 90 * 86_400_000 });
+      updateWorkspace(b.workspace_id, { dunning_stage: 2 });
+      negocioRun('UPDATE avisos_impago SET etapa = 2 WHERE workspace_id = ?', b.workspace_id);
+      const c = aPuntoDeSuspender();
+      vuelve();
+      dunningTick(Date.now());
+      expect([a, b, c].map((x) => etapa(x.id))).toEqual([1, 2, 1]);
+      await llega(ingreso(24200, a.number!), ingreso(24200, b.number!));
+      dunningTick(Date.now());
+      expect([a, b].map((x) => getInvoice(x.id)!.status)).toEqual(['paid', 'paid']);
+      // Quien no ha pagado se suspende en cuanto se sabe.
+      expect([a, b, c].map((x) => etapa(x.id))).toEqual([0, 0, 2]);
+    });
+    it('tampoco envía el primer aviso de una factura vencida', async () => {
+      const a = factura(24200);
+      const b = factura(24200);
+      for (const x of [a, b]) updateInvoice(x.id, { due_at: Date.now() - 2 * 86_400_000 });
+      vuelve();
+      dunningTick(Date.now());
+      expect([a, b].map((x) => etapa(x.id))).toEqual([0, 0]);
+      expect(avisos(a.id)).toEqual([]);
+      await llega(ingreso(24200, a.number!));
+      dunningTick(Date.now());
+      expect([a, b].map((x) => etapa(x.id))).toEqual([0, 1]);
+    });
+    it('si pagó con tarjeta y el aviso de Stripe todavía no ha llegado, tampoco', async () => {
+      const a = aPuntoDeSuspender();
+      const b = aPuntoDeSuspender();
+      for (const x of [a, b]) await enlace(x.id);
+      paga(getInvoice(a.id)!.stripe_session_id!);
+      vuelve();
+      await llega(); // el banco ya se ha leído; Stripe, no
+      dunningTick(Date.now());
+      expect([a, b].map((x) => etapa(x.id))).toEqual([1, 1]);
+      stripeCaido = true;
+      await repasarPagosStripe();
+      dunningTick(Date.now());
+      expect([a, b].map((x) => etapa(x.id))).toEqual([1, 1]);
+      stripeCaido = false;
+      await repasarPagosStripe();
+      dunningTick(Date.now());
+      expect([a, b].map((x) => etapa(x.id))).toEqual([0, 2]);
+    });
+    it('una sesión que Stripe no sabe leer no deja sin mirar a las demás', async () => {
+      const a = aPuntoDeSuspender();
+      const b = aPuntoDeSuspender();
+      for (const x of [a, b]) await enlace(x.id);
+      paga(getInvoice(a.id)!.stripe_session_id!);
+      vuelve();
+      await llega();
+      stripeFalla = getInvoice(b.id)!.stripe_session_id!;
+      await repasarPagosStripe();
+      stripeFalla = '';
+      dunningTick(Date.now());
+      expect(getInvoice(a.id)!.status).toBe('paid');
+      expect([a, b].map((x) => etapa(x.id))).toEqual([0, 1]);
+    });
+    it('tres sesiones que Stripe no conoce (creadas con otra clave) no detienen el repaso', async () => {
+      const perdidas = [aPuntoDeSuspender(), aPuntoDeSuspender(), aPuntoDeSuspender()];
+      const a = aPuntoDeSuspender();
+      // La pagada, la última en preguntarse: el repaso va de la emitida más tarde a la más antigua.
+      updateInvoice(a.id, { issued_at: Date.now() - 400 * 86_400_000 });
+      for (const x of [...perdidas, a]) await enlace(x.id);
+      paga(getInvoice(a.id)!.stripe_session_id!);
+      for (const x of perdidas) deOtraClave.add(getInvoice(x.id)!.stripe_session_id!);
+      vuelve(26);
+      await llega();
+      await repasarPagosStripe();
+      expect(getInvoice(a.id)!.status).toBe('paid');
+      // El repaso cuenta como terminado: ni queda parado ni se avisa de que Stripe no contesta.
+      dunningTick(Date.now());
+      expect([...perdidas, a].map((x) => etapa(x.id))).toEqual([2, 2, 2, 0]);
+      for (const x of perdidas) expect(alertas('overdue_unconfirmed').some((y) => y.message.includes(x.number!))).toBe(false);
+    });
+    it('Stripe lleva más de un día sin contestar: no suspende y avisa a la administración', async () => {
+      const a = aPuntoDeSuspender();
+      await enlace(a.id);
+      vuelve(26);
+      await llega();
+      dunningTick(Date.now());
+      expect(etapa(a.id)).toBe(1);
+      expect(alertas('overdue_unconfirmed').some((x) => x.message.includes(`no se sabe si la factura ${a.number} está pagada`))).toBe(true);
+    });
+    it('una lectura de hace más de un cuarto de hora no vale: también si es la red lo que ha fallado', async () => {
+      const a = aPuntoDeSuspender();
+      await llega();
+      dunningTick(Date.now() + 16 * 60_000);
+      expect(etapa(a.id)).toBe(1);
+      dunningTick(Date.now() + 14 * 60_000);
+      expect(etapa(a.id)).toBe(2);
+    });
+    it('cada ciclo lee antes el banco y Stripe', async () => {
+      const a = aPuntoDeSuspender();
+      const b = aPuntoDeSuspender();
+      await enlace(b.id);
+      paga(getInvoice(b.id)!.stripe_session_id!);
+      vuelve();
+      movimientos = [ingreso(24200, a.number!)];
+      await leerCobros();
+      dunningTick(Date.now());
+      expect([a, b].map((x) => getInvoice(x.id)!.status)).toEqual(['paid', 'paid']);
+    });
   });
 });
 

@@ -145,7 +145,7 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
           maxQty: p.id === buzon?.product.id ? buzon.maxQty : null,
         };
       });
-    return { currency: currency || getBillingProfile().currency, autoQuote: getQuoteSettings().autoQuoteUpgrades, items };
+    return { currency: currency || getBillingProfile().currency, autoQuote: getQuoteSettings().autoQuoteUpgrades && motivoSinPresupuestoAutomatico(ws, []) === null, items };
   });
 
   app.post('/api/portal/accounts/:ws/upgrades', async (req, reply) => {

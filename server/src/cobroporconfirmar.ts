@@ -5,7 +5,8 @@
  */
 import { negocioGet } from './db';
 import { pendienteDeFactura } from './saldofacturas';
-import { ingresosPorResolver, transferenciasAlDia } from './transferencias';
+import { sesionPorConsultar } from './sesionesstripe';
+import { ingresosPorResolver, transferenciasAlDia, transferenciasRecientes } from './transferencias';
 import type { InvoiceRow } from './types';
 
 /**
@@ -14,11 +15,24 @@ import type { InvoiceRow } from './types';
  */
 export const ESPERA_TRANSFERENCIA_MS = 7 * 86_400_000;
 
+/**
+ * ¿Se han mirado hace un momento el banco y Stripe para estas facturas? `esperar`:
+ * todavía no (el servidor acaba de volver, o ha fallado una lectura) y no se decide
+ * nada hasta la próxima. `parada`: llevan más de un día sin leerse; se sigue
+ * reclamando, pero no se corta (`pagoPorConfirmar`) y se avisa a la administración.
+ */
+export function lecturaDeCobros(facturas: readonly InvoiceRow[], nowMs = Date.now()): 'reciente' | 'esperar' | 'parada' {
+  const tarjeta = facturas.map((f) => sesionPorConsultar(f, nowMs));
+  if (!transferenciasAlDia(nowMs) || tarjeta.includes('parada')) return 'parada';
+  return transferenciasRecientes(nowMs) && !tarjeta.includes('esperar') ? 'reciente' : 'esperar';
+}
+
 /** Por qué no se puede dar por impagada alguna de estas facturas, en una frase, o null. */
 export function pagoPorConfirmar(facturas: readonly InvoiceRow[], nowMs = Date.now()): string | null {
   if (!transferenciasAlDia(nowMs)) return 'hace más de un día que no se leen bien los ingresos de Qonto';
   for (const f of facturas) {
     const nombre = f.number ?? f.id;
+    if (sesionPorConsultar(f, nowMs)) return `Stripe lleva más de un día sin contestar y no se sabe si la factura ${nombre} está pagada`;
     if (f.stripe_pending_session) return `Stripe tiene un pago de la factura ${nombre} en curso o sin conciliar`;
     const recibido = ingresosPorResolver(f.id).reduce((s, i) => s + i.importe_cents, 0);
     // Un pago de menos no detiene nada: el resto se sigue debiendo.

@@ -13,6 +13,7 @@ import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { config } from './config';
 import {
@@ -1500,6 +1501,28 @@ export function compactarBase(): void {
 export function vaciarRegistroDeEscritura(): boolean {
   const [r] = db.pragma('wal_checkpoint(TRUNCATE)') as { busy: number }[];
   return r?.busy === 0;
+}
+
+/** Filas cambiadas que ya se sabe que están en el disco (`asegurarEnDisco`). */
+let filasEnDisco = 0;
+
+/**
+ * Espera a que todo lo guardado hasta ahora esté en el disco. Las escrituras
+ * sueltas no esperan (`transaction`), pero lo que la API da por hecho no puede
+ * llevárselo un corte de luz: la contraseña anterior volvería a valer, y una
+ * clave revocada, también.
+ */
+export function asegurarEnDisco(): void {
+  const { n } = stmt('SELECT total_changes() AS n').get() as { n: number };
+  if (n === filasEnDisco) return;
+  // Solo el registro de escritura: abrir y cerrar aquí la base o su `-shm` soltaría los bloqueos de SQLite.
+  const registro = fs.openSync(`${db.name}-wal`, 'r');
+  try {
+    fs.fdatasyncSync(registro);
+  } finally {
+    fs.closeSync(registro);
+  }
+  filasEnDisco = n;
 }
 
 /** Lo que espera a que lo escrito quede guardado de verdad (`trasGuardar`). */

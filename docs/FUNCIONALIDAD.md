@@ -96,6 +96,7 @@ server/src/
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
   cobroporconfirmar.ts  pagos que quizá ya se han hecho y no constan: con uno no se suspende ni se cancela
+  sesionesstripe.ts     cuándo contestó Stripe por última vez a cada sesión de pago; solo lo de este arranque
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
@@ -4841,7 +4842,8 @@ cuadran solos.
   clave de `registrador-secrets.key`, fuera de la base de datos).
   Al guardar se prueba con `GET /v2/organization` y se elige la cuenta del
   IBAN de las facturas (si no está, la principal en euros, con aviso).
-- **Lectura**: cada 10 minutos (`iniciarRepasoQonto`) se piden los ingresos
+- **Lectura**: al arrancar, antes de cada ciclo de facturación (`leerCobros`, en
+  `scheduler.ts`) y cada 10 minutos (`iniciarRepasoQonto`) se piden los ingresos
   completados de esa cuenta desde la última lectura menos 15 minutos de
   solape (`GET /v2/transactions`, `side=credit`, por `updated_at`). Es la vía
   principal: funciona aunque el aviso falle.
@@ -5542,9 +5544,17 @@ pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
 `overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
+**Antes de reclamar o de cortar se leen los cobros** (`lecturaDeCobros`, en
+`cobroporconfirmar.ts`): cada ciclo empieza leyendo Qonto y las sesiones de
+Stripe, y una etapa, también la primera, solo avanza con una lectura completa
+hecha **después de arrancar** y hace menos de 15 minutos (30 en la sesión de
+Stripe de sus facturas). Si el servidor ha estado parado, o ha fallado la red, el
+cliente pudo pagar mientras tanto; sin esa lectura se espera al ciclo siguiente,
+sin alerta. Lo mismo vale para la cancelación de un pedido sin pagar y para sus
+recordatorios de pago.
 **Con un pago por confirmar no hay corte** (`cobroporconfirmar.ts`): antes de
 suspender o cancelar se comprueba si hace más de un día que no se leen los
-ingresos de Qonto, si Stripe tiene un pago de esas facturas en curso, si ha
+ingresos de Qonto o que Stripe no contesta, si Stripe tiene un pago de esas facturas en curso, si ha
 llegado una transferencia que no cuadra pero cubre lo pendiente, o si el
 cliente ha notificado la suya hace menos de siete días. En esos casos espera y
 lanza la alerta interna `overdue_unconfirmed`. Un pago de menos no detiene el

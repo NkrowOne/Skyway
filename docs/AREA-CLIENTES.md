@@ -413,8 +413,8 @@ cobrar: el buzón se puede crear cuando está pagado.
 (`none`, `hosting_plan`, `resources`, `mail`, `mailboxes` o `ai`), nunca sus detalles ni costes.
 `serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
 null si el producto es un servicio por sí mismo.
-`autoQuote` dice si la petición genera sola un presupuesto
-(`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
+`autoQuote` dice si la petición de esta cuenta genera sola un presupuesto
+(`autoQuoteUpgrades`, con la cuenta al corriente y sin agotar su cupo del día). `POST …/upgrades` guarda una solicitud de cambio
 (idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si
 `autoQuote` está activo, crea y envía el presupuesto de la cuenta:
 
@@ -498,8 +498,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   (`checkout.session.async_payment_failed`). Mientras está puesta,
   `cardPayment` es `false`: las lecturas no consultan a Stripe.
 - El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
-  Si el aviso no llega, un repaso cada 15 minutos (`repasarPagosStripe`)
-  pregunta por las sesiones de las facturas sin cobrar y concilia las pagadas.
+  Si el aviso no llega, un repaso al arrancar, antes de cada ciclo de
+  facturación y cada 15 minutos (`repasarPagosStripe`) pregunta por las sesiones
+  de las facturas sin cobrar y concilia las pagadas.
 - El importe es siempre lo pendiente. Al emitir una rectificativa se cierra la
   sesión abierta de la original, y una sesión abierta con otro importe se
   cierra y se sustituye al pedir el enlace. Si aun así se paga el importe
