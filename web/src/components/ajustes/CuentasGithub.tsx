@@ -6,7 +6,7 @@ import { GithubConnector } from '../../types';
 import { timeAgo } from '../../utils';
 import { ConfirmModal, ErrorState, Skeleton, useToast } from '../ui';
 
-/** Cuentas de GitHub que los clientes han conectado a sus proyectos: el control central para revocarlas. */
+/** Cuentas de GitHub que los clientes han conectado a sus proyectos: desde aquí se pueden eliminar. */
 export default function CuentasGithub() {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -19,7 +19,7 @@ export default function CuentasGithub() {
     mutationFn: (id: string) => api.del(`/connectors/${id}`),
     onSuccess: () => {
       setConnectorToRevoke(null);
-      toast('Conector revocado', 'ok');
+      toast('Cuenta eliminada', 'ok');
       queryClient.invalidateQueries({ queryKey: ['connectors'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -33,7 +33,7 @@ export default function CuentasGithub() {
         <ErrorState
           compact
           className="rounded-lg border border-dashed border-line"
-          title="No se han podido cargar los conectores"
+          title="No se han podido cargar las cuentas"
           error={connectors.error}
           onRetry={() => connectors.refetch()}
           retrying={connectors.isFetching}
@@ -54,15 +54,15 @@ export default function CuentasGithub() {
                   <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                 </p>
                 <p className="mt-px truncate text-xs text-subtle">
-                  conectado por {c.created_by} · {timeAgo(c.created_at)}
+                  conectada por {c.created_by} · {timeAgo(c.created_at)}
                   {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin uso'}
                 </p>
               </div>
               <button
                 onClick={() => setConnectorToRevoke(c)}
                 className="rounded-md p-1 text-subtle transition-colors hover:bg-err/10 hover:text-err max-sm:p-2.5"
-                title="Revocar conector"
-                aria-label="Revocar conector"
+                title="Eliminar cuenta"
+                aria-label={`Eliminar la cuenta ${c.name}`}
               >
                 <Trash2 size={13} />
               </button>
@@ -74,9 +74,8 @@ export default function CuentasGithub() {
         open={!!connectorToRevoke}
         onClose={() => setConnectorToRevoke(null)}
         onConfirm={() => connectorToRevoke && revokeConnector.mutate(connectorToRevoke.id)}
-        title="Revocar conector"
+        title="Eliminar cuenta de GitHub"
         message={`«${connectorToRevoke?.name}» (@${connectorToRevoke?.gh_login}) de «${connectorToRevoke?.project_name}» dejará de utilizarse: sus servicios pasarán a usar el token global en el próximo despliegue.`}
-        confirmLabel="Revocar"
         loading={revokeConnector.isPending}
       />
     </>

@@ -624,7 +624,7 @@ Texto del registro de despliegue (o de la aplicación), causa y solución. El di
 
 | Síntoma en el registro | Causa | Solución |
 | --- | --- | --- |
-| `invalid username or token`, `authentication failed`, `bad credentials` | credencial de GitHub caducada o revocada | reconectar la GitHub App o renovar el token del conector |
+| `invalid username or token`, `authentication failed`, `bad credentials` | credencial de GitHub caducada o revocada | reconectar la GitHub App o conectar otra vez la cuenta con un token nuevo |
 | `could not read username`, `terminal prompts disabled` | repositorio privado sin credencial | conectar la GitHub App (`githubInstallationId`) |
 | `repository not found` | URL incorrecta o la credencial no ve el repo | revisar `repoUrl`; añadir el repo a la instalación |
 | `remote branch … not found`, `couldn't find remote ref` | la rama no existe | corregir `config.branch` (`main` frente a `master`) |

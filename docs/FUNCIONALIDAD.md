@@ -1628,7 +1628,7 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
   solo suma lo que cada servicio declara) y es donde quedan las cuentas que ya
   existían: al actualizar no se frena a nadie. Las gates de módulo se aplican de verdad a
   propietarios y miembros (el admin las traspasa): bases de datos, consola de
-  datos, archivos, backups, terminal, réplicas, dominios y conectores de GitHub.
+  datos, archivos, backups, terminal, réplicas, dominios y cuentas de GitHub.
 - **Token de Cloudflare del operador**: lo guarda el administrador (Ajustes →
   Cloudflare o `tools/cloudflare.ts`) y da acceso a **sus** zonas. Solo se usa
   en peticiones de un administrador (cookie o token `sky_` de un admin): para
@@ -2904,9 +2904,10 @@ publicar hasta pulsar «Publicar».
   operaciones nuevas. La UI vive en «Cuentas y clientes» con medidores de cuota en
   vivo. Detalle de datos en §3, seguridad en §4 y API en §7.2.1.
 - **Multi-empresa y usuarios/roles**: proyectos por cliente; admins, propietarios y miembros.
-- **Conectores de GitHub por proyecto**: cada cliente conecta su cuenta (token)
-  y asigna sus repos a los servicios con selector de repo y rama; el admin ve y
-  revoca todos los conectores desde Ajustes. Sin conector se usa el token global.
+- **Cuentas de GitHub por proyecto** (`connectors` en la API): cada cliente
+  conecta la suya (token) y asigna sus repos a los servicios con selector de repo
+  y rama; el admin las ve todas y las elimina en Ajustes → Cuentas de GitHub de
+  los clientes. Sin una cuenta se usa el token global.
 - **Correo (Mailway)**: Skyway se conecta con la instancia de Mailway del
   operador (Ajustes → Correo (Mailway)) mediante un **token de gestión de administrador**
   y, desde el botón «Correo» de cada proyecto, permite activar el correo con

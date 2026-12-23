@@ -495,7 +495,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo conecto mi cuenta de GitHub para desplegar repositorios privados?',
     answer:
       'La opción recomendada es la **GitHub App**: en el proyecto (o al crear el servicio), pulsa **Conectar con GitHub**, selecciona tu cuenta u organización e indica qué repositorios puede ver Skyway. No caduca, no almacena contraseñas ni tokens y activa el despliegue automático por webhook.\n\n' +
-      'Si no puedes instalar Apps en tu cuenta, conecta un **token personal** (conector) desde el proyecto: un token clásico con permiso `repo` ve los mismos repositorios que tu usuario. El token se almacena en el servidor y no se vuelve a mostrar.\n\n' +
+      'Si no puedes instalar Apps en tu cuenta, conecta un **token personal** desde el proyecto: un token clásico con permiso `repo` ve los mismos repositorios que tu usuario. El token se almacena en el servidor y no se vuelve a mostrar.\n\n' +
       'A continuación, en cada servicio, selecciona en **Ajustes del servicio → Cuenta de GitHub para clonar** la cuenta con la que se clona.',
     keywords: ['github', 'conectar', 'github app', 'instalar', 'privado', 'repositorio privado', 'token', 'conector', 'permiso', 'autorizar', 'cuenta'],
   },
@@ -515,7 +515,7 @@ export const FAQ: FaqEntry[] = [
     question: 'El despliegue indica «GitHub rechazó la credencial»',
     answer:
       'Skyway envió una credencial y GitHub no la aceptó: el **token personal ha caducado**, se ha revocado o se ha rotado en GitHub. Los tokens clásicos caducan automáticamente si se les asignó una fecha.\n\n' +
-      'Solución: elimina el conector del proyecto y vuelve a crearlo con un token nuevo o, preferiblemente, conecta la **GitHub App** al proyecto y selecciónala en **Ajustes del servicio → Cuenta de GitHub para clonar**: emite un token nuevo en cada despliegue y el problema no se repite.\n\n' +
+      'Solución: elimina la cuenta en el proyecto → **Cuentas de GitHub** y vuelve a conectarla con un token nuevo o, preferiblemente, conecta la **GitHub App** al proyecto y selecciónala en **Ajustes del servicio → Cuenta de GitHub para clonar**: emite un token nuevo en cada despliegue y el problema no se repite.\n\n' +
       'Si utilizabas la GitHub App y falla, es posible que la instalación se haya desinstalado o que se haya retirado el repositorio: compruébalo en GitHub → Settings → Applications.',
     keywords: ['credencial', 'token', 'caducado', 'expirado', 'rechazo', 'authentication failed', 'bad credentials', 'invalid username', 'no clona', 'clone', 'permission'],
   },

@@ -380,7 +380,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       if (!getProject(query.projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       if (!assertProjectAccess(req, reply, query.projectId)) return reply;
       if (!moduleAllowedForProject(query.projectId, 'github', user.role === 'admin')) {
-        return reply.code(403).send({ error: 'El módulo «Conectores de GitHub» no está activo en este workspace.' });
+        return reply.code(403).send({ error: 'El módulo «Cuentas de GitHub» no está activo en este workspace.' });
       }
     } else if (user.role !== 'admin') {
       return reply.code(403).send({ error: 'Solo un administrador puede conectar GitHub para todo el servidor.' });
@@ -621,7 +621,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       });
     } else if (query.source?.startsWith('pat:')) {
       const connector = getGithubConnector(query.source.slice(4));
-      if (!connector || connector.project_id !== id) return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+      if (!connector || connector.project_id !== id) return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
       token = connector.token;
     }
 

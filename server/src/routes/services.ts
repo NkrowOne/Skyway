@@ -605,7 +605,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     } else if (base.type === 'git') {
       const body = createGitSchema.parse(req.body);
       if (body.connectorId && getGithubConnector(body.connectorId)?.project_id !== projectId) {
-        return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+        return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
       }
       if (body.githubInstallationId && !installationVisibleFrom(body.githubInstallationId, projectId)) {
         return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });
@@ -818,7 +818,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
     const body = patchSchema.parse(req.body);
     if (body.config?.connectorId && getGithubConnector(body.config.connectorId)?.project_id !== found.project.id) {
-      return reply.code(400).send({ error: 'Conector de GitHub desconocido en este proyecto' });
+      return reply.code(400).send({ error: 'Esa cuenta de GitHub no está conectada a este proyecto' });
     }
     if (body.config?.githubInstallationId && !installationVisibleFrom(body.config.githubInstallationId, found.project.id)) {
       return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });

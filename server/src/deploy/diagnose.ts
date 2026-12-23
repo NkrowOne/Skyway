@@ -65,7 +65,8 @@ function cleanExitFix(_error: string, logs: string): string {
  * escrito cuál eligió antes de intentarlo.
  */
 function credentialFix(_error: string, logs: string): string {
-  if (has(logs, 'conector de GitHub')) {
+  // «conector de GitHub» es como lo llamaban los registros anteriores, que se siguen diagnosticando.
+  if (has(logs, 'token de la cuenta de GitHub') || has(logs, 'conector de GitHub')) {
     return (
       'El token de esa cuenta ya no es válido. Elimínala y vuelve a conectarla con un token nuevo en el proyecto → Cuentas de GitHub. ' +
       'Se recomienda conectar la GitHub App al proyecto y seleccionar esa conexión en el servicio: emite un token por despliegue ' +
