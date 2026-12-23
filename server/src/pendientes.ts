@@ -42,6 +42,7 @@ import { mailwayConfigured } from './mailway';
 import { ContratoPorRevisar, contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
+import { SIN_TOCAR } from './presupuestointeresado';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { muestraInteres } from './respuestaspanel';
@@ -515,7 +516,7 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
        FROM quotes q LEFT JOIN workspaces w ON w.id = q.workspace_id
       WHERE q.status = 'changes_requested'
          OR (q.status = 'sent' AND q.valid_until IS NOT NULL AND q.valid_until > ? AND q.valid_until <= ?)
-         OR (q.status = 'draft' AND q.updated_at < ?)
+         OR (q.status = 'draft' AND q.updated_at < ? AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
       ORDER BY q.updated_at ASC
       LIMIT ?`,
     ahora,
@@ -601,7 +602,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
     }),
   );
   /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
-  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso === 'soporte') ? 'soporte' : 'negocios');
+  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso !== 'captacion') ? 'soporte' : 'negocios');
   if (resto.length > 0) {
     const desde = resto[0].recibida_at;
     items.push({
@@ -924,7 +925,8 @@ function recogerCorreo(ahora: number): Borrador[] {
       gravedad: parado ? 'urgente' : 'atencion',
       titulo: parado ? 'El correo no se está enviando' : `${plural(resumen.n, 'correo sin entregar', 'correos sin entregar')}`,
       detalle:
-        `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` +
+        // Con el correo en marcha, el número ya está en el título: aquí va solo el plazo.
+        (parado ? `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` : `En los últimos ${DIAS_CORREO_FALLIDO} días. `) +
         (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
       cuenta: null,
       enlace: '/settings#correo',
@@ -1588,8 +1590,9 @@ function recogerPuestaEnMarcha(): Borrador[] {
         false,
       );
     }
+    // Solo el alojamiento: el asistente con IA se activa en el proyecto de su web, y al cobrarse sale como trabajo por hacer.
     const sinActivar = productos.filter(
-      (p) => p.billing_model === 'subscription' && (p.category === 'hosting' || p.category === 'ia') && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
+      (p) => p.billing_model === 'subscription' && p.category === 'hosting' && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
     );
     if (sinActivar.length > 0) {
       paso(

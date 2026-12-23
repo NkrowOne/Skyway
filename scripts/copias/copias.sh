@@ -2229,10 +2229,22 @@ reponer_fichero() {
   info "  $destino repuesto desde la copia${C_DIM}$( [[ -f "$destino.antes-de-restaurar-$sello" ]] && echo " (el anterior queda en $destino.antes-de-restaurar-$sello)")${C_RESET}"
 }
 
+# Los ajustes locales de Compose. Con la entrada por IPv6 activada, en un servidor
+# sin IPv6 Traefik no arrancaría y no habría ninguna web: se dejan aparte.
+reponer_ajustes_compose() {
+  local origen="$1" destino="$2"
+  if grep -qs 'skyway-ipv6' "$origen" && ! cmp -s "$origen" "$destino"; then
+    reponer_fichero "$origen" "$destino.de-la-copia"
+    warn "  La copia tenía activada la entrada por IPv6 y aquí queda desactivada. Quita del DNS los registros AAAA que apunten al servidor anterior y, si este tiene IPv6 fija, usa «sudo skyway ipv6 on»."
+    return 0
+  fi
+  reponer_fichero "$origen" "$destino"
+}
+
 restaurar_config_skyway() {
   extraer_config
-  local f
-  for f in .env docker-compose.override.yml; do reponer_fichero "$CONFIG_RESTAURADA/skyway/$f" "$SKYWAY_DIR/$f"; done
+  reponer_fichero "$CONFIG_RESTAURADA/skyway/.env" "$SKYWAY_DIR/.env"
+  reponer_ajustes_compose "$CONFIG_RESTAURADA/skyway/docker-compose.override.yml" "$SKYWAY_DIR/docker-compose.override.yml"
 }
 
 # Su deploy/.env y los demás ficheros con estado que Mailway declara en su

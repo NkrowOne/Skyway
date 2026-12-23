@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { claveIp } from './claveip';
 import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
 import { claveAgentes } from './agentesauth';
@@ -76,7 +77,8 @@ const MAX_ATTEMPTS = 8;
 const MAX_TRACKED_IPS = 5000;
 const attempts = new Map<string, { count: number; first: number }>();
 
-export function loginBlocked(ip: string): boolean {
+export function loginBlocked(direccion: string): boolean {
+  const ip = claveIp(direccion);
   const entry = attempts.get(ip);
   if (!entry) return false;
   if (Date.now() - entry.first > WINDOW_MS) {
@@ -86,7 +88,8 @@ export function loginBlocked(ip: string): boolean {
   return entry.count >= MAX_ATTEMPTS;
 }
 
-export function recordLoginFailure(ip: string): void {
+export function recordLoginFailure(direccion: string): void {
+  const ip = claveIp(direccion);
   const entry = attempts.get(ip);
   if (!entry || Date.now() - entry.first > WINDOW_MS) {
     attempts.set(ip, { count: 1, first: Date.now() });
@@ -103,8 +106,8 @@ export function recordLoginFailure(ip: string): void {
   }
 }
 
-export function clearLoginFailures(ip: string): void {
-  attempts.delete(ip);
+export function clearLoginFailures(direccion: string): void {
+  attempts.delete(claveIp(direccion));
 }
 
 export function signToken(userId: string): string {

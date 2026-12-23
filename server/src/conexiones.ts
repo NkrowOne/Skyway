@@ -24,6 +24,7 @@ import { getSetting, negocioAll, negocioGet, resolveAlertsByDedupe, setSetting }
 import { githubAppConfig, probarGithubApp } from './github/app';
 import { verifyGithubToken } from './github/client';
 import { AJUSTES_IA_INTERNA, estadoIaInterna, paradaIaInterna, probarIaInterna } from './iainterna';
+import { estadoRobinson } from './listarobinson';
 import { MAILWAY_SETTING, getInfo, mailwayConfigured } from './mailway';
 import { channelsConfigured, probarCanales } from './notify';
 import { ClaveRechazada, probarClave } from './probarclave';
@@ -212,6 +213,19 @@ const FICHAS: readonly Ficha[] = [
   },
   ...vistaDeBuzones(),
   {
+    id: 'lista_robinson',
+    grupo: 'correo',
+    nombre: 'Lista Robinson',
+    para: 'Consulta antes de escribir a un negocio',
+    enlace: '/client-area#lista-robinson',
+    necesaria: nunca,
+    // Sin `prueba`: cada petición a este servicio se cobra. Vale lo que respondió a la última.
+    leer: () => {
+      const { configurada, problema, comprobadaEn } = estadoRobinson();
+      return configurada ? { problema, comprobadaEn } : null;
+    },
+  },
+  {
     id: 'buzon_dominios',
     grupo: 'correo',
     nombre: 'Buzón de las altas',
@@ -328,10 +342,10 @@ const FICHAS: readonly Ficha[] = [
   },
 ];
 
-/** Los dos buzones que se leen cada diez minutos: su estado ya lo lleva `captacionrespuestas.ts`. */
+/** Los buzones que se leen cada diez minutos: su estado ya lo lleva `captacionrespuestas.ts`. */
 function vistaDeBuzones(): Ficha[] {
-  const textos = { captacion: ['Buzón de captación', 'Respuestas de los negocios'], soporte: ['Buzón de soporte', 'Mensajes de los clientes'] } as const;
-  return (['captacion', 'soporte'] as const).map((uso) => ({
+  const textos = { captacion: ['Buzón de captación', 'Respuestas de los negocios'], soporte: ['Buzón general', 'Mensajes de cualquier persona'], clientes: ['Buzón de clientes', 'Cambios, facturas y soporte'] } as const;
+  return (['captacion', 'soporte', 'clientes'] as const).map((uso) => ({
     id: `buzon_${uso}`,
     grupo: 'correo',
     nombre: textos[uso][0],

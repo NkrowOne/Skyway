@@ -18,6 +18,9 @@
  * - Correos vistos en los buzones de captación y soporte
  *   (`captacion_respuestas`) y en el de envío (`captacion_envio`): 12 meses. Sin
  *   texto ni remitente, que no se guardan.
+ * - Consultas a la Lista Robinson (`lista_robinson`): 3 años, el plazo más
+ *   largo en que se puede reclamar por un correo. Sin la dirección: una huella y
+ *   el comprobante, cifrado.
  * - Aceptaciones del contrato (`aceptaciones_legales`): mientras dure el
  *   contrato. Al terminar (la cuenta se elimina) se anota el fin en
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
@@ -69,6 +72,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'encargos', tabla: 'encargos_web_eventos', columna: 'created_at', meses: 12, motivo: 'Historial de los encargos web ya cerrados' },
   { id: 'minutos', tabla: 'minutos_trabajo', columna: 'created_at', meses: 24, motivo: 'Tiempo dedicado, para comparar costes y precios de dos años' },
   { id: 'respuestas', tabla: 'captacion_respuestas', columna: 'recibida_at', meses: 12, motivo: 'Qué respuestas se han atendido (sin su contenido)' },
+  { id: 'lista_robinson', tabla: 'lista_robinson', columna: 'consultada_at', meses: 36, motivo: 'Prueba de haber consultado la Lista Robinson: 3 años (LOPDGDD, art. 72). Sin la dirección' },
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato y de la conformidad con cada web a medida: 5 años desde su fin (art. 1964 CC)' },
   { id: 'declaraciones', tabla: 'declaraciones_contenidos', columna: 'at', meses: 60, motivo: 'Permisos de las fotografías del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
@@ -146,6 +150,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   negocioRun('DELETE FROM captacion_envio WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   negocioRun('DELETE FROM envio_comercial_permisos WHERE at < ?', haceMeses(ahora, meses('respuestas')));
+  negocioRun('DELETE FROM lista_robinson WHERE consultada_at < ?', haceMeses(ahora, meses('lista_robinson')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
   // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
   reanudarContratos(null, corteAceptaciones);

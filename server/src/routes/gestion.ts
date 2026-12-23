@@ -18,6 +18,7 @@ import { anyProviderConfigured } from '../aigateway';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail } from '../brandmail';
+import { claveIp } from '../claveip';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { cobradoDesde, cuadroDeMando } from '../cuadro';
@@ -166,7 +167,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
     const limiteAcceso = rateLimit({
       max: 30,
       windowMs: 60_000,
-      key: (req) => `gestion-acceso:${req.gestion?.key.id ?? req.ip}`,
+      key: (req) => `gestion-acceso:${req.gestion?.key.id ?? claveIp(req.ip)}`,
       code: 'rate_limited',
     });
 

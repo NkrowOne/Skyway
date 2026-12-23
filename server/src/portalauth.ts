@@ -19,6 +19,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from './audit';
 import { hashApiToken } from './auth';
+import { claveIp } from './claveip';
 import { PortalKeyRow, getActivePortalKeyByHash, getUser, getWorkspace, touchPortalKey } from './db';
 import { Evidencia, evidenciaDeLaWeb } from './evidencia';
 import { rateLimit } from './ratelimit';
@@ -58,7 +59,7 @@ export function portalError(reply: FastifyReply, status: number, code: string, e
 const limitePorClave = rateLimit({
   max: 600,
   windowMs: 60_000,
-  key: (req) => `pk:${req.portalKey?.id ?? req.ip}`,
+  key: (req) => `pk:${req.portalKey?.id ?? claveIp(req.ip)}`,
   code: 'rate_limited',
 });
 

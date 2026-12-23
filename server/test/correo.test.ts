@@ -253,6 +253,13 @@ describe('envío por Mailway', () => {
     expect(JSON.stringify(ultimoLog())).not.toContain('ClaveApiSecreta');
   });
 
+  it('si no se sabe si ha salido, no se repite por SMTP: podría llegar dos veces', async () => {
+    envio.respuesta = () => jsonResp(200, { id: 'msg_4', status: 'failed', code: 'delivery_unknown', error: 'La conexión se ha cortado a mitad del envío.' });
+    expect(await deliverMail(mensaje, { kind: 'quote' })).toMatchObject({ ok: false, error: expect.stringContaining('cortado a mitad') });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+  });
+
   it.each([400, 401, 403, 409, 413, 429])('%i no se reintenta por SMTP', async (status) => {
     envio.respuesta = () => jsonResp(status, { error: 'No', code: 'x' });
     const r = await deliverMail(mensaje, { kind: 'test' });

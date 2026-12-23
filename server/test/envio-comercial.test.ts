@@ -520,7 +520,7 @@ describe('pedir permiso', () => {
 describe('lo que no se puede comprobar es un «no»', () => {
   it('un buzón que no contesta, y se recupera al volver', async () => {
     caidos.add('soporte@nubimio.test');
-    expect((await estado()).servidores.principal.motivos).toEqual([expect.objectContaining({ code: 'sin_comprobar', texto: expect.stringContaining('de soporte') })]);
+    expect((await estado()).servidores.principal.motivos).toEqual([expect.objectContaining({ code: 'sin_comprobar', texto: expect.stringContaining('buzón general') })]);
     // No es una parada: nadie tiene que reanudar nada.
     expect(await publico()).toEqual({ estado: 'en_marcha' });
     caidos.clear();

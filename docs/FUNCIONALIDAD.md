@@ -297,6 +297,7 @@ server/src/
   trasreinicio.ts       lo que cayó con un reinicio y Docker no vuelve a encender; Traefik, siempre en marcha (§9.4)
   visitas.ts            visitas de las webs a partir del registro de accesos de Traefik ([VISITAS.md](VISITAS.md));
                         `visitasregla.ts`, qué webs y qué rutas se miden; `visitasesquema.ts`, sus dos tablas
+  listarobinson.ts      consulta a la Lista Robinson antes de escribir a un negocio (§6.9.2)
   resenasgoogle.ts      reseñas de Google en las webs ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)); `enlacegoogle.ts`, el enlace
                         que pega el cliente
   medidor.ts            proceso aparte que recibe la analítica completa ([ANALITICA.md](ANALITICA.md)); `medicion/`, lo
@@ -1370,6 +1371,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas`, `captacion_envio` y `envio_comercial_permisos` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
+| `lista_robinson` | `lista_robinson` | 3 años desde la consulta. Sin la dirección: su huella, el resultado y el comprobante cifrado |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -2824,8 +2826,8 @@ publicar hasta pulsar «Publicar».
     tiempo normal; si vuelve en menos de 24 horas, se reabre la misma sin otro
     aviso a los canales. La que cierra una persona (`dismissed_at`) no vuelve hasta
     24 horas después. Con réplicas, avisa cualquiera y se cierra con todas vistas y bien.
-    Las de «Pendiente» se reabren sin otro mensaje si vuelven antes de una hora
-    (`reabrirAlerta`). La que cierra una persona vuelve al día siguiente si el problema
+    En «Pendiente», la del correo y la del disco se reabren sin otro mensaje si vuelven
+    antes de una hora (`reabrirAlerta`). La que cierra una persona vuelve al día siguiente si el problema
     sigue, y la de los correos sin entregar, solo si falla otro. Del disco del servidor
     avisa solo «Pendiente», al 85 % y al 95 %. Lo que se comprueba cada pocos minutos y avisa por
     correo mira antes si su alerta sigue abierta (`alertaAbierta`): un correo por
@@ -3634,7 +3636,8 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   revoca y vuelve a `smtp`.
 - **Respaldo**: si Mailway falla por red, 5xx, plazo (20 s) o responde que no ha
   podido entregar, y el SMTP está configurado y permitido, el mismo mensaje se
-  reintenta por SMTP y el registro lo anota. Los 4xx (clave rechazada, petición
+  reintenta por SMTP y el registro lo anota. Si se cortó a mitad y Mailway no sabe
+  si ha salido (`code: "delivery_unknown"`), no: podría llegar dos veces. Los 4xx (clave rechazada, petición
   inválida) no se reintentan por otro camino, para no ocultar la causa. Contra
   Mailway hay dos intentos y, si la dirección interna del panel no es alcanzable,
   se prueba la pública.
@@ -4030,6 +4033,7 @@ no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
 | `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
 | `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
 | `POST /api/captacion/dominios` | `{ dominios }`, de uno a diez → `{ resultados: [{ dominio, libre }] }`. Pregunta al registrador si se pueden registrar ahora, para proponer uno a un negocio sin web. No compra nada ni devuelve el precio. `libre: null` si no se ha podido saber; uno de precio especial sale como no libre. |
+| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
 
 Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
 administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
@@ -4039,9 +4043,36 @@ auditoría: `captacion_oportunidad_creada`, `captacion_oportunidad_estado` y
 `captación:<nombre de la clave>`, y `captacion_key_created` /
 `captacion_key_revoked`. Pruebas: `server/test/captacion.test.ts`.
 
+**Lista Robinson** (`listarobinson.ts`, `routes/listarobinson.ts`). Antes de escribir
+a un negocio cuyo titular es una persona hay que consultar si su dirección está en
+la Lista Robinson de Adigital (Ley Orgánica 3/2018, art. 23.4).
+
+- Las dos claves se ponen en «Área de clientes» → «Correos» → «Lista Robinson»
+  (`/client-area#lista-robinson`), solo con la sesión del navegador de un
+  administrador: `GET`, `PUT` (`{ claveAcceso, secreto }`) y `DELETE
+  /api/captacion-admin/lista-robinson`. Se comprueban antes de guardarlas, quedan
+  cifradas (§4) y nunca se devuelven. `400 clave_rechazada` si el servicio no las
+  acepta y `502 sin_respuesta` si no contesta: en los dos casos siguen las anteriores.
+- Al servicio solo le llega una huella SHA-256 de la dirección, normalizada como
+  dice su reglamento, en una petición firmada con AWS Signature V4.
+- **Cada dirección consultada se cobra**, y comprobar las claves cuenta como una: por
+  eso no se repite una consulta en treinta días (`DIAS_VALIDEZ`), hay un tope de 200
+  al día (`TOPE_DIARIO`) y «Conexiones» enseña lo último que respondió sin preguntar.
+- Falla cerrado: sin claves, sin respuesta, sin comprobante o con una respuesta que
+  no dice sí ni no, `inscrito` es `null` y no se escribe. Nunca se reintenta.
+- `lista_robinson` guarda la huella de la dirección (HMAC, como las bajas), el
+  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta.
+- Auditoría: `lista_robinson_consultada` (solo cuántas), `lista_robinson_conectada` y
+  `lista_robinson_quitada`. Pruebas: `server/test/lista-robinson.test.ts`, con los
+  ejemplos de la documentación oficial (1.3.1).
+
 **Respuestas a las propuestas** (`captacionrespuestas.ts`). Skyway lee por JMAP
-dos buzones, el de captación y el de soporte, para que ninguna sesión de agente
-tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
+el buzón de captación, el general (uso `soporte`, hola@) y, si se conecta, el de
+clientes (uso `clientes`, soporte@ con sus alias web@ y facturas@), para que ninguna
+sesión de agente tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
+El de clientes se trata como el general. El «Responder a» de las propuestas es un
+alias que entrega también en el general, para leerlas a mano (Eduardo, 23-12-2026):
+esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación. Solo cuenta como copia si ese mismo mensaje (su `Message-ID`) ya se ha leído en captación: el «Para» lo escribe quien envía.
 
 - Se conectan en «Área de clientes» → «Buzones de respuestas», con la sesión del
   navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
@@ -4087,7 +4118,7 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
   sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
-  así queda de baja el negocio al que se escribió. En el buzón de soporte se
+  así queda de baja el negocio al que se escribió. En el general y en el de clientes se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
 - Un «no» a la propuesta (`RECHAZO`: «no, muchas gracias», «ya tenemos quien nos
@@ -4145,15 +4176,24 @@ sesiones de agente no pueden ver datos personales de los clientes:
   mismo HTML que se envía, con las imágenes dentro.
 - Ninguna ruta contesta por su cuenta: el texto es una sugerencia
   (`respuestaspanel.ts`). A un negocio interesado se le añade el enlace de su
-  presupuesto, si ya está enviado, y firma el titular de «Remitente y dominios».
-  Sin presupuesto queda `[enlace del presupuesto]`, que impide el envío.
+  presupuesto y firma el titular de «Remitente y dominios». Sin presupuesto queda
+  `[enlace del presupuesto]`, que impide el envío.
+- Ese presupuesto se prepara al leer la respuesta (`presupuestointeresado.ts`), con
+  el catálogo: el Pack o «Solo correo», un buzón y, sin dominio propio, uno nuevo
+  `.es`. Queda en borrador y su enlace no se abre hasta que una persona envía la
+  respuesta con la `huella` de todo lo que verá el cliente (`presupuesto_sin_aprobar`
+  sin ella, `presupuesto_cambiado` si ya es otro, `presupuesto_baja` si está de baja, `presupuesto_retirado`
+  si se ha eliminado o cancelado).
+  Si es seguro que el correo no ha salido, vuelve a borrador; si no se sabe
+  (`envio_incierto`), se queda activo. El que nadie ha tocado se elimina cuando su
+  respuesta se cierra, y no cuenta como borrador olvidado.
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
-| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto) y `anteriores` (sus otros mensajes). |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio o, si no se conoce, `de` (la dirección de quien escribe, leída del buzón en ese momento), y el estado de la IA (con `todas=1`, las pendientes de cualquier fecha y las cerradas de los últimos 30 días), y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo, si se puede enviar, `propuesta` (lo que se le ofreció y su presupuesto), `presupuesto` (el borrador que se aprueba con ella: todo su contenido y su `huella`) y `anteriores` (sus otros mensajes). |
 | `POST /api/captacion-admin/respuestas/:id/vista` | Una persona: `{ texto? }` → `{ html }`, el correo como lo recibirá. Sin `texto`, el de la respuesta sugerida. No envía nada. |
-| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja? }`. La contesta en su hilo y la da por atendida. |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja?, presupuesto? }`. Activa el presupuesto que lleva el texto (`presupuesto`, su huella), la contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. Si el mensaje es reservado, `423`: lo cierra una persona con la ruta de arriba. |
@@ -4184,8 +4224,8 @@ cualquiera puede escribir una.
 solo estado, en marcha o detenido, para los dos servidores que envían: el principal,
 donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 
-- Quien envía pide permiso para cada negocio. En ese momento se leen los tres
-  buzones, se consultan las listas de bloqueo y se cuentan los topes del día y de
+- Quien envía pide permiso para cada negocio. En ese momento se leen los
+  buzones conectados (el de clientes es opcional; los otros tres, no), se consultan las listas de bloqueo y se cuentan los topes del día y de
   la semana. Lo que no se puede comprobar es un «no», y se recupera al volver a
   contestar: no es una parada y nadie tiene que levantarla.
 - Contar y apuntar el permiso van en la misma transacción. Pedir otra vez el mismo
@@ -4536,7 +4576,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 
 Todo lo que Skyway usa de otros servicios en una lista (`/connections`): las claves
 de IA, Stripe, Qonto, Mailway, el correo saliente, los buzones que se leen,
-Cloudflare, Dondominio, GitHub, los canales de avisos, las copias externas, la web de
+la Lista Robinson, Cloudflare, Dondominio, GitHub, los canales de avisos, las copias externas, la web de
 Nubimio y WhatsApp. Cada una dice para qué sirve, su estado y abre su casilla. Nunca
 lleva una clave, ni entera ni en parte.
 
