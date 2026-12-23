@@ -82,7 +82,7 @@ const POLITICA = 'correoAgentes.politica';
 const FRASE_POLITICA = 'copia del contenido sin los datos que identifican';
 
 /** Falla cerrado: mientras la web no lo diga, o no se pueda leer, no hay copias. Se comprueba una vez al día. */
-async function politicaPublicada(): Promise<boolean> {
+export async function politicaPublicada(): Promise<boolean> {
   const web = portalPublicUrl();
   if (!web) return false;
   const vista = `${web} ${new Date().toISOString().slice(0, 10)}`;
@@ -101,7 +101,7 @@ async function politicaPublicada(): Promise<boolean> {
 // ---------- tope ----------
 
 /** Cuenta la apertura, o lanza si se ha llegado al tope. Síncrono: dos lecturas a la vez no pasan las dos. */
-function contarApertura(ahora: number): void {
+export function contarApertura(ahora: number): void {
   const pasado = transaction(() => {
     negocioRun('DELETE FROM correo_aperturas WHERE at <= ?', ahora - DIA_MS);
     const { dia, hora } = negocioGet<{ dia: number; hora: number }>('SELECT COUNT(*) AS dia, COALESCE(SUM(at > ?), 0) AS hora FROM correo_aperturas', ahora - HORA_MS)!;
@@ -154,6 +154,12 @@ function reservaDe(f: FilaRespuesta, c: Correo, texto: string): Reserva | null {
   const m = motivoAMano({ asunto: c.crudo.asunto, texto, de: c.de, para: c.para }, [...contextoDe(f, c), c.nombreDe]);
   if (m === 'datos' || m === 'legal') return m;
   return reservaDeTexto(`${c.crudo.asunto}\n${texto}`) ?? (m === 'delicada' || f.ia_motivo === 'delicada' ? 'delicada' : null);
+}
+
+/** Lo mismo, con el mensaje entero: para lo que se entrega de él aparte del texto (`cambiosweb.ts`). */
+export function reservaDelCorreo(f: FilaRespuesta, c: Correo): Reserva | null {
+  const { texto, otra } = cuerpo(c);
+  return reservaDe(f, c, `${texto}\n${otra}`);
 }
 
 /** Un mes desde que llega (art. 12.3 RGPD). */
@@ -350,12 +356,16 @@ export interface MensajeAbierto {
   tipoDominio?: 'gratuito' | 'propio';
 }
 
+/** Se comprueba en cada lectura, no solo al conectarlo: nunca el buzón de un cliente. */
+export function abrirBuzonPropio(uso: FilaRespuesta['uso']): void {
+  const a = ajuste(uso);
+  if (!a) throw new LecturaError(409, 'buzon_sin_conectar', 'Ese buzón ya no está conectado.');
+  if (!esBuzonPropio(a.buzon)) throw new LecturaError(403, 'mailbox_not_ours', 'Solo se leen los buzones de la empresa.');
+}
+
 /** Lee del buzón el correo de una fila. Lanza si el buzón no es de la empresa o el mensaje ya no está. */
 async function leerDe(f: FilaRespuesta): Promise<Correo> {
-  const a = ajuste(f.uso);
-  if (!a) throw new LecturaError(409, 'buzon_sin_conectar', 'Ese buzón ya no está conectado.');
-  // Se comprueba en cada lectura, no solo al conectarlo: nunca el buzón de un cliente.
-  if (!esBuzonPropio(a.buzon)) throw new LecturaError(403, 'mailbox_not_ours', 'Solo se leen los buzones de la empresa.');
+  abrirBuzonPropio(f.uso);
   const c = (await correosDe(f.uso, [f])).get(f.id);
   if (!c) throw new LecturaError(404, 'sin_mensaje', 'El mensaje ya no está en el buzón.');
   return c;
@@ -507,8 +517,7 @@ export async function exigirNoReservado(f: FilaRespuesta): Promise<void> {
   if (f.atendida_at || f.ia_estado === 'hecha') return;
   const c = await leerDe(f);
   if (esPropio(c) || esDeProveedor(c)) return;
-  const { texto, otra } = cuerpo(c);
-  const reserva = reservaDe(f, c, `${texto}\n${otra}`);
+  const reserva = reservaDelCorreo(f, c);
   if (reserva) throw reservado(f, reserva);
 }
 
@@ -520,8 +529,7 @@ export async function atenderMensaje(f: FilaRespuesta, atendido: boolean): Promi
   exigirActiva();
   const c = await leerDe(f);
   if (!esPropio(c) && !esDeProveedor(c)) {
-    const { texto, otra } = cuerpo(c);
-    const reserva = reservaDe(f, c, `${texto}\n${otra}`);
+    const reserva = reservaDelCorreo(f, c);
     if (reserva) throw reservado(f, reserva);
     throw new LecturaError(409, 'lo_cierra_una_persona', 'Lo ha escrito una persona: se cierra al contestarlo o en el panel de Nubimio.');
   }

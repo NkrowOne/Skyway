@@ -20,6 +20,66 @@ export function limpiarImagen(b: Buffer): { tipo: TipoImagen; datos: Buffer } | 
   return null;
 }
 
+/**
+ * Ancho y alto, leídos en las cabeceras sin abrir la imagen; null si no es una
+ * JPEG, PNG o WebP. Si el fichero dice varios, el mayor: es lo que ocuparía.
+ */
+export function medidasImagen(b: Buffer): { ancho: number; alto: number } | null {
+  try {
+    if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) return medidasJpeg(b);
+    if (b.length > 8 && b.subarray(0, 8).equals(FIRMA_PNG) && b.toString('latin1', 12, 16) === 'IHDR') return conMedidas([[b.readUInt32BE(16), b.readUInt32BE(20)]]);
+    if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return medidasWebp(b);
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+  }
+  return null;
+}
+
+function conMedidas(lista: [number, number][]): { ancho: number; alto: number } | null {
+  const ancho = Math.max(0, ...lista.map(([x]) => x));
+  const alto = Math.max(0, ...lista.map(([, y]) => y));
+  return ancho > 0 && alto > 0 ? { ancho, alto } : null;
+}
+
+function medidasJpeg(b: Buffer): { ancho: number; alto: number } | null {
+  const lista: [number, number][] = [];
+  let girada = false;
+  for (let i = 2; b.readUInt8(i) === 0xff; ) {
+    const marca = b.readUInt8(i + 1);
+    if (marca === 0xff) {
+      i++;
+      continue;
+    }
+    if (marca === 0xd9) break;
+    const fin = i + 2 + b.readUInt16BE(i + 2);
+    // SOF0 a SOF15, sin las tablas (C4), la reserva (C8) ni la aritmética (CC).
+    if (marca >= 0xc0 && marca <= 0xcf && marca !== 0xc4 && marca !== 0xc8 && marca !== 0xcc) lista.push([b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]);
+    if (marca === 0xe1 && b.toString('latin1', i + 4, i + 10) === 'Exif\0\0') girada = (orientacionExif(b.subarray(i + 10, fin)) ?? 1) >= 5;
+    i = fin;
+    if (marca === 0xda) while (!(b.readUInt8(i) === 0xff && b.readUInt8(i + 1) !== 0 && !(b[i + 1] >= 0xd0 && b[i + 1] <= 0xd7))) i++;
+  }
+  const m = conMedidas(lista);
+  return m && girada ? { ancho: m.alto, alto: m.ancho } : m;
+}
+
+function medidasWebp(b: Buffer): { ancho: number; alto: number } | null {
+  const lista: [number, number][] = [];
+  const uno = (bloque: string, p: number) => {
+    if (bloque === 'VP8X') lista.push([1 + b.readUIntLE(p + 4, 3), 1 + b.readUIntLE(p + 7, 3)]);
+    else if (bloque === 'VP8 ') lista.push([b.readUInt16LE(p + 6) & 0x3fff, b.readUInt16LE(p + 8) & 0x3fff]);
+    else if (bloque === 'VP8L') {
+      const n = b.readUInt32LE(p + 1);
+      lista.push([1 + (n & 0x3fff), 1 + ((n >>> 14) & 0x3fff)]);
+    } else if (bloque === 'ANMF') lista.push([1 + b.readUIntLE(p + 6, 3), 1 + b.readUIntLE(p + 9, 3)]);
+  };
+  for (let i = 12; i + 8 <= b.length; ) {
+    const largo = b.readUInt32LE(i + 4);
+    uno(b.toString('latin1', i, i + 4), i + 8);
+    i += 8 + largo + (largo % 2);
+  }
+  return conMedidas(lista);
+}
+
 const conTipo = (tipo: TipoImagen, datos: Buffer | null) => (datos ? { tipo, datos } : null);
 
 // ---------- JPEG ----------

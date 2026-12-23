@@ -112,6 +112,8 @@ const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
 
 interface Sesion {
   apiUrl: string;
+  /** Plantilla con `{accountId}`, `{blobId}`, `{name}` y `{type}`. */
+  downloadUrl: string | null;
   accountId: string;
 }
 
@@ -146,7 +148,7 @@ async function sesion(c: { sessionUrl: string; usuario: string; clave: string })
   // sesión configurada, para que las credenciales no viajen a otro sitio.
   const api = new URL(s.apiUrl, c.sessionUrl);
   if (api.origin !== new URL(c.sessionUrl).origin) throw new RespuestasError('La URL de la API JMAP no es del mismo servidor que la sesión.');
-  return { apiUrl: api.toString(), accountId };
+  return { apiUrl: api.toString(), accountId, downloadUrl: typeof s.downloadUrl === 'string' ? s.downloadUrl : null };
 }
 
 export interface CredencialesJmap {
@@ -163,6 +165,31 @@ export async function llamarJmap(c: CredencialesJmap, metodos: unknown[]): Promi
   const error = out.find((m: any) => m?.[0] === 'error');
   if (error) throw new RespuestasError(`El servidor de correo devolvió un error JMAP (${String(error[1]?.type ?? 'desconocido')}).`);
   return out;
+}
+
+/** El contenido de un archivo adjunto; null si pasa de `max` bytes. Solo lee. */
+export async function descargarJmap(c: CredencialesJmap, blobId: string, max: number): Promise<Buffer | null> {
+  const s = await sesion(c);
+  const valores: Record<string, string> = { accountId: s.accountId, blobId, name: 'archivo', type: 'application/octet-stream' };
+  const url = new URL((s.downloadUrl ?? '').replace(/\{(\w+)\}/g, (_, k: string) => encodeURIComponent(valores[k] ?? '')), c.sessionUrl);
+  // Como la de la API: la elige el servidor y lleva la contraseña del buzón.
+  if (!s.downloadUrl || url.origin !== new URL(c.sessionUrl).origin) throw new RespuestasError('La URL de descarga JMAP no es del mismo servidor que la sesión.');
+  try {
+    const res = await fetch(url, { headers: { Authorization: autorizacion(c) }, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!res.ok || !res.body) throw new RespuestasError(`El servidor de correo respondió HTTP ${res.status}.`);
+    const trozos: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const t of res.body as unknown as AsyncIterable<Uint8Array>) {
+      bytes += t.length;
+      // Salir del bucle cierra la descarga: el tamaño que anuncia el correo no es de fiar.
+      if (bytes > max) return null;
+      trozos.push(t);
+    }
+    return Buffer.concat(trozos);
+  } catch (err) {
+    if (err instanceof RespuestasError) throw err;
+    throw new RespuestasError('No se ha podido descargar el archivo del servidor de correo.');
+  }
 }
 
 export interface Respuesta {

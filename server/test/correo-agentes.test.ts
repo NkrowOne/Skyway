@@ -18,7 +18,7 @@ import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, listAlerts, l
 import { CASOS_COPIA } from '../src/pruebascopia';
 import { dmarcCorrecto } from '../src/respuestascorreo';
 import { hablaDeCodigo, restosEnCopia, palabrasDe, taparAccesos, taparDatos, taparNombres, textoVisible } from '../src/textocorreo';
-import { createRequest, deleteRequest, getRequest, updateRequest } from '../src/requests';
+import { createRequest, deleteRequest, getRequest, referenciaNueva, updateRequest } from '../src/requests';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -673,7 +673,7 @@ describe('fotografías de un cambio, por el código del asunto', () => {
   beforeAll(() => {
     ska = crearClaveAgentes({ name: 'Solicitudes', projectId: null, dominio: null, createdBy: null }).secret;
   });
-  const pedir = () => createRequest({ kind: 'change', source: 'portal', name: 'Marta', email: de, subject: 'Cambio en la página web', message: 'Cambiad la portada.', conReferencia: true }).id;
+  const pedir = () => createRequest({ kind: 'change', source: 'portal', name: 'Marta', email: de, subject: 'Cambio en la página web', message: 'Cambiad la portada.', referencia: referenciaNueva() }).id;
   const unido = (id: string) => negocioGet<{ s: string | null }>('SELECT solicitud_id AS s FROM captacion_respuestas WHERE id = ?', id)!.s;
   const enSolicitudes = async (id: string) => (await call('GET', '/api/agentes/solicitudes', { authorization: `Bearer ${ska}` })).json.solicitudes.find((x: Json) => x.id === id);
 

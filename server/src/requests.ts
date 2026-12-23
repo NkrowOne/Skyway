@@ -168,11 +168,13 @@ export function getRequest(requestId: string): RequestRow | null {
   return r ? view(r) : null;
 }
 
-/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
-function referenciaNueva(): string {
+/** Un código libre para una solicitud: ni usado ni a la espera de que alguien confirme su petición por WhatsApp. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+export function referenciaNueva(): string {
   for (;;) {
     const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
-    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
+    const usado = negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo);
+    const reservado = negocioGet("SELECT 1 AS n FROM whatsapp_acciones WHERE tipo = 'cambio_web' AND used_at IS NULL AND expires_at > ? AND json_extract(params, '$.referencia') = ?", Date.now(), codigo);
+    if (!usado && !reservado) return codigo;
   }
 }
 
@@ -266,8 +268,8 @@ export function createRequest(input: {
   meta?: Record<string, string | string[]>;
   workspaceId?: string | null;
   userEmail?: string | null;
-  /** Con código para el asunto del correo, que se añade al asunto de la solicitud. */
-  conReferencia?: boolean;
+  /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
+  referencia?: string;
 }): { id: string; created: boolean } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
@@ -300,7 +302,7 @@ export function createRequest(input: {
     if (previa) return { id: previa, created: false };
   }
   const id = newId('req');
-  const referencia = input.conReferencia ? referenciaNueva() : null;
+  const referencia = input.referencia ?? null;
   const t = Date.now();
   try {
     negocioRun(
@@ -359,6 +361,7 @@ export function deleteRequest(requestId: string): boolean {
   if (borradas > 0) {
     negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
     negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
+    negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id = ?', requestId);
   }
   return borradas > 0;
 }

@@ -43,6 +43,7 @@
  * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
+import { purgarImagenesDeCambios } from './cambiosweb';
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
@@ -164,6 +165,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const aceptaciones = purgarPruebas('aceptaciones_legales');
   const declaraciones = purgarPruebas('declaraciones_contenidos');
   const contenidos = purgarContenidos(ahora);
+  purgarImagenesDeCambios(ahora);
   const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)

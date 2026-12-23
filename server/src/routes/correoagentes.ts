@@ -10,9 +10,11 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdminSinGestion, requireSession } from '../auth';
 import { CATEGORIAS, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, pruebaCopia, listarMensajes } from '../correoagentes';
+import { abrirCambio, abrirImagen, cambioDe } from '../cambiosweb';
 import { RespuestasError } from '../respuestascorreo';
 
 const conId = z.object({ id: z.string().regex(/^crp_[0-9a-f]{1,40}$/) });
+const conSolicitud = z.object({ id: z.string().regex(/^\w{1,60}$/) });
 const CURSOR = /^(\d{1,16})_(crp_[0-9a-f]{1,40})$/;
 
 function validar<T extends z.ZodTypeAny>(esquema: T, valor: unknown): z.infer<T> {
@@ -70,6 +72,35 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
       const { id } = validar(conId, req.params);
       const { atendido } = validar(z.object({ atendido: z.boolean().default(true) }).strict(), req.body);
       return cambiar(req, id, atendido ? 'atendido' : 'pendiente otra vez', () => atenderMensaje(filaDe(id), atendido));
+    });
+
+    // Un cambio de la web y sus fotografías (`cambiosweb.ts`): el mismo interruptor, los mismos topes y el mismo registro.
+    const abrir = async <T>(req: FastifyRequest, id: string, que: string, hacer: () => Promise<{ sale: T; resultado: string }>): Promise<T> => {
+      try {
+        const { sale, resultado } = await hacer();
+        audit(req, 'cambio_agentes_abierto', { type: 'request', id, detail: `${que}: ${resultado}` });
+        return sale;
+      } catch (err) {
+        const causa = err instanceof LecturaError ? `${err.code}${err.datos.motivo ? ` (${err.datos.motivo})` : ''}` : 'error';
+        audit(req, 'cambio_agentes_rechazado', { type: 'request', id, detail: `${que}: ${causa}` });
+        throw err;
+      }
+    };
+
+    api.get('/api/agentes/solicitudes/:id/cambio', async (req) => {
+      const { id } = validar(conSolicitud, req.params);
+      const c = cambioDe(id);
+      return abrir(req, id, 'texto', async () => {
+        const { cambio, resultado } = await abrirCambio(c);
+        return { sale: cambio, resultado };
+      });
+    });
+
+    api.get('/api/agentes/solicitudes/:id/imagenes/:numero', async (req, reply) => {
+      const { id, numero } = validar(conSolicitud.extend({ numero: z.coerce.number().int().min(1).max(50) }), req.params);
+      const c = cambioDe(id);
+      const imagen = await abrir(req, id, `imagen ${numero}`, async () => ({ sale: await abrirImagen(c, numero), resultado: 'entregada' }));
+      return reply.header('X-Content-Type-Options', 'nosniff').type(imagen.tipo).send(imagen.datos);
     });
 
     api.get('/api/correo-agentes', async () => estado());
