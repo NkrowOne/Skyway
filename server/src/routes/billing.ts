@@ -717,7 +717,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
       heading: opts.pago ? 'Hemos recibido tu pago' : titulo,
       paragraphs: [
         saludoCorreo(ws?.contact_name || ws?.name),
-        opts.pago ? `Hemos recibido el pago de la factura ${numero}. Gracias. Te la adjuntamos en PDF.` : 'Te adjuntamos la factura en PDF.',
+        opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
         tarjeta && transferencia
           ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
           : tarjeta
