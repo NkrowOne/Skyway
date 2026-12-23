@@ -34,7 +34,7 @@ describe('lo que decide el panel', () => {
   it('avisa si SSH admite contraseña, una vez, y se cierra al corregirlo', () => {
     leida({ ssh: { ...SSH, contrasena: true }, fail2ban: false });
     vigilarAccesosTick();
-    expect(abiertas()).toMatchObject([{ severity: 'critical', message: expect.stringContaining('Tampoco hay bloqueo') }]);
+    expect(abiertas()).toMatchObject([{ severity: 'critical', message: expect.stringContaining('los intentos repetidos no se bloquean') }]);
     leida({});
     expect(abiertas()).toEqual([]);
     // Si vuelve, es un aviso nuevo.
@@ -68,7 +68,7 @@ describe('lo que decide el panel', () => {
 
   it('avisa si la comprobación deja de llegar o no puede leer SSH', () => {
     leida({ ssh: null }, Date.now() - 4 * DIA);
-    expect(titulos()).toEqual(['Los accesos al servidor no se comprueban', 'No se ha podido comprobar SSH']);
+    expect(titulos()).toEqual(['Comprobación de accesos detenida', 'No se ha podido comprobar SSH']);
   });
 
   it('no guarda nada que no sea lo previsto', () => {

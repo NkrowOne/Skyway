@@ -88,7 +88,7 @@ function avisosDe(s: SituacionAccesos, ahora: number): Map<string, Aviso> {
   if (ahora - Date.parse(s.fecha) > LECTURA_CADUCA_MS) {
     avisos.set('atrasada', {
       severity: 'warning',
-      title: 'Los accesos al servidor no se comprueban',
+      title: 'Comprobación de accesos detenida',
       message: `La última comprobación de SSH y de los puertos abiertos es de hace ${dias} días.`,
       explanation: 'En el servidor, revisa «journalctl -u skyway-accesos». La alerta se cierra automáticamente con la siguiente comprobación correcta.',
     });
@@ -98,22 +98,22 @@ function avisosDe(s: SituacionAccesos, ahora: number): Map<string, Aviso> {
       severity: 'warning',
       title: 'No se ha podido comprobar SSH',
       message: 'El servidor no ha podido leer la configuración de SSH.',
-      explanation: 'En el servidor, ejecuta «sudo sshd -t»: dice si la configuración tiene un error.',
+      explanation: 'En el servidor, ejecuta «sudo sshd -t» para comprobar si la configuración tiene un error.',
     });
   } else if (s.ssh.contrasena || s.ssh.interactivo) {
     avisos.set('contrasena', {
       severity: 'critical',
       title: 'SSH admite contraseña',
-      message: `Se puede acceder al servidor por SSH con una contraseña, sin una clave.${s.fail2ban ? '' : ' Tampoco hay bloqueo de intentos repetidos.'}`,
+      message: `El servidor permite acceder por SSH con una contraseña, sin una clave.${s.fail2ban ? '' : ' Además, los intentos repetidos no se bloquean.'}`,
       explanation:
-        'Desactívalo desde la consola del servidor. Antes, comprueba que puedes acceder con tu clave y deja abierta otra sesión hasta confirmar que sigue funcionando. Los pasos están en docs/ESCUDO.md, «SSH y puertos».',
+        'Desactiva el acceso con contraseña desde la consola del servidor. Antes, comprueba que puedes acceder con tu clave y deja abierta otra sesión hasta confirmar que sigue funcionando. Los pasos están en docs/ESCUDO.md, «SSH y puertos».',
     });
   }
   for (const p of s.puertosInesperados) {
     avisos.set(`puerto:${p}`, {
       severity: 'warning',
       title: `Puerto ${p} abierto en el servidor`,
-      message: `El puerto ${p} admite conexiones de fuera y no es de Skyway, de Mailway ni de ningún servicio.`,
+      message: `El puerto ${p} admite conexiones externas y no corresponde a Skyway, a Mailway ni a ningún servicio.`,
       explanation: `En el servidor, «sudo ss -ltnup» muestra qué programa lo utiliza. Si no es necesario, detén ese programa o haz que escuche solo en 127.0.0.1.`,
     });
   }
