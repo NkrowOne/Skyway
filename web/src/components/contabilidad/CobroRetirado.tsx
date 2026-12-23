@@ -44,7 +44,7 @@ export function CobroRetirado({ inv, onClose, enviar }: { inv: FacturaContable; 
       onClose={onClose}
       onConfirm={confirmar}
       title="Registrar cobro retirado"
-      message={`Utiliza esta opción si el banco ha devuelto a ${clienteDe(inv)} ${conTarjeta ? 'el pago con tarjeta' : 'la transferencia'} de la factura ${inv.number ?? ''} y el servicio se ha prestado. La factura volverá a estar pendiente, con el mismo número y siete días para pagarla. Después, envía la factura al cliente por correo. Si el servicio se anula o cambia el precio, emite una factura rectificativa.`}
+      message={`Utiliza esta opción si el banco ha devuelto a ${clienteDe(inv)} ${conTarjeta ? 'el pago con tarjeta' : 'la transferencia'} de la factura ${inv.number ?? ''} y el servicio se ha prestado. La factura volverá a estar pendiente, con el mismo número y siete días para pagarla. Después, envía la factura al cliente por correo. Si el servicio se anula o cambia el precio, emite una factura rectificativa.${conTarjeta ? '' : ' No lo registres si se ha devuelto un pago repetido: la factura sigue cobrada.'}`}
       confirmLabel="Registrar cobro retirado"
       confirmVariant="primary"
       loading={registrar.isPending}
