@@ -177,7 +177,7 @@ export default function GithubModal({
                                   datos={[
                                     inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados',
                                     `conectada por ${inst.createdBy} ${timeAgo(inst.createdAt)}`,
-                                    inst.lastUsedAt ? `último despliegue ${timeAgo(inst.lastUsedAt)}` : 'sin usar',
+                                    inst.lastUsedAt ? `último despliegue ${timeAgo(inst.lastUsedAt)}` : 'sin uso',
                                   ]}
                                 />
                               </p>
@@ -326,7 +326,7 @@ export default function GithubModal({
                               datos={[
                                 c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token',
                                 `conectado por ${c.created_by} ${timeAgo(c.created_at)}`,
-                                c.last_used_at ? `último despliegue ${timeAgo(c.last_used_at)}` : 'sin usar',
+                                c.last_used_at ? `último despliegue ${timeAgo(c.last_used_at)}` : 'sin uso',
                               ]}
                             />
                           </p>
