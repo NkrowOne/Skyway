@@ -741,7 +741,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
     let detalle: string;
     if (debe > 0) {
       detalle = cancelada
-        ? `Debe ${importe(debe, s!.moneda)}. Las claves y las suscripciones se han dado de baja: reclama el pago o anula las facturas.`
+        ? `Debe ${importe(debe, s!.moneda)}. Las claves y las cuotas se han dado de baja: reclama el pago o anula las facturas.`
         : `Debe ${importe(debe, s!.moneda)}. La cuenta se reactivará automáticamente cuando se registre el pago.`;
     } else {
       // Pagar no devuelve lo que la cancelación dio de baja: hay que darlo de alta otra vez.

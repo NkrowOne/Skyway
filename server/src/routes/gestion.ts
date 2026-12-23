@@ -313,7 +313,8 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
             workspaceId: ws.id,
             workspaceName: ws.name,
             status: ws.status,
-            plan: q.plan ? { id: q.plan.id, name: q.plan.name, priceCents: q.plan.price_cents, currency: q.plan.currency, interval: q.plan.interval } : null,
+            // Sin un plan contratado, `q.plan` es el predeterminado, que solo pone los límites.
+            plan: q.plan ? { id: q.plan.id, name: q.plan.name, contracted: !!ws.plan_id, priceCents: q.plan.price_cents, currency: q.plan.currency, interval: q.plan.interval } : null,
             quota: q.quota,
             // Modo de consumo y tope real de la suma de límites (null en «sin tope»).
             consumption: q.consumption,

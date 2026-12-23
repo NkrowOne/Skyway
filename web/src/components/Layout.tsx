@@ -1041,7 +1041,9 @@ export default function Layout() {
           scrolled && 'shadow-[0_10px_28px_-18px_rgb(var(--color-sombra)/0.9)]',
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        {/* En Inicio solo está la firma y no encoge: con `min-w-0`, entre 640 y 680 px el
+            buscador le tapaba la última letra. Cede el buscador, que sí puede. */}
+        <div className={cx('flex items-center gap-2.5', pageLabel ? 'min-w-0' : 'shrink-0')}>
           {/* Firma «nubimio_ Skyway». Dentro de una página, en el móvil estrecho
               solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
           <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">

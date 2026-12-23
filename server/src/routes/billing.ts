@@ -2047,7 +2047,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       if (err instanceof BillingError) return reply.code(400).send({ error: err.message });
       throw err;
     }
-    if (!inv) return reply.code(400).send({ error: 'No hay nada que facturar en este ciclo (sin plan, suscripciones ni cargos).' });
+    if (!inv) return reply.code(400).send({ error: 'No hay nada que facturar en este ciclo (sin plan, cuotas ni pagos únicos).' });
     audit(req, 'invoice_generated', { type: 'invoice', id: inv.id, detail: `${ws.name} · ${inv.currency} ${(inv.total_cents / 100).toFixed(2)}` });
     reply.code(201);
     return { invoice: publicInvoice(inv) };
