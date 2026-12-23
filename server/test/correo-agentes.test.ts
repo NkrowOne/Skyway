@@ -423,17 +423,21 @@ describe('los cambios de Legal (23-12-2026)', () => {
     expect(r.json.texto).toBe('Está pendiente de respuesta.\n· [negocio] ha respondido a la propuesta\n· [negocio] ha respondido a la propuesta\n[negocio] tiene un mensaje.');
   });
 
-  it.each<Json>([{}, { categoria: 'interesado' }, { categoria: 'pregunta' }, { categoria: 'cambio' }, { categoria: 'incidencia' }, { categoria: 'queja' }, { ia_motivo: 'datos' }, { tipo: 'baja' }])('ni aunque la ficha haya cambiado de nombre: %o', async (f) => {
+  it.each<Json>([{}, { categoria: 'interesado' }, { categoria: 'pregunta' }, { categoria: 'cambio' }, { categoria: 'incidencia' }, { categoria: 'queja' }, { ia_motivo: 'legal' }, { ia_motivo: 'datos' }, { tipo: 'baja' }])('con la ficha y sin ella: %o', async (f) => {
     const slug = 'cambia-de-nombre';
     const ficha = { slug, id_fuente: null, estado: 'contactado', datos: '{}' };
     guardarCaptacionOportunidad({ ...ficha, nombre: 'Zapatos Orión' });
     const asunto = textoAviso({ uso: 'captacion', slug, ...f }).titulo;
     expect(asunto).toContain('Orión');
-    guardarCaptacionOportunidad({ ...ficha, nombre: 'Otro nombre' });
     const aviso = Object.values(cabeceraDeAviso({ asunto, texto: `· ${asunto}`, html: '', htmlSinImagenes: '' }))[0];
-    const r = await abrir(await llega({ de: 'avisos@nubimio.test', asunto, texto: `· ${asunto}`, aviso }));
-    expect(r.json.asunto).toMatch(/^\[negocio\] /);
-    expect(r.body).not.toContain('Orión');
+    const id = await llega({ de: 'avisos@nubimio.test', asunto, texto: `· ${asunto}`, aviso });
+    for (const nombre of ['Zapatos Orión', 'Otro nombre']) {
+      guardarCaptacionOportunidad({ ...ficha, nombre });
+      const r = await abrir(id);
+      expect(r.json.asunto).toMatch(/^\[negocio\] /);
+      expect(r.json.texto).toMatch(/^· \[negocio\] /);
+      expect(r.body).not.toContain('Orión');
+    }
   });
 
   it('no entrega ninguna copia hasta que la IA pasa los doce mensajes de prueba', async () => {

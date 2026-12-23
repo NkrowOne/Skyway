@@ -564,6 +564,11 @@ const QUE_QUIERE: Readonly<Record<string, string>> = {
   incidencia: 'necesita ayuda',
   queja: 'ha enviado una queja',
 };
+const PREGUNTA_POR_SUS_DATOS = 'pregunta por sus datos';
+const NO_QUIERE_MAS = 'no quiere más mensajes y espera una respuesta';
+const HA_RESPONDIDO = 'ha respondido a la propuesta';
+/** Todo lo que un aviso dice detrás del nombre de un negocio: con esto se tapa el nombre al leerlo un agente (`correoagentes.ts`). */
+export const TRAS_EL_NOMBRE: readonly string[] = [...Object.values(QUE_QUIERE), PREGUNTA_POR_SUS_DATOS, NO_QUIERE_MAS, HA_RESPONDIDO];
 const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
 
 /** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
@@ -571,7 +576,7 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
   if (f.ia_motivo === 'datos') {
     return {
-      titulo: nombre ? `${nombre} pregunta por sus datos` : 'Un mensaje pregunta por sus datos personales',
+      titulo: nombre ? `${nombre} ${PREGUNTA_POR_SUS_DATOS}` : 'Un mensaje pregunta por sus datos personales',
       mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
     };
   }
@@ -582,10 +587,10 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
       mensaje: 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.',
     };
   }
-  if (f.tipo === 'baja') return { titulo: `${nombre} no quiere más mensajes y espera una respuesta`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
+  if (f.tipo === 'baja') return { titulo: `${nombre} ${NO_QUIERE_MAS}`, mensaje: `La baja ya está registrada. Pide algo más: el mensaje está ${EN_EL_PANEL}.` };
   const quiere = f.ia_motivo === 'legal' ? QUE_QUIERE.queja : QUE_QUIERE[f.categoria ?? ''];
   if (quiere) return { titulo: `${nombre} ${quiere}`, mensaje: `Todavía no se le ha contestado. La respuesta sugerida está ${EN_EL_PANEL}, y no se envía hasta que la apruebes.` };
-  return { titulo: `${nombre} ha respondido a la propuesta`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
+  return { titulo: `${nombre} ${HA_RESPONDIDO}`, mensaje: `${f.categoria ? 'No queda claro si le interesa' : 'Está pendiente de lectura'}. El mensaje está ${EN_EL_PANEL}.` };
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */

@@ -24,7 +24,7 @@ import { auditSystem } from './audit';
 import { esAvisoAnterior, esAvisoEnviado, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
 import { CORREO_COMUN, contactoDe, dominioDe } from './captacionficha';
-import { Correo, FilaRespuesta, ajuste, atenderRespuesta, correosDe, filaRespuesta, USOS_BUZON } from './captacionrespuestas';
+import { Correo, FilaRespuesta, ajuste, atenderRespuesta, correosDe, filaRespuesta, TRAS_EL_NOMBRE, USOS_BUZON } from './captacionrespuestas';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { IaInternaError, MODELO_INTERNO, preguntarJson } from './iainterna';
 import { CASOS_COPIA, CasoCopia } from './pruebascopia';
@@ -296,6 +296,8 @@ async function probarCopia(): Promise<true | 'sin_ia_interna' | 'sin_comprobar'>
 
 // ---------- los avisos de Skyway ----------
 
+const CON_NOMBRE = new RegExp(`^(· )?[^\\n]{1,300}(?= (?:${TRAS_EL_NOMBRE.join('|')})(?!\\p{L}))`, 'gmu');
+
 /**
  * Un aviso propio puede nombrar a un negocio o a un cliente («… ha respondido a
  * la propuesta»): junto a la hora, diría de quién es una copia (Legal, 23-12-2026).
@@ -309,7 +311,7 @@ function taparClientes(texto: string): string {
     .filter((x) => x.length >= 3 && enLlano(x) !== 'nubimio')
     .sort((a, b) => b.length - a.length);
   // Aunque su ficha ya no exista o haya cambiado de nombre: los titulares de `textoAviso`.
-  let t = limpiar(texto).replace(/^(· )?[^\n]{1,300}(?= (?:ha respondido a la propuesta|quiere seguir adelante|pide información|pide cambios en su propuesta|necesita ayuda|ha enviado una queja|pregunta por sus datos|no quiere más mensajes)(?![\p{L}]))/gmu, '$1[negocio]');
+  let t = limpiar(texto).replace(CON_NOMBRE, '$1[negocio]');
   const minus = t.toLowerCase().replace(/\s+/g, ' ');
   for (const x of nombres) {
     if (!minus.includes(x.toLowerCase())) continue;
