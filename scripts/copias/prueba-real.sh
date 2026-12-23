@@ -365,7 +365,8 @@ leer_vol() { docker run --rm -v "$1:/v:ro" "$IMG_ALPINE" cat "/v/$2" 2>/dev/null
 todos_en_marcha() {
   local c
   for c in skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail; do
-    [[ "$(docker inspect -f '{{.State.Running}} {{.State.Paused}}' "$c" 2>/dev/null)" == "true false" ]] || return 1
+    [[ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" == true ]] || return 1
+    if ( source "$DIR/reanudar.sh"; sigue_suspendido pausa "$c" ); then return 1; fi
   done
 }
 
@@ -467,7 +468,9 @@ ULTIMA_ANTES="$(jq -c '[.ultima.id, .ultimaCorrecta.id]' "$COPIAS_ESTADO_DIR/est
 N_ANTES="$(bash "$COPIAS" lista --json | jq 'length')"
 mkdir -p "$DATOS/documentos"; echo cifrado > "$DATOS/documentos/doc_a-original.enc"; echo local > "$DATOS/backups/copia-local.sql.gz"
 docker exec mailway-mail sh -c 'echo inmutable > /datos/000001.sst; echo escritura > /datos/000002.log; chown 1234:4321 /datos/000001.sst'
-sin_parar() { docker inspect -f '{{.State.StartedAt}} {{.State.Paused}}' skyway skyway-traefik mailway-mail; }
+sin_parar() { docker inspect -f '{{.State.StartedAt}}' skyway skyway-traefik mailway-mail; ! correo_en_pausa || echo 'en pausa'; }
+# Las copias congelan el grupo del contenedor: Docker no lo ve en pausa.
+correo_en_pausa() { ( source "$DIR/reanudar.sh"; sigue_suspendido pausa mailway-mail ); }
 inicio_web="$(sin_parar)"
 bash "$COPIAS" horaria --auto > "$TMP/horaria.log" 2>&1 || { cat "$TMP/horaria.log"; mal "La copia de cada hora ha fallado"; }
 ID_H="$(jq -r '.ultimaHoraria.id' "$DATOS/copias/estado.json")"
@@ -499,16 +502,15 @@ comprobar "ni restos en el disco" sin_fotos
 comprobar "la de Skyway se hace igual" jq -e --arg h "$ID_H" '.ultimaHoraria | .resultado == "correcta" and .id != $h' "$DATOS/copias/estado.json"
 comprobar "y el panel dice por qué" jq -e '.ultimaHorariaCorreo | .resultado == "fallida" and .fallosSeguidos == 1 and (.detalle | contains("No queda espacio"))' "$DATOS/copias/estado.json"
 # Si muere de golpe (kill -9) no hay limpieza que valga: lo reanuda la orden que systemd ejecuta después.
-en_pausa() { [[ "$(docker inspect -f '{{.State.Paused}}' mailway-mail)" == true ]]; }
 matar_en_pausa() {
   local pid i
   PATH="$TMP/bin-cp:$PATH" setsid bash "$COPIAS" horaria --auto > "$TMP/horaria-muerta.log" 2>&1 & pid=$!
-  for ((i = 0; i < 90; i++)); do if en_pausa; then break; fi; sleep 1; done
+  for ((i = 0; i < 90; i++)); do if correo_en_pausa; then break; fi; sleep 1; done
   kill -KILL -- "-$pid"; wait "$pid" 2>/dev/null || true
 }
 printf '#!/bin/sh\nexec sleep 120\n' > "$TMP/bin-cp/xargs"
 matar_en_pausa
-comprobar "Si la copia muere de golpe con el correo en pausa, así se queda" en_pausa
+comprobar "Si la copia muere de golpe con el correo en pausa, así se queda" correo_en_pausa
 bash "$COPIAS" reanudar --auto > "$TMP/reanudar.log" 2>&1 || { cat "$TMP/reanudar.log"; mal "«reanudar» ha fallado"; }
 comprobar "y se reanuda al acabar, sin reiniciarse" test "$(sin_parar)" = "$inicio_web"
 comprobar "con un aviso por el panel" grep -q 'Una copia se cortó y dejó servicios en pausa' "$DATOS/avisos.log"
