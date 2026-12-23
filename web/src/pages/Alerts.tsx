@@ -185,8 +185,9 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
         {visibles.map((a, i) => {
           const destino = destinoDe(a);
           return (
-            <li key={a.id} className="relative flex min-h-11 items-center gap-3 py-1.5">
-              <div className="min-w-0 flex-1 lg:flex lg:items-baseline lg:gap-3">
+            <li key={a.id} className="relative flex min-h-11 items-center gap-x-3 py-1.5 max-sm:flex-wrap">
+              {/* En el móvil el texto va a todo el ancho: con el nombre del servicio solo no se sabe de qué proyecto es. */}
+              <div className="min-w-0 flex-1 max-sm:basis-full lg:flex lg:items-baseline lg:gap-3">
                 {destino ? (
                   // El enlace se estira a toda la fila; los botones van por encima.
                   <Link to={destino.to} className="block truncate text-sm font-medium text-txt after:absolute after:inset-0 hover:underline lg:shrink-0 lg:max-w-[50%]">
@@ -196,12 +197,12 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
                   <span className="block truncate text-sm font-medium text-txt lg:shrink-0 lg:max-w-[50%]">{grupo.asuntos[i]}</span>
                 )}
                 {!grupo.mensaje && (
-                  <span className="block truncate text-xs text-subtle lg:min-w-0" title={a.message}>
+                  <span className="line-clamp-2 break-words text-xs text-subtle lg:line-clamp-1 lg:min-w-0" title={a.message}>
                     {a.message}
                   </span>
                 )}
               </div>
-              <span className="shrink-0 text-xs text-subtle tnum" title={fmtDateTime(a.ts)}>
+              <span className="shrink-0 text-xs text-subtle tnum max-sm:flex-1" title={fmtDateTime(a.ts)}>
                 {timeAgo(a.ts)}
               </span>
               <span className="relative z-10 -mr-2 flex shrink-0 items-center gap-1">
