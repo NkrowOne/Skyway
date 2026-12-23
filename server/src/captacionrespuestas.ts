@@ -765,12 +765,16 @@ const SIN_LEER_IA_MS = 60 * 60_000;
  * nadie (Eduardo, 22-12-2026). Espera a que la IA lo lea para decir qué quiere
  * cada negocio: un «no» se cierra al leerlo y no llega aquí. Una respuesta
  * automática no se avisa. El que no sale se repite en otra pasada.
+ *
+ * Lo que ya está en el buzón general no se avisa: allí lo lee una persona y el
+ * aviso le llegaría repetido, junto al propio mensaje (Eduardo, 23-12-2026). Vale
+ * también para lo de captación que ha llegado a los dos (`leerBuzones`).
  */
 export async function avisarNuevas(ahora: number): Promise<void> {
   const iaLee = estadoIaInterna().disponible;
   const filas = negocioAll<FilaRespuesta>(
     `SELECT * FROM captacion_respuestas
-      WHERE aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
+      WHERE uso <> 'soporte' AND aviso_at IS NULL AND atendida_at IS NULL AND categoria IS NOT 'automatico' AND (? = 0 OR ia_estado IN ('hecha', 'a_mano') OR created_at < ?)
       ORDER BY recibida_at ASC LIMIT ?`,
     iaLee ? 1 : 0,
     ahora - SIN_LEER_IA_MS,
@@ -869,7 +873,7 @@ function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
  * postmaster@): solo es copia lo que ya se ha leído en captación (`leidos`, sus Message-ID). Sin esa prueba, o si va
  * dirigido además al dominio del buzón general, se trata como cualquier otro: mejor dos veces que ninguna.
  */
-function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlySet<string>): boolean {
+function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlyMap<string, string>): boolean {
   const captacion = ajuste('captacion');
   const general = ajuste('soporte');
   if (uso !== 'soporte' || !captacion || captacion.error || !general || !c.messageId || !leidos.has(c.messageId)) return false;
@@ -880,7 +884,7 @@ function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlySet<string
 }
 
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlySet<string>): void {
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
   if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
@@ -996,7 +1000,7 @@ export function respuestasCaptacionTick(now?: number): Promise<void> {
 async function leerBuzones(now: number): Promise<void> {
   try {
     // Captación va la primera en `USOS_BUZON`: al llegar al general ya se sabe qué ha entrado allí.
-    const enCaptacion = new Set<string>();
+    const enCaptacion = new Map<string, string>();
     for (const uso of USOS_BUZON) {
       const a = ajuste(uso);
       if (!a) continue;
@@ -1005,7 +1009,13 @@ async function leerBuzones(now: number): Promise<void> {
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) {
           tratar(uso, c, enCaptacion);
-          if (uso === 'captacion' && c.messageId) enCaptacion.add(c.messageId);
+          if (!c.messageId) continue;
+          if (uso === 'captacion') enCaptacion.set(c.messageId, c.id);
+          // El mismo mensaje está en el general, donde lo lee una persona: no se avisa de él. Se comprueba que haya
+          // llegado, no a quién iba dirigido: si el alias deja de entregarlo allí, el aviso sale.
+          if (uso === 'soporte' && enCaptacion.has(c.messageId)) {
+            negocioRun("UPDATE captacion_respuestas SET aviso_at = ? WHERE uso = 'captacion' AND jmap_id = ? AND aviso_at IS NULL", Date.now(), enCaptacion.get(c.messageId));
+          }
         }
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));

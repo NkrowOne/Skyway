@@ -34,9 +34,10 @@ import { REQUEST_MAIL_INTERVAL_MS, _resetRequestMailThrottle, createRequest, del
 const HORA = 3_600_000;
 const base = { kind: 'change' as const, source: 'web_form' as const, name: 'Ana', company: 'PRUEBA Taller', email: 'ana@cliente.test', message: 'Cambiad el horario.' };
 
-/** Lo que llega a Telegram y lo que hay en el buzón. */
+/** Lo que llega a Telegram y lo que hay en cada buzón (sin `en`, en todos). */
 const telegram: string[] = [];
-const buzon: { id: string; de: string; at: number; jmap?: Json }[] = [];
+type Uso = 'captacion' | 'soporte' | 'clientes';
+const buzon: { id: string; de: string; at: number; en?: Uso; jmap?: Json }[] = [];
 let buzonFalla = false;
 
 const respira = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -61,7 +62,8 @@ beforeAll(() => {
       const methodResponses = ((JSON.parse(String(init?.body)) as Json).methodCalls as [string, Json, string][]).map(([m, , tag]) => {
         if (m === 'Mailbox/query') return [m, { ids: ['inbox'] }, tag];
         if (m === 'Email/query') return [m, { ids: [] }, tag];
-        const list = buzon.map((c) => ({
+        const usuario = Buffer.from(String((init?.headers as Record<string, string>).Authorization).slice(6), 'base64').toString().split(':')[0];
+        const list = buzon.filter((c) => !c.en || c.en === usuario).map((c) => ({
           id: c.id,
           from: [{ email: c.de }],
           to: [{ email: 'soporte@nubimio.test' }],
@@ -83,7 +85,7 @@ beforeEach(() => {
   negocioRun('DELETE FROM requests');
   negocioRun('DELETE FROM captacion_respuestas');
   negocioRun('DELETE FROM alerts');
-  for (const uso of ['captacion', 'soporte']) setSetting(`captacion.buzon.${uso}`, null);
+  for (const uso of ['captacion', 'soporte', 'clientes']) setSetting(`captacion.buzon.${uso}`, null);
   correo.enviados.length = 0;
   correo.fallar = false;
   correo.espera = null;
@@ -227,26 +229,52 @@ describe('una petición nueva', () => {
   });
 });
 
-const conectar = (uso: 'captacion' | 'soporte', direccion = `${uso}@nubimio.test`) =>
+const conectar = (uso: Uso, direccion = `${uso}@nubimio.test`) =>
   setSetting(
     `captacion.buzon.${uso}`,
-    JSON.stringify({ sessionUrl: 'https://mail.example.com/.well-known/jmap', usuario: 'u', buzon: direccion, clave: cifrarSecreto('c'), mailboxId: 'm', appPasswordId: 'a' }),
+    JSON.stringify({ sessionUrl: 'https://mail.example.com/.well-known/jmap', usuario: uso, buzon: direccion, clave: cifrarSecreto('c'), mailboxId: 'm', appPasswordId: 'a' }),
   );
 
 describe('las respuestas por correo', () => {
-  it('un correo a soporte avisa por correo una vez, sin el texto ni la dirección', async () => {
-    conectar('soporte');
+  it('un correo al buzón de clientes avisa por correo una vez, sin el texto ni la dirección', async () => {
+    conectar('clientes');
     buzon.push({ id: 's1', de: 'ana@cliente.test', at: Date.now() - 1000 });
     await respuestasCaptacionTick();
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(1);
     const todo = JSON.stringify(correo.enviados[0]);
-    expect(todo).toContain('buzón general');
+    expect(todo).toContain('buzón de clientes');
     for (const privado of ['ana@cliente.test', 'PRIVADO']) expect(todo).not.toContain(privado);
   });
 
+  it('lo que ya está en el buzón general no se avisa: ni lo suyo ni lo de captación que también ha llegado allí', async () => {
+    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) => buzon.push({ id, en, de, at, jmap: { to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
+    const [HOLA, ALIAS, DIRECTA] = ['hola@nubimio.test', 'propuestas@web.nubimio.test', 'respuestas@web.nubimio.test'];
+    const esperan = () => negocioAll<{ jmap_id: string }>('SELECT jmap_id FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at').map((f) => f.jmap_id);
+    conectar('captacion', DIRECTA);
+    conectar('soporte', HOLA);
+    const at = Date.now() - 60_000;
+    correoDe('g1', 'soporte', 'ana@cliente.test', at, HOLA);
+    correoDe('c1', 'captacion', 'uno@negocio.test', at + 1000, ALIAS, 'uno');
+    correoDe('g2', 'soporte', 'uno@negocio.test', at + 1000, ALIAS, 'uno');
+    // Llegó mientras se leían los buzones: el general, en esta pasada, y el de captación, en la siguiente.
+    correoDe('g3', 'soporte', 'dos@negocio.test', at + 2000, ALIAS, 'dos');
+    await respuestasCaptacionTick();
+    correoDe('c3', 'captacion', 'dos@negocio.test', at + 2000, ALIAS, 'dos');
+    await respuestasCaptacionTick();
+    await respuestasCaptacionTick(Date.now() + 2 * HORA);
+    expect(correo.enviados).toHaveLength(0);
+    expect(esperan().sort()).toEqual(['c1', 'c3', 'g1', 'g3']);
+    // Directa al buzón de captación, o por el alias sin que haya llegado al general: se avisa.
+    correoDe('c4', 'captacion', 'tres@negocio.test', at + 3000, DIRECTA);
+    correoDe('c5', 'captacion', 'cuatro@negocio.test', at + 4000, ALIAS);
+    await respuestasCaptacionTick();
+    expect(correo.enviados).toHaveLength(1);
+    expect(correo.enviados[0].subject).toContain('2 mensajes nuevos');
+  });
+
   it('un segundo mensaje avisa otra vez aunque el primero siga sin atender', async () => {
-    conectar('soporte');
+    conectar('clientes');
     buzon.push({ id: 's1', de: 'ana@cliente.test', at: Date.now() - 2000 });
     await respuestasCaptacionTick();
     buzon.push({ id: 's2', de: 'ana@cliente.test', at: Date.now() - 1000 });
@@ -266,7 +294,7 @@ describe('las respuestas por correo', () => {
   });
 
   it('si el correo falla, avisa por otro canal y lo repite; atendida, no', async () => {
-    conectar('soporte');
+    conectar('clientes');
     correo.fallar = true;
     buzon.push({ id: 's1', de: 'ana@cliente.test', at: Date.now() - 2000 });
     await respuestasCaptacionTick();
@@ -285,7 +313,7 @@ describe('las respuestas por correo', () => {
   });
 
   it('siguen en «Pendiente» hasta que se atienden, y a los dos días son urgentes', async () => {
-    conectar('soporte');
+    conectar('clientes');
     buzon.push({ id: 's1', de: 'ana@cliente.test', at: Date.now() - 1000 });
     await respuestasCaptacionTick();
     const deCorreo = async (ahora: number) => (await listarPendientes({ ahora })).pendientes.find((p) => p.tipo === 'respuestas_sin_atender');
@@ -296,7 +324,7 @@ describe('las respuestas por correo', () => {
   });
 
   it('un buzón que no se puede leer durante más de una hora avisa una vez y se cierra al volver', async () => {
-    conectar('soporte');
+    conectar('clientes');
     buzonFalla = true;
     await respuestasCaptacionTick();
     expect(abiertas('captacion_buzon_sin_leer')).toHaveLength(0); // un corte breve no molesta
@@ -319,6 +347,7 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
     buzon.push({
       id,
       de,
+      en: 'soporte',
       at: Date.now() - 10_000 + n,
       jmap: {
         to: [{ email: c.to }],
@@ -343,16 +372,17 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
   };
 
   beforeEach(() => {
-    // El caso real: la administración recibe sus avisos en el buzón de soporte.
+    // El caso real: la administración recibe sus avisos en el buzón general, y escriben al de clientes.
     setBillingProfile({ ...DEFAULT_PROFILE, email: PROPIA });
     conectar('soporte', PROPIA);
+    conectar('clientes');
     setSetting('captacion.avisos_anteriores.soporte', '1');
     negocioRun('DELETE FROM avisos_propios');
     negocioRun('DELETE FROM mail_log');
   });
 
   it('un cliente escribe: un aviso, que al llegar al buzón no genera otro', async () => {
-    buzon.push({ id: 'cliente', de: 'ana@cliente.test', at: Date.now() - 60_000 });
+    buzon.push({ id: 'cliente', de: 'ana@cliente.test', en: 'clientes', at: Date.now() - 60_000 });
     for (let i = 0; i < 5; i++) {
       const antes = correo.enviados.length;
       await respuestasCaptacionTick(Date.now() + i * HORA);
@@ -364,7 +394,7 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
   });
 
   it('tampoco si la marca se pierde por el camino: queda pendiente, sin otro correo', async () => {
-    buzon.push({ id: 'cliente', de: 'ana@cliente.test', at: Date.now() - 60_000 });
+    buzon.push({ id: 'cliente', de: 'ana@cliente.test', en: 'clientes', at: Date.now() - 60_000 });
     for (let i = 0; i < 5; i++) {
       const antes = correo.enviados.length;
       await respuestasCaptacionTick(Date.now() + i * HORA);
@@ -438,7 +468,8 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
   });
 
   it('una dirección nuestra falsificada desde fuera avisa por correo como cualquier otro mensaje', async () => {
-    entregar({ to: PROPIA, subject: 'Hola', text: 'Una pregunta', html: '' }, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] });
+    entregar({ to: 'clientes@nubimio.test', subject: 'Hola', text: 'Una pregunta', html: '' }, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] });
+    buzon.at(-1)!.en = 'clientes';
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(1);
   });
