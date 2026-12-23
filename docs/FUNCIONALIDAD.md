@@ -3584,8 +3584,12 @@ otra persona y claves de IA) para quien no es administrador.
     y nunca es menor que los buzones de un alta abierta.
   - Sube con el cobro, que es cuando nace la cuota. Baja en la renovación: una cuota
     cancelada, o a la que se le baja la cantidad (`mailboxes_extra`,
-    `mailboxes_extra_until`), cuenta hasta el final del periodo pagado. Una pausada,
-    también por impago, sigue contando.
+    `mailboxes_extra_until`), cuenta hasta el final del periodo pagado. Si su última
+    anualidad no está cobrada (`unidadesCobradas`), deja de contar en la baja; si se
+    cobra después, vuelve a contar hasta el final de ese año. Una pausada, también por
+    impago, sigue contando.
+  - Los buzones de una cuenta se crean de uno en uno (`altaDeBuzonEnTurno`): varias
+    altas a la vez no pasan del número.
   - Una cuenta que nunca ha tenido una cuota con buzones no tiene número: manda su
     plan y no se le envía nada.
   - Mailway aplica el menor de los dos límites (`features.buzonesContratados`,

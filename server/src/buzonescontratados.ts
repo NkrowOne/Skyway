@@ -10,7 +10,8 @@
  *   registrar el cobro, que es cuando nace la cuota.
  * - Baja en la renovación, nunca antes: una cuota cancelada, o a la que se le baja
  *   la cantidad, cuenta hasta el final del periodo pagado. Una pausada (también
- *   por impago) sigue contando.
+ *   por impago) sigue contando. Si la última anualidad no está pagada, la baja
+ *   cuenta desde el día en que vencía.
  * - Una cuenta que nunca ha tenido una cuota con buzones no tiene número (`null`):
  *   manda su plan y aquí no se toca nada suyo.
  * - Mailway aplica el menor de los dos límites. Aquí solo se le dice el número:
@@ -20,7 +21,7 @@
  * revisión periódica, que corrige lo que no llegó a tiempo.
  */
 import { auditSystem } from './audit';
-import { aniversario } from './cuotaanual';
+import { aniversario, primeraRenovacion, unidadesCobradas } from './cuotaanual';
 import { buzonesPorUnidad, getMailwayLink, getProduct, listWorkspaceProjects, negocioAll, negocioGet, negocioRun } from './db';
 import { MailwayPlan, acceptedClientRefs, getInfo, mailwayConfigured, workspaceExternalRef } from './mailway';
 import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin, setClientContratados } from './mailwayplanes';
@@ -31,23 +32,41 @@ import { sumarMeses } from './util';
 // El número de la cuenta
 // ---------------------------------------------------------------------------
 
-type CuotaConBuzones = Pick<
-  SubscriptionRow,
-  'qty' | 'interval' | 'status' | 'started_at' | 'cancelled_at' | 'status_changed_at' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'
->;
+type Cuota = Pick<SubscriptionRow, 'id' | 'workspace_id' | 'interval' | 'created_at' | 'started_at'>;
+type CuotaConBuzones = Cuota &
+  Pick<SubscriptionRow, 'qty' | 'status' | 'cancelled_at' | 'status_changed_at' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
 
 /**
- * Final del periodo que ya está pagado en la fecha `desde`. Con la primera cuota
- * aplazada (el primer año se paga al contratar), es el propio inicio de la cuota.
+ * El periodo de la cuota que contiene la fecha `cuando`: su número (el primero
+ * es el 1) y sus límites. Antes del inicio, el 0: con la primera cuota aplazada,
+ * el primer año se paga al contratar y termina el día en que empieza la cuota.
  */
-export function finDelPeriodoPagado(s: Pick<SubscriptionRow, 'started_at' | 'interval'>, desde: number): number {
-  if (s.started_at > desde) return s.started_at;
-  const vencimiento = (k: number) => (s.interval === 'yearly' ? aniversario(s.started_at, k) : sumarMeses(s.started_at, k));
-  for (let k = 1; k < 2400; k++) {
-    const fin = vencimiento(k);
-    if (fin > desde) return fin;
+function periodoDe(s: Cuota, cuando: number): { n: number; inicio: number; fin: number } {
+  if (s.started_at > cuando) return { n: 0, inicio: s.created_at, fin: s.started_at };
+  let inicio = s.started_at;
+  for (let n = 1; n < 2400; n++) {
+    const fin = s.interval === 'yearly' ? aniversario(s.started_at, n) : sumarMeses(s.started_at, n);
+    if (fin > cuando) return { n, inicio, fin };
+    inicio = fin;
   }
-  return desde;
+  return { n: 2400, inicio, fin: cuando };
+}
+
+/**
+ * Unidades pagadas de ese periodo. De una renovación anual, las de su factura
+ * cobrada. Lo demás se da por pagado: el primer año, porque la cuota nace con el
+ * cobro; lo anterior a que la cuota esté en Skyway, porque no se cobró aquí, y un
+ * mes, porque con el recibo pendiente lo único que se conserva es ese mes.
+ */
+function unidadesPagadas(s: Cuota, p: { n: number; inicio: number }): number {
+  const renovacion = s.interval === 'yearly' && p.n > primeraRenovacion(s) && p.inicio >= s.created_at;
+  return renovacion ? unidadesCobradas(s, p.inicio) : Infinity;
+}
+
+/** Hasta cuándo está pagada la cuota en la fecha `desde`: el final de su periodo o, si no se ha pagado, el día en que vencía. */
+export function finDelPeriodoPagado(s: Cuota, desde: number): number {
+  const p = periodoDe(s, desde);
+  return unidadesPagadas(s, p) > 0 ? p.fin : p.inicio;
 }
 
 /** Buzones que da una cuota ahora mismo. */
@@ -56,9 +75,16 @@ function buzonesDeCuota(s: CuotaConBuzones, ahora: number): number {
     const cancelada = s.cancelled_at ?? s.status_changed_at ?? ahora;
     if (ahora >= finDelPeriodoPagado(s, cancelada)) return 0;
   }
-  const sinRenovar = s.mailboxes_extra_until !== null && ahora < s.mailboxes_extra_until ? s.mailboxes_extra : 0;
-  return Math.floor(s.mailboxes * s.qty) + sinRenovar;
+  const suyos = Math.floor(s.mailboxes * s.qty);
+  const sinRenovar = buzonesSinRenovar(s, ahora);
+  if (sinRenovar === 0) return suyos;
+  const pagados = Math.floor(s.mailboxes * unidadesPagadas(s, periodoDe(s, ahora)));
+  return suyos + Math.min(sinRenovar, Math.max(0, pagados - suyos));
 }
+
+/** Los que tenía de más antes de bajarle la cantidad, hasta el final de ese periodo. */
+const buzonesSinRenovar = (s: CuotaConBuzones, ahora: number): number =>
+  s.mailboxes_extra_until !== null && ahora < s.mailboxes_extra_until ? s.mailboxes_extra : 0;
 
 /**
  * Buzones contratados de una cuenta, o `null` si nunca ha contratado buzones por
@@ -78,8 +104,9 @@ export function buzonesContratados(workspaceId: string, ahora = Date.now()): num
  * dejan de renovarse siguen contando hasta el final del periodo ya pagado.
  */
 export function alCambiarCantidad(s: SubscriptionRow, qty: number, ahora = Date.now()): Pick<SubscriptionRow, 'mailboxes_extra' | 'mailboxes_extra_until'> {
-  const extra = Math.max(0, buzonesDeCuota({ ...s, status: 'active' }, ahora) - Math.floor(s.mailboxes * qty));
-  return { mailboxes_extra: extra, mailboxes_extra_until: extra > 0 ? finDelPeriodoPagado(s, ahora) : null };
+  // Todos los que tenía, también con la renovación sin pagar: cuentan desde que se cobre su factura.
+  const extra = Math.max(0, Math.floor(s.mailboxes * s.qty) + buzonesSinRenovar(s, ahora) - Math.floor(s.mailboxes * qty));
+  return { mailboxes_extra: extra, mailboxes_extra_until: extra > 0 ? periodoDe(s, ahora).fin : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -119,16 +146,22 @@ async function mailwayLoAdmite(): Promise<boolean> {
   return mailwayConfigured() && (await getInfo()).features?.buzonesContratados === true;
 }
 
-/** Un cambio a la vez por cuenta: dos cobros seguidos no pueden dejar en Mailway el número del primero. */
+/** Una tarea a la vez por cada clave, en el orden en que se piden. No se anida con la misma clave. */
 const colas = new Map<string, Promise<unknown>>();
-function enCola<T>(workspaceId: string, tarea: () => Promise<T>): Promise<T> {
-  const turno = (colas.get(workspaceId) ?? Promise.resolve()).then(tarea, tarea);
+function enCola<T>(clave: string, tarea: () => Promise<T>): Promise<T> {
+  const turno = (colas.get(clave) ?? Promise.resolve()).then(tarea, tarea);
   const fin = turno.catch(() => undefined).then(() => {
-    if (colas.get(workspaceId) === fin) colas.delete(workspaceId);
+    if (colas.get(clave) === fin) colas.delete(clave);
   });
-  colas.set(workspaceId, fin);
+  colas.set(clave, fin);
   return turno;
 }
+
+/**
+ * Un alta de buzón a la vez por cuenta: se cuentan los que hay y después se crea, y
+ * varias a la vez contarían los mismos y crearían de más.
+ */
+export const altaDeBuzonEnTurno = <T>(workspaceId: string, alta: () => Promise<T>): Promise<T> => enCola(`alta:${workspaceId}`, alta);
 
 const maximoDelPlan = (planes: MailwayPlan[], planId: string | undefined) => planes.find((p) => p.id === planId)?.maxMailboxes ?? null;
 
@@ -150,6 +183,7 @@ export function buzonesPorLlevar(workspaceId: string): boolean {
  * si puede seguir. Devuelve si ha cambiado algo.
  */
 export function llevarBuzonesContratados(workspaceId: string, clientId: string): Promise<boolean> {
+  // Un cambio a la vez por cuenta: dos cobros seguidos no pueden dejar en Mailway el número del primero.
   return enCola(workspaceId, async () => {
     const n = buzonesContratados(workspaceId);
     const antes = filaDe(workspaceId)?.contratados ?? null;

@@ -73,6 +73,16 @@ function yaFacturada(sub: SubscriptionRow, producto: string, dueAt: number, cycl
   });
 }
 
+/** Unidades cobradas de la anualidad que vence en `dueAt`: 0 si no hay una factura pagada con ella. */
+export function unidadesCobradas(sub: Pick<SubscriptionRow, 'id' | 'workspace_id'>, dueAt: number): number {
+  const pagadas = negocioAll<{ lines: string }>("SELECT lines FROM workspace_invoices WHERE workspace_id = ? AND status = 'paid'", sub.workspace_id);
+  const lineas = pagadas.flatMap((f) => {
+    const l = safeParse<InvoiceLine[]>(f.lines, []);
+    return Array.isArray(l) ? l : [];
+  });
+  return Math.max(0, ...lineas.filter((l) => l.annualFee?.subscriptionId === sub.id && mismaAnualidad(l.annualFee.dueAt, dueAt)).map((l) => l.qty));
+}
+
 /**
  * Vencimiento de la anualidad que hay que cobrar en este ciclo, o null.
  *

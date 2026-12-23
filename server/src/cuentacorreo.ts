@@ -13,7 +13,7 @@
  * devuelven una sola vez: nunca se guardan, se auditan ni se registran.
  */
 import crypto from 'crypto';
-import { buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
+import { altaDeBuzonEnTurno, buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { getMailwayLink, listWorkspaceProjects, trasGuardar } from './db';
 import { checkOwnedSummary, isRefError } from './mailconnect';
 import {
@@ -392,10 +392,14 @@ async function llamar<T>(fn: () => Promise<T>, noEncontrado: () => CuentaCorreoE
 
 const enc = encodeURIComponent;
 
-export async function crearBuzon(
+export function crearBuzon(
   ws: WorkspaceRow,
   input: { domainId: string; localPart: string; displayName?: string; quotaMb?: number },
 ): Promise<{ mailbox: CuentaCorreoBuzon; password: string }> {
+  return altaDeBuzonEnTurno(ws.id, () => crearBuzonAhora(ws, input));
+}
+
+async function crearBuzonAhora(ws: WorkspaceRow, input: Parameters<typeof crearBuzon>[1]): ReturnType<typeof crearBuzon> {
   // Antes de llamar a nadie: Mailway también la rechaza, pero no hace falta preguntarle.
   if (esDireccionReservada(input.localPart)) throw direccionReservada();
   const { clientId, summary } = await contexto(ws.id);

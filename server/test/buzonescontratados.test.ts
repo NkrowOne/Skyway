@@ -19,11 +19,13 @@ vi.mock('../src/mailer', async (importOriginal) => ({
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
-import { buzonesContratados, buzonesContratadosTick, cuentasConBuzonesPorRevisar, ofertaBuzonAdicional, olvidarRevisionContratados } from '../src/buzonescontratados';
+import { alCambiarCantidad, buzonesContratados, buzonesContratadosTick, cuentasConBuzonesPorRevisar, ofertaBuzonAdicional, olvidarRevisionContratados } from '../src/buzonescontratados';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { olvidarCorreoCuenta } from '../src/cuentacorreo';
+import { aniversario } from '../src/cuotaanual';
 import {
   closeDb,
+  createInvoice,
   createSubscription,
   createUser,
   createWorkspaceRow,
@@ -277,6 +279,66 @@ describe('cuántos buzones tiene contratados una cuenta', () => {
     expect(getSubscription(s.id)).toMatchObject({ mailboxes_extra: 0, mailboxes_extra_until: null });
   });
 
+  /** La factura con la que se paga la anualidad `dueAt` de la cuota. */
+  const factura = (c: Cuenta, s: SubscriptionRow, dueAt: number, qty: number, status = 'paid') =>
+    createInvoice({
+      workspace_id: c.ws.id, period_start: dueAt, period_end: dueAt, status, currency: 'EUR', subtotal_cents: 0, tax_cents: 0, tax_rate: 21, total_cents: 0, issued_at: dueAt,
+      lines: JSON.stringify([{ label: 'Buzón (anual)', kind: 'subscription', qty, unitCents: 600, amountCents: 600 * qty, annualFee: { subscriptionId: s.id, dueAt } }]),
+    } as never);
+
+  it('una cuota cancelada con la renovación sin pagar deja de contar, y vuelve si se paga', () => {
+    const c = cuentaConCorreo();
+    const inicio = Date.now();
+    const vence = aniversario(inicio, 1);
+    cuota(c, prod.web, 1, { started_at: inicio });
+    const s = cuota(c, prod.adicional, 2, { started_at: inicio });
+    updateSubscription(s.id, { status: 'cancelled', cancelled_at: vence + 20 * DIA });
+    expect(buzonesContratados(c.ws.id, vence - DIA)).toBe(3);
+    expect(buzonesContratados(c.ws.id, vence + 21 * DIA)).toBe(1);
+    const f = factura(c, s, vence, 2, 'issued');
+    expect(buzonesContratados(c.ws.id, vence + 21 * DIA)).toBe(1);
+    negocioRun("UPDATE workspace_invoices SET status = 'paid' WHERE id = ?", f.id);
+    expect(buzonesContratados(c.ws.id, vence + 21 * DIA)).toBe(3);
+    expect(buzonesContratados(c.ws.id, aniversario(inicio, 2) + DIA)).toBe(1);
+  });
+
+  it('con el primer año pagado al contratar, el día en que empieza la cuota ya es una renovación', () => {
+    const c = cuentaConCorreo();
+    const vence = aniversario(Date.now(), 1);
+    const s = cuota(c, prod.web, 1, { started_at: vence });
+    updateSubscription(s.id, { status: 'cancelled', cancelled_at: vence + 5 * DIA });
+    expect(buzonesContratados(c.ws.id, vence + 6 * DIA)).toBe(0);
+    factura(c, s, vence, 1);
+    expect(buzonesContratados(c.ws.id, vence + 6 * DIA)).toBe(1);
+  });
+
+  it('una cuota que ya tenía años al apuntarla en Skyway no exige una factura que no existe', () => {
+    const c = cuentaConCorreo();
+    const s = cuota(c, prod.adicional, 1, { started_at: Date.now() - 800 * DIA });
+    updateSubscription(s.id, { status: 'cancelled', cancelled_at: Date.now() });
+    expect(buzonesContratados(c.ws.id, Date.now() + DIA)).toBe(1);
+  });
+
+  it('bajar la cantidad tras la renovación: cuentan los que se hayan pagado', () => {
+    const c = cuentaConCorreo();
+    const inicio = Date.now();
+    const vence = aniversario(inicio, 1);
+    const hoy = vence + 10 * DIA;
+    const s = cuota(c, prod.adicional, 4, { started_at: inicio });
+    const poner = (qty: number) => updateSubscription(s.id, { qty, ...alCambiarCantidad(getSubscription(s.id)!, qty, hoy) });
+    poner(1);
+    expect(buzonesContratados(c.ws.id, hoy)).toBe(1);
+    poner(2);
+    // La factura sale con la cantidad nueva: no se ha pagado ninguno más.
+    const f = factura(c, s, vence, 2);
+    expect(buzonesContratados(c.ws.id, hoy)).toBe(2);
+    // La factura ya había salido con los cuatro.
+    negocioRun('DELETE FROM workspace_invoices WHERE id = ?', f.id);
+    factura(c, s, vence, 4);
+    expect(buzonesContratados(c.ws.id, hoy)).toBe(4);
+    expect(buzonesContratados(c.ws.id, aniversario(inicio, 2) + DIA)).toBe(2);
+  });
+
   it('un alta abierta nunca cuenta menos de los buzones que va a crear', () => {
     const c = cuentaConCorreo();
     cuota(c, prod.web);
@@ -302,6 +364,25 @@ describe('Área de clientes: crear buzones', () => {
     expect(r.json.code).toBe('mail_limit');
     expect(r.json.error).toContain('buzones contratados');
     expect(buzones(c)).toBe(2);
+  });
+
+  it.each([true, false])('varias altas a la vez no pasan de los contratados (Mailway con el límite: %s)', async (soportado) => {
+    mw.contratadosSoportado = soportado;
+    mw.retrasoResumenMs = 5;
+    try {
+      const c = cuentaConCorreo(1);
+      cuota(c, prod.soloCorreo, 4);
+      const otra = cuentaConCorreo();
+      cuota(otra, prod.soloCorreo, 1);
+      const altas = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => crear(c, `buzon-${x}`));
+      const [r, deOtra] = await Promise.all([Promise.all(altas), crear(otra, 'ana')]);
+      expect(r.map((x) => x.status).sort()).toEqual([201, 201, 201, 409, 409, 409]);
+      expect(r.filter((x) => x.status === 409).every((x) => x.json.code === 'mail_limit')).toBe(true);
+      expect(buzones(c)).toBe(4);
+      expect(deOtra.status).toBe(201);
+    } finally {
+      mw.retrasoResumenMs = 0;
+    }
   });
 
   it('tampoco con un Mailway anterior, al que no se le envía el dato', async () => {
