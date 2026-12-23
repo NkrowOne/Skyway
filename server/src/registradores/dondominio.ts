@@ -32,6 +32,8 @@
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
 
+import type { RegistroDs } from './cloudflare';
+
 export const DONDOMINIO_API = 'https://simple-api.dondominio.net';
 
 const TIMEOUT_MS = 30_000;
@@ -274,6 +276,36 @@ export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): 
     if (e instanceof DdError && e.tipo === 'proveedor') return null;
     throw e;
   }
+}
+
+/** Los DS que Dondominio tiene publicados para el dominio (`domain/getdnssec`; consultado el 23-12-2026). */
+export async function dnssecDd(cred: DdCredenciales, dominio: string): Promise<RegistroDs[]> {
+  const data = await llamar(cred, 'domain/getdnssec', { domain: dominio });
+  const entradas = data.dnssec?.entries;
+  // Una respuesta sin la lista no significa «no hay ninguno»: con eso se podría duplicar o dejar un DS.
+  if (!data.dnssec || (entradas !== undefined && entradas !== null && !Array.isArray(entradas))) throw new DdError('Dondominio no ha devuelto el estado de DNSSEC.', 'red');
+  return (entradas ?? []).map((e: Record<string, unknown>) => ({
+    keytag: Number(e.keytag),
+    algorithm: Number(e.algorithm),
+    digesttype: Number(e.digesttype),
+    digest: String(e.digest ?? ''),
+  }));
+}
+
+const camposDs = (dominio: string, ds: RegistroDs): Record<string, string> => ({
+  domain: dominio,
+  keytag: String(ds.keytag),
+  algorithm: String(ds.algorithm),
+  digesttype: String(ds.digesttype),
+  digest: ds.digest,
+});
+
+export async function publicarDsDd(cred: DdCredenciales, dominio: string, ds: RegistroDs): Promise<void> {
+  await llamar(cred, 'domain/dnsseccreate', camposDs(dominio, ds));
+}
+
+export async function retirarDsDd(cred: DdCredenciales, dominio: string, ds: RegistroDs): Promise<void> {
+  await llamar(cred, 'domain/dnssecdelete', camposDs(dominio, ds));
 }
 
 export async function codigoTrasladoDd(cred: DdCredenciales, dominio: string): Promise<string | null> {

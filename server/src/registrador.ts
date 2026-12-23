@@ -28,10 +28,13 @@ import {
   CfContacto,
   CfCredenciales,
   CfRegistrarError,
+  RegistroDs,
   asegurarZonaCf,
   buscarZonaCf,
   caducidadCf,
+  cambiarDnssecCf,
   comprobarCf,
+  dnssecCf,
   dominioEnCuentaCf,
   estadoRegistroCf,
   registrarCf,
@@ -45,13 +48,16 @@ import {
   vigenciaDd,
   codigoTrasladoDd,
   comprobarDd,
+  dnssecDd,
   dominioEnCuentaDd,
   estaEnCuentaDd,
   registrarDd,
   renovacionManualDd,
   nameserversDd,
   ponerNameserversDd,
+  publicarDsDd,
   renovarDd,
+  retirarDsDd,
   saldoDd,
 } from './registradores/dondominio';
 import { fireAlert } from './alerts';
@@ -907,6 +913,74 @@ export async function asegurarNameservers(dominio: string): Promise<{ estado: 'n
     if (esperados.length === actuales.length && esperados.every((n, i) => n === actuales[i])) return { estado: 'bien', antes: actuales, despues: actuales };
     await ponerNameserversDd(dd, f.dominio, esperados);
     return { estado: 'corregidos', antes: actuales, despues: esperados };
+  } catch (e) {
+    if (e instanceof RegistradorError) throw e;
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Una zona recién activada se deja un rato antes de publicar su DS: todos los servidores tienen que servirla ya firmada. */
+export const ESPERA_FIRMA_MS = 60 * 60_000;
+
+/**
+ * - `activo` / `quitado`: ya está como se pide.
+ * - `activando` / `quitando`: el cambio sigue su curso (el DS tarda uno o dos días).
+ * - `dns_ajeno`: el DNS no está en la zona de Cloudflare, así que no se puede firmar.
+ * - `ds_ajeno`: hay un DS que no es de esta zona. No se toca: lo revisa una persona.
+ */
+export type EstadoDnssec = 'activo' | 'activando' | 'quitando' | 'quitado' | 'dns_ajeno' | 'ds_ajeno';
+
+const mismoDs = (a: RegistroDs, b: RegistroDs): boolean =>
+  a.keytag === b.keytag && a.algorithm === b.algorithm && a.digesttype === b.digesttype && a.digest.toLowerCase() === b.digest.toLowerCase();
+
+/**
+ * Da el siguiente paso para que el dominio tenga DNSSEC o deje de tenerlo. Se
+ * puede repetir. En Cloudflare basta con la zona: publica y retira el DS por su
+ * cuenta. En Dondominio el DS se pone y se quita aquí, y el orden importa: al
+ * activar, la firma va antes que el DS; al quitar, el DS antes que la firma. Al
+ * revés, el dominio dejaría de resolver.
+ */
+export async function ajustarDnssec(dominio: string, activar: boolean, ahora = Date.now()): Promise<EstadoDnssec> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  const cf = cfConfigurado();
+  const dd = f.registrador === 'dondominio' ? ddConfigurado() : null;
+  try {
+    const zona = await buscarZonaCf(cf, f.dominio);
+    if (!zona) return activar ? 'dns_ajeno' : 'quitado';
+    let firma = await dnssecCf(cf, zona.id);
+    if (firma.estado === 'desconocido') throw new RegistradorError('Cloudflare no ha devuelto el estado de DNSSEC.', 'red', true);
+    const publicados = dd ? await dnssecDd(dd, f.dominio) : [];
+    const propio = publicados.find((d) => !!firma.ds && mismoDs(d, firma.ds));
+
+    if (activar && dd) {
+      const esperados = zona.nameServers.map((n) => n.trim().toLowerCase().replace(/\.$/, ''));
+      const actuales = await nameserversDd(dd, f.dominio);
+      const enCloudflare = actuales.length > 0 && actuales.every((n) => esperados.includes(n));
+      if (!enCloudflare) {
+        // Con otro DNS, nuestro DS dejaría el dominio sin resolver.
+        if (propio) await retirarDsDd(dd, f.dominio, propio);
+        return 'dns_ajeno';
+      }
+      if (publicados.some((d) => d !== propio)) return 'ds_ajeno';
+    }
+
+    if (activar) {
+      if (firma.estado !== 'active' && firma.estado !== 'pending') {
+        await cambiarDnssecCf(cf, zona.id, true);
+        return 'activando';
+      }
+      if (dd && !propio) {
+        if (!firma.ds || firma.cambiadoMs === null || ahora - firma.cambiadoMs < ESPERA_FIRMA_MS) return 'activando';
+        await publicarDsDd(dd, f.dominio, firma.ds);
+        return 'activando';
+      }
+      return firma.estado === 'active' ? 'activo' : 'activando';
+    }
+
+    if (dd && propio) await retirarDsDd(dd, f.dominio, propio);
+    if (firma.estado === 'active' || firma.estado === 'pending') firma = await cambiarDnssecCf(cf, zona.id, false);
+    return firma.estado === 'disabled' && !propio ? 'quitado' : 'quitando';
   } catch (e) {
     if (e instanceof RegistradorError) throw e;
     throw errorDeProveedor(e);

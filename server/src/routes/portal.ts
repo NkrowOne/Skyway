@@ -57,6 +57,7 @@ import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
+import { dominiosDeCuenta, elegirDnssec } from '../dnssec';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -403,6 +404,7 @@ const accessRequestSchema = z.object({
   // Un destino que no es un nombre de sección se ignora: nunca impide entrar.
   next: z.string().regex(PORTAL_NEXT).optional().catch(undefined),
 });
+const dnssecSchema = z.object({ activado: z.boolean() }).strict();
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
 const stripeLinkSchema = z.object({ vuelta: z.string().trim().max(2000).optional() });
@@ -903,6 +905,20 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       if (!n) return portalError(reply, 404, 'whatsapp_number_not_found', 'El número no está vinculado a esta cuenta.');
       portalAudit(req, 'portal_whatsapp_number_removed', { type: 'workspace', id: ws.id, detail: vistaNumero(n).numero });
       return { ok: true };
+    });
+
+    // Dominios registrados con Nubimio y su DNSSEC, que el cliente puede activar o desactivar.
+    cuenta.get('/api/portal/accounts/:ws/dominios', async (req) => ({ dominios: dominiosDeCuenta(req.portalWorkspace!.id) }));
+
+    cuenta.put('/api/portal/accounts/:ws/dominios/:id/dnssec', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = parseBody(dnssecSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      const r = elegirDnssec(ws.id, id, body.activado);
+      if (!r) return portalError(reply, 404, 'domain_not_found', 'El dominio no existe en esta cuenta.');
+      if (r.cambia) portalAudit(req, 'portal_dnssec_changed', { type: 'workspace', id: ws.id, detail: `${r.dominio.dominio}: ${body.activado ? 'activado' : 'desactivado'}` });
+      return { dominio: r.dominio };
     });
 
     cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {

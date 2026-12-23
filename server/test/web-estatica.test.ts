@@ -179,6 +179,19 @@ describe('rutas del almacén', () => {
 describe('configuración de nginx', () => {
   const base = { opciones: opcionesWeb({}), indice: null, pagina404: false };
 
+  it('las imágenes y las letras se guardan diez minutos; las páginas y los estilos se comprueban siempre', () => {
+    const conf = confServidor(base);
+    const cache = (nombre: string) => {
+      // Como nginx: la primera expresión regular que encaja y, si ninguna, el bloque general.
+      for (const [, re, dentro] of conf.matchAll(/location ~\* "(.+?)" \{([\s\S]*?)\n    \}/g)) if (new RegExp(re, 'i').test(nombre)) return dentro;
+      return conf.slice(conf.indexOf('location / {'));
+    };
+    expect(cache('/fotos/local.webp')).toContain('max-age=600, stale-while-revalidate=86400');
+    expect(cache('/letra.woff2')).toContain('max-age=600');
+    expect(cache('/foto-3f9a1c2b.webp')).toContain('immutable');
+    for (const n of ['/index.html', '/estilos.css', '/app.js', '/']) expect(cache(n), n).toContain('max-age=0, must-revalidate');
+  });
+
   it('por defecto: URLs sin extensión, ocultos fuera y la sonda de Skyway', () => {
     const conf = confServidor(base);
     expect(conf).toContain('listen ${PORT};');
@@ -252,7 +265,7 @@ describe('configuración de nginx', () => {
     expect([...PAGINAS_DE_ERROR.keys()]).toEqual([401, 404, 405, 500]);
     for (const [codigo, html] of PAGINAS_DE_ERROR) expect(html).toBe(paginaDeError(fichaDe(codigo)));
     // Cambiar lo que se genera obliga a reconstruir las webs: la huella lleva la versión del generador.
-    expect(JSON.parse(huellaOpciones({}))[0]).toBe(2);
+    expect(JSON.parse(huellaOpciones({}))[0]).toBe(3);
   });
 });
 

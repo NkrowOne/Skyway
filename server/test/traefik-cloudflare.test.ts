@@ -31,4 +31,9 @@ describe('Traefik detrás del proxy de Cloudflare', () => {
     expect(flags.filter((f) => f.startsWith('--entrypoints.web.forwardedHeaders'))).toEqual([]);
     expect(flags.filter((f) => f.includes('forwardedHeaders.insecure'))).toEqual([]);
   });
+
+  it('HTTP/3 va en el 443, con su puerto UDP publicado: sin él, el navegador esperaría a un puerto cerrado', () => {
+    expect(flags).toContain('--entrypoints.websecure.http3=true');
+    expect(compose).toContain('- "443:443/udp"');
+  });
 });

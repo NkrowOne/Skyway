@@ -45,6 +45,7 @@
  *   bytes; aquí solo se guarda su hash y una copia cifrada para volver a
  *   mandarlo en los recordatorios.
  */
+import { prepararSalidaDnssec } from './dnssec';
 import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
@@ -2026,6 +2027,8 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
   if (!a.dominio || !a.registrador) return { enviado: false, motivo: 'sin_dominio' };
   const r = await obtenerCodigoTraslado(a.dominio);
   if (r.motivo === 'no_registrado') return { enviado: false, motivo: 'sin_dominio' };
+  // Con DNSSEC puesto, el dominio dejaría de funcionar en el proveedor nuevo.
+  const conDnssec = await prepararSalidaDnssec(a.dominio);
   // Sin código no se escribe al titular: la administración lo pide en el panel de Dondominio.
   if (r.motivo === 'es_sin_codigo') return { enviado: false, motivo: 'es_sin_codigo' };
   if (!r.codigo) {
@@ -2044,6 +2047,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
       '**No lo compartas con nadie más**: permite trasladar el dominio.',
+      ...(conDnssec ? ['Se ha desactivado la protección DNSSEC del dominio, necesario para cambiar de proveedor. Espera 48 horas antes de cambiar sus servidores DNS: hasta entonces, la web y el correo podrían no funcionar.'] : []),
       ...(a.dominio.endsWith('.es')
         ? ['El código caduca a los 10 días. Cuando solicites el traslado, recibirás un correo de Dominios.es para confirmarlo. Acéptalo antes de 10 días: si no, se cancela.']
         : []),
