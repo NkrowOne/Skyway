@@ -51,6 +51,7 @@ import {
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
+import { crearTablasDeResenas } from './resenasgoogleesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
@@ -1251,6 +1252,8 @@ export function initDb(): void {
   ensureQontoSchema();
   // Visitas de las webs alojadas: totales por día (visitas.ts).
   crearTablasDeVisitas(db);
+  // Reseñas de Google: la ficha de cada web y los usos del día (resenasgoogle.ts).
+  crearTablasDeResenas(db);
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
   crearIndicesDeClaves(db);
 }
@@ -6284,6 +6287,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'retraso_cliente_at', 'INTEGER');
   // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
   ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // El aviso de cookies de la web publicada está cambiando: si se corta, se repite entero.
+  ensureColumn('altas_web', 'cookies_pendiente', 'INTEGER NOT NULL DEFAULT 0');
   // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.
   db.exec(`
     UPDATE altas_web SET web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'web')

@@ -379,30 +379,46 @@ para que su vigilante no lo tome por una caída.
   en Docker (etiquetas `skyway.project`/`skyway.service`), sin nombres ni
   volcados, y lo avisa.
 
-### 2.3 Copia de Skyway cada hora
+### 2.3 Copias de cada hora: Skyway y el correo
 
 La copia diaria deja hasta un día sin cubrir. Con ella activada, el servidor
-hace además una copia de Skyway a los 20 minutos de cada hora
-(`skyway-copias-horaria.timer`, código en `horaria.sh`): clientes, facturas,
-documentos, claves de cifrado, certificados y configuración. El correo, las
-webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
+hace además dos copias a los 20 minutos de cada hora
+(`skyway-copias-horaria.timer`), una detrás de otra y con resultados separados:
 
-- **Sin pausas.** SQLite hace una copia coherente de la base con el panel en
-  marcha (`copias.js base`); el resto se lee en caliente.
-- **Se restaura igual:** `sudo skyway copias restaurar skyway` usa la más
-  reciente, sea diaria o de cada hora. Las copias locales de las bases
-  (`backups/`), que esta copia no lleva, se conservan en el servidor.
-- **Un kit y un servidor nuevo** parten siempre de una copia completa: un kit
-  de una copia de cada hora se rechaza. Tras
-  `restaurar.sh`, `restaurar skyway` recupera además las horas posteriores.
-- **Conservación:** las 24 últimas; el mantenimiento diario retira las demás.
-- **No oculta un fallo de la diaria:** su resultado va aparte en el panel. Si
-  falla tres horas seguidas, avisa por los canales del panel; si deja de
+| Copia | Qué lleva | Pausa |
+| --- | --- | --- |
+| De Skyway (`horaria.sh`) | Clientes, facturas, documentos, claves de cifrado, certificados, configuración y código | Ninguna |
+| Del correo (`horaria-correo.sh`, desde #376) | Buzones y su correo, webmail, Bulwark, panel de Mailway, configuración y código | Menos de un segundo; la duración sale en el resultado |
+
+Las webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
+
+- **Skyway, sin pausas.** SQLite hace una copia coherente de la base con el panel
+  en marcha (`copias.js base`); el resto se lee en caliente.
+- **El correo, con una foto.** Se pausan a la vez los contenedores del correo, se
+  deja aparte lo que hay en el disco y se reanudan; la subida viene después. Casi
+  todo son ficheros que el motor no vuelve a cambiar, y basta un enlace a cada
+  uno. Lo que sí cambia se copia: si pasara de 1 GB, la copia falla y lo dice, y el
+  correo queda cubierto por la diaria. Las conexiones abiertas esperan ese
+  momento; no se cortan.
+- **Si una copia se corta con servicios en pausa** (también la diaria), se reanudan en
+  cuanto acaba, incluso si el proceso muere de golpe: lo hace systemd con `skyway
+  copias reanudar` (`reanudar.sh`) o, si no, la copia siguiente. En ese caso, o si uno
+  no se puede reanudar, avisa por los canales del panel.
+- **Se restauran igual:** `sudo skyway copias restaurar skyway` y `… correo` usan
+  la más reciente, sea diaria o de cada hora. Las copias locales de las bases
+  (`backups/`), que la de Skyway no lleva, se conservan en el servidor.
+- **`restaurar todo` y `restaurar.sh` las unen a la completa** (§4.1).
+- **Un kit** parte siempre de una copia completa o parcial de las otras: el de
+  una copia de cada hora se rechaza.
+- **Conservación:** las 24 últimas de cada una; el mantenimiento diario retira las
+  demás.
+- **No ocultan un fallo de la diaria:** su resultado va aparte en el panel. Si una
+  falla tres horas seguidas, avisa por los canales del panel; si dejan de
   ejecutarse más de tres horas, avisa el panel.
-- Si hay otra operación de copias en curso, se omite. Una actualización o una
-  copia pedida desde el panel esperan a que termine.
-- Copia inmediata: `sudo skyway copias horaria`. Para desactivarla o volver a
-  activarla: `sudo skyway copias horaria off` y `… on`.
+- Si hay otra operación de copias en curso, se omiten. Una actualización o una
+  copia pedida desde el panel esperan a que terminen.
+- Copia inmediata: `sudo skyway copias horaria`. Para desactivarlas o volver a
+  activarlas: `sudo skyway copias horaria off` y `… on`.
 
 ## 3. Restaurar
 
@@ -431,9 +447,9 @@ sudo skyway copias extraer /root/recuperado --elemento /volumenes/skyway-web-acm
 | `servicio <x>` | Igual, solo ese servicio (`proyecto/servicio`, nombre o id) | Lo demás |
 | `--volcados` | Las bases con volcado se vacían y se cargan desde él (la imagen crea una base nueva con las credenciales del servicio); las aplicaciones siguen paradas hasta que termina. Sirve para pasar a una versión más nueva del motor | — |
 | `correo` | Buzones y su correo, alias, dominios con sus claves DKIM, webmail, Bulwark, el panel de Mailway, su `deploy/.env` (el anterior se guarda como `.env.antes-de-restaurar-<fecha>`) y los demás ficheros con estado que declara Mailway, con su fecha y sus permisos | Skyway y sus proyectos |
-| `skyway` | Proyectos, servicios, variables, usuarios y ajustes del panel (`skyway.db`); con `--con-config`, también su `.env` | Los datos de las webs y bases |
+| `skyway` | Proyectos, servicios, variables, usuarios y ajustes del panel (`skyway.db`); con `--con-config`, también su `.env` | Los datos de las webs y bases. Tampoco la IP de este servidor, ni si está en espera. Si el token de Mailway de la copia ya no vale, se vuelve a emparejar |
 | `volumen <x>` | Ese volumen, exactamente como estaba (lo que sobra se borra) | Lo demás |
-| `todo` | Todo lo anterior y el código de Skyway y Mailway en su commit | — |
+| `todo` | Todo lo anterior y el código de Skyway y Mailway en su commit. De la última completa, unida a las de cada hora posteriores (§4.1) | — |
 | `extraer <carpeta>` | Nada: deja los ficheros en la carpeta para sacar lo que haga falta (una factura, una foto) | Todo |
 
 Una copia hecha antes de #349 lleva todos los ficheros de Mailway, pero
@@ -505,14 +521,93 @@ proveedor, se pregunta.
      nueva);
    - deja las copias configuradas y ofrece activar la copia diaria.
 
-Pendiente a mano si la IP ha cambiado:
+### 4.1 Con lo último de cada hora
+
+Al restaurar la última copia completa, el panel de Skyway y el correo salen de
+las copias parciales que se hicieron después, si las hay (`posteriores.sh`, desde
+#376). Lo que se pierde es, como mucho, una hora de panel y de correo, y un día de las
+bases y los ficheros de las webs.
+
+- Cada parte vuelve con el código que tenía en su copia: si Skyway se actualizó
+  después de la completa, el servidor nuevo queda en esa versión.
+- Una web publicada después de la completa se construye de nuevo desde su
+  repositorio. Si no se puede (GitHub no responde), vuelve la versión de la
+  completa y se avisa.
+- Un proyecto dado de alta después vuelve al panel y se despliega; sus datos, no. Uno
+  eliminado después no vuelve.
+- Una parcial de otra versión que no lleve su código (las de cada hora anteriores a
+  #376) no se usa, y se dice.
+- Con `--ejecucion` o `--fecha` se restaura justo esa copia, sin unir nada.
+  `--solo-completa` hace lo mismo con la última.
+
+**El servidor anterior tiene que quedar apagado.** Si vuelve a arrancar, los dos
+harían los cobros, las renovaciones y los correos. Dos protecciones, por si pasa
+(`espera.sh`):
+
+- En un servidor nuevo, Skyway arranca **en espera** si su versión lo permite, y una
+  persona lo activa desde el panel. Repetir una restauración cortada conserva la
+  marca.
+- Un servidor en espera, o que ve que otro Skyway contesta ya en el nombre público
+  de su panel, **no sube copias**: su base antigua pasaría a ser la más reciente. Las
+  programadas se omiten, el panel dice desde cuándo y por qué, y no cuentan como un
+  fallo. Las pedidas a mano no se hacen y lo dicen. Solo se admite
+  `copia --motivo mudanza`. Al activar el servidor, vuelven sin otro paso.
+
+### 4.2 Pendiente a mano si la IP ha cambiado
 
 - **DNS inverso (PTR)** de la IP nueva con el nombre del servidor de correo
   (`MAIL_HOSTNAME`), en el panel del proveedor. El nombre del servidor de
   correo no cambia: los MX de los clientes siguen valiendo.
 - Los dominios cuyo DNS no está en la cuenta de Cloudflare conectada:
   registro A a la IP nueva.
+- Los registros AAAA (IPv6) que apuntaban al servidor anterior: la restauración
+  solo cambia los A.
 - El puerto 25 de salida en el proveedor nuevo (`mailway comprobar`).
+
+### 4.3 Por partes: repartir en dos servidores
+
+Para sacar el correo a otra máquina, o para volver antes con lo más urgente
+(`por-partes.sh`, desde #376):
+
+```bash
+sudo bash restaurar.sh --sin-correo     # Skyway, sus proyectos y sus webs, en un servidor vacío
+sudo bash restaurar.sh --solo-correo    # preparar el correo en un servidor con su propio Skyway: queda parado
+sudo bash restaurar.sh --solo-correo --arrancar   # el día del cambio, con el correo del otro servidor ya parado
+```
+
+- **No cambian el DNS ni activan las copias.** El otro servidor puede seguir en
+  marcha con su parte: al terminar, la orden dice qué nombres hay que apuntar aquí.
+  Los datos para leer las copias del otro servidor se guardan aparte
+  (`/etc/skyway-copias-origen` y `/var/lib/skyway-copias-origen`) y se borran al
+  acabar. Con `--solo-correo` se quedan hasta el día del cambio, y también si la orden
+  falla: con ellos se leen todas las copias. Si al final no se hace el cambio, bórralos.
+  Las copias propias de este servidor se configuran después, en su propia carpeta.
+- **`--sin-correo`** deja en Skyway el servicio del panel de Mailway, detenido y sin
+  despliegue automático. Skyway sigue gestionando el correo por la dirección
+  pública de Mailway. Ajustes queda con la IP de este servidor.
+- **`--solo-correo`** usa la última copia que lleve el correo, también la de cada
+  hora. El instalador de Mailway da de alta su panel en el Skyway de este servidor, y
+  el panel encuentra sus datos desde el primer arranque. No trae ningún otro
+  proyecto.
+- **El correo queda parado hasta el cambio.** Con el otro servidor en marcha, los
+  mensajes que la copia lleve en la cola de salida se enviarían dos veces, y los
+  nuevos se repartirían entre los dos. Por eso la primera vez se instala con el
+  puerto 25 de salida cerrado, se comprueba que arranca y se detiene. El día del
+  cambio: parar el correo en el otro servidor, hacer allí la última copia
+  (`skyway copias copia --alcance correo --motivo mudanza`) y repetir aquí la orden
+  con `--arrancar`. Si el otro servidor ya no existe, `--arrancar` desde el principio.
+- **Si el servidor se reinicia mientras se prepara**, el cierre de la salida desaparece y
+  el motor arranca con Docker: repite la orden enseguida, que lo vuelve a cerrar.
+- **Dos Skyway para un Mailway.** El que gestiona los clientes y el del servidor del
+  correo se conectan con Mailway a la vez. Para que el segundo no sustituya al
+  primero, se da de alta con nombre propio, «Skyway (correo)»
+  (`MAILWAY_EMPAREJADO_NOMBRE` en el `deploy/.env` de Mailway). Si la versión de
+  Skyway de este servidor o la de Mailway de la copia aún no lo admiten, la orden se
+  detiene y lo dice. Si el otro Skyway ya no existe, se añade `--forzar`.
+- **Certificados** (`certificados.sh`): vienen de la última copia de Skyway los del
+  servidor de correo, su webmail y su panel, para que al cambiar el DNS nadie vea uno
+  no válido. Los webmail con el nombre de un cliente piden el suyo al apuntar aquí.
+- Tras un corte se repite la misma orden.
 
 ## 5. El kit para guardar en local
 
@@ -592,7 +687,7 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   última completa, la última de cada uno de los últimos `RETENCION_DIARIAS`
   días (7), de las últimas `RETENCION_SEMANALES` semanas (4) y de los últimos
   `RETENCION_MENSUALES` meses (6). Las parciales (antes de actualizar, de un
-  proyecto) se guardan 14 días. De las de cada hora (§2.3), las 24 últimas.
+  proyecto) se guardan 14 días. De las de cada hora (§2.3), las 24 últimas de Skyway y las 24 últimas del correo.
 - **Plazo máximo de conservación: 7 meses** (Legal, RGPD art. 5.1.e). Por eso
   la retención tiene tope en el panel, en la ruta y en `copias.sh`: 180
   diarias, 26 semanales y 6 mensuales. Con la rotación de 30 días del archivo
@@ -930,7 +1025,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
 | `EXCLUIR_PROYECTOS` | — | Proyectos que no salen del servidor, con sus servicios y volúmenes. Lo escribe `proyectos-excluidos` (§8.1): no lo edites a mano |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
-| `HORARIA` | `si` | Copia de Skyway cada hora (§2.3). Se cambia con `skyway copias horaria on\|off` |
+| `HORARIA` | `si` | Copias de Skyway y del correo cada hora (§2.3). Se cambia con `skyway copias horaria on\|off` |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `BORRADO_CORREO` | `no` | `si` borra los buzones eliminados también de los ficheros del motor de correo (§9.2) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
@@ -940,8 +1035,8 @@ hechas desde aquí, caché de los binarios de restic del kit, cerrojo). La cach�
 de restic, en el volumen `skyway-copias-cache`.
 
 Horarios por defecto: actualización de Mailway 03:00, **copias 03:30**,
-copias internas del panel 04:00, actualización de Skyway 04:30. La de Skyway,
-a los 20 minutos de cada hora.
+copias internas del panel 04:00, actualización de Skyway 04:30. Las de cada hora,
+en el minuto 20.
 
 ## 11. Problemas frecuentes
 

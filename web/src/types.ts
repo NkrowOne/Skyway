@@ -968,6 +968,8 @@ export interface GitConfig {
   analitica?: 'propia' | null;
   /** Guardar la prueba del permiso de cookies: solo la cambia un administrador. */
   pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio; solo lo cambia un administrador. */
+  resenasGoogle?: boolean;
   /** Importar el .env del repositorio al desplegar; ausente = activado. */
   autoImportEnv?: boolean;
   /** Última importación del .env del repositorio (sin valores). */

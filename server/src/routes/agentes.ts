@@ -243,6 +243,8 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         ultima: hecho(e?.ultima),
         ultimaCorrecta: e?.ultimaCorrecta?.fin ?? null,
         ultimaHoraria: hecho(e?.ultimaHoraria),
+        ultimaHorariaCorreo: hecho(e?.ultimaHorariaCorreo),
+        sinCopiasDesde: e?.sinCopias?.desde ?? null,
         ultimaComprobacion: hecho(e?.ultimaComprobacion),
         ultimaPruebaRestauracion: hecho(e?.ultimaPruebaRestauracion),
         ultimoEnsayo: hecho(e?.ultimoEnsayo),
