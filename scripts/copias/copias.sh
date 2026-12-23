@@ -46,6 +46,8 @@ source "$DIR_COPIAS/proyectos-excluidos.sh"
 source "$DIR_COPIAS/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR_COPIAS/ensayo.sh"
+# shellcheck source=scripts/copias/reanudar.sh
+source "$DIR_COPIAS/reanudar.sh"
 # shellcheck source=scripts/copias/horaria.sh
 source "$DIR_COPIAS/horaria.sh"
 # shellcheck source=scripts/copias/horaria-correo.sh
@@ -759,22 +761,8 @@ fin_en_curso() { estado_set '.enCurso = null'; }
 
 # ---------- cerrojo y limpieza ----------
 
-PAUSADOS=()
-PARADOS=()
 CONTENEDOR_PASADA=''
 TRABAJO=''
-
-reanudar_contenedores() {
-  local c
-  for c in ${PAUSADOS[@]+"${PAUSADOS[@]}"}; do
-    docker unpause "$c" >/dev/null 2>&1 || warn "No se ha podido reanudar el contenedor $c: revísalo con «docker ps»."
-  done
-  PAUSADOS=()
-  for c in ${PARADOS[@]+"${PARADOS[@]}"}; do
-    docker start "$c" >/dev/null 2>&1 || warn "No se ha podido arrancar de nuevo el contenedor $c: revísalo con «docker ps -a»."
-  done
-  PARADOS=()
-}
 
 COPIA_EN_MARCHA=0
 INICIO_COPIA=''
@@ -1166,10 +1154,11 @@ empaquetar_git() {
 # Mailway; si no tiene la orden, no pasa nada).
 MANTENIMIENTO_MAILWAY=0
 mantenimiento_mailway() {
+  # mantenimiento_mailway <on|off|quitar>: «quitar», aunque lo pusiera una copia que se cortó.
   [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]] || return 0
   if [[ "$1" == on ]]; then
     bash "$MAILWAY_DIR/deploy/copias.sh" mantenimiento on >/dev/null 2>&1 && MANTENIMIENTO_MAILWAY=1
-  elif [[ "$MANTENIMIENTO_MAILWAY" == 1 ]]; then
+  elif [[ "$1" == quitar || "$MANTENIMIENTO_MAILWAY" == 1 ]]; then
     bash "$MAILWAY_DIR/deploy/copias.sh" mantenimiento off >/dev/null 2>&1 || true
     MANTENIMIENTO_MAILWAY=0
   fi
@@ -1187,11 +1176,13 @@ suspender_usuarios() {
     if [[ "$modo" == parar ]]; then
       info "    · Parando $nombre durante la segunda pasada…"
       # Con margen para que cierre su base limpia (el motor de correo, RocksDB).
+      apuntar_suspendidos parado "$id"
       if docker stop -t 120 "$id" >/dev/null 2>&1; then PARADOS+=("$id"); else warn "No se ha podido parar $nombre: se copia sin pararlo."; fi
     else
       pausado="$(docker inspect -f '{{.State.Paused}}' "$id" 2>/dev/null || true)"
       # Uno que ya estaba en pausa lo dejó así alguien: no se toca.
       [[ "$pausado" == true ]] && continue
+      apuntar_suspendidos pausa "$id"
       if docker pause "$id" >/dev/null 2>&1; then PAUSADOS+=("$id"); else warn "No se ha podido pausar $nombre: se copia sin pausa."; fi
     fi
   done < <(usuarios_volumen "$vol")
@@ -1365,6 +1356,7 @@ cmd_copia() {
   limpiar_ensayo
   localizar_skyway
   localizar_mailway
+  reanudar_olvidados
   exigir_servidor_activo "$motivo" || return 0
   estado_base
   exigir_conexion "$( [[ "$AUTO" == 1 ]] && echo 5 || echo 1 )"
@@ -3533,6 +3525,32 @@ systemd_ruta() {
   printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
 }
 
+# El servicio de la copia diaria. «preparar» lo pone al día en cada actualización. $1 = ExecStart sin la orden.
+escribir_servicio_diario() {
+  local exec="$1"
+  escribir_atomico "$SYSTEMD_DIR/$UNIDAD.service" 644 <<EOF
+# Generado por «skyway copias activar» o «preparar»: no lo edites a mano.
+[Unit]
+Description=Copias externas de Skyway y Mailway
+Documentation=https://github.com/NkrowOne/Skyway/blob/main/docs/COPIAS.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$exec copia --motivo programada --auto
+ExecStopPost=$exec reanudar --auto
+TimeoutStopSec=4min
+# La primera copia sube todo y puede tardar horas; las siguientes, minutos.
+TimeoutStartSec=12h
+# Que la copia no le quite CPU ni disco a las webs.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+EOF
+}
+
 cmd_activar() {
   local hora=''
   while [[ $# -gt 0 ]]; do
@@ -3548,25 +3566,7 @@ cmd_activar() {
   localizar_skyway
   local exec; exec="/bin/bash $(systemd_ruta "$SELF")"
   mkdir -p "$SYSTEMD_DIR"
-  escribir_atomico "$SYSTEMD_DIR/$UNIDAD.service" 644 <<EOF
-# Generado por «skyway copias activar»: no lo edites a mano.
-[Unit]
-Description=Copias externas de Skyway y Mailway
-Documentation=https://github.com/NkrowOne/Skyway/blob/main/docs/COPIAS.md
-Wants=network-online.target
-After=network-online.target docker.service
-
-[Service]
-Type=oneshot
-User=root
-ExecStart=$exec copia --motivo programada --auto
-# La primera copia sube todo y puede tardar horas; las siguientes, minutos.
-TimeoutStartSec=12h
-# Que la copia no le quite CPU ni disco a las webs.
-Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=7
-EOF
+  escribir_servicio_diario "$exec"
   escribir_atomico "$SYSTEMD_DIR/$UNIDAD.timer" 644 <<EOF
 # Generado por «skyway copias activar»: no lo edites a mano.
 [Unit]
@@ -3718,6 +3718,8 @@ After=docker.service
 Type=oneshot
 User=root
 ExecStart=$exec atender
+ExecStopPost=$exec reanudar --auto
+TimeoutStopSec=4min
 TimeoutStartSec=12h
 Nice=10
 EOF
@@ -3812,6 +3814,7 @@ cmd_preparar() {
   publicar_clave_panel
   if hay_systemd; then
     instalar_unidades_peticiones "/bin/bash $(systemd_ruta "$SELF")"
+    if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]]; then escribir_servicio_diario "/bin/bash $(systemd_ruta "$SELF")"; fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
   fi
@@ -4215,6 +4218,7 @@ main() {
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
     horaria) cmd_horaria "$@";;
+    reanudar) cmd_reanudar;;
     borrado-correo) cmd_borrado_correo "$@";;
     ensayo) cmd_ensayo "$@";;
     mantenimiento) cmd_mantenimiento;;

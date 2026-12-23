@@ -400,6 +400,10 @@ Las webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
   uno. Lo que sí cambia se copia: si pasara de 1 GB, la copia falla y lo dice, y el
   correo queda cubierto por la diaria. Las conexiones abiertas esperan ese
   momento; no se cortan.
+- **Si una copia se corta con servicios en pausa** (también la diaria), se reanudan en
+  cuanto acaba, incluso si el proceso muere de golpe: lo hace systemd con `skyway
+  copias reanudar` (`reanudar.sh`) o, si no, la copia siguiente. En ese caso, o si uno
+  no se puede reanudar, avisa por los canales del panel.
 - **Se restauran igual:** `sudo skyway copias restaurar skyway` y `… correo` usan
   la más reciente, sea diaria o de cada hora. Las copias locales de las bases
   (`backups/`), que la de Skyway no lleva, se conservan en el servidor.
@@ -575,7 +579,9 @@ sudo bash restaurar.sh --solo-correo --arrancar   # el día del cambio, con el c
   marcha con su parte: al terminar, la orden dice qué nombres hay que apuntar aquí.
   Los datos para leer las copias del otro servidor se guardan aparte
   (`/etc/skyway-copias-origen` y `/var/lib/skyway-copias-origen`) y se borran al
-  acabar. Las copias propias de este se configuran después, en su propia carpeta.
+  acabar. Con `--solo-correo` se quedan hasta el día del cambio, y también si la orden
+  falla: con ellos se leen todas las copias. Si al final no se hace el cambio, bórralos.
+  Las copias propias de este servidor se configuran después, en su propia carpeta.
 - **`--sin-correo`** deja en Skyway el servicio del panel de Mailway, detenido y sin
   despliegue automático. Skyway sigue gestionando el correo por la dirección
   pública de Mailway. Ajustes queda con la IP de este servidor.
@@ -590,6 +596,8 @@ sudo bash restaurar.sh --solo-correo --arrancar   # el día del cambio, con el c
   cambio: parar el correo en el otro servidor, hacer allí la última copia
   (`skyway copias copia --alcance correo --motivo mudanza`) y repetir aquí la orden
   con `--arrancar`. Si el otro servidor ya no existe, `--arrancar` desde el principio.
+- **Si el servidor se reinicia mientras se prepara**, el cierre de la salida desaparece y
+  el motor arranca con Docker: repite la orden enseguida, que lo vuelve a cerrar.
 - **Dos Skyway para un Mailway.** El que gestiona los clientes y el del servidor del
   correo se conectan con Mailway a la vez. Para que el segundo no sustituya al
   primero, se da de alta con nombre propio, «Skyway (correo)»

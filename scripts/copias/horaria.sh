@@ -111,11 +111,12 @@ cmd_horaria() {
   # La diaria, una restauración o un ensayo van antes: dentro de una hora hay otra.
   if ! flock -n 8; then info "Hay otra operación de copias en curso: esta copia se omite."; return 0; fi
   localizar_skyway
+  localizar_mailway
+  reanudar_olvidados
   exigir_servidor_activo horaria || return 0
   local fallidas=0
   una_horaria ultimaHoraria hacer_horaria "de Skyway" || fallidas=1
   # El correo va aparte y después: si falla o no hay Mailway, la de Skyway ya está hecha.
-  localizar_mailway
   if [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]]; then
     una_horaria ultimaHorariaCorreo hacer_horaria_correo "del correo" || fallidas=1
   fi
@@ -173,6 +174,8 @@ After=network-online.target docker.service
 Type=oneshot
 User=root
 ExecStart=/bin/bash $(systemd_ruta "$SELF") horaria --auto
+ExecStopPost=/bin/bash $(systemd_ruta "$SELF") reanudar --auto
+TimeoutStopSec=4min
 TimeoutStartSec=30min
 Nice=10
 IOSchedulingClass=best-effort

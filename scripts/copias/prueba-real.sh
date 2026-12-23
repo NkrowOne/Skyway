@@ -498,6 +498,27 @@ comprobar "sin dejar nada en pausa" test "$(sin_parar)" = "$inicio_web"
 comprobar "ni restos en el disco" sin_fotos
 comprobar "la de Skyway se hace igual" jq -e --arg h "$ID_H" '.ultimaHoraria | .resultado == "correcta" and .id != $h' "$DATOS/copias/estado.json"
 comprobar "y el panel dice por qué" jq -e '.ultimaHorariaCorreo | .resultado == "fallida" and .fallosSeguidos == 1 and (.detalle | contains("No queda espacio"))' "$DATOS/copias/estado.json"
+# Si muere de golpe (kill -9) no hay limpieza que valga: lo reanuda la orden que systemd ejecuta después.
+en_pausa() { [[ "$(docker inspect -f '{{.State.Paused}}' mailway-mail)" == true ]]; }
+matar_en_pausa() {
+  local pid i
+  PATH="$TMP/bin-cp:$PATH" setsid bash "$COPIAS" horaria --auto > "$TMP/horaria-muerta.log" 2>&1 & pid=$!
+  for ((i = 0; i < 90; i++)); do if en_pausa; then break; fi; sleep 1; done
+  kill -KILL -- "-$pid"; wait "$pid" 2>/dev/null || true
+}
+printf '#!/bin/sh\nexec sleep 120\n' > "$TMP/bin-cp/xargs"
+matar_en_pausa
+comprobar "Si la copia muere de golpe con el correo en pausa, así se queda" en_pausa
+bash "$COPIAS" reanudar --auto > "$TMP/reanudar.log" 2>&1 || { cat "$TMP/reanudar.log"; mal "«reanudar» ha fallado"; }
+comprobar "y se reanuda al acabar, sin reiniciarse" test "$(sin_parar)" = "$inicio_web"
+comprobar "con un aviso por el panel" grep -q 'Una copia se cortó y dejó servicios en pausa' "$DATOS/avisos.log"
+comprobar "Sin nada pendiente, no hace nada" test -z "$(bash "$COPIAS" reanudar --auto 2>&1)"
+matar_en_pausa
+rm "$TMP/bin-cp/xargs"
+bash "$COPIAS" horaria --auto > "$TMP/horaria-tras-muerta.log" 2>&1 || { cat "$TMP/horaria-tras-muerta.log"; mal "La copia siguiente a una cortada ha fallado"; }
+comprobar "Sin esa orden, lo reanuda la copia siguiente" test "$(sin_parar)" = "$inicio_web"
+comprobar "que termina bien y no deja restos" bash -c "jq -e '.ultimaHorariaCorreo.resultado == \"correcta\"' '$DATOS/copias/estado.json' && ! test -e '$COPIAS_ESTADO_DIR/suspendidos'"
+comprobar "ni la foto de la cortada" sin_fotos
 ID_H="$(jq -r '.ultimaHoraria.id' "$DATOS/copias/estado.json")"
 python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("delete from proyectos"); db.commit()' "$DATOS/skyway.db"
 docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" sh -c 'rm /v/documentos/doc_a-original.enc; echo sobra > /v/sobra.txt; echo viejo > /v/skyway.db-wal'
@@ -509,7 +530,7 @@ comprobar "Lo que sobraba desaparece" test "$(leer_vol skyway_skyway-data sobra.
 comprobar "y las copias locales, que esta copia no lleva, se conservan" test "$(leer_vol skyway_skyway-data backups/copia-local.sql.gz)" = local
 docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm -f /v/backups/copia-local.sql.gz /v/supresiones-tras-restaurar.json
 ( exec 7>>"$COPIAS_ESTADO_DIR/cerrojo"; flock 7; bash "$COPIAS" horaria --auto > "$TMP/horaria-ocupada.log" 2>&1 7>&- ) && bien "Con otra operación en curso, se omite sin fallar" || mal "Con otra operación en curso, la de cada hora falla"
-comprobar "Solo hay tres copias más en la lista (dos de Skyway y una del correo)" test "$(bash "$COPIAS" lista --json | jq 'length')" = $((N_ANTES + 3))
+comprobar "Solo hay siete copias más en la lista (cinco de Skyway y dos del correo)" test "$(bash "$COPIAS" lista --json | jq 'length')" = $((N_ANTES + 7))
 comprobar "Un kit no sale de una copia de cada hora" bash -c "bash '$COPIAS' kit skyway --destino '$TMP/kit-h' >/dev/null 2>&1; ls '$TMP/kit-h' | grep '^kit-' | grep -qv '$ID_H'"
 comprobar "ni pidiéndola por su identificador, como hace el panel" bash -c "! bash '$COPIAS' kit skyway --ejecucion '$ID_H' --destino '$TMP/kit-h2' > '$TMP/kit-h2.log' 2>&1 && grep -q 'de las de cada hora' '$TMP/kit-h2.log' && ! ls '$TMP/kit-h2' 2>/dev/null | grep -q '^kit-'"
 
