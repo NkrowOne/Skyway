@@ -58,7 +58,7 @@ En el volumen `medicion`, aparte de `skyway.db`:
 
 | Fichero | Contenido | Copias externas |
 |---|---|---|
-| `medicion.db` | `permisos` (la prueba del consentimiento) y `totales_dia` | Sí |
+| `medicion.db` | `permisos` (la prueba del consentimiento), `totales_dia`, `pruebas_cookies` y `textos_aviso` | Sí |
 | `recorridos.db` | `visitas` y `pasos` | **No**: restaurarla devolvería lo que alguien retiró |
 | `webs.json` | Qué webs miden y sus dominios. Lo escribe Skyway | Se rehace |
 | `estado.json`, `zonas.bin` | Estado del medidor y tabla de zonas | Se rehacen |
@@ -79,6 +79,34 @@ proyecto o su cuenta borra todo lo suyo en un minuto, permisos incluidos.
 **Zonas**: DB-IP City Lite, reducida a países y provincias (`tools/zonas.ts`, una vez al
 mes). Las provincias salen de los municipios de GeoNames. Las dos son CC BY 4.0: la
 pantalla que muestre países o provincias **debe enlazar a db-ip.com**.
+
+## Prueba del permiso de cookies
+
+Para las webs que muestran mapas, vídeos o reseñas de otras empresas, también las de
+clientes. No depende de la analítica completa, no carga `medir.js` y no usa cookies.
+
+```
+PATCH /api/services/:id   { "config": { "pruebaCookies": true } }
+```
+
+Solo lo cambia un administrador. Se aplica en unos segundos, sin desplegar, y exige HTTPS.
+Abre una sola ruta en el dominio de la web, `POST /.nubimio/p`, con JSON del mismo origen
+(`medicion/prueba.ts`):
+
+| `t` | Campos | Respuesta |
+|---|---|---|
+| `si` | `n`, número al azar del navegador (32 cifras hexadecimales) · `v`, huella del texto visto (16) · `o`, lista de opciones: `analitica`, `externo`, `preferencias`, `publicidad` · `r: 1` si es el botón de un contenido | 204, o 200 `{"texto":true}` si falta el texto de `v` |
+| `no` | `n` | 204 |
+| `texto` | `v` · `x`, el texto (6 KB como máximo) | 204. Solo se guarda si `v` son las 16 primeras cifras de su SHA-256 y alguien ha aceptado esa versión |
+
+- Se guarda en `medicion.db`, en `pruebas_cookies` y `textos_aviso`: número, web, cuenta,
+  versión, opciones, fecha y fecha de retirada. **Nunca la IP ni el navegador.**
+- El número lo crea el navegador, así que va aparte de `permisos` y nunca vale para medir.
+- Un número repetido no cambia nada. El de un botón se usa una vez y no se retira.
+- Se borra 3 años después de que el permiso termine (12 meses, su retirada o, en un botón, el
+  momento). El texto, cuando ninguna prueba lo usa. Eliminar la web lo borra todo.
+- Alcanzado el tope de textos de una web no se guarda otro, pero nunca se borra uno: es una prueba.
+- Al restaurar una copia no se retiran, porque aquí el permiso lo guarda el navegador.
 
 ## Reglas que no se cambian sin Ciberseguridad y Legal
 
@@ -131,6 +159,7 @@ tiene la analítica completa. Las cuatro primeras se abren también al panel de 
 | GET | `/api/analytics/:id/visits.csv` | proyecto | Una fila por visita. Queda en la actividad |
 | GET | `/api/analytics/:id/visitors/:number` | administrador | Todo lo de un número, para una solicitud de acceso |
 | DELETE | `/api/analytics/:id/visitors/:number` | administrador | Borra sus recorridos y retira su permiso |
+| GET | `/api/analytics/:id/consents` | administrador | La prueba del permiso de cookies: `{recording, versions}`, con los permisos y el texto de cada versión. Con `number`, `{consent}`. No exige la analítica completa |
 
 El resumen lleva `since`, `total`, `previous` (`null` si el periodo anterior no está
 entero) y `consent` (`accepted`, `rejected`, `withdrawn`). El detalle añade `days`,

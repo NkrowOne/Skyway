@@ -12,7 +12,7 @@ import type { ConfigTraefikMezclada } from '../redirecciones';
 import { tlsEnabled } from '../tls';
 import type { ServiceRow } from '../types';
 import { HOST_RE } from '../visitasdatos';
-import { mideRecorridos, rutasMedidas } from '../visitasregla';
+import { guardaPruebaCookies, mideRecorridos, rutasMedidas } from '../visitasregla';
 import { Almacen, FICHEROS, abrirAlmacen, borrarWeb, websGuardadas } from './almacen';
 import { Consultor } from './consultor';
 import { escribirCompartido, leerCompartido } from './fichero';
@@ -43,8 +43,16 @@ const todosLosServicios = (): ServiceRow[] => [...listServicesForProjects(listPr
 
 export function websActivas(servicios = todosLosServicios()): WebMedida[] {
   return servicios
-    .filter((s) => mideRecorridos(s) && hostsDe(s).length > 0)
-    .map((s) => ({ id: s.id, cuenta: getProject(s.project_id)?.workspace_id ?? null, hosts: hostsDe(s), rutas: rutasMedidas(s) }))
+    .map((s) => ({ s, mide: mideRecorridos(s), prueba: guardaPruebaCookies(s) }))
+    .filter(({ s, mide, prueba }) => (mide || prueba) && hostsDe(s).length > 0)
+    .map(({ s, mide, prueba }) => ({
+      id: s.id,
+      cuenta: getProject(s.project_id)?.workspace_id ?? null,
+      hosts: hostsDe(s),
+      rutas: rutasMedidas(s),
+      ...(prueba ? { prueba: true as const } : {}),
+      ...(mide ? {} : { soloPrueba: true as const }),
+    }))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -58,7 +66,7 @@ const PRIORIDAD = 1_100_000;
 const NOMBRE = 'skyway-medidor';
 
 /**
- * Dos rutas exactas de cada web, cada una con su método, hacia el medidor. Van
+ * Las rutas exactas de cada web, cada una con su método, hacia el medidor. Van
  * por el proveedor HTTP que Traefik ya lee, así que activar una web no exige
  * desplegarla. Solo con HTTPS: la cookie es `Secure`.
  */
@@ -76,8 +84,11 @@ export function configuracionDeMedicion(webs = websActivas()): ConfigTraefikMezc
       tls: { certResolver: 'le' },
     });
     const base = `${NOMBRE}-${w.id.replace(/[^A-Za-z0-9]/g, '')}`;
-    routers[`${base}-programa`] = router('GET', '/.nubimio/medir.js', [`${NOMBRE}-ritmo`]);
-    routers[`${base}-envio`] = router('POST', '/.nubimio/m', [`${NOMBRE}-ritmo`, `${NOMBRE}-tope`]);
+    if (!w.soloPrueba) {
+      routers[`${base}-programa`] = router('GET', '/.nubimio/medir.js', [`${NOMBRE}-ritmo`]);
+      routers[`${base}-envio`] = router('POST', '/.nubimio/m', [`${NOMBRE}-ritmo`, `${NOMBRE}-tope`]);
+    }
+    if (w.prueba) routers[`${base}-prueba`] = router('POST', '/.nubimio/p', [`${NOMBRE}-ritmo`, `${NOMBRE}-tope-prueba`]);
   }
   return {
     http: {
@@ -87,6 +98,7 @@ export function configuracionDeMedicion(webs = websActivas()): ConfigTraefikMezc
         // Lo primero: una avalancha se corta antes de llegar al medidor, que tiene su propio tope por minuto.
         [`${NOMBRE}-ritmo`]: { rateLimit: { average: 20, burst: 100 } },
         [`${NOMBRE}-tope`]: { buffering: { maxRequestBodyBytes: TOPES.bytesEnvio } },
+        [`${NOMBRE}-tope-prueba`]: { buffering: { maxRequestBodyBytes: TOPES.bytesPrueba } },
       },
     },
   };
@@ -120,7 +132,7 @@ function vigilarMedidor(hayWebs: boolean, ahora: number): void {
       severity: 'warning',
       type: 'medidor',
       title: 'La analítica de las webs no está recogiendo datos',
-      message: 'El contenedor «skyway-medidor» no responde. Las webs funcionan con normalidad.',
+      message: 'El contenedor «skyway-medidor» no responde. Tampoco se guarda la prueba de los permisos de cookies. Las webs funcionan con normalidad.',
       explanation: 'Comprueba en el servidor que el contenedor «skyway-medidor» está en marcha.',
       dedupeKey: ALERTA_PARADO,
     });
@@ -165,7 +177,7 @@ export async function medicionTick(ahora = Date.now()): Promise<void> {
     const existen = new Set(servicios.map((s) => s.id));
     for (const web of websGuardadas(a)) if (!existen.has(web)) await borrarWeb(a, web);
     vigilarMedidor(webs.length > 0, ahora);
-    if (webs.length > 0) renovarZonas(ahora);
+    if (webs.some((w) => !w.soloPrueba)) renovarZonas(ahora);
   } finally {
     enMarcha = false;
   }

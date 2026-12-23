@@ -24,6 +24,10 @@ export interface WebMedida {
   hosts: string[];
   /** Rutas que se miden (`visitasSolo`); vacío = toda la web. */
   rutas: string[];
+  /** Guarda la prueba del permiso de cookies (`prueba.ts`). */
+  prueba?: true;
+  /** Solo la prueba: sin analítica completa. */
+  soloPrueba?: true;
 }
 
 export interface Envio {
@@ -55,7 +59,7 @@ export function rutaMedida(ruta: string, rutas: readonly string[]): boolean {
 }
 
 /** Cuenta por IP dentro de una ventana de tiempo, en memoria y con tope de direcciones. */
-class PorIp {
+export class PorIp {
   private cuentas = new Map<string, number>();
   private desde = 0;
 

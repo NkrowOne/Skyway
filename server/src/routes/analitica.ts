@@ -9,11 +9,12 @@ import { accessibleProjectRows, assertProjectAccess, currentUser, requireAdmin, 
 import { getService, getSetting, listProjects, listServicesForProjects } from '../db';
 import { dominioPrincipal } from '../dominioprincipal';
 import { borrarRecorridos } from '../medicion/almacen';
+import { pruebaDe, resumenDePruebas } from '../medicion/prueba';
 import { NUMERO_RE } from '../medicion/recogida';
 import { almacen, consultor } from '../medicion/webs';
 import type { ServiceRow } from '../types';
 import { MAX_DIAS_CONSULTA } from '../visitas';
-import { mideRecorridos } from '../visitasregla';
+import { guardaPruebaCookies, mideRecorridos } from '../visitasregla';
 
 const periodoSchema = z.object({ days: z.coerce.number().int().min(1).max(MAX_DIAS_CONSULTA).default(30) });
 const visitasSchema = periodoSchema.extend({
@@ -108,6 +109,21 @@ export async function analiticaRoutes(app: FastifyInstance): Promise<void> {
       await borrarRecorridos(r.a, 'numero = ?', number);
       audit(req, 'analitica_visitante_borrado', { type: 'service', id: r.service.id, detail: r.service.name });
       return { ok: true };
+    });
+
+    // La prueba del permiso de cookies. También con el registro ya desactivado: lo guardado sigue siendo la prueba.
+    admin.get('/api/analytics/:id/consents', async (req, reply) => {
+      const q = z.object({ number: z.string().regex(NUMERO_RE).optional() }).safeParse(req.query);
+      if (!q.success) return reply.code(400).send({ error: REVISA });
+      const service = getService((req.params as { id: string }).id);
+      const a = almacen();
+      if (!service || !a) return reply.code(404).send({ error: 'No hay ningún registro de permisos de esta web.' });
+      if (!assertProjectAccess(req, reply, service.project_id)) return reply;
+      if (!q.data.number) return { recording: guardaPruebaCookies(service), versions: resumenDePruebas(a, service.id) };
+      const consent = pruebaDe(a, service.id, q.data.number);
+      if (!consent) return reply.code(404).send({ error: 'No hay ningún permiso con ese número.' });
+      audit(req, 'prueba_cookies_consultada', { type: 'service', id: service.id, detail: service.name });
+      return { consent };
     });
   });
 }
