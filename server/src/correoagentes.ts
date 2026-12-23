@@ -439,6 +439,8 @@ export interface MensajeEnLista {
   plazo: number | null;
   /** null si no se ha podido leer el buzón. */
   adjuntos: number | null;
+  /** El id de la solicitud del cliente a la que pertenece, si el asunto lleva su código. */
+  solicitud: string | null;
 }
 
 /** De la más reciente a la más antigua. `antes` es el cursor de la página anterior. */
@@ -477,6 +479,7 @@ export async function listarMensajes(p: { pendientes: boolean; antes?: { at: num
         reservado: reserva,
         plazo: reserva ? plazoDe(f, reserva) : null,
         adjuntos: c?.numAdjuntos ?? null,
+        solicitud: f.solicitud_id?.startsWith('req_') ? f.solicitud_id : null,
       };
     }),
     siguiente: filas.length > POR_PAGINA && ultima ? `${ultima.recibida_at}_${ultima.id}` : null,

@@ -1159,6 +1159,9 @@ export function initDb(): void {
   // Cuándo salió el correo que avisa a la administración; vacío, falta por
   // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
   if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  // Código que el cliente escribe en el asunto del correo con el que envía fotografías (`requests.ts`).
+  ensureColumn('requests', 'referencia', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_referencia ON requests(referencia) WHERE referencia IS NOT NULL');
   // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
   ensureColumn('requests', 'acuse', 'TEXT');
   ensureColumn('requests', 'acuse_at', 'INTEGER');
@@ -6496,6 +6499,9 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'ia_motivo', 'TEXT');
   ensureColumn('captacion_respuestas', 'ia_intentos', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
+  // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
+  ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');

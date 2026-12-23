@@ -15,7 +15,7 @@ import type { AltaRow } from './altaweb';
 import type { TipoEncargo } from './encargosweb';
 import type { ProvisionJobRow } from './provision';
 import type { QuoteRow, QuoteSummary } from './quotes';
-import type { RequestRow } from './requests';
+import { esReferencia, type RequestRow } from './requests';
 import type { AlertRow, DeploymentRow, InvoiceRow, ServiceRow, ServiceRuntime, WorkspaceRow } from './types';
 import { esWebSubida } from './webestatica';
 
@@ -116,8 +116,8 @@ export function vistaFactura(f: InvoiceRow, pendienteCents: number, vence: numbe
   };
 }
 
-export function vistaSolicitud(r: RequestRow) {
-  return { id: r.id, cuenta: r.workspaceId, tipo: palabra(r.kind), estado: palabra(r.status), recibida: cifra(r.createdAt), actualizada: cifra(r.updatedAt) };
+export function vistaSolicitud(r: RequestRow, correos = 0) {
+  return { id: r.id, codigo: esReferencia(r.referencia) ? r.referencia : null, correos: cifra(correos), cuenta: r.workspaceId, tipo: palabra(r.kind), estado: palabra(r.status), recibida: cifra(r.createdAt), actualizada: cifra(r.updatedAt) };
 }
 
 export function vistaAlta(a: AltaRow) {

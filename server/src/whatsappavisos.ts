@@ -44,6 +44,8 @@ export interface WhatsappAjustes {
   /** Respuestas con IA al día de un mismo número (0: sin IA). */
   topeIaPorNumero: number;
   topeAccionesDiario: number;
+  /** Dónde se envían las fotografías de un cambio; vacío, el correo de ayuda. Skyway tiene que leer ese buzón. */
+  correoCambios: string;
 }
 
 const AJUSTE = 'whatsapp';
@@ -65,6 +67,7 @@ export const AJUSTES_POR_DEFECTO: WhatsappAjustes = {
   topeIaDiario: 500,
   topeIaPorNumero: 30,
   topeAccionesDiario: 200,
+  correoCambios: '',
 };
 
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -100,6 +103,7 @@ export function leerAjustesWhatsapp(): WhatsappAjustes {
     topeIaDiario: entero(raw.topeIaDiario, d.topeIaDiario, 0, 100_000),
     topeIaPorNumero: entero(raw.topeIaPorNumero, d.topeIaPorNumero, 0, 10_000),
     topeAccionesDiario: entero(raw.topeAccionesDiario, d.topeAccionesDiario, 0, 100_000),
+    correoCambios: texto(raw.correoCambios, 200),
   };
 }
 

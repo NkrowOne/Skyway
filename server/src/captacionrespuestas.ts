@@ -49,6 +49,7 @@ import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
+import { getRequest, solicitudDelCorreo } from './requests';
 import { CredencialesJmap, Respuesta, direccionDe, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
@@ -677,9 +678,11 @@ export interface FilaRespuesta {
   ia_motivo: string | null;
   ia_intentos: number;
   enviada_at: number | null;
+  /** La solicitud del cliente a la que pertenece, por el código del asunto. */
+  solicitud_id: string | null;
 }
 
-const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'>) => `captacion:respuesta:${f.uso}:${f.slug ?? '-'}`;
+const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'solicitud_id'>>) => `captacion:respuesta:${f.uso}:${f.solicitud_id ?? f.slug ?? '-'}`;
 
 /** Lo que quiere un negocio, según la clase que le ha dado la IA. Sin clase, solo que ha respondido. */
 const QUE_QUIERE: Readonly<Record<string, string>> = {
@@ -697,7 +700,7 @@ export const TRAS_EL_NOMBRE: readonly string[] = [...Object.values(QUE_QUIERE), 
 const EN_EL_PANEL = 'en el panel de Nubimio, en Captación → Respuestas';
 
 /** Lo que se dice de una respuesta. Sin el texto, el resumen ni la dirección: sale por canales de fuera. */
-export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'categoria' | 'ia_motivo' | 'tipo'>>): { titulo: string; mensaje: string } {
+export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'categoria' | 'ia_motivo' | 'tipo' | 'solicitud_id'>>): { titulo: string; mensaje: string } {
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
   if (f.ia_motivo === 'datos') {
     return {
@@ -705,6 +708,9 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
       mensaje: `Hay un mes para contestarle, contado desde que escribió. El mensaje está ${EN_EL_PANEL}.`,
     };
   }
+  // Las reclamaciones y las peticiones de datos conservan su aviso, aunque lleven un código.
+  const codigo = f.solicitud_id && !f.ia_motivo ? getRequest(f.solicitud_id)?.referencia : null;
+  if (codigo) return { titulo: `Correo nuevo de la petición ${codigo}`, mensaje: `El cliente ha enviado un correo para su petición de cambio. El mensaje y sus archivos están ${EN_EL_PANEL}.` };
   if (f.uso === 'soporte') return { titulo: 'Correo nuevo en el buzón de soporte', mensaje: `Está pendiente de respuesta. El mensaje y la respuesta sugerida están ${EN_EL_PANEL}.` };
   if (!nombre) {
     return {
@@ -721,7 +727,7 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
-function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'>): void {
+function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'solicitud_id'>>): void {
   const { titulo, mensaje } = textoAviso(f);
   insertAlert({ severity: 'info', type: 'captacion_respuesta', title: titulo, message: mensaje, dedupe_key: claveAviso(f) });
 }
@@ -840,6 +846,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   if (uso === 'soporte' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
+  const solicitud = !nuestra && !c.automatico ? solicitudDelCorreo(c) : null;
   const de = normalizarCorreo(c.de);
   if (uso === 'captacion') {
     slug = de && !c.automatico ? oportunidadDe(de) : null;
@@ -872,7 +879,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?')) || (tipo === 'baja' && diceAlgoMas(c.texto));
   const cerrada = tipo === 'automatica' || (tipo === 'baja' && !espera && slug !== null);
   negocioRun(
-    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at, solicitud_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
     uso,
     c.id,
@@ -886,8 +893,9 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     // De una dirección nuestra: queda pendiente y en la campana, pero sin correo.
     // Si el aviso llega a este mismo buzón, avisar de él no acabaría nunca.
     nuestra ? Date.now() : null,
+    solicitud,
   );
-  if (!cerrada) avisar({ uso, slug });
+  if (!cerrada) avisar({ uso, slug, solicitud_id: solicitud });
 }
 
 /** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */
@@ -1070,7 +1078,7 @@ export function atenderRespuesta(respuestaId: string, slug?: string): FilaRespue
     negocioRun("UPDATE captacion_respuestas SET slug = ?, tipo = 'respuesta' WHERE id = ?", slug, f.id);
     marcarCaptacionRespondio(slug, f.recibida_at);
   }
-  const otra = negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND slug IS ? AND atendida_at IS NULL', f.uso, f.slug);
+  const otra = negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND slug IS ? AND solicitud_id IS ? AND atendida_at IS NULL', f.uso, f.slug, f.solicitud_id);
   if (!otra) resolveAlertsByDedupe(claveAviso(f));
   return negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE id = ?', f.id)!;
 }
