@@ -192,6 +192,7 @@ server/src/
   notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   alertasdestino.ts     la pantalla donde se arregla cada alerta: la usan Alertas, la campana y «Pendiente»
+  alertasnombre.ts      el nombre de cada tipo de alerta, para Alertas y para el panel de Nubimio
   incidenciascorreo.ts  las incidencias abiertas de Mailway, como alertas de aquí; las lee cada dos minutos
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM (`sostenido.ts`), uptime, disco, histórico
@@ -2795,8 +2796,10 @@ publicar hasta pulsar «Publicar».
   - **Las variables pendientes** del repositorio se avisan una vez, no en cada
     despliegue. Las de los documentos legales se cierran cuando otra versión u otro
     texto las dejan atrás, o cuando la web se vuelve a leer bien.
-  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`): un tipo nuevo se
-    apunta ahí (`server/test/alertas-destino.test.ts`).
+  - **Cada una lleva a donde se arregla** (`alertasdestino.ts`) y tiene su nombre
+    (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
+    (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
+    `enlace` y `nombre`; `null` si no hay pantalla o nombre.
   - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
     minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
     gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa

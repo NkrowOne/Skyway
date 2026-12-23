@@ -7,6 +7,7 @@ const alerta = (id: string, datos: Partial<Alert> = {}): Alert => ({
   ts: 1000,
   severity: 'warning',
   type: 'ws_invoice_overdue',
+  nombre: 'Factura vencida',
   project_id: null,
   service_id: null,
   title: `Factura vencida: ${id}`,
@@ -58,6 +59,6 @@ describe('agruparAlertas', () => {
 
   it('no mezcla gravedades ni agrupa un tipo sin nombre', () => {
     expect(agruparAlertas([alerta('a'), alerta('b', { severity: 'critical' })])).toHaveLength(2);
-    expect(agruparAlertas([alerta('a', { type: 'algo_nuevo' }), alerta('b', { type: 'algo_nuevo' })])).toHaveLength(2);
+    expect(agruparAlertas([alerta('a', { type: 'algo_nuevo', nombre: null }), alerta('b', { type: 'algo_nuevo', nombre: null })])).toHaveLength(2);
   });
 });
