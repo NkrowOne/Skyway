@@ -54,6 +54,7 @@ import {
   negocioGet,
   negocioRun,
   recordPlanChange,
+  resolveAlertsByDedupe,
   setSetting,
   transaction,
   updateWorkspace,
@@ -62,7 +63,7 @@ import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
-import { alCobrarFactura, alEmitirFactura } from './pagos';
+import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
 import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
@@ -1446,13 +1447,13 @@ function saludo(nombre: string | null | undefined): string {
 }
 
 /** Enlace al panel de Skyway para los avisos a la administración, o undefined si no se conoce su URL. */
-function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
+export function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
   const base = skywayPublicUrl();
   return base ? { label, url: `${base}${ruta}` } : undefined;
 }
 
 /** Cliente y cuenta del resumen de un aviso a la administración. */
-function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
+export function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
   const cuenta = workspaceId ? getWorkspace(workspaceId)?.name : undefined;
   return [
     { label: 'Cliente', value: customerName },
@@ -2131,11 +2132,16 @@ async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<
     });
     await aviso;
   }
-  if (r.enviada) return quitarPorConfirmar(quoteId);
+  if (r.enviada) {
+    resolveAlertsByDedupe(claveSinConfirmar(quoteId));
+    return quitarPorConfirmar(quoteId);
+  }
   const espera = ahora - pendiente.created_at;
   if (espera >= AVISO_SIN_CONFIRMAR_MS) await avisarSinConfirmar(q, r.error);
   if (espera >= PLAZO_CONFIRMAR_MS) quitarPorConfirmar(quoteId);
 }
+
+const claveSinConfirmar = (quoteId: string): string => `quote:${quoteId}:confirmation_failed`;
 
 /** El cliente tiene que recibir su confirmación en 24 horas: a las 6 sin conseguirlo, una persona se entera. Una vez. */
 async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
@@ -2151,7 +2157,7 @@ async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
     action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
     workspaceId: q.workspace_id,
     type: 'quote_confirmation_failed',
-    dedupeKey: `quote:${q.id}:confirmation_failed`,
+    dedupeKey: claveSinConfirmar(q.id),
   });
 }
 
@@ -2474,6 +2480,7 @@ function onInvoicePaid(invoiceId: string): void {
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', getInvoice(invoiceId)?.paid_at ?? t, t, q.id) === 1) {
     addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
+    presupuestoCobrado(q.id);
   }
   startOnPayment(q.id, 'sistema');
 }
@@ -2527,6 +2534,7 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
       // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
       if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
         addEvent(actual.id, 'paid', actor, null, null);
+        presupuestoCobrado(actual.id);
       }
       if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
     }

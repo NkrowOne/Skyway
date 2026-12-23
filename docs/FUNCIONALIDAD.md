@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.77.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.78.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -99,6 +99,8 @@ server/src/
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
+  pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
+                        confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
@@ -4884,7 +4886,7 @@ booleanos, igual que el token de GitHub).
 | --- | --- | --- | --- |
 | GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
 | PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
-| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
+| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnPaid` (confirmar al cliente por correo cada pago recibido, con su factura; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal`, `emailOnPaid` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount`, `refund`, `refundCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `pending_cents` (lo que queda por cobrar tras sus rectificativas), `overdue` (emitida, con saldo por cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
@@ -5209,6 +5211,29 @@ anotada (`workspace_invoices.envio_pendiente`) hasta que sale el correo.
 `server/test/cobro-apagados.test.ts` repite cada caso cortándolo tras cada
 escritura; con `server/test/apagados.ts` se puede probar así cualquier otra
 operación. Lo único que puede repetirse es un correo.
+
+**Qué se cuenta al llegar un pago** (`pagorecibido.ts`):
+
+- A la administración, un «Pago recibido» por correo y como alerta cuando el
+  cobro de un presupuesto lo registra el sistema (tarjeta, o transferencia leída
+  de Qonto). La alerta pasa al historial al día siguiente. Quien registra el
+  cobro a mano no lo recibe.
+- En «Pendiente», el **trabajo pagado pendiente**: las líneas de pago único sin
+  activación automática (una página más, una web a medida), salvo el traslado de
+  un dominio, que tiene su propia fila. Es la alerta `trabajo_pagado`, interna, y
+  sigue ahí hasta que alguien la resuelve.
+- Al cliente, con `emailOnPaid` (Contabilidad → Ajustes → «Facturación
+  automática» → «Confirmar al cliente cada pago»; apagado por defecto), «Hemos
+  recibido tu pago» con la factura en PDF (`invoice_paid` en `mail_log`). No sale
+  con una web o un correo nuevos, porque el primer mensaje de su alta ya lo dice.
+
+Ese correo y el de la factura (`emailOnIssue`) comparten la anotación de
+`workspace_invoices` (`envio_pendiente`, `envio_motivo`, `envio_intento_at`): la
+confirmación lleva la factura, así que sustituye a la que no hubiera salido. Si el
+correo no responde se repite, la primera hora en cada pasada del planificador
+(10 minutos) y después cada hora, durante un día. Al tercer intento se abre
+`invoice_email_failed`, que se cierra al salir. Sin correo de facturación no se
+repite: la alerta se abre a la primera.
 
 Con `emailOnOverdue` activado (Contabilidad →
 Ajustes → «Vencimiento e impago» → «Avisar al cliente por correo»; apagado por
@@ -6056,7 +6081,7 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
 | GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
-| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
+| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, contracted, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `plan.contracted` es `false` cuando la cuenta no tiene plan y el que sale es el predeterminado, que solo pone los límites. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
 
 Errores comunes de una petición con clave de gestión, en cualquier ruta:
 `401 gestion_key_invalid` (clave mal formada, desconocida o revocada),

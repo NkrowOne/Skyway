@@ -149,7 +149,9 @@ preguntar a cada persona, como mucho una vez al día.
 
 Días naturales en hora de Madrid. `days`, de 1 a 366 (30 por defecto). 404 si la web no
 tiene la analítica completa. Las cuatro primeras se abren también al panel de Nubimio
-(`RUTAS_GESTION`): solo hay webs propias.
+(`RUTAS_GESTION`): solo hay webs propias. Los agentes no usan ninguna: tienen un
+resumen sin lo que describe a quien entra ([AGENTES.md](AGENTES.md), «Resultados de la
+empresa»).
 
 | Método | Ruta | Acceso | Devuelve |
 |---|---|---|---|

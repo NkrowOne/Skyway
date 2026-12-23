@@ -150,10 +150,11 @@ export function BloquePendiente() {
 
   const totales = q.data?.totales;
   const textos = totales ? textoTotales(totales) : null;
-  const alDia = !!totales && totales.urgente === 0 && totales.atencion === 0;
+  const pasosVivos = pasos.filter((p) => !p.omitido).length;
+  // Con pasos de la puesta en marcha por hacer no se dice «Sin pendientes»: la propia lista lo desmentiría.
+  const alDia = !!totales && totales.urgente === 0 && totales.atencion === 0 && pasosVivos === 0;
   const restantes = asuntos.length - VISIBLES;
   const abiertos = pasosAbiertos ?? asuntos.length === 0;
-  const pasosVivos = pasos.filter((p) => !p.omitido).length;
 
   return (
     <section aria-labelledby="pendiente-titulo" className="card mb-9 overflow-hidden">

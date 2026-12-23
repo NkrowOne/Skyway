@@ -14,6 +14,7 @@ import {
   TODAS_LAS_RUTAS,
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
+import { actividad, estadoDeConexiones, resultadosCaptacion, visitasPropias } from '../agentesempresa';
 import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, RedesError, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
@@ -85,6 +86,7 @@ import { bytesSitio, publicarWeb } from '../sitioacceso';
 import { borrarRuta, esBasura, escribirArchivo, listarSitio, normalizarRuta } from '../sitios';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
 import { fmtBytesEs } from '../util';
+import { MAX_DIAS_CONSULTA } from '../visitas';
 import { configDeWebSubida, esWebSubida } from '../webestatica';
 import { effectiveDueAt, isOverdue } from './accounting';
 import { volverAVersion } from './deployments';
@@ -249,6 +251,14 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
 
     /** Los ajustes del negocio que comparan las herramientas. Sin claves, destinos del dinero ni datos del titular. */
     scope.get('/api/agentes/configuracion', async () => ajustesParaAgentes());
+
+    // Los resultados de la empresa (`agentesempresa.ts`): sus webs y su captación, solo en cifras.
+    scope.get('/api/agentes/visitas', async (req) => {
+      const { dias } = z.object({ dias: z.coerce.number().int().min(1).max(MAX_DIAS_CONSULTA).default(30) }).parse(req.query);
+      return visitasPropias(dias);
+    });
+    scope.get('/api/agentes/captacion', async () => resultadosCaptacion());
+    scope.get('/api/agentes/conexiones', async () => ({ conexiones: estadoDeConexiones() }));
 
     scope.get('/api/agentes/planes', async () => ({ planes: listPlans().map(publicPlan), planesDeCorreo: await planesDeCorreo() }));
 
@@ -534,6 +544,13 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     scope.get('/api/agentes/solicitudes', async () => ({ solicitudes: listRequests().map(vistaSolicitud) }));
     scope.get('/api/agentes/altas', async (req) => ({ altas: listAltas({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaAlta) }));
     scope.get('/api/agentes/trabajos', async (req) => ({ trabajos: listProvisionJobs({ workspaceId: porCuenta.parse(req.query).cuenta }).map(vistaTrabajo) }));
+
+    scope.get('/api/agentes/actividad', async (req) => {
+      const { accion, limite } = z
+        .object({ accion: z.string().regex(/^[a-z0-9_]{1,60}$/, 'La acción solo admite minúsculas, cifras y guiones bajos.').optional(), limite: z.coerce.number().int().min(1).max(500).default(100) })
+        .parse(req.query);
+      return { actividad: actividad({ accion, limite }) };
+    });
 
     // El resto de un encargo, en `routes/encargosweb.ts`: aquí solo su alta, que allí es de administración.
     scope.get('/api/agentes/encargos', async () => ({

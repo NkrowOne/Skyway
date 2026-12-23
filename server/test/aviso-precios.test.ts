@@ -131,7 +131,7 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/subscriptions/${subscription.id}`, { unitCents: 500 });
     await llamar('PATCH', `/api/subscriptions/${subscription.id}`, { status: 'paused' });
     await llamar('DELETE', `/api/subscriptions/${subscription.id}`);
-    const de = 'Suscripción de «Cliente» a «Mantenimiento»';
+    const de = 'Cuota de «Cliente» a «Mantenimiento»';
     expect(anotado()).toEqual([
       `${de}: precio 59,00 EUR en catálogo → 10,00 EUR`,
       `${de}: precio 10,00 EUR al mes → 5,00 EUR al mes`,
