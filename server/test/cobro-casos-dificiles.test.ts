@@ -51,6 +51,8 @@ const sesiones = new Map<string, Sesion>();
 let stripeCaido = false;
 /** Sesión que Stripe no sabe leer, aunque conteste por las demás. */
 let stripeFalla = '';
+/** Sesiones que no son de la clave actual: Stripe contesta 404, como con las creadas en pruebas. */
+const deOtraClave = new Set<string>();
 let consultas = 0;
 
 async function stripeFalso(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -64,7 +66,7 @@ async function stripeFalso(input: string | URL | Request, init?: RequestInit): P
   }
   const m = /\/checkout\/sessions\/([A-Za-z0-9_]+)(\/expire)?/.exec(url);
   const s = m && sesiones.get(m[1]);
-  if (!m || !s) return json(404, { error: { message: 'no existe' } });
+  if (!m || !s || deOtraClave.has(m[1])) return json(404, { error: { code: 'resource_missing', message: 'no existe' } });
   if (m[2]) {
     if (s.status !== 'open') return json(400, { error: { message: 'cerrada' } });
     s.status = 'expired';
@@ -704,6 +706,23 @@ describe('impago con un pago por confirmar', () => {
       dunningTick(Date.now());
       expect(getInvoice(a.id)!.status).toBe('paid');
       expect([a, b].map((x) => etapa(x.id))).toEqual([0, 1]);
+    });
+    it('tres sesiones que Stripe no conoce (creadas con otra clave) no detienen el repaso', async () => {
+      const perdidas = [aPuntoDeSuspender(), aPuntoDeSuspender(), aPuntoDeSuspender()];
+      const a = aPuntoDeSuspender();
+      // La pagada, la última en preguntarse: el repaso va de la emitida más tarde a la más antigua.
+      updateInvoice(a.id, { issued_at: Date.now() - 400 * 86_400_000 });
+      for (const x of [...perdidas, a]) await enlace(x.id);
+      paga(getInvoice(a.id)!.stripe_session_id!);
+      for (const x of perdidas) deOtraClave.add(getInvoice(x.id)!.stripe_session_id!);
+      vuelve(26);
+      await llega();
+      await repasarPagosStripe();
+      expect(getInvoice(a.id)!.status).toBe('paid');
+      // El repaso cuenta como terminado: ni queda parado ni se avisa de que Stripe no contesta.
+      dunningTick(Date.now());
+      expect([...perdidas, a].map((x) => etapa(x.id))).toEqual([2, 2, 2, 0]);
+      for (const x of perdidas) expect(alertas('overdue_unconfirmed').some((y) => y.message.includes(x.number!))).toBe(false);
     });
     it('Stripe lleva más de un día sin contestar: no suspende y avisa a la administración', async () => {
       const a = aPuntoDeSuspender();
