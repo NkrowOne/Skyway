@@ -12,6 +12,7 @@ import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptaci
 import { envioComercialTick } from '../src/enviocomercial';
 import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
 import { ENTRE_CORREOS_MS, maximoPorProveedor, topesDe } from '../src/enviocomercialtopes';
+import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { crearSesionGestion, hashGestion } from '../src/gestionauth';
 import { consultarListas, invertir } from '../src/listasbloqueo';
 import { randomToken } from '../src/util';
@@ -714,6 +715,14 @@ describe('la pregunta del servidor aparte', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     await call('POST', '/api/captacion/envio/detener', admin(), { causa: 'queja', detalle: 'secreto' });
     expect((await call('GET', '/api/public/envio-comercial?comprobar=1', {})).body).toBe('{"estado":"detenido"}');
+  });
+
+  it('un servidor en espera contesta «detenido»: no lee las bajas ni los correos devueltos', async () => {
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
+    ponerEnEspera('restauracion');
+    expect(await publico()).toEqual({ estado: 'detenido' });
+    quitarEspera();
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
   });
 
   it('lo que escribe una persona no lo ven los agentes', async () => {
