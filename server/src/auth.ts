@@ -28,6 +28,15 @@ declare module 'fastify' {
 }
 
 export const COOKIE_NAME = 'skyway_token';
+/**
+ * Por HTTPS la cookie lleva el prefijo `__Host-`: el navegador solo la acepta
+ * con `Secure`, `Path=/` y sin `Domain`, así que una aplicación desplegada en
+ * un subdominio del panel no puede escribir una con ese nombre ni colar su
+ * propia sesión. Por eso el nombre sin prefijo no vale en HTTPS: aceptarlo
+ * dejaría abierta esa vía. Por HTTP (túnel SSH, desarrollo) el navegador
+ * rechazaría el prefijo y va sin él.
+ */
+const nombreCookie = (segura: boolean): string => (segura ? `__Host-${COOKIE_NAME}` : COOKIE_NAME);
 export const API_TOKEN_PREFIX = 'sky_';
 const TOKEN_TTL = '30d';
 /**
@@ -104,7 +113,7 @@ export function signToken(userId: string): string {
 }
 
 export function setAuthCookie(reply: FastifyReply, token: string, secure: boolean): void {
-  reply.setCookie(COOKIE_NAME, token, {
+  reply.setCookie(nombreCookie(secure), token, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -114,7 +123,9 @@ export function setAuthCookie(reply: FastifyReply, token: string, secure: boolea
 }
 
 export function clearAuthCookie(reply: FastifyReply): void {
-  reply.clearCookie(COOKIE_NAME, { path: '/' });
+  const secure = reply.request.protocol === 'https';
+  // Sin `Secure` el navegador rechazaría también el borrado de una `__Host-`.
+  reply.clearCookie(nombreCookie(secure), { path: '/', secure });
 }
 
 export function userIdFromRequest(req: FastifyRequest): string | null {
@@ -123,7 +134,7 @@ export function userIdFromRequest(req: FastifyRequest): string | null {
 
 /** Verifica la cookie de sesión y devuelve el usuario y el epoch firmado. */
 function verifySession(req: FastifyRequest): { userId: string; epoch: number } | null {
-  const token = (req.cookies as Record<string, string | undefined>)?.[COOKIE_NAME];
+  const token = (req.cookies as Record<string, string | undefined>)?.[nombreCookie(req.protocol === 'https')];
   if (!token) return null;
   try {
     // algorithms fijado a HS256: sin esto, jsonwebtoken aceptaría cualquier

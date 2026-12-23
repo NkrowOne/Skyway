@@ -149,6 +149,7 @@ const RUTAS_SIN_TOPE_ELEMENTOS = ['/gw/', '/api/webhooks/'];
 function rechazarPorOrigen(req: FastifyRequest): boolean {
   if (METODOS_SEGUROS.has(req.method)) return false;
   const cookie = req.headers.cookie;
+  // Vale también para el nombre con `__Host-`, que termina igual.
   if (!cookie || !cookie.includes(`${COOKIE_NAME}=`)) return false;
   const auth = req.headers.authorization;
   if (typeof auth === 'string' && auth.startsWith('Bearer ')) return false;
