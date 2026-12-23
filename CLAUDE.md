@@ -121,7 +121,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   manifiesto o algo que una copia antigua necesite para restaurarse, sube
   `FORMATO` en `copias.sh`: cada copia se restaura con el `copias.sh` que
   viaja dentro de ella, y `restaurar.sh` debe seguir sabiendo arrancar
-  cualquiera. Si tocas `scripts/copias/`, pasa `shellcheck -S warning` y
+  cualquiera. Un servidor en espera no sube copias (`espera.sh`): toda copia
+  nueva pasa antes por `exigir_servidor_activo`. Si tocas `scripts/copias/`,
+  pasa `shellcheck -S warning` y
   `sudo bash scripts/copias/prueba-real.sh` (la CI la ejecuta en
   `.github/workflows/copias.yml`). Las claves del destino se ponen en el
   panel (Ajustes → Copias externas) y solo viajan cifradas con la clave

@@ -201,20 +201,23 @@ function motivosComunes(now: number): Motivo[] {
   const motivos: Motivo[] = paradasVivas(now).map((p) => ({ code: 'detenido', texto: QUE_HA_PASADO[p.causa] }));
   for (const uso of Object.keys(BUZONES) as UsoLeido[]) {
     const a = ajuste(uso);
-    if (!a?.leidoAt || a.error || now - a.leidoAt > LECTURA_VALE_MS) motivos.push({ code: 'sin_comprobar', texto: `No se ha podido leer el buzón ${BUZONES[uso]}: no se sabe si hay una queja o un correo devuelto.` });
+    if (!a?.leidoAt || a.error || now - a.leidoAt > LECTURA_VALE_MS) motivos.push({ code: 'sin_comprobar', texto: `No se ha podido leer el buzón ${BUZONES[uso]}. Puede haber una queja o un correo devuelto.` });
   }
   const sinLeer = mensajesSinLeer();
   if (sinLeer) motivos.push({ code: 'sin_leer', texto: `Hay ${sinLeer === 1 ? 'un mensaje sin leer: puede' : `${sinLeer} mensajes sin leer: pueden`} ser una queja.` });
   const u = ultimaConsulta();
   const dudosas = u && now - u.at < LISTAS_VALEN_MS ? u.resultados.filter((r) => r.estado === 'sin_respuesta') : null;
   if (!dudosas) motivos.push({ code: 'sin_comprobar', texto: 'Falta la consulta de las listas de bloqueo.' });
-  else if (dudosas.length) motivos.push({ code: 'sin_comprobar', texto: `No contesta la lista de bloqueo: ${[...new Set(dudosas.map((r) => r.lista))].join(', ')}.` });
+  else if (dudosas.length) {
+    const nombres = [...new Set(dudosas.map((r) => r.lista))];
+    motivos.push({ code: 'sin_comprobar', texto: `${nombres.length === 1 ? 'La lista de bloqueo no responde' : 'Las listas de bloqueo no responden'}: ${nombres.join(', ')}.` });
+  }
   if (u?.resultados.some((r) => r.estado === 'en_lista') && !motivos.some((m) => m.code === 'detenido')) motivos.push({ code: 'detenido', texto: QUE_HA_PASADO.lista });
 
   const hoy = diaMadrid(now);
   const esDeHoy = (tipo: 'rebote' | 'retraso') => llegados(tipo, now - 2 * DIA_MS).some((r) => diaMadrid(r.recibida_at) === hoy);
-  if (esDeHoy('rebote')) motivos.push({ code: 'devuelto_hoy', texto: 'Hoy ha vuelto un correo: no sale ninguno más hasta mañana.' });
-  if (esDeHoy('retraso')) motivos.push({ code: 'retraso_hoy', texto: 'Hoy un servidor de destino ha retrasado un correo: no sale ninguno más hasta mañana.' });
+  if (esDeHoy('rebote')) motivos.push({ code: 'devuelto_hoy', texto: 'Hoy se ha devuelto un correo. El envío continúa mañana.' });
+  if (esDeHoy('retraso')) motivos.push({ code: 'retraso_hoy', texto: 'Hoy un servidor de destino ha retrasado un correo. El envío continúa mañana.' });
   return motivos;
 }
 
@@ -243,12 +246,12 @@ function estadoServidores(now: number, para?: string): Record<Servidor, EstadoSe
     const tope = topes?.[servidor] ?? null;
     const caben = tope && topes ? Math.max(0, Math.min(tope.dia - enviadosYa.dia, tope.semana - enviadosYa.semana, topes.total - deLaSemana.length)) : 0;
     const motivos = [...comunes];
-    if (servidor === 'principal' && principalCerrado()) motivos.push({ code: 'cerrado', texto: 'El servidor principal no vuelve a enviar correos a negocios: su proveedor envió un aviso.' });
+    if (servidor === 'principal' && principalCerrado()) motivos.push({ code: 'cerrado', texto: 'El servidor principal ya no puede enviar correos a negocios, porque su proveedor envió un aviso.' });
     if (servidor === 'nuevo' && !servidorNuevo()) motivos.push({ code: 'sin_servidor', texto: 'El servidor de correos comerciales no está en marcha.' });
     if (!topes) motivos.push({ code: 'sin_envio', texto: 'Hoy no hay ningún envío previsto en el calendario.' });
-    else if (!caben) motivos.push({ code: 'tope', texto: `No caben más: ${enviadosYa.dia} hoy de ${tope!.dia} y ${enviadosYa.semana} esta semana de ${tope!.semana}.` });
+    else if (!caben) motivos.push({ code: 'tope', texto: `Se ha alcanzado el límite: ${enviadosYa.dia} de ${tope!.dia} hoy y ${enviadosYa.semana} de ${tope!.semana} esta semana.` });
     const iguales = para ? suyos.filter((e) => e.dia === hoy && e.proveedor === para).length : 0;
-    if (tope && iguales >= maximoPorProveedor(tope.dia)) motivos.push({ code: 'reparto', texto: `Hoy ya han salido ${iguales} al mismo servicio de correo (${para}): como mucho, la mitad del día. Envía antes a otros negocios o déjalo para mañana.` });
+    if (tope && iguales >= maximoPorProveedor(tope.dia)) motivos.push({ code: 'reparto', texto: `Hoy ya ${iguales === 1 ? 'se ha enviado 1 correo' : `se han enviado ${iguales} correos`} al mismo servicio (${para}), el máximo permitido. Envía antes a otros negocios o continúa mañana.` });
     const espera = Math.max(0, ...suyos.map((e) => e.at + ENTRE_CORREOS_MS - now));
     if (para && espera) motivos.push({ code: 'pausa', texto: `Entre dos correos pasan al menos ${ENTRE_CORREOS_MS / MINUTO_MS} minutos: faltan ${Math.ceil(espera / 1000)} segundos.` });
     return { puede: motivos.length === 0, motivos, enviados: enviadosYa, tope, quedan: motivos.length ? 0 : caben };

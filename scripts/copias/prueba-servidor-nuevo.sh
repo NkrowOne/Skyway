@@ -3,11 +3,15 @@
 # Restauración completa en un servidor nuevo, con los programas de verdad: el
 # panel de Skyway y su Traefik (los de este repositorio), un proyecto con una
 # base PostgreSQL y una web que la lee, y, con --mailway, Mailway instalado con
-# su instalador y un buzón con un mensaje. Hace una copia en un S3 local, borra
-# el servidor entero (contenedores, volúmenes, imágenes, redes, código y
-# configuración), corta la restauración en tres momentos, la termina con
-# restaurar.sh, la repite desde cero y comprueba la web, la base y el buzón.
-# Mide cada tramo.
+# su instalador y un buzón con mensajes. Hace la copia completa en un S3 local,
+# sigue trabajando (un cliente nuevo, otra versión de la web, un correo, una
+# actualización de Skyway), hace la copia de cada hora y corta el servidor en
+# seco mientras hace otra. Después lo borra entero (contenedores, volúmenes,
+# imágenes, redes, código y configuración), corta la restauración en tres
+# momentos, la termina con restaurar.sh, la repite desde cero sin poder construir
+# las webs y comprueba el panel, la web, la base y el buzón. Con --mailway, además
+# la restaura por partes: todo menos el correo, y solo el correo en un servidor
+# con otro Skyway. Mide cada tramo.
 #
 #   sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta del repositorio de Mailway>]
 #
@@ -144,6 +148,7 @@ esperar_despliegue() {
 }
 # La web por su dominio, a través de Traefik (sin HTTPS: aquí no hay Let's Encrypt).
 web() { curl -sS --noproxy '*' -m 20 --resolve "$WEB_HOST:80:127.0.0.1" "http://$WEB_HOST$1"; }
+web_dice() { [[ "$(web /)" == "$1" ]]; }
 web_responde() { [[ "$(web /salud)" == ok ]]; }
 sql() { docker exec -i "$(docker ps -q --filter "label=skyway.service=$SVC_BASE" | head -n 1)" psql -U skyway -d skyway -tAq -c "$1"; }
 huella_base() {
@@ -158,9 +163,18 @@ huella_ficheros() {
 imap() { curl -ksS --noproxy '*' -m 60 -u "$BUZON:$CLAVE_BUZON" "$@"; }
 huella_buzon() {
   local i
-  for i in 1 2 3; do imap "imaps://127.0.0.1/INBOX;MAILINDEX=$i" | sha256sum; done
+  for ((i = 1; i <= $1; i++)); do imap "imaps://127.0.0.1/INBOX;MAILINDEX=$i" | sha256sum; done
 }
+huella_mensajes() {
+  local i
+  for ((i = 1; i <= $1; i++)); do sha256sum < "$TMP/m$i.eml"; done
+}
+guardar_mensaje() { imap -T "$TMP/m$1.eml" imaps://127.0.0.1/INBOX || mal "El mensaje $1 no se guarda en el buzón"; }
+cuantos_mensajes() { imap 'imaps://127.0.0.1/' -X 'STATUS INBOX (MESSAGES)' | grep -oE 'MESSAGES [0-9]+' | cut -d' ' -f2; }
 buzon_abre() { imap "imaps://127.0.0.1/INBOX;MAILINDEX=1"; }
+huella_tls() { openssl x509 -noout -fingerprint -sha256; }
+sirve_certificado() { [[ "$(openssl s_client -connect "127.0.0.1:$1" -servername "$2" < /dev/null 2>/dev/null | huella_tls 2>/dev/null)" == "$(huella_tls < "$TMP/tls.crt")" ]]; }
+certificado_en_uso() { sirve_certificado 993 "mail.$DOMINIO" && sirve_certificado 443 "$MAILWAY_HOST"; }
 # mailway_api <método> <ruta> [cuerpo JSON]: el panel de Mailway por su dominio. La
 # cookie se pasa a mano: es solo para HTTPS.
 mailway_api() {
@@ -190,7 +204,7 @@ docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_A
 
 # Un repositorio con lo que hay en la carpeta de trabajo, también lo que aún no tiene commit.
 repo_de_carpeta() {
-  local origen="$1" destino="$2" obra="$TMP/obra"
+  local origen="$1" destino="$2" obra="$TMP/obra-${2%.git}"
   rm -rf "$obra" && mkdir -p "$obra"
   ( cd "$origen" && git -c safe.directory="$origen" ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
       if [[ -e "$f" ]]; then printf '%s\0' "$f"; fi; done | tar --null -T - -cf - ) | tar -xf - -C "$obra"
@@ -237,17 +251,20 @@ bien "S3 con bloqueo de objetos y repositorios"
 # ---------- el servidor de antes ----------
 
 seccion "Servidor de antes: Skyway"
-git clone -q "$TMP/repos/skyway.git" "$SRV/Skyway"
-printf 'SKYWAY_DOMAIN=panel-skyway.%s\nLETSENCRYPT_EMAIL=\n' "$DOMINIO" > "$SRV/Skyway/.env"
-# Sin resolver nombres de fuera, nada sale de la máquina (Let's Encrypt, tarifas
-# de IA…). De paso, comprueba que los ajustes locales de Compose van en la copia.
-cat > "$SRV/Skyway/docker-compose.override.yml" <<'YAML'
+descargar_skyway() {
+  git clone -q "$TMP/repos/skyway.git" "$SRV/Skyway"
+  printf 'SKYWAY_DOMAIN=panel-skyway.%s\nLETSENCRYPT_EMAIL=\n' "$DOMINIO" > "$SRV/Skyway/.env"
+  # Sin resolver nombres de fuera, nada sale de la máquina (Let's Encrypt, tarifas
+  # de IA…). De paso, comprueba que los ajustes locales de Compose van en la copia.
+  cat > "$SRV/Skyway/docker-compose.override.yml" <<'YAML'
 services:
   skyway:
     dns: ["127.0.0.1"]
   traefik:
     dns: ["127.0.0.1"]
 YAML
+}
+descargar_skyway
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
 instalar_skyway() { ( cd "$SRV/Skyway" && docker compose up -d --build ) > "$TMP/skyway.log" 2>&1; }
 puertos_ocupados() { ss -Htanp '( sport = :80 or sport = :443 )'; }
@@ -261,10 +278,14 @@ if ! instalar_skyway; then
   esperar 60 puertos_libres || abortar "Los puertos 80 y 443 siguen ocupados: la prueba no puede empezar."
   instalar_skyway || { tail -n 30 "$TMP/skyway.log" >&2; abortar "Skyway no se ha instalado."; }
 fi
-esperar 120 panel_en_marcha || abortar "El panel de Skyway no responde."
+estrenar_panel() {
+  esperar 120 panel_en_marcha || abortar "El panel de Skyway no responde."
+  api POST /auth/setup "{\"email\":\"$1\",\"password\":\"prueba-Larga-123\"}" | jq -e '.user.id' >/dev/null || abortar "No se ha creado la cuenta de administración."
+}
+estrenar_panel "admin@$DOMINIO"
 GIT_LOCAL="git://$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' skyway-edge):$PUERTO_GIT"
-api POST /auth/setup "{\"email\":\"admin@$DOMINIO\",\"password\":\"prueba-Larga-123\"}" | jq -e '.user.id' >/dev/null || abortar "No se ha creado la cuenta de administración."
 comprobar "Skyway, con todos sus servicios en marcha" esperar 90 skyway_completo
+api PUT /settings "{\"serverIp\":\"$IP_ANTES\"}" >/dev/null
 
 PRJ="$(api POST /projects '{"name":"PRUEBA Peluquería Ñandú & Hijos"}' | jq -r '.project.id')"
 R="$(api POST "/projects/$PRJ/services" '{"type":"database","template":"postgres","version":"16.10-alpine3.22","name":"Base de datos"}')"
@@ -294,10 +315,19 @@ docker run --rm -v "$VOL_WEB:/v" "$IMG_HTTP" sh -c 'cd /v && echo original > not
 esperar 60 web_responde || abortar "La web no responde por su dominio."
 BASE_ANTES="$(huella_base)"
 FICHEROS_ANTES="$(huella_ficheros)"
-igual "La web lee la base y su volumen" "PRUEBA clientes=$FILAS nota=original" "$(web /)"
+WEB_COMPLETA="PRUEBA clientes=$FILAS nota=original"
+igual "La web lee la base y su volumen" "$WEB_COMPLETA" "$(web /)"
 
 if [[ -n "$REPO_MAILWAY" ]]; then
   seccion "Servidor de antes: Mailway y un buzón"
+  # El certificado del correo es de Traefik: aquí, uno propio en lugar del de Let's Encrypt.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=mail.$DOMINIO" \
+    -addext "subjectAltName=DNS:mail.$DOMINIO,DNS:webmail.$DOMINIO,DNS:$MAILWAY_HOST" -keyout "$TMP/tls.key" -out "$TMP/tls.crt" 2>/dev/null
+  docker stop -t 5 skyway-traefik >/dev/null
+  jq -n --arg d "$DOMINIO" --arg p "$MAILWAY_HOST" --arg c "$(base64 -w 0 "$TMP/tls.crt")" --arg k "$(base64 -w 0 "$TMP/tls.key")" \
+    '{le: {Certificates: [{domain: {main: "mail.\($d)", sans: ["webmail.\($d)", $p]}, certificate: $c, key: $k, Store: "default"}]}}' \
+    | docker run --rm -i -v skyway_traefik-letsencrypt:/l "$IMG_HTTP" sh -c 'umask 077; cat > /l/acme.json'
+  docker start skyway-traefik >/dev/null
   git clone -q "$TMP/repos/mailway.git" "$SRV/Mailway"
   export MAILWAY_ESPERA_DNS=0
   MAILWAY_DOMINIO="$DOMINIO" MAILWAY_PANEL_HOST="$MAILWAY_HOST" LETSENCRYPT_EMAIL="admin@$DOMINIO" MAILWAY_IP="$IP_ANTES" \
@@ -320,9 +350,9 @@ if [[ -n "$REPO_MAILWAY" ]]; then
   { cabecera "PRUEBA ñ € 😀 $(printf 'x%.0s' $(seq 1 700))" dos; printf 'Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nPiñón, 1 €\r\n'; } > "$TMP/m2.eml"
   { cabecera 'PRUEBA 3' tres; printf 'Content-Type: application/octet-stream; name="adjunto.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n'
     head -c 15728640 /dev/urandom | base64 -w 76 | sed 's/$/\r/'; } > "$TMP/m3.eml"
-  for i in 1 2 3; do imap -T "$TMP/m$i.eml" imaps://127.0.0.1/INBOX || mal "El mensaje $i no se guarda en el buzón"; done
-  BUZON_ANTES="$(huella_buzon)"
-  igual "El buzón devuelve los tres mensajes tal cual" "$(for i in 1 2 3; do sha256sum < "$TMP/m$i.eml"; done)" "$BUZON_ANTES"
+  for i in 1 2 3; do guardar_mensaje "$i"; done
+  igual "El buzón devuelve los tres mensajes tal cual" "$(huella_mensajes 3)" "$(huella_buzon 3)"
+  comprobar "El correo y su panel sirven su certificado" esperar 60 certificado_en_uso
 fi
 
 # ---------- copia ----------
@@ -359,11 +389,62 @@ seccion "Copia externa"
 t0=$SECONDS
 if bash "$COPIAS" copia > "$TMP/copia.log" 2>&1; then bien "Copia hecha en $((SECONDS - t0)) s"; else tail -n 40 "$TMP/copia.log" >&2; abortar "La copia ha fallado."; fi
 
+seccion "Después de la copia completa"
+# Skyway se actualiza: la base del panel ya no es de la versión de la completa.
+( cd "$TMP/obra-skyway" && echo 'PRUEBA' > PRUEBA-version-posterior.txt && git add -A \
+  && git -c user.email=prueba@prueba.test -c user.name=PRUEBA commit -qm 'PRUEBA: versión posterior' && git push -q "$TMP/repos/skyway.git" main )
+git -C "$SRV/Skyway" pull -q --ff-only
+COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
+# La web cambia de versión y llega un cliente con la suya.
+sed -i 's/PRUEBA clientes=/PRUEBA versión 2 clientes=/' "$TMP/web/web.js"
+git -C "$TMP/web" -c user.email=prueba@prueba.test -c user.name=PRUEBA commit -qam 'PRUEBA 2'
+git -C "$TMP/web" push -q "$TMP/repos/web.git" main
+desplegar() { esperar_despliegue "$(api POST "/services/$1/deploy" '{}' | jq -r '.deployment.id')" 300; }
+desplegar "$SVC_WEB" || abortar "La versión 2 de la web no se ha desplegado."
+PRJ_NUEVO="$(api POST /projects '{"name":"PRUEBA cliente de hoy"}' | jq -r '.project.id')"
+SVC_NUEVA="$(api POST "/projects/$PRJ_NUEVO/services" "$(jq -cn --arg r "$GIT_LOCAL/web.git" \
+  '{type: "git", name: "Web de hoy", repoUrl: $r, branch: "main", port: 3000, domains: ["hoy.prueba.test"], autoDeploy: false}')" | jq -r '.service.id')"
+desplegar "$SVC_NUEVA" || abortar "La web del cliente nuevo no se ha desplegado."
+web_nueva() { [[ "$(curl -sS --noproxy '*' -m 20 --resolve 'hoy.prueba.test:80:127.0.0.1' http://hoy.prueba.test/salud)" == ok ]]; }
+comprobar "Un cliente nuevo, con su web" esperar 60 web_nueva
+WEB_POSTERIOR="PRUEBA versión 2 clientes=$FILAS nota=original"
+comprobar "Otra versión de la web" esperar 60 web_dice "$WEB_POSTERIOR"
+if [[ -n "$REPO_MAILWAY" ]]; then
+  { cabecera 'PRUEBA 4' cuatro; printf '\r\nPosterior a la copia completa.\r\n'; } > "$TMP/m4.eml"
+  guardar_mensaje 4
+fi
+t0=$SECONDS
+if bash "$COPIAS" horaria > "$TMP/horaria.log" 2>&1; then
+  bien "Copia de cada hora, en $((SECONDS - t0)) s"
+  grep -hE '^✓ Copia (de Skyway|del correo)' "$TMP/horaria.log" | sed 's/^/  /'
+else
+  tail -n 40 "$TMP/horaria.log" >&2; mal "La copia de cada hora ha fallado"
+fi
+# Lo que llega después de la última copia no está en ninguna: es lo que se pierde.
+api POST /projects '{"name":"PRUEBA sin copia"}' >/dev/null
+if [[ -n "$REPO_MAILWAY" ]]; then
+  { cabecera 'PRUEBA 5' cinco; printf '\r\nPosterior a la última copia.\r\n'; } > "$TMP/m5.eml"
+  guardar_mensaje 5
+  comprobar "Nada del correo queda en pausa" test -z "$(docker ps -q --filter status=paused)"
+fi
+
+seccion "El servidor se corta en seco mientras hace otra copia"
+setsid bash "$COPIAS" copia > "$TMP/copia-cortada.log" 2>&1 < /dev/null & PID_COPIA=$!
+subiendo() { grep -q 'Volumen' "$TMP/copia-cortada.log" && [[ -n "$(docker ps -q --filter ancestor=restic/restic:0.19.1)" ]]; }
+comprobar "La copia está subiendo datos" esperar 60 subiendo
+kill -9 -- "-$PID_COPIA" 2>/dev/null || true
+docker ps --format '{{.Names}}' | grep -vx copias-prueba-s3 | xargs -r docker kill -s KILL >/dev/null 2>&1 || true
+wait "$PID_COPIA" 2>/dev/null || true
+
 seccion "Servidor borrado"
-borrar_servidor
+servidor_vacio() {
+  borrar_servidor
+  rm -rf "${SRV:?}" "${COPIAS_CONFIG_DIR:?}"* "${COPIAS_ESTADO_DIR:?}"*
+  mkdir -p "$SRV"
+}
+sin_datos_del_origen() { [[ -z "$(compgen -G "$COPIAS_CONFIG_DIR*")$(compgen -G "$COPIAS_ESTADO_DIR*")" ]]; }
 cp "$SRV/Skyway/scripts/copias/restaurar.sh" "$TMP/restaurar.sh"
-rm -rf "${SRV:?}" "${COPIAS_CONFIG_DIR:?}" "${COPIAS_ESTADO_DIR:?}"
-mkdir -p "$SRV"
+servidor_vacio
 igual "No queda ningún volumen, contenedor ni imagen de Skyway o Mailway" 0 "$({ docker volume ls -q; docker ps -a --format '{{.Names}}'; docker image ls --format '{{.Repository}}'; } | grep -cE '^(skyway|mailway)' || true)"
 
 # ---------- restaurar ----------
@@ -391,35 +472,52 @@ llega_a() {
 restaurados() { grep -c 'Volumen .* restaurado' "$TMP/restaurar-cortada.log"; }
 hay_restaurados() { (( $(restaurados) >= $1 )); }
 
-# restaurar_entero <descripción>: con el segundo en que empieza cada paso.
+# restaurar_entero <descripción> [aviso esperado…]: con el segundo en que empieza cada paso.
 restaurar_entero() {
-  local t0=$SECONDS avisos
+  local t0=$SECONDS avisos esperado
   if "${RESTAURAR[@]}" 2>&1 < /dev/null | while IFS= read -r l; do printf '%4d s  %s\n' $((SECONDS - t0)) "$l"; done > "$TMP/restaurar.log"; then
     bien "$1, en $((SECONDS - t0)) s"
   else
     tail -n 40 "$TMP/restaurar.log" >&2; mal "$1"
   fi
-  grep -E ' s  [1-7]/7 ' "$TMP/restaurar.log" | sed 's/^/  /' || true
-  avisos="$(grep -E '^ *[0-9]+ s +(!|✗)' "$TMP/restaurar.log" | grep -vE 'No se ha podido consultar git:|Este servidor ya tiene Skyway en marcha' || true)"
+  grep -E ' s  [1-7]/[37] ' "$TMP/restaurar.log" | sed 's/^/  /' || true
+  avisos="$(grep -E '^ *[0-9]+ s +(!|✗)' "$TMP/restaurar.log" | grep -vE 'No se ha podido consultar git:|Este servidor ya tiene Skyway en marcha|no tiene modo en espera' || true)"
+  for esperado in "${@:2}"; do
+    comprobar "Avisa: «$esperado»" grep -qF -- "$esperado" <<< "$avisos"
+    avisos="$(grep -vF -- "$esperado" <<< "$avisos" || true)"
+  done
   igual "Sin avisos inesperados" '' "$avisos"
 }
 
+# Con el panel de Mailway parado, Skyway deja de llamarlo por dentro durante un
+# minuto (INTERNAL_BACKOFF_MS), y su nombre público aquí no existe.
+conectado_con_mailway() { jq -e '.ok' <<< "$(api POST /mailway/test '{}')" || { sleep 5; false; }; }
+
+# comprobar_servidor <lo que tiene que decir la web> [sin-correo]
 comprobar_servidor() {
   comprobar "El panel de Skyway responde" esperar 60 panel_en_marcha
   comprobar "Todos los servicios de Skyway están en marcha" esperar 90 skyway_completo
   igual "Se entra en el panel con la misma sesión" "admin@$DOMINIO" "$(api GET /auth/me | jq -r '.user.email')"
   comprobar "Los ajustes locales de Compose vuelven" test -s "$SRV/Skyway/docker-compose.override.yml"
   igual "El código queda en su commit y sin cambios" "$COMMIT_SKYWAY" "$(git -C "$SRV/Skyway" rev-parse HEAD)$(git -C "$SRV/Skyway" status --porcelain --untracked-files=no)"
+  igual "Vuelve el cliente dado de alta después de la copia completa" 'PRUEBA Peluquería Ñandú & Hijos,PRUEBA cliente de hoy' \
+    "$(api GET /projects | jq -r '[.projects[].name | select(startswith("PRUEBA"))] | sort | join(",")')"
+  igual "La IP de Ajustes es la de este servidor" "$IP_DESPUES" "$(api GET /settings | jq -r '.settings.serverIp')"
   comprobar "La web responde por su dominio" esperar 60 web_responde
-  igual "La web lee la base y su volumen" "PRUEBA clientes=$FILAS nota=original" "$(web /)"
+  igual "La web lee la base y su volumen" "$1" "$(web /)"
   igual "La base es idéntica" "$BASE_ANTES" "$(huella_base)"
   igual "Los ficheros de la web son idénticos (nombres, dueños y permisos)" "$FICHEROS_ANTES" "$(huella_ficheros)"
-  [[ -n "$REPO_MAILWAY" ]] || return 0
+  if [[ -n "$REPO_MAILWAY" && "${2:-}" != sin-correo ]]; then comprobar_correo; fi
+}
+comprobar_correo() {
+  comprobar "El correo y su panel sirven su certificado" esperar 60 certificado_en_uso
   comprobar "El panel de Mailway responde por su dominio" esperar 120 mailway_en_marcha
   comprobar "Se entra en el panel de Mailway con la misma contraseña" entrar_en_mailway
   igual "El buzón sigue en el panel de Mailway" "$BUZON" "$(mailway_api GET /mailboxes | jq -r '.mailboxes[0].email')"
+  comprobar "Skyway sigue conectado con Mailway" esperar 20 conectado_con_mailway
   comprobar "El buzón se abre con su contraseña" esperar 120 buzon_abre
-  igual "Los tres mensajes son idénticos" "$BUZON_ANTES" "$(huella_buzon)"
+  igual "Están los tres mensajes de la copia completa y el de la copia de cada hora" 4 "$(cuantos_mensajes)"
+  igual "y son idénticos" "$(huella_mensajes 4)" "$(huella_buzon 4)"
 }
 
 seccion "Restauración cortada tres veces"
@@ -451,16 +549,74 @@ empezar_restauracion
 comprobar "Corte mientras se despliegan los servicios" llega_a 'Bases de datos…'
 cortar
 restaurar_entero "La restauración siguiente termina bien"
-comprobar_servidor
+comprobar_servidor "$WEB_POSTERIOR"
+comprobar "La web del cliente nuevo también" esperar 60 web_nueva
 
-seccion "Restauración limpia, en un servidor vacío"
-borrar_servidor
-rm -rf "${SRV:?}" "${COPIAS_CONFIG_DIR:?}" "${COPIAS_ESTADO_DIR:?}"
-mkdir -p "$SRV"
+seccion "Volver a restaurar solo el panel"
+bash "$SRV/Skyway/scripts/copias/copias.sh" restaurar skyway -y > "$TMP/r-skyway.log" 2>&1 < /dev/null || { tail -n 20 "$TMP/r-skyway.log" >&2; mal "restaurar skyway ha fallado"; }
+comprobar_servidor "$WEB_POSTERIOR"
+if [[ -n "$REPO_MAILWAY" ]]; then
+  seccion "Volver a restaurar solo el correo"
+  bash "$SRV/Skyway/scripts/copias/copias.sh" restaurar correo -y > "$TMP/r-correo.log" 2>&1 < /dev/null || { tail -n 20 "$TMP/r-correo.log" >&2; mal "restaurar correo ha fallado"; }
+  comprobar_correo
+fi
+
+seccion "Restauración limpia, en un servidor vacío y sin el repositorio de las webs"
+servidor_vacio
 # Sin la caché de compilación, como en una máquina recién instalada (necesita red).
 if [[ -n "${COPIAS_PRUEBA_SIN_CACHE:-}" ]]; then docker builder prune -af >/dev/null 2>&1 || true; fi
-restaurar_entero "restaurar.sh termina bien"
-comprobar_servidor
+mv "$TMP/repos/web.git" "$TMP/repos/web-caida.git"
+restaurar_entero "restaurar.sh termina bien" 'Web (PRUEBA Peluquería Ñandú & Hijos): la última versión no se ha podido construir; vuelve la de la copia completa' \
+  'Algunos servicios no se han desplegado (1)'
+comprobar_servidor "$WEB_COMPLETA"
+mv "$TMP/repos/web-caida.git" "$TMP/repos/web.git"
+
+if [[ -n "$REPO_MAILWAY" ]]; then
+  COMPLETA=("${RESTAURAR[@]}")
+  seccion "Por partes: todo menos el correo"
+  servidor_vacio
+  RESTAURAR=("${COMPLETA[@]}" --sin-correo)
+  restaurar_entero "restaurar.sh --sin-correo termina bien"
+  comprobar_servidor "$WEB_POSTERIOR" sin-correo
+  igual "No llega nada del correo" '' "$({ docker volume ls -q; docker ps -a --format '{{.Names}}'; ls "$SRV"; } | grep -i mailway || true)"
+  comprobar "No quedan los datos para leer las copias del otro servidor" sin_datos_del_origen
+  igual "El panel de Mailway queda detenido en Skyway" true "$(docker exec skyway node server/dist/tools/copias.js inventario | jq '[.proyectos[] | select(.slug == "mailway") | .servicios[].detenido] | all')"
+
+  seccion "Por partes: solo el correo, en un servidor con otro Skyway"
+  servidor_vacio
+  descargar_skyway
+  instalar_skyway || { tail -n 30 "$TMP/skyway.log" >&2; abortar "Skyway no se ha instalado en el servidor del correo."; }
+  estrenar_panel "correo@$DOMINIO"
+  RESTAURAR=("${COMPLETA[@]}" --solo-correo)
+  # Este Skyway no conoce aún el panel de Mailway: lo descarga de su repositorio.
+  export MAILWAY_REPO="$GIT_LOCAL/mailway.git"
+  # Con versiones que no saben convivir con el Skyway de los clientes, se niega.
+  if ! grep -q MAILWAY_EMPAREJADO_NOMBRE "$REPO_MAILWAY/deploy/instalar.sh" || ! grep -q -- --cuenta "$RAIZ/server/src/tools/mailway.ts"; then
+    if "${RESTAURAR[@]}" > "$TMP/r-negada.log" 2>&1 < /dev/null; then mal "Con versiones anteriores, no se detiene"; fi
+    comprobar "Con versiones anteriores, se detiene antes de tocar el correo" grep -q 'Falta una versión posterior' "$TMP/r-negada.log"
+    igual "y no deja nada del correo en marcha" '' "$(docker ps -a --format '{{.Names}}' | grep -i mailway || true)"
+    RESTAURAR+=(--forzar)
+  fi
+  empezar_restauracion
+  comprobar "Corte mientras se instala el correo" llega_a 'Panel en Skyway'
+  sin_salida() { iptables -S DOCKER-USER | grep -c skyway-copias-preparacion || true; }
+  igual "Mientras se prepara, el correo no puede salir del servidor" 1 "$(sin_salida)"
+  cortar
+  restaurar_entero "restaurar.sh --solo-correo termina bien al repetirla: prepara el correo"
+  igual "El correo queda parado: ni motor, ni webmail, ni panel" '' "$(docker ps --format '{{.Names}}' | grep -i mailway || true)"
+  igual "y la salida, como estaba" 0 "$(sin_salida)"
+  comprobar "Este servidor sigue sin copias propias: no usa la carpeta del otro" test ! -e "$COPIAS_CONFIG_DIR"
+  RESTAURAR+=(--arrancar)
+  restaurar_entero "El día del cambio, con --arrancar, termina bien" 'El correo del otro servidor tiene que estar parado'
+  comprobar_correo
+  igual "Skyway sigue siendo el de este servidor, solo con el correo" 'correo@prueba.test mailway' \
+    "$(api GET /auth/me | jq -r '.user.email') $(api GET /projects | jq -r '[.projects[].slug] | join(",")')"
+  comprobar "No quedan los datos para leer las copias del otro servidor" sin_datos_del_origen
+  if [[ " ${RESTAURAR[*]} " != *' --forzar '* ]]; then
+    igual "El Skyway de los clientes conserva su token" 'Skyway,Skyway (correo)' \
+      "$(mailway_api GET /tokens | jq -r '[.tokens[] | select(.revokedAt == null) | .name] | sort | join(",")')"
+  fi
+fi
 
 printf '\n%d comprobaciones, %d fallos\n' "$((PASOS + FALLOS))" "$FALLOS"
 (( FALLOS == 0 ))
