@@ -233,7 +233,7 @@ function estadoServidores(now: number, para?: string): Record<Servidor, EstadoSe
     const caben = tope && topes ? Math.max(0, Math.min(tope.dia - enviadosYa.dia, tope.semana - enviadosYa.semana, topes.total - deLaSemana.length)) : 0;
     const motivos = [...comunes];
     if (servidor === 'principal' && principalCerrado()) motivos.push({ code: 'cerrado', texto: 'El servidor principal no vuelve a enviar correos a negocios: su proveedor envió un aviso.' });
-    if (servidor === 'nuevo' && !servidorNuevo()) motivos.push({ code: 'sin_servidor', texto: 'El servidor aparte no está en marcha.' });
+    if (servidor === 'nuevo' && !servidorNuevo()) motivos.push({ code: 'sin_servidor', texto: 'El servidor de correos comerciales no está en marcha.' });
     if (!topes) motivos.push({ code: 'sin_envio', texto: 'Hoy no hay ningún envío previsto en el calendario.' });
     else if (!caben) motivos.push({ code: 'tope', texto: `No caben más: ${enviadosYa.dia} hoy de ${tope!.dia} y ${enviadosYa.semana} esta semana de ${tope!.semana}.` });
     const iguales = para ? suyos.filter((e) => e.dia === hoy && e.proveedor === para).length : 0;

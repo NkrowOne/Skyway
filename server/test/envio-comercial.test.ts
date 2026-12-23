@@ -233,6 +233,14 @@ describe('qué correo es una queja', () => {
     'Llegó a la carpeta de correo no deseado.',
   ])('%s', (texto) => expect(es(texto)).toEqual({ conforme: null }));
 
+  // Todo Skyway espera mientras se lee un correo: 400 KB de lo mismo tienen que leerse al instante.
+  it.each(['<', 'á ', ' ', '\n', 'abogad', 'blocked ', 'a.', '5.7.', 'no he ', '\u0301'])('un correo enorme de «%s» no detiene Skyway', (f) => {
+    const antes = performance.now();
+    es(f.repeat(400_000 / f.length));
+    vigilarDevuelto({ id: `g${++n}`, de: 'mailer-daemon@x.es', asunto: '', texto: f.repeat(400_000 / f.length) } as never);
+    expect(performance.now() - antes).toBeLessThan(1_000);
+  });
+
   it.each(['Voy a poner una denuncia', 'Os denunciaré ante la AEPD.', 'Lo he pasado a mi abogado', 'Tomaré acciones legales'])('la ve antes Legal: %s', (texto) => expect(es(texto)).toEqual({ conforme: 'legal' }));
 
   it.each([

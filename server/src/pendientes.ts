@@ -1153,8 +1153,8 @@ const DESTINOS: Record<string, string> = {
   dondominio_saldo: '/settings#dominios',
   system_backup_failed: '/settings#copias-panel',
   captacion_buzon_sin_leer: '/client-area#buzones',
-  // El panel de Nubimio lleva este enlace a su página, donde se reanuda.
-  envio_comercial: '/alerts#envio-comercial',
+  // El panel de Nubimio cambia este enlace por el de su página, donde se reanuda.
+  envio_comercial: '/client-area#envio-comercial',
   legal_emisor: '/client-area#documentos-legales',
   qonto_lectura_fallida: '/accounting?tab=ajustes#qonto',
   cpu_high: '/monitor',

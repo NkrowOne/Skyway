@@ -4033,6 +4033,10 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 | `PUT /api/captacion-admin/envio/servidor-nuevo` | Administrador: `{ ip }` del servidor aparte. Con `null`, ese servidor no envía. |
 | `GET /api/public/envio-comercial` | Sin clave: `{"estado":"en_marcha"}` o `{"estado":"detenido"}`, nada más. La pregunta el servidor aparte antes de cada envío; cualquier otra respuesta es para él «detenido». |
 
+En «Área de clientes», «Correos a negocios» dice si está en marcha y por qué se ha
+detenido, y permite detenerlo aunque la web no funcione. Reanudarlo está en el panel
+de Nubimio.
+
 Una parada avisa con una alerta crítica (`envio_comercial`), no se borra y nunca
 lleva quién escribió ni qué dijo. El mismo hecho no detiene dos veces. Pruebas:
 `server/test/envio-comercial.test.ts`.

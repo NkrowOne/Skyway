@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
+import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
@@ -49,6 +50,7 @@ export default function AreaClientesPage() {
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
         <BuzonesCaptacion />
+        <CorreosNegocios web={portal.data?.publicUrl} />
         <DocumentosLegales />
         <FirmaAutomatica />
         <CertificadosSupresion />
