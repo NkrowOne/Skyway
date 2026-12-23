@@ -3925,6 +3925,12 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
+- Las formas corteses de decir que no («no, muchas gracias», «ya tenemos quien nos
+  lleva la web», también en catalán, gallego y euskera) son frases enteras
+  (`RECHAZO_CORTES`) y solo valen si nada de lo demás que escribe puede ser
+  interés (`PUEDE_INTERESAR`). Las leen la IA o una persona, a propósito: las que
+  no son rotundas («de momento no», «no lo vemos») y las quejas («esto es spam»,
+  «no he pedido esto»), que hay que conocer.
 - Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
   lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
   (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
