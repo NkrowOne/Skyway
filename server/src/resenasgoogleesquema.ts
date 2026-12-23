@@ -13,6 +13,17 @@ export function crearTablasDeResenas(db: Database.Database): void {
       place_id TEXT NOT NULL,
       elegida_at INTEGER NOT NULL
     ) WITHOUT ROWID;
+    -- Prueba de que el cliente pidió mostrarlas y de los textos que se añaden a su
+    -- web: quién, cuándo y qué versión. Solo se añade; sin clave foránea, porque
+    -- sobrevive a la web (Legal).
+    CREATE TABLE IF NOT EXISTS resenas_google_peticiones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL,
+      service_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      textos_version TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
     -- La clave de Google Maps de cada web, limitada a su dominio. Cifrada (cifrarSecreto).
     CREATE TABLE IF NOT EXISTS resenas_google_claves (
       service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,

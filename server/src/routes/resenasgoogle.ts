@@ -8,12 +8,12 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { AltaError, rehacerCookies } from '../altaweb';
 import { requireAdmin, requireSession } from '../auth';
-import { listWorkspaceProjects } from '../db';
+import { listWorkspaceProjects, transaction } from '../db';
 import { FalloEnlace, placeIdDeEnlace } from '../enlacegoogle';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { rateLimit } from '../ratelimit';
 import {
-  CLAVE_MAPS_RE, RUTA_RESENAS, TOPE_DIARIO, enlaceDeFicha, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, quitarFicha, resenasParaLaWeb, usosDeHoy,
+  CLAVE_MAPS_RE, RUTA_RESENAS, TOPE_DIARIO, anotarPeticion, enlaceDeFicha, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, quitarFicha, resenasParaLaWeb, usosDeHoy,
   webDeLaCuenta, websConResenas,
 } from '../resenasgoogle';
 import type { ServiceRow } from '../types';
@@ -24,7 +24,8 @@ const FALLO: Record<FalloEnlace, string> = {
   sin_respuesta: 'Google no ha respondido. Vuelve a intentarlo en unos minutos.',
 };
 
-const enlaceSchema = z.object({ link: z.string().trim().min(1).max(3000) }).strict();
+/** `textsVersion`: la versión de los textos legales que el cliente tenía delante al guardar. */
+const enlaceSchema = z.object({ link: z.string().trim().min(1).max(3000), textsVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
 const claveSchema = z.object({ key: z.string().trim().regex(CLAVE_MAPS_RE, 'La clave de Google Maps empieza por «AIza» y tiene 39 caracteres.') }).strict();
 
 /** El aviso de cookies sigue a las reseñas. Si no se puede cambiar ahora, nada de Google se carga sin permiso: no es un error de quien lo pide. */
@@ -75,7 +76,10 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
     // Se ha esperado a Google: la web puede haberse eliminado mientras tanto.
     if (!suya(req)) return portalError(reply, 404, 'not_found', 'Esta web no muestra reseñas de Google.');
     const anterior = fichaDe(web.id);
-    guardarFicha(web.id, r.placeId);
+    transaction(() => {
+      guardarFicha(web.id, r.placeId);
+      anotarPeticion({ workspaceId: req.portalWorkspace!.id, serviceId: web.id, userId: req.portalUser!.id, textos: body.data.textsVersion });
+    });
     try {
       // Sin su aviso de cookies, la web no puede enseñar nada de Google.
       await rehacerCookies(web.id);
