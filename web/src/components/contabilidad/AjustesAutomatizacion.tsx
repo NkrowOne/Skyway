@@ -258,7 +258,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
               invalido={invalido}
               onGuardar={() => guardar.mutate()}
               onDescartar={descartar}
-              nota="El plazo de pago se aplica a las facturas que se emitan a partir de ahora. Al cobrarse una factura vencida, el servicio se reactiva automáticamente; en las cuentas ya canceladas solo vuelven la web y el correo."
+              nota="El plazo se aplica a las facturas que se emitan a partir de ahora. Al cobrarse una factura vencida, el servicio se reactiva automáticamente; en una cuenta cancelada, solo la web y el correo."
             />
           </>
         )}

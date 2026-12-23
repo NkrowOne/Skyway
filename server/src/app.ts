@@ -15,6 +15,7 @@ import { anotarTokenAdministrador } from './agentesrelevo';
 import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
+import { asegurarEnDisco } from './db';
 import { authRoutes, estadoDeSesion } from './routes/auth';
 import { admiteSesionInicial, paginaConSesion } from './sesioninicial';
 import { connectorRoutes } from './routes/connectors';
@@ -382,6 +383,20 @@ export function buildApp(): FastifyInstance {
   // repetirlo da la misma respuesta, no otro cargo ni otro correo al cliente.
   app.addHook('preValidation', admitirEnvio);
   app.addHook('onSend', anotarEnvio);
+
+  // Lo que se contesta como hecho ya está en el disco. Si el disco falla, el
+  // cambio está guardado igualmente y la respuesta sale: se anota. Sin
+  // promesas, como `anotarEnvio`: Fastify seguiría hasta el manejador tras un 401.
+  app.addHook('onSend', (req, _reply, _cuerpo, seguir) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      try {
+        asegurarEnDisco();
+      } catch (err) {
+        req.log.error({ err }, 'No se ha podido confirmar la escritura en el disco');
+      }
+    }
+    seguir();
+  });
 
   // Fastify 5 tipa el error como `unknown`; lo que llega aquí es lo que lanzan
   // las rutas y el propio Fastify, y se trata igual que antes.

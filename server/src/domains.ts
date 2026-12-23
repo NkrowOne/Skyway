@@ -264,7 +264,7 @@ export function clasificarDns(domain: string, resolvedIps: string[], expectedIp:
         message:
           `El registro A apunta a este servidor, pero el dominio tiene también una dirección IPv6 (${ajenas.join(', ')}) que no es de este servidor: ` +
           'elimina ese registro AAAA o los visitantes con IPv6 y Let\'s Encrypt seguirán llegando allí' +
-          (ipv6 ? '.' : ' (si es la IPv6 de este servidor, indícala en Ajustes → Dominios).'),
+          (ipv6 ? '.' : ' (si es la IPv6 de este servidor, indícala en Ajustes → Dominios y TLS).'),
       };
     }
     return {
@@ -291,7 +291,7 @@ export function clasificarDns(domain: string, resolvedIps: string[], expectedIp:
       resolvedIps,
       ...conV6,
       expectedIp,
-      message: `No se conoce la IP de este servidor para compararla con ${resolvedIps.join(', ')}: configúrala en Ajustes → Dominios.`,
+      message: `No se conoce la IP de este servidor para compararla con ${resolvedIps.join(', ')}: configúrala en Ajustes → Dominios y TLS.`,
     };
   }
 

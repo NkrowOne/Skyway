@@ -37,7 +37,7 @@ const DIA_MS = 24 * 60 * 60_000;
  * manual), o null si se puede. Las cantidades se suman por producto y por tipo:
  * repartir 20 líneas de una unidad no sortea el tope.
  */
-function motivoSinPresupuestoAutomatico(ws: WorkspaceRow, items: { productId: string; qty: number }[]): string | null {
+export function motivoSinPresupuestoAutomatico(ws: WorkspaceRow, items: { productId: string; qty: number }[]): string | null {
   const porTipo = new Map<ProvisionKind, number>();
   const porProducto = new Map<string, number>();
   for (const i of items) {

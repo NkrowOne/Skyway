@@ -100,7 +100,7 @@ export function CorreoTab({ workspaceId, isAdmin }: { workspaceId: string; isAdm
           action={
             isAdmin ? (
               sinMailway ? (
-                <Link to="/settings" className="text-sm font-medium text-acc-soft hover:underline">
+                <Link to="/settings#mailway" className="text-sm font-medium text-acc-soft hover:underline">
                   Ir a Ajustes
                 </Link>
               ) : (

@@ -36,6 +36,7 @@ import {
   reservarPorConfirmar,
 } from './confirmaciones';
 import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import { lecturaDeCobros } from './cobroporconfirmar';
 import { cobrosRetiradosDe } from './cobroretirado';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
@@ -2659,6 +2660,9 @@ async function paymentRemindersTick(now: number): Promise<void> {
       }
       const c = acceptedContent(q);
       if (!pago.iban || !EMAIL_RE.test(c.email)) continue;
+      const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+      // Pudo pagar con el servidor parado: no se le reclama hasta haber leído los cobros.
+      if (lecturaDeCobros(factura ? [factura] : [], now) === 'esperar') continue;
       // Se cuenta ANTES de enviar: un tick que se solape no manda dos.
       if (negocioRun('UPDATE quotes SET payment_reminders = payment_reminders + 1, payment_reminder_at = ? WHERE id = ? AND payment_reminders = ? AND paid_at IS NULL', now, q.id, q.payment_reminders) !== 1) continue;
       const url = quotePublicUrl(q);

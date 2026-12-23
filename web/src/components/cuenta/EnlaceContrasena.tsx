@@ -12,7 +12,7 @@ export function mensajeErrorEnlace(err: unknown): string {
     case 'forbidden':
       return 'Solo un administrador puede enviar el enlace a otro propietario.';
     case 'panel_url_missing':
-      return 'Falta la dirección pública del panel. Indícala en Ajustes → Área de clientes para poder enviar enlaces.';
+      return 'Falta la dirección pública del panel. Indícala en Área de clientes → Conexión con la web pública para poder enviar enlaces.';
   }
   if (err.status === 429) return 'Se han enviado demasiados enlaces a este usuario. Espera una hora antes de volver a intentarlo.';
   return err.message || 'No se ha podido enviar el enlace.';
@@ -33,7 +33,7 @@ export function useEnlaceContrasena(workspaceId: string, isAdmin: boolean) {
         ? toast(`Enlace enviado a ${member.email}`, 'ok')
         : toast(
             isAdmin
-              ? 'No se ha enviado el enlace: el panel no tiene configurado el envío de correo. Configúralo en Ajustes.'
+              ? 'No se ha enviado el enlace: el panel no tiene configurado el envío de correo. Configúralo en Ajustes → Correo saliente.'
               : 'No se ha enviado el enlace: el panel no tiene configurado el envío de correo. Solicítalo a la administración.',
             'err',
           ),

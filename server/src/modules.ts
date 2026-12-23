@@ -38,7 +38,7 @@ export const MODULES: ModuleDef[] = [
   { key: 'replicas', label: 'Escalado horizontal', description: 'Varias réplicas por servicio con balanceo automático.', group: 'Cómputo' },
   { key: 'domains', label: 'Dominios y TLS', description: 'Dominios propios con certificado automático vía Traefik.', group: 'Red' },
   { key: 'status_page', label: 'Página de estado', description: 'Dashboard público de disponibilidad compartible por enlace.', group: 'Red' },
-  { key: 'github', label: 'Conectores de GitHub', description: 'Conectar cuentas de GitHub para desplegar repos privados del cliente.', group: 'Red' },
+  { key: 'github', label: 'Cuentas de GitHub', description: 'Conectar cuentas de GitHub para desplegar repos privados del cliente.', group: 'Red' },
   { key: 'mail', label: 'Correo', description: 'Dominios de correo y buzones en Mailway, y su conexión con los servicios del proyecto.', group: 'Red' },
 ];
 

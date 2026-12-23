@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, CloudUpload, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, Cloud, CloudUpload, Globe, HardDrive, KeyRound, Mail, Network, ScrollText, Search, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
+import CopiasPanel from '../components/ajustes/CopiasPanel';
+import CuentasGithub from '../components/ajustes/CuentasGithub';
+import { PESTANAS_AJUSTES } from '../components/ajustes/pestanas';
+import { PaginaPestanas, PanelPestana } from '../components/ajustes/PaginaPestanas';
+import { ErrPill, OkPill, Plegado, SettingsSection } from '../components/ajustes/Seccion';
+import Sistema from '../components/ajustes/Sistema';
 import RegistrosContenedores from '../components/RegistrosContenedores';
 import ClavesAgentes from '../components/ClavesAgentes';
 import CloudflareSettings from '../components/CloudflareSettings';
 import ResenasGoogleSettings from '../components/ResenasGoogleSettings';
-import DominiosSettings from '../components/DominiosSettings';
+import DominiosSettings, { ComprobarDominio } from '../components/DominiosSettings';
 import CopiasExternas from '../components/CopiasExternas';
 import GithubAppPanel from '../components/GithubAppPanel';
 import CorreoSaliente from '../components/CorreoSaliente';
@@ -17,16 +23,9 @@ import OrphanData from '../components/OrphanData';
 import { useAncla } from '../components/useAncla';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
-import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
+import { Button, EditorBar, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
 import type { Conexion } from '../conexiones';
-import { DockerUsage, GithubConnector, SystemInfo } from '../types';
-import { cx, fmtBytes, fmtDateTime, fmtNum, timeAgo } from '../utils';
-
-interface SystemBackup {
-  file: string;
-  size: number;
-  createdAt: number;
-}
+import { cx } from '../utils';
 
 interface Settings {
   rootDomain: string | null;
@@ -43,94 +42,12 @@ interface Settings {
   alertDiscordUrl: string | null;
   alertTelegramChat: string | null;
   alertGithubRepo: string | null;
-  keepImages: string | null;
 }
 
 /** Correo con el que Traefik se registra en Let's Encrypt (del .env del servidor). */
 interface TraefikAcme {
   status: 'ok' | 'missing' | 'invalid' | 'unknown';
   email: string | null;
-}
-
-function OkPill({ label, dot }: { label: string; dot?: boolean }) {
-  return (
-    <Chip size="sm" tone="ok" dot={dot} icon={dot ? undefined : <CheckCircle2 size={10} aria-hidden />}>
-      {label}
-    </Chip>
-  );
-}
-
-function ErrPill({ label }: { label: string }) {
-  return (
-    <Chip size="sm" tone="err" dot>
-      {label}
-    </Chip>
-  );
-}
-
-function SettingsSection({
-  id,
-  icon,
-  iconClass,
-  title,
-  description,
-  aside,
-  pending,
-  children,
-}: {
-  /** Ancla para enlazar la sección desde otra pantalla (`/settings#github`). */
-  id?: string;
-  icon: React.ReactNode;
-  iconClass: string;
-  title: string;
-  description: React.ReactNode;
-  aside?: React.ReactNode;
-  /**
-   * Hay cambios en esta sección que esperan al botón «Guardar ajustes».
-   *
-   * En la página conviven secciones que guardan con la barra inferior y otras
-   * de acción inmediata (App de GitHub, copias, liberar espacio). Sin esta
-   * marca no se sabía cuál era cuál: se editaba un umbral y no pasaba nada.
-   */
-  pending?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <section id={id} className="card scroll-mt-6 p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
-        <div>
-          {/* El icono anota el título a escala de texto; el tono aporta el matiz semántico. */}
-          <h2 className="flex items-center gap-2 text-base font-semibold">
-            <span aria-hidden className={cx('[&>svg]:block', iconClass)}>
-              {icon}
-            </span>
-            {title}
-            {pending && (
-              <span
-                className="pulse-soft h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
-                title="Cambios pendientes de guardar"
-                aria-label="Cambios pendientes de guardar"
-                role="img"
-              />
-            )}
-          </h2>
-          <p className="mt-1 text-xs text-subtle">{description}</p>
-        </div>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function StatTile({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div className="rounded-lg border border-line bg-bg px-3.5 py-3">
-      <p className="text-xs text-subtle">{label}</p>
-      <p className="tnum mt-0.5 text-sm font-semibold">{value}</p>
-      <p className="mt-px text-xs text-sub">{sub}</p>
-    </div>
-  );
 }
 
 /**
@@ -206,73 +123,13 @@ export default function SettingsPage() {
 
   const settings = useQuery({
     queryKey: ['settings'],
-    queryFn: () =>
-      api.get<{ settings: Settings; traefikAcme?: TraefikAcme; defaults?: { keepImages: number } }>('/settings'),
-  });
-  // Versiones por servicio cuya imagen se conserva: se guarda aparte, con su botón.
-  const [keepImages, setKeepImages] = useState('');
-  const saveKeepImages = useMutation({
-    mutationFn: () => api.put('/settings', { keepImages: keepImages.trim() }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings'] });
-      toast('Ajuste guardado', 'ok');
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-  const system = useQuery({
-    queryKey: ['system'],
-    queryFn: () => api.get<SystemInfo>('/system'),
+    queryFn: () => api.get<{ settings: Settings; traefikAcme?: TraefikAcme }>('/settings'),
   });
 
   const serverIpInfo = useQuery({
     queryKey: ['serverIp'],
     queryFn: () => api.get<{ ip: string | null; source: string | null }>('/domains/server-ip'),
     staleTime: 300_000,
-  });
-
-  const dockerUsage = useQuery({
-    queryKey: ['dockerUsage'],
-    queryFn: () => api.get<DockerUsage>('/system/docker-usage'),
-    // Sin esperar a `system`: solo se deja de pedir si dice que no hay Docker.
-    enabled: system.data?.docker !== false,
-    staleTime: 60_000,
-    retry: false,
-  });
-
-  const prune = useMutation({
-    mutationFn: () => api.post<{ reclaimed: string }>('/system/prune'),
-    onSuccess: (res) => {
-      toast(`Espacio liberado: ${res.reclaimed}`, 'ok');
-      queryClient.invalidateQueries({ queryKey: ['dockerUsage'] });
-      queryClient.invalidateQueries({ queryKey: ['system'] });
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-
-  const sysBackups = useQuery({
-    queryKey: ['systemBackups'],
-    queryFn: () => api.get<{ backups: SystemBackup[]; retention: number }>('/system/backups'),
-  });
-
-  const createSysBackup = useMutation({
-    mutationFn: () => api.post<{ backup: SystemBackup }>('/system/backups'),
-    onSuccess: (res) => {
-      toast(`Copia creada: ${res.backup.file}`, 'ok');
-      queryClient.invalidateQueries({ queryKey: ['systemBackups'] });
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-
-  // Copia pendiente de confirmar el borrado: es irreversible y el icono va pegado al de descargar.
-  const [backupToDelete, setBackupToDelete] = useState<SystemBackup | null>(null);
-  const deleteSysBackup = useMutation({
-    mutationFn: (file: string) => api.del(`/system/backups/${encodeURIComponent(file)}`),
-    onSuccess: () => {
-      setBackupToDelete(null);
-      toast('Copia eliminada', 'ok');
-      queryClient.invalidateQueries({ queryKey: ['systemBackups'] });
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
   });
 
   /*
@@ -300,7 +157,6 @@ export default function SettingsPage() {
     sync('alertDiscordUrl', setDiscordUrl);
     sync('alertTelegramChat', setTelegramChat);
     sync('alertGithubRepo', setGithubRepo);
-    sync('keepImages', setKeepImages);
     prevServerRef.current = s;
   }, [settings.data]);
 
@@ -398,22 +254,6 @@ export default function SettingsPage() {
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  // Control central de los conectores por proyecto (los tokens de los clientes).
-  const connectors = useQuery({
-    queryKey: ['connectors', 'all'],
-    queryFn: () => api.get<{ connectors: GithubConnector[] }>('/connectors'),
-  });
-  const [connectorToRevoke, setConnectorToRevoke] = useState<GithubConnector | null>(null);
-  const revokeConnector = useMutation({
-    mutationFn: (id: string) => api.del(`/connectors/${id}`),
-    onSuccess: () => {
-      setConnectorToRevoke(null);
-      toast('Conector revocado', 'ok');
-      queryClient.invalidateQueries({ queryKey: ['connectors'] });
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-
   const testGithub = async () => {
     setGithubTesting(true);
     setGithubTest(null);
@@ -443,180 +283,269 @@ export default function SettingsPage() {
     }
   };
 
-  const sys = system.data;
   /*
    * El formulario solo existe con los ajustes cargados. Si la consulta falla y
    * se pintara igual, saldría vacío y «Guardar» machacaría la configuración
    * real con campos en blanco.
    */
   const settingsReady = !!settings.data;
+  const sinAjustes = settings.isLoading ? (
+    <Skeleton className="h-52 w-full rounded-xl" />
+  ) : (
+    <div className="card">
+      <ErrorState title="No se han podido cargar los ajustes" error={settings.error} onRetry={() => settings.refetch()} retrying={settings.isFetching} />
+    </div>
+  );
 
   return (
-    <div className="mx-auto flex max-w-[780px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
-      <div className="mb-2">
-        <h1 className="text-2xl font-semibold">Ajustes</h1>
-        <p className="mt-1.5 text-sm text-sub">
-          Dominios, claves, avisos y mantenimiento del servidor.{' '}
-          <Link to="/connections" className="tap font-medium text-acc-soft hover:underline">
-            Estado de las conexiones
-          </Link>
-        </p>
-      </div>
-
-      {settings.isLoading && (
-        <div aria-busy className="flex flex-col gap-5">
-          <Skeleton className="h-52 w-full rounded-xl" />
-          <Skeleton className="h-40 w-full rounded-xl" />
-        </div>
-      )}
-
-      {settings.isError && !settings.data && (
-        <div className="card">
-          <ErrorState
-            title="No se han podido cargar los ajustes"
-            error={settings.error}
-            onRetry={() => settings.refetch()}
-            retrying={settings.isFetching}
-          />
-        </div>
-      )}
-
-      {settingsReady && (
-        <SettingsSection
-          id="dominios-tls"
-          icon={<Globe size={15} />}
-          iconClass="text-info"
-          title="Dominios y TLS"
-          description="Subdominios por servicio y certificados automáticos"
-          pending={pending.domains}
-        >
-          <div className="flex flex-col gap-3.5">
-            <Field
-              label="Dominio raíz"
-              hint={
-                <>
-                  Requiere un registro A comodín <span className="font-mono">*.tudominio</span> apuntando a la IP del servidor.
-                </>
-              }
-            >
-              <input className="input" placeholder="apps.midominio.com" value={rootDomain} onChange={(e) => setRootDomain(e.target.value)} />
-            </Field>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <PaginaPestanas
+      titulo="Ajustes"
+      acciones={
+        <Link to="/connections" className="tap text-sm font-medium text-acc-soft hover:underline">
+          Estado de las conexiones
+        </Link>
+      }
+      pestanas={PESTANAS_AJUSTES}
+    >
+      <PanelPestana clave="dominios">
+        {settingsReady ? (
+          <SettingsSection
+            id="dominios-tls"
+            icon={<Globe size={15} />}
+            iconClass="text-info"
+            title="Dominios y TLS"
+            description="Subdominios por servicio y certificados automáticos"
+            pending={pending.domains}
+          >
+            <div className="flex flex-col gap-3.5">
               <Field
-                label="Correo electrónico para Let's Encrypt"
-                hint="Activa HTTPS en los dominios."
-              >
-                <input
-                  className="input"
-                  type="email"
-                  placeholder="usuario@dominio.com"
-                  value={letsencryptEmail}
-                  onChange={(e) => setLetsencryptEmail(e.target.value)}
-                />
-              </Field>
-              <Field
-                label={
+                label="Dominio raíz"
+                hint={
                   <>
-                    IP pública del servidor {serverIpInfo.data?.ip && !serverIp && <OkPill label="autodetectada" />}
+                    Requiere un registro A comodín <span className="font-mono">*.tudominio</span> apuntando a la IP del servidor.
                   </>
                 }
-                hint={
-                  serverIpInfo.data?.ip
-                    ? `Detectada: ${serverIpInfo.data.ip}. Indícala solo si es incorrecta; se utiliza para verificar los DNS.`
-                    : 'No se ha podido detectar automáticamente. Indícala para verificar los DNS de tus dominios.'
-                }
               >
-                <input
-                  className="input font-mono text-xs"
-                  placeholder={serverIpInfo.data?.ip ?? '203.0.113.10'}
-                  value={serverIp}
-                  onChange={(e) => setServerIp(e.target.value)}
-                />
+                <input className="input" placeholder="apps.midominio.com" value={rootDomain} onChange={(e) => setRootDomain(e.target.value)} />
               </Field>
-              <Field
-                label="IPv6 pública del servidor (opcional)"
-                hint="Solo si Traefik la atiende. Sin ella, un registro AAAA se considera del hosting anterior."
-              >
-                <input
-                  className="input font-mono text-xs"
-                  placeholder="2001:db8::10"
-                  value={serverIpv6}
-                  onChange={(e) => setServerIpv6(e.target.value)}
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field
+                  label="Correo electrónico para Let's Encrypt"
+                  hint="Activa HTTPS en los dominios."
+                >
+                  <input
+                    className="input"
+                    type="email"
+                    placeholder="usuario@dominio.com"
+                    value={letsencryptEmail}
+                    onChange={(e) => setLetsencryptEmail(e.target.value)}
+                  />
+                </Field>
+                <Field
+                  label={
+                    <>
+                      IP pública del servidor {serverIpInfo.data?.ip && !serverIp && <OkPill dot label="Detectada" />}
+                    </>
+                  }
+                  hint={
+                    serverIpInfo.data?.ip
+                      ? `Detectada: ${serverIpInfo.data.ip}. Indícala solo si es incorrecta; se utiliza para verificar los DNS.`
+                      : 'No se ha podido detectar automáticamente. Indícala para verificar los DNS de tus dominios.'
+                  }
+                >
+                  <input
+                    className="input font-mono text-xs"
+                    placeholder={serverIpInfo.data?.ip ?? '203.0.113.10'}
+                    value={serverIp}
+                    onChange={(e) => setServerIp(e.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="IPv6 pública del servidor (opcional)"
+                  hint="Solo si Traefik la atiende. Sin ella, un registro AAAA se considera del hosting anterior."
+                >
+                  <input
+                    className="input font-mono text-xs"
+                    placeholder="2001:db8::10"
+                    value={serverIpv6}
+                    onChange={(e) => setServerIpv6(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <AvisoAcme acme={settings.data?.traefikAcme} activado={!!settings.data?.settings.letsencryptEmail} />
+            </div>
+          </SettingsSection>
+        ) : (
+          sinAjustes
+        )}
+
+        <SettingsSection
+          id="cloudflare"
+          icon={<Cloud size={15} />}
+          iconClass="text-warn"
+          title="Cloudflare (DNS automático)"
+          description="Configuración automática del DNS de los dominios nuevos, sin modificar los registros existentes."
+        >
+          <CloudflareSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="dominios"
+          icon={<Globe size={15} />}
+          iconClass="text-acc-soft"
+          title="Compra de dominios"
+          description="Compra de los dominios ya pagados, a nombre del cliente: los .com en Cloudflare y los .es en Dondominio."
+        >
+          <DominiosSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="comprobar-dominio"
+          icon={<Search size={15} />}
+          iconClass="text-info"
+          title="Comprobar disponibilidad"
+          description="Consulta si un dominio está libre y cuánto cuesta el primer año."
+        >
+          <ComprobarDominio />
+        </SettingsSection>
+      </PanelPestana>
+
+      <PanelPestana clave="correo">
+        <SettingsSection
+          id="mailway"
+          icon={<Mail size={15} />}
+          iconClass="text-acc-soft"
+          title="Correo (Mailway)"
+          description="Dominios y buzones de los clientes."
+        >
+          <MailwaySettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="correo"
+          icon={<Mail size={15} />}
+          iconClass="text-acc-soft"
+          title="Correo saliente"
+          description="Envío de los presupuestos, las facturas, los accesos y los avisos a los clientes."
+        >
+          <CorreoSaliente />
+        </SettingsSection>
+
+        {settingsReady ? (
+          <SettingsSection
+            id="avisos"
+            icon={<BellRing size={15} />}
+            iconClass="text-warn"
+            title="Canal de avisos"
+            description="Avisos fuera del panel: caídas, reinicios y consumo alto."
+            pending={pending.alerts}
+          >
+            {/* Tres columnas a 360px dejaban los campos en ~90px, sin sitio para el rótulo. */}
+            <div className="mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label="Umbral CPU (%)" hint="Por defecto, 90">
+                <input className="input tnum" type="number" min={10} max={100} placeholder="90" value={cpuPct} onChange={(e) => setCpuPct(e.target.value)} />
+              </Field>
+              <Field label="Umbral RAM (%)" hint="Por defecto, 90">
+                <input className="input tnum" type="number" min={10} max={100} placeholder="90" value={memPct} onChange={(e) => setMemPct(e.target.value)} />
+              </Field>
+              <Field label="Sostenido (min)" hint="Por defecto, 5">
+                <input className="input tnum" type="number" min={1} max={120} placeholder="5" value={sustainMin} onChange={(e) => setSustainMin(e.target.value)} />
               </Field>
             </div>
-            <AvisoAcme acme={settings.data?.traefikAcme} activado={!!settings.data?.settings.letsencryptEmail} />
-          </div>
+            {/* Discord y Telegram primero: son los destinos que casi todo el mundo usa.
+                El webhook genérico queda plegado para no ocupar el sitio de los otros dos. */}
+            <div className="flex flex-col gap-3">
+              <Field label="Webhook de Discord" hint="Canal → Ajustes → Integraciones → Webhooks">
+                <input
+                  className="input font-mono text-xs"
+                  placeholder="https://discord.com/api/webhooks/…"
+                  value={discordUrl}
+                  onChange={(e) => setDiscordUrl(e.target.value)}
+                />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field
+                  label={<>Token del bot de Telegram {settings.data?.settings.hasTelegramToken && <OkPill dot label="Configurado" />}</>}
+                  hint={settings.data?.settings.hasTelegramToken ? undefined : 'Crea un bot con @BotFather'}
+                >
+                  <input
+                    className="input font-mono text-xs"
+                    type="password"
+                    placeholder={settings.data?.settings.hasTelegramToken ? '••••••••  (escribe para reemplazar)' : '123456:ABC…'}
+                    value={telegramToken}
+                    onChange={(e) => setTelegramToken(e.target.value)}
+                  />
+                </Field>
+                <Field label="Chat ID de Telegram" hint="Tu ID o el de un grupo (@userinfobot)">
+                  <input
+                    className="input font-mono text-xs"
+                    placeholder="-100123456789"
+                    value={telegramChat}
+                    onChange={(e) => setTelegramChat(e.target.value)}
+                  />
+                </Field>
+              </div>
+              {/* Encargos a Programación: cada aviso crítico o de atención abre una
+                  incidencia con su arreglo propuesto. Plegado si no está configurado. */}
+              <Plegado titulo="Incidencias de GitHub" abierto={!!githubRepo}>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Repositorio privado" hint="Cada aviso abre una incidencia.">
+                    <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
+                  </Field>
+                  <Field
+                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill dot label="Configurada" />}</>}
+                    hint={settings.data?.settings.hasGithubIssuesToken ? undefined : 'De grano fino, solo para ese repositorio, con Issues de lectura y escritura y con caducidad'}
+                  >
+                    <input
+                      className="input font-mono text-xs"
+                      type="password"
+                      placeholder={settings.data?.settings.hasGithubIssuesToken ? '••••••••  (escribe para reemplazar)' : 'github_pat_…'}
+                      value={githubIssuesToken}
+                      onChange={(e) => setGithubIssuesToken(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              </Plegado>
+              {/* Abierto si ya hay uno configurado: plegar un campo con valor lo escondería. */}
+              <Plegado titulo="Otro destino (webhook JSON)" abierto={!!webhookUrl}>
+                <Field label="URL del webhook (POST JSON)" hint="Para n8n, Zapier o un endpoint propio">
+                  <input className="input font-mono text-xs" placeholder="https://…" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
+                </Field>
+              </Plegado>
+            </div>
+            <div className="mt-3.5 flex justify-end">
+              <Button variant="secondary" size="sm" onClick={testChannels} loading={testing}>
+                Enviar notificación de prueba
+              </Button>
+            </div>
+          </SettingsSection>
+        ) : (
+          sinAjustes
+        )}
+      </PanelPestana>
+
+      <PanelPestana clave="claves">
+        <SettingsSection
+          id="github"
+          icon={<ModuleLogo kind="github" size={15} />}
+          iconClass="text-txt"
+          title="GitHub"
+          description="Método recomendado: se instala una vez por cuenta y no caduca."
+        >
+          <GithubAppPanel />
         </SettingsSection>
-      )}
 
-      {/* Fuera del bloque de ajustes cargados, como GitHub y Mailway: tiene su
-          propia consulta y su propio botón (el token solo se escribe). */}
-      <SettingsSection
-        id="cloudflare"
-        icon={<Cloud size={15} />}
-        iconClass="text-warn"
-        title="Cloudflare (DNS automático)"
-        description="Configuración automática del DNS de los dominios nuevos, sin modificar los registros existentes."
-      >
-        <CloudflareSettings />
-      </SettingsSection>
+        <SettingsSection
+          id="github-clientes"
+          icon={<ModuleLogo kind="github" size={15} />}
+          iconClass="text-txt"
+          title="Cuentas de GitHub de los clientes"
+          description="Conectadas por los clientes a sus proyectos. Sus servicios las utilizan en lugar del token global."
+        >
+          <CuentasGithub />
+        </SettingsSection>
 
-      <SettingsSection
-        id="resenas-google"
-        icon={<Star size={15} />}
-        iconClass="text-warn"
-        title="Reseñas de Google"
-        description="Clave de Google Maps de cada web que muestra sus reseñas."
-      >
-        <ResenasGoogleSettings />
-      </SettingsSection>
-
-      {/* Compra de dominios tras el cobro y buzón de respuestas: sus propios botones. */}
-      <SettingsSection
-        id="dominios"
-        icon={<Globe size={15} />}
-        iconClass="text-acc-soft"
-        title="Dominios"
-        description="Compra de los dominios ya pagados, a nombre del cliente: los .com en Cloudflare y los .es en Dondominio."
-      >
-        <DominiosSettings />
-      </SettingsSection>
-
-      <SettingsSection
-        id="github"
-        icon={<ModuleLogo kind="github" size={15} />}
-        iconClass="text-txt"
-        title="GitHub"
-        description="Método recomendado: se instala una vez por cuenta y no caduca."
-      >
-        <GithubAppPanel />
-      </SettingsSection>
-
-      {/* Fuera del bloque de ajustes cargados, como GitHub: tiene sus propias
-          consultas y así el enlace /settings#mailway encuentra la sección al entrar. */}
-      <SettingsSection
-        id="mailway"
-        icon={<Mail size={15} />}
-        iconClass="text-acc-soft"
-        title="Correo (Mailway)"
-        description="Dominios y buzones de los clientes."
-      >
-        <MailwaySettings />
-      </SettingsSection>
-
-      <SettingsSection
-        id="correo"
-        icon={<Mail size={15} />}
-        iconClass="text-acc-soft"
-        title="Correo saliente"
-        description="Envío de los presupuestos, las facturas, los accesos y los avisos a los clientes."
-      >
-        <CorreoSaliente />
-      </SettingsSection>
-
-      {settingsReady && (
-        <>
+        {settingsReady ? (
           <SettingsSection
             id="github-token"
             icon={<KeyRound size={15} />}
@@ -627,7 +556,7 @@ export default function SettingsPage() {
                 Alternativa a la App: un token personal con permiso <span className="font-mono">repo</span>. Caduca.
               </>
             }
-            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill label="Conectado" /> : undefined}
+            aside={settings.data?.settings.hasGithubToken ? falloDelToken ? <ErrPill label="Con error" /> : <OkPill dot label="Conectado" /> : undefined}
             pending={pending.github}
           >
             <Field label="Token de GitHub" hint={falloDelToken ? <span className="text-err">{falloDelToken}</span> : 'Lo utilizan los servicios sin conexión propia.'}>
@@ -693,465 +622,97 @@ export default function SettingsPage() {
                 </Button>
               )}
             </div>
-
-            <div className="mt-5 border-t border-line pt-4">
-              <h3 className="text-xs font-semibold">Cuentas de GitHub de los clientes</h3>
-              <p className="mt-1 text-xs text-subtle">
-                Conectadas por los clientes a sus proyectos. Sus servicios las utilizan en lugar del token global.
-              </p>
-              {connectors.isLoading ? (
-                <Skeleton className="mt-3 h-12 w-full rounded-lg" />
-              ) : connectors.isError ? (
-                <ErrorState
-                  compact
-                  className="mt-3 rounded-lg border border-dashed border-line"
-                  title="No se han podido cargar los conectores"
-                  error={connectors.error}
-                  onRetry={() => connectors.refetch()}
-                  retrying={connectors.isFetching}
-                />
-              ) : (connectors.data?.connectors.length ?? 0) === 0 ? (
-                <p className="mt-3 rounded-lg border border-dashed border-line px-3.5 py-3.5 text-center text-xs text-subtle">
-                  Todavía ningún cliente ha conectado una cuenta.
-                </p>
-              ) : (
-                <div className="mt-3 overflow-hidden rounded-lg border border-line">
-                  {connectors.data!.connectors.map((c) => (
-                    <div key={c.id} className="flex items-center gap-3 border-b border-line/60 bg-bg px-3.5 py-2 text-xs last:border-b-0">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate">
-                          <span className="font-medium">{c.project_name}</span>
-                          {c.project_client ? <span className="text-subtle"> · {c.project_client}</span> : ''}
-                          <span className="text-sub">, {c.name} </span>
-                          <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
-                        </p>
-                        <p className="mt-px truncate text-xs text-subtle">
-                          conectado por {c.created_by} · {timeAgo(c.created_at)}
-                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin uso'}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setConnectorToRevoke(c)}
-                        className="rounded-md p-1 text-subtle transition-colors hover:bg-err/10 hover:text-err max-sm:p-2.5"
-                        title="Revocar conector"
-                        aria-label="Revocar conector"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </SettingsSection>
+        ) : (
+          sinAjustes
+        )}
 
-          <ConfirmModal
-            open={!!connectorToRevoke}
-            onClose={() => setConnectorToRevoke(null)}
-            onConfirm={() => connectorToRevoke && revokeConnector.mutate(connectorToRevoke.id)}
-            title="Revocar conector"
-            message={`«${connectorToRevoke?.name}» (@${connectorToRevoke?.gh_login}) de «${connectorToRevoke?.project_name}» dejará de utilizarse: sus servicios pasarán a usar el token global en el próximo despliegue.`}
-            confirmLabel="Revocar"
-            loading={revokeConnector.isPending}
-          />
-
-          <SettingsSection
-            id="avisos"
-            icon={<BellRing size={15} />}
-            iconClass="text-warn"
-            title="Canal de avisos"
-            description="Avisos fuera del panel: caídas, reinicios y consumo alto."
-            pending={pending.alerts}
-          >
-            {/* Tres columnas a 360px dejaban los campos en ~90px, sin sitio para el rótulo. */}
-            <div className="mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label="Umbral CPU (%)" hint="Por defecto, 90">
-                <input className="input tnum" type="number" min={10} max={100} placeholder="90" value={cpuPct} onChange={(e) => setCpuPct(e.target.value)} />
-              </Field>
-              <Field label="Umbral RAM (%)" hint="Por defecto, 90">
-                <input className="input tnum" type="number" min={10} max={100} placeholder="90" value={memPct} onChange={(e) => setMemPct(e.target.value)} />
-              </Field>
-              <Field label="Sostenido (min)" hint="Por defecto, 5">
-                <input className="input tnum" type="number" min={1} max={120} placeholder="5" value={sustainMin} onChange={(e) => setSustainMin(e.target.value)} />
-              </Field>
-            </div>
-            {/* Discord y Telegram primero: son los destinos que casi todo el mundo usa.
-                El webhook genérico queda plegado para no ocupar el sitio de los otros dos. */}
-            <div className="flex flex-col gap-3">
-              <Field label="Webhook de Discord" hint="Canal → Ajustes → Integraciones → Webhooks">
-                <input
-                  className="input font-mono text-xs"
-                  placeholder="https://discord.com/api/webhooks/…"
-                  value={discordUrl}
-                  onChange={(e) => setDiscordUrl(e.target.value)}
-                />
-              </Field>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field
-                  label={<>Token del bot de Telegram {settings.data?.settings.hasTelegramToken && <OkPill label="configurado" />}</>}
-                  hint={settings.data?.settings.hasTelegramToken ? undefined : 'Crea un bot con @BotFather'}
-                >
-                  <input
-                    className="input font-mono text-xs"
-                    type="password"
-                    placeholder={settings.data?.settings.hasTelegramToken ? '••••••••  (escribe para reemplazar)' : '123456:ABC…'}
-                    value={telegramToken}
-                    onChange={(e) => setTelegramToken(e.target.value)}
-                  />
-                </Field>
-                <Field label="Chat ID de Telegram" hint="Tu ID o el de un grupo (@userinfobot)">
-                  <input
-                    className="input font-mono text-xs"
-                    placeholder="-100123456789"
-                    value={telegramChat}
-                    onChange={(e) => setTelegramChat(e.target.value)}
-                  />
-                </Field>
-              </div>
-              {/* Encargos a Programación: cada aviso crítico o de atención abre una
-                  incidencia con su arreglo propuesto. Plegado si no está configurado. */}
-              <details className="group animate-details" open={!!githubRepo}>
-                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-                  Incidencias de GitHub
-                </summary>
-                <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="Repositorio privado" hint="Cada aviso abre una incidencia.">
-                    <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
-                  </Field>
-                  <Field
-                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill label="configurada" />}</>}
-                    hint={settings.data?.settings.hasGithubIssuesToken ? undefined : 'De grano fino, solo para ese repositorio, con Issues de lectura y escritura y con caducidad'}
-                  >
-                    <input
-                      className="input font-mono text-xs"
-                      type="password"
-                      placeholder={settings.data?.settings.hasGithubIssuesToken ? '••••••••  (escribe para reemplazar)' : 'github_pat_…'}
-                      value={githubIssuesToken}
-                      onChange={(e) => setGithubIssuesToken(e.target.value)}
-                    />
-                  </Field>
-                </div>
-              </details>
-              {/* Abierto si ya hay uno configurado: plegar un campo con valor lo escondería. */}
-              <details className="group animate-details" open={!!webhookUrl}>
-                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-                  Otro destino (webhook JSON)
-                </summary>
-                <div className="details-body mt-2">
-                  <Field label="URL del webhook (POST JSON)" hint="Para n8n, Zapier o un endpoint propio">
-                    <input className="input font-mono text-xs" placeholder="https://…" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
-                  </Field>
-                </div>
-              </details>
-            </div>
-            <div className="mt-3.5 flex justify-end">
-              <Button variant="secondary" size="sm" onClick={testChannels} loading={testing}>
-                Enviar notificación de prueba
-              </Button>
-            </div>
-          </SettingsSection>
-        </>
-      )}
-
-      {system.isLoading && <Skeleton className="h-40 w-full rounded-xl" />}
-
-      {system.isError && !system.data && (
-        <SettingsSection icon={<Cpu size={15} />} iconClass="text-acc-soft" title="Sistema" description="Estado del servidor y uso del disco">
-          <ErrorState
-            compact
-            title="No se ha podido leer el estado del sistema"
-            error={system.error}
-            onRetry={() => system.refetch()}
-            retrying={system.isFetching}
-          />
-        </SettingsSection>
-      )}
-
-      {sys && (
         <SettingsSection
-          icon={<Cpu size={15} />}
+          id="resenas-google"
+          icon={<Star size={15} />}
+          iconClass="text-warn"
+          title="Reseñas de Google"
+          description="Clave de Google Maps de cada web que muestra sus reseñas."
+        >
+          <ResenasGoogleSettings />
+        </SettingsSection>
+
+        <SettingsSection
+          id="agentes"
+          icon={<KeyRound size={15} />}
           iconClass="text-acc-soft"
-          title="Sistema"
-          description="Estado del servidor y uso del disco"
-          aside={
-            <div className="flex flex-col items-end gap-1.5">
-              <div className="flex flex-wrap gap-2">
-                {sys.docker ? <OkPill dot label="Docker conectado" /> : <ErrPill label="Docker no disponible" />}
-                {sys.nixpacks ? <OkPill dot label="Nixpacks instalado" /> : <ErrPill label="Nixpacks no instalado" />}
-              </div>
-              {/* La orden va pegada al aviso: sin Nixpacks, los repos sin Dockerfile no se construyen. */}
-              {/* Nixpacks va dentro de la imagen de Skyway: instalarlo en el host no
-                  sirve, y su script oficial no funciona en Alpine. */}
-              {!sys.nixpacks && (
-                <p className="max-w-xs text-right text-xs text-subtle">
-                  Reconstruye la imagen con <span className="font-mono">skyway update</span> (o, si persiste,{' '}
-                  <span className="font-mono">docker compose build --no-cache skyway</span>).
-                </p>
-              )}
-            </div>
+          title="Clave de los agentes"
+          description="Acceso de los agentes de IA que operan la plataforma. No abre bases de datos, archivos, variables, documentos ni mensajes, y de un cliente solo muestra códigos, estados, fechas e importes."
+        >
+          <ClavesAgentes />
+        </SettingsSection>
+      </PanelPestana>
+
+      <PanelPestana clave="copias">
+        <CopiasPanel />
+
+        {/* Al lado de la copia del panel, que solo cubre skyway.db y vive en el
+            mismo disco: estas salen del servidor y lo cubren todo. */}
+        <SettingsSection
+          id="copias-externas"
+          icon={<CloudUpload size={15} />}
+          iconClass="text-info"
+          title="Copias externas"
+          description="Copia cifrada de Skyway, de los proyectos y de Mailway, cada noche y fuera del servidor."
+        >
+          <CopiasExternas />
+        </SettingsSection>
+      </PanelPestana>
+
+      <PanelPestana clave="servidor">
+        <Sistema />
+
+        <SettingsSection
+          id="aislamiento-red"
+          icon={<Network size={15} />}
+          iconClass="text-acc-soft"
+          title="Aislamiento de red"
+          description={
+            <>
+              Cada proyecto usa su propia red: sus contenedores no alcanzan los de otro proyecto, el panel ni Mailway.
+            </>
           }
         >
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2.5">
-            <StatTile label="CPU" value={`${sys.host.cpus} núcleos`} sub={`carga ${fmtNum(sys.host.load[0])}`} />
-            <StatTile label="Memoria" value={`${fmtBytes(sys.host.freeMem)} libres`} sub={`de ${fmtBytes(sys.host.totalMem)}`} />
-            <StatTile
-              label="Disco"
-              value={sys.disk ? `${fmtBytes(sys.disk.free)} libres` : 'n/d'}
-              sub={sys.disk ? `de ${fmtBytes(sys.disk.total)}` : ''}
-            />
-            <StatTile label="Skyway" value={`v${sys.version}`} sub={`${sys.host.platform}/${sys.host.arch}`} />
-          </div>
-
-          {/* Cuántas versiones se pueden recuperar sin compilar (botón «Volver a esta versión»). */}
-          <div className="mt-3 flex flex-wrap items-end gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3">
-            <Field
-              label="Versiones conservadas por servicio"
-              hint={`Para volver a una versión anterior sin compilar. De 1 a 50; por defecto, ${settings.data?.defaults?.keepImages ?? 5}. Cada una ocupa disco.`}
-            >
-              <input
-                className="input tnum w-28"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={50}
-                placeholder={String(settings.data?.defaults?.keepImages ?? 5)}
-                value={keepImages}
-                onChange={(e) => setKeepImages(e.target.value)}
-              />
-            </Field>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="mb-px"
-              onClick={() => saveKeepImages.mutate()}
-              loading={saveKeepImages.isPending}
-              disabled={keepImages.trim() === (settings.data?.settings.keepImages ?? '')}
-            >
-              Guardar
-            </Button>
-          </div>
-
-          {dockerUsage.data && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg px-3.5 py-3">
-              <div className="tnum flex flex-wrap gap-4 text-xs text-sub">
-                <span>
-                  Imágenes <span className="font-semibold text-txt">{fmtBytes(dockerUsage.data.images.size)}</span> ({dockerUsage.data.images.count})
-                </span>
-                <span>
-                  Volúmenes <span className="font-semibold text-txt">{fmtBytes(dockerUsage.data.volumes.size)}</span> ({dockerUsage.data.volumes.count})
-                </span>
-                <span>
-                  Caché de build <span className="font-semibold text-txt">{fmtBytes(dockerUsage.data.buildCache.size)}</span>
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => prune.mutate()}
-                loading={prune.isPending}
-                title="Elimina imágenes sin referencia y la caché de compilación. No afecta a los volúmenes: los que dejaron proyectos eliminados se eliminan en «Datos sin proyecto»."
-              >
-                <Trash2 size={13} /> Liberar espacio
-              </Button>
-            </div>
-          )}
+          <AislamientoRed />
         </SettingsSection>
-      )}
 
-      {/* Fuera del bloque de ajustes cargados: tiene su propia consulta y acción inmediata. */}
-      <SettingsSection
-        id="aislamiento-red"
-        icon={<Network size={15} />}
-        iconClass="text-acc-soft"
-        title="Aislamiento de red"
-        description={
-          <>
-            Cada proyecto usa su propia red: sus contenedores no alcanzan los de otro proyecto, el panel ni Mailway.
-          </>
-        }
-      >
-        <AislamientoRed />
-      </SettingsSection>
+        <SettingsSection
+          id="registros-contenedores"
+          icon={<ScrollText size={15} />}
+          iconClass="text-acc-soft"
+          title="Registros de los contenedores"
+          description={
+            <>
+              Plazo de los registros de las webs y del panel, que llevan la IP de las visitas. Los de Mailway no se modifican:
+              la ley obliga a guardarlos 12 meses.
+            </>
+          }
+        >
+          <RegistrosContenedores />
+        </SettingsSection>
 
-      <SettingsSection
-        id="registros-contenedores"
-        icon={<ScrollText size={15} />}
-        iconClass="text-acc-soft"
-        title="Registros de los contenedores"
-        description={
-          <>
-            Plazo de los registros de las webs y del panel, que llevan la IP de las visitas. Los de Mailway no se modifican:
-            la ley obliga a guardarlos 12 meses.
-          </>
-        }
-      >
-        <RegistrosContenedores />
-      </SettingsSection>
+        <SettingsSection
+          id="datos-sin-proyecto"
+          icon={<HardDrive size={15} />}
+          iconClass="text-err"
+          title="Datos sin proyecto"
+          description={
+            <>
+              Volúmenes y copias que dejaron proyectos o servicios ya eliminados. No los elimines si vas a restaurar una copia
+              del panel que los incluya.
+            </>
+          }
+        >
+          <OrphanData />
+        </SettingsSection>
+      </PanelPestana>
 
-      <SettingsSection
-        id="agentes"
-        icon={<KeyRound size={15} />}
-        iconClass="text-acc-soft"
-        title="Clave de los agentes"
-        description="Acceso de los agentes de IA que operan la plataforma. No abre bases de datos, archivos, variables, documentos ni mensajes, y de un cliente solo muestra códigos, estados, fechas e importes."
-      >
-        <ClavesAgentes />
-      </SettingsSection>
-
-      <SettingsSection
-        id="datos-sin-proyecto"
-        icon={<HardDrive size={15} />}
-        iconClass="text-err"
-        title="Datos sin proyecto"
-        description={
-          <>
-            Volúmenes y copias que dejaron proyectos o servicios ya eliminados. No los elimines si vas a restaurar una copia
-            del panel que los incluya.
-          </>
-        }
-      >
-        <OrphanData />
-      </SettingsSection>
-
-      <SettingsSection
-        id="copias-panel"
-        icon={<DatabaseBackup size={15} />}
-        iconClass="text-ok"
-        title="Copias de seguridad del panel"
-        description={
-          <>
-            Copia diaria de usuarios, proyectos, servicios y variables. Se conservan las {sysBackups.data?.retention ?? 7}{' '}
-            últimas y la última de cada uno de los 7 días anteriores.
-          </>
-        }
-        aside={
-          <Button size="sm" variant="secondary" onClick={() => createSysBackup.mutate()} loading={createSysBackup.isPending}>
-            <DatabaseBackup size={13} /> Crear ahora
-          </Button>
-        }
-      >
-        {sysBackups.isLoading ? (
-          <Skeleton className="h-24 w-full rounded-lg" />
-        ) : sysBackups.isError ? (
-          <ErrorState
-            compact
-            className="rounded-lg border border-dashed border-line"
-            title="No se han podido listar las copias"
-            error={sysBackups.error}
-            onRetry={() => sysBackups.refetch()}
-            retrying={sysBackups.isFetching}
-          />
-        ) : (sysBackups.data?.backups.length ?? 0) === 0 ? (
-          <p className="rounded-lg border border-dashed border-line px-3.5 py-4 text-center text-xs text-subtle">
-            Todavía no hay copias. La primera se creará esta madrugada; también puedes pulsar «Crear ahora».
-          </p>
-        ) : (
-          <div className="overflow-hidden rounded-lg border border-line">
-            {sysBackups.data!.backups.map((b) => (
-              <div
-                key={b.file}
-                className="flex items-center gap-3 border-b border-line/60 bg-bg px-3.5 py-2 text-xs last:border-b-0"
-              >
-                {/* En el móvil el nombre lleva su propia línea: junto a la fecha y al tamaño solo se leía su primera letra. */}
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-                  <span className="min-w-0 truncate font-mono text-sub sm:flex-1">{b.file}</span>
-                  <span className="tnum flex shrink-0 gap-3 text-subtle">
-                    <span>{fmtDateTime(b.createdAt)}</span>
-                    <span className="sm:w-16 sm:text-right">{fmtBytes(b.size)}</span>
-                  </span>
-                </div>
-                <a
-                  href={`/api/system/backups/${encodeURIComponent(b.file)}/download`}
-                  className="rounded-md p-1 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                  title="Descargar copia"
-                  aria-label="Descargar copia"
-                >
-                  <Download size={13} />
-                </a>
-                {/* Un filo entre descargar y eliminar: pegados, el pulgar acertaba en el equivocado. */}
-                <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line" />
-                <button
-                  onClick={() => setBackupToDelete(b)}
-                  className="rounded-md p-1 text-subtle transition-colors hover:bg-err/10 hover:text-err max-sm:p-2.5"
-                  title="Eliminar copia"
-                  aria-label="Eliminar copia"
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="mt-3 text-xs text-subtle">Se recomienda conservar alguna copia fuera del servidor.</p>
-        <details className="group animate-details mt-2">
-          <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-            <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-            Restauración de una copia
-          </summary>
-          <p className="details-body mt-1.5 text-xs leading-relaxed text-subtle">
-            Para restaurar el panel, sustituye <span className="font-mono">/data/skyway.db</span> por la copia y reinicia el servicio.
-          </p>
-        </details>
-      </SettingsSection>
-
-      {/* Al lado de la copia del panel, que solo cubre skyway.db y vive en el
-          mismo disco: estas salen del servidor y lo cubren todo. Tiene su propia
-          consulta y acciones inmediatas, como «Datos sin proyecto». */}
-      <SettingsSection
-        id="copias-externas"
-        icon={<CloudUpload size={15} />}
-        iconClass="text-info"
-        title="Copias externas"
-        description="Copia cifrada de Skyway, de los proyectos y de Mailway, cada noche y fuera del servidor."
-      >
-        <CopiasExternas />
-      </SettingsSection>
-
-      <ConfirmModal
-        open={!!backupToDelete}
-        onClose={() => setBackupToDelete(null)}
-        onConfirm={() => backupToDelete && deleteSysBackup.mutate(backupToDelete.file)}
-        title="Eliminar copia"
-        message={`Se eliminará «${backupToDelete?.file ?? ''}». Si no la has descargado, no quedará ninguna copia.`}
-        loading={deleteSysBackup.isPending}
-      />
-
-      {/* Barra de guardado: solo con ajustes cargados (sin ellos no hay nada que guardar).
-          El relleno inferior suma el safe-area a mano: `.safe-b` pisaba el `py-3` y
-          en iPhone la barra quedaba pegada al gesto del sistema. Los márgenes negativos
-          son los del contenedor: la barra ocupa el ancho entero y, al llegar al final,
-          no deja un vacío debajo. */}
-      {settingsReady && (
-        <div className="sticky bottom-0 -mx-4 -mb-7 mt-1 flex items-center justify-between gap-2.5 border-t border-line bg-bg/90 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-lg sm:-mx-6 sm:-mb-10 sm:px-6">
-          {dirty ? (
-            <span className="flex items-center gap-1.5 text-xs text-warn">
-              <span className="pulse-soft h-1.5 w-1.5 rounded-full bg-current" />
-              Cambios sin guardar · se aplican al guardar
-            </span>
-          ) : (
-            <span className="text-xs text-subtle">Sin cambios</span>
-          )}
-          <div className="flex items-center gap-2">
-            {dirty && (
-              <Button variant="ghost" size="sm" onClick={discardSettings}>
-                Descartar
-              </Button>
-            )}
-            <Button
-              variant={dirty ? 'primary' : 'secondary'}
-              size="sm"
-              onClick={() => save.mutate()}
-              loading={save.isPending}
-              disabled={!dirty}
-              success={saved && !dirty}
-            >
-              Guardar ajustes
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
+      <EditorBar dirty={dirty} saving={save.isPending} saved={saved} onSave={() => save.mutate()} onDiscard={discardSettings} saveLabel="Guardar ajustes" />
+    </PaginaPestanas>
   );
 }

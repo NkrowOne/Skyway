@@ -353,10 +353,7 @@ export default function HelpPage() {
 
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        title="Ayuda"
-        description="Consulta la documentación, solicita una revisión del estado de tus servicios y accede a las preguntas frecuentes."
-      />
+      <PageHeader title="Ayuda" />
 
       {/* Móvil: asistente arriba y FAQ debajo. Escritorio: dos columnas. */}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

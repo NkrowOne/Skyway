@@ -24,7 +24,7 @@ import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
 import { CobroRetiradoRow, cobrosRetiradosDe } from './cobroretirado';
 import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
-import { siActivo } from './esperavigia';
+import { cuandoActivo, siActivo } from './esperavigia';
 import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
@@ -501,7 +501,10 @@ async function leerUnaVez(): Promise<ResumenLectura> {
     }
     setSetting('qontoCursor', String(ultimo));
     // Con un ingreso sin procesar, la lectura no está completa y no cuenta como tal.
-    if (!atascado) setSetting('qontoUltimaLectura', String(Date.now()));
+    if (!atascado) {
+      setSetting('qontoUltimaLectura', String(Date.now()));
+      leidoDesdeArranque = true;
+    }
     setSetting('qontoUltimoError', null);
     return { leidos: movimientos.length, cobradas, error: null };
   } catch (err) {
@@ -522,8 +525,12 @@ async function leerUnaVez(): Promise<ResumenLectura> {
   }
 }
 
-/** Sin una lectura completa en este tiempo, no se sabe si un cliente ha pagado. */
+/** Sin una lectura completa en este tiempo, algo falla y una persona tiene que mirarlo. */
 const LECTURA_AL_DIA_MS = 86_400_000;
+/** Lo que vale una lectura para decidir un corte: se lee cada diez minutos. */
+const LECTURA_RECIENTE_MS = 15 * 60_000;
+/** Lo leído antes de una parada no dice si el cliente pagó mientras duraba (A-48): solo cuenta lo de este arranque. */
+let leidoDesdeArranque = false;
 
 /**
  * ¿Se sabe qué transferencias han entrado? Sin Qonto configurado, sí: los cobros
@@ -531,9 +538,19 @@ const LECTURA_AL_DIA_MS = 86_400_000;
  * clave que no se puede descifrar también deja de leer.
  */
 export function transferenciasAlDia(now = Date.now()): boolean {
-  if (!getSetting('qontoLogin') || !getSetting('qontoBankAccountId')) return true;
-  const ultima = Number(getSetting('qontoUltimaLectura') ?? '');
-  return ultima > 0 && now - ultima <= LECTURA_AL_DIA_MS;
+  if (!qontoConfigurado()) return true;
+  return now - ultimaLectura() <= LECTURA_AL_DIA_MS;
+}
+
+/** ¿Se acaba de leer el banco? Lo que se exige antes de reclamar o de cortar. */
+export const transferenciasRecientes = (now = Date.now()): boolean => !qontoConfigurado() || (leidoDesdeArranque && now - ultimaLectura() <= LECTURA_RECIENTE_MS);
+
+const ultimaLectura = (): number => Number(getSetting('qontoUltimaLectura') ?? '');
+const qontoConfigurado = (): boolean => !!getSetting('qontoLogin') && !!getSetting('qontoBankAccountId');
+
+/** Como recién arrancado: solo para las pruebas. */
+export function olvidarLecturaParaPruebas(): void {
+  leidoDesdeArranque = false;
 }
 
 /** El webhook de Qonto avisa de un movimiento: se lee en segundo plano (Qonto espera la respuesta solo 1 s). */
@@ -542,6 +559,8 @@ export function programarLecturaQonto(): void {
 }
 
 export function iniciarRepasoQonto(): void {
+  // Ya al arrancar: lo que entró con el servidor parado se cobra sin esperar diez minutos.
+  cuandoActivo(() => sincronizarQonto().catch(() => undefined));
   setInterval(() => void siActivo(() => sincronizarQonto()).catch(() => undefined), REPASO_MS).unref();
 }
 

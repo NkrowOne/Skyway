@@ -57,9 +57,8 @@ export function WebmailPropioCard({
           <Globe size={14} className="shrink-0 text-subtle" aria-hidden /> Webmail propio
         </p>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
-          Los titulares de los buzones acceden al webmail con el dominio de la empresa, en webmail.&lt;dominio&gt;, con un certificado
-          propio.
-          {account?.shared ? ` Es un ajuste del cliente de correo de la cuenta «${account.workspaceName}»: se aplica a todos sus proyectos.` : ''}
+          El webmail se abre en webmail.&lt;dominio&gt;, con su propio certificado.
+          {account?.shared ? ` Se aplica a todos los proyectos de la cuenta «${account.workspaceName}».` : ''}
         </p>
       </div>
       <div className="flex items-center justify-between gap-3 border-t border-line/60 px-3.5 py-2.5">
@@ -234,9 +233,8 @@ export function WebmailSection({
     return (
       <div className="flex flex-col gap-2 text-xs leading-5 text-sub">
         <p>
-          Opcional. Los titulares de los buzones podrán acceder al webmail en{' '}
-          <span className="break-all font-mono text-txt">{hostname}</span>, con un certificado propio, en lugar de en la dirección
-          general del servicio de correo.
+          Opcional. El webmail se abrirá en <span className="break-all font-mono text-txt">{hostname}</span>, con su propio certificado, en lugar
+          de en la dirección general.
         </p>
         {conflict ? (
           <p className="text-warn">{conflict}</p>

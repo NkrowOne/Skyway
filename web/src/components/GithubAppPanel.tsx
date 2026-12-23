@@ -161,35 +161,35 @@ export default function GithubAppPanel() {
           <p className="mt-3 flex max-w-xl items-start gap-1.5 rounded-lg border border-warn/35 bg-warn/[.06] px-3 py-2 text-xs text-sub">
             <AlertTriangle size={12} className="mt-0.5 shrink-0 text-warn" aria-hidden />
             <span className="leading-relaxed">
-              El panel no tiene un dominio público ({status.data.webhookUrl.replace(/\/api\/.*$/, '')}): GitHub no puede entregar los
-              push a esa dirección y los despliegues dependerían solo de la comprobación periódica. Define{' '}
-              <span className="font-mono">SKYWAY_DOMAIN</span> y crea la App desde ese dominio.
+              El panel no tiene un dominio público ({status.data.webhookUrl.replace(/\/api\/.*$/, '')}) y GitHub no puede entregarle los push.
+              Define <span className="font-mono">SKYWAY_DOMAIN</span> y crea la App desde ese dominio.
             </span>
           </p>
         )}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div className="mt-4">
           <Field
             label="Organización (opcional)"
-            hint="Si se deja vacío, la App se crea en tu cuenta personal. Si indicas un nombre, se crea en esa organización (es necesario ser propietario)."
+            hint="Si se deja vacío, la App se crea en tu cuenta personal. Si indicas un nombre, en esa organización (es necesario ser propietario)."
           >
-            <input
-              className="input"
-              placeholder="mi-organizacion"
-              value={org}
-              onChange={(e) => setOrg(e.target.value)}
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
+            <div className="flex gap-2 max-sm:flex-col">
+              <input
+                className="input min-w-0 sm:flex-1"
+                placeholder="mi-organizacion"
+                value={org}
+                onChange={(e) => setOrg(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <Button className="shrink-0" onClick={() => createApp.create(org)} loading={createApp.pending}>
+                <ModuleLogo kind="github" size={14} /> Crear la App en GitHub
+              </Button>
+            </div>
           </Field>
-          <Button onClick={() => createApp.create(org)} loading={createApp.pending}>
-            <ModuleLogo kind="github" size={14} /> Crear la App en GitHub
-          </Button>
         </div>
         <p className="mt-3 flex items-start gap-1.5 text-xs text-subtle">
           <Zap size={12} className="mt-px shrink-0 text-acc-soft" />
-          Permisos solicitados: lectura del contenido y de los metadatos de los repositorios, y recepción del evento «push».
-          No se solicita ningún permiso de escritura: Skyway nunca envía cambios a GitHub.
+          Solo pide permiso de lectura de los repositorios y el aviso de cada push. Skyway nunca envía cambios a GitHub.
         </p>
       </div>
     );

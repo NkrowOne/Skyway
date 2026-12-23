@@ -253,7 +253,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Interruptor
               icon={<UserRound size={16} />}
               titulo="Crear el usuario propietario"
-              texto="El cliente accede al panel y al Área de clientes con este correo. La contraseña se genera aleatoriamente y no se comunica: el acceso se realiza mediante un enlace."
+              texto="El cliente accede al panel y al Área de clientes con este correo, mediante un enlace."
               checked={d.ownerOn}
               onChange={(v) => set({ ownerOn: v, ownerEmail: v && !d.ownerEmail ? d.billingEmail : d.ownerEmail })}
             />

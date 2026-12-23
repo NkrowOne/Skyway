@@ -697,7 +697,7 @@ export function mailwayReservedHosts(cfg: MailwayConfig = readMailwayConfig()): 
   return [...new Set([...mailwayCurrentHosts(cfg), ...anterioresGuardados().map((x) => x.host)])];
 }
 
-/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo. */
+/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo (Mailway). */
 export function mailwayPreviousHosts(): MailwayPreviousHost[] {
   const actuales = new Set(mailwayCurrentHosts());
   return anterioresGuardados().filter((x) => !actuales.has(x.host));
@@ -1142,6 +1142,13 @@ export async function getSummary(clientId: string, opts: { timeoutMs?: number } 
   };
 }
 
+/** Dominios de un cliente, con lo último que Mailway ha medido de su correo. */
+export async function listClientDomains(clientId: string): Promise<MailwayDomain[]> {
+  const res = await mailwayFetch<{ domains?: MailwayDomain[] }>(`/api/domains?clientId=${enc(clientId)}`);
+  if (!Array.isArray(res.domains)) throw new MailwayError('http', 'La respuesta de Mailway no es válida: faltan los dominios.');
+  return res.domains;
+}
+
 /** Buzones de un cliente, con su fecha de configuración. */
 export async function listClientMailboxes(clientId: string): Promise<MailwayMailbox[]> {
   const res = await mailwayFetch<{ mailboxes?: MailwayMailbox[] }>(`/api/mailboxes?clientId=${enc(clientId)}`);
@@ -1534,7 +1541,7 @@ export function appendWebRecords(
     if (!ip) {
       lines.push(
         `;  No se incluyen (${hosts.join(', ')}): no hay IP pública del servidor configurada en`,
-        ';  Skyway (Ajustes → IP pública del servidor). Configúrala y vuelve a descargar el fichero.',
+        ';  Skyway (Ajustes → Dominios y TLS). Configúrala y vuelve a descargar el fichero.',
       );
     } else {
       lines.push(
