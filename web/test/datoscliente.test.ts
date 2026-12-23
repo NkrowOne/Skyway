@@ -83,7 +83,9 @@ describe('pestaña «Datos» de la cuenta', () => {
 
   it('antes de anularlo dice qué vuelve, y que con un impago espera al pago', () => {
     expect(efectosDeAnular(estado({ finContrato: null, finPrevisto: AHORA }))).toHaveLength(1);
-    expect(efectosDeAnular(estado()).join(' ')).toContain('vuelven en unos minutos');
-    expect(efectosDeAnular(estado({ impago: true })).join(' ')).toContain('al registrar el pago');
+    expect(efectosDeAnular(estado())[1]).toBe('La web y el acceso al correo vuelven en unos minutos.');
+    expect(efectosDeAnular(estado({ servicios: { web: true, correo: false, ia: true } }))[1]).toBe('La web vuelve en unos minutos.');
+    expect(efectosDeAnular(estado({ impago: true, servicios: { web: false, correo: true, ia: false } }))[1]).toBe('La cuenta está suspendida por impago: el acceso al correo vuelve al registrar el pago.');
+    expect(efectosDeAnular(estado({ servicios: { web: false, correo: false, ia: false } }))).toHaveLength(1);
   });
 });

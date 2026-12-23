@@ -156,8 +156,12 @@ export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.n
 /** Qué vuelve al anular el fin. */
 export function efectosDeAnular(e: EstadoDatos): string[] {
   if (e.finPrevisto !== null) return ['El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.'];
+  const vuelve = [...(e.servicios.web ? ['la web'] : []), ...(e.servicios.correo ? ['el acceso al correo'] : [])];
+  const verbo = vuelve.length > 1 ? 'vuelven' : 'vuelve';
   return [
     'Vuelven el plan y las cuotas que tenía la cuenta. Desde el segundo día, los días sin servicio no se facturan.',
-    ...(!e.retirados ? [] : [e.impago ? 'La cuenta está suspendida por impago: la web y el correo vuelven al registrar el pago.' : 'La web y el acceso al correo vuelven en unos minutos.']),
+    ...(!e.retirados || vuelve.length === 0
+      ? []
+      : [e.impago ? `La cuenta está suspendida por impago: ${enumerar(vuelve)} ${verbo} al registrar el pago.` : `${mayuscula(enumerar(vuelve))} ${verbo} en unos minutos.`]),
   ];
 }

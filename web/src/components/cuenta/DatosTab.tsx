@@ -167,7 +167,7 @@ type AccionFin = 'terminar' | 'retirar' | 'avisar' | 'anular';
 const ACCION_FIN: Record<AccionFin, { boton: string; peligro: boolean }> = {
   terminar: { boton: 'Terminar el contrato', peligro: true },
   retirar: { boton: 'Retirar los servicios', peligro: true },
-  avisar: { boton: 'Repetir el aviso', peligro: false },
+  avisar: { boton: 'Enviar el aviso', peligro: false },
   anular: { boton: 'Anular el fin', peligro: false },
 };
 
@@ -177,9 +177,13 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   const [abierta, setAbierta] = useState<AccionFin | null>(null);
   const [dia, setDia] = useState('');
   const cerrar = () => setAbierta(null);
+  const abrir = (a: AccionFin) => {
+    // Al cambiar la fecha se parte de la que hay: vacía, terminaría en el momento.
+    setDia(a === 'terminar' && estado.finPrevisto !== null ? diaMadrid(estado.finPrevisto) : '');
+    setAbierta(a);
+  };
   const hecho = (texto: string) => {
     cerrar();
-    setDia('');
     toast(texto, 'ok');
     queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
     onChanged();
@@ -197,6 +201,8 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   });
   const terminado = estado.finContrato !== null;
   const conFecha = estado.finPrevisto !== null;
+  /** Con fecha posterior a hoy; sin ella, termina en el momento. */
+  const conFechaElegida = abierta === 'terminar' && dia !== '' && dia !== diaMadrid();
   const acciones: AccionFin[] = [
     ...(terminado || conFecha ? (['anular'] as const) : []),
     ...(terminado && estado.retirados && !estado.avisado ? (['avisar'] as const) : []),
@@ -208,7 +214,7 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
         <p className="min-w-0 text-sm text-sub">{textoFin(estado)}</p>
         <div className="flex flex-wrap gap-2">
           {acciones.map((a) => (
-            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro ? 'danger' : 'secondary'} onClick={() => setAbierta(a)}>
+            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro ? 'danger' : 'secondary'} onClick={() => abrir(a)}>
               {a === 'terminar' && conFecha ? 'Cambiar la fecha' : ACCION_FIN[a].boton}
             </Button>
           ))}
@@ -218,23 +224,23 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
         <Confirmar
           open
           onClose={cerrar}
-          title={ACCION_FIN[abierta].boton}
+          title={abierta === 'terminar' && conFecha ? 'Cambiar la fecha de fin' : ACCION_FIN[abierta].boton}
           nombre={nombre}
-          boton={ACCION_FIN[abierta].boton}
+          boton={abierta !== 'terminar' ? ACCION_FIN[abierta].boton : conFechaElegida ? 'Guardar la fecha' : 'Terminar ahora'}
           peligro={ACCION_FIN[abierta].peligro}
           loading={terminar.isPending || anular.isPending}
           onConfirm={(confirm) => (abierta === 'anular' ? anular : terminar).mutate(confirm)}
         >
           {abierta === 'terminar' && (
             <Field label="Último día con servicio" hint="Sin fecha, termina ahora. Hasta 30 días, para que el cliente cambie de proveedor.">
-              <input type="date" className="input" value={dia} min={hoy()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
+              <input type="date" className="input" value={dia} min={diaMadrid()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
             </Field>
           )}
           {abierta === 'avisar' ? (
             <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
           ) : (
             <ul className="list-disc space-y-1 pl-5">
-              {(abierta === 'anular' ? efectosDeAnular(estado) : efectosDelFin(estado, abierta === 'terminar' && dia && dia !== hoy() ? dia : null)).map((t) => (
+              {(abierta === 'anular' ? efectosDeAnular(estado) : efectosDelFin(estado, conFechaElegida ? dia : null)).map((t) => (
                 <li key={t}>{t}</li>
               ))}
             </ul>
@@ -245,8 +251,8 @@ function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: 
   );
 }
 
-/** Hoy en Madrid, AAAA-MM-DD: el mismo día que cuenta el servidor. */
-const hoy = (): string => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date());
+/** El día en Madrid, AAAA-MM-DD: el mismo que cuenta el servidor. */
+const diaMadrid = (ms = Date.now()): string => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
 
 function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
   const toast = useToast();
