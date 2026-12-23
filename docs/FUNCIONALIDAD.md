@@ -3928,18 +3928,20 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
   por un asunto de ausencia.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
-  pide o lo rechaza sin matices: «no me interesa») se registra sola, aunque no se
+  pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
   sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
-- Las formas corteses de decir que no («no, muchas gracias», «ya tenemos quien nos
-  lleva la web», también en catalán, gallego y euskera) son frases enteras
-  (`RECHAZO_CORTES`) y solo valen si nada de lo demás que escribe puede ser
-  interés (`PUEDE_INTERESAR`). Las leen la IA o una persona, a propósito: las que
-  no son rotundas («de momento no», «no lo vemos») y las quejas («esto es spam»,
-  «no he pedido esto»), que hay que conocer.
+- Un «no» a la propuesta (`RECHAZO`: «no, muchas gracias», «ya tenemos quien nos
+  lleva la web», también en catalán, gallego y euskera) solo da de baja si **todo**
+  lo que lo acompaña se conoce: saludo, gracias, otro «no», la pregunta por la baja,
+  la despedida y la firma (`rechaza`). Con cualquier otra frase («No necesito nada.
+  La compro.») lo lee la IA o una persona: una baja de más retira la propuesta y
+  nace atendida, así que nadie la vería (Auditoría, A-33). Tampoco dan de baja, a
+  propósito, lo que no es rotundo («de momento no», «no lo vemos») ni las quejas
+  («esto es spam», «no he pedido esto»), que hay que conocer.
 - Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
   lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
   (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
@@ -4042,7 +4044,7 @@ panel de Nubimio.
   (`POST /api/workspaces/:id/dominios-trasladados`).
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
-  copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
+  copiada en la cuenta del cliente. A los 60 días de presentarla sin respuesta ni
   presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
   de captación no se ha leído bien en las últimas 24 horas o hay un correo
   posterior sin identificar, no se cierra ninguna. De baja, en la pasada siguiente:

@@ -7,9 +7,10 @@
  * - Una oportunidad con el presupuesto aceptado pasa a «aceptada». Cuando el
  *   alta de su web termina, la maqueta ya está copiada en la cuenta del cliente
  *   y se retira.
- * - Presentada hace 30 días y sin respuesta: pasa a «rechazada» y se retira su
- *   maqueta. Falla cerrado: si el buzón de respuestas no se está leyendo, o hay
- *   correos sin identificar, no se cierra ninguna (podría haber contestado).
+ * - Presentada hace 60 días y sin respuesta (Eduardo, 23-12-2026: «todas las
+ *   propuestas caducan a los 60 días»): pasa a «rechazada» y se retira su maqueta.
+ *   Falla cerrado: si el buzón de respuestas no se está leyendo, o hay correos
+ *   sin identificar, no se cierra ninguna (podría haber contestado).
  * - De baja: se retira su maqueta en la pasada siguiente. Un presupuesto que
  *   siguiera abierto se cancela, para que no quede nada que le escriba.
  * - Retirar solo borra el servicio `maqueta-<slug>` del proyecto «Maquetas».
@@ -50,8 +51,8 @@ import { ImageConfig, ProductRow, ServiceRow } from './types';
 
 /** Buzones que admite el plan básico de correo. */
 export const MAX_BUZONES = 5;
-/** Días sin respuesta tras presentar la propuesta. */
-export const DIAS_SIN_RESPUESTA = 30;
+/** Días sin respuesta tras presentar la propuesta: lo que está disponible, con su precio. */
+export const DIAS_SIN_RESPUESTA = 60;
 const PROYECTO_MAQUETAS = 'maquetas';
 const DIA_MS = 86_400_000;
 
