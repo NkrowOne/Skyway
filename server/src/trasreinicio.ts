@@ -142,15 +142,15 @@ function avisarDeLoEncendido(r: Encendidos): void {
   if (r.encendidos.length > 0) auditSystem('contenedores_encendidos', `Tras el reinicio: ${r.encendidos.join(', ')}`);
   if (r.errores.length === 0 && r.encendidos.length === 0) return;
   const partes = [
-    r.encendidos.length > 0 ? `No habían vuelto y Skyway los ha encendido: ${r.encendidos.join(', ')}.` : '',
+    r.encendidos.length > 0 ? `Seguían parados y Skyway los ha encendido: ${r.encendidos.join(', ')}.` : '',
     r.errores.length > 0 ? `Siguen parados: ${r.errores.join('; ')}.` : '',
   ];
   fireAlert({
     severity: r.errores.length > 0 ? 'critical' : 'warning',
     type: 'tras_reinicio',
-    title: r.errores.length > 0 ? 'Tras el reinicio, hay contenedores que no arrancan' : 'Contenedores encendidos tras el reinicio',
+    title: r.errores.length > 0 ? 'Contenedores parados tras el reinicio' : 'Contenedores encendidos tras el reinicio',
     message: partes.filter(Boolean).join(' '),
-    explanation: 'Docker no vuelve a encender un contenedor que tiene por parado a propósito. Mira sus registros con «docker logs <nombre>» y enciéndelo con «docker start <nombre>».',
+    explanation: 'Docker no enciende un contenedor si consta como detenido de forma manual. Revisa sus registros con «docker logs <nombre>» y enciéndelo con «docker start <nombre>».',
     dedupeKey: CLAVE_REINICIO,
   });
   // Lo encendido ya está resuelto: queda en el historial, no como algo que hacer.
@@ -183,7 +183,7 @@ export async function repasarTraefik(ahora = Date.now()): Promise<'en marcha' | 
         type: 'traefik_parado',
         title: 'Traefik no arranca: ninguna web responde',
         message: `El contenedor «${TRAEFIK_CONTAINER}» está parado y no se ha podido encender: ${textoError(err)}`,
-        explanation: `Traefik es la entrada de todas las webs, del panel y del correo web. Skyway lo intenta cada ${REPASO_TRAEFIK_MS / 1000} segundos. En el servidor: «docker logs --tail 50 ${TRAEFIK_CONTAINER}».`,
+        explanation: `Traefik es la entrada de todas las webs, del panel y del correo web. Skyway intenta encenderlo cada ${REPASO_TRAEFIK_MS / 1000} segundos. Para ver el motivo, ejecuta en el servidor «docker logs --tail 50 ${TRAEFIK_CONTAINER}».`,
         dedupeKey: CLAVE_TRAEFIK,
       });
       return 'no arranca';
@@ -195,7 +195,7 @@ export async function repasarTraefik(ahora = Date.now()): Promise<'en marcha' | 
       severity: 'warning',
       type: 'traefik_parado',
       title: 'Traefik estaba parado y se ha encendido',
-      message: `Ninguna web ha respondido durante ${minutos === 1 ? 'un minuto' : `${minutos} minutos`}. Terminó con el código ${c.State.ExitCode}.`,
+      message: `Ninguna web ha respondido durante ${minutos === 1 ? 'un minuto' : `${minutos} minutos`}. Traefik se detuvo con el código de salida ${c.State.ExitCode}.`,
       explanation: `Skyway enciende Traefik si lleva parado más de ${MARGEN_TRAEFIK_MS / 1000} segundos. Para mantenerlo parado, detén antes Skyway. El motivo está en «docker logs ${TRAEFIK_CONTAINER}».`,
       dedupeKey: CLAVE_TRAEFIK,
     });
