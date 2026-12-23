@@ -594,6 +594,8 @@ function recogerRespuestas(ahora: number): Borrador[] {
       desde: f.recibida_at,
     }),
   );
+  /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
+  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso === 'soporte') ? 'soporte' : 'negocios');
   if (resto.length > 0) {
     const desde = resto[0].recibida_at;
     items.push({
@@ -604,7 +606,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
       titulo: resto.length === 1 ? '1 mensaje de correo sin atender' : `${resto.length} mensajes de correo sin atender`,
       detalle: `De negocios o clientes. ${resto.length === 1 ? 'Recibido' : 'El más antiguo, recibido'} ${hace(desde, ahora)}. Se responde en el panel de Nubimio, en Captación → Respuestas.`,
       cuenta: null,
-      enlace: resto.every((f) => f.uso === 'soporte') ? '/client-area?respuestas=soporte#buzones' : '/client-area#buzones',
+      enlace: `/client-area?ver=${apartado(resto)}#buzones`,
       accion: 'Ver los mensajes',
       desde,
     });
@@ -618,7 +620,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
       titulo: automaticos.length === 1 ? '1 mensaje automático por revisar' : `${automaticos.length} mensajes automáticos por revisar`,
       detalle: 'Códigos y avisos de otros servicios. No esperan respuesta.',
       cuenta: null,
-      enlace: '/client-area?respuestas=automaticas#buzones',
+      enlace: `/client-area?ver=${apartado(automaticos)}&clase=automaticas#buzones`,
       accion: 'Ver los mensajes',
       desde: automaticos[0].recibida_at,
     });

@@ -763,12 +763,12 @@ describe('se avisa antes de contestar', () => {
     const deCorreo = async () => (await listarPendientes({ ahora: Date.now() + 72 * 3_600_000 })).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
     ia.salida = { categoria: 'automatico', resumen: 'Envía un código.', borrador: '' };
     for (const texto of ['Tu código es 1', 'Cuenta creada']) await llegaASoporte(texto);
-    expect(await deCorreo()).toMatchObject([{ id: 'respuestas:automaticas', titulo: '2 mensajes automáticos por revisar', gravedad: 'info', enlace: '/client-area?respuestas=automaticas#buzones' }]);
+    expect(await deCorreo()).toMatchObject([{ id: 'respuestas:automaticas', titulo: '2 mensajes automáticos por revisar', gravedad: 'info', enlace: '/client-area?ver=soporte&clase=automaticas#buzones' }]);
     ia.salida = { categoria: 'incidencia', resumen: 'No le llega el correo.', borrador: 'Hola:\n\nLo revisamos.' };
     await llegaASoporte('No me llega el correo');
     expect((await deCorreo()).map((p) => [p.titulo, p.gravedad, p.enlace])).toEqual([
-      ['1 mensaje de correo sin atender', 'urgente', '/client-area?respuestas=soporte#buzones'],
-      ['2 mensajes automáticos por revisar', 'info', '/client-area?respuestas=automaticas#buzones'],
+      ['1 mensaje de correo sin atender', 'urgente', '/client-area?ver=soporte#buzones'],
+      ['2 mensajes automáticos por revisar', 'info', '/client-area?ver=soporte&clase=automaticas#buzones'],
     ]);
   });
 
