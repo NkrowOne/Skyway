@@ -556,6 +556,8 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
   negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL WHERE workspace_id = ?", ws);
+  // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
+  negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
   negocioRun('UPDATE altas_web SET dominio = NULL WHERE workspace_id = ? AND dominio NOT IN (SELECT dominio FROM registros_dominio WHERE workspace_id = ?)', ws, ws);
   // Su historial nombra el negocio, las direcciones de correo y lo que contestó el cliente.

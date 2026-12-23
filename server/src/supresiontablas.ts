@@ -36,7 +36,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
   aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC). La conformidad con una web lleva su presupuesto'],
   declaraciones_contenidos: ['se_conserva', '5 años desde el fin del contrato: prueba de los permisos de sus fotografías'],
-  contratos_fin: ['se_conserva', 'Desde cuándo cuentan esos 5 años'],
+  contratos_fin: ['se_vacia', 'Quedan las fechas: desde ahí cuentan esos 5 años'],
   contratos_fin_previsto: ['se_conserva', 'Fecha de un fin que aún no ha llegado; al llegar se borra'],
   contratos_fin_anulado: ['se_conserva', 'Aviso pendiente de un fin deshecho; se borra al enviarlo o al terminar el contrato'],
   audit_log: ['se_conserva', '12 meses, por seguridad'],

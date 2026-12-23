@@ -974,6 +974,15 @@ describe('borrado real', () => {
     expect(filaDe(ws).borrado_real_at).not.toBeNull();
     expect(enFicheros()).toBe(false);
   });
+
+  it('la dirección del aviso de fin y la anterior no quedan en ninguna tabla que se conserva', async () => {
+    const ws = cuenta('Direccion Del Aviso', { factura: 'paid', correo: true });
+    expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name, noticeEmail: 'ana.particular@casa.test' })).status).toBe(200);
+    expect((await post(`/api/workspaces/${ws.id}/supresion`, admin(), { confirm: ws.name, via: 'correo_cuenta', renuncia: 'Correo del cliente del 21-12: no quiere copia.' })).status).toBe(200);
+    const fin = negocioGet<Record<string, unknown>>('SELECT * FROM contratos_fin WHERE workspace_id = ?', ws.id)!;
+    expect(fin.fin_at).toBeTypeOf('number');
+    expect(JSON.stringify(fin)).not.toContain('@');
+  });
 });
 
 describe('restaurar una copia', () => {
