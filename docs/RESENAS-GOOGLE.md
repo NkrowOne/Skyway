@@ -34,6 +34,10 @@ carga y el cliente ve que «Comprobar en Google» no abre su negocio.
 
 Solo el identificador y la fecha (`resenas_google`): sus condiciones permiten
 conservarlo, pero no el nombre, la nota ni las reseñas. Se borra con la web.
+`resenas_google_peticiones` guarda la prueba de que el cliente lo pidió: quién (su
+identificador), cuándo y qué versión de los textos legales tenía delante. Solo se
+añade, y sigue aunque se elimine la web. Antes de guardar la clave de una web, su
+cuenta tiene que haber aceptado las condiciones con el apartado de las reseñas.
 `resenas_google_usos` lleva el total de cada día, sin datos de quien visita.
 
 ## Límite de usos
@@ -50,7 +54,7 @@ Google Maps: el freno definitivo es el límite puesto en Google.
 |---|---|---|
 | `GET /.nubimio/resenas` | la web, desde su dominio | `{ placeId, key, url }`; `{ url }` con el límite alcanzado; 204 si no hay nada que mostrar |
 | `GET /api/portal/accounts/:ws/reviews` | propietario | `{ sites: [{ id, name, domain, listing: { url, chosenAt } \| null }] }`, solo las que ya tienen clave |
-| `PUT /api/portal/accounts/:ws/reviews/:id` | propietario | `{ link }` → la web. 400 `link_invalid`, 502 `google_unreachable`, 404 |
+| `PUT /api/portal/accounts/:ws/reviews/:id` | propietario | `{ link, textsVersion }` → la web. 400 `link_invalid`, 502 `google_unreachable`, 404 |
 | `DELETE /api/portal/accounts/:ws/reviews/:id` | propietario | deja de mostrarlas |
 | `GET /api/google-reviews` | administrador | estado, usos de hoy y webs |
 | `PUT`, `DELETE /api/google-reviews/:id/key` | administrador, con su sesión | la clave de una web; nunca se devuelve |

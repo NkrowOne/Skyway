@@ -166,15 +166,21 @@ describe('las webs', () => {
     const lista = await pedir('GET', base(), portal);
     expect(lista.json).toEqual({ sites: [{ id: web.id, name: 'web', domain: 'bar.test', listing: null }] });
     for (const id of [ajena.id, apagada.id, 'svc_nada']) {
-      expect((await pedir('PUT', `${base()}/${id}`, portal, { link: LARGO })).status, id).toBe(404);
+      expect((await pedir('PUT', `${base()}/${id}`, portal, { link: LARGO, textsVersion: '2026-12-23' })).status, id).toBe(404);
       expect((await pedir('DELETE', `${base()}/${id}`, portal)).status, id).toBe(404);
     }
-    expect((await pedir('PUT', `${base()}/${web.id}`, portal, { link: 'https://malo.test' })).json.code).toBe('link_invalid');
-    expect((await pedir('PUT', `${base()}/${web.id}`, portal, { link: 'https://goo.gl/x' })).status).toBe(502);
+    expect((await pedir('PUT', `${base()}/${web.id}`, portal, { link: 'https://malo.test', textsVersion: '2026-12-23' })).json.code).toBe('link_invalid');
+    expect((await pedir('PUT', `${base()}/${web.id}`, portal, { link: 'https://goo.gl/x', textsVersion: '2026-12-23' })).status).toBe(502);
     expect((await pedir('PUT', `${base()}/${web.id}`, portal, {})).status).toBe(400);
+    // Sin la versión de los textos que ha leído, no hay prueba de lo que pidió.
+    expect((await pedir('PUT', `${base()}/${web.id}`, portal, { link: LARGO })).status).toBe(400);
     expect(fichaDe(web.id)).toBeUndefined();
-    const r = await pedir('PUT', `${base()}/${web.id}`, portal, { link: LARGO });
+    expect(negocioAll('SELECT * FROM resenas_google_peticiones')).toEqual([]);
+    const r = await pedir('PUT', `${base()}/${web.id}`, portal, { link: LARGO, textsVersion: '2026-12-23' });
     expect(r.json.listing.url).toContain(`query_place_id=${FICHA}`);
+    expect(negocioAll('SELECT workspace_id, service_id, textos_version FROM resenas_google_peticiones')).toEqual([
+      { workspace_id: base().split('/')[4], service_id: web.id, textos_version: '2026-12-23' },
+    ]);
     // De lo que dice Google, solo se conserva el identificador.
     expect(Object.keys(fichaDe(web.id)!)).toEqual(['place_id', 'elegida_at']);
   });

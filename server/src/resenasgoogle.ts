@@ -75,6 +75,14 @@ export function guardarFicha(serviceId: string, placeId: string, ahora = Date.no
   );
 }
 
+/** La petición del cliente: su prueba no se edita ni se borra con la ficha. */
+export function anotarPeticion(p: { workspaceId: string; serviceId: string; userId: string; textos: string }, ahora = Date.now()): void {
+  negocioRun(
+    'INSERT INTO resenas_google_peticiones (workspace_id, service_id, user_id, textos_version, at) VALUES (?, ?, ?, ?, ?)',
+    p.workspaceId, p.serviceId, p.userId, p.textos, ahora,
+  );
+}
+
 export const quitarFicha = (serviceId: string): boolean => negocioRun('DELETE FROM resenas_google WHERE service_id = ?', serviceId) > 0;
 
 /** La ficha en Google Maps, para que el negocio compruebe que es la suya. */
