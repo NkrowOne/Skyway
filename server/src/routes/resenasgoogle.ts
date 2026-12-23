@@ -5,7 +5,6 @@
  */
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { guardarSecreto, secretoIlegible } from '../ajustessecretos';
 import { audit } from '../audit';
 import { requireAdmin, requireSession } from '../auth';
 import { listWorkspaceProjects } from '../db';
@@ -13,7 +12,7 @@ import { FalloEnlace, placeIdDeEnlace } from '../enlacegoogle';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { rateLimit } from '../ratelimit';
 import {
-  CLAVE_MAPS_RE, RUTA_RESENAS, TOPE_DIARIO, enlaceDeFicha, fichaDe, guardarFicha, hayClaveDeMapas, quitarFicha, resenasParaLaWeb, usosDeHoy,
+  CLAVE_MAPS_RE, RUTA_RESENAS, TOPE_DIARIO, enlaceDeFicha, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, quitarFicha, resenasParaLaWeb, usosDeHoy,
   webDeLaCuenta, websConResenas,
 } from '../resenasgoogle';
 import type { ServiceRow } from '../types';
@@ -56,9 +55,8 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
     webDeLaCuenta((req.params as { id: string }).id, req.portalWorkspace!.id);
 
   app.get(base, { preHandler: requirePortalOwner }, async (req) => ({
-    // Sin la clave de Google no se puede mostrar nada: la web no ofrece el apartado.
-    available: hayClaveDeMapas(),
-    sites: websConResenas(listWorkspaceProjects(req.portalWorkspace!.id)).map(vista),
+    // Sin su clave de Google, la web no puede mostrar nada: todavía no se ofrece.
+    sites: websConResenas(listWorkspaceProjects(req.portalWorkspace!.id)).filter((s) => claveDe(s.id) !== null).map(vista),
   }));
 
   const limite = rateLimit({ max: 20, windowMs: 3_600_000, key: (req) => `resenas-enlace:${req.portalWorkspace?.id ?? req.ip}`, code: 'rate_limited' });
@@ -87,26 +85,29 @@ export async function portalResenasRoutes(app: FastifyInstance): Promise<void> {
 export async function resenasAdminRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAdmin);
   const estado = () => ({
-    configured: hayClaveDeMapas(),
-    unreadable: secretoIlegible('google.mapsKey'),
     usedToday: usosDeHoy(),
     dailyLimit: TOPE_DIARIO,
-    sites: websConResenas().map((s) => ({ ...vista(s), projectId: s.project_id })),
+    sites: websConResenas().map((s) => ({ ...vista(s), projectId: s.project_id, hasKey: claveDe(s.id) !== null })),
   });
+  const web = (req: { params: unknown }) => websConResenas().find((s) => s.id === (req.params as { id: string }).id);
+  const NO_ESTA = 'Esta web no tiene activadas las reseñas de Google.';
 
   app.get('/api/google-reviews', async () => estado());
 
-  app.put('/api/google-reviews/key', { preHandler: requireSession }, async (req, reply) => {
+  app.put('/api/google-reviews/:id/key', { preHandler: requireSession }, async (req, reply) => {
+    const s = web(req);
+    if (!s) return reply.code(404).send({ error: NO_ESTA });
     const body = claveSchema.safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? 'La clave no es válida.' });
-    guardarSecreto('google.mapsKey', body.data.key);
-    audit(req, 'resenas_clave_guardada', { type: 'settings', id: 'google-maps' });
+    guardarClave(s.id, body.data.key);
+    audit(req, 'resenas_clave_guardada', { type: 'service', id: s.id, detail: s.name });
     return estado();
   });
 
-  app.delete('/api/google-reviews/key', { preHandler: requireSession }, async (req) => {
-    guardarSecreto('google.mapsKey', null);
-    audit(req, 'resenas_clave_eliminada', { type: 'settings', id: 'google-maps' });
+  app.delete('/api/google-reviews/:id/key', { preHandler: requireSession }, async (req, reply) => {
+    const s = web(req);
+    if (!s) return reply.code(404).send({ error: NO_ESTA });
+    if (quitarClave(s.id)) audit(req, 'resenas_clave_eliminada', { type: 'service', id: s.id, detail: s.name });
     return estado();
   });
 }

@@ -559,7 +559,7 @@ export default function SettingsPage() {
         icon={<Star size={15} />}
         iconClass="text-warn"
         title="Reseñas de Google"
-        description="Clave de Google Maps con la que las webs de los clientes muestran sus reseñas."
+        description="Clave de Google Maps de cada web que muestra sus reseñas."
       >
         <ResenasGoogleSettings />
       </SettingsSection>

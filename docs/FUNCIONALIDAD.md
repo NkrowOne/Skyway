@@ -1189,6 +1189,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `visitas_dia` | visitas de una web por día (hora de Madrid): `service_id` (cascada) y `dia` (PK), `visitas`, `paginas`, `movil`. Se conservan 25 meses ([VISITAS.md](VISITAS.md)) |
 | `visitas_detalle` | páginas y procedencias de cada día: `service_id` (cascada), `dia`, `tipo` (`pagina`/`origen`), `clave` (`''` = «otras»), `n`. Se conservan 13 meses |
 | `resenas_google` | negocio de Google que muestra una web: `service_id` (PK, cascada), `place_id`, `elegida_at`. Nunca el nombre ni la nota ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
+| `resenas_google_claves` | clave de Google Maps de cada web, cifrada: `service_id` (PK, cascada), `clave_enc` |
 | `resenas_google_usos` | veces que se ha mostrado el recuadro de Google cada día, entre todas las webs: `dia` (PK), `usos` |
 | `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails`; y la portada (`vigilaweb.ts`): `web` (`ok`/`mal`/`desconocido`), `web_detail`, `web_ok_at`, `web_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
@@ -5627,7 +5628,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/visits?days=` | auth | visitas de las webs accesibles (`days` 1 a 366, 30 por defecto) → `{period, recording, count, sites}` ([VISITAS.md](VISITAS.md)). `recording: false`: Traefik no escribe el registro y los ceros no significan nada |
 | GET | `/visits/:id?days=` | auth | visitas de una web, por día, con sus páginas y procedencias → `{period, recording, site}`; 404 si no se mide |
 | GET | `/analytics?days=`, `/analytics/:id?days=` | auth | analítica completa de las webs propias: resumen y detalle ([ANALITICA.md](ANALITICA.md)); 404 si la web no la tiene |
-| GET, PUT, DELETE | `/google-reviews`, `/google-reviews/key` | admin (la clave, con sesión) | reseñas de Google: estado, usos de hoy y clave, que nunca se devuelve ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
+| GET, PUT, DELETE | `/google-reviews`, `/google-reviews/:id/key` | admin (la clave, con sesión) | reseñas de Google: usos de hoy, webs y la clave de cada una, que nunca se devuelve ([RESENAS-GOOGLE.md](RESENAS-GOOGLE.md)) |
 | GET | `/analytics/:id/visits?days=&page=&contact=1&path=`, `/analytics/:id/visits.csv?days=` | auth | visitas una a una, con sus pasos, y su descarga |
 | GET, DELETE | `/analytics/:id/visitors/:number` | admin | datos de un número de visitante y su borrado (solicitudes de acceso y supresión) |
 

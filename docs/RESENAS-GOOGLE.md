@@ -7,12 +7,14 @@ qué ficha es la del negocio, la clave de Google Maps y el límite de usos.
 
 ## Cómo se pone en marcha
 
-1. **Clave**: Ajustes → Reseñas de Google. Se guarda cifrada y no se vuelve a
-   mostrar en el panel. En Google hay que limitarla a los dominios de las webs y
-   a Places UI Kit y Maps JavaScript, y bajar allí el límite diario.
-2. **Web**: Ajustes del servicio → Reseñas de Google (`config.resenasGoogle`).
+1. **Web**: Ajustes del servicio → Reseñas de Google (`config.resenasGoogle`).
    Solo lo cambia un administrador y no exige desplegar. No se activan en salud,
-   abogacía, notarías ni procura.
+   abogacía, notarías ni procura, ni en webs dirigidas a menores.
+2. **Clave**: Ajustes → Reseñas de Google, una por web. Se guarda cifrada y no se
+   vuelve a mostrar en el panel. En Google hay que limitarla al dominio de la web y
+   a Places UI Kit y Maps JavaScript. Todas son de la misma cuenta de Google, donde
+   además se baja el límite diario: abrir varias cuentas para sumar usos gratuitos
+   está prohibido. La clave no se entrega a un cliente que se va.
 3. **Negocio**: el cliente abre su ficha en Google Maps, pulsa «Compartir», copia
    el enlace y lo pega en el Área de clientes. No da su contraseña de Google.
 
@@ -47,11 +49,11 @@ Google Maps: el freno definitivo es el límite puesto en Google.
 | Ruta | Quién | Qué |
 |---|---|---|
 | `GET /.nubimio/resenas` | la web, desde su dominio | `{ placeId, key, url }`; `{ url }` con el límite alcanzado; 204 si no hay nada que mostrar |
-| `GET /api/portal/accounts/:ws/reviews` | propietario | `{ available, sites: [{ id, name, domain, listing: { url, chosenAt } \| null }] }` |
+| `GET /api/portal/accounts/:ws/reviews` | propietario | `{ sites: [{ id, name, domain, listing: { url, chosenAt } \| null }] }`, solo las que ya tienen clave |
 | `PUT /api/portal/accounts/:ws/reviews/:id` | propietario | `{ link }` → la web. 400 `link_invalid`, 502 `google_unreachable`, 404 |
 | `DELETE /api/portal/accounts/:ws/reviews/:id` | propietario | deja de mostrarlas |
 | `GET /api/google-reviews` | administrador | estado, usos de hoy y webs |
-| `PUT`, `DELETE /api/google-reviews/key` | administrador, con su sesión | la clave; nunca se devuelve |
+| `PUT`, `DELETE /api/google-reviews/:id/key` | administrador, con su sesión | la clave de una web; nunca se devuelve |
 
 La primera llega por el proveedor HTTP de Traefik, con una ruta exacta por web, y
 Traefik quita las cookies y las credenciales antes de pasarla a Skyway.
