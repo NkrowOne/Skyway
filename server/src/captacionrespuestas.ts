@@ -328,7 +328,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
 
 /** Para comparar dos versiones de un mensaje: sin espacios, signos, direcciones ni la marca de una imagen de la firma. */
 const soloLetras = (t: string) =>
-  t.replace(/(?:https?:\/\/|mailto:)[^\s>)\]]+|\[cid:[^\s\]]+\]/gi, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  t.replace(/(?:https?:\/\/|mailto:)[^\s>)\]]+|\[cid:[^\s[\]]+\]/gi, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /**
  * El mensaje para una persona, como lo vería en su programa de correo: la versión en

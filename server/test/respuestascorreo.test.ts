@@ -64,6 +64,7 @@ describe('quitarCita y el texto de un HTML', () => {
     ['saltos y espacios seguidos', () => escrito(`${'<br> '.repeat(40_000)}x`)],
     ['párrafos vacíos', () => escrito('<p> '.repeat(50_000))],
     ['espacios con caracteres de control', () => textoVisible('\u001d '.repeat(100_000))],
+    ['marcas de imagen que nadie cierra', () => leer('[cid:'.repeat(4_000), `<p>${'[cid:'.repeat(40_000)}</p>`).texto],
     ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
     ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
   ])('%s: menos de un segundo', (_n, f) => {
