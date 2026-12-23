@@ -1,3 +1,4 @@
+import { vigilarEscudoTick } from './vigiaescudo';
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
@@ -138,6 +139,9 @@ async function main(): Promise<void> {
   if (conDocker) {
     void revisarAislamiento().catch(() => undefined);
     setInterval(() => void revisarAislamiento().catch(() => undefined), 10 * 60_000).unref();
+    // El escudo de las webs falla abierto: cada minuto, y no con el planificador
+    // (cada diez), para que el aviso llegue enseguida.
+    setInterval(() => void vigilarEscudoTick(), 60_000).unref();
   }
   // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
   iniciarRepasoCuadreStripe();

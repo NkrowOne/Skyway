@@ -1,0 +1,10 @@
+# El cortafuegos de aplicaciones de CrowdSec, al que Traefik consulta cada
+# petición. Reglas de «appsec-default»: parches virtuales de fallos conocidos y
+# las genéricas, sin las de OWASP (dan falsos positivos con webs normales).
+name: escudo
+source: appsec
+listen_addr: 0.0.0.0:7422
+appsec_configs:
+  - crowdsecurity/appsec-default
+labels:
+  type: appsec

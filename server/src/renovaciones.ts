@@ -565,7 +565,7 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
  * ¿Han terminado los servicios (baja o impago), aunque la cuenta ya esté
  * suprimida? Su dominio ya no se factura ni se renueva.
  */
-function sinServicios(d: FilaDominio): boolean {
+export function sinServicios(d: Pick<FilaDominio, 'titular_correo' | 'workspace_id' | 'expira_at'>): boolean {
   if (d.titular_correo) return true;
   const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
   // Con fecha de fin anterior a la caducidad, tampoco: se le avisa con el mismo margen.

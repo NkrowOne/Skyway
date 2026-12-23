@@ -93,6 +93,7 @@ import { envioComercialRoutes } from './routes/enviocomercial';
 import { correoAgentesRoutes } from './routes/correoagentes';
 import { agentesRoutes } from './routes/agentes';
 import { encargosWebRoutes } from './routes/encargosweb';
+import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
@@ -509,6 +510,7 @@ export function buildApp(): FastifyInstance {
   app.register(correoAgentesRoutes);
   app.register(encargosWebRoutes);
   app.register(agentesRoutes);
+  app.register(minutosRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);

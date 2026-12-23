@@ -111,6 +111,8 @@ services:
     # volver al reiniciar el servidor aunque Docker lo tenga por parado a mano.
     restart: always
     logging: *registros
+    # Comprueba el complemento del escudo y genera su clave antes de arrancar.
+    entrypoint: ["/bin/sh", "/escudo/arranque-traefik.sh"]
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
@@ -120,6 +122,9 @@ services:
       - --providers.docker.network=skyway-edge
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      # HTTP/3 en el 443 por UDP, anunciado con «alt-svc». Un navegador que no
+      # lo admita, o una red que corte UDP, sigue con HTTP/2.
+      - --entrypoints.websecure.http3=true
       # Lo que Traefik espera para conectar con un contenedor antes de darlo
       # por perdido (30 s de fábrica). Todos están en este servidor y contestan
       # en milisegundos; el que no contesta es una copia que acaba de morir en
@@ -141,6 +146,16 @@ services:
       # CLOUDFLARE_IPV4 y CLOUDFLARE_IPV6 en server/src/cloudflarerangos.ts; una prueba
       # comprueba que coinciden).
       - --entrypoints.websecure.forwardedHeaders.trustedIPs=173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32
+      # Escudo de las webs (docs/ESCUDO.md): tope de visitas por IP y CrowdSec
+      # delante de todo lo que entra por HTTPS, porque las webs van directas a
+      # este servidor, sin el proxy de Cloudflare. Si CrowdSec se para, las webs
+      # siguen. SKYWAY_ESCUDO admite «escudo» (por defecto), «escudo-tope» (sin
+      # CrowdSec) y «escudo-apagado»; otro valor cuenta como «escudo-tope».
+      # El complemento va en el repositorio y no se descarga al arrancar: si esa
+      # descarga fallara, Traefik se quedaría sin él y con todas las webs caídas.
+      - --providers.file.directory=/escudo/traefik
+      - --experimental.localPlugins.crowdsec.moduleName=github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      - --entrypoints.websecure.http.middlewares=${SKYWAY_ESCUDO:-escudo}@file
       # Visitas de las webs (docs/VISITAS.md). El registro de accesos está
       # apagado en los puntos de entrada y Skyway lo enciende solo en el router
       # de cada web que mide: el panel y Mailway nunca se registran. Lista
@@ -194,9 +209,17 @@ services:
     ports:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"
+      - "0.0.0.0:443:443/udp" # HTTP/3
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt
+      - ./escudo/arranque-traefik.sh:/escudo/arranque-traefik.sh:ro
+      - ./escudo/sonda.sh:/escudo/sonda.sh:ro
+      - ./escudo/traefik:/escudo/traefik:ro
+      - escudo-clave:/escudo/clave
+      - ./escudo/bloqueado.html:/escudo/bloqueado.html:ro
+      # La versión va en la ruta: al cambiarla, Traefik se recrea y la carga.
+      - ./escudo/bouncer/v1.8.5:/plugins-local/src:ro
       - registro-visitas:/registro-visitas
     # Traefik está en la red de borde de cada proyecto a la vez. Es un proxy:
     # abre sus propias conexiones y no necesita reenviar paquetes entre sus
@@ -206,6 +229,38 @@ services:
       - net.ipv4.ip_forward=0
     networks:
       - skyway-edge
+      - skyway-escudo
+
+  crowdsec:
+    # Escudo de las webs: cortafuegos de aplicaciones y bloqueos temporales
+    # (docs/ESCUDO.md). Traefik no depende de él a propósito: sin «depends_on»,
+    # un fallo aquí nunca impide arrancar Traefik.
+    image: crowdsecurity/crowdsec:v1.8.3
+    container_name: skyway-crowdsec
+    restart: unless-stopped
+    logging: *registros
+    entrypoint: ["/bin/bash", "/escudo/arranque.sh"]
+    environment:
+      COLLECTIONS: crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules
+      # Sin la API central: no se envía a nadie ninguna IP de los visitantes, y
+      # no se usan las listas de CrowdSec, que su plan gratuito no autoriza para
+      # proteger webs de clientes.
+      DISABLE_ONLINE_API: "true"
+    volumes:
+      - escudo-clave:/escudo/clave:ro
+      - ./escudo/crowdsec/arranque.sh:/escudo/arranque.sh:ro
+      - ./escudo/crowdsec/appsec.yaml:/etc/crowdsec/acquis.d/appsec.yaml:ro
+      - ./escudo/crowdsec/config.yaml.local:/etc/crowdsec/config.yaml.local:ro
+    # Los bloqueos (IP, unas horas) viven en memoria: no hay datos personales en
+    # disco ni nada que copiar. Al recrear el contenedor se empieza de cero.
+    tmpfs:
+      - /var/lib/crowdsec/data
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1
+    networks:
+      - skyway-escudo
 
 networks:
   # Red de la plataforma: el panel, Traefik y Mailway. Los servicios con
@@ -214,10 +269,15 @@ networks:
   # el contenedor de un cliente no alcance los de otro ni el panel.
   skyway-edge:
     name: skyway-edge
+  # Solo Traefik y CrowdSec: ningún otro contenedor alcanza la API de CrowdSec.
+  skyway-escudo:
+    name: skyway-escudo
 
 volumes:
   skyway-data:
   traefik-letsencrypt:
+  # La clave entre Traefik y CrowdSec. No se copia: sin ella, se genera otra.
+  escudo-clave:
   # Permisos, totales y recorridos de la analítica completa.
   medicion:
   # En memoria: el registro de accesos nunca toca el disco. Skyway lo cuenta y lo

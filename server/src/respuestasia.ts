@@ -21,12 +21,11 @@
 import { z } from 'zod';
 import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
-import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
+import { getCaptacionOportunidad, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { detenerEnvio } from './enviocomercialparadas';
 import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
-import { safeParse } from './util';
 
 export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
@@ -207,11 +206,8 @@ ${limpio(c.texto)}
 </correo>`;
 }
 
-/** Despedida y datos del aviso legal. La dirección, solo la publicada: nunca la del perfil fiscal. */
-function firma(): string {
-  const direccion = safeParse<{ direccion?: unknown }>(getSetting('remitente'), {}).direccion;
-  return ['Un saludo,', 'El equipo de Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
-}
+/** Solo la despedida: la dirección, el aviso legal y la privacidad van en el pie de la plantilla (`respuestamarca.ts`). */
+const FIRMA = 'Un saludo,\nEl equipo de Nubimio';
 
 /** Solo para quien pide que se le confirme la baja o algo sobre sus datos: a los demás no se les escribe (Legal, 22-12-2026). */
 const CONFIRMAR_BAJA =
@@ -225,7 +221,7 @@ const ORIGEN_DEL_CORREO =
 export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso' | 'ia_motivo'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
   const fijo = f.tipo === 'baja' && (f.ia_motivo === 'datos' || (c && pideConfirmacion(c))) ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
   const borrador = descifrarSecreto(f.borrador) ?? fijo;
-  return `${borrador}\n\n${firma()}`;
+  return `${borrador}\n\n${FIRMA}`;
 }
 
 // ---------- la pasada ----------

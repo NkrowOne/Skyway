@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import { pedirAcuse } from './acusesolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
-import { notifyAdmin } from './brandmail';
+import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
@@ -38,6 +38,8 @@ export interface RequestRow {
   /** «CAMBIO-7K4Q»: el código del asunto de los correos de esta solicitud. */
   referencia: string | null;
   notes: string;
+  /** La última vez que se contestó por correo desde el panel. */
+  respondidaAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -62,6 +64,7 @@ interface RequestDbRow {
   created_at: number;
   updated_at: number;
   aviso_at: number | null;
+  respondida_at: number | null;
   referencia: string | null;
 }
 
@@ -158,6 +161,7 @@ function view(r: RequestDbRow): RequestRow {
     quoteId: r.quote_id,
     referencia: r.referencia,
     notes: r.notes,
+    respondidaAt: r.respondida_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -354,6 +358,14 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
   return getRequest(requestId);
 }
 
+/** Ya se le ha contestado: deja de ser nueva y no hay que avisar de ella. */
+export function marcarRespondida(requestId: string, ahora = Date.now()): void {
+  negocioRun(
+    "UPDATE requests SET respondida_at = ?, status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, aviso_at = COALESCE(aviso_at, ?), updated_at = ? WHERE id = ?",
+    ahora, ahora, ahora, requestId,
+  );
+}
+
 export function deleteRequest(requestId: string): boolean {
   const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
   if (borradas > 0) {
@@ -452,14 +464,17 @@ async function enviarResumen(ahora = Date.now()): Promise<void> {
 
 function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
   const una = filas.length === 1 ? filas[0] : null;
-  const panel = skywayPublicUrl();
+  const web = portalPublicUrl();
+  const skyway = skywayPublicUrl();
+  // Se contesta en el panel de Nubimio: desde ahí la respuesta lleva la plantilla.
+  const url = web ? `${web}/panel/solicitudes${una ? `/${una.id}` : ''}` : skyway ? `${skyway}/requests${una ? `?id=${una.id}` : ''}` : '';
   const correo = {
     workspaceId: una?.workspaceId ?? null,
     label: 'Solicitud',
     preheader: una
-      ? `${una.company || una.name} ha enviado una solicitud. Puedes contestar respondiendo a este correo.`
+      ? `${una.company || una.name} ha enviado una solicitud. Puedes responder desde el panel de Nubimio.`
       : `Han llegado ${filas.length} solicitudes nuevas.`,
-    action: panel ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url: una ? `${panel}/requests?id=${una.id}` : `${panel}/requests` } : undefined,
+    action: url ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url } : undefined,
     subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
     heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
     paragraphs: una
@@ -481,7 +496,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
       : undefined,
-    footnote: una ? 'Para contestar, responde a este correo: la respuesta le llega al cliente.' : undefined,
+    footnote: una ? 'Responde desde el panel, con el botón «Responder por correo». Así, el mensaje lleva la plantilla de Nubimio.' : undefined,
     replyTo: una?.email,
   };
   return avisarSeguro({

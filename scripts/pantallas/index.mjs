@@ -98,8 +98,9 @@ try {
     iban: 'ES9121000418450200051332', accountHolder: 'Empresa de prueba',
   });
   await api('POST', '/api/plans', { name: 'Plan de prueba', price_cents: 1000 });
+  await api('POST', '/api/products', { name: 'Desarrollo a medida, hora', category: 'web', taxRate: 21, billingModel: 'flat_one_off', priceCents: 6000, changeMinutes: 60 });
   for (const c of CLIENTES) {
-    const { product } = await api('POST', '/api/products', { name: `Mantenimiento de ${c.web}`, category: 'web', taxRate: 21, billingModel: 'subscription', interval: 'monthly', priceCents: c.unidad });
+    const { product } = await api('POST', '/api/products', { name: `Mantenimiento de ${c.web}`, category: 'web', taxRate: 21, billingModel: 'subscription', interval: 'monthly', priceCents: c.unidad, changeMinutes: 15 });
     const { workspace } = await api('POST', '/api/clients/onboard', {
       account: { name: c.nombre, taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', contactName: c.contacto },
       owner: { email: c.correo, sendWelcome: false },
@@ -114,6 +115,10 @@ try {
       const { invoice } = await api('POST', `/api/workspaces/${workspace.id}/invoices`, { lines: [{ label: `Web de ${c.web}.test`, unitCents: c.unidad, taxRate: 21 }] });
       if (estado) await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'issued' });
       if (estado === 'paid') await api('PATCH', `/api/invoices/${invoice.id}`, { status: 'paid', paymentMethod: 'bank_transfer' });
+    }
+    // Más de lo incluido: la ficha enseña los minutos, el exceso y su pago único.
+    for (const [motivo, minutos] of [[null, 95], ['fallo', 20]]) {
+      await api('POST', `/api/workspaces/${workspace.id}/minutos`, { concepto: 'cambio', minutos, motivo, detalle: `https://${c.web}.test/catalogo`, referencia: `pantallas-${minutos}` });
     }
     const { project } = await api('POST', '/api/projects', { name: c.web, workspaceId: workspace.id });
     await api('POST', `/api/projects/${project.id}/services`, { name: c.web.slice(0, 40), type: 'image', image: `registro.${c.web}.test/web:1.27-alpine` });

@@ -36,7 +36,12 @@ const ESPERA_MS = 25_000;
 const ID_RE = /^[A-Za-z0-9._-]{16,100}$/;
 
 /** No guardan nada: se piden tantas veces como cambie el formulario. */
-const SOLO_CALCULAN: ReadonlySet<string> = new Set(['/api/quotes/preview', '/api/workspaces/:id/consumption/preview']);
+const SOLO_CALCULAN: ReadonlySet<string> = new Set([
+  '/api/quotes/preview',
+  '/api/workspaces/:id/consumption/preview',
+  '/api/requests/:id/vista',
+  '/api/captacion-admin/respuestas/:id/vista',
+]);
 
 type Estado = 'en_curso' | 'hecho' | 'dudoso';
 interface Respuesta {

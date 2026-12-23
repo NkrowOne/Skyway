@@ -47,6 +47,7 @@ import { importesDeCobro } from '../components/contabilidad/contabilidad';
 const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
 const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
 const CorreoTab = lazy(() => import('../components/cuenta/CorreoTab').then((m) => ({ default: m.CorreoTab })));
+const MinutosCuenta = lazy(() => import('../components/cuenta/MinutosCuenta').then((m) => ({ default: m.MinutosCuenta })));
 const DatosTab = lazy(() => import('../components/cuenta/DatosTab').then((m) => ({ default: m.DatosTab })));
 // Gráficos de la pestaña «Uso».
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
@@ -2365,6 +2366,7 @@ export default function WorkspacePage() {
             <div className="flex flex-col gap-5">
               <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setPedida} />
               <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+              {isAdmin && <MinutosCuenta workspaceId={ws.id} />}
               {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
               {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
             </div>

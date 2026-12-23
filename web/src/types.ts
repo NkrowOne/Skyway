@@ -708,6 +708,8 @@ export interface Product {
   mailboxes?: number;
   /** Producto con el que se contrata un buzón más. */
   extra_mailbox_product_id?: string | null;
+  /** Minutos de cambios: incluidos al mes en una cuota; los que cubre un pago único (60 = la hora de cambios). */
+  change_minutes?: number;
 }
 
 export interface Subscription {
@@ -1696,7 +1698,7 @@ export interface PlanReemplazoDns {
   actuales: { id: string; type: string; content: string; proxied: boolean; ttl: number }[];
   /** Ya hay un A hacia este servidor: solo se retiran los demás. */
   conservaA: boolean;
-  /** El A nuevo lleva el proxy de Cloudflare (misma regla que el DNS automático). */
+  /** El A nuevo lleva el proxy de Cloudflare (hoy nunca: ver `PROXY_AL_CREAR` en el servidor). */
   proxied: boolean;
   avisos: string[];
   /** Por qué no se puede reemplazar desde aquí; null si se puede. */

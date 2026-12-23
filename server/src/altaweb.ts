@@ -45,6 +45,7 @@
  *   bytes; aquí solo se guarda su hash y una copia cifrada para volver a
  *   mandarlo en los recordatorios.
  */
+import { prepararSalidaDnssec } from './dnssec';
 import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
@@ -2025,17 +2026,21 @@ export function elegirPrimerosPasos(altaId: string, enviarlo: boolean): AltaRow 
  * El de Cloudflare se obtiene a mano en su panel, y el de un .es, en el de
  * Dondominio si su API no lo da.
  */
-export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: boolean; motivo: 'enviado' | 'es_sin_codigo' | 'manual_cloudflare' | 'sin_dominio'; panelUrl?: string }> {
+export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: boolean; motivo: 'enviado' | 'es_sin_codigo' | 'manual_cloudflare' | 'sin_dominio'; panelUrl?: string; dnssecRetirado?: true }> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   if (!a.dominio || !a.registrador) return { enviado: false, motivo: 'sin_dominio' };
   const r = await obtenerCodigoTraslado(a.dominio);
   if (r.motivo === 'no_registrado') return { enviado: false, motivo: 'sin_dominio' };
+  // Con DNSSEC puesto, el dominio dejaría de funcionar en el proveedor nuevo.
+  const conDnssec = await prepararSalidaDnssec(a.dominio);
+  // Quien envíe el código a mano tiene que avisar también de la espera.
+  const retirado = conDnssec ? { dnssecRetirado: true as const } : {};
   // Sin código no se escribe al titular: la administración lo pide en el panel de Dondominio.
-  if (r.motivo === 'es_sin_codigo') return { enviado: false, motivo: 'es_sin_codigo' };
+  if (r.motivo === 'es_sin_codigo') return { enviado: false, motivo: 'es_sin_codigo', ...retirado };
   if (!r.codigo) {
     const panelUrl = panelRegistradorUrl(a.dominio);
-    return { enviado: false, motivo: 'manual_cloudflare', ...(panelUrl ? { panelUrl } : {}) };
+    return { enviado: false, motivo: 'manual_cloudflare', ...(panelUrl ? { panelUrl } : {}), ...retirado };
   }
   const to = correoCliente(a);
   if (!to || !canSendMail()) throw new AltaError(503, 'sin_correo', 'No hay correo configurado o falta la dirección del cliente.');
@@ -2049,6 +2054,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
       '**No lo compartas con nadie más**: permite trasladar el dominio.',
+      ...(conDnssec ? ['Hemos desactivado DNSSEC, una protección del dominio que es necesario retirar para cambiar de proveedor. Puedes solicitar el traslado cuando quieras. Para que la web y el correo sigan funcionando, espera 48 horas antes de cambiar los servidores DNS. Si los cambia tu proveedor nuevo, pídele que lo haga pasado ese tiempo.'] : []),
       ...(a.dominio.endsWith('.es')
         ? ['El código caduca a los 10 días. Cuando solicites el traslado, recibirás un correo de Dominios.es para confirmarlo. Acéptalo antes de 10 días: si no, se cancela.']
         : []),
