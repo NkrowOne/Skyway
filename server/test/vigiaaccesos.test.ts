@@ -20,6 +20,7 @@ const leida = (cambios: object, ahora = Date.now()) => {
 beforeAll(() => initDb());
 beforeEach(() => {
   setSetting('accesos.lectura', null);
+  setSetting('accesos.desde', null);
   negocioRun('DELETE FROM alerts');
 });
 
@@ -71,6 +72,15 @@ describe('lo que decide el panel', () => {
     expect(titulos()).toEqual(['Comprobación de accesos detenida', 'No se ha podido comprobar SSH']);
   });
 
+  it('avisa si a los tres días no ha llegado ninguna lectura, y se cierra con la primera', () => {
+    vigilarAccesosTick(Date.now() - 4 * DIA);
+    expect(abiertas()).toEqual([]);
+    vigilarAccesosTick();
+    expect(abiertas()).toMatchObject([{ title: 'Comprobación de accesos detenida', message: expect.stringContaining('ninguna') }]);
+    leida({});
+    expect(abiertas()).toEqual([]);
+  });
+
   it('no guarda nada que no sea lo previsto', () => {
     for (const mala of [{ ...BUENA, usuarios: ['root'] }, { ...BUENA, puertos: ['10.0.0.1:22/tcp'] }, { ...BUENA, formato: 2 }, null]) {
       expect(() => guardarLectura(mala)).toThrow();
@@ -103,6 +113,7 @@ describe('scripts/accesos/accesos.sh', () => {
       'ss',
       "printf '%s\\n' 'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' 'tcp LISTEN 0 128 [::]:22 [::]:*' 'tcp LISTEN 0 4096 127.0.0.1:4000 0.0.0.0:*' \\",
       "  'udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*' 'tcp LISTEN 0 1 [::1]:631 [::]:*' 'udp UNCONN 0 0 203.0.113.9%eth0:68 0.0.0.0:*' 'tcp LISTEN 0 4096 *:9100 *:*'",
+      "printf '%s\\n' 'udp UNCONN 0 0 172.18.0.1:5335 0.0.0.0:*' 'tcp LISTEN 0 1 10.8.0.1:51 0.0.0.0:*' 'tcp LISTEN 0 1 172.40.0.1:8443 0.0.0.0:*'",
       'if [ ! -e "$DIR/segunda" ]; then echo "udp UNCONN 0 0 0.0.0.0:5555 0.0.0.0:*"; touch "$DIR/segunda"; fi',
     );
   });
@@ -114,7 +125,7 @@ describe('scripts/accesos/accesos.sh', () => {
   afterAll(() => fs.rmSync(raiz, { recursive: true, force: true }));
 
   it('lee solo lo previsto: ni usuarios, ni IP, ni lo que escucha en la propia máquina', () => {
-    expect(leer()).toEqual({ formato: 1, puertos: ['22/tcp', '68/udp', '9100/tcp'], ssh: { puertos: [22], contrasena: true, interactivo: false, root: 'yes' }, fail2ban: true });
+    expect(leer()).toEqual({ formato: 1, puertos: ['22/tcp', '68/udp', '8443/tcp', '9100/tcp'], ssh: { puertos: [22], contrasena: true, interactivo: false, root: 'yes' }, fail2ban: true });
     // Lo que se aplica a quien llega de fuera, también con bloques «Match».
     expect(fs.readFileSync(path.join(raiz, 'sshd-args'), 'utf8').trim()).toBe('-T -C user=root,host=x,addr=203.0.113.1');
   });
