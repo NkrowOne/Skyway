@@ -46,3 +46,11 @@ export function mideRecorridos(service: Pick<ServiceRow, 'type' | 'slug' | 'conf
   const cuenta = getProject(service.project_id)?.workspace_id;
   return !cuenta || !esCuentaDeCliente(cuenta);
 }
+
+/**
+ * ¿Guarda esta web la prueba del permiso de cookies (docs/ANALITICA.md)? Es para
+ * las que muestran contenido de otras empresas (mapas, vídeos o reseñas), también
+ * de clientes. No depende de la analítica completa. Lo activa un administrador.
+ */
+export const guardaPruebaCookies = (service: Pick<ServiceRow, 'type' | 'config'>): boolean =>
+  service.type !== 'database' && (service.config as { pruebaCookies?: boolean }).pruebaCookies === true;

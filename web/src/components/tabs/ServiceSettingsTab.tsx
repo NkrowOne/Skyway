@@ -108,6 +108,7 @@ interface FormState {
   autoImportEnv: boolean;
   visitas: boolean;
   analitica: boolean;
+  pruebaCookies: boolean;
   healthcheckPath: string;
   replicas: string;
   volumePaths: string[];
@@ -146,6 +147,7 @@ function formFromService(service: Service): FormState {
     autoImportEnv: cfg.autoImportEnv !== false,
     visitas: !!cfg.visitas,
     analitica: cfg.analitica === 'propia',
+    pruebaCookies: cfg.pruebaCookies === true,
     healthcheckPath: cfg.healthcheckPath ?? '',
     replicas: String((cfg as any).replicas ?? 1),
     volumePaths: ((cfg as any).volumes ?? []).map((v: { containerPath: string }) => v.containerPath),
@@ -304,7 +306,7 @@ export default function ServiceSettingsTab({
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
               visitas: form.visitas,
-              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null } : {}),
+              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null, pruebaCookies: form.pruebaCookies } : {}),
             }
           : {}),
       };
@@ -647,6 +649,23 @@ export default function ServiceSettingsTab({
                   <span className="mt-1 block text-xs leading-relaxed text-subtle">
                     Visitantes únicos y recorridos, con cookies aceptadas. Solo para webs propias: la web tiene que cargar el
                     programa de medición y publicar su política de cookies. Se aplica sin desplegar.
+                  </span>
+                </span>
+              </label>
+            )}
+            {isAdmin && (
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={form.pruebaCookies}
+                  onChange={(e) => set('pruebaCookies', e.target.checked)}
+                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Registro del permiso de cookies</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                    Para webs con mapas, vídeos o reseñas de otras empresas. Guarda la fecha y las opciones que acepta cada visitante, sin
+                    la IP. La web tiene que mostrar el aviso de cookies. Se aplica sin desplegar.
                   </span>
                 </span>
               </label>

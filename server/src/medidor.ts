@@ -8,8 +8,9 @@
  * `/data`, ni secretos, ni carga nada que los necesite. Si se para, las webs
  * siguen igual.
  *
- * Dos rutas, que Traefik le lleva desde el dominio de cada web:
- * `GET /.nubimio/medir.js` y `POST /.nubimio/m`. Con cada petición llegan
+ * Tres rutas, que Traefik le lleva desde el dominio de cada web:
+ * `GET /.nubimio/medir.js` y `POST /.nubimio/m` si tiene la analítica completa, y
+ * `POST /.nubimio/p` si guarda la prueba del permiso de cookies. Con cada petición llegan
  * también las cookies de la propia web: aquí solo se lee la de medición, y ni
  * una cabecera ni un cuerpo se escriben nunca en el registro.
  */
@@ -24,12 +25,14 @@ import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from './cloudflarerangos';
 import { FICHEROS, abrirAlmacen, borrarPruebas, borrarRecorridos, borrarTotales, cerrarAlmacen } from './medicion/almacen';
 import { escribirCompartido, leerCompartido } from './medicion/fichero';
 import { SIN_ZONAS, abrirZonas } from './medicion/geo';
+import { PruebaCookies } from './medicion/prueba';
 import { NUMERO_RE, Recogida, WebMedida } from './medicion/recogida';
 import { PLAZOS_MEDICION, TOPES } from './medicion/topes';
 import { diaDe } from './visitasdatos';
 
 export const RUTA_PROGRAMA = '/.nubimio/medir.js';
 export const RUTA_ENVIO = '/.nubimio/m';
+export const RUTA_PRUEBA = '/.nubimio/p';
 const RUTA_COOKIE = '/.nubimio/';
 const COOKIE = 'nubimio_visitante';
 
@@ -93,12 +96,12 @@ const ponerCookie = (numero: string | null): string =>
   `${COOKIE}=${numero ?? ''}; Path=${RUTA_COOKIE}; Max-Age=${numero ? PLAZOS_MEDICION.permisoMs / 1000 : 0}; HttpOnly; Secure; SameSite=Strict`;
 
 /** El cuerpo, o null si pasa del tope. */
-async function leerCuerpo(req: http.IncomingMessage): Promise<string | null> {
+async function leerCuerpo(req: http.IncomingMessage, max: number): Promise<string | null> {
   const partes: Buffer[] = [];
   let bytes = 0;
   for await (const p of req as AsyncIterable<Buffer>) {
     bytes += p.length;
-    if (bytes > TOPES.bytesEnvio) return null;
+    if (bytes > max) return null;
     partes.push(p);
   }
   return Buffer.concat(partes).toString('utf8');
@@ -106,6 +109,7 @@ async function leerCuerpo(req: http.IncomingMessage): Promise<string | null> {
 
 export interface OpcionesServidor {
   recogida: Recogida;
+  prueba: PruebaCookies;
   webDe: (host: string) => WebMedida | undefined;
   esProxy: (ip: string) => boolean;
   programa: Buffer;
@@ -126,27 +130,38 @@ export function crearServidor(o: OpcionesServidor): http.Server {
       .end(cuerpo);
   };
 
-  const recibir = async (req: http.IncomingMessage, res: http.ServerResponse, web: WebMedida, host: string): Promise<void> => {
-    const cuerpo = await leerCuerpo(req);
+  /** Lo que llega de una página de la propia web, o null: ni otro sitio, ni otro formato, ni más del tope. */
+  const envioPropio = async (req: http.IncomingMessage, host: string, max: number): Promise<{ ip: string; cuerpo: string } | null> => {
+    const cuerpo = await leerCuerpo(req, max);
     const sitio = req.headers['sec-fetch-site'];
     // Los navegadores envían siempre `Origin` en un POST; `Sec-Fetch-Site` falta en los antiguos.
     const propia = req.headers.origin === `https://${host}` && (sitio === undefined || sitio === 'same-origin');
     const json = String(req.headers['content-type'] ?? '').split(';', 1)[0].trim() === 'application/json';
-    const r =
-      cuerpo !== null && propia && json
-        ? o.recogida.recibir({
-            web,
-            ip: ipDe(req.socket.remoteAddress ?? '', String(req.headers['x-forwarded-for'] ?? ''), o.esProxy),
-            navegador: String(req.headers['user-agent'] ?? '').slice(0, 500),
-            numero: cookieDe(req.headers.cookie),
-            cuerpo,
-          })
-        : {};
-    const cabeceras: http.OutgoingHttpHeaders = { 'Cache-Control': 'no-store' };
-    if (r.cookie !== undefined) cabeceras['Set-Cookie'] = ponerCookie(r.cookie);
-    // Un envío descartado responde igual que uno guardado.
-    if (r.json) res.writeHead(200, { ...cabeceras, 'Content-Type': 'application/json' }).end(JSON.stringify(r.json));
+    if (cuerpo === null || !propia || !json) return null;
+    return { ip: ipDe(req.socket.remoteAddress ?? '', String(req.headers['x-forwarded-for'] ?? ''), o.esProxy), cuerpo };
+  };
+
+  /** Un envío descartado responde igual que uno guardado; la excepción, en `recibirPrueba`. */
+  const contestar = (res: http.ServerResponse, json?: object, mas: http.OutgoingHttpHeaders = {}): void => {
+    const cabeceras: http.OutgoingHttpHeaders = { 'Cache-Control': 'no-store', ...mas };
+    if (json) res.writeHead(200, { ...cabeceras, 'Content-Type': 'application/json' }).end(JSON.stringify(json));
     else res.writeHead(204, cabeceras).end();
+  };
+
+  const recibir = async (req: http.IncomingMessage, res: http.ServerResponse, web: WebMedida, host: string): Promise<void> => {
+    const e = await envioPropio(req, host, TOPES.bytesEnvio);
+    const r = e
+      ? o.recogida.recibir({ web, ...e, navegador: String(req.headers['user-agent'] ?? '').slice(0, 500), numero: cookieDe(req.headers.cookie) })
+      : {};
+    contestar(res, r.json, r.cookie !== undefined ? { 'Set-Cookie': ponerCookie(r.cookie) } : {});
+  };
+
+  /** Sin cookies: ni las lee ni las crea. */
+  const recibirPrueba = async (req: http.IncomingMessage, res: http.ServerResponse, web: WebMedida, host: string): Promise<void> => {
+    const e = await envioPropio(req, host, TOPES.bytesPrueba);
+    const r = e ? o.prueba.recibir({ web, host, ...e }) : {};
+    if (r.repetir) return void res.writeHead(429, { 'Cache-Control': 'no-store' }).end();
+    contestar(res, r.texto ? r : undefined);
   };
 
   const servidor = http.createServer({ requestTimeout: 10_000, headersTimeout: 10_000, maxHeaderSize: 32 * 1024 }, (req, res) => {
@@ -154,9 +169,11 @@ export function crearServidor(o: OpcionesServidor): http.Server {
     if (req.method === 'GET' && ruta === '/salud') return void res.writeHead(204).end();
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const web = o.webDe(host);
-    if (web && req.method === 'GET' && ruta === RUTA_PROGRAMA) return servirPrograma(req, res);
-    if (web && req.method === 'POST' && ruta === RUTA_ENVIO) {
-      recibir(req, res, web, host).catch(() => {
+    const mide = web && !web.soloPrueba;
+    if (mide && req.method === 'GET' && ruta === RUTA_PROGRAMA) return servirPrograma(req, res);
+    const atender = req.method !== 'POST' ? null : mide && ruta === RUTA_ENVIO ? recibir : web?.prueba && ruta === RUTA_PRUEBA ? recibirPrueba : null;
+    if (web && atender) {
+      atender(req, res, web, host).catch(() => {
         // Sin detalle a propósito: el error podría llevar el cuerpo o una cabecera.
         if (!res.headersSent) res.writeHead(204);
         res.end();
@@ -169,7 +186,7 @@ export function crearServidor(o: OpcionesServidor): http.Server {
   return servidor;
 }
 
-/** Las webs que miden, de `webs.json`: lo escribe Skyway y aquí se relee cuando cambia. */
+/** Las webs que miden o guardan la prueba del permiso, de `webs.json`: lo escribe Skyway y aquí se relee cuando cambia. */
 export class WebsActivas {
   private porHost = new Map<string, WebMedida>();
   private leida = '';
@@ -205,6 +222,7 @@ async function arrancar(): Promise<void> {
   const almacen = abrirAlmacen(carpeta);
   const en = (f: keyof typeof FICHEROS): string => path.join(carpeta, FICHEROS[f]);
   const recogida = new Recogida(almacen, SIN_ZONAS);
+  const prueba = new PruebaCookies(almacen, () => recogida.lleno);
   const webs = new WebsActivas(en('webs'));
   const proxy = new ProxyDeConfianza(process.env.MEDIDOR_PROXY || 'skyway-traefik');
   await proxy.leer();
@@ -231,7 +249,7 @@ async function arrancar(): Promise<void> {
   const cadaMinuto = (): void => {
     recogida.revisarTamano();
     releerZonas();
-    const estado = JSON.stringify({ at: Date.now(), lleno: recogida.lleno, descartados: recogida.descartados });
+    const estado = JSON.stringify({ at: Date.now(), lleno: recogida.lleno, descartados: recogida.descartados, enTope: prueba.websEnTope() });
     escribirCompartido(en('estado'), estado);
   };
   const tareas = [
@@ -245,7 +263,7 @@ async function arrancar(): Promise<void> {
     return setInterval(() => void fn(), ms);
   });
 
-  const servidor = crearServidor({ recogida, webDe: webs.de, esProxy: proxy.es, programa: fs.readFileSync(PROGRAMA) });
+  const servidor = crearServidor({ recogida, prueba, webDe: webs.de, esProxy: proxy.es, programa: fs.readFileSync(PROGRAMA) });
   servidor.listen(Number(process.env.PORT) || 4010, () => console.log('Medidor en marcha'));
 
   const parar = (): void => {
