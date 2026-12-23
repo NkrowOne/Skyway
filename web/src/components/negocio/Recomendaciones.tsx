@@ -91,7 +91,8 @@ export function AjustesRecomendaciones() {
   const cambia = !!form && !!guardados && comparable(form) !== comparable(guardados);
   useSinGuardar(cambia);
   const lista = q.data?.recomendaciones ?? [];
-  const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], form?.productosWeb ?? []);
+  // Con lo guardado y no con lo marcado: una casilla no cambia de sitio al pulsarla.
+  const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], guardados?.productosWeb ?? []);
   const casillas = (servicios: ServicioWeb[]) => (
     <div className="mt-2 grid gap-2 sm:grid-cols-2">
       {servicios.map(({ servicio, ids }) => {

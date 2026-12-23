@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { CheckCircle2, ChevronDown } from 'lucide-react';
 import { cx } from '../../utils';
 import { Chip } from '../ui';
@@ -77,10 +78,15 @@ export function SettingsSection({
   );
 }
 
-/** Lo que casi nunca se toca, plegado bajo su título. */
+/**
+ * Lo que casi nunca se toca, plegado bajo su título. `abierto` lo abre y nunca lo cierra: al vaciar
+ * un campo para escribir otro valor, el campo sigue a la vista y con el cursor.
+ */
 export function Plegado({ titulo, abierto, className, children }: { titulo: React.ReactNode; abierto?: boolean; className?: string; children: React.ReactNode }) {
+  const [abrir, setAbrir] = useState(!!abierto);
+  if (abierto && !abrir) setAbrir(true);
   return (
-    <details className={cx('group animate-details', className)} open={abierto}>
+    <details className={cx('group animate-details', className)} open={abrir}>
       <summary className="tap flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
         <ChevronDown size={12} aria-hidden className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
         {titulo}
