@@ -35,10 +35,11 @@ let ahora = Date.UTC(2026, 11, 23, 9);
 let n = 0;
 
 interface Replica {
-  estado?: 'running' | 'exited' | 'not_created';
+  estado?: 'running' | 'exited' | 'restarting' | 'not_created';
   cpu?: number;
   mem?: number;
   reinicios?: number;
+  salida?: number;
   contenedor?: string;
   /** Docker no contesta de esta réplica. */
   muda?: boolean;
@@ -54,7 +55,7 @@ async function ciclo(servicio: ServiceRow, replicas: Replica[], minutos = 1): Pr
       index: i + 1,
       name: `${servicio.slug}-${i + 1}`,
       unreachable: !!r.muda,
-      runtime: { state, startedAt: null, exitCode: state === 'exited' ? 1 : null, restartCount: r.reinicios ?? 0, image: null },
+      runtime: { state, startedAt: null, exitCode: r.salida ?? (state === 'exited' ? 1 : null), restartCount: r.reinicios ?? 0, image: null },
       stats:
         state === 'running'
           ? { cpuPercent: r.cpu ?? 5, memUsage: (r.mem ?? 10) * MB, memLimit: 100 * MB, netRx: 0, netTx: 0, cpuTotalNs: 0, containerId: r.contenedor ?? `c${i + 1}` }
@@ -181,7 +182,9 @@ describe('servicios interrumpidos', () => {
     const s = servicioNuevo({ replicas: 2 });
     await ciclo(s, [{}, {}]);
     await durante(s, 3, [{}, { estado: 'exited' }]);
-    expect(abiertas('service_down')).toHaveLength(1);
+    expect(abiertas('service_down')).toMatchObject([
+      { message: `«${s.name}» (réplica 2/2), del proyecto «Proyecto ${n}», se ha detenido de forma inesperada.`, explanation: 'La aplicación se ha cerrado con un error (código 1).' },
+    ]);
     await ciclo(s, [{}, {}]);
     expect(abiertas('service_down')).toHaveLength(0);
     expect(estado.enviadas.map((a) => a.title)).toEqual([`Servicio interrumpido: ${s.name} (réplica 2/2)`, 'Servicio recuperado']);
@@ -194,6 +197,17 @@ describe('servicios interrumpidos', () => {
     await durante(s, 12, [{}, { reinicios: 5 }]);
     expect(abiertas('crash_loop')).toHaveLength(0);
     expect(estado.enviadas).toHaveLength(1);
+  });
+
+  it('en bucle dice el motivo si Docker lo da', async () => {
+    const s = servicioNuevo();
+    for (let i = 0; i < 6; i++) await ciclo(s, [{ estado: 'restarting', reinicios: i, salida: 137 }]);
+    expect(abiertas('crash_loop')).toMatchObject([
+      {
+        message: `«${s.name}», del proyecto «Proyecto ${n}», se ha reiniciado 5 veces en los últimos 10 minutos.`,
+        explanation: 'Lo habitual es que se haya quedado sin memoria (código 137). Aumenta su límite de RAM o reduce el consumo. En la pestaña «Logs» del servicio se ve lo que ocurre justo antes de cada reinicio.',
+      },
+    ]);
   });
 });
 

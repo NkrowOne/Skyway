@@ -223,7 +223,13 @@ describe('leer la versión de la web', () => {
     // Cualquier otro error se queda hasta que una lectura salga bien.
     web.caida = true;
     expect(await sincronizarLegalWeb()).toBe(false);
-    expect(estadoLegalWeb().error).toBeTruthy();
+    expect(estadoLegalWeb().error).toBe('No se ha podido conectar con la web');
+  });
+
+  it('si la web tarda demasiado, lo dice en español', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toBe('La web no ha respondido a tiempo');
   });
 
   it('una lectura a la vez, y el resultado vale un minuto para quien lo pide así', async () => {

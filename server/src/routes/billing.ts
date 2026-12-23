@@ -64,6 +64,7 @@ import { fechaValida } from '../gastos';
 import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
+import { importe as importeStripe } from '../stripeavisos';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -649,6 +650,12 @@ const FORMA_DE_PAGO: Partial<Record<NonNullable<InvoiceRow['payment_method']>, s
   card: 'Tarjeta',
   cash: 'Efectivo',
 };
+
+/** « (transferencia)», para decir en un aviso cómo estaba cobrada. Vacío si no consta. */
+export function formaDeCobro(inv: Pick<InvoiceRow, 'payment_method'>): string {
+  const forma = inv.payment_method && FORMA_DE_PAGO[inv.payment_method];
+  return forma ? ` (${forma.toLowerCase()})` : '';
+}
 
 interface EnvioFactura {
   /** Lo pide una persona, que ve el resultado en pantalla. */
@@ -1296,7 +1303,7 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
     return {
       result: 'cobro_duplicado',
       invoice: inv,
-      detail: `ya estaba cobrada por «${inv.payment_method ?? 'sin método'}»${inv.stripe_session_id && inv.stripe_session_id !== session.id ? ` (sesión ${inv.stripe_session_id})` : ''}`,
+      detail: `ya estaba cobrada${formaDeCobro(inv)}`,
     };
   }
   if (inv.status === 'void') return { result: 'anulada', invoice: inv };
@@ -1307,7 +1314,7 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
     return {
       result: 'importe_no_cuadra',
       invoice: inv,
-      detail: `cobrado ${session.amount_total ?? '?'} ${session.currency ?? '?'} · pendiente ${esperado} ${inv.currency}`,
+      detail: `se han cobrado ${importeStripe(session.amount_total, session.currency ?? inv.currency)} y quedaban ${importeStripe(esperado, inv.currency)} por pagar`,
     };
   }
   const paid = performEmission(inv, 'paid', { payment_method: 'stripe', stripe_session_id: session.id }, { saldarAbonos: true });
@@ -1330,6 +1337,8 @@ export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOu
 function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
   const sessionId = session.id;
   const outcome = markInvoicePaidByStripeSession(session);
+  // Sirve para buscar el pago en el panel de Stripe: va al final, donde no estorba.
+  const enStripe = `Pago en Stripe: ${sessionId}.`;
   // Un cobro que no se puede imputar a una factura NUNCA debe pasar en
   // silencio: el dinero ya está en Stripe y alguien tiene que actuar.
   switch (outcome.result) {
@@ -1352,9 +1361,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         workspaceId: outcome.invoice.workspace_id,
         type: 'stripe_pago_factura_anulada',
         title: 'Cobro sobre una factura anulada',
-        message: `Stripe ha cobrado la sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está ANULADA.`,
-        explanation:
-          'Una factura anulada es un estado terminal y no se marca como pagada. Revisa el cobro en Stripe: normalmente procede devolverlo, o imputarlo a la factura que sustituyó a la anulada.',
+        message: `Stripe ha cobrado la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está anulada.`,
+        explanation: `La factura no se ha marcado como pagada. Normalmente procede devolver el cobro o aplicarlo a la factura que la sustituye. ${enStripe}`,
         dedupeKey: `stripe:anulada:${sessionId}`,
       });
       break;
@@ -1365,8 +1373,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         workspaceId: outcome.invoice.workspace_id,
         type: 'stripe_pago_de_prueba',
         title: 'Pago de prueba en una factura real',
-        message: `La sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id} se ha pagado con Stripe en modo de prueba.`,
-        explanation: 'No se ha cobrado dinero y la factura sigue pendiente. Para hacer pruebas, añade la cuenta a «Cuentas de prueba» en Contabilidad → Ajustes.',
+        message: `La factura ${outcome.invoice.number ?? outcome.invoice.id} se ha pagado con Stripe en modo de prueba.`,
+        explanation: `No se ha cobrado dinero y la factura sigue pendiente. Para hacer pruebas, añade la cuenta a «Cuentas de prueba» en Contabilidad → Ajustes. ${enStripe}`,
         dedupeKey: `stripe:prueba:${sessionId}`,
       });
       break;
@@ -1377,8 +1385,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         workspaceId: outcome.invoice.workspace_id,
         type: 'stripe_importe_descuadrado',
         title: 'Cobro de Stripe con importe distinto al facturado',
-        message: `Sesión ${sessionId}: ${outcome.detail}.`,
-        explanation: 'La factura no se ha marcado como pagada. Comprueba el cobro en Stripe antes de marcarla como cobrada manualmente.',
+        message: `Factura ${outcome.invoice.number ?? outcome.invoice.id}: ${outcome.detail}.`,
+        explanation: `La factura no se ha marcado como pagada. Comprueba el cobro en Stripe antes de marcarla como cobrada manualmente. ${enStripe}`,
         dedupeKey: `stripe:descuadre:${sessionId}`,
       });
       break;
@@ -1391,8 +1399,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         workspaceId: outcome.invoice.workspace_id,
         type: 'stripe_cobro_duplicado',
         title: 'Posible cobro duplicado en Stripe',
-        message: `Sesión ${sessionId} sobre la factura ${outcome.invoice.number ?? outcome.invoice.id}, que ${outcome.detail}.`,
-        explanation: 'La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro.',
+        message: `La factura ${outcome.invoice.number ?? outcome.invoice.id}, que ${outcome.detail}, se ha cobrado otra vez con Stripe.`,
+        explanation: `La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro. ${enStripe}${outcome.invoice.stripe_session_id ? ` Pago anterior: ${outcome.invoice.stripe_session_id}.` : ''}`,
         dedupeKey: `stripe:duplicado:${sessionId}`,
       });
       break;
@@ -1402,8 +1410,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         severity: 'critical',
         type: 'stripe_pago_huerfano',
         title: 'Cobro de Stripe sin factura asociada',
-        message: `La sesión ${sessionId} se ha cobrado pero no corresponde a ninguna factura de Skyway.`,
-        explanation: 'Puede tratarse de un enlace de una factura eliminada o de un cobro ajeno a Skyway. Revísalo en el panel de Stripe.',
+        message: 'Stripe ha cobrado un pago que no corresponde a ninguna factura de Skyway.',
+        explanation: `Puede ser de una factura eliminada o ajeno a Skyway. Revísalo en el panel de Stripe. ${enStripe}`,
         dedupeKey: `stripe:huerfano:${sessionId}`,
       });
       break;

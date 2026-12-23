@@ -1578,7 +1578,7 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
         subject: `Vencimiento próximo: ${d.titulo}`,
         soloSkyway: true,
         heading: 'Un documento de la empresa vence pronto',
-        paragraphs: ['Revisa si hay que renovarlo. Después, guarda el documento nuevo o cambia su fecha de vencimiento.'],
+        paragraphs: ['Revisa si hay que renovarlo. Después, guarda el documento nuevo o cambia su fecha en el panel de Nubimio, en Documentos → Empresa.'],
         details: [{ label: 'Documento', value: d.titulo }, ...(d.tercero ? [{ label: 'Proveedor', value: d.tercero }] : []), { label: 'Vencimiento', value: d.vence!.split('-').reverse().join('-') }],
         workspaceId: null,
         type: 'internal_document_expiring',

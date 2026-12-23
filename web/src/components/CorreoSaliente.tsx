@@ -358,7 +358,7 @@ function ListaEnvios({
             <StatusBadge tone={e.status === 'sent' ? 'ok' : 'err'} label={e.status === 'sent' ? 'Enviado' : 'Fallido'} />
             <span className="tnum text-subtle">{fmtDateTime(e.ts)}</span>
           </div>
-          {e.error && <p className="w-full break-words text-err">{e.error}</p>}
+          {e.error && <p className="w-full break-words text-err" title={e.errorOriginal ?? undefined}>{e.error}</p>}
         </li>
       ))}
     </ul>

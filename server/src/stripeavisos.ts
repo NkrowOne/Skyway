@@ -31,7 +31,7 @@ export function esEventoAvisoStripe(tipo: unknown): tipo is (typeof EVENTOS_AVIS
 }
 
 /** Importe en la unidad mínima de Stripe a texto legible (2 decimales; las monedas sin decimales son raras aquí). */
-function importe(cantidad: unknown, moneda: unknown): string {
+export function importe(cantidad: unknown, moneda: unknown): string {
   if (typeof cantidad !== 'number') return 'importe desconocido';
   const m = typeof moneda === 'string' ? moneda.toUpperCase() : '';
   const cifra = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cantidad / 100);
@@ -227,7 +227,7 @@ export function avisoDeOtroModo(event: { id?: unknown; type?: unknown; livemode?
     severity: aviso === 'real' ? 'critical' : 'warning',
     type: 'stripe_modo_distinto',
     title: 'Aviso de Stripe de otro modo',
-    message: `Stripe ha enviado un aviso ${aviso} (${tipo}) y la clave guardada es ${clave}. No se ha registrado ningún cobro.`,
+    message: `Stripe ha enviado un aviso ${aviso} y la clave guardada es ${clave}. No se ha registrado ningún cobro.`,
     explanation: 'La clave secreta y el secreto del webhook tienen que ser del mismo modo. Revísalos en Contabilidad → Ajustes y comprueba en Stripe si hay un pago por registrar.',
     dedupeKey: `stripe:modo:${aviso}`,
   });

@@ -29,7 +29,7 @@ import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
-import { markIssuedInvoicePaid } from './routes/billing';
+import { formaDeCobro, markIssuedInvoicePaid } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { InvoiceRow } from './types';
 import { id, now } from './util';
@@ -333,7 +333,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       alertar(
         'qonto_cobro_duplicado',
         'Posible cobro duplicado por transferencia',
-        `${quien} ha transferido ${recibido} para ${duplicado.numero}, que ya estaba ${duplicado.factura ? 'cobrada' : 'cobrado'}${otroIngreso ? ' con otra transferencia' : ` por «${duplicado.factura?.payment_method}»`}.`,
+        `${quien} ha transferido ${recibido} para ${duplicado.numero}, que ya estaba ${duplicado.factura ? 'cobrada' : 'cobrado'}${otroIngreso ? ' con otra transferencia' : duplicado.factura ? formaDeCobro(duplicado.factura) : ''}.`,
         `La factura no se ha tocado.${abiertos.length > 0 ? ` Sigue pendiente ${abiertos.map((o) => o.numero).join(', ')}.` : ''} Comprueba en Qonto si procede devolver este importe.`,
       );
       return guardar(m, 'duplicado', duplicado.numero, []);

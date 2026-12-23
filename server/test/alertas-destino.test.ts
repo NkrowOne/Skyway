@@ -81,6 +81,22 @@ describe('el nombre de cada tipo', () => {
   });
 });
 
+describe('el texto de cada alerta', () => {
+  /** Lo que el código escribe para sí: el disparador de un despliegue, una opción de Docker, una palabra en inglés. «Backups» es el nombre de una pestaña. */
+  const INTERNO = /(?<![«/])\bbackups?\b|\bpush\b|\brestart:|\bn\/a\b|\$\{\w+\.trigger\}/i;
+  const alertasDe = (codigo: string) => codigo.match(/\b(?:fireAlert|fireWorkspaceAlert|notifyAdmin)\(\{[\s\S]*?\n\s*\}\)/g) ?? [];
+  const textosDe = (bloque: string) => (bloque.replace(/^\s*\/\/.*$/gm, '').match(/'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? []).filter((t) => t.includes(' '));
+
+  it('no lleva palabras internas ni en inglés', () => {
+    const raiz = resolve(__dirname, '../src');
+    const textos = readdirSync(raiz, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((f) => alertasDe(readFileSync(resolve(raiz, f), 'utf8')).flatMap(textosDe).map((t) => `${f}: ${t}`));
+    expect(textos.length).toBeGreaterThan(200);
+    expect(textos.filter((t) => INTERNO.test(t))).toEqual([]);
+  });
+});
+
 describe('la pantalla de cada tipo', () => {
   it('encuentra los tipos y las pantallas', () => {
     expect(TIPOS.length).toBeGreaterThan(90);

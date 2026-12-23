@@ -98,10 +98,10 @@ export async function systemBackupTick(now: Date): Promise<void> {
     fireAlert({
       severity: 'warning',
       type: 'system_backup_failed',
-      title: 'Backup del panel fallido',
-      message: `El backup diario de la base de datos de Skyway falló: ${(err?.message || err).toString().slice(0, 300)}`,
+      title: 'Copia de seguridad del panel fallida',
+      message: `No se ha podido hacer la copia diaria de la base de datos de Skyway: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copias de seguridad del panel.',
+        'Sin ella, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. La causa habitual es el disco lleno. Puedes repetirla en Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
   }
@@ -285,10 +285,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
           severity: 'warning',
           type: 'backup_failed',
           serviceId: service.id,
-          title: `Backup programado fallido: ${service.name}`,
-          message: `El backup ${schedule === 'daily' ? 'diario' : 'semanal'} de "${service.name}" (${project.name}) falló: ${(err?.message || err).toString().slice(0, 300)}`,
+          title: `Copia de seguridad fallida: ${service.name}`,
+          message: `No se ha podido hacer la copia ${schedule === 'daily' ? 'diaria' : 'semanal'} de «${service.name}», del proyecto «${project.name}»: ${(err?.message || err).toString().slice(0, 300)}`,
           explanation:
-            'Se reintentará en el próximo ciclo (cada 10 min). Causas habituales: la base de datos no está en ejecución o el disco está lleno. Puedes crear una copia manual desde la pestaña «Backups» para ver el error completo.',
+            'Se vuelve a intentar cada 10 minutos. Las causas habituales son la base de datos parada o el disco lleno. Puedes hacer una copia manual en la pestaña «Backups» del servicio.',
           dedupe: true,
         });
       }

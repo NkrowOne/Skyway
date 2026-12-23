@@ -70,6 +70,8 @@ export interface EnvioCorreo {
   transport: string;
   status: 'sent' | 'failed';
   error: string | null;
+  /** La respuesta del servidor de correo, tal cual. */
+  errorOriginal: string | null;
 }
 
 export type TipoServidor = 'skyway' | 'mailway';

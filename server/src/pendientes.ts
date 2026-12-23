@@ -33,7 +33,7 @@ import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
 import { vendeIa } from './conexiones';
-import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
+import { getFallbackSmtp, getMailTransport, mailReady, motivoDeEnvio, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
@@ -927,7 +927,7 @@ function recogerCorreo(ahora: number): Borrador[] {
       detalle:
         // Con el correo en marcha, el número ya está en el título: aquí va solo el plazo.
         (parado ? `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` : `En los últimos ${DIAS_CORREO_FALLIDO} días. `) +
-        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
+        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(motivoDeEnvio(ultimoFallo.error), 140)}` : '.'}` : ''),
       cuenta: null,
       enlace: '/settings#correo',
       accion: 'Ver los envíos',

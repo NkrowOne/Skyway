@@ -517,6 +517,7 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
     const service = getService(dep.service_id);
     if (!service) continue;
     const project = getProject(service.project_id);
+    const nombre = `«${service.name}»${project ? `, del proyecto «${project.name}»,` : ''}`;
     const reintentoCortado = dep.trigger === RETRY_TRIGGER;
     const rollbackTo = rollbackTargetOf(service, dep.trigger, dep.image_tag);
     fireAlert({
@@ -525,8 +526,8 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
       serviceId: service.id,
       title: `Despliegue interrumpido por un reinicio: ${service.name}`,
       message: reintentoCortado
-        ? `El reintento automático del despliegue de "${service.name}" en ${project?.name ?? '?'} también se interrumpió por un reinicio de Skyway. No se vuelve a intentar de forma automática: el servicio sigue con la versión anterior.`
-        : `El despliegue (${dep.trigger}) de "${service.name}" en ${project?.name ?? '?'} se interrumpió por un reinicio de Skyway. Se ha vuelto a lanzar una vez de forma automática.`,
+        ? `El segundo intento de desplegar ${nombre} también se ha interrumpido por un reinicio de Skyway. No se vuelve a intentar automáticamente: el servicio sigue con la versión anterior.`
+        : `El despliegue de ${nombre} se ha interrumpido por un reinicio de Skyway. Se ha iniciado otra vez automáticamente.`,
       explanation: reintentoCortado
         ? 'Si el reinicio lo provocó el propio despliegue (por ejemplo, por falta de memoria durante la compilación), revisa los recursos del servidor antes de volver a desplegar. ' +
           (rollbackTo
@@ -795,8 +796,9 @@ async function runDeployment(deploymentId: string): Promise<void> {
         type: 'deploy_failed',
         serviceId: service.id,
         title: `Despliegue fallido: ${service.name}`,
-        message: `El despliegue (${deployment.trigger}) de "${service.name}" en ${project.name} falló: ${message.slice(0, 300)}`,
-        explanation: diag ? `${diag.title}. ${diag.fix}` : null,
+        // Un fallo conocido se dice por su nombre. Si no se reconoce, el error tal cual es la única pista.
+        message: `${(diag && diag.id !== 'unknown' ? diag.title : message.slice(0, 300)).replace(/\.?$/, '.')} Proyecto «${project.name}».`,
+        explanation: diag?.fix ?? null,
         // Con dedupe no se apilan reintentos fallidos y un despliegue correcto la cierra.
         dedupe: true,
         // `deployment` es la fila leída al empezar: su imagen es la de la vuelta

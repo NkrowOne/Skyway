@@ -184,7 +184,7 @@ export async function tick(): Promise<void> {
             type: 'service_down',
             serviceId: service.id,
             title: `Servicio interrumpido: ${service.name}${replicaTag}`,
-            message: `El contenedor de "${service.name}"${replicaTag} (proyecto ${project.name}) se detuvo inesperadamente.`,
+            message: `«${service.name}»${replicaTag}, del proyecto «${project.name}», se ha detenido de forma inesperada.`,
             explanation: explainExitCode(runtime.exitCode),
             dedupe: true,
           });
@@ -208,8 +208,8 @@ export async function tick(): Promise<void> {
             type: 'crash_loop',
             serviceId: service.id,
             title: `Bucle de reinicios: ${service.name}${replicaTag}`,
-            message: `"${service.name}"${replicaTag} se ha reiniciado ${restartDelta} veces en los últimos 10 minutos. Docker lo vuelve a iniciar (restart: unless-stopped), pero el proceso finaliza repetidamente.`,
-            explanation: `${explainExitCode(runtime.exitCode)} Revisa la pestaña «Logs» del servicio: el error aparece justo antes de cada reinicio. Causas habituales: una variable de entorno que falta, una base de datos inaccesible o un puerto interno incorrecto.`,
+            message: `«${service.name}»${replicaTag}, del proyecto «${project.name}», se ha reiniciado ${restartDelta} veces en los últimos 10 minutos.`,
+            explanation: `${runtime.exitCode === null ? '' : `${explainExitCode(runtime.exitCode)} `}En la pestaña «Logs» del servicio se ve lo que ocurre justo antes de cada reinicio.`,
             dedupe: true,
           });
         }
