@@ -3636,7 +3636,8 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   revoca y vuelve a `smtp`.
 - **Respaldo**: si Mailway falla por red, 5xx, plazo (20 s) o responde que no ha
   podido entregar, y el SMTP está configurado y permitido, el mismo mensaje se
-  reintenta por SMTP y el registro lo anota. Los 4xx (clave rechazada, petición
+  reintenta por SMTP y el registro lo anota. Si se cortó a mitad y Mailway no sabe
+  si ha salido (`code: "delivery_unknown"`), no: podría llegar dos veces. Los 4xx (clave rechazada, petición
   inválida) no se reintentan por otro camino, para no ocultar la causa. Contra
   Mailway hay dos intentos y, si la dirección interna del panel no es alcanzable,
   se prueba la pública.
