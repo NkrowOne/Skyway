@@ -420,6 +420,13 @@ function programarResumen(): void {
   temporizador.unref();
 }
 
+/** Olvida lo que solo está en memoria, como al arrancar de nuevo. */
+export function reiniciarAvisosParaPruebas(): void {
+  if (temporizador) clearTimeout(temporizador);
+  temporizador = null;
+  ultimoCorreo = 0;
+}
+
 /** Lo que un correo caído o un reinicio dejaron sin avisar. La llama el planificador; nunca lanza. */
 export async function solicitudesTick(ahora = Date.now()): Promise<void> {
   if (!temporizador && tocaAvisar('solicitudes', ahora)) await enviarResumen(ahora);

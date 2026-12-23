@@ -26,8 +26,10 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { DEFAULT_AUTOMATION, setBillingAutomation } from '../src/billingsettings';
 import { savePortalSettings } from '../src/brandmail';
+import { MotivoRetirada, registrarCobroRetirado } from '../src/cobroretirado';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, getInvoice, initDb, insertApiToken, listAlerts, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
+import { closeDb, createUser, getInvoice, initDb, insertApiToken, listAlerts, negocioAll, negocioGet, negocioRun, setSetting, updateInvoice, updateWorkspace } from '../src/db';
+import { diaMadrid } from '../src/fechamadrid';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
@@ -305,4 +307,47 @@ it('de una factura corregida no se dice un importe que no es el pagado', async (
   expect(pagos[0].text).not.toContain('145,20');
   expect(pagos[0].text).toContain('Efectivo');
   expect(negocioAll("SELECT 1 FROM workspace_invoices WHERE envio_pendiente > 0 AND envio_motivo = 'pago' AND id = ?", inv.id)).toHaveLength(0);
+});
+
+describe('el banco devuelve el pago al cliente', () => {
+  /** Factura pagada y devuelta; el correo que se le envía al pedirle otra vez el pago. */
+  async function correoTras(motivo: MotivoRetirada, lines: Json[], preparar: (q: QuoteRow) => void = () => undefined): Promise<Correo> {
+    const q = await aceptado(true, lines);
+    if (motivo === 'reclamacion') await pagaConTarjeta(q);
+    else await transfiere(14_520, q.number);
+    const inv = getInvoice(q.deposit_invoice_id!)!;
+    updateInvoice(inv.id, { stripe_url: 'https://checkout.stripe.test/cs_antigua' });
+    const r = registrarCobroRetirado(inv.id, { motivo, importeCents: 14_520, dia: diaMadrid(Date.now()) }, String);
+    expect(r).toMatchObject({ ok: true, invoice: { status: 'issued', stripe_url: null } });
+    negocioRun('UPDATE workspace_invoices SET due_at = ? WHERE id = ?', Date.UTC(2027, 1, 10, 11), inv.id);
+    // Un enlace de tarjeta creado después no se ofrece en este correo.
+    updateInvoice(inv.id, { stripe_url: 'https://checkout.stripe.test/cs_nueva' });
+    preparar(q);
+    correo.enviados.length = 0;
+    await api('POST', `/api/invoices/${inv.id}/email`);
+    const [c] = alCliente();
+    return { ...c, text: c.text.replace(/\s+/g, ' ').replaceAll(inv.number!, 'FRA') };
+  }
+
+  it('con tarjeta: el texto de Legal, por transferencia y con las tres fechas', async () => {
+    const c = await correoTras('reclamacion', [{ ...PAGINA, label: 'Página web', productId: web }]);
+    expect(c.subject).toMatch(/^Pago devuelto de tu factura FRA/);
+    expect(c.attachments!.filter((a) => a.filename.endsWith('.pdf'))).toHaveLength(1);
+    expect(c.text).toContain('Tu banco nos ha retirado el pago con tarjeta de la factura FRA, de 145,20 €, correspondiente a «Página web». El servicio se ha prestado, así que la factura vuelve a estar pendiente.');
+    expect(c.text).toContain('Puedes pagarla por transferencia hasta el 10 de febrero de 2027 con los datos del resumen.');
+    expect(c.text).toContain('Si no reconoces el cobro o no estás de acuerdo con la factura, responde a este correo. Mientras lo revisamos, tu servicio seguirá activo.');
+    expect(c.text).toContain('el 24 de febrero de 2027 se detendrán tu web y el acceso a tu correo, y el 26 de marzo de 2027 terminará el contrato. Desde entonces tendrás 30 días para descargar tus datos.');
+    expect(c.text).toContain('ES91 2100 0418 4502 0005 1332');
+    expect(c.text).not.toContain('checkout.stripe.test');
+  });
+
+  it.each([
+    ['un trabajo suelto', () => PAGINA, () => undefined],
+    ['una cuenta exenta de la suspensión', () => ({ ...PAGINA, productId: web }), (q: QuoteRow) => updateWorkspace(q.workspace_id!, { dunning_exempt: 1 })],
+  ])('por transferencia, de %s: no anuncia una suspensión que no va a ocurrir', async (_, linea, preparar) => {
+    const c = await correoTras('transferencia_devuelta', [linea()], preparar);
+    expect(c.text).toContain('El banco nos ha retirado la transferencia con la que pagaste la factura FRA, de 145,20 €');
+    expect(c.text).toContain('Si no estás de acuerdo con la factura, responde a este correo.');
+    expect(c.text).not.toContain('se detendrán');
+  });
 });

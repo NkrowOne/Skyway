@@ -67,6 +67,7 @@ npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos 
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-pausa.sh  # que la pausa de las copias no corta ninguna web (un minuto)
+sudo bash scripts/copias/prueba-arranque.sh # el correo vuelve si el servidor se apaga a mitad de una copia (reinicia Docker; pide systemd)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
 sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
@@ -131,6 +132,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Código de las webs en las copias** (`copiasrepositorios.ts`, `docs/COPIAS.md` §2.4):
+  solo con la conexión de GitHub del operador, nunca con la cuenta que conectó un
+  cliente; ampliarlo lo decide Legal. La credencial va a git por su entorno, nunca en la
+  orden, un mensaje de error ni el registro.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).

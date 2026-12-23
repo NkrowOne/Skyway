@@ -54,7 +54,7 @@ import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalDocumentosRoutes } from './documentos';
-import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
+import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, finDeContrato, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
@@ -841,6 +841,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const body = parseBody(legalAcceptSchema, req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      if (finDeContrato(ws.id) !== null) return portalError(reply, 409, 'contract_ended', 'El contrato de la cuenta ha terminado. No hay ningún documento por aceptar.');
       const ids = ID_DOCUMENTOS.filter((d) => d in body.versions);
       if (ids.includes('encargo') && contratoPorFirmar(ws.id)) {
         return portalError(reply, 409, 'contract_pending_signature', 'El contrato de esta cuenta está enviado a firmar. Fírmalo en «Documentos».');

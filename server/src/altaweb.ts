@@ -104,7 +104,7 @@ import { workspaceClientName } from './mailwaycuentas';
 import { finDeContrato } from './legal';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
-import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
+import { QuoteRow, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
 import {
   DatoTitular,
   MOTIVO_SIN_DOMICILIO,
@@ -1099,6 +1099,7 @@ async function asegurarDominioCorreo(a: AltaRow, autoDns: boolean): Promise<Alta
     if (!domainId) throw new FalloPaso(`El dominio ${a.dominio} ya existe en Mailway en otro cliente.`, false);
   }
   evento(a.id, 'correo', `Dominio ${a.dominio} dado de alta en el correo.`);
+  olvidarCorreoCuenta(a.workspace_id);
   return actualizar(a.id, { mail_domain_id: domainId });
 }
 
@@ -1528,8 +1529,11 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   // El límite, antes que los buzones: así, cuando el cliente recibe el correo, solo puede crear los que ha contratado.
   const cliente = buzonesPorLlevar(a.workspace_id) ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
   if (cliente) await llevarBuzonesContratados(a.workspace_id, cliente.id);
-  const guardar = () =>
-    actualizar(a.id, { buzones_creados: JSON.stringify(creados), buzon_id: creados[0]?.id ?? null, buzon: creados[0]?.email ?? null });
+  const guardar = () => {
+    // El cliente puede estar mirando «Correo» en su Área: que vea el buzón en cuanto existe.
+    olvidarCorreoCuenta(a.workspace_id);
+    return actualizar(a.id, { buzones_creados: JSON.stringify(creados), buzon_id: creados[0]?.id ?? null, buzon: creados[0]?.email ?? null });
+  };
   for (const nombre of buzonesPedidos(a) ?? [BUZON_POR_DEFECTO]) {
     const email = `${nombre}@${a.dominio}`;
     if (creados.some((b) => b.email === email)) continue;
@@ -1641,8 +1645,8 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
  * Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Los dos
  * se pagan cada año si el producto es anual: renovar un dominio caro también
  * cuesta más. Devuelve su enlace. El alta llega ya reservada
- * (`esperando_pago_extra`) y se le asigna en el mismo paso en que se crea: así,
- * uno cobrado siempre tiene un alta que lo espera.
+ * (`esperando_pago_extra`) y se le asigna en el mismo paso en que se crea y se envía:
+ * así, uno cobrado siempre tiene un alta que lo espera, y ninguno se queda en borrador.
  */
 async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
@@ -1663,10 +1667,11 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
       'sistema',
     );
     actualizar(a.id, { extra_quote_id: nuevo.id });
+    registrarEnvio(nuevo, { automatico: true }, 'sistema');
     return nuevo;
   });
-  const r = await sendQuote(q, { sendEmail: true }, 'sistema');
-  return { id: q.id, url: r.url ?? quotePublicUrl(r.quote) };
+  await enviarPresupuestoPendiente(q.id);
+  return { id: q.id, url: quotePublicUrl(getQuote(q.id)!) };
 }
 
 /** Si el presupuesto no llega a enviarse, el alta vuelve a donde estaba y el cliente puede repetirlo. */

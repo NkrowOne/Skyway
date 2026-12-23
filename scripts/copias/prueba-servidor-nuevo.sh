@@ -23,6 +23,9 @@
 # reales (skyway, mailway-mail, 80, 443, 25…): no se ejecuta si ya existen
 # contenedores con esos nombres que no sean de una prueba anterior.
 # COPIAS_PRUEBA_CONSERVAR=1 lo deja todo en marcha al terminar.
+# COPIAS_PRUEBA_ANTERIORES=<commit> hace la copia completa con las herramientas de
+# ese commit y las de cada hora con las actuales: un servidor que se actualiza
+# entre una y otra.
 set -euo pipefail
 
 [[ "$(id -u)" == 0 ]] || { printf 'Ejecútala como root («sudo bash %s»): las copias lo exigen.\n' "$0" >&2; exit 2; }
@@ -243,6 +246,13 @@ CMD ["node", "/web.js"]
 DOCKERFILE
 publicar_repo "$TMP/web" web.git
 repo_de_carpeta "$RAIZ" skyway.git
+if [[ -n "${COPIAS_PRUEBA_ANTERIORES:-}" ]]; then
+  rm -rf "$TMP/obra-skyway/scripts/copias"
+  git -c safe.directory='*' -C "$RAIZ" archive "$COPIAS_PRUEBA_ANTERIORES" scripts/copias | tar -xf - -C "$TMP/obra-skyway"
+  git -C "$TMP/obra-skyway" add -A
+  git -C "$TMP/obra-skyway" -c user.email=prueba@prueba.test -c user.name=PRUEBA commit -qm 'PRUEBA: herramientas de copias anteriores'
+  git -C "$TMP/obra-skyway" push -q "$TMP/repos/skyway.git" main
+fi
 if [[ -n "$REPO_MAILWAY" ]]; then repo_de_carpeta "$REPO_MAILWAY" mailway.git; fi
 git daemon --reuseaddr --export-all --base-path="$TMP/repos" --port="$PUERTO_GIT" "$TMP/repos" >/dev/null 2>&1 &
 PID_GIT=$!
@@ -391,7 +401,7 @@ if bash "$COPIAS" copia > "$TMP/copia.log" 2>&1; then bien "Copia hecha en $((SE
 
 seccion "Después de la copia completa"
 # Skyway se actualiza: la base del panel ya no es de la versión de la completa.
-( cd "$TMP/obra-skyway" && echo 'PRUEBA' > PRUEBA-version-posterior.txt && git add -A \
+( cd "$TMP/obra-skyway" && rm -rf scripts/copias && cp -R "$RAIZ/scripts/copias" scripts/ && echo 'PRUEBA' > PRUEBA-version-posterior.txt && git add -A \
   && git -c user.email=prueba@prueba.test -c user.name=PRUEBA commit -qm 'PRUEBA: versión posterior' && git push -q "$TMP/repos/skyway.git" main )
 git -C "$SRV/Skyway" pull -q --ff-only
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"

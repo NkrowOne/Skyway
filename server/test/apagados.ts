@@ -11,6 +11,7 @@ import path from 'path';
 import Database from 'better-sqlite3';
 import { config } from '../src/config';
 import { closeDb, initDb, negocioAll } from '../src/db';
+import { reiniciarAvisosParaPruebas } from '../src/requests';
 
 type Base = Database.Database;
 const proto = Database.prototype as unknown as { prepare: (this: Base, sql: string) => Database.Statement; transaction: (this: Base, fn: (...a: unknown[]) => unknown) => (...a: unknown[]) => unknown };
@@ -72,6 +73,7 @@ export async function cortesDe(operacion: () => Promise<unknown>): Promise<Corte
 /** Vuelve a arrancar con la base tal como estaba en el corte. */
 export function arrancarCon(base: Buffer): void {
   closeDb();
+  reiniciarAvisosParaPruebas();
   for (const cola of ['', '-wal', '-shm']) fs.rmSync(path.join(config.dataDir, `skyway.db${cola}`), { force: true });
   fs.writeFileSync(path.join(config.dataDir, 'skyway.db'), base);
   initDb();

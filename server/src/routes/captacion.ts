@@ -67,6 +67,7 @@ import {
 import { LecturaError, exigirNoReservado } from '../correoagentes';
 import { estadoIaInterna } from '../iainterna';
 import { rateLimit } from '../ratelimit';
+import { comprobarDominios } from '../registrador';
 import { RespuestasError } from '../respuestascorreo';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
 import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
@@ -289,6 +290,17 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.data.slug && getCaptacionOportunidad(parsed.data.slug)?.no_contactar) motivos.add('oportunidad');
       for (const m of motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? [])) motivos.add(m);
       return { deBaja: motivos.size > 0, motivos: [...motivos] };
+    });
+
+    // El correo a un negocio sin web dice que un dominio está libre «a día de hoy»: se pregunta al registrador ese día.
+    // `libre: null` es «no se sabe» (sin conexión, sin configurar o mal escrito): quien envía no lo da por libre ni por
+    // ocupado. Un dominio de precio especial no cuenta como libre, porque no cuesta lo que dice la propuesta.
+    api.post('/api/captacion/dominios', { preHandler: rateLimit({ max: 20, windowMs: 60_000 }) }, async (req, reply) => {
+      const parsed = z.object({ dominios: z.array(z.string().trim().toLowerCase().min(4).max(253)).min(1).max(10) }).strict().safeParse(req.body ?? {});
+      if (!parsed.success) return reply.code(400).send({ error: 'Indica de uno a diez dominios.', code: 'validation' });
+      const sinSaber = new Set(['error', 'no_configurado', 'no_valido']);
+      const resultados = await comprobarDominios(parsed.data.dominios);
+      return { resultados: resultados.map((r) => ({ dominio: r.dominio, libre: sinSaber.has(r.motivo ?? '') ? null : r.libre && !r.premium })) };
     });
 
     // Lo pregunta la orden de envío antes de cada correo: lee el buzón en ese momento. Sin el permiso de leer

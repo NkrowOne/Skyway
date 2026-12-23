@@ -7,11 +7,11 @@
  */
 import { workspaceOverdueCents } from './billingauto';
 import { ofertaBuzonAdicional } from './buzonescontratados';
-import { getProduct } from './db';
+import { getProduct, transaction } from './db';
 import { finDeContrato } from './legal';
 import { ProvisionKind, parseProvision } from './provision';
 import { isWorkspaceActive } from './quota';
-import { AUTO_UPGRADE_ACTOR, QuoteError, countAutoUpgradeQuotes, createQuote, getQuote, getQuoteSettings, sendQuote } from './quotes';
+import { AUTO_UPGRADE_ACTOR, QuoteError, countAutoUpgradeQuotes, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
 import { createRequest, encodeRequestItems, getRequest, linkRequestQuote } from './requests';
 import { accountCurrency, catalogQuoteLines, customerFromWorkspace } from './routes/launch';
 import { WorkspaceRow } from './types';
@@ -113,53 +113,58 @@ export async function pedirAmpliacion(p: PeticionAmpliacion): Promise<ResultadoA
   // simultáneas no pueden pasar las dos del cupo de 24 horas.
   const automatico = getQuoteSettings().autoQuoteUpgrades;
   const motivo = !automatico ? null : fueraDelArea ? 'Servicio que no se ofrece en el Área de clientes: requiere revisión.' : motivoSinPresupuestoAutomatico(ws, p.items);
-  const r = createRequest({
-    externalId: p.externalId,
-    kind: 'change',
-    source: 'portal',
-    name: (ws.contact_name || p.userEmail).slice(0, 120),
-    company: ws.name,
-    email: p.userEmail,
-    subject: 'Ampliación de servicios',
-    message: [p.message, `Servicios solicitados:\n${resumen}`].filter(Boolean).join('\n\n'),
-    // El motivo lo ve la administración en «Solicitudes»: por qué esta no llegó con presupuesto.
-    meta: { items: encodeRequestItems(items), ...(p.canal ? { canal: p.canal } : {}), ...(motivo ? { autoQuoteSkipped: motivo } : {}) },
-    workspaceId: ws.id,
-    userEmail: p.userEmail,
-  });
-  const ver = (quoteId: string | null) => {
-    const q = quoteId ? getQuote(quoteId) : null;
-    // Un borrador no existe para el cliente: solo se le enseña lo enviado.
-    return q && q.version > 0 && q.status !== 'draft' && q.status !== 'cancelled' ? { id: q.id, number: q.number, status: q.status } : null;
-  };
-  if (!r.created) return { requestId: r.id, created: false, quote: ver(getRequest(r.id)?.quoteId ?? null) };
-  p.alCrear(r.id, `${items.map((i) => `${i.qty}×${i.productId}`).join(', ')}${motivo ? ` · a revisión: ${motivo}` : ''}`);
-
-  let quote: ResultadoAmpliacion['quote'] = null;
-  if (automatico && !motivo) {
+  // La solicitud, su presupuesto y el correo pendiente se guardan a la vez: un corte no deja al cliente sin él.
+  const { r, quoteId } = transaction(() => {
+    const r = createRequest({
+      externalId: p.externalId,
+      kind: 'change',
+      source: 'portal',
+      name: (ws.contact_name || p.userEmail).slice(0, 120),
+      company: ws.name,
+      email: p.userEmail,
+      subject: 'Ampliación de servicios',
+      message: [p.message, `Servicios solicitados:\n${resumen}`].filter(Boolean).join('\n\n'),
+      // El motivo lo ve la administración en «Solicitudes»: por qué esta no llegó con presupuesto.
+      meta: { items: encodeRequestItems(items), ...(p.canal ? { canal: p.canal } : {}), ...(motivo ? { autoQuoteSkipped: motivo } : {}) },
+      workspaceId: ws.id,
+      userEmail: p.userEmail,
+    });
+    if (!r.created) return { r, quoteId: getRequest(r.id)?.quoteId ?? null };
+    p.alCrear(r.id, `${items.map((i) => `${i.qty}×${i.productId}`).join(', ')}${motivo ? ` · a revisión: ${motivo}` : ''}`);
+    if (!automatico || motivo) return { r, quoteId: null };
+    let quoteId: string | null = null;
     try {
       const settings = getQuoteSettings();
-      const q = createQuote(
-        {
-          ...customerFromWorkspace(ws),
-          requestId: r.id,
-          title: 'Ampliación de servicios',
-          intro: settings.defaultIntro,
-          terms: settings.defaultTerms,
-          notesInternal: p.notaInterna,
-          lines,
-          currency,
-          ...(buzonesPedidos > 0 ? { recurringStart: 'on_payment' as const } : {}),
-        },
-        AUTO_UPGRADE_ACTOR,
-      );
-      linkRequestQuote(r.id, q.id);
-      const enviado = await sendQuote(q, { sendEmail: true }, 'sistema');
-      quote = ver(enviado.quote.id);
+      const q = transaction(() => {
+        const nuevo = createQuote(
+          {
+            ...customerFromWorkspace(ws),
+            requestId: r.id,
+            title: 'Ampliación de servicios',
+            intro: settings.defaultIntro,
+            terms: settings.defaultTerms,
+            notesInternal: p.notaInterna,
+            lines,
+            currency,
+            ...(buzonesPedidos > 0 ? { recurringStart: 'on_payment' as const } : {}),
+          },
+          AUTO_UPGRADE_ACTOR,
+        );
+        linkRequestQuote(r.id, nuevo.id);
+        return nuevo;
+      });
+      quoteId = q.id;
+      registrarEnvio(q, { automatico: true }, 'sistema');
     } catch (err) {
-      // La petición ya está registrada: sin presupuesto automático, lo prepara la administración.
+      // La petición queda registrada: sin presupuesto automático, lo prepara la administración.
       if (!(err instanceof QuoteError)) p.alFallar(err);
     }
-  }
-  return { requestId: r.id, created: true, quote };
+    return { r, quoteId };
+  });
+  // También al repetir la petición: si se cortó antes de enviar el correo, sale ahora.
+  if (quoteId) await enviarPresupuestoPendiente(quoteId);
+  const q = quoteId ? getQuote(quoteId) : null;
+  // Un borrador no existe para el cliente: solo se le enseña lo enviado.
+  const quote = q && q.version > 0 && q.status !== 'draft' && q.status !== 'cancelled' ? { id: q.id, number: q.number, status: q.status } : null;
+  return { requestId: r.id, created: r.created, quote };
 }

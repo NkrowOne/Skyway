@@ -5,6 +5,7 @@ import { PaymentMethod } from '../../types';
 import { fmtMoney } from '../../utils';
 import { ConfirmModal, Segmented, useToast } from '../ui';
 import { FacturaContable, clienteDe, importesDeCobro } from './contabilidad';
+import { CobroRetirado } from './CobroRetirado';
 import { useAutomatizacion, useRefrescarFacturas } from './datos';
 import { ImporteCobrado } from './ImporteCobrado';
 
@@ -27,6 +28,8 @@ export interface AccionesFactura {
   marcarCobrada: (inv: FacturaContable) => void;
   enviar: (inv: FacturaContable) => void;
   crearEnlaceDePago: (inv: FacturaContable) => void;
+  /** El banco ha devuelto al cliente el dinero de una factura pagada. */
+  retirarCobro: (inv: FacturaContable) => void;
   /** Factura con un envío o un enlace de pago en curso, para apagar su menú mientras tanto. */
   enCurso: string | null;
   /** Diálogo de confirmación: se pinta una vez por lista. */
@@ -41,6 +44,7 @@ export function useAccionesFactura(): AccionesFactura {
   const [confirmando, setConfirmando] = useState<{ inv: FacturaContable; estado: 'issued' | 'paid' } | null>(null);
   const [forma, setForma] = useState<PaymentMethod>('bank_transfer');
   const [cobrado, setCobrado] = useState(0);
+  const [retirando, setRetirando] = useState<FacturaContable | null>(null);
 
   const cambiar = useMutation({
     mutationFn: ({ inv, estado }: { inv: FacturaContable; estado: 'issued' | 'paid' }) =>
@@ -75,7 +79,9 @@ export function useAccionesFactura(): AccionesFactura {
   const inv = confirmando?.inv;
   const cobro = confirmando?.estado === 'paid';
   const importe = inv ? fmtMoney(cobro ? cobrado : inv.total_cents, inv.currency) : '';
-  const dialogo = (
+  const dialogo = retirando ? (
+    <CobroRetirado key={retirando.id} inv={retirando} onClose={() => setRetirando(null)} enviar={(f) => enviar.mutate(f)} />
+  ) : (
     <ConfirmModal
       open={!!confirmando}
       onClose={() => setConfirmando(null)}
@@ -114,6 +120,7 @@ export function useAccionesFactura(): AccionesFactura {
     },
     enviar: (f) => enviar.mutate(f),
     crearEnlaceDePago: (f) => enlace.mutate(f),
+    retirarCobro: setRetirando,
     enCurso: (enviar.isPending ? enviar.variables?.id : enlace.isPending ? enlace.variables?.id : null) ?? null,
     dialogo,
   };
