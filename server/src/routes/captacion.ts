@@ -69,7 +69,8 @@ import { estadoIaInterna } from '../iainterna';
 import { rateLimit } from '../ratelimit';
 import { comprobarDominios } from '../registrador';
 import { RespuestasError } from '../respuestascorreo';
-import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
+import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, vistaDeRespuesta } from '../respuestamarca';
+import { contestarRespuesta } from '../respuestasenvio';
 import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
 import { importesDesconocidos, respuestasIaTick } from '../respuestasia';
 import { listaDelPanel, otrasDelNegocio, propuestaDe, respuestasDelPanel, textoSugerido, vistaDelPanel } from '../respuestaspanel';
@@ -454,6 +455,25 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       }
       anotarCaptacion(req, 'captacion_respuesta_asignada', { type: 'captacion_respuesta', id: f.id, detail: body.data.slug });
       return { ok: true };
+    });
+
+    // El correo como lo recibirá. Sin `texto`, el de la respuesta sugerida.
+    persona.post('/api/captacion-admin/respuestas/:id/vista', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2).optional() }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: 'La respuesta no es válida.', code: 'validation' });
+      reply.header('Cache-Control', 'no-store');
+      let texto = body.data.texto;
+      if (texto === undefined) {
+        try {
+          texto = textoSugerido(f, (await correosDe(f.uso, [f])).get(f.id));
+        } catch (err) {
+          if (!(err instanceof RespuestasError)) throw err;
+          return reply.code(502).send({ error: err.message, code: 'buzon' });
+        }
+      }
+      return vistaDeRespuesta(texto);
     });
 
     persona.post('/api/captacion-admin/respuestas/:id/enviar', { preHandler: rateLimit({ max: 30, windowMs: 60 * 60_000 }) }, async (req, reply) => {

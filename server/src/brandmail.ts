@@ -247,6 +247,11 @@ export interface BrandMail {
   noReply?: boolean;
   /** Sin la despedida «Un saludo, El equipo de…»: los códigos de un solo uso, que son una línea. */
   sinFirma?: boolean;
+  /**
+   * Contestación que ha escrito una persona (`respuestamarca.ts`): sin título, con
+   * todos sus párrafos y con sus direcciones web como enlaces.
+   */
+  respuesta?: boolean;
   /** Pie sin la actividad ni la dirección de la empresa. */
   pieBreve?: boolean;
   /** Solo por Mailway, con su remitente: sin el SMTP de respaldo. */
@@ -346,6 +351,17 @@ function espaciosDuros(html: string): string {
 function parrafoHtml(texto: string): string {
   const escapado = escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
   return espaciosDuros(escapado.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>'));
+}
+
+/** Un párrafo con sus direcciones web como enlaces: quien lo recibe las abre sin copiarlas. */
+function conEnlaces(texto: string): string {
+  return texto
+    .split(/(https?:\/\/[^\s<>"'«»]*[^\s<>"'«».,;:!?)\]])/)
+    .map((trozo, i) => {
+      const url = i % 2 === 1 ? safeLink(trozo) : null;
+      return url ? `<a href="${escapeHtml(url)}" class="val" style="color:${TINTA};word-break:break-word;">${escapeHtml(trozo)}</a>` : parrafoHtml(trozo);
+    })
+    .join('');
 }
 
 /** El texto plano no lleva marcas de negrita. */
@@ -456,7 +472,7 @@ const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma' | 'respuesta'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -476,7 +492,7 @@ export function renderBrandMail(
     .slice(0, 30)
     .map((d) => ({ label: unaLinea(d.label, 80), value: String(d.value ?? '').slice(0, 500) }))
     .filter((d) => d.label.length > 0 && d.value.trim().length > 0);
-  const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
+  const parrafos = (msg.respuesta ? msg.paragraphs : msg.paragraphs.slice(0, 30)).filter((p) => p.trim().length > 0);
   const opciones = (msg.choices ?? [])
     .slice(0, 12)
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
@@ -496,7 +512,7 @@ export function renderBrandMail(
       ? [{ cid: CID_LOGO, filename: 'logo.png', content: ctx.logo }]
       : [];
 
-  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
+  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
   const boton = (url: string, texto: string, secundario: boolean) =>
     `<table role="presentation" cellspacing="0" cellpadding="0" class="${secundario ? 'btn btn2' : 'btn'}" style="margin:${secundario ? '0 0 12px' : '28px 0 8px'};">` +
     `<tr><td style="${secundario ? `background:#ffffff;border:1px solid ${TINTA};` : `background:${TINTA};`}border-radius:999px;">` +
@@ -524,7 +540,7 @@ export function renderBrandMail(
     conLogo && piezas && !piezas.tipoEnCabecera && etiquetaTipo
       ? `<p class="sub" style="margin:0 0 10px;font-size:12px;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;color:${GRIS};">${escapeHtml(etiquetaTipo)}</p>`
       : '',
-    `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
+    msg.respuesta ? '' : `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
     ...parrafos.map(P),
     detalles.length > 0
       ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="res" style="margin:8px 0 4px;background:#f6f7fa;border-radius:14px;"><tr><td class="res-td" style="padding:6px 22px;">` +
@@ -571,7 +587,7 @@ export function renderBrandMail(
       '</table></td></tr></table></body></html>',
     ].join('');
 
-  const lineas: string[] = [heading, ''];
+  const lineas: string[] = msg.respuesta ? [] : [heading, ''];
   for (const p of parrafos) lineas.push(sinMarcas(p.slice(0, 5000)), '');
   for (const d of detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
   if (detalles.length > 0) lineas.push('');
@@ -649,6 +665,7 @@ const FALLO_CON_AVISO_PROPIO: ReadonlySet<string> = new Set([
   'invoice_overdue',
   'mailbox_full',
   'renewal_reminder',
+  'request_reply',
   'assistant_usage',
   'legal_supresion',
 ]);

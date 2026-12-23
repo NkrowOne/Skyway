@@ -12,7 +12,8 @@
  */
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
-import { BrandMail, EMAIL_RE, MensajeDeMarca, montarBrandMail, sendBrandMail } from './brandmail';
+import { BrandMail, EMAIL_RE, montarBrandMail, sendBrandMail } from './brandmail';
+import { htmlDeVista } from './respuestamarca';
 import { getMailTransport, getMailwaySender } from './correo';
 import { negocioAll, negocioGet, negocioRun, transaction } from './db';
 
@@ -181,15 +182,11 @@ async function abrir(f: Fila): Promise<{ de: string; mensaje: BrandMail; pdf: Bu
   };
 }
 
-/** Las imágenes de la marca, dentro del propio HTML: la vista previa no pide nada a la red. */
-const conImagenes = (m: MensajeDeMarca): string =>
-  m.imagenes.reduce((html, i) => html.replaceAll(`cid:${i.cid}`, `data:image/png;base64,${i.content.toString('base64')}`), m.html);
-
 export async function verCorreoPreparado(id: string): Promise<CorreoPreparadoVista & { de: string; asunto: string; html: string; texto: string }> {
   const f = fila(id);
   const { de, mensaje } = await abrir(f);
   const m = montarBrandMail(mensaje);
-  return { ...vista(f), de, asunto: m.asunto, html: conImagenes(m), texto: m.text };
+  return { ...vista(f), de, asunto: m.asunto, html: htmlDeVista(m), texto: m.text };
 }
 
 export async function pdfDeCorreoPreparado(id: string): Promise<{ nombre: string; datos: Buffer }> {

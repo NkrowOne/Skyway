@@ -323,7 +323,7 @@ describe('qué ve cada uno', () => {
     expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
     const r = await call('GET', `${ADMIN}/${id}`, persona());
     expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
-    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio\n/);
+    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio$/);
   });
 
   it('la lista de una persona dice quién escribe si no es de un negocio conocido, y sale igual sin el buzón', async () => {
@@ -640,6 +640,14 @@ describe('contestar', () => {
       replyTo: 'respuestas@nubimio.test',
       headers: { References: expect.stringMatching(/^<propuesta@web\.nubimio\.test> <m\d+@cliente\.es>$/) },
     });
+    // Siempre con la plantilla de Nubimio, y con su versión en texto.
+    const { html, text } = envios[0].cuerpo as { html: string; text: string };
+    expect(html).toContain('class="caja"');
+    expect(html).toContain('mailto:hola@nubimio.test');
+    expect(html).not.toContain('<h1');
+    expect(html).not.toContain('cid:');
+    expect(html.match(/El equipo de Nubimio/g)).toHaveLength(1);
+    expect(text.startsWith(`${TEXTO}\n`)).toBe(true);
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
     expect(negocioAll<Json>('SELECT borrador, enviada_at FROM captacion_respuestas WHERE id = ?', id)[0]).toMatchObject({ borrador: null, enviada_at: expect.any(Number) });
     const rastro = JSON.stringify([negocioAll('SELECT * FROM mail_log'), listAudit({ limit: 100 })]);
@@ -691,7 +699,7 @@ describe('lo que enseña el panel', () => {
     const enlace = presupuesto('con-presupuesto', 'sent');
     const d = await ficha(id);
     expect(d.borrador).toContain(`\n${enlace}\n`);
-    expect(d.borrador).toContain('\n\n¡Un saludo!\nNombre Apellido\nNubimio\n');
+    expect(d.borrador).toContain('\n\n¡Un saludo!\nNombre Apellido\nNubimio');
     expect(d.borrador).not.toContain('El equipo de Nubimio');
     expect(d.propuesta).toMatchObject({ sector: 'taller', noContactar: false, quote: { status: 'sent' } });
     guardarRemitente({ ...getRemitente(), titular: 'Nubimio' });

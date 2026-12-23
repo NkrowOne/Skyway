@@ -542,6 +542,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   domain_migration_finished: { cat: 'service', admin: 'Cambio de dominio terminado' },
   domain_migration_created: { cat: 'service', admin: 'Cambio de dominio creado' },
   request_updated: { cat: 'request', admin: 'Solicitud modificada' },
+  request_replied: { cat: 'request', admin: 'Solicitud contestada por correo' },
   request_deleted: { cat: 'request', admin: 'Solicitud eliminada' },
   quote_deleted: { cat: 'quote', admin: 'Presupuesto eliminado' },
   quote_email_failed: { cat: 'email', admin: 'Envío de presupuesto fallido' },

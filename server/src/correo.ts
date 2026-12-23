@@ -506,10 +506,26 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
  */
 export async function enviarConClaveDeBuzon(
   clave: string,
-  cuerpo: { to: string; subject: string; text: string; html: string; fromName: string; replyTo: string; headers: Record<string, string> },
+  mensaje: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    htmlSinImagenes: string;
+    imagenes: readonly { cid: string; filename: string; content: Buffer }[];
+    fromName: string;
+    replyTo: string;
+    headers: Record<string, string>;
+  },
   meta: { kind: string; idempotencyKey: string; referencia: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const bases = basesMailway();
+  const { htmlSinImagenes, imagenes, ...resto } = mensaje;
+  // Un Mailway sin imágenes en línea las entregaría como adjuntos sueltos: va la marca en texto.
+  const cuerpo =
+    imagenes.length > 0 && (await admiteEnLinea())
+      ? { ...resto, attachments: imagenes.map((i) => ({ filename: i.filename, contentType: 'image/png', content: i.content.toString('base64'), contentId: i.cid })) }
+      : { ...resto, html: htmlSinImagenes };
   const r: ResultadoMailway = enEspera()
     ? { ok: false, reintentable: false, error: EN_ESPERA }
     : bases.length === 0
