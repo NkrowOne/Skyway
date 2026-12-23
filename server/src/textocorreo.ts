@@ -241,7 +241,7 @@ export function textoVisible(html: string): string {
 
 /** Con y sin tildes: se busca en el texto tal cual, para saber dónde está. */
 const SECRETO =
-  '(?:contrase[ñn]a|password|passwd|passcode|passwort|kennwort|zugangsdaten|credenciales|credentials|clave|c[oó]digo|code|pin|otp|token|secret|secreto|api key|access key|key id|epp|auth-?code|one-time|un solo uso|verificaci[oó]n|verification|confirmaci[oó]n|confirmation)';
+  '(?:contrase[ñn]a|contrasenya|contrasinal|pasahitza|mot de passe|palavra-passe|senha|password|passphrase|passwd|pwd|passcode|passwort|kennwort|zugangsdaten|credenciales|credentials|clave|c[oó]digo|code|pin|otp|token|secret|secreto|api key|access key|key id|epp|auth-?code|one-time|un solo uso|verificaci[oó]n|verification|confirmaci[oó]n|confirmation)';
 const HAY_SECRETO = new RegExp(`(?<![\\p{L}\\d])${SECRETO}(?:e?s)?(?![\\p{L}\\d])`, 'iu');
 
 /** Lo que da paso a una cuenta: acceso, verificación, recuperación o traslado de un dominio. */
@@ -257,6 +257,9 @@ const CON_CODIGO = new RegExp(
     '\\b\\w*(?:verifizierungs|bestatigungs|sicherheits|wiederherstellungs|anmelde|zugangs|einmal|transfer|backup|auth|freischalt)-?(?:codes?|passwort|pins?|info)\\b',
     '\\b(?:epp|passcodes?|otp|magic link|enlace magico)\\b',
     `\\b[a-z]-\\d{4,8}\\b`,
+    // Doce palabras corrientes que abren una cuenta: no hay forma de reconocerlas sueltas.
+    '\\b(?:recovery|seed|backup|mnemonic|secret|security) (?:phrases?|words)\\b',
+    '\\b(?:frases?|palabras) (?:de (?:recuperacion|seguridad|respaldo)|semilla|secretas?|mnemonicas?)\\b',
   ].join('|'),
 );
 /**
@@ -303,6 +306,15 @@ export function taparAccesos(texto: string): string {
     // «sitio.com/ruta», sin esquema.
     .replace(/(?<![@\w.-])((?:[a-z\d-]+\.)+[a-z]{2,24})(?::\d+)?[/?#][^\s<>"«»]*/gi, (todo, host) => (getDomain(host, { allowPrivateDomains: false }) ? enlace(host) : todo));
   const conSecreto = HAY_SECRETO.test(t);
+  t = t
+    // «Pass: girasol», «pw=girasol»: sin los dos puntos son palabras corrientes.
+    .replace(/(?<![\p{L}\d])((?:pass|psw|pw)\s*[:=])[ \t]*\S[^\n]*/giu, '$1 [oculto]')
+    .replace(/(?<![\p{L}\d])((?:cvv|cvc)2?(?![\p{L}\d])[^\d\n]{0,20})\d{3,4}(?!\d)/giu, '$1[oculto]')
+    // Una contraseña de aplicación de Google: cuatro grupos de cuatro letras, sola en su línea o en un mensaje que hable de contraseñas.
+    .replace(/(?<![\p{L}\d])[a-z]{4}(?:([ -])[a-z]{4})(?:\1[a-z]{4}){2}(?![\p{L}\d])/giu, (g, _s, pos: number, todo: string) => {
+      const sola = /(?:^|\n)\s*$/.test(todo.slice(Math.max(0, pos - 40), pos)) && /^\s*(?:\n|$)/.test(todo.slice(pos + g.length, pos + g.length + 40));
+      return conSecreto || sola ? '[oculto]' : g;
+    });
   const lineas = t.split('\n');
   /** `linea`: lo anunció «Contraseña:» y es la línea siguiente entera. `palabra`: puede estar debajo, ella sola. */
   let espera: 'linea' | 'palabra' | null = null;
@@ -328,7 +340,7 @@ export function taparAccesos(texto: string): string {
       espera = 'palabra';
       return l
         // «La contraseña es girasol», «con la contraseña girasol»: una contraseña puede ser una palabra corriente.
-        .replace(/((?:contrase[ñn]as?|password|passcode|passwort|kennwort|clave|pin)(?:\s[^.:\n]{0,30}?)?\s(?:es|is|será|ist|lautet)\s+)\S+/giu, '$1[oculto]')
+        .replace(/((?:contrase[ñn]as?|contrasenya|contrasinal|pasahitza|mot de passe|senha|password|passphrase|pwd|passcode|passwort|kennwort|clave|pin)(?:\s[^.:\n]{0,30}?)?\s(?:es|és|é|est|is|será|ist|lautet)\s+)\S+/giu, '$1[oculto]')
         .replace(/((?:contrase[ñn]a|password|passwort|kennwort)\s+)(?!(?:de|del|para|en|y|o|se|ha|no|que|con|a|es|al|la|el|su|tu|nueva|actual|anterior|temporal|segura|caduca|was|has|is|for|from|reset|change[ds]?|will|to|and|or|on|in|at|can|must|if|you|your|manager|expir\w*|ist|wurde|für|zum|und|oder)(?![\p{L}\d]))[^\s[\].,;:]+/giu, '$1[oculto]')
         // «Tu código es ABCD», «usa la clave 482 913».
         .replace(/(?<=\s(?:es|is|son|clave|código|codigo|contraseña|code|password|pin|token)\s+)(?=\S*[\p{Lu}\d])[^\s.,;]*(?:\p{Lu}{2,}|\d)[^\s,;]*(?:[ -]\d{2,})*/giu, (p) => (/\d/.test(p) || (p.length >= 4 && p === p.toUpperCase()) ? '[oculto]' : p));
