@@ -4855,6 +4855,8 @@ const PRODUCT_COLUMNS = new Set([
   'service_group',
   // Buzones que da cada unidad y el producto con el que se contrata uno más.
   'mailboxes', 'extra_mailbox_product_id',
+  // Minutos de cambios que incluye (`minutoscuenta.ts`).
+  'change_minutes',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -6137,6 +6139,8 @@ function ensureProvisionSchema(): void {
   ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
   ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('catalog_products', 'first_charge_months', 'INTEGER NOT NULL DEFAULT 0');
+  // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
+  ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (

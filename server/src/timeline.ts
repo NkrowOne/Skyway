@@ -361,6 +361,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   subscription_updated: { cat: 'billing', admin: 'Cuota modificada', cliente: fijo('Cuota actualizada') },
   subscription_deleted: { cat: 'billing', admin: 'Cuota cancelada', cliente: fijo('Cuota cancelada') },
+  minutes_added: { cat: 'billing', admin: 'Minutos de cambios o soporte anotados' },
+  minutes_deleted: { cat: 'billing', admin: 'Anotación de minutos eliminada' },
   charge_added: { cat: 'billing', admin: 'Pago único añadido' },
   charge_cancelled: { cat: 'billing', admin: 'Pago único cancelado' },
   invoice_generated: { cat: 'billing', admin: 'Borrador de factura generado' },

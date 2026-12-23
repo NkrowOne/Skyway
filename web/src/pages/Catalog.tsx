@@ -84,6 +84,8 @@ interface Draft {
   interval: 'monthly' | 'yearly';
   /** Meses hasta la primera cuota (solo cuotas; '0' = desde el primer ciclo). */
   firstChargeMonths: string;
+  /** Minutos de cambios incluidos ('0' = ninguno). */
+  changeMinutes: string;
   unit: string;
   unitSize: string;
   meter: UsageMeter | '';
@@ -100,7 +102,7 @@ interface Draft {
 }
 
 const EMPTY: Draft = {
-  name: '', category: 'web', serviceGroup: '', mailboxes: '0', extraMailbox: '', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
+  name: '', category: 'web', serviceGroup: '', mailboxes: '0', extraMailbox: '', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0', changeMinutes: '0',
   unit: 'mes', unitSize: '1', meter: 'ai_tokens_out', tierMode: 'graduated', taxRate: '21', irpfRate: '0', taxExempt: false,
   description: '', active: true, tiers: [{ id: tierId(), upTo: '', unitUnits: '0' }],
   prov: borradorProvision(undefined), portalOffer: false,
@@ -111,7 +113,7 @@ function fromProduct(p: Product): Draft {
     id: p.id, name: p.name, category: p.category, serviceGroup: p.service_group ?? '', billingModel: p.billing_model,
     mailboxes: String(p.mailboxes ?? 0), extraMailbox: p.extra_mailbox_product_id ?? '',
     priceUnits: String(p.price_cents / 100), currency: p.currency,
-    interval: p.interval === 'yearly' ? 'yearly' : 'monthly', firstChargeMonths: String(p.first_charge_months ?? 0),
+    interval: p.interval === 'yearly' ? 'yearly' : 'monthly', firstChargeMonths: String(p.first_charge_months ?? 0), changeMinutes: String(p.change_minutes ?? 0),
     unit: p.unit, unitSize: String(p.unit_size || 1),
     meter: p.meter ?? 'ai_tokens_out', tierMode: p.tier_mode ?? 'graduated',
     taxRate: String(p.tax_rate), irpfRate: String(p.irpf_rate), taxExempt: !!p.tax_exempt,
@@ -174,6 +176,7 @@ export default function CatalogPage() {
         // Los buzones se cuentan mientras se paga una cuota.
         mailboxes: buzonesDe(d),
         extraMailboxProductId: (buzonesDe(d) > 0 && d.extraMailbox) || null,
+        changeMinutes: metered ? 0 : Math.min(6000, Math.max(0, Math.trunc(Number(d.changeMinutes) || 0))),
       };
       if (d.billingModel === 'tiered') {
         payload.tiers = d.tiers
@@ -331,6 +334,14 @@ export default function CatalogPage() {
               {draft.billingModel === 'subscription' && (
                 <Field label="Primera cuota" hint="Meses desde la contratación. 0: la anual se paga al aceptar el presupuesto; la mensual, desde el primer ciclo">
                   <input className="input tnum" type="number" inputMode="numeric" min={0} max={60} step={1} value={draft.firstChargeMonths} onChange={(e) => set({ firstChargeMonths: e.target.value })} />
+                </Field>
+              )}
+              {!metered && (
+                <Field
+                  label="Minutos de cambios"
+                  hint={draft.billingModel === 'subscription' ? 'Incluidos cada mes en la cuota. 0: ninguno' : 'Con 60, este producto fija el precio de la hora de cambios. 0: ninguno'}
+                >
+                  <input className="input tnum" type="number" inputMode="numeric" min={0} max={6000} step={1} value={draft.changeMinutes} onChange={(e) => set({ changeMinutes: e.target.value })} />
                 </Field>
               )}
             </div>

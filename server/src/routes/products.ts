@@ -5,6 +5,7 @@ import { audit } from '../audit';
 import { esBuzonAdicional } from '../buzonescontratados';
 import { PRIMERA_CUOTA_MESES_MAX, buzonesPorUnidad, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
 import { anotarRebaja, formaDeCobro, rebajaDeProducto } from '../avisoprecios';
+import { MINUTOS_HORA, guardarMesesDeProducto, tarifaHoraCambios } from '../minutoscuenta';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
@@ -68,6 +69,8 @@ const productSchema = z.object({
   mailboxes: z.coerce.number().int().min(0).max(1000).optional(),
   /** Producto con el que quien contrata este añade un buzón. Vacío = no se ofrece. */
   extraMailboxProductId: z.string().trim().max(60).nullable().optional(),
+  /** Minutos de cambios: incluidos al mes en una cuota; los que cubre un pago único (60 = la hora de cambios). */
+  changeMinutes: z.coerce.number().int().min(0).max(6000).optional(),
 });
 
 /**
@@ -92,6 +95,21 @@ function primeraCuotaError(merged: { billingModel: string; firstChargeMonths: nu
     return 'La primera cuota solo se puede aplazar en un producto de cuota mensual o anual.';
   }
   return null;
+}
+
+/**
+ * Los minutos de cambios solo tienen sentido en una cuota (incluidos al mes) o
+ * en un pago único. El de 60 minutos es la tarifa de la hora de cambios: con
+ * dos a la venta no se sabría a qué precio cobrar.
+ */
+function minutosError(merged: { billingModel: string; changeMinutes: number; activo: boolean }, id: string | null): string | null {
+  if (merged.changeMinutes === 0) return null;
+  if (merged.billingModel !== 'subscription' && merged.billingModel !== 'flat_one_off') {
+    return 'Un producto por uso no puede incluir minutos de cambios.';
+  }
+  if (merged.billingModel !== 'flat_one_off' || merged.changeMinutes !== MINUTOS_HORA || !merged.activo) return null;
+  const otra = tarifaHoraCambios();
+  return otra && otra.id !== id ? `La hora de cambios ya es el producto «${otra.name}». Solo puede haber una.` : null;
 }
 
 /**
@@ -146,6 +164,7 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
     service_group: p.service_group ?? null,
     mailboxes: buzonesPorUnidad(p),
     extra_mailbox_product_id: p.extra_mailbox_product_id ?? null,
+    change_minutes: p.change_minutes ?? 0,
     tiers: tiers.map((t) => ({ up_to: t.up_to, unit_cents: t.unit_cents, flat_cents: t.flat_cents })),
     created_at: p.created_at,
   };
@@ -170,6 +189,7 @@ function cambiosDeCobro(antes: ProductRow, despues: ProductRow, tramos: boolean)
   const mesesAntes = antes.first_charge_months ?? 0;
   const mesesDespues = despues.first_charge_months ?? 0;
   if (mesesAntes !== mesesDespues) partes.push(`primera cuota ${mesesAntes} → ${mesesDespues} meses`);
+  if ((antes.change_minutes ?? 0) !== (despues.change_minutes ?? 0)) partes.push(`minutos de cambios ${antes.change_minutes ?? 0} → ${despues.change_minutes ?? 0}`);
   if (tramos) partes.push('tramos de precio');
   if (buzonesPorUnidad(antes) !== buzonesPorUnidad(despues)) partes.push(`buzones por unidad ${buzonesPorUnidad(antes)} → ${buzonesPorUnidad(despues)}`);
   const activaAntes = parseProvision(antes.provision).kind;
@@ -203,6 +223,7 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   if (body.serviceGroup !== undefined) f.service_group = body.serviceGroup || null;
   if (body.mailboxes !== undefined) f.mailboxes = body.mailboxes;
   if (body.extraMailboxProductId !== undefined) f.extra_mailbox_product_id = body.extraMailboxProductId || null;
+  if (body.changeMinutes !== undefined) f.change_minutes = body.changeMinutes;
   return f;
 }
 
@@ -223,6 +244,8 @@ export async function crearProducto(req: FastifyRequest, reply: FastifyReply) {
   if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
   const buzonesBad = buzonesError({ billingModel: body.billingModel, mailboxes: body.mailboxes, extraId: body.extraMailboxProductId });
   if (buzonesBad) return reply.code(400).send({ error: buzonesBad, code: 'validation' });
+  const minutosBad = minutosError({ billingModel: body.billingModel, changeMinutes: body.changeMinutes ?? 0, activo: body.active }, null);
+  if (minutosBad) return reply.code(400).send({ error: minutosBad, code: 'validation' });
   const p = createProduct({
     name: body.name,
     category: body.category,
@@ -242,8 +265,8 @@ export async function crearProducto(req: FastifyRequest, reply: FastifyReply) {
     active: body.active ? 1 : 0,
   });
   if (body.tiers) replaceTiers(p.id, body.tiers);
-  // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota, el servicio y los buzones van después.
-  updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup, mailboxes: body.mailboxes, extraMailboxProductId: body.extraMailboxProductId }));
+  // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota, el servicio, los buzones y los minutos van después.
+  updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup, mailboxes: body.mailboxes, extraMailboxProductId: body.extraMailboxProductId, changeMinutes: body.changeMinutes }));
   audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
   reply.code(201);
   return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };
@@ -270,6 +293,15 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
   const modelo = body.billingModel ?? p.billing_model;
   const cuotaBad = primeraCuotaError({ billingModel: modelo, firstChargeMonths: body.firstChargeMonths ?? 0 });
   if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
+  const minutosBad = minutosError(
+    {
+      billingModel: modelo,
+      changeMinutes: body.changeMinutes ?? p.change_minutes ?? 0,
+      activo: (body.active ?? (body.archived === false || !!p.active)) && (body.archived === false || !p.archived),
+    },
+    id,
+  );
+  if (minutosBad) return reply.code(400).send({ error: minutosBad, code: 'validation' });
   // La moneda de un producto ya contratado no puede cambiar: las suscripciones
   // vivas la tienen congelada y la factura acabaría mezclando divisas.
   if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {
@@ -290,6 +322,8 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
   const buzonesBad = buzonesError({ billingModel: modelo, mailboxes: body.mailboxes, extraId: body.extraMailboxProductId }, { ...p, ...fields } as ProductRow);
   if (buzonesBad) return reply.code(400).send({ error: buzonesBad, code: 'validation' });
   const tramosAntes = listTiers(id);
+  // Los minutos se leen del producto y solo en una cuota: cambiar cualquiera de los dos cambiaría los meses pasados.
+  if (body.changeMinutes !== undefined || modelo !== p.billing_model) guardarMesesDeProducto(id);
   updateProduct(id, fields);
   if (body.tiers !== undefined) replaceTiers(id, body.tiers);
   const updated = getProduct(id)!;

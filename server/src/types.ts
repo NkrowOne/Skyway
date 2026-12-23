@@ -1064,6 +1064,8 @@ export interface ProductRow {
   mailboxes?: number;
   /** Producto con el que quien tiene este contrata un buzón más. Null = no se ofrece. */
   extra_mailbox_product_id?: string | null;
+  /** Cuota: minutos de cambios incluidos al mes. Pago único: minutos que cubre (60 = tarifa de la hora de cambios). */
+  change_minutes?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */
