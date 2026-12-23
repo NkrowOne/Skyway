@@ -141,8 +141,23 @@ function recordar(clave: string, r: Respuesta): void {
   respuestas.set(clave, r);
 }
 
-/** Gancho `onSend` de `app.ts`: anota cómo ha terminado y suelta a quien esperaba. */
-export async function anotarEnvio(req: FastifyRequest, reply: FastifyReply, cuerpo: unknown): Promise<void> {
+/**
+ * Gancho `onSend` de `app.ts`: anota cómo ha terminado y suelta a quien esperaba.
+ *
+ * Sin promesas, a propósito: Fastify ejecuta el manejador si la respuesta de una
+ * guarda (401, 403) aún no ha salido, y un gancho asíncrono la retrasa. Vale para
+ * todos los `onSend` (`test/guardas-rutas.test.ts`).
+ */
+export function anotarEnvio(req: FastifyRequest, reply: FastifyReply, cuerpo: unknown, seguir: (err?: Error) => void): void {
+  try {
+    anotar(req, reply, cuerpo);
+  } catch (err) {
+    return seguir(err as Error);
+  }
+  seguir();
+}
+
+function anotar(req: FastifyRequest, reply: FastifyReply, cuerpo: unknown): void {
   const envio = porPeticion.get(req);
   if (!envio) return;
   porPeticion.delete(req);
