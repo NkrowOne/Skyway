@@ -109,6 +109,7 @@ describe('API de las órdenes', () => {
       { accion: 'desactivar', pieza: 'parches', motivo: MOTIVO },
       { accion: 'activar', pieza: 'mailway', motivo: MOTIVO },
       { accion: 'reiniciar', pieza: 'traslado', motivo: MOTIVO },
+      { accion: 'reiniciar', pieza: 'servidor', motivo: MOTIVO },
       { accion: 'activar', pieza: 'traslado', motivo: MOTIVO, buzon: 'info@example.com' },
       { accion: 'reiniciar', pieza: 'parches', motivo: MOTIVO },
       { accion: 'activar', pieza: 'parches', motivo: MOTIVO, hora: '03:30' },

@@ -6683,13 +6683,17 @@ temporizador (una actualización en marcha termina) y borra las unidades.
 `/etc/apt/apt.conf.d/52skyway-actualizaciones`: vacía las listas de orígenes de
 `50unattended-upgrades` (`#clear`) y deja solo los archivos de seguridad de
 Debian y Ubuntu (también los de Ubuntu Pro/ESM, si están activos). Si un parche
-exige reiniciar (núcleo, libc), lo hace `skyway-reinicio-parches.timer` con
-`scripts/parches/reiniciar.sh`, a las 05:30 o una hora después de `--hora`, y no
-`unattended-upgrades`, que reiniciaría a hora fija aunque hubiera una copia en
-curso. El script espera a que no haya copias, órdenes, actualizaciones ni
-instalaciones de parches en marcha, ni una copia externa a menos de 45 minutos, y conserva sus cerrojos
-hasta el apagado. Si en hora y media no es posible, avisa y lo intenta la noche
-siguiente. `sudo skyway parches on` activa solo esto, sin tocar la actualización
+exige reiniciar (núcleo, libc), `skyway-reinicio-parches.timer` avisa a las 05:30, o
+una hora después de `--hora`, por los canales de Ajustes → Alertas, y lo recuerda una
+vez por semana. **El servidor no se reinicia automáticamente**: el 23-12-2026 no volvió
+a arrancar de madrugada, y encenderlo solo es posible en el panel del proveedor.
+
+El reinicio se pide en el servidor con `sudo skyway reiniciar servidor`, a una hora en
+la que haya alguien con acceso a ese panel y en los 14 días siguientes al aviso.
+`scripts/parches/reiniciar.sh` exige una copia externa completa de menos de dos horas
+(si las copias están activas), lo programa aparte y espera hasta diez minutos a que no haya copias, órdenes, actualizaciones ni instalaciones de parches en marcha, ni
+una copia externa a menos de 45 minutos. Conserva sus cerrojos hasta el apagado y, si no
+es posible, avisa. `sudo skyway parches on` activa solo esto, sin tocar la actualización
 de Skyway; repetirlo conserva la hora, y es lo que ejecuta la orden «activar
 parches» del panel. `sudo skyway parches off` lo retira.
 Crea `20auto-upgrades` (listas y parches cada día) solo si no existe. Ni las
@@ -6765,6 +6769,8 @@ sudo skyway ordenes off
 - **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
   despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
   `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
+  La máquina entera no se puede reiniciar con una orden, ni con la sesión ni con
+  ninguna clave: solo en su consola (§9.1, «Parches del sistema»).
 - **Activar** `parches` lanza `skyway parches on`. **Activar y desactivar**
   `traslado` lanzan `mailway traslado on|off` y después `mailway traslado
   status`: la orden solo consta como correcta si los contenedores han quedado

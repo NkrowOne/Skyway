@@ -17,6 +17,8 @@ import { campo, dejarPeticion, fecha, leerJson, listarPeticiones, listaValida, P
  */
 export const ORDENES = {
   actualizar: ['skyway', 'mailway'],
+  // La máquina entera, nunca: si no vuelve a arrancar, solo se enciende en el panel del
+  // proveedor. Se reinicia desde su consola («sudo skyway reiniciar servidor»).
   reiniciar: ['skyway', 'traefik', 'mailway'],
   // Parches de seguridad del sistema: solo se activan. Desactivarlos se hace en el servidor.
   // Traslado: traer el correo de otro proveedor desde «Mi buzón» (Mailway). Mientras está
