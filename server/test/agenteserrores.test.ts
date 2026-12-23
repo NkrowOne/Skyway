@@ -34,6 +34,11 @@ describe('qué dice de cada error', () => {
     expect(otro).toMatchObject({ clase: 'Error', codigo: 'ECONNREFUSED', lugares: ['node:net:1555'] });
   });
 
+  it('un error dentro de un paquete con ámbito dice cuál es', () => {
+    const [e] = erroresDelRegistro(registro('TypeError: x\n    at f (/app/node_modules/@fastify/static/index.js:5:1)'));
+    expect(e.lugares).toEqual(['node_modules/@fastify/static/index.js:5']);
+  });
+
   it('un error en JSON, y nada de una línea corriente', () => {
     const linea = JSON.stringify({ level: 50, msg: 'Fallo de Ana', req: { remoteAddress: '88.1.2.3' }, err: { type: 'FetchError', message: 'x', code: 'ETIMEDOUT', stack: 'FetchError: x\n    at pedir (/app/dist/a.js:3:9)' } });
     const errores = erroresDelRegistro(registro(`${linea}\n{"level":30,"msg":"Error: de Ana"}\n{roto`));
@@ -52,6 +57,7 @@ describe('lo que no sale', () => {
       'Error: ana@cliente.test',
       '    at Ana (/app/../../etc/ana garcia:1:1)',
       '    at https://ana.test/app/ana-garcia:1:1',
+      '    at x (/app/ana@cliente.test-600123123.js:1:1)',
       "  code: 'Ana García'",
       "  code: 'ANA_GARCIA'",
       '[gestion] error al avisar a (EDUARDO)',
@@ -62,7 +68,7 @@ describe('lo que no sale', () => {
 
   it('una línea enorme no bloquea el panel, y la lista tiene un tope', () => {
     const inicio = Date.now();
-    const largas = ['Error: ' + 'a'.repeat(400_000), '    at ' + '/app/a'.repeat(60_000), '    at ' + ' '.repeat(200_000) + ':1', '[a' + '-a'.repeat(100_000), '(A'.repeat(100_000)].join('\n');
+    const largas = ['Error: ' + 'a'.repeat(400_000), '    at ' + '/app/a'.repeat(600_000), '    at ' + ' '.repeat(200_000) + ':1', '[a' + '-a'.repeat(100_000), '(A'.repeat(100_000)].join('\n');
     erroresDelRegistro(registro(largas));
     expect(Date.now() - inicio).toBeLessThan(2000);
     const muchos = Array.from({ length: 200 }, (_, i) => `Error: x\n    at f (/app/f${i}.js:1:1)`).join('\n');

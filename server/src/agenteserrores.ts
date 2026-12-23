@@ -20,6 +20,8 @@ const esCodigo = (v: string): boolean => CODIGOS.has(v) || PROPIO.test(v);
 
 const MAX_LUGARES = 6;
 const MAX_GRUPOS = 40;
+/** De cada línea se mira solo el principio: buscar en una de varios megas detendría el panel. */
+const MAX_LINEA = 1000;
 const COLORES = /\u001b\[[0-9;]*m/g;
 /** La que antepone Astro. */
 const HORA = /^\d{2}:\d{2}:\d{2}\s+/;
@@ -31,7 +33,8 @@ const CLASE = /^(?:\[[A-Za-z-]{2,31}\]\s+)?(?:Uncaught\s+)?([A-Z][A-Za-z]{1,40}(
 const CODIGO = /^\s*code: '([0-9A-Z_]{3,40})'/;
 /** Como lo escriben nuestros módulos: `[almacen] No se ha podido leer (ECONNREFUSED)`. */
 const CODIGO_CORTO = /\(([A-Z][A-Z_]{2,39})\)/g;
-const PASO = /^\s*at\s.*?((?:file:\/\/)?\/app\/[\w@.+/-]{1,160}\.(?:[cm]?[jt]sx?|astro)|node:[a-z_/]{2,60}):(\d{1,7}):\d{1,7}\)?(?:\s\{)?$/;
+/** La arroba, solo al empezar una carpeta (`node_modules/@ambito`): en otro sitio podría ser un correo. */
+const PASO = /^\s*at\s.*?((?:file:\/\/)?\/app\/(?:[\w.+-]|\/@?){1,160}\.(?:[cm]?[jt]sx?|astro)|node:[a-z_/]{2,60}):(\d{1,7}):\d{1,7}\)?(?:\s\{)?$/;
 /** Lo que escribe un módulo cuando algo no ha salido, sin que haya un error detrás. */
 const AVISO = /\b(?:error|fallo|fallado|no se han? podido|rechazad[oa]|no responde|no es válid[oa])\b/i;
 
@@ -76,7 +79,7 @@ export function erroresDelRegistro(registro: readonly Linea[]): ErrorDeAplicacio
   const sueltos: ErrorDeAplicacion[] = [];
   let actual: ErrorDeAplicacion | null = null;
   for (const { cursor, line } of registro.flatMap(enLineas)) {
-    const texto = line.replace(COLORES, '').replace(HORA, '').trimEnd();
+    const texto = line.slice(0, MAX_LINEA).replace(COLORES, '').replace(HORA, '').trimEnd();
     const paso = PASO.exec(texto);
     if (paso) {
       if (actual && actual.lugares.length < MAX_LUGARES) actual.lugares.push(`${paso[1].replace(/^(?:file:\/\/)?\/app\//, '')}:${paso[2]}`);
