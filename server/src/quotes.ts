@@ -54,6 +54,7 @@ import {
   getCaptacionOportunidad,
   getPlan,
   getProduct,
+  listProducts,
   getSetting,
   getUser,
   getWorkspace,
@@ -70,6 +71,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { INTENTOS_ENVIO, LineDraft, applyAccountDiscount, computeTotals, cuota, esperaTrasIntento, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
+import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION } from './nombrescatalogo';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
@@ -1474,6 +1476,22 @@ function expectedCurrency(workspaceId: string | null): string {
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /** Lo que tiene que cumplir un presupuesto para enviarse (y, después, aceptarse). */
+/**
+ * Una web de una página se presupuesta siempre con su renovación desde el segundo año: sin ella, el cliente
+ * aceptaría sin ver lo que pagará después. Rige cuando el catálogo tiene la renovación activa y con la primera
+ * cuota aplazada. Se mira el producto de la línea y, en una escrita a mano, cómo empieza su texto. Una línea a
+ * 0 € no cuenta.
+ */
+function faltaRenovacionWeb(lines: QuoteLine[]): boolean {
+  const es = (l: QuoteLine, nombres: readonly string[]) => {
+    const producto = l.productId ? getProduct(l.productId)?.name : undefined;
+    return nombres.some((n) => producto === n || l.label.startsWith(n));
+  };
+  const hayWeb = lines.some((l) => l.period === 'once' && l.unitCents > 0 && es(l, NOMBRES_WEB));
+  const enCatalogo = () => listProducts(false).some((p) => p.active && (p.first_charge_months ?? 0) > 0 && NOMBRES_RENOVACION.includes(p.name));
+  return hayWeb && enCatalogo() && !lines.some((l) => l.period === 'yearly' && (l.firstChargeMonths ?? 0) > 0 && es(l, NOMBRES_RENOVACION));
+}
+
 function assertSendable(q: QuoteRow, c: QuoteContent): void {
   const errors: Record<string, string> = {};
   if (!c.customerName.trim()) errors.customerName = 'Indica el cliente.';
@@ -1481,6 +1499,9 @@ function assertSendable(q: QuoteRow, c: QuoteContent): void {
   if (!EMAIL_RE.test(c.email)) errors.email = 'Indica un correo electrónico válido para enviar el presupuesto.';
   if (c.lines.length === 0) errors.lines = 'Añade al menos una línea.';
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Completa el presupuesto antes de enviarlo.', errors);
+  if (faltaRenovacionWeb(c.lines)) {
+    throw new QuoteError(409, 'falta_renovacion', `Falta la renovación de la web. Añade la línea «${PRODUCTO_WEB_RENOVACION}», con la primera cuota aplazada, antes de enviar el presupuesto.`);
+  }
   const moneda = expectedCurrency(q.workspace_id);
   if (c.currency.toUpperCase() !== moneda) {
     throw new QuoteError(409, 'quote_currency_mismatch', `El presupuesto está en ${c.currency} y la cuenta factura en ${moneda}. Una factura no puede mezclar monedas.`);
@@ -1887,9 +1908,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   }
   const hayCuotas = !!(t.monthly.subtotalCents || t.yearly.subtotalCents);
   if (c.recurringStart === 'on_payment' && !startsOnAccept(c, q.number) && hasSomethingToStart(c)) {
-    resumen.push(hayCuotas ? 'Los servicios y las cuotas empiezan al recibir el pago.' : 'Los servicios se activan al recibir el pago.');
+    // Frase del usuario (25-12-2026), la misma que en la web.
+    resumen.push('Los servicios comienzan al recibir el pago inicial.');
   } else if (hayCuotas) {
-    resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
+    resumen.push(c.recurringStart === 'manual' ? 'Las cuotas comienzan al activar el servicio.' : 'Las cuotas comienzan al aceptar el presupuesto.');
   }
   const aceptacion = q.status === 'accepted' ? acceptanceOf(q) : null;
   const blocks: { rotulo: string; texto: string }[] = [];
@@ -2858,7 +2880,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
           saludo(c.contactName || c.customerName),
           'Tu presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
-          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto recibamos el pago.'] : []),
+          ...(awaitsPayment(q) ? ['Los servicios comienzan al recibir el pago inicial.'] : []),
           `Si ya has realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puedes notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],

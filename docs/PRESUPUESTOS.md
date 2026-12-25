@@ -24,14 +24,15 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
 | `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
-**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): la web
-muestra una nota al aceptar («Si prefieres no recibirlas, escríbenos…») y envía
-su versión en `offersNotice`, que queda en la prueba de la aceptación. La cuenta
-tiene tres estados (`offers.state`): `informado` (vio la nota: se le puede
+**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): por correo
+están desactivadas y el cliente las activa en «Mis datos»
+(`PUT /api/portal/accounts/:ws/offers`; decisión de Legal, 25-12-2026). Una web
+anterior enseñaba una nota al aceptar y enviaba su versión en `offersNotice`,
+que sigue admitido y queda en la prueba de la aceptación. La cuenta tiene tres
+estados (`offers.state`): `informado` (las activó, o vio la nota: se le puede
 recomendar), `sin_ofertas` (se ha opuesto: se mantiene en todos sus
-presupuestos) y `sin_informar` (cuenta anterior, o aceptó la administración:
-solo si pregunta). Si un cliente pide no recibir propuestas de otros
-servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
+presupuestos) y `sin_informar` (no las ha activado: solo si pregunta). Si un
+cliente pide no recibir propuestas de otros servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
 (`offers_rejected_at`) y la etiqueta sale de ella: no ocupa una de las diez y no
 se quita al editarlas. Volver a admitirlas se anota en la cuenta, pestaña
 «Datos», con la sesión del navegador (`PUT /api/workspaces/:id/offers`). No
@@ -230,6 +231,11 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
 - Los presupuestos guardados antes de la 0.51 no llevan `firstYearOnAccept`: su
   anualidad sigue venciendo en el ciclo en que se contrata, como se aceptaron.
   Igual una suscripción anual dada de alta a mano en la cuenta.
+- **La web de una página lleva siempre su renovación.** Si el catálogo tiene la
+  renovación activa y aplazada, un presupuesto con la web (su producto, o una
+  línea que empiece igual) no se envía sin una línea anual de renovación con la
+  primera cuota aplazada: `409 falta_renovacion`. Así el cliente ve siempre lo
+  que pagará desde el segundo año.
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).

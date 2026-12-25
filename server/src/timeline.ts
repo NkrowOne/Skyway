@@ -797,6 +797,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   renewal_notice_failed: 'Error al avisar de la renovación',
   portal_card_link: 'Página para guardar una tarjeta abierta',
   portal_card_removed: 'Tarjeta eliminada desde el Área de clientes',
+  portal_offers_changed: 'Recomendaciones por correo cambiadas desde el Área de clientes',
   invoice_stripe_link: 'Enlace de pago de Stripe creado',
   invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
   portal_invoice_stripe_link: 'Enlace de pago con tarjeta creado desde el Área de clientes',
