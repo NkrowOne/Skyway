@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAdmin, requireAuth, requireSession } from '../auth';
+import { requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import {
   borrarTokenCloudflare,
@@ -8,9 +8,11 @@ import {
   cloudflareTokenSchema,
   guardarTokenCloudflare,
   probarTokenCloudflare,
+  tokenCloudflareGuardado,
 } from '../cloudflareconfig';
 import { borrarRegistroCreado, registrosCreados, restaurarReemplazo } from '../cloudflaredns';
 import { rateLimit } from '../ratelimit';
+import { diagnosticoCloudflare, resumenDiagnosticoAgente } from '../cloudflarediagnostic';
 
 /**
  * Ajustes → Cloudflare: el token del administrador con el que Skyway crea el
@@ -21,6 +23,17 @@ import { rateLimit } from '../ratelimit';
  * El token nunca se devuelve: solo su pista y las zonas que ve.
  */
 export async function cloudflareRoutes(app: FastifyInstance): Promise<void> {
+  // Solo este GET vive fuera del scope de requireAuth; las demás rutas no cambian.
+  app.get('/api/cloudflare/diagnostic/summary', {
+    preHandler: [async (req, reply) => {
+      if (req.agente?.perfil === 'consulta') return;
+      await requireAdminSinGestion(req, reply);
+    }, rateLimit({ max: 6, windowMs: 60_000, key: () => 'cloudflare-diagnostic-zone' })],
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const r = await diagnosticoCloudflare(process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE, tokenCloudflareGuardado());
+    return req.agente?.perfil === 'consulta' ? resumenDiagnosticoAgente(r) : r;
+  });
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);
 

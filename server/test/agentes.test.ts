@@ -215,18 +215,40 @@ describe('perfil de solo consulta', () => {
         const x = await pedir(m, url.replace(/:\w+/g, 'x'), consulta, m === 'GET' || m === 'DELETE' ? undefined : {});
         expect([x.status, x.json.code], ruta).toEqual([403, 'agentes_route_forbidden']);
       }
-      for (const url of ['/api/projects', '/api/agentes-admin/keys', '/api/users', '/api/auth/me', '/api/ai/gateway/lifecycle', '/api/ai/gateway/config', `/api/services/${servicioAjeno}/env`]) {
+      for (const url of ['/api/projects', '/api/agentes-admin/keys', '/api/users', '/api/auth/me', '/api/ai/gateway/lifecycle', '/api/ai/gateway/config', '/api/cloudflare/config', '/api/cloudflare/records', `/api/services/${servicioAjeno}/env`]) {
         expect((await pedir('GET', url, consulta)).json.code, url).toBe('agentes_route_forbidden');
       }
       expect((await app.inject({ method: 'HEAD', url: '/api/agentes/estado', headers: consulta })).statusCode).toBe(403);
       expect((await pedir('GET', '/api/agentes/servicios?repo=Nubimio/Cliente', consulta)).json.code).toBe('agentes_route_forbidden');
-      for (const url of ['/api/health', '/api/ai/gateway/lifecycle/summary', '/api/agentes/estado', '/api/agentes/conexiones', '/api/agentes/configuracion', '/api/agentes/planes', '/api/agentes/catalogo', '/api/agentes/pendientes', '/api/agentes/presupuestos', '/api/agentes/facturas', '/api/agentes/servicios', '/api/agentes/solicitudes', '/api/agentes/altas', '/api/agentes/trabajos', '/api/agentes/actividad']) {
+      for (const url of ['/api/health', '/api/ai/gateway/lifecycle/summary', '/api/cloudflare/diagnostic/summary', '/api/agentes/estado', '/api/agentes/conexiones', '/api/agentes/configuracion', '/api/agentes/planes', '/api/agentes/catalogo', '/api/agentes/pendientes', '/api/agentes/presupuestos', '/api/agentes/facturas', '/api/agentes/servicios', '/api/agentes/solicitudes', '/api/agentes/altas', '/api/agentes/trabajos', '/api/agentes/actividad']) {
         expect((await pedir('GET', url, consulta)).status, url).toBe(200);
       }
     } finally {
       await revocar(r.json.key.id);
     }
   }, 60_000);
+
+  it('Cloudflare abre solo el resumen exacto al perfil consulta, sin nombres ni otras rutas', async () => {
+    const r = await nueva();
+    expect(r.status).toBe(201);
+    const consulta = { authorization: `Bearer ${r.json.secret}` };
+    const anterior = process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE;
+    try {
+      process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE = 'zona-propia.test';
+      const x = await pedir('GET', '/api/cloudflare/diagnostic/summary', consulta);
+      expect(x.status).toBe(200);
+      expect(x.json).toEqual({ estado: 'token_no_configurado' });
+      expect(x.headers['cache-control']).toBe('no-store');
+      expect((await pedir('GET', '/api/cloudflare/diagnostic/summary', agente)).json.code).toBe('agentes_route_forbidden');
+      for (const [m,url] of [['GET','/api/cloudflare/config'],['GET','/api/cloudflare/records'],['POST','/api/cloudflare/test'],['PUT','/api/cloudflare/config']] as const) {
+        expect((await pedir(m,url,consulta)).json.code).toBe('agentes_route_forbidden');
+      }
+    } finally {
+      if (anterior === undefined) delete process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE;
+      else process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE = anterior;
+      await revocar(r.json.key.id);
+    }
+  });
 
   it('omite contactos, condiciones, nombres propios y productos archivados de las consultas', async () => {
     const r = await nueva();
