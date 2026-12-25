@@ -91,6 +91,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
+- **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
+  se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
+  Abrir algo más pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software

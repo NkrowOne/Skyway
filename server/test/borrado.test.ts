@@ -663,10 +663,10 @@ describe('datos sin proyecto', () => {
     expect(r.json.backups[0]).toMatchObject({ files: 1, sizeBytes: 5, latestFile: 'mysql-x.sql.gz' });
   });
 
-  it('un token de API (aunque sea de administrador) no puede listarlos ni borrarlos', async () => {
+  it('un token de API (aunque sea de administrador) los lista, pero no puede borrarlos', async () => {
     escenario();
     const headers = { authorization: adminToken };
-    expect((await call('GET', '/api/system/orphans', headers)).status).toBe(403);
+    expect((await call('GET', '/api/system/orphans', headers)).status).toBe(200);
     const r = await call('POST', '/api/system/orphans/purge', headers, { confirm: 'eliminar', volumes: ['skyway-viejo-panel-data'] });
     expect(r.status).toBe(403);
     expect(docker.deletedVolumes).toEqual([]);

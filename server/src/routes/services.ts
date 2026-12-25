@@ -101,7 +101,7 @@ import { adviseEnv, repoPendingOf } from '../needs';
 import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
-import { destaparCon, errorSinValor, resueltasPara, VALOR_TAPADO, variablesPara } from '../valorestapados';
+import { destaparCon, errorSinValor, resueltasPara, tapaSecretos, VALOR_TAPADO, variablesPara } from '../valorestapados';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
 import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
@@ -148,7 +148,7 @@ function maskStaticAuth<T extends ServiceConfig>(cfg: T): T {
 /**
  * Config de un servicio tal y como viaja en los LISTADOS (proyectos, panel):
  * sin el secreto del webhook y con los build args tapados. El detalle del
- * servicio (`GET /api/services/:id`) sí devuelve el secreto, porque Ajustes lo
+ * servicio (`GET /api/services/:id`) sí devuelve el secreto a la sesión del navegador, porque Ajustes lo
  * enseña para copiarlo a GitHub; el listado de proyectos, que se sondea cada
  * 8 s y se comparte con todo el que ve el proyecto, no tiene por qué llevarlo.
  */
@@ -157,6 +157,9 @@ export function publicServiceConfig<T extends ServiceConfig>(cfg: T): T {
   delete out.webhookSecret;
   return out;
 }
+
+/** Config para la ficha de un servicio: con un token, como en los listados. */
+const configPara = <T extends ServiceConfig>(req: FastifyRequest, cfg: T): T => (tapaSecretos(req) ? publicServiceConfig(cfg) : maskBuildArgs(cfg));
 
 /**
  * Nombre de host válido (RFC 1123), en minúsculas. Los dominios acaban dentro
@@ -689,7 +692,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     );
     reply.code(201);
     return {
-      service,
+      service: tapaSecretos(req) ? { ...service, config: publicServiceConfig(service.config) } : service,
       deployment,
       ...(planOutcome ? { plan: { result: planOutcome.result, plan: planOutcome.plan, error: planOutcome.error } } : {}),
       ...(dns ? { dns } : {}),
@@ -786,8 +789,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const runtime = runtimeIn(snap, id);
     const isGit = found.service.type === 'git';
     return {
-      // El secreto del webhook sí va (Ajustes lo copia); los build args, tapados.
-      service: { ...found.service, config: maskBuildArgs(found.service.config) },
+      // El secreto del webhook va solo con la sesión (Ajustes lo copia): con él se lanzan
+      // despliegues. Los build args, tapados.
+      service: { ...found.service, config: configPara(req, found.service.config) },
       project: found.project,
       runtime,
       latestDeployment: latestDeployment(id) ?? null,
@@ -1248,7 +1252,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       body.domainsBase !== undefined
         ? await dnsAutomaticoAdmin(req, nuevos.filter((d) => !body.domainsBase!.includes(d)), { type: 'service', id }, found.project.id)
         : dnsSinBase(req, nuevos, found.project.id);
-    return { service: { ...updated, config: maskBuildArgs(updated.config) }, needsRedeploy, ...(dns ? { dns } : {}) };
+    return { service: { ...updated, config: configPara(req, updated.config) }, needsRedeploy, ...(dns ? { dns } : {}) };
   });
 
   /**

@@ -96,10 +96,10 @@ describe('altas y datos', () => {
     expect(p.json.code).toBe('server_local');
   });
 
-  it('dar de alta, cambiar y borrar exige sesión de navegador; listar, administrador', async () => {
+  it('dar de alta, cambiar algo más que el nombre y borrar exige sesión de navegador; listar, administrador', async () => {
     const cuerpo = { name: 'Madrid 2', kind: 'skyway', baseUrl: base, token: TOKEN };
     expect((await call('POST', '/api/servers', adminToken, cuerpo)).status).toBe(403);
-    expect((await call('PATCH', '/api/servers/srv_local', adminToken, { name: 'x' })).status).toBe(403);
+    expect((await call('PATCH', '/api/servers/srv_local', adminToken, { baseUrl: 'https://otro.test' })).status).toBe(403);
     expect((await call('DELETE', '/api/servers/x', adminToken)).status).toBe(403);
     expect((await call('GET', '/api/servers', {})).status).toBe(401);
   });

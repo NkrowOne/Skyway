@@ -34,7 +34,7 @@ beforeAll(async () => {
   token = `sky_${randomToken(24)}`;
   insertApiToken({ user_id: admin.id, name: 'agentes', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
   proyecto = createProject('Tienda', 'tienda').id;
-  servicio = createService(proyecto, 'web', 'web', 'git', {} as never).id;
+  servicio = createService(proyecto, 'web', 'web', 'git', { webhookSecret: 'secreto-del-webhook', buildArgs: { NPM: 'x' } } as never).id;
   const db = createService(proyecto, 'db', 'db', 'database', { template: 'postgres' } as never).id;
   setEnv(db, { POSTGRES_PASSWORD: 'clave-de-la-base', DATABASE_URL: 'postgres://x:clave-de-la-base@db:5432/x' });
   app = buildApp();
@@ -79,6 +79,16 @@ it('lo que vuelve tapado conserva su valor, con PUT y con PATCH', async () => {
   const compartidas = (await pedir('GET', `/api/projects/${proyecto}/vars`)).json.vars;
   await pedir('PUT', `/api/projects/${proyecto}/vars`, { vars: compartidas });
   expect(getProjectVars(proyecto)).toEqual({ STRIPE_KEY: 'compartida-secreta', REGION: 'eu' });
+});
+
+it('el secreto del webhook, que lanza despliegues, solo sale con la sesión', async () => {
+  const url = `/api/services/${servicio}`;
+  const r = await pedir('GET', url);
+  expect(r.status, r.raw).toBe(200);
+  expect(r.raw).not.toContain('secreto-del-webhook');
+  expect(r.json.service.config.buildArgs).toEqual({ NPM: '•••' });
+  expect((await pedir('PATCH', url, { name: 'web2' })).raw).not.toContain('secreto-del-webhook');
+  expect((await pedir('GET', url, undefined, true)).json.service.config.webhookSecret).toBe('secreto-del-webhook');
 });
 
 it('no guarda «•••» como valor de una variable que no existe', async () => {

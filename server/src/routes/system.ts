@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import { currentUser, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { sesionOToken } from '../sinsesion';
 import { config } from '../config';
 import { getProject, getSetting, setSetting } from '../db';
 import { dockerDiskTotals, hostDisk } from '../disk';
@@ -238,10 +239,9 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
      * Volúmenes y copias de seguridad que dejaron proyectos o servicios ya
      * borrados (ver la regla en `purge.ts`). Solo el administrador y con
      * sesión de navegador: borrar datos no es algo que deba poder hacer un
-     * token de API, ni siquiera el de un administrador; listarlos tampoco hace
-     * falta fuera del panel.
+     * token de API, ni siquiera el de un administrador. Listarlos, sí.
      */
-    secured.get('/api/system/orphans', { preHandler: [requireAdmin, requireSession] }, async () => {
+    secured.get('/api/system/orphans', { preHandler: [requireAdmin, sesionOToken] }, async () => {
       const docker = await dockerAvailable();
       let volumes: OrphanVolume[] = [];
       let volumesError: string | null = null;

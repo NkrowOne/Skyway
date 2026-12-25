@@ -4,6 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
@@ -470,17 +471,20 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Ofertas de otros servicios: la administración anota lo que el cliente ha
-  // pedido por otra vía. Con sesión del navegador: es la única forma de retirar
-  // un rechazo, y un agente o una clave no pueden decidirlo.
-  app.put('/api/workspaces/:id/offers', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+  // pedido por otra vía. Retirar un rechazo, solo con la sesión del navegador:
+  // un agente o una clave no pueden decidirlo. Anotarlo, también con un token.
+  app.put('/api/workspaces/:id/offers', { preHandler: [sesionOToken, requireAdmin] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
     const body = ofertasSchema.parse(req.body);
+    if (conToken(req) && !body.rejected) return exigeSesion(reply, 'Volver a permitir ofertas');
+    const yaRechazadas = sinOfertasDesde(ws) !== null;
     exigirCuentaViva(id);
     if (body.rejected) anotarSinOfertas(id);
     else retirarSinOfertas(id);
     audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `${body.rejected ? 'Sin ofertas' : 'Ofertas permitidas'} · ${body.request}` });
+    avisarSinSesion(req, `Ofertas de «${ws.name}»`, diferencias({ ofertas: yaRechazadas ? 'rechazadas' : 'permitidas' }, { ofertas: 'rechazadas' }));
     return { offers: estadoOfertas(getWorkspace(id)!) };
   });
 
