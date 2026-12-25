@@ -681,7 +681,7 @@ export function avisarSegundaContrasena(operacion: keyof typeof TEXTO_CONTRASENA
     severity: 'warning',
     type: ALERTA_COPIAS_CONTRASENA,
     title: `Copias externas: petición para ${TEXTO_CONTRASENA[operacion]} la segunda contraseña`,
-    message: `${email} ha pedido ${TEXTO_CONTRASENA[operacion]} la segunda contraseña de las copias externas${etiqueta ? ` («${etiqueta}»)` : ''}.`,
+    message: `${email} ha solicitado ${TEXTO_CONTRASENA[operacion]} la segunda contraseña de las copias externas${etiqueta ? ` («${etiqueta}»)` : ''}.`,
     explanation:
       'Si no has sido tú, cambia tu contraseña de Skyway, que cierra las demás sesiones, y revisa la segunda contraseña en ' +
       'Ajustes → Copias externas. Quien la tenga y llegue a las copias puede leerlas.',

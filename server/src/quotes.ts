@@ -2397,7 +2397,7 @@ function avisarCambiosPedidos(r: QuoteRow, texto: string): void {
   void notifyAdmin({
     subject: `Cambios solicitados en el presupuesto ${r.number}`,
     heading: `Cambios solicitados en el presupuesto ${r.number}`,
-    preheader: `${c.customerName} pide cambios en el presupuesto.`,
+    preheader: `${c.customerName} solicita cambios en el presupuesto.`,
     paragraphs: ['El cliente ha solicitado estos cambios:', texto, 'Revisa el presupuesto y envíale una versión nueva.'],
     details: [...quienDetails(c.customerName, r.workspace_id), { label: 'Presupuesto', value: c.title }],
     action: enlacePanel('Revisar el presupuesto', `/quotes/${r.id}`),

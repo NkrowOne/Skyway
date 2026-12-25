@@ -1053,7 +1053,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
   if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
   const at = Date.now();
   const anterior = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM documento_codigos WHERE documento_id = ?', docId);
-  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de pedir otro.');
+  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de solicitar otro.');
   const f = fichero(docId, 'original');
   const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   negocioRun(
@@ -1072,9 +1072,9 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
     heading: 'Código para firmar',
     label: 'Documentos',
     preheader: 'Vale 10 minutos y se usa una sola vez.',
-    paragraphs: [`Has pedido firmar **${d.titulo}**, referencia ${d.referencia}. Escribe este código en la página de la firma:`],
+    paragraphs: [`Has solicitado firmar **${d.titulo}**, referencia ${d.referencia}. Escribe este código en la página de la firma:`],
     details: [{ label: 'Código', value: codigo }],
-    footnote: 'Vale 10 minutos y se usa una sola vez. Si no lo has pedido tú, no lo compartas y avísanos respondiendo a este correo.',
+    footnote: 'Vale 10 minutos y se usa una sola vez. Si no lo has solicitado tú, no lo compartas y avísanos respondiendo a este correo.',
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
@@ -1104,7 +1104,7 @@ export async function firmarEnLinea(
     docId, user.id, f.sha256, Date.now(), CODIGO_INTENTOS,
   );
   const fila = negocioGet<{ hash: string; enviado_at: number; correo: string }>('SELECT hash, enviado_at, correo FROM documento_codigos WHERE documento_id = ?', docId);
-  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Pide otro.');
+  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Solicita otro.');
   const dado = Buffer.from(hashCodigo(docId, f.sha256, user.id, datos.codigo));
   if (!crypto.timingSafeEqual(dado, Buffer.from(fila.hash))) {
     evento(docId, 'codigo_erroneo', actor);

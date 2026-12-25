@@ -84,7 +84,7 @@ export async function pedirServidores(a: AltaRow, proveedor: ProveedorDns | null
   const dominio = a.dominio!;
   try {
     if (constaEnOtraCuenta(dominio, a.workspace_id)) {
-      avisarDominioDudoso(a, dominio, 'Ha pedido cambiar los servidores DNS, y otra cuenta tiene ese dominio o lo ha pedido.');
+      avisarDominioDudoso(a, dominio, 'Ha solicitado cambiar los servidores DNS, y otra cuenta tiene ese dominio o lo ha solicitado.');
       throw noDisponibles();
     }
     if (zonasPedidas(a) >= MAX_ZONAS) throw noDisponibles();
@@ -101,7 +101,7 @@ export async function pedirServidores(a: AltaRow, proveedor: ProveedorDns | null
       ajena: (zonaId) => zonaAsignada(zonaId, a.id),
     });
     if (!zona) {
-      avisarDominioDudoso(a, dominio, 'Ha pedido cambiar los servidores DNS, y ya existe una zona con ese nombre en la cuenta de Cloudflare de Nubimio.');
+      avisarDominioDudoso(a, dominio, 'Ha solicitado cambiar los servidores DNS, y ya existe una zona con ese nombre en la cuenta de Cloudflare de Nubimio.');
       throw noDisponibles();
     }
     // Corrigió el dominio mientras se copiaba: esta zona ya no vale.
@@ -129,7 +129,7 @@ export async function comprobarServidores(a: AltaRow): Promise<AltaRow> {
   if (!s || !a.zona_id || servidoresActivos(a)) return a;
   // Otra cuenta lo ha pedido o lo ha registrado después: apuntar aquí no dice de cuál de las dos es.
   if (constaEnOtraCuenta(a.dominio!, a.workspace_id)) {
-    avisarDominioDudoso(a, a.dominio!, 'Tiene preparado el cambio de servidores DNS, y ahora otra cuenta tiene ese dominio o lo ha pedido.');
+    avisarDominioDudoso(a, a.dominio!, 'Tiene preparado el cambio de servidores DNS, y ahora otra cuenta tiene ese dominio o lo ha solicitado.');
     return a;
   }
   if (usaServidores(await servidoresActuales(a.dominio!), s.nameServers)) {
@@ -185,10 +185,10 @@ export async function prepararSitioWeb(a: AltaRow): Promise<void> {
 /** Tiene sus buzones y recibe el correo en otro sitio: falta que pida el cambio. */
 export const faltaPasarCorreo = (a: AltaRow): boolean => servidoresActivos(a) && a.estado === 'esperando_dns' && a.fase === 'cambiar' && !!a.mail_domain_id && !cambiaElCorreo(a);
 
-/** El cliente pide recibir el correo en Nubimio: a partir de aquí se cambia el MX. */
+/** El cliente solicita recibir el correo en Nubimio: a partir de aquí se cambia el MX. */
 export function pasarCorreo(a: AltaRow): AltaRow {
   if (!faltaPasarCorreo(a)) throw new AltaError(409, 'correo_no_disponible', 'En este momento no se puede cambiar el correo.');
-  registrarEventoAlta(a.id, 'correo_cambio', `El cliente pide recibir en Nubimio el correo de ${a.dominio}.`);
+  registrarEventoAlta(a.id, 'correo_cambio', `El cliente solicita recibir en Nubimio el correo de ${a.dominio}.`);
   return actualizarAlta(a.id, { correo_cambio_at: Date.now() });
 }
 

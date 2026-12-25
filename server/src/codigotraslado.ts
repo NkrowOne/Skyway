@@ -69,11 +69,11 @@ async function avisarPropietarios(ws: WorkspaceRow, dominio: string, menos: stri
     correos.map((to) =>
       sendBrandMail({
         to,
-        subject: `Se ha pedido el código de traslado de ${dominio}`,
+        subject: `Se ha solicitado el código de traslado de ${dominio}`,
         label: 'Dominio',
         preheader: 'Con él se puede llevar el dominio a otro proveedor.',
-        heading: 'Se ha pedido el código de traslado de tu dominio',
-        paragraphs: ['Se ha pedido desde el Área de clientes. Con ese código se puede llevar el dominio a otro proveedor.', '**Si no has sido tú ni nadie de tu equipo, cambia tu contraseña y responde a este correo.**'],
+        heading: 'Se ha solicitado el código de traslado de tu dominio',
+        paragraphs: ['Se ha solicitado desde el Área de clientes. Con ese código se puede llevar el dominio a otro proveedor.', '**Si no has sido tú ni nadie de tu equipo, cambia tu contraseña y responde a este correo.**'],
         details: [{ label: 'Dominio', value: dominio }],
         kind: 'domain_transfer_code_notice',
         workspaceId: ws.id,
@@ -119,7 +119,7 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
     label: 'Dominio',
     heading: 'Un cliente quiere llevarse su dominio',
     paragraphs: [
-      'Ha pedido el código de traslado en su Área de clientes y no ha salido automáticamente. Obtenlo y envíalo solo a la dirección del titular.',
+      'Ha solicitado el código de traslado en su Área de clientes y no ha salido automáticamente. Obtenlo y envíalo solo a la dirección del titular.',
       motivo,
       ...(conDnssec ? ['DNSSEC se está retirando: recuérdale que espere 48 horas antes de cambiar los servidores DNS.'] : []),
     ],
@@ -133,6 +133,6 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
     dedupeKey: `traslado:${d.dominio}`,
   });
   // Decir «en preparación» sin que nadie lo sepa dejaría al cliente esperando.
-  if (!avisada) throw new Error('No se ha podido avisar a la administración del código de traslado pedido.');
+  if (!avisada) throw new Error('No se ha podido avisar a la administración del código de traslado solicitado.');
   return { estado: 'en_preparacion' };
 }

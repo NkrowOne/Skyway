@@ -322,7 +322,7 @@ export interface PortalKey {
 export const QUOTE_STATUS_LABEL: Record<QuoteStatus, string> = {
   draft: 'Borrador',
   sent: 'Enviado',
-  changes_requested: 'Cambios pedidos',
+  changes_requested: 'Cambios solicitados',
   accepted: 'Aceptado',
   rejected: 'Rechazado',
   expired: 'Caducado',
@@ -344,7 +344,7 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
 export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
   draft: 'Borradores',
   sent: 'Enviados',
-  changes_requested: 'Cambios pedidos',
+  changes_requested: 'Cambios solicitados',
   accepted: 'Aceptados',
   rejected: 'Rechazados',
   expired: 'Caducados',
