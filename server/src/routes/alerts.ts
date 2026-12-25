@@ -35,10 +35,10 @@ function alertScope(user: UserRow): string[] | undefined {
  * Lo que lee quien no administra: un fallo del servidor, sin Docker ni órdenes
  * del host. La administración ve la alerta entera.
  */
-function paraElCliente(a: AlertRow): AlertRow {
+function paraElCliente(a: AlertRow): AlertRow & { reintentable?: false } {
   if (a.type !== 'deploy_failed' || !esFalloDelServidor(a.message)) return a;
   const proyecto = / Proyecto «.*$/.exec(a.message)?.[0] ?? '';
-  return { ...a, message: `No se ha podido publicar. Lo revisa Nubimio.${proyecto}`, explanation: null };
+  return { ...a, message: `No se ha podido publicar. Nubimio está revisando la incidencia.${proyecto}`, explanation: null, reintentable: false };
 }
 
 export async function alertRoutes(app: FastifyInstance): Promise<void> {

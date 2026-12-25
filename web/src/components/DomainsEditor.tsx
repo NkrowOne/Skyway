@@ -1171,7 +1171,7 @@ export default function DomainsEditor({
                 El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              <span>Lo revisa Nubimio.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         ) : (
@@ -1185,7 +1185,7 @@ export default function DomainsEditor({
                 Ajustes → Dominios y TLS
               </Link>
             ) : (
-              <span>Lo revisa Nubimio.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         )}

@@ -80,7 +80,7 @@ function textoDestino(enlace: string, type: string): string {
  * lo que se pidió.
  */
 function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Alert; ocupada: boolean } & Pick<Acciones, 'onDeploy' | 'onRollback'>) {
-  if (alert.resolved_at || !alert.service_id || !REDESPLEGABLES.has(alert.type)) return null;
+  if (alert.resolved_at || !alert.service_id || alert.reintentable === false || !REDESPLEGABLES.has(alert.type)) return null;
   const vuelta = alert.rollback_to;
   return (
     <Button

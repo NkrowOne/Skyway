@@ -1,7 +1,7 @@
 import { ContainerState, Deployment, DeploymentStatus, Diagnosis } from './types';
 
 /** Lo que lee un cliente cuando falla algo del servidor: el detalle es solo para la administración. */
-export const AVISO_NO_PUBLICADO = 'No se ha podido publicar. Lo revisa Nubimio.';
+export const AVISO_NO_PUBLICADO = 'No se ha podido publicar. Nubimio está revisando la incidencia.';
 
 /** Los mismos ids que `FALLOS_DEL_SERVIDOR` en el servidor (`diagnose.ts`): solo los corrige quien administra. */
 const FALLOS_DEL_SERVIDOR = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);

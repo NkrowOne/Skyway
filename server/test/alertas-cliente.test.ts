@@ -16,7 +16,7 @@ let duena: Record<string, string>;
 
 const sesion = (usuario: { id: string }) => ({ cookie: `skyway_token=${signToken(usuario.id)}`, 'sec-fetch-site': 'same-origin' });
 const leer = async (headers: Record<string, string>) =>
-  (await app.inject({ method: 'GET', url: '/api/alerts', headers })).json().alerts as { title: string; message: string; explanation: string | null }[];
+  (await app.inject({ method: 'GET', url: '/api/alerts', headers })).json().alerts as { title: string; message: string; explanation: string | null; reintentable?: boolean }[];
 
 beforeAll(async () => {
   initDb();
@@ -52,8 +52,10 @@ describe('alertas de un fallo del servidor', () => {
   it('el cliente no lee Docker ni órdenes del host', async () => {
     const alertas = await leer(duena);
     const del = alertas.find((a) => a.title === 'Despliegue fallido: web')!;
-    expect(del.message).toBe('No se ha podido publicar. Lo revisa Nubimio. Proyecto «Web del cliente».');
+    expect(del.message).toBe('No se ha podido publicar. Nubimio está revisando la incidencia. Proyecto «Web del cliente».');
     expect(del.explanation).toBeNull();
+    // Reintentar no le sirve: el botón «Desplegar» no sale.
+    expect(del.reintentable).toBe(false);
     expect(JSON.stringify(alertas)).not.toMatch(/Docker|systemctl/);
   });
 
@@ -67,5 +69,6 @@ describe('alertas de un fallo del servidor', () => {
     const del = (await leer(admin)).find((a) => a.title === 'Despliegue fallido: web')!;
     expect(del.message).toContain('Skyway no puede comunicarse con Docker');
     expect(del.explanation).toContain('systemctl');
+    expect(del.reintentable).toBeUndefined();
   });
 });

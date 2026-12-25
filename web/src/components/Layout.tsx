@@ -1116,7 +1116,8 @@ export default function Layout() {
               <Search size={16} />
             </button>
           )}
-          {sys && (
+          {/* Carga y memoria del servidor: solo para quien lo administra. */}
+          {isAdmin && sys && (
             <div className="mr-2 hidden items-center gap-3 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-subtle nav:flex">
               <span title={`Carga media: ${fmtNum(sys.host.load[0])} de ${sys.host.cpus} núcleos`}>
                 CPU <span className="tnum font-medium text-txt">{fmtNum(sys.host.load[0], 2, true)}</span>
@@ -1157,7 +1158,7 @@ export default function Layout() {
           <AlertTriangle size={14} />
           {isAdmin
             ? 'Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.'
-            : 'No es posible publicar cambios ahora. Lo revisa Nubimio.'}
+            : 'No es posible publicar cambios ahora. Nubimio está revisando la incidencia.'}
         </div>
       )}
 
