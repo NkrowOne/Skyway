@@ -295,7 +295,12 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
       <ol className="flex max-h-[520px] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
         {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
-        {mensajes.map((m) => (
+        {mensajes.map((m) => m.tipo === 'derivacion' ? (
+          // La derivación queda anotada en la conversación, pero nunca se envía al cliente.
+          <li key={m.id} className="self-center max-w-[85%] text-center text-[11px] text-subtle">
+            Nota interna · {m.texto} · {fecha(m.fecha)}
+          </li>
+        ) : (
           <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'out' ? 'self-end items-end' : 'self-start')}>
             <span
               className={cx(
