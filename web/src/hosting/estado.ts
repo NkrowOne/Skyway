@@ -4,7 +4,7 @@ import { serviceStatus } from '../utils';
 /**
  * El estado de una web dicho para quien no sabe qué es un contenedor ni un
  * despliegue: pocas palabras («En línea», «Publicando…», «Sin publicar»,
- * «En pausa», «Con problemas») y un aviso cuando hay algo que hacer.
+ * «En pausa», «Con incidencia») y un aviso cuando hay algo que hacer.
  */
 
 export type Tono = 'ok' | 'curso' | 'mal' | 'neutro';
@@ -28,7 +28,7 @@ const PUBLICANDO: EstadoAmable = { texto: 'Publicando…', tono: 'curso' };
 const SIN_PUBLICAR: EstadoAmable = { texto: 'Sin publicar', tono: 'neutro' };
 const EN_PAUSA: EstadoAmable = { texto: 'En pausa', tono: 'neutro' };
 const NO_PUBLICADA: EstadoAmable = { texto: 'No publicada', tono: 'mal' };
-const CON_PROBLEMAS: EstadoAmable = { texto: 'Con problemas', tono: 'mal' };
+const CON_INCIDENCIA: EstadoAmable = { texto: 'Con incidencia', tono: 'mal' };
 
 /**
  * Se ha caído sola: ni la paró una persona ni terminó sin error. «En pausa» (gris)
@@ -62,7 +62,7 @@ export function estadoDeWeb(datos: {
   if (enMarcha) return { estado: EN_LINEA, aviso: fallo ? 'fallo' : datos.pendiente ? 'cambios' : null };
   if (!datos.publicada) return { estado: fallo ? NO_PUBLICADA : SIN_PUBLICAR, aviso: fallo ? 'fallo' : null };
   if (fallo) return { estado: NO_PUBLICADA, aviso: 'fallo' };
-  if (seHaCaido(datos.state, datos.stoppedAt, datos.exitCode)) return { estado: CON_PROBLEMAS, aviso: 'caida' };
+  if (seHaCaido(datos.state, datos.stoppedAt, datos.exitCode)) return { estado: CON_INCIDENCIA, aviso: 'caida' };
   return { estado: EN_PAUSA, aviso: 'pausa' };
 }
 
@@ -78,7 +78,7 @@ export function estadoDeLista(site: {
   if (enCurso(ultimo)) return PUBLICANDO;
   if (ultimo === 'failed') return NO_PUBLICADA;
   if (!ultimo || site.state === 'not_created') return SIN_PUBLICAR;
-  return seHaCaido(site.state, site.stoppedAt, site.exitCode) ? CON_PROBLEMAS : EN_PAUSA;
+  return seHaCaido(site.state, site.stoppedAt, site.exitCode) ? CON_INCIDENCIA : EN_PAUSA;
 }
 
 /** Dirección con la que se abre la web. */
