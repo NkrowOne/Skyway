@@ -246,7 +246,7 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
   return (
     <div className={cx('rounded-xl border p-3.5', pendientes ? 'border-warn/35 bg-warn/[.07]' : 'border-line bg-surface')}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className={cx('flex items-center gap-1.5 text-xs font-semibold', pendientes ? 'text-warn' : 'text-txt')}>
+        <p className={cx('flex flex-wrap items-center gap-x-1.5 text-xs font-semibold', pendientes ? 'text-warn' : 'text-txt')}>
           <PackageCheck size={14} aria-hidden />
           {pendientes ? 'Cambios pendientes de aprobar' : 'Integraciones'}
           <span className="font-normal text-subtle">· según {plan.manifestFile}</span>
