@@ -397,7 +397,7 @@ describe('recordatorio de la renovación anual', () => {
       'Nubimio',
       null,
     );
-    expect(t.paragraphs[0]).toBe('Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.');
+    expect(t.paragraphs[0]).toContain('Los servicios del resumen se renuevan por un año el ');
     expect(t.details.slice(0, 2)).toEqual([
       { label: 'Servicios', value: 'Web y Correo' },
       { label: 'Fecha de renovación', value: '15 de enero de 2027' },

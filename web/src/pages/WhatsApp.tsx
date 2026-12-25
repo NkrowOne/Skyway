@@ -30,7 +30,7 @@ interface Conversacion {
 
 interface Mensaje {
   id: string;
-  direccion: 'entrada' | 'salida';
+  direccion: 'in' | 'out';
   autor: string;
   tipo: string;
   texto: string;
@@ -296,17 +296,17 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
       <ol className="flex max-h-[520px] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
         {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
         {mensajes.map((m) => (
-          <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'salida' ? 'self-end items-end' : 'self-start')}>
+          <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'out' ? 'self-end items-end' : 'self-start')}>
             <span
               className={cx(
                 'whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm',
-                m.direccion === 'salida' ? (m.autor === 'persona' ? 'bg-acc/15' : 'bg-surface2') : 'border border-line bg-surface',
+                m.direccion === 'out' ? (m.autor === 'persona' ? 'bg-acc/15' : 'bg-surface2') : 'border border-line bg-surface',
               )}
             >
               {m.texto || `[${m.tipo}]`}
             </span>
             <span className="text-[11px] text-subtle">
-              {m.direccion === 'entrada' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
+              {m.direccion === 'in' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
             </span>
           </li>
         ))}

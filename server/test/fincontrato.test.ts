@@ -201,8 +201,8 @@ describe('termina ahora', () => {
     expect([ia.status, JSON.stringify(ia.json)]).toEqual([403, expect.stringContaining('El contrato de la cuenta ha terminado.')]);
     expect((await pedir('POST', `/api/workspaces/${c.ws.id}/keys`, admin(), { name: 'otra' })).json.code).toBe('contract_ended');
     const [aviso] = correos(c, 'legal_fin_contrato');
-    expect(aviso.paragraphs[0]).toContain('Desde entonces, tu web ya no está publicada, el acceso a tus buzones está cerrado y tus claves de IA ya no funcionan. No hemos borrado nada.');
-    expect(aviso.paragraphs[2]).toContain('La copia no incluye los mensajes de tus buzones.');
+    expect(aviso.paragraphs[1]).toContain('Desde entonces, tu web ya no está publicada, el acceso a tus buzones está cerrado y tus claves de IA ya no funcionan. No hemos borrado nada.');
+    expect(aviso.paragraphs[3]).toContain('La copia no incluye los mensajes de tus buzones.');
   });
 
   it('nada la vuelve a poner en marcha: ni un despliegue, ni el titular, ni pagar lo que debía', async () => {
@@ -346,7 +346,7 @@ describe('termina en una fecha', () => {
     const r = await fin(c, '2028-01-25');
     // El último instante del 25 de enero en Madrid.
     expect([r.status, r.json]).toEqual([200, { finAt: Date.UTC(2028, 0, 25, 23) - 1, avisado: true, previsto: true }]);
-    expect(correos(c, 'legal_fin_previsto')[0].paragraphs[0]).toBe('Los servicios de tu cuenta terminarán el 25 de enero de 2028. Hasta ese día, tu web y tu correo seguirán activos.');
+    expect(correos(c, 'legal_fin_previsto')[0].paragraphs[1]).toBe('Los servicios de tu cuenta terminarán el 25 de enero de 2028. Hasta ese día, tu web y tu correo seguirán activos.');
     expect(await area(c)).toMatchObject({ at: r.json.finAt, ended: false });
     expect(await ficha(c)).toMatchObject({ finContrato: null, finPrevisto: r.json.finAt, finMaximo: '2029-01-09', pagadoHasta: '2028-01-25', anualidades: [{ venceAt: new Date(2028, 0, 26).getTime(), anualCents: 3900, facturada: null }] });
     vi.setSystemTime(Date.UTC(2028, 0, 25, 22, 50));
@@ -356,7 +356,7 @@ describe('termina en una fecha', () => {
     await tareas();
     expect(estado(c)).toEqual(RETIRADO);
     expect(finDeContrato(c.ws.id)).toBe(r.json.finAt);
-    expect(correos(c, 'legal_fin_contrato')[0].paragraphs[0]).toContain('han terminado el 25 de enero de 2028');
+    expect(correos(c, 'legal_fin_contrato')[0].paragraphs[1]).toContain('han terminado el 25 de enero de 2028');
     // La anualidad que vencía al día siguiente no se cobra.
     expect(getSubscription(anual)!.status).toBe('cancelled');
     vi.setSystemTime(Date.UTC(2028, 1, 1, 10));

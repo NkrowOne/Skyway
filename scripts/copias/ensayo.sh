@@ -285,6 +285,15 @@ ensayar_web() {
   docker rm -fv "$ctr" >/dev/null 2>&1 || true
 }
 
+# Su imagen y su código, cada cosa por su lado: una web que no arranca sin sus
+# variables no deja sin comprobar que su código se recupera.
+ensayar_la_web() {
+  local bien=0
+  ensayar_web "$1" || bien=1
+  ensayar_codigo "$1" || bien=1
+  return "$bien"
+}
+
 # ---------- orden ----------
 
 cmd_ensayo() {
@@ -324,7 +333,7 @@ cmd_ensayo() {
   SECONDS=0
   if [[ -n "$proyecto" ]]; then ensayar_proyecto "$proyecto" || resultado=fallida; fi
   if [[ -n "$buzon" ]]; then ensayar_buzon "$buzon" || resultado=fallida; fi
-  if [[ -n "$web" ]]; then { ensayar_web "$web" && ensayar_codigo "$web"; } || resultado=fallida; fi
+  if [[ -n "$web" ]]; then ensayar_la_web "$web" || resultado=fallida; fi
   if [[ -n "$documento" ]]; then ensayar_documento "$documento" || resultado=fallida; fi
   local detalle="Copia $ejecucion. ${ENSAYO_DETALLE[*]} Duración: $SECONDS s."
   limpiar_ensayo

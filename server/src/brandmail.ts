@@ -375,6 +375,25 @@ function conEnlaces(texto: string): string {
     .join('');
 }
 
+/**
+ * Valor de una línea del resumen. El IBAN va en grupos de cuatro para leerlo y
+ * copiarlo sin errores, y una dirección web se abre con un toque y se ve sin
+ * «https://», que la partía en el móvil.
+ */
+function valorHtml(etiqueta: string, valor: string): string {
+  if (etiqueta === 'IBAN') {
+    const limpio = valor.replace(/\s+/g, '');
+    if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(limpio)) return escapeHtml(limpio.replace(/(.{4})(?=.)/g, '$1 '));
+  }
+  const partes = valor.split(/(https?:\/\/[^\s<>"'«»]*[^\s<>"'«».,;:!?)\]])/);
+  return partes
+    .map((trozo, i) => {
+      const url = i % 2 === 1 ? safeLink(trozo) : null;
+      return url ? `<a href="${escapeHtml(url)}" class="val" style="color:${TINTA};">${escapeHtml(trozo.replace(/^https?:\/\//, ''))}</a>` : parrafoHtml(trozo);
+    })
+    .join('');
+}
+
 /** El texto plano no lleva marcas de negrita. */
 function sinMarcas(texto: string): string {
   return texto.replace(/\*\*([^*]+?)\*\*/g, '$1');
@@ -560,7 +579,7 @@ export function renderBrandMail(
           .map(
             (d, i) =>
               `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
-              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${parrafoHtml(d.value)}</td></tr>`,
+              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${valorHtml(d.label, d.value)}</td></tr>`,
           )
           .join('') +
         '</table></td></tr></table>'
