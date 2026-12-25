@@ -130,7 +130,7 @@ export function reanudarEnvio(p: { paradas: readonly string[]; nota: string; con
 
 /** Por qué no puede salir ningún correo ahora. */
 export interface Motivo {
-  code: 'detenido' | 'cerrado' | 'sin_comprobar' | 'sin_leer' | 'devuelto_hoy' | 'retraso_hoy' | 'sin_envio' | 'tope' | 'reparto' | 'pausa' | 'sin_servidor';
+  code: 'detenido' | 'cerrado' | 'sin_comprobar' | 'sin_leer' | 'devuelto_hoy' | 'retraso_hoy' | 'sin_envio' | 'tope' | 'reparto' | 'pausa' | 'sin_servidor' | 'solo_aparte';
   texto: string;
 }
 
