@@ -59,6 +59,7 @@ import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
 import { dominiosConDns } from '../altaservidores';
 import { elegirDnssec } from '../dnssec';
+import { anotarSinOfertas, estadoOfertas, retirarSinOfertas } from '../ofertas';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen } from '../imagenessolicitud';
 import { portalRequestSummaries, createRequest } from '../requests';
@@ -464,6 +465,8 @@ const accessRequestSchema = z.object({
   next: z.string().regex(PORTAL_NEXT).optional().catch(undefined),
 });
 const dnssecSchema = z.object({ activado: z.boolean() }).strict();
+/** Recomendaciones de otros servicios por correo (LSSI, art. 21): el cliente las activa o las desactiva. */
+const ofertasSchema = z.object({ receive: z.boolean() }).strict();
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
 const stripeLinkSchema = z.object({
@@ -921,6 +924,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         },
         // La tarjeta de las renovaciones anuales: cuál es, lo que se autoriza y el próximo cargo avisado.
         autopay: portalAutopay(ws, ahora),
+        // Si recibe recomendaciones de otros servicios por correo (desactivadas mientras no las active).
+        offers: { receive: estadoOfertas(ws).state === 'informado' },
         quotes: portalQuoteSummaries(ws.id).slice(0, 50),
         invoices,
         subscriptions,
@@ -951,6 +956,22 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
 
     // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
     // dio de alta el administrador, o una versión nueva, se acepta aquí.
+    // Activarlas es un consentimiento: la cuenta guarda cuándo y la auditoría, quién y desde qué IP.
+    cuenta.put('/api/portal/accounts/:ws/offers', async (req, reply) => {
+      const body = parseBody(ofertasSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      // Repetir lo que ya está no cambia la fecha.
+      if (!body.receive) anotarSinOfertas(ws.id);
+      else if (estadoOfertas(ws).state !== 'informado') retirarSinOfertas(ws.id);
+      portalAudit(req, 'portal_offers_changed', {
+        type: 'workspace',
+        id: ws.id,
+        detail: body.receive ? 'Recomendaciones por correo activadas' : 'Recomendaciones por correo desactivadas',
+      });
+      return { offers: { receive: estadoOfertas(getWorkspace(ws.id)!).state === 'informado' } };
+    });
+
     cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
 
     cuenta.post('/api/portal/accounts/:ws/legal/accept', async (req, reply) => {
