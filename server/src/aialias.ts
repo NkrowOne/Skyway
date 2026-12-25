@@ -23,6 +23,8 @@ export interface CambioServicio {
   serviceId: string;
   clave: string;
   despliegue: string | null;
+  /** Revisión de la configuración que dejó el cambio: si falla y nadie ha tocado nada más, se vuelve a la anterior. */
+  rev?: number;
   estado: 'desplegando' | 'hecho' | 'fallido';
 }
 
@@ -41,6 +43,8 @@ export interface Sustitucion {
   variacionPct: number | null;
   /** El anterior estaba en «Modelos permitidos» (para devolverlo al deshacer). */
   permitido: boolean;
+  /** Cuentas que lo usaban, avisadas o no: la subida de precio espera también para quien no se ha podido avisar. */
+  afectadas: string[];
   /** Cuándo se avisó a cada cuenta que lo usa. */
   avisadas: Record<string, number>;
   servicios: CambioServicio[];
@@ -80,21 +84,29 @@ export function claveAdmite(keyAllowed: string[], model: string): boolean {
 export const PLAZO_SUBIDA_MS = 30 * 86_400_000;
 
 /**
- * Modelo con cuyo precio se compara la venta mientras no hayan pasado 30 días
+ * Modelos con cuyo precio se compara la venta mientras no hayan pasado 30 días
  * desde el aviso a la cuenta: hasta entonces paga, como mucho, lo de antes.
+ * Vale igual si pide ya el nombre nuevo: a un servicio se le cambia la variable
+ * y su petición no se distingue de otra cualquiera, así que se mira la cuenta.
  */
-export function precioRespetado(workspaceId: string, pedido: string, now = Date.now()): string | null {
+export function preciosRespetados(workspaceId: string, pedido: string, servido: string, now = Date.now()): string[] {
   const todas = sustituciones();
+  const enPlazo = (s: Sustitucion): boolean => {
+    const aviso = s.avisadas[workspaceId];
+    return aviso === undefined || now - aviso < PLAZO_SUBIDA_MS;
+  };
+  const out = new Set<string>();
   let m = pedido;
-  // Cada cambio de la cadena tiene su propio aviso: manda el primero que aún está en plazo.
   for (let i = 0; i < 5; i++) {
     const s = Object.hasOwn(todas, m) ? todas[m] : undefined;
-    if (s?.estado !== 'aplicada' || !s.sustituto) return null;
-    const aviso = s.avisadas[workspaceId];
-    if (aviso === undefined || now - aviso < PLAZO_SUBIDA_MS) return m;
+    if (s?.estado !== 'aplicada' || !s.sustituto) break;
+    if (enPlazo(s)) out.add(m);
     m = s.sustituto;
   }
-  return null;
+  for (const s of Object.values(todas)) {
+    if (s.estado === 'aplicada' && s.sustituto && s.afectadas.includes(workspaceId) && enPlazo(s) && modeloVigente(s.model, todas) === servido) out.add(s.model);
+  }
+  return [...out];
 }
 
 /** Ya no se ofrece porque lo ha retirado su proveedor: nada debe volver a permitirlo automáticamente. */

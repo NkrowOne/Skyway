@@ -19,7 +19,7 @@ vi.mock('../src/deploy/deployer', async (importOriginal) => ({
 }));
 vi.mock('../src/notify', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/notify')>()), dispatchToChannelsDetailed: vi.fn(async () => []) }));
 
-import { cuerpoCompatible, guardarSustitucion, modeloVigente, precioRespetado, setSustitucionAutomatica, Sustitucion, sustituciones } from '../src/aialias';
+import { cuerpoCompatible, guardarSustitucion, modeloVigente, preciosRespetados, setSustitucionAutomatica, Sustitucion, sustituciones } from '../src/aialias';
 import { cicloIaTick } from '../src/aiciclo';
 import type { AvisoCiclo } from '../src/aiciclofuentes';
 import { getAllowedModels, isModelAllowed, PROXY_KEY_PREFIX, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
@@ -28,8 +28,8 @@ import { candidatosDe, Candidatos, cuandoAplicar, MAX_SUBIDA_PCT, serviciosSusti
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
 import {
-  aiUsageAggregate, closeDb, createDeployment, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, getEnv, getProjectVars, initDb, latestDeployment,
-  listAlerts, negocioRun, setEnv, setProjectVars, setSetting, updateDeployment, updateWorkspaceAi,
+  aiUsageAggregate, closeDb, createDeployment, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, getEnv, getProjectVars, getService, initDb, latestDeployment,
+  listAlerts, negocioRun, servicesWithPendingChanges, setEnv, setProjectVars, setSetting, updateDeployment, updateWorkspaceAi,
 } from '../src/db';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -198,6 +198,14 @@ describe('los cuatro modelos de OpenAI que se retiran el 14 de enero', () => {
     expect(abiertas()).toHaveLength(1);
   });
 
+  it('una fecha mínima, un modelo antiguo o un anuncio sin fecha no se cambian: avisan a la administración', async () => {
+    cuenta('Pendiente de fecha', ['gpt-4.1', 'gpt-4o', 'gpt-5.1']);
+    await pasada(hoy, [{ ...anuncio('gpt-4.1'), estado: 'fecha_minima' }, { ...anuncio('gpt-4o'), estado: 'heredado', fecha: null }, { ...anuncio('gpt-5.1'), fecha: null }]);
+    expect(sustituciones()).toEqual({});
+    expect(abiertas()).toHaveLength(3);
+    expect(correos).toEqual([]);
+  });
+
   it('con el cambio automático desactivado todo sigue como antes', async () => {
     setSustitucionAutomatica(false);
     await pasada(hoy, RETIRADOS_OPENAI.map((m) => anuncio(m)));
@@ -208,7 +216,7 @@ describe('los cuatro modelos de OpenAI que se retiran el 14 de enero', () => {
 
 describe('el gateway con un sustituto', () => {
   const aplicada = (extra: Partial<Sustitucion> = {}) =>
-    guardarSustitucion({ model: 'gpt-5.1', provider: 'openai', sustituto: 'gpt-6.2-sol', estado: 'aplicada', fecha: null, detectadaAt: 1, aplicarAt: 1, aplicadaAt: 1, variacionPct: 16, permitido: true, avisadas: {}, servicios: [], ...extra });
+    guardarSustitucion({ model: 'gpt-5.1', provider: 'openai', sustituto: 'gpt-6.2-sol', estado: 'aplicada', fecha: null, detectadaAt: 1, aplicarAt: 1, aplicadaAt: 1, variacionPct: 16, permitido: true, afectadas: [], avisadas: {}, servicios: [], ...extra });
 
   it('repite una vez sin los parámetros que el nuevo no admite, solo si lo ha rechazado', async () => {
     aplicada();
@@ -244,13 +252,28 @@ describe('el gateway con un sustituto', () => {
     expect(enPlazo.cost_micros).toBe(pasado.cost_micros);
   });
 
+  it('tampoco se cobra si el servicio ya pide el modelo nuevo, avisada la cuenta o no', async () => {
+    const venta = async (afectada: boolean, avisadaHace: number | null) => {
+      negocioRun('DELETE FROM ai_usage_hourly'); // cada petición gasta casi todo el tope total
+      const { id, clave } = cuenta(`Directa ${afectada} ${avisadaHace}`);
+      updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
+      aplicada({ afectadas: afectada ? [id] : [], avisadas: avisadaHace === null ? {} : { [id]: Date.now() - avisadaHace } });
+      expect((await pedir(clave, { model: 'gpt-6.2-sol', messages: [] })).statusCode).toBe(200);
+      return (aiUsageAggregate(id, 0, Number.MAX_SAFE_INTEGER) as Json[])[0].sale_micros as number;
+    };
+    const normal = await venta(false, null);
+    expect(await venta(true, null)).toBeLessThan(normal);
+    expect(await venta(true, 10 * DIA)).toBeLessThan(normal);
+    expect(await venta(true, 31 * DIA)).toBe(normal);
+  });
+
   it('en una cadena de cambios manda el primero que sigue en plazo', () => {
     aplicada({ avisadas: { a: 0 } });
     guardarSustitucion({ ...sustituciones()['gpt-5.1'], model: 'gpt-6.2-sol', sustituto: 'gpt-7', avisadas: { a: 40 * DIA } });
     expect(modeloVigente('gpt-5.1')).toBe('gpt-7');
-    expect(precioRespetado('a', 'gpt-5.1', 50 * DIA)).toBe('gpt-6.2-sol');
-    expect(precioRespetado('a', 'gpt-5.1', 80 * DIA)).toBeNull();
-    expect(precioRespetado('b', 'gpt-5.1', 80 * DIA)).toBe('gpt-5.1');
+    expect(preciosRespetados('a', 'gpt-5.1', 'gpt-7', 50 * DIA)).toEqual(['gpt-6.2-sol']);
+    expect(preciosRespetados('a', 'gpt-5.1', 'gpt-7', 80 * DIA)).toEqual([]);
+    expect(preciosRespetados('b', 'gpt-5.1', 'gpt-7', 80 * DIA)).toEqual(['gpt-5.1', 'gpt-6.2-sol']);
   });
 
   it('si el proveedor no reconoce el sustituto, avisa; deshacer devuelve el anterior y no se repite', async () => {
@@ -332,6 +355,8 @@ describe('los servicios que nombran el modelo', () => {
     await serviciosSustitutosTick(madrugada, existe);
     expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-4.1');
     expect(latestDeployment(s.id)!.id).toBe(dep.id);
+    // Queda como estaba: sin «cambios sin desplegar» que frenen el siguiente cambio.
+    expect(servicesWithPendingChanges([getService(s.id)!]).size).toBe(0);
     expect(abiertas().map((a) => a.title)).toEqual(['«Falla» sigue con el modelo gpt-4.1']);
     // Lo cambia una persona: el aviso se cierra.
     setEnv(s.id, { OPENAI_MODEL: 'gpt-6.2-sol' });

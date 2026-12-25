@@ -18,7 +18,7 @@ import {
   setSetting,
   workspaceAiSaleMicrosSince,
 } from './db';
-import { claveAdmite, precioRespetado } from './aialias';
+import { claveAdmite, preciosRespetados } from './aialias';
 import { cacheWriteFallback, getProviderApiKey, getProviderBaseUrl, providerOf, setProviderApiKey, setProviderBaseUrl } from './aiproviders';
 import type { AiProvider } from './aiproviders';
 import { getBillingProfile } from './company';
@@ -416,9 +416,10 @@ export function recordAiRequest(m: MeasuredAiRequest): { recorded: boolean; cost
   if (m.via === 'cost_plus') {
     sale = row ? saleFromCost(cost, row.margin_pct) : 0;
     // Una subida por cambio de modelo no se cobra hasta que pasa su plazo de aviso.
-    const respetado = m.pedido && m.pedido !== m.model ? precioRespetado(m.workspace.id, m.pedido) : null;
-    const anterior = respetado ? costPlusPrice(respetado) : null;
-    if (anterior && anterior.currency === row?.currency) sale = Math.min(sale, saleFromCost(providerCostMicros(anterior, m.segments), anterior.margin_pct));
+    for (const respetado of preciosRespetados(m.workspace.id, m.pedido ?? m.model, m.model)) {
+      const anterior = costPlusPrice(respetado);
+      if (anterior && anterior.currency === row?.currency) sale = Math.min(sale, saleFromCost(providerCostMicros(anterior, m.segments), anterior.margin_pct));
+    }
     currency = row?.currency ?? getBillingProfile().currency;
   } else {
     sale = estimateBudgetCostCents(m.workspace.id, { in: t.in + t.cacheWrite5m + t.cacheWrite1h, cacheIn: t.cacheRead, out: t.out, total: 0 }) * 1e6;

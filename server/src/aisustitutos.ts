@@ -28,7 +28,7 @@ import { BrandMail, canSendMail, saludoCorreo, sendBrandMail } from './brandmail
 import { destinatarioDe } from './clientaccounts';
 import {
   activeDeploymentIdsForServices, appliedConfigRevs, bumpConfigRev, getEnv, getProject, getService, getWorkspace,
-  lastSuccessfulImage, latestDeployment, negocioAll, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
+  lastSuccessfulImage, latestDeployment, negocioAll, negocioRun, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { imageExists } from './docker/containers';
@@ -254,11 +254,9 @@ export async function sustituirRetirados(
   for (const m of modelos) {
     const aviso = avisos.find((a) => a.model === m.model);
     if (!aviso) continue;
-    // Una fecha mínima o un modelo antiguo no son una retirada: cuando se anuncie, se cambiará.
-    if (!salientes.has(m.model)) {
-      resueltos.add(m.model);
-      continue;
-    }
+    // Una fecha mínima, un modelo antiguo o un anuncio sin fecha no son una retirada: se avisa a la
+    // administración, como siempre, y se cambiará cuando la haya.
+    if (!salientes.has(m.model) || (aviso.estado === 'anunciado' && !aviso.fecha)) continue;
     if (!urgente(aviso)) continue;
     let s: Sustitucion | undefined = sustituciones()[m.model];
     if (s?.estado === 'deshecha') continue;
@@ -287,6 +285,9 @@ export async function sustituirRetirados(
       } else if (now >= s.aplicarAt) await aplicar(s, now);
       // Con fecha: el nuevo se ofrece ya, con su precio, para poder decirlo en el aviso.
       else if (m.permitido && s.sustituto && !getAllowedModels().includes(s.sustituto)) await allowAvailableModels([s.sustituto]);
+      const guardada = sustituciones()[m.model];
+      const afectadas = guardada ? [...new Set([...guardada.afectadas, ...cuentasDe(m)])] : [];
+      if (guardada && afectadas.length > guardada.afectadas.length) guardarSustitucion({ ...guardada, afectadas });
       const actual = sustituciones()[m.model];
       if (usado && actual) await avisarCuentas(actual, m, now).catch(() => undefined);
       resolveAlertsByDedupe(claveAlerta(m.model));
@@ -299,7 +300,7 @@ export async function sustituirRetirados(
 
 const nueva = (m: ModeloVigilado, aviso: AvisoCiclo, now: number): Sustitucion => ({
   model: m.model, provider: m.provider, sustituto: null, estado: 'programada', fecha: aviso.fecha, detectadaAt: now, aplicarAt: now, aplicadaAt: null,
-  variacionPct: null, permitido: m.permitido, avisadas: {}, servicios: [],
+  variacionPct: null, permitido: m.permitido, afectadas: cuentasDe(m), avisadas: {}, servicios: [],
 });
 
 /** El primero que la clave del operador puede usar de verdad (consulta la ficha del modelo: no gasta). */
@@ -378,7 +379,12 @@ function seguirDespliegues(): boolean {
       // La versión anterior sigue en marcha con su variable: se deja como estaba.
       guardarServicio(s.model, { ...c, estado: 'fallido' });
       if (!getService(c.serviceId)) continue; // eliminado mientras tanto
-      if (getEnv(c.serviceId)[c.clave] === modeloVigente(s.model)) escribirVariable(c, s.model);
+      if (getEnv(c.serviceId)[c.clave] === modeloVigente(s.model)) {
+        patchEnv(c.serviceId, { [c.clave]: s.model }, []);
+        // Vuelve a ser lo que está en marcha: con otra revisión figuraría «con cambios sin desplegar».
+        if (getService(c.serviceId)?.config_rev === c.rev) negocioRun('UPDATE services SET config_rev = config_rev - 1 WHERE id = ?', c.serviceId);
+        else bumpConfigRev([c.serviceId]);
+      }
       avisarServicio(c.serviceId, s.model, 'El despliegue con el modelo nuevo ha fallado y se ha restablecido el anterior.');
     }
   }
@@ -432,7 +438,7 @@ async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string)
   escribirVariable(d, nuevo);
   markManualAction(service.id);
   const dep = triggerDeploy(service.id, 'modelo-ia', imagen ? { imageTag: imagen } : {});
-  guardarServicio(s.model, { ...d, despliegue: dep.id, estado: 'desplegando' });
+  guardarServicio(s.model, { ...d, despliegue: dep.id, rev: getService(service.id)?.config_rev, estado: 'desplegando' });
   auditSystem('ai_model_replaced', `${service.name}: ${d.clave} ${s.model} → ${nuevo}`, { type: 'service', id: service.id });
   return true;
 }
@@ -451,7 +457,7 @@ export function vistaSustituciones() {
     maxSubidaPct: MAX_SUBIDA_PCT,
     cambios: Object.values(sustituciones())
       .sort((a, b) => b.detectadaAt - a.detectadaAt)
-      .map(({ avisadas, ...s }) => ({ ...s, cuentasAvisadas: Object.keys(avisadas).length })),
+      .map(({ avisadas, afectadas: _internas, ...s }) => ({ ...s, cuentasAvisadas: Object.keys(avisadas).length })),
   };
 }
 

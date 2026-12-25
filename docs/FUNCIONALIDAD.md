@@ -7052,7 +7052,7 @@ misma vuelta atrás. Dependabot (`.github/dependabot.yml`) abre cada semana, por
 ecosistema, un PR con los parches (`x.y.Z`) agrupados (`parches-npm`,
 `parches-imagenes` del `Dockerfile`, `parches-compose` de `docker-compose.yml`,
 `parches-acciones`) y, con las alertas de seguridad de npm, otro con las
-correcciones que son parche o versión menor (`seguridad-npm`). Cada ecosistema tiene su día
+correcciones que son parche (`seguridad-npm`). Cada ecosistema tiene su día
 (de lunes a jueves, a las 04:00, hora de Madrid), para que no haya dos PR de
 parches abiertos a la vez. Las versiones menores y mayores llegan en PR sueltos
 que revisa una persona; un salto mayor de las imágenes (Node 24, Traefik 4) ni
