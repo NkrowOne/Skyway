@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, CircleAlert, CircleHelp, Clock, ExternalLink, Undo2, XCircle, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { CLAVE_PENDIENTES } from '../components/pendientes/tipos';
 import { Button, CopyButton, EmptyState, ErrorState, PageHeader, Skeleton, StatusBadge } from '../components/ui';
@@ -15,19 +15,19 @@ import { cx, fmtDateTime, timeAgo } from '../utils';
  * huella: si algo cambia mientras tanto, no se ejecuta (`docs/FUNCIONALIDAD.md` §7.2.4).
  */
 
-const ESTADO: Record<Aprobacion['estado'], { tone: 'ok' | 'warn' | 'err' | 'neutral'; label: string; icono: LucideIcon }> = {
-  pendiente: { tone: 'warn', label: 'Por aprobar', icono: Clock },
-  ejecutando: { tone: 'warn', label: 'Sin confirmar', icono: CircleHelp },
-  hecha: { tone: 'ok', label: 'Aprobada', icono: CheckCircle2 },
-  fallida: { tone: 'err', label: 'No completada', icono: CircleAlert },
-  rechazada: { tone: 'err', label: 'Rechazada', icono: XCircle },
-  retirada: { tone: 'neutral', label: 'Retirada', icono: Undo2 },
-  caducada: { tone: 'neutral', label: 'Caducada', icono: Clock },
+const ESTADO: Record<Aprobacion['estado'], { tone: 'ok' | 'warn' | 'err' | 'neutral'; label: string }> = {
+  pendiente: { tone: 'warn', label: 'Por aprobar' },
+  ejecutando: { tone: 'warn', label: 'Sin confirmar' },
+  hecha: { tone: 'ok', label: 'Aprobada' },
+  fallida: { tone: 'err', label: 'No completada' },
+  rechazada: { tone: 'err', label: 'Rechazada' },
+  retirada: { tone: 'neutral', label: 'Retirada' },
+  caducada: { tone: 'neutral', label: 'Caducada' },
 };
 
 function Estado({ estado }: { estado: Aprobacion['estado'] }) {
-  const { tone, label, icono: Icono } = ESTADO[estado];
-  return <StatusBadge pill dot={false} tone={tone} label={<><Icono size={12} aria-hidden /> {label}</>} />;
+  const { tone, label } = ESTADO[estado];
+  return <StatusBadge tone={tone} label={label} />;
 }
 
 const CLAVE = ['aprobaciones'];
