@@ -1078,43 +1078,37 @@ export default function DomainsEditor({
       {/* Sin dominio raíz no hay subdominio que ofrecer. Hasta que llega la
           config no se pinta: si no, durante la carga asomaba el formulario
           aunque el dominio raíz ya estuviera configurado. */}
-      {config.data && !rootDomain && (
+      {isAdmin && config.data && !rootDomain && (
         <div className="rounded-lg border border-dashed border-line px-3 py-2.5 text-xs text-sub">
-          {isAdmin ? (
-            <div className="flex flex-col gap-2">
-              <p>
-                Configura un dominio raíz (por ejemplo, <span className="font-mono">apps.midominio.com</span>) para ofrecer un
-                subdominio a cada servicio.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  className="input min-w-0 flex-1 font-mono sm:text-xs"
-                  placeholder="apps.midominio.com"
-                  aria-label="Dominio raíz"
-                  value={newRootDomain}
-                  onChange={(e) => setNewRootDomain(e.target.value)}
-                  inputMode="url"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-9"
-                  disabled={!newRootDomain.trim()}
-                  loading={saveRootDomain.isPending}
-                  onClick={() => saveRootDomain.mutate()}
-                >
-                  Guardar
-                </Button>
-              </div>
+          <div className="flex flex-col gap-2">
+            <p>
+              Configura un dominio raíz (por ejemplo, <span className="font-mono">apps.midominio.com</span>) para ofrecer un
+              subdominio a cada servicio.
+            </p>
+            <div className="flex gap-2">
+              <input
+                className="input min-w-0 flex-1 font-mono sm:text-xs"
+                placeholder="apps.midominio.com"
+                aria-label="Dominio raíz"
+                value={newRootDomain}
+                onChange={(e) => setNewRootDomain(e.target.value)}
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-9"
+                disabled={!newRootDomain.trim()}
+                loading={saveRootDomain.isPending}
+                onClick={() => saveRootDomain.mutate()}
+              >
+                Guardar
+              </Button>
             </div>
-          ) : (
-            /* Un propietario no puede tocar los ajustes del servidor: se le
-               dice quién sí; el dominio propio del campo inferior sí es suyo. */
-            <p>El administrador del servidor aún no ha configurado un dominio raíz para los subdominios automáticos.</p>
-          )}
+          </div>
         </div>
       )}
 
@@ -1170,28 +1164,28 @@ export default function DomainsEditor({
           // certificado válido.
           <>
             <Chip size="sm" tone="err" dot>
-              TLS bloqueado
+              {isAdmin ? 'TLS bloqueado' : 'Sin HTTPS'}
             </Chip>
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              <span>El administrador debe corregir el correo de Let's Encrypt del servidor.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         ) : (
           // La explicación va fuera del chip, que no se parte: dentro, a 320 px se salía de la pantalla.
           <>
             <Chip size="sm" tone="warn" dot>
-              Sin TLS
+              {isAdmin ? 'Sin TLS' : 'Sin HTTPS'}
             </Chip>
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 Ajustes → Dominios y TLS
               </Link>
             ) : (
-              <span>El administrador debe activar Let's Encrypt.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         )}
