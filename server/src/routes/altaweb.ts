@@ -28,6 +28,7 @@ import {
   indicarDominioPropio,
   listAltas,
   pedirDominioNuevo,
+  marcarRevisada,
   reintentarAlta,
   vistaAdmin,
   vistaPortal,
@@ -35,7 +36,7 @@ import {
   recibirCorreoAqui,
 } from '../altaweb';
 import { audit } from '../audit';
-import { requireAdmin, requireAuth } from '../auth';
+import { currentUser, requireAdmin, requireAuth } from '../auth';
 import {
   ContenidoError,
   MAX_ENVIO_BYTES,
@@ -352,6 +353,17 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
         .header('Cache-Control', 'no-store')
         .type(fila.tipo === 'text/plain' ? 'text/plain; charset=utf-8' : fila.tipo)
         .send(datos);
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  // La marca quien hace la revisión completa; hasta entonces el alta no publica la web en el dominio del cliente.
+  app.post('/api/altas-web/:id/revisada', async (req, reply) => {
+    try {
+      const a = await marcarRevisada((req.params as { id: string }).id, currentUser(req)!.email);
+      audit(req, 'alta_web_revisada', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);
     }

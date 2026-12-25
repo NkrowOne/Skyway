@@ -4765,6 +4765,15 @@ seguir: repetir no duplica nada.
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
   Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
   Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
+- **Revisión antes de publicar**: la maqueta que se envía a un negocio solo pasa por
+  diseño y por las comprobaciones automáticas, así que un alta cobrada **no publica la
+  web** hasta que consta su revisión completa (`POST /api/altas-web/:id/revisada`,
+  panel o token de administración). El dominio, el DNS, los buzones y los correos al
+  cliente no esperan; su página dice que la web está en preparación (`enRevision`).
+  La marca va atada a los ficheros de la maqueta (`revisada_huella`): si cambian antes
+  de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
+  cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
+  plazo. La espera no cuenta como retraso.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
@@ -4799,7 +4808,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 

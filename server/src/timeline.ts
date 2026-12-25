@@ -949,6 +949,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   provision_failed: 'Fallo al activar un servicio',
   // Alta automática de la web y compra de dominios.
   alta_web_reintentar: 'Alta de la web reintentada',
+  alta_web_revisada: 'Web del alta revisada antes de publicarla',
   alta_web_cancelar: 'Alta de la web cancelada',
   alta_web_primeros_pasos: 'Envío del correo de primeros pasos cambiado',
   alta_web_codigo_traslado: 'Código de traslado del dominio enviado al titular',
