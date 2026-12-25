@@ -6019,13 +6019,29 @@ prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonce
   o el asistente de una web, subir su tope, subir el máximo por dominio, confirmar que un cliente está
   avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
   registros, cambiar la contraseña de un buzón, borrar los restos de servicios eliminados y lo que un
-  token de administrador no puede hacer (`borradosintoken.ts`, `403 approval_required` con la acción que
-  hay que pedir): borrar un proyecto, un servicio, una copia o una cuenta, restaurar una copia y cambiar un proyecto de
-  cuenta. Las webs de prueba de la empresa sí se borran con el token, con aviso: solo webs subidas, en el
-  proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, y sin ningún
-  dominio fuera del dominio base. El token de un cliente sigue valiendo para lo suyo.
+  token de administrador no puede hacer. El token de un cliente sigue valiendo para lo suyo.
+- **Con un token de administrador, `403 approval_required`** con la acción que hay que pedir
+  (`borradosintoken.ts`): borrar un proyecto, un servicio, una cuenta, un buzón, una solicitud, archivos de
+  una web, una copia de una base o una de Skyway; restaurar una copia; cambiar un proyecto de cuenta;
+  dar de baja el dominio anterior en un cambio de dominio, y quitar de un servicio direcciones,
+  carpetas de datos o copias guardadas (`quitar_de_servicio`).
+- **Con un token de administrador, `403 session_required`**: eliminar a un usuario de una cuenta, copiar
+  datos sobre una base en uso (la dirección de origen lleva una contraseña y no puede quedar guardada)
+  y crear, enviar o aceptar un presupuesto de una cuenta sin propietario. Al aceptarlo por el enlace,
+  una cuenta que ya existía solo da acceso al correo si una persona envió ese presupuesto con su sesión
+  (`quotes.acceso_confirmado`); si no, se acepta igual y la administración recibe el aviso.
+- **Webs de prueba de la empresa**: se borran y se cambian con el token, con aviso. Solo webs subidas, en el
+  proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, con al
+  menos una dirección y ninguna fuera del dominio base.
+- **Siguen abiertos con el token**: ejecutar una orden en un contenedor, la consola SQL, los ficheros de un
+  servicio y subir una versión de una web. Son el trabajo diario de mantenimiento: sin ellos no se
+  puede arreglar una web ni una base. Con ellos se pueden borrar datos dentro de un servicio, así que
+  «Por aprobar» no protege de un token robado: evita los errores y deja constancia. Cada uso queda en la
+  actividad con el nombre del token.
 - **Lo que se lee lo escribe Skyway** con lo que tiene guardado: qué va a pasar, a quién afecta, cuánto
-  cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello.
+  cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello. Un nombre lo
+  puede cambiar o repetir un token: la ficha lleva también el identificador, la fecha de alta y el
+  correo del propietario, y se le quitan los caracteres invisibles.
 - **La huella** cubre todo lo que se lee y la petición exacta (en un correo, destinatario, asunto y
   cuerpo). Se calcula otra vez al abrir y al aprobar: si algo ha cambiado, `409 changed` y no se hace.
 - **Una sola vez.** Al aprobar se marca antes de ejecutar; si Skyway se apaga en medio queda «Sin

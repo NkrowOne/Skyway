@@ -62,6 +62,7 @@ import {
   setSetting,
   transaction,
   updateWorkspace,
+  listWorkspaceUsers,
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
@@ -218,6 +219,8 @@ export interface QuoteRow {
   payment_reminder_at: number | null;
   /** Correo sin enviar de un presupuesto automático: el intento que toca (0, ninguno). */
   envio_pendiente: number;
+  /** «cuenta correo» a los que una persona confirmó dar acceso al enviarlo (`accesoConfirmado`). */
+  acceso_confirmado: string | null;
   deposit_invoice_id: string | null;
   balance_invoice_id: string | null;
   recurring_activated_at: number | null;
@@ -1527,7 +1530,7 @@ export function quoteFilename(q: QuoteRow): string {
 /** Envía (o reenvía) el presupuesto: congela la versión y, si se pide, manda el correo. */
 export async function sendQuote(
   q: QuoteRow,
-  opts: { sendEmail?: boolean; message?: string; validDays?: number },
+  opts: { sendEmail?: boolean; message?: string; validDays?: number; persona?: boolean },
   actor: string,
 ): Promise<{ quote: QuoteRow; url: string | null; emailed: boolean; emailError?: string; newVersion: boolean }> {
   assertEditable(q);
@@ -1543,12 +1546,24 @@ export async function sendQuote(
 /** Hasta cuándo vale, si se ha elegido una fecha que no ha pasado; null, los días de siempre desde el envío. */
 export const validezPropia = (q: QuoteRow, ahora: number): number | null => (q.valid_until && q.valid_until > ahora ? q.valid_until : null);
 
+const marcaDeAcceso = (workspaceId: string | null, email: string): string => `${workspaceId ?? ''} ${email.trim().toLowerCase()}`;
+
+/**
+ * Aceptar un presupuesto crea el propietario de su cuenta si no tiene. En una cuenta
+ * que ya existe eso es dar acceso a sus datos: solo vale si una persona envió el
+ * presupuesto a ese correo y para esa cuenta, o si lo acepta la administración (su
+ * ruta lo comprueba). Lo que haya cambiado un token entretanto no cuenta.
+ */
+const accesoConfirmado = (q: QuoteRow, email: string, via: QuoteActor['via']): boolean =>
+  !q.workspace_id || via === 'admin' || q.acceso_confirmado === marcaDeAcceso(q.workspace_id, email);
+
 /**
  * Lo que se guarda al enviar un presupuesto. `automatico`: lo envía Skyway sin nadie
  * delante; el correo queda anotado aquí mismo y sale con `enviarPresupuestoPendiente`,
- * aunque Skyway se reinicie o el correo falle. Devuelve si la versión es nueva.
+ * aunque Skyway se reinicie o el correo falle. `persona`: lo envía alguien con su sesión,
+ * que así confirma a quién se da acceso (`accesoConfirmado`). Devuelve si la versión es nueva.
  */
-export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automatico?: boolean }, actor: string): boolean {
+export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automatico?: boolean; persona?: boolean }, actor: string): boolean {
   let newVersion = false;
   transaction(() => {
     const actual = getQuote(q.id);
@@ -1579,12 +1594,13 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     }
     negocioRun(
       `UPDATE quotes SET status = 'sent', version = ?, sent_at = ?, viewed_at = NULL, reminder_sent_at = NULL, valid_until = ?,
-         rejected_at = NULL, reject_reason = NULL, expired_at = NULL, updated_at = ?, envio_pendiente = ?, envio_intento_at = 0${tokenSql} WHERE id = ?`,
+         rejected_at = NULL, reject_reason = NULL, expired_at = NULL, updated_at = ?, envio_pendiente = ?, envio_intento_at = 0, acceso_confirmado = ?${tokenSql} WHERE id = ?`,
       version,
       now,
       validUntil,
       now,
       opts.automatico ? 1 : 0,
+      opts.persona ? marcaDeAcceso(actual.workspace_id, c.email) : null,
       ...tokenParams,
       actual.id,
     );
@@ -2085,6 +2101,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     const now = Date.now();
 
     // 3. Cuenta.
+    const conDueno = !!actual.workspace_id && listWorkspaceUsers(actual.workspace_id).some((u) => u.role === 'owner');
+    const conAcceso = conDueno || accesoConfirmado(actual, c.email, actor.via);
     let account;
     try {
       account = ensureClientAccount({
@@ -2096,7 +2114,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
         billingEmail: c.email,
         contactName: c.contactName || datos.name,
         contactPhone: c.phone,
-        ownerEmail: c.email,
+        ownerEmail: conAcceso ? c.email : undefined,
       });
     } catch (err) {
       if (err instanceof ClientAccountError) throw new QuoteError(409, err.code, err.message);
@@ -2104,6 +2122,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     }
     warnings = account.warnings;
     workspaceId = account.workspace.id;
+    if (!conAcceso) {
+      warnings.push(`La cuenta «${account.workspace.name}» no tiene propietario y no se ha dado acceso a ${c.email}. Si es su cliente, créale el acceso desde la cuenta.`);
+    }
     if (account.ownerCreated && account.owner) ownerCreatedId = account.owner.id;
     if (account.workspace.billing_email == null || account.workspace.billing_email === '') {
       updateWorkspace(account.workspace.id, { billing_email: c.email });

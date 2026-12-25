@@ -6,6 +6,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
+import { pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quotes';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
@@ -79,8 +80,9 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     return { request: next };
   });
 
-  app.delete('/api/requests/:id', async (req) => {
+  app.delete('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
+    if (pideAprobacion(req, reply, 'borrar_solicitud')) return reply;
     deleteRequest(r.id);
     audit(req, 'request_deleted', { type: 'request', id: r.id });
     return { ok: true };

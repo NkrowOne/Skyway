@@ -108,7 +108,7 @@ import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE 
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
 import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
-import { esWebDePrueba, pideAprobacion } from '../borradosintoken';
+import { esWebDePrueba, pideAprobacion, quitaAlgo } from '../borradosintoken';
 import { avisarSinSesion } from '../sinsesion';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
@@ -864,6 +864,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       }
       body.config.domains = undefined;
     }
+
+    if (body.config && quitaAlgo(found.project.id, found.service, body.config) && pideAprobacion(req, reply, 'quitar_de_servicio')) return reply;
 
     const isAdmin = currentUser(req)!.role === 'admin';
     // Renuncias a la pareja con o sin www: las que manda la petición o, si no

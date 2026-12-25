@@ -14,6 +14,7 @@ import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billin
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
+import { COPIAS_POR_DEFECTO } from './borradosintoken';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
@@ -316,7 +317,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
         auditSystem('backup_created', `${service.name}: ${entry.file} (programado ${schedule})`);
         resolveServiceAlerts(service.id, 'backup_failed', false);
 
-        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : 7;
+        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : COPIAS_POR_DEFECTO;
         const current = listBackups(service.id);
         for (const old of current.slice(retention)) {
           deleteBackup(service.id, old.file);

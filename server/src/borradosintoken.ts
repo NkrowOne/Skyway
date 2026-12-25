@@ -77,5 +77,40 @@ export function esWebDePrueba(projectId: string, service: ServiceRow): boolean {
   const project = getProject(projectId);
   const servicios = project ? soloWebsSubidas(project) : null;
   const base = servicios?.some((s) => s.id === service.id) ? dominioDePrueba(projectId) : null;
-  return !!base && dominiosDe(service).every((d) => cuelgaDe(d, base));
+  const suyos = dominiosDe(service);
+  return !!base && suyos.length > 0 && suyos.every((d) => cuelgaDe(d, base));
+}
+
+// ---------- lo que se pierde al cambiar un servicio ----------
+
+/** Copias que se conservan de una base si no se ha elegido otra cosa (`scheduler.ts`). */
+export const COPIAS_POR_DEFECTO = 7;
+
+export interface PerdidaDeServicio {
+  dominios: string[];
+  volumenes: string[];
+  /** Cuántas copias se guardaban y cuántas se guardarían; null si no baja. */
+  copias: { antes: number; ahora: number } | null;
+}
+
+/** Lo que un cambio de configuración quita: direcciones, carpetas de datos y copias antiguas. */
+export function perdidaDe(
+  service: ServiceRow,
+  cambio: { domains?: string[]; volumes?: { containerPath: string }[]; backupRetention?: number | null },
+): PerdidaDeServicio {
+  const cfg = service.config as { domains?: string[]; volumes?: { containerPath: string }[]; backupRetention?: number };
+  const antes = cfg.backupRetention || COPIAS_POR_DEFECTO;
+  const ahora = cambio.backupRetention || COPIAS_POR_DEFECTO;
+  const esBase = service.type === 'database';
+  return {
+    dominios: cambio.domains ? (cfg.domains ?? []).filter((d) => !cambio.domains!.includes(d)) : [],
+    volumenes: cambio.volumes && !esBase ? (cfg.volumes ?? []).map((v) => v.containerPath).filter((r) => !cambio.volumes!.some((v) => v.containerPath === r)) : [],
+    copias: esBase && cambio.backupRetention !== undefined && ahora < antes ? { antes, ahora } : null,
+  };
+}
+
+/** Las direcciones de una web de prueba se cambian a diario: eso no cuenta. */
+export function quitaAlgo(projectId: string, service: ServiceRow, cambio: Parameters<typeof perdidaDe>[1]): boolean {
+  const p = perdidaDe(service, cambio);
+  return p.volumenes.length > 0 || !!p.copias || (p.dominios.length > 0 && !esWebDePrueba(projectId, service));
 }

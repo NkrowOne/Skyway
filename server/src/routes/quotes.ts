@@ -11,7 +11,7 @@ import { audit } from '../audit';
 import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
 import { daAccesoAjeno } from '../borradosintoken';
-import { avisarSinSesion, diferencias } from '../sinsesion';
+import { avisarSinSesion, conToken, diferencias } from '../sinsesion';
 import {
   QuoteError,
   QuoteInput,
@@ -236,7 +236,8 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
       z.object({ sendEmail: z.boolean().optional(), message: textoLibre(2000).optional(), validDays: z.coerce.number().int().min(1).max(365).optional() }),
       req.body,
     );
-    const r = await sendQuote(q, body, actorOf(req));
+    exigeDuenoOSesion(req, q.workspace_id);
+    const r = await sendQuote(q, { ...body, persona: !conToken(req) }, actorOf(req));
     audit(req, 'quote_sent', { type: 'quote', id: q.id, detail: `${q.number} v${r.quote.version}${r.emailed ? ' · correo enviado' : ''}` });
     return { quote: quoteAdminView(r.quote), url: r.url, emailed: r.emailed, ...(r.emailError ? { emailError: r.emailError } : {}) };
   });
@@ -266,6 +267,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/quotes/:id/accept', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(z.object({ name: unaLinea(120).optional(), note: textoLibre(2000).optional() }), req.body);
+    exigeDuenoOSesion(req, q.workspace_id);
     const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, evidenciaDelPanel(req).ip);
     audit(req, 'quote_accepted_admin', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r.quote), account: r.account };

@@ -27,9 +27,19 @@ import { estrenarWebsDePrueba } from '../src/borradosintoken';
 import { config } from '../src/config';
 import {
   closeDb, createProject, createService, createUser, createWorkspaceRow, deleteProject, deleteService, getProject, getService, getWorkspace, initDb,
-  insertApiToken, listAlerts, negocioRun, setProjectWorkspace, setSetting,
+  getUserByEmail, insertApiToken, insertPortalKey, listAlerts, negocioGet, negocioRun, setProjectWorkspace, setSetting,
 } from '../src/db';
+import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
+import { generatePortalKey } from '../src/portalauth';
+import { getQuote, quotePublicUrl } from '../src/quotes';
+import { savePortalSettings } from '../src/brandmail';
+import { createRequest } from '../src/requests';
+import { carpetaContenido } from '../src/sitios';
+import { systemBackupDir } from '../src/sysbackup';
 import { hashPassword, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 const INFORME = { services: 1, volumes: [], images: [], backups: 0, warnings: [], containers: 0, networks: 0 };
 type Json = Record<string, any>;
@@ -187,4 +197,135 @@ it('un presupuesto hecho con el token no da acceso a una cuenta sin propietario'
   expect((await pide('POST', '/api/quotes', sesion, cuerpo(ws.id))).status).toBe(201);
   createUser('dueno2@cliente.test', hashPassword('contraseña-de-prueba-1'), 'owner', ws.id);
   expect((await pide('POST', '/api/quotes', token, cuerpo(ws.id))).status).toBe(201);
+});
+
+it('sin dirección no es una web de prueba, y las suyas se cambian sin aprobación', async () => {
+  const p = pr('Maquetas');
+  const s = web(p.id, 'suelta', ['suelta.propuestas.nubimio.test']);
+  setSetting('webs-prueba:proyecto', `${p.id} propuestas.nubimio.test`);
+  expect((await pide('PATCH', `/api/services/${s.id}`, token, { config: { domains: [] } })).status).toBe(200);
+  expect((await borra(s)).json).toMatchObject({ code: 'approval_required', accion: 'borrar_servicio' });
+});
+
+it('quitar direcciones, carpetas de datos o copias de un servicio lo aprueba una persona', async () => {
+  const p = pr('Tienda', createWorkspaceRow('Tienda', {}).id);
+  const s = createService(p.id, 'web', 'web', 'image', { image: 'x', domains: ['a.test', 'b.test'], volumes: [{ name: 'v1', containerPath: '/datos' }, { name: 'v2', containerPath: '/fotos' }] } as never);
+  const base = createService(p.id, 'base', 'base', 'database', { template: 'postgres' } as never);
+  const cambia = (id: string, config: Json) => pide('PATCH', `/api/services/${id}`, token, { config });
+  for (const [id, config] of [[s.id, { domains: [] }], [s.id, { domains: ['b.test'] }], [s.id, { volumes: [] }], [base.id, { backupRetention: 1 }]] as const) {
+    expect((await cambia(id, config)).json, JSON.stringify(config)).toMatchObject({ code: 'approval_required', accion: 'quitar_de_servicio' });
+  }
+  // Lo que no quita nada sigue abierto.
+  expect((await cambia(base.id, { backupRetention: 14 })).status).toBe(200);
+  expect((await cambia(s.id, { volumes: [{ containerPath: '/datos' }, { containerPath: '/fotos' }, { containerPath: '/mas' }] })).status).toBe(200);
+
+  await aprobada('quitar_de_servicio', { serviceId: s.id, dominios: ['a.test'], carpetas: ['/fotos'] });
+  const cfg = getService(s.id)!.config as Json;
+  expect(cfg.domains).toEqual(['b.test']);
+  expect(cfg.volumes.map((v: Json) => v.containerPath)).toEqual(['/datos', '/mas']);
+  await aprobada('quitar_de_servicio', { serviceId: base.id, copias: 3 });
+  expect((getService(base.id)!.config as Json).backupRetention).toBe(3);
+});
+
+it('la ficha lleva lo que no se puede imitar y no lleva caracteres invisibles', async () => {
+  const ws = createWorkspaceRow('Bar\u200b \u202eLuna', {});
+  createUser('luna@cliente.test', hashPassword('contraseña-de-prueba-1'), 'owner', ws.id);
+  const p = pr('Web\u2060 luna', ws.id);
+  const ficha = async (accion: string, datos: Json) => {
+    const a = await pide('POST', '/api/aprobaciones', token, { accion, datos });
+    return JSON.stringify((await pide('GET', `/api/aprobaciones/${a.json.id}`, sesion)).json);
+  };
+  const deProyecto = await ficha('borrar_proyecto', { projectId: p.id });
+  for (const x of [p.id, ws.id, 'luna@cliente.test', 'creado el', 'Bar Luna', 'Web luna']) expect(deProyecto).toContain(x);
+  expect(deProyecto).not.toMatch(/[\u200b\u202e\u2060]/);
+  const deCuenta = await ficha('borrar_cuenta', { workspaceId: ws.id });
+  for (const x of ['Cuotas en vigor que se borran', 'Cobros pendientes que se borran', 'Claves de IA que se borran']) expect(deCuenta).toContain(x);
+});
+
+it('un buzón se borra solo si lo aprueba una persona, desde la cuenta y desde el proyecto', async () => {
+  vi.stubGlobal('fetch', vi.fn(fakeFetch));
+  setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
+  setSetting(MAILWAY_SETTING.token, MW_TOKEN);
+  resetMailwayCaches();
+  const ws = createWorkspaceRow('Con correo', {});
+  const p = pr('Correo', ws.id);
+  mw.clients.push({ id: 'cli_x', name: 'Con correo', slug: 'x', externalRef: workspaceExternalRef(ws.id), suspended: false, planId: 'pln_1' } as never);
+  mw.domains.push({ id: 'dom_x', clientId: 'cli_x', domain: 'x.test', status: 'active', ownershipVerifiedAt: 1 } as never);
+  for (const l of ['ana', 'bea']) mw.mailboxes.push({ id: `mbx_${l}`, domainId: 'dom_x', domain: 'x.test', localPart: l, email: `${l}@x.test`, displayName: l, quotaMb: 1024, status: 'active' } as never);
+  negocioRun('INSERT INTO mailway_links (project_id, client_id, client_name, created_at) VALUES (?, ?, ?, ?)', p.id, 'cli_x', 'Con correo', 1);
+  const quedan = () => mw.mailboxes.filter((m) => m.domainId === 'dom_x').map((m) => m.id);
+
+  expect((await pide('DELETE', `/api/workspaces/${ws.id}/mail/mailboxes/mbx_ana`, token, { confirm: 'ana@x.test' })).json).toMatchObject({ code: 'approval_required', accion: 'borrar_buzon' });
+  expect((await pide('DELETE', `/api/projects/${p.id}/mail/mailboxes/mbx_bea`, token)).json).toMatchObject({ code: 'approval_required', accion: 'borrar_buzon' });
+  expect(quedan()).toEqual(['mbx_ana', 'mbx_bea']);
+  await aprobada('borrar_buzon', { workspaceId: ws.id, mailboxId: 'mbx_ana' });
+  await aprobada('borrar_buzon', { projectId: p.id, mailboxId: 'mbx_bea' });
+  expect(quedan()).toEqual([]);
+  vi.unstubAllGlobals();
+});
+
+it('archivos de una web, solicitudes y copias de Skyway: aprobación; copiar sobre una base en uso: sesión', async () => {
+  const p = pr('Varios');
+  const s = web(p.id, 'publica', ['publica.test']);
+  const dir = carpetaContenido(s.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), 'x');
+  expect((await pide('POST', `/api/services/${s.id}/site/delete`, token, { paths: ['index.html'] })).json.accion).toBe('borrar_archivos');
+  expect(fs.existsSync(path.join(dir, 'index.html'))).toBe(true);
+  await aprobada('borrar_archivos', { serviceId: s.id, rutas: ['index.html'] });
+  expect(fs.existsSync(path.join(dir, 'index.html'))).toBe(false);
+
+  fs.mkdirSync(systemBackupDir(), { recursive: true });
+  const copia = path.join(systemBackupDir(), 'skyway-prueba.db');
+  fs.writeFileSync(copia, 'x');
+  expect((await pide('DELETE', '/api/system/backups/skyway-prueba.db', token)).json.accion).toBe('borrar_copia_panel');
+  await aprobada('borrar_copia_panel', { fichero: 'skyway-prueba.db' });
+  expect(fs.existsSync(copia)).toBe(false);
+
+  const r = createRequest({ kind: 'other', source: 'admin', name: 'Eva', email: 'eva@fuera.test', message: 'Hola' } as never) as Json;
+  const idSolicitud = (r.request ?? r).id as string;
+  expect((await pide('DELETE', `/api/requests/${idSolicitud}`, token)).json.accion).toBe('borrar_solicitud');
+  await aprobada('borrar_solicitud', { requestId: idSolicitud });
+  expect(negocioGet('SELECT id FROM requests WHERE id = ?', idSolicitud)).toBeUndefined();
+
+  expect((await pide('POST', `/api/projects/${p.id}/domain-migrations/mig_x/retire`, token, { confirm: 'x.test' })).json.accion).toBe('baja_dominio');
+  const base = createService(p.id, 'base', 'base', 'database', { template: 'postgres' } as never);
+  expect((await pide('POST', `/api/services/${base.id}/data-migration`, token, { sourceUrl: 'postgres://u:p@example.org:5432/x' })).json.code).toBe('session_required');
+});
+
+it('quitar al propietario y presupuestar después no da acceso, tampoco por el enlace público', async () => {
+  configurarLegal();
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
+  savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  const clave = generatePortalKey();
+  insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(clave), prefix: clave.slice(0, 12), created_by: null });
+  const portal = { authorization: `Bearer ${clave}`, 'x-portal-client-ip': '203.0.113.7' };
+  const ws = createWorkspaceRow('Con dueño', {});
+  const dueno = createUser('dueno3@cliente.test', hashPassword('contraseña-de-prueba-1'), 'owner', ws.id);
+  const cuerpo = (email: string) => ({ workspaceId: ws.id, customerName: 'X', email, title: 'Web', lines: [{ label: 'Web', qty: 1, unitCents: 100, taxRate: 21 }] });
+  const crea = async (h: Record<string, string>, email: string) => (await pide('POST', '/api/quotes', h, cuerpo(email))).json.quote.id as string;
+  const envia = (id: string, h: Record<string, string>) => pide('POST', `/api/quotes/${id}/send`, h, { sendEmail: false });
+  const acepta = (id: string) =>
+    pide('POST', `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(id)!)!.split('/presupuesto/')[1]}/accept`, portal, {
+      version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL,
+    });
+
+  expect((await pide('DELETE', `/api/workspaces/${ws.id}/members/${dueno.id}`, token)).json.code).toBe('session_required');
+  // Enviado con el token mientras la cuenta tenía propietario; una persona lo quita después.
+  const enviado = await crea(token, 'ajeno@fuera.test');
+  const borrador = await crea(token, 'ajeno@fuera.test');
+  expect((await envia(enviado, token)).status).toBe(200);
+  expect((await pide('DELETE', `/api/workspaces/${ws.id}/members/${dueno.id}`, sesion)).status).toBe(200);
+
+  expect((await envia(borrador, token)).json.code).toBe('session_required');
+  expect((await pide('POST', `/api/quotes/${enviado}/accept`, token, {})).json.code).toBe('session_required');
+  const r = await acepta(enviado);
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  expect(getUserByEmail('ajeno@fuera.test')).toBeUndefined();
+
+  // Si una persona lo envía a ese correo y para esa cuenta, sí.
+  const bueno = await crea(sesion, 'nueva@cliente.test');
+  expect((await envia(bueno, sesion)).status).toBe(200);
+  expect((await acepta(bueno)).status).toBe(200);
+  expect(getUserByEmail('nueva@cliente.test')?.workspace_id).toBe(ws.id);
 });

@@ -16,20 +16,27 @@ import { avisoSinRecibir } from './avisosimpago';
 import { fechaCorreo } from './brandmail';
 import { MOTIVOS_RETIRADA, cobroVigente } from './cobroretirado';
 import { verCorreoPreparado } from './correospreparados';
-import { vistaCorreoCuenta } from './cuentacorreo';
-import { getInvoice, getProduct, getProject, getProjectAiKey, getService, getWorkspace, listProjects, listServices, listWorkspaceUsers, workspaceHasInvoices } from './db';
+import { buzonActual, vistaCorreoCuenta } from './cuentacorreo';
+import { getDomainMigration, getInvoice, getProduct, getProject, getProjectAiKey, getService, getWorkspace, listProjects, listServices, listWorkspaceUsers, negocioGet, workspaceHasInvoices } from './db';
 import { listBackups } from './backups';
+import { perdidaDe } from './borradosintoken';
 import { fichaEncargo, getEncargo } from './encargosweb';
 import { DocumentoLegalId, ID_DOCUMENTOS, cuentasConAceptacion, documentoLegal, urlDocumentoValida } from './legal';
 import { findOrphanBackups, findOrphanVolumes } from './purge';
 import { fmtEur } from './quotes';
+import { ownedSummary, requireLink } from './mailconnect';
+import type { MailwayMailbox } from './mailway';
 import { ajustesRecomendaciones } from './recomendaciones';
+import { getRequest } from './requests';
 import { DIAS_REGISTROS, recorteActivo } from './registroscontenedores';
 import { topeDominioCents } from './registrador';
 import { DIAS_PREAVISO, correoDeCuenta } from './routes/legal';
 import { ajustesSchema as recomendacionesSchema } from './routes/recomendaciones';
 import { ORPHAN_CONFIRM_WORD } from './routes/system';
+import { ErrorSitio, listarSitio, normalizarRuta } from './sitios';
+import { listSystemBackups } from './sysbackup';
 import type { ProjectRow, ServiceRow, WorkspaceRow } from './types';
+import { esWebSubida } from './webestatica';
 
 interface Accion {
   /** Cómo se llama en el aviso: sin nombres de clientes ni direcciones. */
@@ -69,6 +76,19 @@ function servicioDe(serviceId: string): ServiceRow {
   if (!s) throw no(404, 'not_found', 'El servicio no existe.');
   return s;
 }
+
+/**
+ * Un nombre lo cambia o lo repite un token. La ficha lleva también lo que no se puede
+ * imitar: el identificador, la fecha de alta y el correo del propietario.
+ */
+const conSenas = (nombre: string, f: { id: string; created_at: number }, ...mas: string[]): string => [nombre, ...mas, `creado el ${fechaCorreo(f.created_at)}`, f.id].join(' · ');
+function senasDeCuenta(ws: WorkspaceRow): string {
+  const duenos = listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner').map((u) => u.email);
+  return conSenas(ws.name, ws, duenos.length ? `propietario: ${duenos.join(', ')}` : 'sin propietario');
+}
+const filasDeProyecto = (p: ProjectRow) => [fila('Proyecto', conSenas(p.name, p)), fila('Cuenta', p.workspace_id ? senasDeCuenta(cuentaDe(p.workspace_id)) : 'Ninguna: es de la empresa')];
+const filasDeServicio = (s: ServiceRow) => [fila('Servicio', conSenas(s.name, s)), ...filasDeProyecto(getProject(s.project_id)!)];
+const cuantos = (sql: string, workspaceId: string): string => String(negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, workspaceId)?.n ?? 0);
 
 const TIPO_SERVICIO: Record<ServiceRow['type'], string> = { git: 'Web o aplicación', image: 'Web o aplicación', database: 'Base de datos' };
 const dominios = (s: ServiceRow): string => ((s.config as { domains?: string[] }).domains ?? []).join(', ');
@@ -221,6 +241,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
           coste: d.incluida ? `Lo paga la empresa: hasta ${tope} al mes.` : `Lo paga el cliente según su uso: hasta ${tope} al mes.`,
           deshacer: 'Sí. Se puede desactivar, pero lo ya consumido se paga.',
           datos: [
+            ...filasDeProyecto(project),
             fila('Quién lo paga', d.incluida ? 'La empresa: va incluida en su servicio' : 'El cliente, en su factura'),
             fila('Máximo al mes', tope),
             ...(clave
@@ -248,7 +269,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: `A la cuenta «${ws.name}» y a quien visite su web.`,
         coste: `Las conversaciones que pasen de las incluidas se cobran al cliente a ${eur(PRECIO_ADICIONAL_CENTS)} cada una, hasta el máximo que tenga elegido.`,
         deshacer: 'Sí. Se puede desactivar, pero las conversaciones ya contadas se cobran.',
-        datos: [fila('Cliente', ws.name), fila('Proyecto', project.name)],
+        datos: filasDeProyecto(project),
       },
       peticion: { method: 'POST', url: `/api/projects/${seg(project.id)}/asistente`, body: {} },
     };
@@ -271,7 +292,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
           afecta: `A la cuenta «${ws.name}».`,
           coste: tope.maxCents ? `El cliente puede llegar a pagar ${eur(tope.maxCents)} más al mes, sin IVA.` : 'Nada: son las incluidas en su servicio.',
           deshacer: 'Sí. Se puede volver al máximo anterior.',
-          datos: [fila('Cliente', ws.name), fila('Máximo actual', String(a.tope)), fila('Máximo nuevo', String(d.conversaciones))],
+          datos: [...filasDeProyecto(project), fila('Máximo actual', String(a.tope)), fila('Máximo nuevo', String(d.conversaciones))],
         },
         peticion: { method: 'PUT', url: `/api/projects/${seg(project.id)}/asistente/tope`, body: { conversaciones: d.conversaciones } },
       };
@@ -392,7 +413,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: `A quien usa ${buzon.email}: tendrá que poner la nueva en su móvil y en su ordenador.`,
         coste: 'Nada.',
         deshacer: 'No. La contraseña anterior no se puede recuperar.',
-        datos: [fila('Buzón', buzon.email), fila('Cuenta', ws.name)],
+        datos: [fila('Buzón', buzon.email), fila('Cuenta', senasDeCuenta(ws))],
       },
       peticion: { method: 'POST', url: `/api/workspaces/${seg(ws.id)}/mail/mailboxes/${seg(buzon.id)}/password`, body: {} },
       mostrar: (r) => {
@@ -438,7 +459,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: deQuienEs(project),
         coste: 'Nada.',
         deshacer: 'No desde aquí. Lo borrado no se puede recuperar.',
-        datos: [fila('Tipo', TIPO_SERVICIO[s.type]), fila('Direcciones', dominios(s) || 'Ninguna'), fila('Copias que se borran', String(listBackups(s.id).length))],
+        datos: [...filasDeServicio(s), fila('Tipo', TIPO_SERVICIO[s.type]), fila('Direcciones', dominios(s) || 'Ninguna'), fila('Copias que se borran', String(listBackups(s.id).length))],
       },
       peticion: { method: 'DELETE', url: `/api/services/${seg(s.id)}?confirm=${seg(s.name)}`, body: {} },
     };
@@ -455,9 +476,12 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: deQuienEs(project),
         coste: 'Nada.',
         deshacer: 'No desde aquí. Lo borrado no se puede recuperar.',
-        datos: servicios.length
-          ? servicios.map((s) => fila(TIPO_SERVICIO[s.type], [s.name, dominios(s)].filter(Boolean).join(' · ')))
-          : [fila('Servicios', 'Ninguno')],
+        datos: [
+          ...filasDeProyecto(project),
+          ...(servicios.length
+            ? servicios.map((s) => fila(TIPO_SERVICIO[s.type], [s.name, dominios(s)].filter(Boolean).join(' · ')))
+            : [fila('Servicios', 'Ninguno')]),
+        ],
       },
       peticion: { method: 'DELETE', url: `/api/projects/${seg(project.id)}?confirm=${seg(project.name)}`, body: {} },
     };
@@ -476,7 +500,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: deQuienEs(project),
         coste: 'Nada.',
         deshacer: 'No. La copia borrada no se puede recuperar.',
-        datos: [fila('Copia', copia.file), fila('Copias que quedan', String(copias.length - 1))],
+        datos: [...filasDeServicio(s), fila('Copia', copia.file), fila('Copias que quedan', String(copias.length - 1))],
       },
       peticion: { method: 'DELETE', url: `/api/services/${seg(s.id)}/backups/${seg(copia.file)}`, body: {} },
     };
@@ -494,7 +518,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         afecta: deQuienEs(project),
         coste: 'Nada.',
         deshacer: 'Solo si hay otra copia más reciente que restaurar.',
-        datos: [fila('Proyecto', project.name), fila('Copia', copia.file), fila('Copia más reciente', fechaCorreo(listBackups(s.id)[0].createdAt))],
+        datos: [...filasDeServicio(s), fila('Copia', copia.file), fila('Copia más reciente', fechaCorreo(listBackups(s.id)[0].createdAt))],
       },
       peticion: { method: 'POST', url: `/api/services/${seg(s.id)}/backups/${seg(copia.file)}/restore`, body: { confirm: true } },
     };
@@ -508,11 +532,18 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     return {
       ficha: {
         titulo: `Borrar la cuenta «${ws.name}»`,
-        efecto: 'Se borran la cuenta y los usuarios de la lista. Sus proyectos siguen funcionando, sin cuenta.',
+        efecto: 'Se borran la cuenta, sus usuarios, sus cuotas, sus cobros pendientes y sus claves de IA. Sus proyectos siguen funcionando, sin cuenta y sin IA.',
         afecta: `A «${ws.name}»: sus usuarios ya no podrán entrar.`,
-        coste: 'Nada.',
+        coste: 'Lo pendiente de cobrar a este cliente deja de cobrarse.',
         deshacer: 'No. Hay que crear la cuenta de nuevo.',
-        datos: [fila('Usuarios', usuarios.map((u) => u.email).join('\n') || 'Ninguno'), fila('Proyectos', proyectos.map((p) => p.name).join('\n') || 'Ninguno')],
+        datos: [
+          fila('Cuenta', senasDeCuenta(ws)),
+          fila('Cuotas en vigor que se borran', cuantos("workspace_subscriptions WHERE status <> 'cancelled' AND workspace_id = ?", ws.id)),
+          fila('Cobros pendientes que se borran', cuantos("pending_charges WHERE status = 'pending' AND workspace_id = ?", ws.id)),
+          fila('Claves de IA que se borran', cuantos("workspace_api_keys WHERE status <> 'revoked' AND workspace_id = ?", ws.id)),
+          fila('Usuarios', usuarios.map((u) => u.email).join('\n') || 'Ninguno'),
+          fila('Proyectos', proyectos.map((p) => p.name).join('\n') || 'Ninguno'),
+        ],
       },
       peticion: { method: 'DELETE', url: `/api/workspaces/${seg(ws.id)}`, body: {} },
     };
@@ -527,16 +558,198 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     return {
       ficha: {
         titulo: `Pasar el proyecto «${project.name}» a otra cuenta`,
-        efecto: 'La cuenta nueva pasa a verlo y a gestionarlo. La anterior deja de tener acceso.',
+        efecto:
+          'La cuenta nueva pasa a verlo y a gestionarlo, y la anterior deja de tener acceso. Se desactiva la IA del proyecto y se quitan sus conexiones privadas con otros proyectos. Si la cuenta nueva tiene un tope de recursos, sus servicios reciben un límite de procesador y de memoria.',
         afecta: `A quien use la cuenta «${antes}» y la cuenta «${ahora}». Su web sigue funcionando.`,
         coste: 'Nada. El consumo del proyecto pasa a contar en la cuenta nueva.',
-        deshacer: 'Sí, pero hay que volver a dar los accesos y a activar la IA del proyecto.',
-        datos: [fila('Cuenta actual', antes), fila('Cuenta nueva', ahora)],
+        deshacer: 'Sí, pero hay que volver a dar los accesos, activar la IA, conectar los proyectos y revisar los límites.',
+        datos: [
+          fila('Proyecto', conSenas(project.name, project)),
+          fila('Cuenta actual', project.workspace_id ? senasDeCuenta(cuentaDe(project.workspace_id)) : 'Sin cuenta'),
+          fila('Cuenta nueva', d.workspaceId ? senasDeCuenta(cuentaDe(d.workspaceId)) : 'Sin cuenta'),
+        ],
       },
       peticion: { method: 'PATCH', url: `/api/projects/${seg(project.id)}`, body: { workspaceId: d.workspaceId } },
     };
   }),
+
+  borrar_buzon: accion(
+    'borrar un buzón de correo',
+    z.union([z.object({ workspaceId: id, mailboxId: id }).strict(), z.object({ projectId: id, mailboxId: id }).strict()]),
+    async (d) => {
+      let buzon: MailwayMailbox | undefined;
+      let deQuien: FichaAprobacion['datos'];
+      let peticion: Preparada['peticion'];
+      if ('workspaceId' in d) {
+        const ws = cuentaDe(d.workspaceId);
+        buzon = await buzonActual(ws.id, d.mailboxId);
+        deQuien = [fila('Cuenta', senasDeCuenta(ws))];
+        peticion = { method: 'DELETE', url: `/api/workspaces/${seg(ws.id)}/mail/mailboxes/${seg(buzon.id)}`, body: { confirm: buzon.email } };
+      } else {
+        const project = getProject(d.projectId);
+        if (!project) throw no(404, 'not_found', 'El proyecto no existe.');
+        const link = requireLink(project);
+        const resumen = await ownedSummary(project, link).catch((err: Error) => {
+          throw no(502, 'mail_unavailable', `No se ha podido leer el correo del proyecto: ${err.message}`);
+        });
+        buzon = resumen.mailboxes.find((m) => m.id === d.mailboxId);
+        if (!buzon) throw no(404, 'not_found', 'El buzón no existe en ese proyecto.');
+        deQuien = filasDeProyecto(project);
+        peticion = { method: 'DELETE', url: `/api/projects/${seg(project.id)}/mail/mailboxes/${seg(buzon.id)}`, body: {} };
+      }
+      return {
+        ficha: {
+          titulo: `Borrar el buzón ${buzon.email} con todo su correo`,
+          efecto: 'Se borran el buzón y todos sus mensajes. El correo enviado a esa dirección deja de llegar.',
+          afecta: `A quien usa ${buzon.email}.`,
+          coste: 'Nada.',
+          deshacer: 'No. El correo borrado no se puede recuperar desde aquí.',
+          datos: [fila('Buzón', [buzon.email, ...(buzon.createdAt ? [`creado el ${fechaCorreo(buzon.createdAt)}`] : []), buzon.id].join(' · ')), ...deQuien],
+        },
+        peticion,
+      };
+    },
+  ),
+
+  quitar_de_servicio: accion(
+    'quitar direcciones, datos o copias de un servicio',
+    z
+      .object({ serviceId: id, dominios: z.array(z.string().trim().min(1).max(255)).max(100).default([]), carpetas: z.array(z.string().trim().min(1).max(500)).max(50).default([]), copias: z.number().int().min(1).max(60).optional() })
+      .strict(),
+    (d) => {
+      const s = servicioDe(d.serviceId);
+      const cfg = s.config as { domains?: string[]; volumes?: { containerPath: string }[] };
+      const config = {
+        ...(d.dominios.length ? { domains: (cfg.domains ?? []).filter((x) => !d.dominios.includes(x)) } : {}),
+        ...(d.carpetas.length ? { volumes: (cfg.volumes ?? []).filter((v) => !d.carpetas.includes(v.containerPath)).map((v) => ({ containerPath: v.containerPath })) } : {}),
+        ...(d.copias ? { backupRetention: d.copias } : {}),
+      };
+      const p = perdidaDe(s, config);
+      if (p.dominios.length !== new Set(d.dominios).size || p.volumenes.length !== new Set(d.carpetas).size || (d.copias && !p.copias)) {
+        throw no(409, 'no_changes', 'El servicio no tiene alguna de esas direcciones o carpetas, o ya guarda ese número de copias o menos.');
+      }
+      if (!p.dominios.length && !p.volumenes.length && !p.copias) throw no(400, 'validation', 'Indica qué hay que quitar.');
+      const sobran = p.copias ? Math.max(0, listBackups(s.id).length - p.copias.ahora) : 0;
+      return {
+        ficha: {
+          titulo: `Quitar algo del servicio «${s.name}»`,
+          efecto: [
+            p.dominios.length ? 'El servicio deja de responder en las direcciones de la lista.' : '',
+            p.volumenes.length ? 'Deja de guardar y de ver los datos de las carpetas de la lista desde el siguiente despliegue.' : '',
+            p.copias ? 'Las copias de seguridad más antiguas que sobren se borran con la siguiente copia.' : '',
+          ].filter(Boolean).join(' '),
+          afecta: deQuienEs(getProject(s.project_id)!),
+          coste: 'Nada.',
+          deshacer: p.volumenes.length || p.copias ? 'No del todo. Las copias borradas no se recuperan y los datos de una carpeta pueden no volver al añadirla.' : 'Sí. Se pueden volver a añadir.',
+          datos: [
+            ...filasDeServicio(s),
+            ...p.dominios.map((x) => fila('Dirección que se quita', x)),
+            ...p.volumenes.map((x) => fila('Carpeta de datos que se quita', x)),
+            ...(p.copias ? [fila('Copias que se guardan', `Ahora ${p.copias.antes}, después ${p.copias.ahora}`), fila('Copias que sobran hoy', String(sobran))] : []),
+          ],
+        },
+        peticion: { method: 'PATCH', url: `/api/services/${seg(s.id)}`, body: { config } },
+      };
+    },
+  ),
+
+  borrar_archivos: accion('borrar archivos de una web', z.object({ serviceId: id, rutas: z.array(z.string().min(1).max(2000)).min(1).max(100) }).strict(), async (d) => {
+    const s = servicioDe(d.serviceId);
+    if (!esWebSubida(s)) throw no(409, 'not_a_site', 'Ese servicio no es una web subida a Skyway.');
+    const sitio = await listarSitio(s.id);
+    let rutas: string[];
+    try {
+      rutas = [...new Set(d.rutas.map(normalizarRuta))];
+    } catch (err) {
+      if (err instanceof ErrorSitio) throw no(400, 'validation', err.message);
+      throw err;
+    }
+    const dentro = (r: string) => sitio.files.filter((f) => f.path === r || f.path.startsWith(`${r}/`)).length;
+    const falta = rutas.find((r) => !dentro(r) && !sitio.dirs.includes(r));
+    if (falta !== undefined) throw no(404, 'not_found', `«${falta}» no existe en esa web.`);
+    return {
+      ficha: {
+        titulo: `Borrar archivos de la web «${s.name}»`,
+        efecto: 'Se borran los archivos y las carpetas de la lista. La web los pierde cuando se publique.',
+        afecta: deQuienEs(getProject(s.project_id)!),
+        coste: 'Nada.',
+        deshacer: 'No desde aquí. Hay que volver a subirlos.',
+        datos: [...filasDeServicio(s), fila('Direcciones', dominios(s) || 'Ninguna'), ...rutas.map((r) => fila('Se borra', `${r} (${dentro(r)} archivos)`))],
+      },
+      peticion: { method: 'POST', url: `/api/services/${seg(s.id)}/site/delete`, body: { paths: rutas } },
+    };
+  }),
+
+  baja_dominio: accion('dar de baja el dominio anterior de un cambio de dominio', z.object({ projectId: id, cambioId: id }).strict(), (d) => {
+    const project = getProject(d.projectId);
+    const cambio = project ? getDomainMigration(d.cambioId) : undefined;
+    if (!project || !cambio || cambio.project_id !== project.id) throw no(404, 'not_found', 'El cambio de dominio no existe.');
+    return {
+      ficha: {
+        titulo: `Dar de baja ${cambio.from_domain}`,
+        efecto: `El correo que se envíe a las direcciones de ${cambio.from_domain} deja de llegar. Todo queda en ${cambio.to_domain}.`,
+        afecta: deQuienEs(project),
+        coste: 'Nada.',
+        deshacer: 'No. Después ya no se puede volver al dominio anterior.',
+        datos: [fila('Dominio que se da de baja', cambio.from_domain), fila('Dominio nuevo', cambio.to_domain), fila('Cambio', cambio.id), ...filasDeProyecto(project)],
+      },
+      peticion: { method: 'POST', url: `/api/projects/${seg(project.id)}/domain-migrations/${seg(cambio.id)}/retire`, body: { confirm: cambio.from_domain } },
+    };
+  }),
+
+  borrar_solicitud: accion('borrar una solicitud', z.object({ requestId: id }).strict(), (d) => {
+    const r = getRequest(d.requestId);
+    if (!r) throw no(404, 'not_found', 'La solicitud no existe.');
+    return {
+      ficha: {
+        titulo: `Borrar la solicitud de ${r.name || r.company || r.email}`,
+        efecto: 'Se borran la solicitud, sus notas y sus imágenes. Un presupuesto ya hecho se conserva.',
+        afecta: 'A nadie más: la persona no recibe ningún aviso.',
+        coste: 'Nada.',
+        deshacer: 'No. La solicitud borrada no se puede recuperar.',
+        datos: [
+          fila('Solicitud', [`recibida el ${fechaCorreo(r.createdAt)}`, r.id].join(' · ')),
+          fila('Correo', r.email || 'Sin correo'),
+          fila('Asunto', r.subject || 'Sin asunto'),
+          fila('Mensaje', r.message.slice(0, 500) || 'Sin mensaje'),
+        ],
+      },
+      peticion: { method: 'DELETE', url: `/api/requests/${seg(r.id)}`, body: {} },
+    };
+  }),
+
+  borrar_copia_panel: accion('borrar una copia de Skyway', z.object({ fichero: z.string().min(1).max(255) }).strict(), (d) => {
+    const copias = listSystemBackups();
+    const copia = copias.find((c) => c.file === d.fichero);
+    if (!copia) throw no(404, 'not_found', 'La copia no existe.');
+    return {
+      ficha: {
+        titulo: `Borrar la copia de Skyway del ${fechaCorreo(copia.createdAt)}`,
+        efecto: 'Se borra esa copia de los datos de Skyway: clientes, facturas y ajustes. Los datos actuales no cambian.',
+        afecta: 'A la empresa: queda una copia menos para recuperar Skyway.',
+        coste: 'Nada.',
+        deshacer: 'No. La copia borrada no se puede recuperar.',
+        datos: [fila('Copia', copia.file), fila('Copias que quedan', String(copias.length - 1))],
+      },
+      peticion: { method: 'DELETE', url: `/api/system/backups/${seg(copia.file)}`, body: {} },
+    };
+  }),
 };
+
+/**
+ * Los caracteres que no se ven (o que cambian el sentido de la lectura) permiten que
+ * dos nombres distintos parezcan el mismo.
+ */
+const visible = (v: string): string => v.normalize('NFC').replace(/[\u034f\u115f\u1160\u2028\u2029\u2800\u3164\uffa0\ufe00-\ufe0f]|[^\P{C}\n]/gu, '').replace(/[^\S\n]+/g, ' ');
+const fichaVisible = (f: FichaAprobacion): FichaAprobacion => ({
+  ...f,
+  titulo: visible(f.titulo),
+  efecto: visible(f.efecto),
+  afecta: visible(f.afecta),
+  coste: visible(f.coste),
+  deshacer: visible(f.deshacer),
+  datos: f.datos.map((x) => ({ ...x, etiqueta: visible(x.etiqueta), valor: visible(x.valor) })),
+});
 
 /** Valida los datos y calcula lo que se va a leer y a ejecutar. Lanza si no se puede hacer. */
 export async function prepararAccion(nombre: string, datos: unknown): Promise<{ nombre: string; datos: unknown; preparada: Preparada }> {
@@ -548,7 +761,8 @@ export async function prepararAccion(nombre: string, datos: unknown): Promise<{ 
     throw no(400, 'validation', path.length ? `${path.join('.')}: ${message}` : message);
   }
   try {
-    return { nombre: a.nombre, datos: r.data, preparada: await a.preparar(r.data as never) };
+    const preparada = await a.preparar(r.data as never);
+    return { nombre: a.nombre, datos: r.data, preparada: { ...preparada, ficha: fichaVisible(preparada.ficha) } };
   } catch (err) {
     // Cada módulo tiene su error, todos con el mismo estado y el mismo código.
     const e = err as { status?: unknown; code?: unknown; message?: string };

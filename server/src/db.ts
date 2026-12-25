@@ -6219,6 +6219,8 @@ function ensureProvisionSchema(): void {
   // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
   ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  // A quién confirmó una persona dar acceso al enviarlo (`accesoConfirmado`, quotes.ts).
+  ensureColumn('quotes', 'acceso_confirmado', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (
       id TEXT PRIMARY KEY,
