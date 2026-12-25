@@ -2561,8 +2561,9 @@ function startOnPayment(quoteId: string, actor: string, ahora = Date.now()): boo
       if (actual.start_retry_at != null && actual.start_retry_at > ahora) return;
       const c = acceptedContent(actual);
       if (c.recurringStart !== 'on_payment' || !hasSomethingToStart(c)) return;
+      // Un borrador de anticipo eliminado no tiene moneda que comparar: el cobro consta y los servicios empiezan.
       const factura = actual.deposit_invoice_id ? getInvoice(actual.deposit_invoice_id) : undefined;
-      if (actual.deposit_invoice_id && (!factura || !comprobarMonedaFactura(actual, factura))) return;
+      if (factura && !comprobarMonedaFactura(actual, factura)) return;
       if (!actual.workspace_id) throw new QuoteError(409, 'quote_no_account', 'El presupuesto no tiene cuenta asociada.');
       activated = activateRecurringTx(actual, c, actual.workspace_id, actor);
     });
@@ -2855,7 +2856,7 @@ function startPaidQuotesTick(ahora: number): void {
           COALESCE(CASE WHEN json_valid(q.acceptance) THEN json_extract(q.acceptance, '$.version') END, q.version)
         WHERE q.status = 'accepted' AND q.recurring_activated_at IS NULL
           AND q.paid_at IS NOT NULL AND q.start_blocked = 0
-          AND (q.deposit_invoice_id IS NULL OR (${monedaCoincide}))
+          AND (i.id IS NULL OR (${monedaCoincide}))
           AND (q.start_retry_at IS NULL OR q.start_retry_at <= ?)
       )
       SELECT id, paid_at, deposit_invoice_id FROM candidatos
