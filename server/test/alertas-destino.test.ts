@@ -28,7 +28,10 @@ function tiposCreados(): string[] {
   const vistos = new Set<string>();
   for (const f of readdirSync(raiz, { recursive: true, encoding: 'utf8' })) {
     if (!f.endsWith('.ts')) continue;
-    const lineas = readFileSync(resolve(raiz, f), 'utf8').split('\n');
+    const codigo = readFileSync(resolve(raiz, f), 'utf8');
+    // También los escritos en la misma línea que la llamada: `fireAlert({ severity, type: 'x', …`.
+    for (const m of codigo.matchAll(/\b(?:fireAlert|fireWorkspaceAlert|notifyAdmin)\(\{[^}]*?\btype:\s*'([a-z_]+)'/g)) vistos.add(m[1]);
+    const lineas = codigo.split('\n');
     lineas.forEach((linea, i) => {
       // Fuera los validadores de zod: enumeran lo que llega en una petición, no lo que se crea.
       const valores = /^\s*type: (?!z\.)(.*)/.exec(linea)?.[1].match(/(?<!\[|=== )'[a-z_]+'/g) ?? [];

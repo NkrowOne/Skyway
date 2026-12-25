@@ -1,7 +1,7 @@
 /** Watchdog de IA: una lectura diaria de fuentes públicas y del inventario local. Nunca genera contenido ni cambia modelos. */
 import { createHash } from 'node:crypto';
 import { getAllowedModels } from './aigateway';
-import { AI_PROVIDERS, isAiProvider, providerOf, configuredProviders, type AiProvider } from './aiproviders';
+import { AI_PROVIDERS, isAiProvider, providerOf, providerVendor, configuredProviders, type AiProvider } from './aiproviders';
 import { FUENTES_CICLO, leerFuenteCiclo, type AvisoCiclo } from './aiciclofuentes';
 import { getSetting, setSetting, negocioAll, resolveAlertsByDedupe } from './db';
 import { fireAlert } from './alerts';
@@ -12,10 +12,12 @@ const DAY = 86_400_000;
 const RETRY = 3_600_000;
 const KEY = 'ai.lifecycle.report.v1';
 const PREFIX = 'ai:lifecycle:';
+/** El formato de los avisos. Si cambia, la primera pasada tras publicar los rehace sin esperar al día. */
+const FORMATO = 2;
 export interface UsoModelo { provider: AiProvider; model: string; projectId: string | null; workspaceId: string | null; requests: number }
 export interface ModeloVigilado { provider: AiProvider; model: string; permitido: boolean; interno: boolean; proyectos: string[]; cuentas: string[]; servicios?: string[]; declaradoEnServicio?: boolean; peticiones: number; configuradoEnClaves: boolean }
 interface EstadoFuente { at: number | null; ok: boolean; avisos: AvisoCiclo[] }
-interface Informe { checkedAt: number; fuentes: Partial<Record<AiProvider,EstadoFuente>>; modelos: ModeloVigilado[]; alertas: string[] }
+interface Informe { formato?: number; checkedAt: number; fuentes: Partial<Record<AiProvider,EstadoFuente>>; modelos: ModeloVigilado[]; alertas: string[] }
 const modeloValido = (m: string) => /^[a-z][a-z0-9._-]{1,149}$/.test(m);
 const claveModelo=(p: AiProvider,m:string)=>`${p}:${m}`;
 // Solo nombres de configuración que representan un identificador de modelo; nunca API_KEY, TOKEN o toda la configuración.
@@ -107,7 +109,39 @@ export function combinarAvisos(prev: AvisoCiclo[], next: AvisoCiclo[]): AvisoCic
   return [...out.values()];
 }
 function hash(s:string) { return createHash('sha256').update(s).digest('hex').slice(0,24); }
-const estadoTexto: Record<AvisoCiclo['estado'],string> = { retirado:'Retirada publicada',redirigido:'Redirección publicada',anunciado:'Retirada anunciada',fecha_minima:'Fecha mínima posible de retirada',heredado:'Modelo en estado heredado',vigente:'Modelo vigente' };
+/** Las fechas de las fuentes (2027-01-14), como se escriben en el panel (14-01-2027). */
+const diaEs = (iso: string) => iso.split('-').reverse().join('-');
+const enumerar = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}`);
+const cuantos = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
+/** Lo que publica el proveedor sobre uno o varios modelos, sin afirmar más de lo que dice. */
+function sucede(estado: AvisoCiclo['estado'], fecha: string | null, varios: boolean): string {
+  const dia = fecha ? diaEs(fecha) : null;
+  if (estado === 'retirado') return `${varios ? 'se han' : 'se ha'} retirado${dia ? ` el ${dia}` : ''}`;
+  if (estado === 'redirigido') return `${varios ? 'se sustituyen' : 'se sustituye'} por otro modelo${dia ? ` desde el ${dia}` : ''}`;
+  if (estado === 'heredado') return `${varios ? 'figuran como antiguos' : 'figura como antiguo'}`;
+  if (estado === 'fecha_minima' && dia) return `${varios ? 'se pueden' : 'se puede'} retirar a partir del ${dia}`;
+  return `${varios ? 'se retiran' : 'se retira'}${dia ? ` el ${dia}` : ' próximamente'}`;
+}
+
+/** Un modelo que solo está permitido, sin nadie detrás, no pide cambiar ningún programa: basta con dejar de ofrecerlo. */
+const enUso = (m: ModeloVigilado) => !!(m.proyectos.length || m.cuentas.length || m.servicios?.length || m.peticiones || m.interno);
+
+function quienLoUsa(m: ModeloVigilado): string {
+  const partes: [number, string][] = [];
+  // Un servicio que lo declara ya cuenta su proyecto: no se dice dos veces.
+  if (m.servicios?.length) partes.push([m.servicios.length, cuantos(m.servicios.length, 'servicio', 'servicios')]);
+  else if (m.proyectos.length) partes.push([m.proyectos.length, cuantos(m.proyectos.length, 'proyecto', 'proyectos')]);
+  if (m.cuentas.length) partes.push([m.cuentas.length, cuantos(m.cuentas.length, 'cuenta', 'cuentas')]);
+  if (m.interno) partes.push([1, 'la IA interna']);
+  const peticiones = m.peticiones ? ` ${cuantos(m.peticiones, 'petición', 'peticiones')} en los últimos 30 días.` : '';
+  if (!partes.length) return peticiones.trim();
+  const varios = partes.length > 1 || partes[0][0] > 1;
+  return `Lo ${varios ? 'usan' : 'usa'} ${enumerar(partes.map((p) => p[1]))}.${peticiones}`;
+}
+
+const masInformacion = (p: AiProvider, leida: boolean) =>
+  `Información oficial: ${FUENTES_CICLO[p]}${leida ? '' : ' (la última lectura no está actualizada)'}`;
 /** Informe completo de administración. No hay email, token, prompt, importes ni valores de configuración. */
 export function estadoCicloIa() { return informeAnterior(); }
 /** Una clave de consulta nunca necesita identificadores de clientes/proyectos. */
@@ -127,7 +161,7 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
   try {
     const anterior=informeAnterior();
     const tieneFallo=AI_PROVIDERS.some(p=>anterior?.fuentes[p]?.ok!==true);
-    if (anterior && now-anterior.checkedAt<(tieneFallo?RETRY:DAY)) return;
+    if (anterior && anterior.formato===FORMATO && now-anterior.checkedAt<(tieneFallo?RETRY:DAY)) return;
     const modelos=inventarioCiclo(now);
     const fuentes:Informe['fuentes']={};
     const keys=new Set<string>();
@@ -138,26 +172,50 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
       fuentes[provider]={at:next ? now:prev?.at ?? null,ok:next!==null,avisos:next ? combinarAvisos(prev?.avisos ?? [],next):prev?.avisos ?? []};
       if (!next) {
         const key=PREFIX+provider+':fuente'; keys.add(key);
-        fireAlert({severity:'warning',type:'ai_lifecycle_source',title:`Watchdog IA: fuente ${provider} no verificable`,message:'No se pudo interpretar la documentación oficial. Se mantiene la última lectura, no se declara que los modelos estén disponibles.',explanation:FUENTES_CICLO[provider],dedupeKey:key,repetirTrasMs:7*DAY});
+        fireAlert({ severity: 'warning', type: 'ai_lifecycle_source', title: `No se ha podido leer la lista de retiradas de ${providerVendor(provider)}`, message: 'Se conserva la última lectura y se volverá a intentar automáticamente.', explanation: masInformacion(provider, true), dedupeKey: key, repetirTrasMs: 7 * DAY });
       }
     }));
+    // Los que solo se ofrecen se avisan juntos: con la misma causa, la solución es la misma.
+    const soloOfrecidos = new Map<string, { m: ModeloVigilado; aviso: AvisoCiclo; severity: 'warning' | 'critical' }[]>();
     for (const m of modelos) {
-      const fuente=fuentes[m.provider];
-      const aviso=fuente?.avisos.find(a=>a.model===m.model);
+      const fuente = fuentes[m.provider];
+      const aviso = fuente?.avisos.find((a) => a.model === m.model);
       if (!aviso) continue;
-      const severity=evaluarCiclo(aviso,now);
+      const severity = evaluarCiclo(aviso, now);
       if (!severity) continue;
-      const key=PREFIX+hash(JSON.stringify([m.provider,m.model,aviso.estado,aviso.fecha,severity])); keys.add(key);
-      const estado=estadoTexto[aviso.estado];
-      fireAlert({severity,type:'ai_lifecycle',title:`IA: ${estado} · ${m.model}`,
-        message:`${estado}${aviso.fecha?' ('+aviso.fecha+')':''}. ${m.proyectos.length} proyectos, ${m.servicios?.length??0} servicios con modelo declarado, ${m.cuentas.length} cuentas sin proyecto vinculado, ${m.peticiones} peticiones en 30 días${m.permitido?'; permitido en catálogo':''}${m.interno?'; uso interno configurado/registrado':''}.`,
-        explanation:`${aviso.reemplazos.length?'Alternativas publicadas: '+aviso.reemplazos.join(', ')+'. ':''}Comprobar compatibilidad, calidad, coste y autorización antes de migrar. Fuente: ${FUENTES_CICLO[m.provider]}. ${fuente?.ok?'':'Última lectura no actualizada.'}`,
-        dedupeKey:key,repetirTrasMs:7*DAY});
+      if (!enUso(m)) {
+        // La fecha solo separa lo que está por venir: en lo ya ocurrido no cambia qué hacer.
+        const cuando = aviso.estado === 'anunciado' || aviso.estado === 'fecha_minima' ? aviso.fecha : null;
+        const grupo = JSON.stringify([m.provider, aviso.estado, cuando, severity]);
+        soloOfrecidos.set(grupo, [...(soloOfrecidos.get(grupo) ?? []), { m, aviso, severity }]);
+        continue;
+      }
+      const key = PREFIX + hash(JSON.stringify([m.provider, m.model, aviso.estado, aviso.fecha, severity]));
+      keys.add(key);
+      const alternativa = aviso.reemplazos.length ? ` Alternativa: ${enumerar(aviso.reemplazos)}.` : '';
+      fireAlert({ severity, type: 'ai_lifecycle', title: `${m.model} ${sucede(aviso.estado, aviso.fecha, false)}`,
+        message: `${quienLoUsa(m)}${alternativa}`,
+        explanation: `Antes de cambiarlo, comprueba el resultado y el precio. ${masInformacion(m.provider, !!fuente?.ok)}`,
+        dedupeKey: key, repetirTrasMs: 7 * DAY });
+    }
+    for (const [grupo, items] of soloOfrecidos) {
+      const key = PREFIX + hash(`ofrecidos:${grupo}`);
+      keys.add(key);
+      const [{ m, aviso, severity }] = items;
+      const varios = items.length > 1;
+      const fechas = new Set(items.map((i) => i.aviso.fecha));
+      const cuandoLlegue = aviso.estado === 'anunciado' || aviso.estado === 'fecha_minima';
+      const hecho = sucede(aviso.estado, fechas.size === 1 ? aviso.fecha : null, varios);
+      fireAlert({ severity, type: 'ai_lifecycle',
+        title: varios ? `${items.length} modelos de ${providerVendor(m.provider)} que ofreces ${hecho}` : `${m.model} ${hecho}`,
+        message: `${varios ? `${enumerar(items.map((i) => i.m.model))}. Nadie los usa.` : 'Está permitido y nadie lo usa.'}`,
+        explanation: `${varios ? 'Quítalos' : 'Quítalo'} de «Modelos permitidos», en «IA de los clientes»${cuandoLlegue ? ' antes de esa fecha' : ''}. ${masInformacion(m.provider, !!fuentes[m.provider]?.ok)}`,
+        dedupeKey: key, repetirTrasMs: 7 * DAY });
     }
     // Solo se cierran las alertas propias cuando desaparece su condición (inventario o evidencia nueva).
     const abiertas=negocioAll<{dedupe_key:string}>("SELECT dedupe_key FROM alerts WHERE resolved_at IS NULL AND type IN ('ai_lifecycle','ai_lifecycle_source') AND dedupe_key LIKE ?",PREFIX+'%');
     for (const {dedupe_key:k} of abiertas) if (!keys.has(k)) resolveAlertsByDedupe(k);
-    setSetting(KEY,JSON.stringify({checkedAt:now,fuentes,modelos,alertas:[...keys]} satisfies Informe));
+    setSetting(KEY,JSON.stringify({formato:FORMATO,checkedAt:now,fuentes,modelos,alertas:[...keys]} satisfies Informe));
   } catch { console.warn('Watchdog IA: comprobación incompleta; se reintentará.'); }
   finally { running=false; }
 }

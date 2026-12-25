@@ -62,9 +62,9 @@ function cerrarResumen(dia: string, enviado?: number): void {
 function avisarResumen(intento: IntentoResumen, incierto: boolean): void {
   fireAlert({
     severity: 'warning', type: 'resumen_diario', dedupeKey: claveAlertaResumen(intento.dia),
-    title: incierto ? 'Resumen diario sin confirmación' : 'Resumen diario no enviado',
-    message: incierto ? 'El transporte no confirmó la aceptación del resumen del día ' + intento.dia + '.' : 'No se pudo enviar el resumen del día ' + intento.dia + '.',
-    explanation: incierto ? 'Revisa el registro del correo antes de volver a enviarlo: podría haber salido. El siguiente día conserva su envío habitual.' : 'Se reintenta automáticamente hasta el límite del día; revisa el correo saliente si persiste.',
+    title: incierto ? 'Resumen diario sin confirmar' : 'Resumen diario no enviado',
+    message: (incierto ? 'No se ha podido confirmar si ha salido el resumen del ' : 'No se ha podido enviar el resumen del ') + intento.dia.split('-').reverse().join('-') + '.',
+    explanation: incierto ? 'Antes de volver a enviarlo, comprueba en el registro de correo si ya ha salido. El de mañana se envía como siempre.' : 'Se vuelve a intentar automáticamente durante el día. Si se repite, revisa el correo saliente.',
   });
 }
 /** Resultado anterior confirmado o reserva pendiente. Nunca deducir aceptación por ausencia de error. */
