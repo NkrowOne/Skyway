@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { claveIp } from './claveip';
 import { config } from './config';
-import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
+import { browserSessionRevoked, getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, revokeBrowserSession, setSetting, touchApiToken, userHasProject } from './db';
 import { claveAgentes } from './agentesauth';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
@@ -112,7 +112,7 @@ export function clearLoginFailures(direccion: string): void {
 
 export function signToken(userId: string): string {
   const epoch = getUser(userId)?.session_epoch ?? 0;
-  return jwt.sign({ sub: userId, epoch }, jwtSecret(), { expiresIn: TOKEN_TTL, algorithm: 'HS256' });
+  return jwt.sign({ sub: userId, epoch }, jwtSecret(), { expiresIn: TOKEN_TTL, algorithm: 'HS256', jwtid: crypto.randomUUID() });
 }
 
 export function setAuthCookie(reply: FastifyReply, token: string, secure: boolean): void {
@@ -135,18 +135,37 @@ export function userIdFromRequest(req: FastifyRequest): string | null {
   return verifySession(req)?.userId ?? null;
 }
 
-/** Verifica la cookie de sesión y devuelve el usuario y el epoch firmado. */
-function verifySession(req: FastifyRequest): { userId: string; epoch: number } | null {
+interface BrowserSession { userId: string; epoch: number; hash: string; expiresAt: number }
+
+/** Verifica firma, caducidad y revocación antes de aceptar la sesión. */
+function verifySession(req: FastifyRequest): BrowserSession | null {
   const token = (req.cookies as Record<string, string | undefined>)?.[nombreCookie(req.protocol === 'https')];
   if (!token) return null;
   try {
     // algorithms fijado a HS256: sin esto, jsonwebtoken aceptaría cualquier
     // algoritmo del propio token (incluida confusión de algoritmo).
     const payload = jwt.verify(token, jwtSecret(), { algorithms: ['HS256'] }) as jwt.JwtPayload;
-    if (typeof payload.sub !== 'string') return null;
-    return { userId: payload.sub, epoch: typeof payload.epoch === 'number' ? payload.epoch : 0 };
+    if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return null;
+    const epoch = typeof payload.epoch === 'number' ? payload.epoch : 0;
+    // El identificador de las sesiones nuevas es único. Las anteriores a esta mejora
+    // conservan su validez y se identifican por sus campos firmados originales.
+    const identidad = typeof payload.jti === 'string'
+      ? ['v2', payload.sub, epoch, payload.jti]
+      : ['v1', payload.sub, epoch, payload.iat, payload.exp];
+    const hash = crypto.createHash('sha256').update(JSON.stringify(identidad)).digest('hex');
+    if (browserSessionRevoked(hash)) return null;
+    return { userId: payload.sub, epoch, hash, expiresAt: payload.exp * 1000 };
   } catch {
     return null;
+  }
+}
+
+/** Cierra solamente la sesión del navegador que hace la petición. */
+export function revokeCurrentBrowserSession(req: FastifyRequest): void {
+  if (req.authMethod !== 'cookie' || !req.authUser) return;
+  const session = verifySession(req);
+  if (session?.userId === req.authUser.id && session.epoch === req.authUser.session_epoch) {
+    revokeBrowserSession(session.hash, session.userId, session.expiresAt);
   }
 }
 
