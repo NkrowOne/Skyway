@@ -393,6 +393,7 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'team', titulo: 'Equipo', texto: 'Añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.' },
   { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
   { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
+  { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Pedir el traslado al registrador con el código del cliente. Desactivado, el traslado se pide con un presupuesto.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {

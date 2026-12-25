@@ -202,6 +202,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `RUTAS_ALOJAMIENTO` y su cuenta sale de la clave. El DNS solo se escribe en la zona
   que se llama como el dominio, y solo se elimina lo que lleva `COMENTARIO_CLIENTE`. El
   código de traslado va por correo al titular, nunca en una respuesta, y nada lo retiene.
+  Al traer un dominio (`trasladoentrada.ts`), el código del cliente va al registrador y no
+  se guarda; se añade a la cuenta sin una persona solo lo que el registrador aceptó con él.
 - **IA del proyecto** (`projectai.ts`, `routes/projectai.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.3): la clave `skai_` de
   un proyecto se emite y se renueva solo con sesión de navegador

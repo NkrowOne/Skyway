@@ -61,7 +61,7 @@ const settingsSchema = z
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     // Qué gestiona el propio cliente: claves de IA, buzones y alias, su equipo, su alojamiento y sus dominios.
     selfService: z
-      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional() })
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional() })
       .strict()
       .optional(),
   })

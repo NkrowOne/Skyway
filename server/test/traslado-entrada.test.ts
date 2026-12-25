@@ -1,0 +1,270 @@
+/**
+ * Traer a Nubimio un dominio de otro proveedor (`trasladoentrada.ts`): cuándo se
+ * pide al registrador y cuándo va con presupuesto, y que nadie consigue por aquí
+ * un dominio que no es suyo. Dondominio y Cloudflare son dobles.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[] }));
+vi.mock('../src/brandmail', async (o) => ({
+  ...(await o<object>()),
+  canSendMail: () => true,
+  sendBrandMail: async (m: any) => (falso.correos.push(m), { ok: true }),
+  notifyAdmin: async (n: any) => (falso.avisos.push(n), true),
+}));
+
+import { buildApp } from '../src/app';
+import { savePortalSettings } from '../src/brandmail';
+import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateProduct, updateWorkspace } from '../src/db';
+import { getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
+import { getQuote } from '../src/quotes';
+import { guardarAjustesRegistrador } from '../src/registrador';
+import { trasladosEntradaTick } from '../src/trasladoentrada';
+import type { UserRow, WorkspaceRow } from '../src/types';
+import { hashPassword } from '../src/util';
+
+const DAY = 86_400_000;
+const CODIGO = 'CODIGO-MUY-SECRETO-1';
+const SO = { 'sec-fetch-site': 'same-origin' };
+const dd = {
+  enCuenta: new Map<string, { status: string; tsExpir: string }>(),
+  ordenes: [] as { orden: string; params: Record<string, string> }[],
+  trasladable: true,
+  coste: '0.00',
+  fallo: '' as '' | 'red' | 'codigo' | 'todo',
+};
+const responder = (c: unknown, status = 200) => new Response(JSON.stringify(c), { status });
+const fecha = (dias: number) => new Date(Date.now() + dias * DAY).toISOString().slice(0, 10);
+
+async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(String(entrada?.url ?? entrada));
+  if (url.host === 'api.cloudflare.com') return responder({ success: false, errors: [{ message: 'not found' }] }, 404);
+  if (url.host !== 'simple-api.dondominio.net') throw new Error(`Petición inesperada: ${url.href}`);
+  const params = Object.fromEntries(new URLSearchParams(String(init.body)));
+  const orden = url.pathname.replace(/^\/|\/$/g, '');
+  dd.ordenes.push({ orden, params });
+  if (dd.fallo === 'todo') throw new TypeError('fetch failed');
+  if (orden === 'domain/checkfortransfer') return responder({ success: true, errorCode: 0, responseData: { domains: [{ name: params.domain, transferavail: dd.trasladable, transfermsg: [] }] } });
+  if (orden === 'domain/transfer') {
+    if (dd.fallo === 'red') throw new TypeError('fetch failed');
+    if (dd.fallo === 'codigo') return responder({ success: false, errorCode: 2005, errorCodeMsg: `Invalid authcode ${params.authcode}` });
+    return responder({ success: true, errorCode: 0, responseData: { billing: { total: dd.coste, currency: 'EUR' }, domains: [{ name: params.domain, status: 'transfer-init' }] } });
+  }
+  const d = dd.enCuenta.get(params.domain);
+  return d ? responder({ success: true, errorCode: 0, responseData: { name: params.domain, domainID: 7, renewable: true, ...d } }) : responder({ success: false, errorCode: 2001, errorCodeMsg: 'Domain not found' });
+}
+
+let app: FastifyInstance;
+let clave = '';
+let n = 0;
+
+function cuenta(o: { contrato?: boolean; datos?: boolean } = {}): { ws: WorkspaceRow; duena: UserRow } {
+  n += 1;
+  const ws = createWorkspaceRow(`Cuenta ${n}`, { billing_day: 1, billing_email: `cuenta${n}@cliente.test` });
+  if (o.datos !== false) updateWorkspace(ws.id, { billing_tax_id: 'A11111119', billing_address: 'Calle Mayor 1, 28001 Madrid', contact_name: 'Ana Ruiz', contact_phone: '600000000', last_billed_period_end: Date.now() });
+  if (o.contrato !== false) {
+    registrarAceptacionesLegales(ws.id, Object.fromEntries(getDocumentosLegales().map((d) => [d.id, d])) as any, { via: 'client_link', ip: '', ua: '', nombre: 'Cliente', userId: null, quoteId: null });
+  }
+  return { ws, duena: createUser(`duena${n}@cliente.test`, hashPassword('secreto123'), 'owner', ws.id) };
+}
+
+async function llamar(c: { ws: WorkspaceRow; duena: UserRow }, method: 'GET' | 'POST', payload?: object) {
+  const r = await app.inject({ method, url: `/api/portal/accounts/${c.ws.id}/traslados`, headers: { authorization: `Bearer ${clave}`, 'x-portal-user': c.duena.id }, ...(payload ? { payload } : {}) });
+  return { status: r.statusCode, json: r.json() as any, raw: r.body };
+}
+const pedir = (c: Parameters<typeof llamar>[0], dominio: string, o: object = {}) =>
+  llamar(c, 'POST', { dominio, caduca: fecha(200), codigo: CODIGO, cuotaCents: dominio.endsWith('.com') ? 2000 : 1200, titular: true, ...o });
+const pedidos = () => dd.ordenes.filter((o) => o.orden === 'domain/transfer');
+const filas = (dominio: string) => negocioAll<any>('SELECT * FROM traslados_entrada WHERE dominio = ?', dominio);
+
+beforeAll(async () => {
+  initDb();
+  vi.stubGlobal('fetch', vi.fn(fetchDoble));
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Emisor SL', taxId: 'B12345674', address: 'Calle Mayor 1', paymentTermsDays: 7 });
+  for (const d of getDocumentosLegales()) guardarDocumentoLegal(d.id, { version: '1.0', url: `https://nubimio.test/${d.id}` });
+  guardarAjustesRegistrador({ cloudflare: { accountId: '0123456789abcdef0123456789abcdef', token: 'TokenRegistradorCloudflare0123456789abcd' }, dondominio: { usuario: 'nubimio', clave: 'ClaveDondominio-secreta' } });
+  for (const [ext, price] of [['es', 1200], ['com', 2000]] as const) {
+    const p = createProduct({ name: `Dominio .${ext}`, billing_model: 'subscription', interval: 'yearly', price_cents: price, tax_rate: 21, currency: 'EUR' });
+    updateProduct(p.id, { provision: JSON.stringify({ kind: 'domain', extension: ext }) });
+  }
+  createUser('admin@entrada.test', hashPassword('secreto123'), 'admin');
+  app = buildApp();
+  await app.ready();
+  const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: SO, payload: { email: 'admin@entrada.test', password: 'secreto123' } });
+  const admin = { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...SO };
+  clave = ((await app.inject({ method: 'POST', url: '/api/portal-admin/keys', headers: admin, payload: { name: 'web' } })).json() as any).key;
+});
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await app.close();
+  closeDb();
+});
+beforeEach(() => {
+  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '' });
+  dd.enCuenta.clear();
+  negocioRun('DELETE FROM traslados_entrada');
+  falso.correos.length = 0;
+  falso.avisos.length = 0;
+  savePortalSettings({ selfService: { domains: true, transfers: true } });
+});
+
+describe('.es automático', () => {
+  it('se pide a nombre del cliente, con sus DNS y sin guardar el código; al llegar, entra con su cuota', async () => {
+    const c = cuenta();
+    const r = await pedir(c, 'Panaderia.es');
+    expect(r.status, r.raw).toBe(201);
+    expect(r.json.traslado).toMatchObject({ dominio: 'panaderia.es', estado: 'en_curso', presupuesto: null });
+    expect(pedidos()).toHaveLength(1);
+    expect(pedidos()[0].params).toMatchObject({ domain: 'panaderia.es', nameservers: 'keepns', authcode: CODIGO, ownerContactIdentNumber: 'A11111119', ownerContactEmail: c.duena.email });
+    expect(falso.avisos).toHaveLength(0);
+    expect(JSON.stringify([filas('panaderia.es'), listAudit({ limit: 100 }), r.json])).not.toContain(CODIGO);
+
+    await trasladosEntradaTick(Date.now(), true);
+    expect(filas('panaderia.es')[0].estado).toBe('en_curso');
+    dd.enCuenta.set('panaderia.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(filas('panaderia.es')[0].estado).toBe('hecho');
+    expect(listSubscriptions(c.ws.id)).toMatchObject([{ unit_cents: 1200, interval: 'yearly', started_at: Date.parse(fecha(200)) }]);
+    expect(falso.correos).toHaveLength(1);
+    expect(JSON.stringify(falso.correos[0])).toMatch(/12,00/);
+    await trasladosEntradaTick(Date.now(), true);
+    expect(falso.correos).toHaveLength(1);
+    expect(pedidos()).toHaveLength(1);
+  });
+
+  it('dos pulsaciones no piden dos traslados', async () => {
+    const c = cuenta();
+    const r = await Promise.all([pedir(c, 'doble.es'), pedir(c, 'doble.es')]);
+    expect(r.map((x) => x.status).sort()).toEqual([201, 409]);
+    expect(pedidos()).toHaveLength(1);
+  });
+
+  it('un código rechazado no deja rastro y se puede volver a pedir', async () => {
+    const c = cuenta();
+    dd.fallo = 'codigo';
+    const r = await pedir(c, 'codigo.es');
+    expect([r.status, r.json.code]).toEqual([409, 'transfer_rejected']);
+    expect(r.raw).not.toContain(CODIGO);
+    expect(filas('codigo.es')).toHaveLength(0);
+    dd.fallo = '';
+    dd.trasladable = false;
+    expect((await pedir(c, 'codigo.es')).json.code).toBe('transfer_not_allowed');
+    dd.trasladable = true;
+    expect((await pedir(c, 'codigo.es')).status).toBe(201);
+  });
+
+  it('sin respuesta del registrador no se repite ni se añade sin una persona', async () => {
+    const c = cuenta();
+    dd.fallo = 'red';
+    expect((await pedir(c, 'corte.es')).json.traslado.estado).toBe('en_curso');
+    expect(falso.avisos).toHaveLength(1);
+    dd.fallo = '';
+    expect((await pedir(c, 'corte.es')).json.code).toBe('transfer_exists');
+    dd.enCuenta.set('corte.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(listSubscriptions(c.ws.id)).toHaveLength(0);
+  });
+
+  it('a los 15 días sin llegar se avisa; si el registrador no contesta, no se da por perdido', async () => {
+    const c = cuenta();
+    await pedir(c, 'tarde.es');
+    dd.fallo = 'todo';
+    await trasladosEntradaTick(Date.now() + 16 * DAY, true);
+    expect(filas('tarde.es')[0].estado).toBe('en_curso');
+    expect(falso.correos).toHaveLength(0);
+    dd.fallo = '';
+    await trasladosEntradaTick(Date.now() + 16 * DAY, true);
+    expect(filas('tarde.es')[0].estado).toBe('fallido');
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_failed']);
+  });
+
+  it('si el registrador cobra algo, se avisa', async () => {
+    dd.coste = '6.95';
+    await pedir(cuenta(), 'coste.es');
+    expect(falso.avisos[0].subject).toContain('coste.es');
+  });
+
+  it('sin código o sin los datos del titular no se pide nada', async () => {
+    expect((await pedir(cuenta(), 'sincodigo.es', { codigo: '' })).json.code).toBe('transfer_code');
+    expect((await pedir(cuenta({ datos: false }), 'sindatos.es')).json.code).toBe('transfer_holder_data');
+    expect(pedidos()).toHaveLength(0);
+    expect([...filas('sincodigo.es'), ...filas('sindatos.es')]).toHaveLength(0);
+  });
+});
+
+describe('con presupuesto', () => {
+  it('.com: se envía con las condiciones de traslado y solo lo añade una persona', async () => {
+    const c = cuenta();
+    const r = await pedir(c, 'taller.com');
+    expect(r.status, r.raw).toBe(201);
+    expect(r.json.traslado.estado).toBe('por_aceptar');
+    const q = getQuote(r.json.traslado.presupuesto)!;
+    expect(q.status).toBe('sent');
+    expect(JSON.stringify(q)).toMatch(/Traslado del dominio \.com, con un año de renovación/);
+    expect(pedidos()).toHaveLength(0);
+    // Pagarlo no demuestra que sea suyo: aunque el dominio llegue, no se le da.
+    negocioRun("UPDATE quotes SET status = 'accepted', paid_at = 1 WHERE id = ?", q.id);
+    dd.enCuenta.set('taller.com', { status: 'active', tsExpir: fecha(500) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(listSubscriptions(c.ws.id)).toHaveLength(0);
+    expect((await llamar(c, 'GET')).json.traslados[0].estado).toBe('en_curso');
+  });
+
+  it('.es: sin contrato, con el interruptor apagado (0 €) o a punto de caducar (con su renovación)', async () => {
+    const precio = async (c: any, dominio: string, o = {}) => {
+      const r = await pedir(c, dominio, { codigo: undefined, ...o });
+      expect(r.status, r.raw).toBe(201);
+      return (getQuote(r.json.traslado.presupuesto) as any).totals?.net ?? JSON.stringify(negocioGet('SELECT lines FROM quotes WHERE id = ?', r.json.traslado.presupuesto));
+    };
+    expect(String(await precio(cuenta({ contrato: false }), 'sincontrato.es'))).toContain('unitCents\\":0');
+    expect(String(await precio(cuenta(), 'pronto.es', { caduca: fecha(20) }))).toContain('unitCents\\":1200');
+    savePortalSettings({ selfService: { domains: true, transfers: false } });
+    expect(String(await precio(cuenta(), 'apagado.es'))).toContain('unitCents\\":0');
+    expect(pedidos()).toHaveLength(0);
+  });
+
+  it('uno cancelado se puede volver a pedir', async () => {
+    const c = cuenta();
+    const a = (await pedir(c, 'otra.com')).json.traslado;
+    expect((await pedir(c, 'otra.com')).json.code).toBe('transfer_exists');
+    negocioRun("UPDATE quotes SET status = 'rejected' WHERE id = ?", a.presupuesto);
+    expect((await llamar(c, 'GET')).json.traslados[0].estado).toBe('cancelado');
+    expect((await pedir(c, 'otra.com')).status).toBe(201);
+  });
+});
+
+describe('aislado', () => {
+  it('un dominio que ya está en Nubimio no se le da a nadie, conste o no en Skyway', async () => {
+    const c = cuenta();
+    dd.enCuenta.set('nubimio.es', { status: 'active', tsExpir: fecha(300) });
+    expect((await pedir(c, 'nubimio.es')).json.code).toBe('transfer_already_here');
+    const b = cuenta();
+    await pedir(b, 'deotra.es');
+    expect((await pedir(c, 'deotra.es')).json.code).toBe('transfer_exists');
+    expect(filas('nubimio.es')).toHaveLength(0);
+    expect((await llamar(c, 'GET')).raw).not.toContain('deotra.es');
+  });
+
+  it('el presupuesto de una cuenta no impide que otra pida el mismo dominio', async () => {
+    await pedir(cuenta(), 'comun.com');
+    expect((await pedir(cuenta(), 'comun.com')).status).toBe(201);
+  });
+});
+
+describe('lo que no se admite', () => {
+  it('caducado, otra cuota, otra extensión, sin declararse titular, suspendida o con la gestión apagada', async () => {
+    const c = cuenta();
+    expect((await pedir(c, 'viejo.es', { caduca: fecha(-3) })).json.code).toBe('transfer_expired');
+    expect((await pedir(c, 'caro.es', { cuotaCents: 1 })).json.code).toBe('transfer_price');
+    expect((await pedir(c, 'casa.net')).json.code).toBe('transfer_domain');
+    expect((await pedir(c, 'no.es', { titular: false })).json.code).toBe('validation');
+    const s = cuenta();
+    negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", s.ws.id);
+    expect((await pedir(s, 'susp.es')).status).toBe(409);
+    savePortalSettings({ selfService: { domains: false, transfers: true } });
+    expect((await pedir(cuenta(), 'off.es')).json.code).toBe('self_service_disabled');
+    expect(dd.ordenes).toHaveLength(0);
+  });
+});

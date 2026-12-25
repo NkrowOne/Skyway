@@ -135,6 +135,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
+| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde }] }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado` |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
 | `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
@@ -256,6 +258,16 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   segundo SPF; los nombres de la web y del correo están reservados, y no se crea nada
   sobre un nombre en uso. Errores: `400 dns_invalid`, `409 dns_reserved`,
   `dns_name_in_use`, `dns_limit`, `dns_not_available`, `502 dns_unavailable`.
+- **Traer un dominio** (`trasladoentrada.ts`). Un .es que no caduca en 41 días y con
+  el contrato aceptado se pide a Dondominio con el código del cliente, a su nombre y
+  con los servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra
+  en su cuenta con la cuota que aceptó, desde su caducidad. El resto (todos los .com,
+  un .es que caduca pronto o sin contrato) va con un presupuesto que se envía al
+  momento y, pagado, el traslado lo hace una persona: Cloudflare no lo permite por su
+  API. El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo
+  va con presupuesto. El código de traslado nunca se guarda, se registra ni se devuelve.
+  Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida, y solo
+  se añade sin una persona lo que el registrador aceptó con el código de esa cuenta.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
   interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de

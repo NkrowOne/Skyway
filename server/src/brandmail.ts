@@ -50,6 +50,8 @@ export interface PortalSelfService {
   team: boolean;
   hosting: boolean;
   domains: boolean;
+  /** Pedir a Dondominio el traslado de un .es sin presupuesto. Apagado: el traslado va con presupuesto. */
+  transfers: boolean;
 }
 
 /** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
@@ -64,7 +66,7 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true },
+  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
 };
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
@@ -76,6 +78,7 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     team: typeof v.team === 'boolean' ? v.team : def.team,
     hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
     domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
+    transfers: typeof v.transfers === 'boolean' ? v.transfers : def.transfers,
   };
 }
 

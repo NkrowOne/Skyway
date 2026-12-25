@@ -17,6 +17,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   whatsapp_conversations: ['se_borra', 'Con sus mensajes'],
   workspace_api_keys: ['se_borra', 'Claves de IA'],
   alojamiento_keys: ['se_borra', 'Claves de alojamiento'],
+  traslados_entrada: ['se_borra', 'Dominios que traía de otro proveedor'],
   recomendaciones: ['se_borra', 'También si es el recomendado; un premio ya concedido queda sin decir de quién vino'],
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
   avisos_buzon: ['se_borra', 'Avisos de buzón casi lleno'],

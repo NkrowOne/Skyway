@@ -76,7 +76,8 @@ const AREA: Record<keyof PortalSelfService, string> = {
   mail: 'el correo',
   team: 'las personas con acceso',
   hosting: 'el alojamiento',
-  domains: 'el DNS de tus dominios',
+  domains: 'tus dominios',
+  transfers: 'los traslados de dominios',
 };
 
 /** El cliente puede gestionar esa área; si no, responde `403 self_service_disabled` y devuelve false. */

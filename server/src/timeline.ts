@@ -477,6 +477,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   portal_hosting_key_renewed: { cat: 'service', admin: 'Clave de alojamiento renovada por el cliente', cliente: fijo('Clave de alojamiento renovada') },
   portal_hosting_key_revoked: { cat: 'service', admin: 'Clave de alojamiento revocada por el cliente', cliente: fijo('Clave de alojamiento revocada') },
   portal_domain_transfer_code: { cat: 'account', admin: 'Código de traslado del dominio pedido por el cliente', cliente: fijo('Código de traslado del dominio solicitado') },
+  portal_domain_transfer_in: { cat: 'account', admin: 'Traslado de un dominio a Nubimio pedido por el cliente', cliente: fijo('Traslado de un dominio a Nubimio solicitado') },
   portal_dns_created: { cat: 'account', admin: 'Registro DNS añadido por el cliente', cliente: fijo('Registro DNS añadido') },
   portal_dns_deleted: { cat: 'account', admin: 'Registro DNS eliminado por el cliente', cliente: fijo('Registro DNS eliminado') },
   portal_member_created: {
@@ -1214,6 +1215,8 @@ export const TIPO_CORREO: Record<string, string> = {
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
   access_alojamiento: 'clave de alojamiento',
+  domain_transferred_in: 'dominio trasladado a Nubimio',
+  domain_transfer_failed: 'traslado de dominio sin completar',
   access_traslado: 'código de traslado del dominio',
   assistant_usage: 'uso del asistente con IA',
   invite: 'invitación al panel',

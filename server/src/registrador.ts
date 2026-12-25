@@ -52,6 +52,8 @@ import {
   dominioEnCuentaDd,
   estaEnCuentaDd,
   registrarDd,
+  trasladableDd,
+  trasladarDd,
   renovacionManualDd,
   nameserversDd,
   ponerNameserversDd,
@@ -838,6 +840,30 @@ export async function buscarEnRegistradores(dominio: string): Promise<DominioEnC
     const enDd = dd ? await dominioEnCuentaDd(dd, d) : null;
     return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia } : null;
   } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Pide a Dondominio el traslado de un .es del cliente, a su nombre y con sus
+ * servidores DNS actuales. No se repite: si no contesta después de pedirlo, lanza
+ * `en_curso`, porque puede estar hecho. El código no se guarda ni sale en un error.
+ */
+export async function trasladarADondominio(i: { dominio: string; codigo: string; titular: Titular }): Promise<{ costeCents: number | null }> {
+  const d = limpiar(i.dominio);
+  if (extensionDe(d) !== 'es' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .es.', 'no_disponible', false);
+  const dd = ddConfigurado();
+  let trasladable: boolean;
+  try {
+    trasladable = await trasladableDd(dd, d);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+  if (!trasladable) throw new RegistradorError('El registrador no admite el traslado de este dominio.', 'no_disponible', false);
+  try {
+    return await trasladarDd(dd, { dominio: d, codigo: i.codigo, titular: aTitularDd(i.titular) });
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha pedido.', 'en_curso', false);
     throw errorDeProveedor(e);
   }
 }

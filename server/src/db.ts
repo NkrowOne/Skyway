@@ -59,6 +59,7 @@ import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { admitirBuzonDeClientes } from './captacionesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
+import { crearEsquemaTraslados } from './trasladosesquema';
 import { crearEsquemaAlojamiento } from './alojamientoesquema';
 import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
@@ -1236,6 +1237,8 @@ export function initDb(): void {
   crearEsquemaAgentes(db);
   // Claves `skl_` de alojamiento de los clientes (`alojamientoesquema.ts`).
   crearEsquemaAlojamiento(db);
+  // Dominios que los clientes traen de otro proveedor (`trasladosesquema.ts`).
+  crearEsquemaTraslados(db);
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).

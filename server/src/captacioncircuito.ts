@@ -223,15 +223,16 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
 /**
  * El dominio que el cliente traslada a Nubimio paga la misma cuota anual que uno
  * nuevo, con el precio del catálogo pero sin su producto, que compraría otro. Un
- * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque.
+ * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque, salvo
+ * que caduque pronto: entonces el traslado también lo renueva.
  */
-function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null): QuoteLineInput {
+export function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null, conRenovacion = extension === 'com'): QuoteLineInput {
   if (!extension) throw new QuoteError(400, 'falta_extension', 'Elige si el dominio que se traslada termina en .es o en .com: cada uno tiene su precio.');
   const dominio = productoDominio(activos, extension);
   if (!dominio || dominio.interval !== 'yearly') throw catalogoIncompleto(`Falta en el catálogo la cuota anual de los dominios .${extension}.`);
   const anual = `${comoEnElTexto(dominio.price_cents)} + IVA al año`;
-  return extension === 'com'
-    ? { label: `${LINEA_TRASLADO} .com, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
+  return conRenovacion
+    ? { label: `${LINEA_TRASLADO} .${extension}, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
     : { label: `${LINEA_TRASLADO} .es`, description: `${anual}, a partir de la fecha de caducidad actual del dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
 }
 
