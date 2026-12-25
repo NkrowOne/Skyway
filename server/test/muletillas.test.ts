@@ -51,6 +51,7 @@ const MULETILLAS: { patron: RegExp; alternativa: string }[] = [
   { patron: /(?<![\p{L}])p[ií]d(?:e|a)(?:lo|la|los|las|nos|me|sela|selo)(?![\p{L}])/giu, alternativa: '«solicítalo», «puedes solicitarlo»' },
   { patron: /(?<![\p{L}])(?:pide|pedir|pides|pida|pedida|pedido(?=\s+el))\s+(?:(?:un|una|otro|otra|el|la|tu|los|las)\s+)?(?:copia|presupuesto|cambios?|ajustes|enlace|código|traslado|ayuda|revisión)(?![\p{L}])/giu, alternativa: '«solicitar»: «Solicitar una copia», «Solicitar presupuesto»' },
   { patron: /(?<![\p{L}])no\s+va\s+(?:en|incluid[oa]|dentro)(?![\p{L}])/giu, alternativa: '«no incluye», «no está incluido»' },
+  { patron: /(?<![\p{L}])(?:sigue|siguen|seguirá|seguirán)\s+su\s+curso(?![\p{L}])/giu, alternativa: '«se tramitará», «continúa en tramitación»' },
   {
     // Títulos de pantallas e informes: nunca empiezan por «quién», «qué», «cuándo», «dónde», «cómo»…
     // Las preguntas completas («¿…?») no cuentan; las excepciones, en `TITULOS_ADMITIDOS`.
