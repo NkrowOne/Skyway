@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, ExternalLink } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CircleAlert, CircleHelp, Clock, ExternalLink, Undo2, XCircle, type LucideIcon } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { CLAVE_PENDIENTES } from '../components/pendientes/tipos';
 import { Button, CopyButton, EmptyState, ErrorState, PageHeader, Skeleton, StatusBadge } from '../components/ui';
@@ -15,15 +15,21 @@ import { cx, fmtDateTime, timeAgo } from '../utils';
  * huella: si algo cambia mientras tanto, no se ejecuta (`docs/FUNCIONALIDAD.md` §7.2.4).
  */
 
-const ESTADO: Record<Aprobacion['estado'], { tone: 'ok' | 'warn' | 'err' | 'neutral'; label: string }> = {
-  pendiente: { tone: 'warn', label: 'Por aprobar' },
-  ejecutando: { tone: 'warn', label: 'Sin confirmar' },
-  hecha: { tone: 'ok', label: 'Hecha' },
-  fallida: { tone: 'err', label: 'No completada' },
-  rechazada: { tone: 'neutral', label: 'Rechazada' },
-  retirada: { tone: 'neutral', label: 'Retirada' },
-  caducada: { tone: 'neutral', label: 'Caducada' },
+const ESTADO: Record<Aprobacion['estado'], { tone: 'ok' | 'warn' | 'err' | 'neutral'; label: string; icono: LucideIcon }> = {
+  pendiente: { tone: 'warn', label: 'Por aprobar', icono: Clock },
+  ejecutando: { tone: 'warn', label: 'Sin confirmar', icono: CircleHelp },
+  hecha: { tone: 'ok', label: 'Aprobada', icono: CheckCircle2 },
+  fallida: { tone: 'err', label: 'No completada', icono: CircleAlert },
+  rechazada: { tone: 'err', label: 'Rechazada', icono: XCircle },
+  retirada: { tone: 'neutral', label: 'Retirada', icono: Undo2 },
+  caducada: { tone: 'neutral', label: 'Caducada', icono: Clock },
 };
+
+function Estado({ estado }: { estado: Aprobacion['estado'] }) {
+  const { tone, label, icono: Icono } = ESTADO[estado];
+  return <StatusBadge pill dot={false} tone={tone} label={<><Icono size={12} aria-hidden /> {label}</>} />;
+}
+
 const CLAVE = ['aprobaciones'];
 const mensaje = (e: unknown): string => (e instanceof ApiError || e instanceof Error ? e.message : 'Ha ocurrido un error inesperado.');
 
@@ -88,8 +94,8 @@ function Filas({ items, elegida, onAbrir }: { items: Aprobacion[]; elegida: stri
           >
             <span className="line-clamp-2 min-w-0 break-words text-sm font-medium">{a.titulo}</span>
             <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-sub">
-              <span className="min-w-0 truncate">{timeAgo(a.decididaEn ?? a.creadaEn)}</span>
-              {a.estado !== 'pendiente' && <StatusBadge tone={ESTADO[a.estado].tone} label={ESTADO[a.estado].label} />}
+              <span className="min-w-0 truncate">{[timeAgo(a.decididaEn ?? a.creadaEn), a.nota].filter(Boolean).join(' · ')}</span>
+              {a.estado !== 'pendiente' && <Estado estado={a.estado} />}
             </span>
           </button>
         </li>
@@ -142,7 +148,7 @@ function Detalle({ id, onVolver }: { id: string; onVolver: (() => void) | null }
         <div className="space-y-5 p-5">
           <header className="flex flex-wrap items-start justify-between gap-3">
             <h2 className="min-w-0 flex-1 basis-64 break-words text-lg font-semibold">{a.titulo}</h2>
-            <StatusBadge tone={ESTADO[a.estado].tone} label={ESTADO[a.estado].label} />
+            <Estado estado={a.estado} />
           </header>
           {a.ficha && <Ficha f={a.ficha} />}
           {a.nota && (
@@ -220,7 +226,7 @@ function Ficha({ f }: { f: FichaAprobacion }) {
         </dl>
       )}
       {/* Aislado: sin programas, sin formularios y sin acceso al panel. */}
-      {f.previa && <iframe title="Vista previa del correo" sandbox="" srcDoc={f.previa} className="h-[56vh] w-full rounded-lg border border-line bg-white" />}
+      {f.previa && <iframe title="Vista previa del correo" sandbox="" srcDoc={f.previa} className="h-[min(36vh,420px)] w-full rounded-lg border border-line bg-white" />}
     </>
   );
 }
