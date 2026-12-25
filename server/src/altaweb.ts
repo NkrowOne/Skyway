@@ -577,7 +577,7 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
         buzonesDe(q, tipo),
         lineaDominio?.extension ?? null,
       );
-      if (creada === 1) evento(id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
+      if (creada === 1) evento(id, 'creada', `Alta creada ${q.deposit_invoice_id ? 'tras el cobro' : 'al aceptar el presupuesto, sin importe inicial'}: ${conDominio ? 'Nubimio compra el dominio' : 'falta saber si el cliente tiene dominio'}.`);
     });
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
@@ -2305,6 +2305,12 @@ async function correoAviso(a: AltaRow, recordatorio: boolean): Promise<void> {
   );
 }
 
+/** Un presupuesto sin importe inicial no tiene factura: no hay ningún pago que agradecer. */
+function recibido(a: AltaRow): string {
+  const pagado = [a.quote_id, a.extra_quote_id].some((id) => id && getQuote(id)?.deposit_invoice_id);
+  return pagado ? 'Hemos recibido tu pago.' : 'Has aceptado el presupuesto.';
+}
+
 async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> {
   const enlace = enlaceAlta(a);
   const pre = recordatorio ? 'Recordatorio: ' : '';
@@ -2318,7 +2324,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
     const pago = perdido
       // Las condiciones le dejan elegir otro o pedir la devolución: se ofrecen siempre las dos (Legal, 22-12-2026).
       ? `El dominio que elegiste, ${perdido.nombre}, ${perdido.motivo}. No se ha comprado. Puedes elegir otro, y el importe que ya has pagado se aplicará a él, o ${supportEmail() ? `escribirnos a ${supportEmail()}` : 'responder a este correo'} para que te devolvamos el importe del dominio.`
-      : 'Hemos recibido tu pago.';
+      : recibido(a);
     const vuelta = vueltasDeEleccion(a);
     const titulo = perdido ? `Elige otro dominio para tu ${conWeb ? 'web' : 'correo'}` : `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`;
     await enviarImprescindible(
@@ -2364,7 +2370,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         preheader: 'El primer paso para activar tu correo profesional.',
         heading: 'Indica el dominio de tu correo',
         paragraphs: [
-          'Hemos recibido tu pago. Para activar tu correo profesional, necesitamos saber en qué dominio lo utilizarás (por ejemplo, tunegocio.es).',
+          `${recibido(a)} Para activar tu correo profesional, necesitamos saber en qué dominio lo utilizarás (por ejemplo, tunegocio.es).`,
           'Este paso no cambia nada en tu dominio ni en el correo que ya tengas. Después te indicaremos los siguientes, en orden. Si no tienes dominio, en la misma página puedes solicitar uno nuevo.',
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
@@ -2382,7 +2388,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       preheader: 'Indica en qué dirección se publicará tu web.',
       heading: '¿Tienes ya un dominio?',
       paragraphs: [
-        'Hemos recibido tu pago. Para publicar tu web y activar tu correo profesional, necesitamos saber en qué dirección se publicarán.',
+        `${recibido(a)} Para publicar tu web y activar tu correo profesional, necesitamos saber en qué dirección se publicarán.`,
         'Si ya tienes un dominio (por ejemplo, tunegocio.es), indícalo y te enviaremos los registros que debes añadir. Si no lo tienes, podemos registrar uno a tu nombre.',
       ],
       details: [{ label: 'Negocio', value: a.negocio }],
