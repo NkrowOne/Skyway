@@ -25,7 +25,7 @@ import { buildApp } from '../src/app';
 import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
-import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog, motivoDeEnvio } from '../src/correo';
+import { MAIL_SETTING, ajustarEsperaReintentoMailway, confirmacionEnvioAutomatico, deliverMail, listMailLog, motivoDeEnvio } from '../src/correo';
 import { construirMime } from '../src/mailer';
 import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
@@ -276,6 +276,45 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[0].headers.get('idempotency-key')).toBe(envio.llamadas[1].headers.get('idempotency-key'));
     expect(smtp.enviados).toHaveLength(1);
     expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'sent' });
+  });
+
+  it('un aviso durable no cambia a SMTP ante respuesta ambigua, ni registra aceptación falsa', async () => {
+    const inicio = vi.fn();
+    const clave = 'aviso-sintetico-incierto';
+    envio.respuesta = () => jsonResp(503, { error: 'Sin confirmación' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: inicio })).toMatchObject({ ok: false, incierto: true });
+    expect(inicio).toHaveBeenCalledTimes(1);
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+    expect(confirmacionEnvioAutomatico(clave)).toBeNull();
+    expect(JSON.stringify(ultimoLog())).not.toContain(clave);
+  });
+
+  it('conflicto de idempotencia no demuestra ausencia de entrega', async () => {
+    envio.respuesta = () => jsonResp(409, { code: 'idempotency_in_progress', error: 'Otro intento en curso' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: 'en-curso', antesDeEnviar: () => undefined })).toMatchObject({ ok: false, incierto: true });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+  });
+
+  it('un aviso durable con rechazo inequívoco usa respaldo y registra confirmación de su clave', async () => {
+    const inicio = vi.fn();
+    const clave = 'aviso-sintetico-confirmado';
+    envio.respuesta = () => jsonResp(200, { id: 'm', status: 'failed', error: 'Rechazado antes del envío' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: inicio })).toEqual({ ok: true, transport: 'smtp' });
+    expect(inicio).toHaveBeenCalledTimes(1);
+    expect(smtp.enviados).toHaveLength(1);
+    expect(confirmacionEnvioAutomatico(clave)).toEqual(expect.any(Number));
+    expect(confirmacionEnvioAutomatico('otro')).toBeNull();
+    expect(JSON.stringify(ultimoLog())).not.toContain(clave);
+  });
+
+  it('si no se pudo registrar la reserva durable no se intenta transportar', async () => {
+    const r = await deliverMail(mensaje, { kind: 'test', idempotencyKey: 'reserva-error', antesDeEnviar: () => { throw new Error('reserva perdida'); } });
+    expect(r).toMatchObject({ ok: false, incierto: false });
+    expect(envio.llamadas).toHaveLength(0);
+    expect(smtp.enviados).toHaveLength(0);
+    expect(confirmacionEnvioAutomatico('reserva-error')).toBeNull();
   });
 
   it('error de red: respaldo por SMTP; con el respaldo desactivado, falla', async () => {

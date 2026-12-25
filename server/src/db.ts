@@ -5954,6 +5954,10 @@ function ensureMailSchema(): void {
   `);
   // Cuándo volvió sin entregar un correo que había salido bien (correosdevueltos.ts).
   ensureColumn('mail_log', 'devuelto_at', 'INTEGER');
+  // Prueba positiva de envío para los trabajos automáticos con seguimiento.
+  // Se guarda una huella, no la clave de la operación ni el cuerpo.
+  ensureColumn('mail_log', 'operacion_hash', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_mail_log_operacion ON mail_log(operacion_hash) WHERE operacion_hash IS NOT NULL');
 }
 
 // ---------- Registro de actividad por cuenta y servidores ----------
@@ -6785,8 +6789,9 @@ export function revokeCaptacionKey(keyId: string): boolean {
  * web y el correo por impago (`corteimpago.ts`).
  *
  * - `recordatorios_renovacion`: UNA fila por cuenta, fecha de renovación y
- *   aviso (30 o 7 días antes). La clave única hace que cada recordatorio salga
- *   una sola vez aunque el ciclo pase cien veces o se reinicie a mitad.
+ *   aviso (30 o 7 días antes). La clave única reserva la tarea; una marca
+ *   de inicio y el registro de aceptación permiten recuperarla sin repetir
+ *   un envío cuyo resultado no se pueda confirmar.
  * - `cortes_impago`: lo que el impago o el fin del contrato tienen pendiente en
  *   una cuenta fuera de la base de datos (parar la web, suspender el correo o deshacerlo).
  *   Docker y Mailway pueden no estar: el trabajo se guarda y se reintenta en el
@@ -6893,6 +6898,9 @@ function ensureRenovacionesSchema(): void {
   // Reactivada tras el pago: desde cuándo se debe al cliente el correo que se lo dice (NULL, ninguno; al volver todo se pone esa hora) y su último intento.
   ensureColumn('cortes_impago', 'vuelta_at', 'INTEGER');
   ensureColumn('cortes_impago', 'vuelta_intento_at', 'INTEGER');
+  // Los registros anteriores no distinguen reserva de intento: -1 significa
+  // incierto histórico; las reservas nuevas insertan NULL antes del transporte.
+  ensureColumn('recordatorios_renovacion', 'envio_iniciado_at', 'INTEGER DEFAULT -1');
   // El correo de `mail_log` con el que salió el aviso: si vuelve sin entregar, el corte espera (avisosimpago.ts).
   ensureColumn('avisos_impago', 'correo_id', 'TEXT');
   // La única dirección del cliente es un buzón de su cuenta, y está cerrado: el aviso no se puede enviar.
