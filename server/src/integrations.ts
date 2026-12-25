@@ -44,6 +44,7 @@ import {
   updateService,
   writeManagedEnv,
 } from './db';
+import { nombreVolumenLibre } from './deploy/arreglos';
 import { triggerDeploy } from './deploy/deployer';
 import { parseGithubSlug } from './github/client';
 import { resolveGitToken } from './github/resolve';
@@ -68,7 +69,7 @@ import {
 import { MailMode, MailRole, mailValue } from './mailenv';
 import { MailwayDomain, MailwayError, MailwayInfo, MailwayMailbox, MailwaySummary, createMailbox, getInfo, mailwayConfigured } from './mailway';
 import { dominioPrincipal } from './dominioprincipal';
-import { manifestEngines, manifestMailMode, manifestWantsMail, reservedManifestVar } from './manifest';
+import { DB_SOURCES, DbSource, manifestEngines, manifestMailMode, manifestWantsMail, reservedManifestVar } from './manifest';
 import { managedUnchanged, envStateOf, EnvState, writeDecision } from './managedenv';
 import { markManualAction } from './monitor';
 import { adviseNeeds, detectNeedsFromGithub } from './needs';
@@ -95,7 +96,7 @@ export interface PlanVar {
 }
 
 export interface PlanResource {
-  /** Motor (`postgres`, `redis`…) o `mail`. */
+  /** Motor (`postgres`, `redis`…), `mail` o `volumes`. */
   key: string;
   label: string;
   /** Crear el recurso (una base nueva, un buzón nuevo) o reutilizar el que ya hay. */
@@ -106,6 +107,8 @@ export interface PlanResource {
   status: PlanStatus;
   reason: string | null;
   evidence: string | null;
+  /** Solo en `volumes`: las carpetas que pide el manifiesto y el servicio aún no conserva. */
+  folders?: string[];
   /** Quien consulta el plan puede aprobar este recurso (bases: acceso al proyecto; correo: gestionarlo). */
   canApprove: boolean;
   /**
@@ -122,7 +125,7 @@ export interface IntegrationPlan {
   manifestError: string | null;
   resources: PlanResource[];
   vars: PlanVar[];
-  /** Variables privilegiadas por aplicar: necesitan que alguien las apruebe. */
+  /** Variables (y carpetas de `volumes`) privilegiadas por aplicar: necesitan que alguien las apruebe. */
   pendingApproval: string[];
   /** Quien consulta el plan puede aprobar todo lo pendiente (ver `PlanResource.canApprove`). */
   canApprove: boolean;
@@ -389,9 +392,9 @@ export function buildPlan(opts: {
           // La referencia apunta a `PUBLIC_URL`, que lleva el dominio principal
           // (`dominioPrincipal`); aquí solo importa que haya alguno.
           harmless(name, 'self.public_url', dominioPrincipal(target.domains) ? selfRef : null, selfRef, SIN_DOMINIO);
-        } else if (entry.from === 'postgres.url' || entry.from === 'redis.url') {
-          const engine = entry.from.split('.')[0];
-          dbWants.push({ name, engine, refVar: getTemplate(engine)!.conn.main, evidence: `${needs.manifestFile}: ${name}` });
+        } else if (entry.from in DB_SOURCES) {
+          const { engine, role } = DB_SOURCES[entry.from as DbSource];
+          dbWants.push({ name, engine, refVar: getTemplate(engine)!.conn[role]!, evidence: `${needs.manifestFile}: ${name}` });
         }
         // Las de correo se resuelven abajo, todas juntas.
       } else if ('generate' in entry) {
@@ -499,6 +502,33 @@ export function buildPlan(opts: {
       // La misma regla que crear la base a mano (POST …/services) o escribir la
       // referencia en Variables: acceso al proyecto, que ya exigen las rutas, y
       // el módulo y la cuota, que ya bloquean el recurso arriba.
+      canApprove: !!user,
+      confirmation: null,
+    });
+  }
+
+  // Carpetas que se conservan: una vez creadas, quitarlas del manifiesto no las
+  // elimina (tienen datos); eso lo hace una persona en los ajustes del servicio.
+  const wantedFolders = manifest?.integrations?.volumes ?? [];
+  if (wantedFolders.length > 0) {
+    const cfg = service.config as GitConfig;
+    const mounted = new Set((cfg.volumes ?? []).map((v) => v.containerPath.replace(/\/+$/, '')));
+    const folders = wantedFolders.filter((f) => !mounted.has(f));
+    // La misma regla que al guardar los ajustes: varias copias no pueden escribir en el mismo volumen.
+    const block =
+      folders.length > 0 && (cfg.replicas ?? 1) > 1
+        ? 'El servicio tiene varias réplicas y no pueden compartir una carpeta persistente: deja una sola réplica y vuelve a aplicar el plan.'
+        : null;
+    plan.resources.push({
+      key: 'volumes',
+      label: 'Carpetas persistentes',
+      action: folders.length > 0 ? 'create' : 'reuse',
+      target: wantedFolders.join(', '),
+      mode: null,
+      status: block ? 'blocked' : folders.length > 0 ? 'apply' : 'done',
+      reason: block,
+      evidence: `${needs.manifestFile}: integrations.volumes`,
+      folders,
       canApprove: !!user,
       confirmation: null,
     });
@@ -617,8 +647,11 @@ export function buildPlan(opts: {
     }
   }
 
-  plan.pendingApproval = plan.vars.filter((v) => v.privileged && v.status === 'apply').map((v) => v.name);
   const pendingResources = plan.resources.filter((r) => r.status === 'apply');
+  plan.pendingApproval = [
+    ...plan.vars.filter((v) => v.privileged && v.status === 'apply').map((v) => v.name),
+    ...pendingResources.flatMap((r) => r.folders ?? []),
+  ];
   plan.canApprove = !!user && pendingResources.every((r) => r.canApprove);
   plan.fingerprint = planFingerprint(plan);
   return plan;
@@ -661,7 +694,7 @@ function confirmacionCorreo(
 function planFingerprint(plan: IntegrationPlan): string {
   const resources = plan.resources
     .filter((r) => r.status === 'apply')
-    .map((r) => [r.key, r.action, r.target, r.mode, r.confirmation !== null])
+    .map((r) => [r.key, r.action, r.target, r.mode, r.confirmation !== null, ...(r.folders ? [r.folders] : [])])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const vars = plan.vars
     .filter((v) => v.privileged && v.status === 'apply')
@@ -700,7 +733,7 @@ export async function planWithMail(opts: {
 // ---------- aplicación ----------
 
 export interface ApplyResult {
-  /** Variables escritas. */
+  /** Variables escritas y carpetas que pasan a conservarse. */
   applied: string[];
   /** Privilegiadas por aprobar (quien aplica no gestiona el proyecto, o se han omitido). */
   pending: string[];
@@ -817,7 +850,7 @@ async function applyPlanLocked(opts: ApplyOptions): Promise<{ result: ApplyResul
   result.applied.push(...Object.keys(harmless));
 
   // Lo privilegiado: bases de datos.
-  for (const res of plan.resources.filter((r) => r.key !== 'mail')) {
+  for (const res of plan.resources.filter((r) => r.key !== 'mail' && r.key !== 'volumes')) {
     const vars = plan.vars.filter((v) => v.resource === res.key && v.status === 'apply');
     if (vars.length === 0) continue;
     if (!approved(res.key)) {
@@ -843,6 +876,20 @@ async function applyPlanLocked(opts: ApplyOptions): Promise<{ result: ApplyResul
     }
     writeManagedEnv(service.id, entries);
     result.applied.push(...Object.keys(entries));
+  }
+
+  // Lo privilegiado: carpetas persistentes. No abre nada de otros, pero ocupa
+  // disco y cambia cómo se despliega el servicio: lo aprueba una persona.
+  const volumes = plan.resources.find((r) => r.key === 'volumes');
+  if (volumes?.status === 'apply' && volumes.folders) {
+    if (approved('volumes')) {
+      addFolders(project, service.id, volumes.folders);
+      result.applied.push(...volumes.folders);
+    } else {
+      result.pending.push(...volumes.folders);
+    }
+  } else if (volumes?.status === 'blocked') {
+    result.blocked.push({ name: volumes.label, reason: volumes.reason! });
   }
 
   // Lo privilegiado: correo.
@@ -900,6 +947,19 @@ async function applyPlanLocked(opts: ApplyOptions): Promise<{ result: ApplyResul
   return { result, plan: after };
 }
 
+/** Añade los volúmenes a la config, con el nombre que les daría el panel (releyendo la fila para no pisar otros ajustes). */
+function addFolders(project: ProjectRow, serviceId: string, folders: string[]): void {
+  const fresh = getService(serviceId);
+  if (!fresh || fresh.type !== 'git') return;
+  const cfg = fresh.config as GitConfig;
+  const volumes = [...(cfg.volumes ?? [])];
+  for (const containerPath of folders) {
+    if (volumes.some((v) => v.containerPath === containerPath)) continue;
+    volumes.push({ name: nombreVolumenLibre(project.slug, fresh.slug, new Set(volumes.map((v) => v.name))), containerPath });
+  }
+  updateService(fresh.id, fresh.name, { ...cfg, volumes });
+}
+
 /** Guarda en la config del servicio lo pendiente de aprobar (releyendo la fila para no pisar otros ajustes). */
 function savePending(serviceId: string, pending: string[]): void {
   const fresh = getService(serviceId);
@@ -949,7 +1009,7 @@ export function reconcileOnDeploy(service: ServiceRow, cfg: GitConfig, log: (lin
     const recursos = plan.resources.filter((r) => r.status === 'apply').map((r) => r.label);
     log(
       `⚠ ${needs.manifestFile} solicita cambios que requieren aprobación (${recursos.join(', ')}: ${pending.join(', ')}). ` +
-        'El despliegue continúa con los elementos ya aprobados. Apruébalos en Variables → Integraciones: las bases de datos, cualquiera con ' +
+        'El despliegue continúa con los elementos ya aprobados. Apruébalos en Variables → Integraciones: las bases de datos y las carpetas, cualquiera con ' +
         'acceso al proyecto; el correo, quien gestiona el proyecto.',
     );
   }

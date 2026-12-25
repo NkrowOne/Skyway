@@ -158,7 +158,9 @@ export interface PlanResource {
   status: PlanStatus;
   reason: string | null;
   evidence: string | null;
-  /** Quien mira puede aprobarlo: las bases, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
+  /** Solo en `volumes`: carpetas que faltan por conservar. */
+  folders?: string[];
+  /** Quien mira puede aprobarlo: las bases y las carpetas, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
   canApprove: boolean;
   /** Lo que hay que confirmar expresamente para aprobarlo (reutilizar un buzón que ya existe), o null. */
   confirmation: string | null;
