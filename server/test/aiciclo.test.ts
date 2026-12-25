@@ -25,6 +25,10 @@ describe('fuentes de ciclo de vida',()=>{
     expect(r.find(x=>x.model==='gpt-4.1-2025-04-14')).toBeTruthy();
     expect(r.find(x=>x.model==='gpt-5')?.estado).toBe('retirado');
   });
+  it('OpenAI conserva el primer plazo si un ID se publica para varias superficies',()=>{
+    const md=openai.replace('\n\n## Past', '\n| Jan 20, 2027 | `gpt-4o-mini-transcribe` | Deprecated | `gpt-live-transcribe` | Jul 20, 2026 |\n| Feb 26, 2027 | `gpt-4o-mini-transcribe` | Deprecated | `gpt-transcribe` | Aug 26, 2026 |\n\n## Past');
+    expect(interpretarCiclo('openai',md)?.find(a=>a.model==='gpt-4o-mini-transcribe')).toMatchObject({fecha:'2027-01-20',estado:'anunciado'});
+  });
   it('Anthropic no trata un plazo mínimo de un modelo activo como retirada',()=>{
     expect(interpretarCiclo('anthropic',anthropic)?.filter(a=>a.estado!=='vigente')).toEqual([{model:'claude-opus-4-5-20251101',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']}]);
   });

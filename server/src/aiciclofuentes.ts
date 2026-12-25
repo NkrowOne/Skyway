@@ -38,6 +38,14 @@ export function interpretarCiclo(provider: AiProvider, md: string): AvisoCiclo[]
   const out = new Map<string,AvisoCiclo>();
   const agregar = (model: string, estado: EstadoCiclo, dia: string | null, reemplazos: string[]) => {
     if (!idValido(model)) return;
+    const previo=out.get(model);
+    // OpenAI puede publicar el mismo ID para distintas superficies/API. Sin
+    // evidencia de qué superficie usa cada servicio, conservamos el primer
+    // plazo publicado (no retrasamos el aviso al leer una segunda fila).
+    if (provider==='openai' && previo?.fecha && dia) {
+      if (previo.fecha<dia || (previo.fecha===dia && previo.estado==='retirado' && estado!=='retirado')) return;
+      if (previo.fecha===dia) reemplazos=[...new Set([...previo.reemplazos,...reemplazos])];
+    }
     out.set(model,{model, estado, fecha:dia,reemplazos:reemplazos.filter((s)=>s!==model).slice(0,5)});
   };
   if (provider === 'openai') {
