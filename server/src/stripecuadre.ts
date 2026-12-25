@@ -63,9 +63,11 @@ export async function completarCuadre(cobro: StripeCobroRow, secret = getStripeS
   if (!secret || cobro.fee_cents !== null) return cobro.fee_cents !== null;
   if (!ID_RE.test(cobro.session_id)) return false;
   try {
-    const q = new URLSearchParams({ 'expand[]': 'payment_intent.latest_charge.balance_transaction' });
-    const s = await getStripe(secret, `/checkout/sessions/${encodeURIComponent(cobro.session_id)}?${q.toString()}`);
-    const pi = s?.payment_intent;
+    // El cobro de una renovación con la tarjeta guardada no tiene sesión: su referencia es el propio pago.
+    const directo = cobro.session_id.startsWith('pi_');
+    const q = new URLSearchParams({ 'expand[]': `${directo ? '' : 'payment_intent.'}latest_charge.balance_transaction` });
+    const s = await getStripe(secret, `/${directo ? 'payment_intents' : 'checkout/sessions'}/${encodeURIComponent(cobro.session_id)}?${q.toString()}`);
+    const pi = directo ? s : s?.payment_intent;
     const charge = pi && typeof pi === 'object' ? pi.latest_charge : null;
     const bt = charge && typeof charge === 'object' ? charge.balance_transaction : null;
     if (!bt || typeof bt !== 'object' || entero(bt.fee) === null || entero(bt.net) === null) {

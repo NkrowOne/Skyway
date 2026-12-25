@@ -9,6 +9,7 @@ import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
+import { crearEsquemaTarjetaGuardada } from './tarjetaguardadaesquema';
 import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -1261,6 +1262,8 @@ export function initDb(): void {
   crearEsquemaGastos(db);
   // Recomendaciones entre clientes (esquema en `recomendacionesesquema.ts`).
   crearEsquemaRecomendaciones(db);
+  // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
+  crearEsquemaTarjetaGuardada(db);
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).

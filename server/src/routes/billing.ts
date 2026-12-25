@@ -65,6 +65,9 @@ import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { importe as importeStripe } from '../stripeavisos';
+import { cobroPrevisto } from '../cobroprevisto';
+import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
+import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, sesionCompletada, tarjetaDeSesionPedida } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -707,10 +710,13 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
   // Una rectificativa, o una factura ya cobrada o saldada, no se paga: sin formas de pago ni botón.
   const pendiente = pendienteDeFactura(getInvoice(inv.id) ?? inv);
   const aPagar = pendiente > 0 && inv.invoice_type !== 'rectificativa';
-  const transferencia = aPagar && !!profile.iban;
+  // Si se va a cobrar con la tarjeta guardada, no se le pide que pague.
+  const prevision = aPagar ? cobroPrevisto(getInvoice(inv.id) ?? inv) : null;
+  const cargo = prevision?.estado === 'previsto' ? prevision : null;
+  const transferencia = aPagar && !cargo && !!profile.iban;
   const retirado = aPagar ? cobrosRetiradosDe(inv.id).at(-1) : undefined;
   // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
-  const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
+  const tarjeta = aPagar && !cargo && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
   const rectificativa = inv.invoice_type === 'rectificativa';
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
@@ -735,7 +741,9 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
           ? textoCobroRetirado(inv, retirado, dinero(pendiente), vencimiento, transferencia ? 'transferencia' : tarjeta ? 'tarjeta' : null)
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
-              tarjeta && transferencia
+              cargo
+                ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No tienes que hacer nada.`
+                : tarjeta && transferencia
                 ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
                 : tarjeta
                   ? 'Puedes pagarla con tarjeta desde el enlace de pago.'
@@ -750,7 +758,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
         ...(opts.pago && inv.paid_at ? [{ label: 'Fecha del pago', value: fechaCorreo(inv.paid_at) }] : []),
         ...(forma ? [{ label: 'Forma de pago', value: forma }] : []),
         ...(aPagar && pendiente !== inv.total_cents ? [{ label: 'Pendiente de pago', value: dinero(pendiente) }] : []),
-        ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
+        ...(aPagar && !cargo && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
         ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
         // El titular de la cuenta junto al IBAN: el banco del cliente lo comprueba.
         ...(transferencia && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
@@ -1419,6 +1427,8 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
       });
       break;
   }
+  // Si el cliente guardó su tarjeta al pagar, se lee en segundo plano.
+  if (outcome.result === 'pagada' || outcome.result === 'ya_pagada') sesionCompletada(sessionId);
   if (outcome.result === 'importe_no_cuadra') {
     // Hay dinero cobrado que no se ha imputado: no se ofrece otro pago con
     // tarjeta hasta que la administración lo resuelva.
@@ -1670,19 +1680,28 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
       const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
+      // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
+      const renovacion = vence !== null ? precioDeRenovacion(sub, precioDeHoy(sub, product.price_cents, discountPct), vence) : null;
+      const retenido = !!renovacion?.retenido;
+      const precio = retenido ? renovacion.unitCents : unitPrice;
+      const conDescuento = !negotiated && !retenido;
+      if (renovacion) {
+        anotarPrecioFacturado(sub.id, renovacion.unitCents);
+        if (retenido) avisarSubidaRetenida(ws.id, product.name);
+      }
       rawLines.push({
         label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
         kind: 'subscription',
         qty: sub.qty,
-        unitCents: Math.round(unitPrice * factor),
+        unitCents: Math.round(precio * factor),
         taxRate: rate,
         irpfRate: irpf,
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
-        discountable: !negotiated,
+        discountable: conDescuento,
       });
       // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
-      const importe = roundCents(sub.qty * unitPrice);
-      const neto = negotiated ? importe : importe - cuota(importe, Math.min(100, discountPct));
+      const importe = roundCents(sub.qty * precio);
+      const neto = !conDescuento ? importe : importe - cuota(importe, Math.min(100, discountPct));
       const descuento = vence !== null && esRenovacionConPremio(sub, vence) ? descuentoAplicable(premio, neto) : 0;
       if (premio && descuento > 0) {
         rawLines.push({ label: ETIQUETA_PREMIO, kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: premio.id });
@@ -1766,6 +1785,20 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   });
 }
 
+/** Aviso interno: la subida existe en el catálogo, pero el cliente no la conocía a tiempo. */
+export function avisarSubidaRetenida(workspaceId: string, producto: string): void {
+  fireWorkspaceAlert({
+    severity: 'warning',
+    workspaceId,
+    type: 'negocio',
+    title: 'Una subida de precio no se ha aplicado',
+    message: `La renovación de «${producto}» se factura al precio anterior.`,
+    explanation: 'El cliente no recibió el aviso de la subida con 30 días de antelación. El precio nuevo se aplicará en la próxima renovación, con su aviso.',
+    dedupeKey: `ws:${workspaceId}:subida_retenida`,
+    quiet: true,
+  });
+}
+
 /** Facturas cuyo enlace de Stripe se está creando ahora mismo (guarda contra el doble clic). */
 const stripeLinkEnCurso = new Set<string>();
 
@@ -1846,6 +1879,40 @@ export function transferenciaStripeDisponible(): boolean {
   return stripeDisponible() && getStripeBankTransfer().enabled;
 }
 
+/** El cliente de Stripe de la cuenta: lo crea o lo reutiliza, y guarda su id. */
+export async function clienteDeStripe(secret: string, ws: { id: string; name: string; billing_email: string | null; stripe_customer_id?: string | null }): Promise<string> {
+  const cliente = await ensureStripeCustomer(secret, {
+    existingId: ws.stripe_customer_id ?? null,
+    name: ws.name,
+    email: ws.billing_email,
+    workspaceId: ws.id,
+  });
+  if (cliente.id !== ws.stripe_customer_id) negocioRun('UPDATE workspaces SET stripe_customer_id = ? WHERE id = ?', cliente.id, ws.id);
+  return cliente.id;
+}
+
+/** ¿Se está cobrando ahora con la tarjeta guardada (`cobrotarjeta.ts`)? */
+const esCobroConTarjeta = (inv: InvoiceRow): boolean => !!inv.stripe_pending_session?.startsWith('ctar_');
+
+/**
+ * Cierra el enlace de pago abierto de una factura antes de cobrarla con la tarjeta
+ * guardada. False: el cliente está pagando, o no se sabe; no se debe cobrar ahora.
+ */
+export async function cerrarEnlaceParaCobrar(inv: InvoiceRow): Promise<boolean> {
+  if (stripeLinkEnCurso.has(inv.id)) return false;
+  const secret = getStripeSecretKey();
+  if (!secret) return false;
+  if (!inv.stripe_session_id) return true;
+  try {
+    if (await expireStripeCheckout(secret, inv.stripe_session_id)) return true;
+    const sesion = await retrieveStripeCheckout(secret, inv.stripe_session_id);
+    return sesion?.status === 'expired' || (sesion?.status === 'complete' && sesion.paymentStatus !== 'paid' && cobroDiferidoFallido(sesion));
+  } catch (err) {
+    if (err instanceof StripeError) return false;
+    throw err;
+  }
+}
+
 /**
  * Datos de la transferencia por Stripe para la sesión de una factura: solo en
  * euros (la transferencia europea de Stripe) y con el ajuste activo. Crea o
@@ -1861,14 +1928,7 @@ async function transferenciaDeLaCuenta(
   const ajustes = getStripeBankTransfer();
   if (!ajustes.enabled || currency.toUpperCase() !== 'EUR') return null;
   try {
-    const cliente = await ensureStripeCustomer(secret, {
-      existingId: ws.stripe_customer_id ?? null,
-      name: ws.name,
-      email: ws.billing_email,
-      workspaceId: ws.id,
-    });
-    if (cliente.id !== ws.stripe_customer_id) negocioRun('UPDATE workspaces SET stripe_customer_id = ? WHERE id = ?', cliente.id, ws.id);
-    return { customer: cliente.id, country: ajustes.country };
+    return { customer: await clienteDeStripe(secret, ws), country: ajustes.country };
   } catch (err) {
     if (!(err instanceof StripeError)) throw err;
     auditSystem('stripe_cliente_fallido', `${ws.id} · ${err.message.slice(0, 200)}`);
@@ -1896,6 +1956,8 @@ const ERROR_COBRO_EN_CURSO = 'Stripe tiene un pago de esta factura en curso o pe
  * enlace. El cliente nunca: emitir un borrador es una decisión del operador
  * (`onAccept = 'draft'` pide revisarlo antes).
  * `soloTarjeta`: la sesión nueva solo admite tarjeta (la del Área de clientes).
+ * `guardar`: una sesión abierta que guarda la tarjeta nunca sirve a quien no ha
+ * marcado la casilla, ni al revés: se cierra y se crea otra.
  */
 export async function enlaceStripeFactura(
   inv: InvoiceRow,
@@ -1905,6 +1967,8 @@ export async function enlaceStripeFactura(
     emitirBorrador: boolean;
     soloTarjeta: boolean;
     alRegistrar: (accion: 'caducado' | 'creado', detail: string) => void;
+    /** Permiso para guardar la tarjeta; null si el cliente no lo da. Sin él (administración), la sesión abierta vale como esté. */
+    guardar?: { permiso: Permiso; quien: QuienPermite } | null;
   },
 ): Promise<ResultadoEnlaceStripe> {
   const id = inv.id;
@@ -1927,6 +1991,8 @@ export async function enlaceStripeFactura(
   }
   // Dos clics seguidos entraban a la vez: mientras el primero esperaba a Stripe,
   // el segundo creaba otra sesión y la última escritura pisaba a la primera.
+  // Se está cobrando con la tarjeta guardada: otro pago sería el segundo.
+  if (esCobroConTarjeta(inv)) return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
   if (stripeLinkEnCurso.has(id)) return { ok: false, motivo: 'en_curso', error: 'Ya se está generando el enlace de pago de esta factura.' };
   stripeLinkEnCurso.add(id);
   try {
@@ -1948,7 +2014,10 @@ export async function enlaceStripeFactura(
       }
       // Abierta con otro importe: la factura se ha rectificado después (o se ha
       // anulado su rectificativa) y ese enlace cobraría lo que no es.
-      const otroImporte = sesion?.status === 'open' && sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency);
+      const guardaba = tarjetaDeSesionPedida(inv.stripe_session_id);
+      const otroPermiso = opts.guardar !== undefined && (opts.guardar ? guardaba?.permiso_texto !== `${opts.guardar.permiso.title}. ${opts.guardar.permiso.text}` : !!guardaba);
+      if (!sesion && otroPermiso) return { ok: false, motivo: 'stripe', error: 'Stripe no responde y el enlace abierto no coincide con lo que ha elegido el cliente sobre su tarjeta.' };
+      const otroImporte = sesion?.status === 'open' && (otroPermiso || (sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency)));
       if (!sesion || (sesion.status === 'open' && !otroImporte)) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
 
       if (sesion.status === 'complete') {
@@ -2014,8 +2083,9 @@ export async function enlaceStripeFactura(
     if (issued.status === 'paid') return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
     const number = issued.number ?? issued.id;
 
-    const transferencia = ws ? await transferenciaDeLaCuenta(secret, ws, issued.currency) : null;
     try {
+      const guardarEn = opts.guardar && ws ? await clienteDeStripe(secret, ws) : null;
+      const transferencia = ws && !guardarEn ? await transferenciaDeLaCuenta(secret, ws, issued.currency) : null;
       const session = await createStripeCheckout(secret, {
         transferencia,
         amountCents: importe,
@@ -2026,15 +2096,21 @@ export async function enlaceStripeFactura(
         cancelUrl: opts.cancelUrl,
         customerEmail: ws?.billing_email ?? null,
         soloTarjeta: opts.soloTarjeta,
+        guardarEn,
       });
       // Si el webhook la ha cobrado mientras se creaba la sesión, no se pisa el
       // cobro real con un enlace que ya no sirve.
       const actual = getInvoice(id);
-      if (!actual || actual.status === 'paid' || actual.status === 'void' || pendienteDeFactura(actual) !== importe) {
+      if (!actual || actual.status === 'paid' || actual.status === 'void' || esCobroConTarjeta(actual) || pendienteDeFactura(actual) !== importe) {
         cerrarSesionStripe({ id, number, stripe_session_id: session.id });
         return { ok: false, motivo: 'cambio_estado', error: 'La factura ha cambiado de estado mientras se creaba el enlace; recarga la página.' };
       }
-      updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url });
+      transaction(() => {
+        updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url });
+        if (guardarEn && opts.guardar) {
+          apuntarPermiso({ workspaceId: issued.workspace_id, sessionId: session.id, invoiceId: id, customerId: guardarEn, ...opts.guardar });
+        }
+      });
       opts.alRegistrar('creado', number);
       return { ok: true, url: session.url, invoice: getInvoice(id)!, reused: false };
     } catch (err) {

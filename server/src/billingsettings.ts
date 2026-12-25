@@ -32,6 +32,12 @@ export interface BillingAutomation {
   emailOnPaid: boolean;
   /** Avisar al cliente por correo cuando un buzón alcanza el 80 % y el 95 % de su espacio. Opt-in, como los anteriores. */
   emailOnMailboxFull: boolean;
+  /**
+   * Ofrecer al cliente guardar su tarjeta y cobrar con ella las renovaciones
+   * anuales, con aviso 30 días antes (`tarjetaguardada.ts`). Apagado por defecto:
+   * mueve dinero, y las condiciones y la privacidad tienen que decirlo antes.
+   */
+  cardRenewal: boolean;
 }
 
 export const DEFAULT_AUTOMATION: BillingAutomation = {
@@ -44,6 +50,7 @@ export const DEFAULT_AUTOMATION: BillingAutomation = {
   emailOnRenewal: false,
   emailOnPaid: false,
   emailOnMailboxFull: false,
+  cardRenewal: false,
 };
 
 /** Lee un booleano de settings admitiendo «1»/«true»; ausente = valor por defecto. */
@@ -70,6 +77,7 @@ export function getBillingAutomation(): BillingAutomation {
     emailOnRenewal: boolSetting('billing.emailOnRenewal', DEFAULT_AUTOMATION.emailOnRenewal),
     emailOnPaid: boolSetting('billing.emailOnPaid', DEFAULT_AUTOMATION.emailOnPaid),
     emailOnMailboxFull: boolSetting('billing.emailOnMailboxFull', DEFAULT_AUTOMATION.emailOnMailboxFull),
+    cardRenewal: boolSetting('billing.cardRenewal', DEFAULT_AUTOMATION.cardRenewal),
   };
 }
 
@@ -83,5 +91,6 @@ export function setBillingAutomation(patch: Partial<BillingAutomation>): Billing
   if (patch.emailOnRenewal !== undefined) setSetting('billing.emailOnRenewal', patch.emailOnRenewal ? '1' : '0');
   if (patch.emailOnPaid !== undefined) setSetting('billing.emailOnPaid', patch.emailOnPaid ? '1' : '0');
   if (patch.emailOnMailboxFull !== undefined) setSetting('billing.emailOnMailboxFull', patch.emailOnMailboxFull ? '1' : '0');
+  if (patch.cardRenewal !== undefined) setSetting('billing.cardRenewal', patch.cardRenewal ? '1' : '0');
   return getBillingAutomation();
 }
