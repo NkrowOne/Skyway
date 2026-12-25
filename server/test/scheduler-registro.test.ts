@@ -5,6 +5,8 @@ import { signToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, negocioAll, negocioRun, setSetting } from '../src/db';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { leerCobros } from '../src/scheduler';
+import { repasarPagosStripe } from '../src/routes/billing';
+import { sincronizarQonto } from '../src/transferencias';
 import { RegistroScheduler, registroScheduler, TICK_SCHEDULER_MS, type TareaScheduler } from '../src/schedulerregistro';
 import { hashPassword } from '../src/util';
 
@@ -76,6 +78,22 @@ describe('registro durable y estado de cada tarea', () => {
     await dos.ejecutar('copia_panel', () => ({ estado: 'skipped', motivo: 'not_due' }));
     expect(resumen(dos, 'copia_panel')).toMatchObject({ estado: 'skipped', omision: 'not_due', ultimoExito: exito });
     expect(abiertas('copia_panel')).toHaveLength(0);
+  });
+
+  it('reinicios repetidos no aplazan la siguiente comprobación persistida', () => {
+    const uno = new RegistroScheduler('arranque-uno', reloj, () => false);
+    uno.inicializar();
+    const plazo = resumen(uno, 'stripe').siguienteComprobacion;
+    ahora += 5 * MINUTO;
+    const dos = new RegistroScheduler('arranque-dos', reloj, () => false);
+    dos.inicializar();
+    expect(resumen(dos, 'stripe').siguienteComprobacion).toBe(plazo);
+    ahora += 30 * MINUTO;
+    const tres = new RegistroScheduler('arranque-tres', reloj, () => false);
+    tres.inicializar();
+    tres.comprobar();
+    expect(resumen(tres, 'stripe')).toMatchObject({ estado: 'stale', siguienteComprobacion: plazo });
+    expect(abiertas('stripe')).toHaveLength(1);
   });
 
   it('un segundo intento no se solapa, la vigilancia alerta mientras el primero sigue en curso', async () => {
@@ -198,6 +216,41 @@ describe('las lecturas reales del planificador (con servicios externos simulados
       expect(resumen(registroScheduler, 'qonto')).toMatchObject({ estado: 'failed', error: 'incomplete' });
       expect(resumen(registroScheduler, 'stripe')).toMatchObject({ estado: 'failed', error: 'incomplete', ultimoExito: exito });
       expect(abiertas('stripe')).toHaveLength(1);
+
+      // Una pasada de Stripe observada queda pendiente mientras otra independiente
+      // termina correctamente. El marcador compartido no pertenece a la primera.
+      let liberarStripe!: (r: Response) => void;
+      stripe.mockImplementationOnce(() => new Promise<Response>((resolve) => { liberarStripe = resolve; }));
+      stripe.mockResolvedValue(respuesta(200, { id: 'cs_live_sintetica', status: 'open', payment_status: 'unpaid' }));
+      const observada = leerCobros(true);
+      await vi.waitFor(() => expect(liberarStripe).toBeTypeOf('function'));
+      await repasarPagosStripe();
+      liberarStripe(respuesta(503, { error: { message: 'prueba' } }));
+      await observada;
+      expect(resumen(registroScheduler, 'stripe')).toMatchObject({ estado: 'failed', error: 'incomplete', ultimoExito: exito });
+
+      // Qonto comparte la promesa y repite cuando entra otra petición: el primer
+      // pase completo no certifica el segundo cuando un ingreso queda atascado.
+      let liberarQonto!: (r: Response) => void;
+      const qonto = vi.fn(async () => respuesta(200, { transactions: [
+        { id: 'ingreso-atascado-prueba', amount_cents: 500, currency: 'EUR', status: 'completed', side: 'credit',
+          reference: 'prueba', updated_at: new Date().toISOString(), settled_at: new Date().toISOString() },
+      ], meta: { next_page: null } }));
+      qonto.mockImplementationOnce(() => new Promise<Response>((resolve) => { liberarQonto = resolve; }));
+      fijarFetchQontoParaPruebas(qonto);
+      negocioRun("CREATE TRIGGER prueba_scheduler_ingreso BEFORE INSERT ON qonto_ingresos BEGIN SELECT RAISE(ABORT, 'prueba'); END");
+      try {
+        const primera = leerCobros(true);
+        await vi.waitFor(() => expect(liberarQonto).toBeTypeOf('function'));
+        const segunda = sincronizarQonto();
+        liberarQonto(respuesta(200, { transactions: [], meta: { next_page: null } }));
+        await primera;
+        expect(await segunda).toMatchObject({ estadoLectura: 'incompleta', error: null });
+        expect(resumen(registroScheduler, 'qonto')).toMatchObject({ estado: 'failed', error: 'incomplete' });
+      } finally {
+        negocioRun('DROP TRIGGER prueba_scheduler_ingreso');
+      }
+
     } finally {
       fijarFetchQontoParaPruebas(null);
       vi.unstubAllGlobals();
