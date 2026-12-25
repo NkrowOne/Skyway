@@ -5,7 +5,12 @@
  *
  * Lo que no se puede abrir responde siempre lo mismo: así la ruta no dice qué
  * presupuestos existen ni en qué estado están.
+ *
+ * El planificador abre además el encargo de cada presupuesto que lo espera
+ * (`abrirEncargosPendientes`), para que una venta aceptada no dependa de que
+ * alguien se acuerde de darlo de alta.
  */
+import { auditSystem } from './audit';
 import { listProducts, negocioAll, transaction } from './db';
 import { Actor, crearEncargo, EncargoError, EncargoRow, RasgoEncargo, TIPOS_ENCARGO, TipoEncargo } from './encargosweb';
 import { parseProvision } from './provision';
@@ -48,12 +53,13 @@ function tiposAdmitidos(q: QuoteRow, categorias: Categorias): TipoEncargo[] {
   return TIPOS_ENCARGO.filter((t) => CATEGORIAS[t].some((c) => compradas.has(c)));
 }
 
-/** Presupuestos aceptados que esperan su encargo, con los tipos que admite cada uno. */
+/** Presupuestos aceptados que esperan su encargo, con los tipos que admite cada uno. Una cuenta suprimida no lo espera. */
 export function presupuestosSinEncargo(): { presupuesto: QuoteRow; tipos: TipoEncargo[] }[] {
   const categorias = categoriasDelCatalogo();
   return negocioAll<QuoteRow>(
     `SELECT q.* FROM quotes q
       WHERE q.status = 'accepted' AND q.accepted_at > ? AND NOT EXISTS (SELECT 1 FROM encargos_web e WHERE e.quote_id = q.id)
+        AND NOT EXISTS (SELECT 1 FROM supresiones s WHERE s.workspace_id = q.workspace_id)
       ORDER BY q.accepted_at`,
     Date.now() - RECIENTES_MS,
   )
@@ -73,4 +79,28 @@ export function abrirEncargo(input: { quoteId: string; tipo: TipoEncargo; rasgos
     }
     throw new EncargoError(409, 'sin_encargo_posible', 'No se puede abrir un encargo de ese tipo con ese presupuesto.');
   });
+}
+
+/** El tipo que más se acerca a lo comprado, cuando nadie lo elige. */
+function tipoPorDefecto(tipos: TipoEncargo[], compradas: ReadonlySet<ProductCategory | undefined>): TipoEncargo {
+  const preferido: TipoEncargo = compradas.has('app') ? 'reservas' : compradas.has('ia') ? 'asistente' : 'web';
+  return tipos.includes(preferido) ? preferido : tipos[0];
+}
+
+/**
+ * Abre el encargo de cada presupuesto que lo espera. Lleva siempre
+ * `datos_personales`: nadie ha mirado todavía qué trata la web, y así Ciberseguridad
+ * y Legal la revisan salvo que quien la construya quite el rasgo a propósito.
+ */
+export function abrirEncargosPendientes(): number {
+  const categorias = categoriasDelCatalogo();
+  let abiertos = 0;
+  for (const { presupuesto, tipos } of presupuestosSinEncargo()) {
+    const compradas = new Set(acceptedContent(presupuesto).lines.map((l) => categorias.get(l.productId ?? '')));
+    const rasgos: RasgoEncargo[] = ['datos_personales', ...(compradas.has('ia') ? (['ia'] as const) : [])];
+    const e = abrirEncargo({ quoteId: presupuesto.id, tipo: tipoPorDefecto(tipos, compradas), rasgos }, { nombre: 'sistema', admin: false });
+    auditSystem('encargo_web_creado', `${e.id}: ${e.titulo}`);
+    abiertos++;
+  }
+  return abiertos;
 }

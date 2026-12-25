@@ -4400,6 +4400,13 @@ título lo escribe la administración, lo ven los agentes y el cliente, y no deb
 llevar datos personales. Este módulo no publica, no cobra y no escribe al
 cliente: registra.
 
+El encargo lo abre el planificador, como mucho diez minutos después de aceptarse
+un presupuesto que lo espera (`abrirEncargosPendientes`). Toma el tipo según lo
+comprado y lleva siempre `datos_personales`, de modo que Ciberseguridad y Legal
+lo revisan salvo que la administración quite el rasgo. Una web de una página no
+abre encargo, y tampoco una línea sin producto del catálogo o una cuenta
+suprimida.
+
 | Etapa | Para entrar en ella |
 |---|---|
 | `ficha` | Presupuesto aceptado |
