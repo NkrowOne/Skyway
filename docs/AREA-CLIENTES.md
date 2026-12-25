@@ -515,18 +515,27 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   `autopay.consent` del resumen llevan `{ version, title, text, yearlyBaseCents }`,
   o `null` si no procede: ajuste apagado, sin Stripe, nada que renovar cada año
   o, al pagar, la cuenta ya tiene tarjeta. `yearlyBaseCents` es lo que se renueva
-  al año al precio de hoy, sin IVA. Los textos son de Legal: la web los enseña
-  tal cual, con la casilla sin marcar, y se puede pagar sin ella.
+  al año al precio de hoy, sin IVA. Los textos son de Legal: `title` es la
+  frase entera de la casilla y `text`, las palabras de esa frase que la web enlaza a
+  `/condiciones-cobro`, en otra pestaña. Sin marcar, y se puede pagar sin ella.
 - **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
   `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
   card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
 - **El resumen** lleva `autopay: { available, card, pending, consent, removeText, next }`.
   `card` es `{ brand, last4, expMonth, expYear, since }` o `null`, y `next`, el
   próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `pending`: ha guardado
-  una y Stripe aún no ha dicho cuál es; ya se puede quitar. `removeText` se
-  enseña antes de quitarla.
+  una y Stripe aún no ha dicho cuál es; ya se puede eliminar. `removeText` se
+  enseña antes de eliminarla.
 - **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
   last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.
+- **Con cuota mensual** (`monthlyAutopay`; «Cobrar la cuota mensual automáticamente»),
+  `autopay.consents` trae una casilla por forma de pago, con `kind` (`card` o, con
+  `directDebit`, `sepa_debit`) y `monthlyBaseCents`, la cuota de hoy sin IVA. La persona
+  marca una y la web envía su `version` a `tarjeta/enlace`. `consent` es la primera, para
+  una web que aún no deje elegir. `card` lleva `kind` y `monthly` (autorizó también cada
+  factura); de una cuenta bancaria, `brand` va vacío y no caduca. `autoCharge` lleva
+  `kind` y `processing`: ya se ha pedido al banco y falta la confirmación, que en una
+  domiciliación tarda varios días. Al pagar una factura solo se ofrece la tarjeta.
 - El número completo nunca pasa por Skyway ni por la web.
 
 ### Pago con tarjeta
@@ -658,7 +667,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     correo, WhatsApp o una web anterior) se crea `info@`.
   - **Dominio propio, dos vías** (desde #498). La vista trae `proveedor` (la empresa que
     lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
-    `maquetaUrl` (su web antes de publicarla) y `servidores`: `null` si no se ofrece, o
+    `maquetaUrl` (su web antes de publicarla), `enRevision` (cobrada, y en preparación hasta
+    que conste su revisión completa) y `servidores`: `null` si no se ofrece, o
     `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
     - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
       devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La

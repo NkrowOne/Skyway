@@ -122,8 +122,9 @@ server/src/
   cuotascobrables.ts    qué cuotas anuales se van a renovar, cuándo y por cuánto
   cuotavigente.ts       el precio que conoce el cliente: una subida sin avisar a tiempo no se cobra ese año
   cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
+  cargocuota.ts         el cargo de la factura de cada mes: día, aviso y por qué no se cobraría (§6.11.2)
   cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
-  condicionesrenovacion.ts  cláusulas de cobro automático y de cambios de precio de todos los presupuestos (Legal)
+  condicionesrenovacion.ts  cláusulas de cobro automático (remite a `/condiciones-cobro`) y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -4773,6 +4774,18 @@ seguir: repetir no duplica nada.
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
   Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
   Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
+- **Revisión antes de publicar**: la maqueta que se envía a un negocio solo pasa por
+  diseño y por las comprobaciones automáticas, así que un alta cobrada **no publica la
+  web** hasta que consta su revisión completa (`POST /api/altas-web/:id/revisada`,
+  panel o token de administración). El dominio, el DNS, los buzones y los correos al
+  cliente no esperan; su página dice que la web está en preparación (`enRevision`).
+  La ficha del alta da `maquetaHuella`; si la marca la envía (`{huella}`) y la maqueta
+  ya es otra, se rechaza con `maqueta_cambiada`. Queda registrado quién la marcó (la
+  persona o el token).
+  La marca va atada a los ficheros de la maqueta (`revisada_huella`): si cambian antes
+  de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
+  cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
+  plazo. La espera no cuenta como retraso.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
@@ -4807,7 +4820,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
@@ -4969,7 +4982,9 @@ Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
 1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
-   `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
+   `tarjetas_guardadas` quedan el texto exacto, su versión y la de las condiciones que enlaza
+   (`CONDICIONES_COBRO`; su texto, en la web, `/condiciones-cobro`: tiene que estar publicada
+   antes de activar el ajuste, y si cambia se sube la versión en los dos sitios), la fecha, la IP y la
    persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
    constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
    cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera
@@ -5006,10 +5021,39 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
 5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
    con el enlace al Área de clientes y la regla de impago espera 7 días.
 
-Límite: en una cuenta con cuota mensual o plan, la renovación va en la factura
-del mes, y la tarjeta no se puede usar para consumos (Legal). En ellas solo se
-cobra así el dominio, que tiene factura propia, y la casilla habla de
-«tus dominios».
+Sin el ajuste siguiente, en una cuenta con cuota mensual o plan solo se cobra así el
+dominio, que tiene factura propia: la renovación va en la factura del mes, y el
+permiso de las renovaciones no incluye consumos (Legal).
+
+**Factura de cada mes** (`cargocuota.ts`; `billing.monthlyAutopay` y
+`billing.directDebit`, apagados de fábrica y cada uno dependiente del anterior). El
+cliente autoriza con otra casilla su tarjeta o una domiciliación bancaria (adeudo SEPA
+de Stripe, con la orden que Stripe enseña y registra), y solo una a la vez. Cubre la
+factura entera.
+
+- **El aviso es la factura.** Al emitirla se decide el día (`cargos_cuota`) y su correo
+  lo dice, con el importe y la forma de pago. El cargo espera 5 días completos desde
+  que consta el envío. Si el correo tarda, el día se recalcula antes de enviarlo; si no
+  sale o vuelve, no se cobra. La factura vence ese mismo día.
+- **No se cobra**, y se paga con el enlace: una cuota que ha subido respecto a la última
+  factura mensual pagada o al permiso, una renovación anual sin su aviso de 30 días, la
+  anualidad de un plan, un importe mayor que el anunciado, o si la forma de pago ha cambiado.
+  Tampoco lo que no conste que el cliente ha aceptado (`noAceptada`): un cargo puesto por la
+  administración, una línea añadida o encarecida al editar el borrador (`lineaseditadas.ts`) y
+  una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
+  paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
+  baja pedida, nada.
+- **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
+  (`409 cobro_en_curso`): se podría cobrar dos veces.
+- **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así
+  hace falta un permiso nuevo.
+- **Activar** cualquiera de los tres ajustes exige la sesión del navegador (`403`); desactivarlos
+  puede hacerlo también un token. Cada cambio queda en la auditoría.
+- **Domiciliación.** Tarda unos 6 días hábiles: mientras tanto, la factura está en curso, no
+  se ofrece otro pago ni cuenta como impago. A los 14 días sin respuesta se avisa a la
+  administración. El cliente puede devolver el recibo durante 8 semanas y no se puede
+  recurrir: Stripe envía una disputa y la administración registra el cobro retirado.
+- No hay eventos nuevos en el aviso de Stripe: el resultado se pregunta en cada pasada.
 
 Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
 `card_removed`, `renewal_notice_sent|failed`, `card_charged`,

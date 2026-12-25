@@ -1270,6 +1270,12 @@ export function initDb(): void {
   crearEsquemaRecomendaciones(db);
   // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
   crearEsquemaTarjetaGuardada(db);
+  ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
+  ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
+  ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
@@ -5164,10 +5170,10 @@ export function getPendingCharge(chargeId: string): PendingChargeRow | undefined
 }
 
 export function createPendingCharge(row: Omit<PendingChargeRow, 'id' | 'created_at' | 'status' | 'invoice_id'>): PendingChargeRow {
-  const full: PendingChargeRow = { ...row, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
+  const full: PendingChargeRow = { ...row, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
   stmt(
-    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, invoice_id, created_at)
-     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @invoice_id, @created_at)`,
+    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, invoice_id, created_at)
+     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @invoice_id, @created_at)`,
   ).run(full);
   return full;
 }
@@ -6455,6 +6461,10 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Tras cobrar, la web no se publica hasta que consta su revisión completa, atada a los ficheros que se miraron.
+  ensureColumn('altas_web', 'revisada_at', 'INTEGER');
+  ensureColumn('altas_web', 'revisada_por', 'TEXT');
+  ensureColumn('altas_web', 'revisada_huella', 'TEXT');
   // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');
