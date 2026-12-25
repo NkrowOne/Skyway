@@ -71,11 +71,11 @@ import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../sr
 import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { confirmarAccion, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS } from '../src/whatsapp';
+import { confirmarAccion, marcarSalida, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
 import { RUTAS_WHATSAPP, hashWhatsapp, reiniciarLimiteWhatsapp } from '../src/whatsappauth';
 import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsappprivacidad';
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
-import { finDelSilencio, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
+import { encolarSalida, finDelSilencio, guardarAjustesWhatsapp, leerAjustesWhatsapp, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -1259,5 +1259,110 @@ describe('purga y migración', () => {
     initDb();
     expect(getWorkspace(wsA.id)!.client_code).toBe(antes);
     expect(getWorkspace(wsB.id)!.client_code).toMatch(CODIGO_CLIENTE_RE);
+  });
+});
+
+describe('consentimiento por número y destino de la cola', () => {
+  const uno = '34677710101';
+  const dos = '34677710102';
+  let cuenta: WorkspaceRow;
+  const activar = (waId: string) => call('POST', '/api/whatsapp/bot/avisos', bot(), { ...mensaje(waId, { boton: 'avisos:si' }), activar: true });
+  const entrada = (waId: string, texto: string, firmado = texto) =>
+    call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(waId, { texto: firmado }), tipo: 'texto', texto });
+  const ficha = async (waId: string) => (await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje(waId))).json;
+  const verificar = async (waId: string, ws: WorkspaceRow) => {
+    updateWorkspace(ws.id, { contact_phone: '+' + waId });
+    const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje(waId, { texto: ws.client_code! }), codigoCliente: ws.client_code! });
+    expect(r.json.resultado).toBe('vinculado');
+  };
+  const encolar = (waId: string, tipo: 'aviso_cliente' | 'respuesta' | 'aviso_admin') => encolarSalida({ waId, tipo, texto: 'Mensaje de prueba', urgente: true })!;
+  const estadoSalida = (id: string) => negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_salida WHERE id = ?', id)?.estado;
+
+  it('el consentimiento es del número; una baja firmada se aplica incluso en manos de una persona', async () => {
+    cuenta = createWorkspaceRow('Cuenta de consentimiento', { billing_email: 'consentimiento@example.test' });
+    await verificar(uno, cuenta);
+    await verificar(dos, cuenta);
+    expect((await activar('34677710109')).status).toBe(403);
+    expect((await activar(uno)).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    expect((await ficha(dos)).avisosWhatsapp).toBe(false);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const mismo = encolar(uno, 'respuesta');
+    // La declaración del bot no sustituye al contenido firmado.
+    await entrada(uno, 'BAJA', 'Hola');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    negocioRun("UPDATE whatsapp_conversations SET estado = 'persona' WHERE wa_id = ?", uno);
+    const msg = mensaje(uno, { texto: ' BAJA! ' });
+    const e = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(e.json.conversacion.estado).toBe('persona');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(mismo)).toBe('pendiente');
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await activar(uno)).status).toBe(200);
+    const repetida = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(repetida.json.duplicado).toBe(true);
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    // Sin cuenta o bloqueado, la baja tampoco depende de la respuesta del bot.
+    expect((await entrada('34677710109', 'BAJA')).status).toBe(200);
+    negocioRun("INSERT INTO whatsapp_bloqueos (tipo, clave, hasta, created_at) VALUES ('verificacion', ?, ?, ?)", uno, Date.now() + 60_000, Date.now());
+    await entrada(uno, 'BAJA');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'verificacion' AND clave = ?", uno);
+  });
+
+  it('el cambio de vinculación invalida el consentimiento y las respuestas pendientes de la cuenta anterior', async () => {
+    await activar(uno);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nueva = createWorkspaceRow('Otra cuenta de consentimiento', { billing_email: 'otro@example.test' });
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(respuesta)).toBe('fallido');
+    const anterior = await call('POST', '/api/whatsapp/bot/avisos', bot(), {
+      ...mensaje(uno, { boton: 'avisos:si', ts: Date.now() - 60_000 }), activar: true,
+    });
+    expect(anterior.json.code).toBe('consentimiento_antiguo');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(await marcarSalida(aviso, { estado: 'fallido' })).toBe(true);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    await activar(uno);
+    const numero = negocioGet<{ id: string }>('SELECT id FROM whatsapp_numbers WHERE wa_id = ?', uno)!;
+    const pendiente = encolar(uno, 'aviso_cliente');
+    expect((await call('DELETE', `/api/workspaces/${nueva.id}/whatsapp/numeros/${numero.id}`, sesion())).status).toBe(200);
+    expect(estadoSalida(pendiente)).toBe('fallido');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+  });
+
+  it('la cola se pausa al apagarla y solo entrega avisos a destinos elegibles', async () => {
+    const ajustes = leerAjustesWhatsapp();
+    const anterior = encolar(ADMIN_WA, 'aviso_admin');
+    const sinOptIn = encolar(uno, 'aviso_cliente');
+    await activar(dos);
+    const aceptado = encolar(dos, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nuevoAdmin = '34677710110';
+    const nuevo = encolar(nuevoAdmin, 'aviso_admin');
+    try {
+      guardarAjustesWhatsapp({ ...ajustes, activo: false });
+      expect(tomarSalida(50)).toEqual([]);
+      expect(estadoSalida(aceptado)).toBe('pendiente');
+      guardarAjustesWhatsapp({ ...ajustes, activo: true, adminNumber: nuevoAdmin });
+      const ids = tomarSalida(50).map((m) => m.id);
+      expect(ids).toEqual(expect.arrayContaining([aceptado, respuesta, nuevo]));
+      expect(ids).not.toContain(anterior);
+      expect(ids).not.toContain(sinOptIn);
+      expect(estadoSalida(anterior)).toBe('fallido');
+      expect(estadoSalida(sinOptIn)).toBe('fallido');
+      // Una baja posterior a la reserva impide todo reintento.
+      await entrada(dos, 'BAJA');
+      expect(estadoSalida(aceptado)).toBe('fallido');
+      expect(marcarSalida(aceptado, { estado: 'fallido' })).toBe(true);
+      expect(estadoSalida(aceptado)).toBe('fallido');
+    } finally { guardarAjustesWhatsapp(ajustes); }
   });
 });

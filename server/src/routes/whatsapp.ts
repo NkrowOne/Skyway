@@ -14,7 +14,7 @@ import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fas
 import { z, ZodError } from 'zod';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
-import { bumpConfigRev, getService, getWorkspace, negocioGet, negocioRun, WhatsappKeyRow, writeManagedEnv } from '../db';
+import { bumpConfigRev, getService, getWorkspace, negocioGet, negocioRun, WhatsappKeyRow, transaction, writeManagedEnv } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
 import { envStateOf, writeDecision } from '../managedenv';
 import { skywayPublicUrl } from '../sso';
@@ -23,6 +23,7 @@ import {
   TIPOS_ACCION,
   WhatsappError,
   cambiarAvisos,
+  avisosDelNumero,
   cerrarConversacion,
   comprobarPin,
   confirmarAccion,
@@ -246,6 +247,15 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     const conPrueba = { waId, wamid, prueba: pruebaSchema.optional() };
     const esBoton = (id: string) => (m: MensajeFirmado) => (m.tipo === 'boton' || m.tipo === 'lista') && m.botonId === id;
     const esTexto = (m: MensajeFirmado) => m.tipo === 'texto';
+    const esBaja = (m: MensajeFirmado) => esTexto(m) && /^\s*baja[\s!.]*$/i.test(m.texto);
+    // La entrada y la antigua llamada explícita comparten una única prueba:
+    // una baja ya aplicada se confirma, sin revertir un consentimiento posterior.
+    const aplicarBaja = (b: { waId: string; wamid: string; prueba?: Prueba }): boolean => {
+      try { probar(b, 'avisos', esBaja); }
+      catch (err) { if (err instanceof PruebaError && err.code === 'prueba_usada') return false; throw err; }
+      cambiarAvisos(b.waId, false);
+      return true;
+    };
     const sinEspacios = (t: string) => t.replace(/[\s-]/g, '').toUpperCase();
 
     bot.get('/api/whatsapp/bot/config', async () => {
@@ -278,9 +288,15 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         req.body,
       );
       // Sin consumir: la entrada ya es idempotente por `wamid` (Meta reenvía los avisos).
-      probar(b);
+      const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
-      const r = registrarEntrada(entrada);
+      const r = transaction(() => {
+        const recibida = registrarEntrada(entrada);
+        // No depende del estado de la conversación, ni del texto remitido por
+        // el bot: solo de lo escrito y firmado por el propio número.
+        if (esBaja(firmado) && aplicarBaja(b)) anotar(req, 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
+        return recibida;
+      });
       // En la auditoría, solo el tipo: nunca el texto (puede ser el PIN de la administración).
       if (!r.duplicado) anotar(req, 'whatsapp_entrada', { type: 'whatsapp_conversacion', id: r.conversacion.id, detail: b.tipo });
       return r;
@@ -320,7 +336,8 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       // Los buzones son datos de los empleados del cliente: por aquí, solo con el contrato que lo recoge.
-      return admiteBuzones(ws.id) ? ficha : { ...ficha, correo: null, correoEnArea: true };
+      const delNumero = { ...ficha, avisosWhatsapp: avisosDelNumero(b.waId) };
+      return admiteBuzones(ws.id) ? delNumero : { ...delNumero, correo: null, correoEnArea: true };
     });
 
     /** La cuenta del número verificado; sin ella, `no_verificado`. */
@@ -400,9 +417,15 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     bot.post('/api/whatsapp/bot/avisos', async (req) => {
       const b = parse(z.object({ ...conPrueba, activar: z.boolean() }).strict(), req.body);
       // Activar: el botón «Recibir avisos». Desactivar: el texto «BAJA».
-      probar(b, 'avisos', b.activar ? esBoton('avisos:si') : (m) => esTexto(m) && /^\s*baja[\s!.]*$/i.test(m.texto));
-      cambiarAvisos(b.waId, b.activar);
-      anotar(req, b.activar ? 'whatsapp_avisos_on' : 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
+      transaction(() => {
+        if (b.activar) {
+          const firmado = probar(b, 'avisos', esBoton('avisos:si'));
+          cambiarAvisos(b.waId, true, Date.now(), firmado.timestamp);
+          anotar(req, 'whatsapp_avisos_on', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
+        } else if (aplicarBaja(b)) {
+          anotar(req, 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
+        }
+      });
       return { ok: true };
     });
 
