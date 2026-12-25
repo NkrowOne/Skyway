@@ -9,7 +9,7 @@
  * presupuesto ya creado conserva las suyas.
  */
 /** El detalle de lo que se autoriza vive en la web (`/condiciones-cobro`, de Legal): la casilla las enlaza y la prueba nombra su versión. */
-export const CONDICIONES_COBRO = { titulo: 'condiciones del cobro automático', version: '1.0', donde: 'nubimio.com/condiciones-cobro' } as const;
+export const CONDICIONES_COBRO = { titulo: 'condiciones del cobro automático', version: '1.1', donde: 'nubimio.com/condiciones-cobro' } as const;
 
 const COBRO = (que: string, donde: string): string =>
   `Cobro automático. Es voluntario. Si lo autoriza, Nubimio cobra ${que} en ${donde}, con aviso previo por correo, según las condiciones publicadas en ${CONDICIONES_COBRO.donde}.`;

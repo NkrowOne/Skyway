@@ -298,7 +298,7 @@ describe('guardar y quitar la tarjeta', () => {
     const t = await guardar(c);
     expect(stripe.peticiones[0].get('mode')).toBe('setup');
     expect(t).toMatchObject({ estado: 'activa', marca: 'visa', ultimos4: '4242', caduca_mes: 8, caduca_anio: 2030 });
-    expect(t.permiso_texto).toBe(`${textoPermiso(3900, false)} Versión 1.0 de nubimio.com/condiciones-cobro.`);
+    expect(t.permiso_texto).toBe(`${textoPermiso(3900, false)} Versión 1.1 de nubimio.com/condiciones-cobro.`);
     r = await api('GET', `${c.ruta}/overview`, c.dueno);
     expect(r.json.autopay.card).toMatchObject({ brand: 'Visa', last4: '4242', expMonth: 8, expYear: 2030 });
     expect(JSON.stringify(r.json)).not.toMatch(/pm_cs|cus_/);
@@ -456,7 +456,7 @@ describe('aviso y cobro', () => {
     const c = cliente({ mensual: true });
     expect(baseAnualCobrable(getWorkspace(c.ws)!)).toBe(0);
     expect((await api('GET', `${c.ruta}/overview`, c.dueno)).json.autopay.consent).toBeNull();
-    expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.title).toContain('la renovación de mis dominios');
+    expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.title).toContain('el cobro anual de mis dominios');
     expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.version).not.toBe(permisoTarjeta(c.ws, 1200, 'EUR', false)!.version);
   });
 

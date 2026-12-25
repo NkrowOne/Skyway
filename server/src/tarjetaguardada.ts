@@ -27,8 +27,8 @@ const PREGUNTAR_TRAS_MS = 25 * HORA;
 const DESCARTAR_TRAS_MS = 72 * HORA;
 
 /** Cambian con el texto de su casilla o con la versión de las condiciones. */
-export const PERMISO_VERSION = '3';
-export const CUOTA_VERSION = 'C1';
+export const PERMISO_VERSION = '4';
+export const CUOTA_VERSION = 'C2';
 /** Lo que se enseña antes de eliminar una forma de pago que cobra la cuota. */
 export const TEXTO_QUITAR_CUOTA: Record<TipoPago, string> = {
   card: 'Si eliminas la tarjeta, tus facturas no se cobrarán automáticamente. Recibirás un enlace de pago con cada una.',
@@ -158,7 +158,7 @@ function euros(cents: number): string {
  * dominios (`cuotascobrables.ts`). Un cambio de texto cambia `PERMISO_VERSION`.
  */
 export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): string {
-  return `Autorizo a Nubimio a cobrar cada año en esta tarjeta la renovación de mis ${soloDominios ? 'dominios' : 'servicios'} (precio actual: ${euros(yearlyBaseCents)} + IVA), con aviso por correo al menos 30 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
+  return `Autorizo el cobro anual de mis ${soloDominios ? 'dominios' : 'servicios'} en esta tarjeta (${euros(yearlyBaseCents)} + IVA) según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /**
@@ -173,8 +173,8 @@ export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: numb
 
 /** La casilla para la factura de cada mes. Un cambio de texto cambia `CUOTA_VERSION`. */
 export function textoPermisoCuota(kind: TipoPago, monthlyBaseCents: number): string {
-  const medio = kind === 'card' ? 'en esta tarjeta' : 'por domiciliación en mi cuenta';
-  return `Autorizo a Nubimio a cobrar cada mes ${medio} el importe de mis facturas (cuota actual: ${euros(monthlyBaseCents)} + IVA), con aviso por correo al menos 5 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
+  const medio = kind === 'card' ? 'en esta tarjeta' : 'por domiciliación bancaria';
+  return `Autorizo el cobro mensual de mis facturas ${medio} (cuota actual: ${euros(monthlyBaseCents)} + IVA) según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /** Las casillas de una cuenta con cuota mensual, una por forma de pago; ninguna si no está activado. */
