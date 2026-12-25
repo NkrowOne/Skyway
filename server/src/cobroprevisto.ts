@@ -76,7 +76,7 @@ export function cobroPrevisto(inv: InvoiceRow, ahora = Date.now(), propio: Cobro
     // El aviso nombraba otra tarjeta y ya no hay tiempo para avisar de esta.
     return avisadasEn(false).some((c) => c !== null) ? retener('la tarjeta ha cambiado después del aviso') : null;
   }
-  if (anuales.some((l) => dadaDeBaja(l.annualFee!.subscriptionId))) return retener('hay una baja pedida o una cuota cancelada', true);
+  if (anuales.some((l) => dadaDeBaja(l.annualFee!.subscriptionId, l.annualFee!.dueAt))) return retener('hay una baja pedida o una cuota cancelada', true);
   if (tarjeta.solo_dominios && anuales.some((l) => !l.annualFee!.domain)) return retener('el cliente solo autorizó cobrar así sus dominios');
   if (cubiertas.includes(null)) return retener('la factura lleva una renovación que no se avisó');
   if (lineas.some((l) => !l.annualFee && l.kind !== 'discount')) return retener('la factura lleva conceptos que no son la renovación');

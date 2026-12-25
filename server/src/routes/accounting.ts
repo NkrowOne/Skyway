@@ -1,3 +1,4 @@
+import { buzonDeClientes } from '../captacionrespuestas';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
@@ -335,6 +336,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     }
     if (body.cardRenewal === true && !getStripeSecretKey()) {
       return reply.code(400).send({ error: 'Configura primero la clave de Stripe para poder cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !buzonDeClientes()) {
+      return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
     }
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);

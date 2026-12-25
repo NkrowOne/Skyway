@@ -1970,8 +1970,8 @@ export async function enlaceStripeFactura(
     emitirBorrador: boolean;
     soloTarjeta: boolean;
     alRegistrar: (accion: 'caducado' | 'creado', detail: string) => void;
-    /** Permiso para guardar la tarjeta; null si el cliente no lo da. Sin él (administración), la sesión abierta vale como esté. */
-    guardar?: { permiso: Permiso; quien: QuienPermite } | null;
+    /** Permiso para guardar la tarjeta; null si quien pide el enlace no lo da (también la administración y WhatsApp): la sesión abierta con permiso se cierra, porque puede pagarla otra persona. */
+    guardar: { permiso: Permiso; quien: QuienPermite } | null;
   },
 ): Promise<ResultadoEnlaceStripe> {
   const id = inv.id;
@@ -2020,7 +2020,7 @@ export async function enlaceStripeFactura(
       const guardaba = tarjetaDeSesionPedida(inv.stripe_session_id);
       // Un permiso anulado al quitar la tarjeta no vale para el que se da ahora.
       const vigente = guardaba?.retirada_at === null ? guardaba.permiso_texto : null;
-      const otroPermiso = opts.guardar !== undefined && (opts.guardar ? vigente !== textoDelPermiso(opts.guardar.permiso) : !!guardaba);
+      const otroPermiso = opts.guardar ? vigente !== textoDelPermiso(opts.guardar.permiso) : !!guardaba;
       if (!sesion && otroPermiso) return { ok: false, motivo: 'stripe', error: 'Stripe no responde y el enlace abierto no coincide con lo que ha elegido el cliente sobre su tarjeta.' };
       const otroImporte = sesion?.status === 'open' && (otroPermiso || (sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency)));
       if (!sesion || (sesion.status === 'open' && !otroImporte)) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
@@ -2647,6 +2647,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       cancelUrl: vueltaCliente?.cancelUrl ?? `${origin}/workspaces/${inv.workspace_id}`,
       emitirBorrador: true,
       soloTarjeta: false,
+      guardar: null,
       alRegistrar: (accion, detail) =>
         audit(req, accion === 'caducado' ? 'invoice_stripe_link_expired' : 'invoice_stripe_link', { type: 'invoice', id, detail }),
     });

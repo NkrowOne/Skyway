@@ -20,7 +20,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { buildApp } from '../src/app';
-import { hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { avisosRenovacionTick } from '../src/avisorenovacion';
 import { billingAutomationTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
@@ -31,14 +31,15 @@ import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/comp
 import { conClausulasDeRenovacion } from '../src/condicionesrenovacion';
 import { baseAnualCobrable } from '../src/cuotascobrables';
 import {
-  closeDb, createInvoice, createProduct, createSubscription, createUser, createWorkspaceRow, getWorkspace, initDb, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
+  closeDb, createInvoice, createProduct, createSubscription, createUser, createWorkspaceRow, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
+import { enlaceStripeFactura } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
 import { TarjetaRow, permisoTarjeta, tarjetaActiva, tarjetasTick, textoPermiso } from '../src/tarjetaguardada';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
-import { hashPassword, hmacSha256 } from '../src/util';
+import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { arrancarCon, cortesDe } from './apagados';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -135,6 +136,7 @@ async function fakeStripe(input: string | URL | Request, init: RequestInit = {})
 }
 
 let app: FastifyInstance;
+let adminToken = '';
 let portalKey = '';
 let limpia: Buffer;
 let n = 0;
@@ -218,6 +220,20 @@ const alertas = (c: Cliente) => negocioAll<{ title: string }>('SELECT title FROM
 /** Hasta que haya una factura cobrable y su cobro resuelto (o no). */
 const hastaElCobro = (c: Cliente) => vivir(90, () => undefined).then(() => facturas(c)[0]);
 
+/** El buzón donde contestan los clientes, recién leído durante toda la prueba salvo que se diga otra cosa. */
+const buzon = (cambios: Json): void => setSetting('captacion.buzon.clientes', JSON.stringify({ buzon: 'soporte@nubimio.test', clave: 'x', leidoAt: COMIENZO + 9000 * DAY, error: null, ...cambios }));
+/** Una transferencia que cita esa factura y que nadie ha resuelto. */
+function ingresoSinResolver(facturaId: string, cents: number): void {
+  negocioRun("INSERT INTO qonto_ingresos (id, qonto_id, importe_cents, moneda, resultado, facturas, procesado_en) VALUES ('ing_1', 'q1', ?, 'EUR', 'importe_distinto', ?, ?)", cents, facturaId, Date.now());
+  negocioRun("INSERT INTO alerts (id, ts, severity, type, title, message, dedupe_key) VALUES ('al_q1', ?, 'warning', 'qonto', 'Q', 'x', 'qonto:qonto_importe_distinto:q1')", Date.now());
+}
+/** El cliente envía una solicitud desde «Gestionar mi contrato». */
+const solicitar = (c: Cliente, accion: string, tipo: string, objetivoId?: string, estado = 'new'): void =>
+  void negocioRun(
+    "INSERT INTO requests (id, kind, status, source, workspace_id, name, email, message, meta, created_at, updated_at) VALUES (?, 'support', ?, 'portal', ?, 'Ana', ?, 'x', ?, ?, ?)",
+    `req_${Math.random()}`, estado, c.ws, c.correo, JSON.stringify({ gestionPortal: accion, objetivoTipo: tipo, ...(objetivoId ? { objetivoId } : {}) }), Date.now(), Date.now(),
+  );
+
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: COMIENZO });
   initDb();
@@ -228,9 +244,12 @@ beforeAll(async () => {
   setSetting('stripeWebhookSecret', WHSEC);
   savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
   setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: true, emailOnOverdue: true, emailOnRenewal: false, dunningGraceDays: 14, dunningCancelDays: 45, cardRenewal: true });
+  buzon({});
   portalKey = generatePortalKey();
   insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(portalKey), prefix: portalKey.slice(0, 12), created_by: null });
-  createUser('admin@nubimio.test', hashPassword('secreto123'), 'admin');
+  const jefe = createUser('admin@nubimio.test', hashPassword('secreto123'), 'admin');
+  adminToken = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: jefe.id, name: 'pruebas', token_hash: hashApiToken(adminToken), prefix: adminToken.slice(0, 12), expires_at: null });
   app = buildApp();
   await app.ready();
   limpia = (await cortesDe(async () => undefined))[0].base;
@@ -357,7 +376,12 @@ describe('aviso y cobro', () => {
     expect(f).toMatchObject({ status: 'paid', total_cents: 4719, stripe_pending_session: null });
     expect(f.paid_at! - aviso.at).toBeGreaterThanOrEqual(30 * DAY);
     expect(negocioGet('SELECT payment_intent_id FROM stripe_cobros WHERE invoice_id = ?', f.id)).toEqual({ payment_intent_id: 'pi_1' });
-    const factura = correos(c, 'Factura')[0];
+    // Con su PDF, sale en segundo plano: con la máquina cargada tarda más que un ciclo.
+    const factura = await vi.waitFor(() => {
+      const [f1] = correos(c, 'Factura');
+      expect(f1).toBeDefined();
+      return f1;
+    }, 10_000);
     expect(factura.text).toContain('cargaremos 47,19 € en tu tarjeta Visa acabada en 4242');
     expect(factura.text).not.toContain('ES91');
     expect(alertas(c).filter((a) => !a.startsWith('Factura emitida automáticamente'))).toEqual([]);
@@ -718,6 +742,146 @@ describe('lo que frena un cobro', () => {
     await vivir(15);
     expect(stripe.intentos).toEqual([]);
     expect(correos(c, 'pago pendiente')).toHaveLength(1);
+  });
+});
+
+describe('lo que espera o frena un cobro: solicitudes, transferencias y correos', () => {
+  async function esperando(o: Parameters<typeof cliente>[0] = {}): Promise<{ c: Cliente; f: InvoiceRow }> {
+    const c = cliente({ dias: 20, ...o });
+    await guardar(c);
+    await vivir(24);
+    const f = facturas(c)[0];
+    expect(cobroPrevisto(f)?.estado).toBe('previsto');
+    return { c, f };
+  }
+
+  it.each<[string, string, string, 'suya' | undefined, string]>([
+    ['finalizar el contrato', 'finalizar', 'cuenta', undefined, 'new'],
+    ['no renovar esa cuota', 'no_renovar', 'cuota', 'suya', 'in_progress'],
+    ['no renovar el plan', 'no_renovar', 'plan', undefined, 'new'],
+    ['no renovar el correo', 'no_renovar', 'correo', undefined, 'new'],
+    ['no renovar la IA', 'no_renovar', 'ia', undefined, 'new'],
+    ['no renovar esa cuota, ya cerrada y con la cuota activa', 'no_renovar', 'cuota', 'suya', 'done'],
+  ])('ha pedido %s: no se cobra ni se le reclama', async (_nombre, accion, tipo, de, estado) => {
+    const { c } = await esperando();
+    solicitar(c, accion, tipo, de && c.sub, estado);
+    await vivir(8);
+    expect(stripe.intentos).toEqual([]);
+    expect(correos(c, 'pago pendiente')).toEqual([]);
+    expect(alertas(c).some((a) => a.includes('no se cobra con la tarjeta'))).toBe(true);
+  });
+
+  it('pedida antes del aviso: no se le anuncia ningún cobro', async () => {
+    const c = cliente();
+    await guardar(c);
+    solicitar(c, 'no_renovar', 'cuota', c.sub);
+    await vivir(90);
+    expect(avisos(c)).toEqual([]);
+    expect(stripe.intentos).toEqual([]);
+  });
+
+  it('otras gestiones, otra cuota o una de hace más de un año no lo impiden', async () => {
+    const { c } = await esperando();
+    solicitar(c, 'cambiar', 'plan');
+    solicitar(c, 'no_renovar', 'cuota', 'sub_otra');
+    solicitar(c, 'trasladar', 'dominio', 'dom_1');
+    solicitar(c, 'finalizar', 'cuenta');
+    negocioRun("UPDATE requests SET created_at = ? WHERE json_extract(meta, '$.gestionPortal') = 'finalizar'", Date.now() - 400 * DAY);
+    await vivir(10);
+    expect(stripe.intentos).toHaveLength(1);
+  });
+
+  it('pedir el traslado de un dominio retiene los dominios, no la web', async () => {
+    const c = cliente({ dias: 60, dominio: 100 });
+    await guardar(c);
+    solicitar(c, 'trasladar', 'dominio', 'dom_1');
+    await vivir(100);
+    expect(stripe.intentos.map((i) => i.amount)).toEqual([4719]);
+  });
+
+  it.each([
+    ['una transferencia que cubre la factura', 4719],
+    ['una transferencia de menos', 1000],
+  ])('ha llegado %s y no está resuelta: espera', async (_nombre, cents) => {
+    const { c, f } = await esperando();
+    ingresoSinResolver(f.id, cents);
+    await vivir(10);
+    expect(stripe.intentos).toEqual([]);
+    expect(cobroDeFactura(f.id)).toBeNull();
+    expect(alertas(c).some((a) => a.includes('espera para cobrarse'))).toBe(true);
+    negocioRun("UPDATE alerts SET resolved_at = ? WHERE dedupe_key = 'qonto:qonto_importe_distinto:q1'", Date.now());
+    await ciclo();
+    expect(stripe.intentos).toHaveLength(1);
+  });
+
+  it('tampoco se repite un cobro sin respuesta si la transferencia llega mientras tanto', async () => {
+    const { f } = await esperando();
+    stripe.responde = 'red';
+    vi.setSystemTime(Date.now() + 8 * DAY);
+    await cobrosTarjetaTick();
+    stripe.responde = 'cobra';
+    stripe.mientras = () => ingresoSinResolver(f.id, 4719);
+    await cobrosTarjetaTick();
+    expect(stripe.intentos).toEqual([]);
+    expect(cobroDeFactura(f.id)).toMatchObject({ estado: 'en_curso' });
+  });
+
+  it('con el banco sin leer desde el arranque, espera', async () => {
+    const { f } = await esperando();
+    setSetting('qontoLogin', 'x');
+    setSetting('qontoBankAccountId', 'x');
+    setSetting('qontoUltimaLectura', String(Date.now() + 8 * DAY - 3 * 3_600_000));
+    vi.setSystemTime(Date.now() + 8 * DAY);
+    await cobrosTarjetaTick();
+    expect(stripe.intentos).toEqual([]);
+    expect(cobroDeFactura(f.id)).toBeNull();
+  });
+
+  it('ha contestado por correo y nadie lo ha atendido: espera hasta que se atienda', async () => {
+    const { c } = await esperando();
+    negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, tipo, recibida_at, created_at, cuentas) VALUES ('crp_1', 'clientes', 'j1', 'soporte', ?, ?, ?)", Date.now(), Date.now(), `,otra,${c.ws},`);
+    await vivir(10);
+    expect(stripe.intentos).toEqual([]);
+    negocioRun("UPDATE captacion_respuestas SET atendida_at = ? WHERE id = 'crp_1'", Date.now());
+    await ciclo();
+    expect(stripe.intentos).toHaveLength(1);
+  });
+
+  it.each([['sin leer desde ayer', { leidoAt: COMIENZO }], ['con un error', { error: 'x' }]])('el buzón de clientes %s: espera y, pasados 15 días, lo paga el cliente', async (_nombre, estado) => {
+    const { c } = await esperando();
+    buzon(estado);
+    await vivir(10);
+    expect(stripe.intentos).toEqual([]);
+    expect(correos(c, 'pago pendiente')).toEqual([]);
+    await vivir(15);
+    expect(stripe.intentos).toEqual([]);
+    expect(correos(c, 'pago pendiente')).toHaveLength(1);
+  });
+
+  it('no se activa sin un buzón donde leer las bajas', async () => {
+    const activar = async () => (await app.inject({ method: 'PUT', url: '/api/billing/automation', headers: { authorization: `Bearer ${adminToken}` }, payload: { cardRenewal: true } })).statusCode;
+    expect(await activar()).toBe(200);
+    setSetting('captacion.buzon.clientes', null);
+    expect(await activar()).toBe(400);
+  });
+
+  it('el enlace que pide la administración no es el que marcó el titular', async () => {
+    const c = cliente();
+    const f = createInvoice({ workspace_id: c.ws, period_start: 0, period_end: 0, currency: 'EUR', subtotal_cents: 20000, tax_cents: 0, tax_rate: 0, total_cents: 20000, lines: '[]', status: 'issued', number: 'F-1', issued_at: Date.now() });
+    const casilla = (await api('GET', `${c.ruta}/overview`, c.dueno)).json.invoices[0].autopay;
+    await api('POST', `${c.ruta}/invoices/${f.id}/stripe-link`, c.dueno, { guardarTarjeta: casilla.version });
+    const r = await enlaceStripeFactura(facturas(c)[0], { successUrl: 'https://x.test', cancelUrl: 'https://x.test', emitirBorrador: false, soloTarjeta: true, alRegistrar: () => undefined, guardar: null });
+    expect(r).toMatchObject({ ok: true });
+    expect([...stripe.sesiones.values()].map((s) => [s.status, s.guarda])).toEqual([['expired', true], ['open', false]]);
+  });
+
+  it('mientras Stripe no dice qué tarjeta es, el cliente ya puede quitarla', async () => {
+    const c = cliente();
+    await guardar(c);
+    negocioRun("UPDATE tarjetas_guardadas SET estado = 'por_leer' WHERE workspace_id = ?", c.ws);
+    expect((await api('GET', `${c.ruta}/overview`, c.dueno)).json.autopay).toMatchObject({ card: null, pending: true });
+    expect((await api('DELETE', `${c.ruta}/tarjeta`, c.dueno)).status).toBe(200);
+    expect((await api('GET', `${c.ruta}/overview`, c.dueno)).json.autopay.pending).toBe(false);
   });
 });
 

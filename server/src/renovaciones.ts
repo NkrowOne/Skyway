@@ -226,7 +226,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     if (descuento) g.descuentoCents = descuento;
     const tarjeta = conCobro ? tarjetaActiva(c.workspace_id) : null;
     const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
-    if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
+    if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id, vence)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);

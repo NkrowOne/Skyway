@@ -12,7 +12,9 @@
 import { fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { importeAviso } from './avisorenovacion';
+import { buzonDeClientes, correoSinAtender } from './captacionrespuestas';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { lecturaDeCobros, pagoPorConfirmar } from './cobroporconfirmar';
 import { CobroTarjetaRow, cobroDeFactura, cobroPrevisto } from './cobroprevisto';
 import { getBillingProfile, getStripeKeyMode, getStripeSecretKey } from './company';
 import { mailReady } from './correo';
@@ -21,6 +23,7 @@ import { cerrarEnlaceParaCobrar, conciliarCobroStripe } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { CobroDeStripe, buscarCobroGuardado, cobrarTarjetaGuardada } from './stripe';
 import { getTarjeta, nombreTarjeta, retirarTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { ingresosPorResolver } from './transferencias';
 import type { InvoiceRow } from './types';
 import { id as newId } from './util';
 
@@ -28,6 +31,8 @@ const HORA = 3_600_000;
 const DAY = 86_400_000;
 const AVISAR_ATASCO_MS = 3 * DAY;
 const MAX_INTENTOS_CORREO = 24;
+/** Lo que vale una lectura del buzón de clientes. Se lee cada pocos minutos. */
+const BUZON_LEIDO_MS = 2 * HORA;
 
 const claveAlerta = (cobro: Pick<CobroTarjetaRow, 'invoice_id'>): string => `cobro_tarjeta:${cobro.invoice_id}`;
 
@@ -68,6 +73,25 @@ export function quitarTarjetaDelCliente(workspaceId: string): boolean {
     }
     return retirarTarjeta(workspaceId, 'cliente');
   });
+}
+
+/**
+ * Por qué hay que esperar antes de cobrar, o null: dinero que quizá ya ha llegado, o un
+ * correo del cliente sin leer, que puede ser una baja. Se mira otra vez en cada pasada; a
+ * los 15 días de la fecha avisada deja de poder cobrarse (`cobroPrevisto`). La sesión de
+ * pago de la propia factura no cuenta: la cierra quien cobra.
+ */
+function motivoDeEspera(inv: InvoiceRow, ahora: number): string | null {
+  const f = { ...inv, stripe_session_id: null, stripe_pending_session: null };
+  const pago = pagoPorConfirmar([f], ahora);
+  if (pago) return pago;
+  // También una de menos: con la tarjeta se cobraría otra vez esa parte.
+  if (ingresosPorResolver(inv.id).length > 0) return 'se ha recibido una transferencia para esta factura que está sin resolver';
+  if (lecturaDeCobros([f], ahora) !== 'reciente') return 'falta leer los últimos ingresos del banco';
+  if (correoSinAtender(inv.workspace_id)) return 'hay un correo del cliente sin atender, que puede pedir la baja';
+  const buzon = buzonDeClientes();
+  if (!buzon?.leidoAt || buzon.error || ahora - buzon.leidoAt > BUZON_LEIDO_MS) return 'el buzón en el que contestan los clientes no se está leyendo';
+  return null;
 }
 
 function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
@@ -125,7 +149,7 @@ function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
       break;
   }
   if (Date.now() - cobro.created_at > AVISAR_ATASCO_MS) {
-    alertar(cobro, `Cobro sin confirmar de la factura ${numero}`, 'Stripe no confirma desde hace tres días si ha cobrado la renovación.', 'Compruébalo en el panel de Stripe. Mientras tanto no se ofrece otro pago con tarjeta, para no cobrar dos veces.');
+    alertar(cobro, `Cobro sin confirmar de la factura ${numero}`, `El cobro lleva más de tres días sin resolverse. Motivo: ${r.estado === 'incierto' ? r.motivo.replace(/\.$/, '') : 'Stripe lo está tramitando'}.`, 'Compruébalo en el panel de Stripe. Mientras tanto no se ofrece otro pago con tarjeta, para no cobrar dos veces.');
   }
 }
 
@@ -178,19 +202,30 @@ async function retomar(secret: string, cobro: CobroTarjetaRow): Promise<void> {
     });
     return;
   }
+  const espera = motivoDeEspera(inv, Date.now());
+  if (espera) return aplicar(cobro, { estado: 'incierto', motivo: espera });
   await pedir(secret, cobro, inv);
 }
 
 async function cobrar(secret: string, id: string, ahora: number): Promise<void> {
   // Un enlace abierto permitiría pagar a la vez que se cobra. La lista se leyó antes de otros cobros: se relee.
   const inicial = getInvoice(id);
-  if (!inicial || !(await cerrarEnlaceParaCobrar(inicial))) return;
+  if (!inicial) return;
+  const espera = motivoDeEspera(inicial, ahora);
+  if (espera) {
+    const p = cobroPrevisto(inicial, ahora);
+    // Una lectura que llega en la pasada siguiente no se avisa.
+    if (p?.estado === 'previsto' && ahora - p.at > DAY) alertar({ invoice_id: id, workspace_id: inicial.workspace_id }, `La renovación ${nombreDe(inicial, id)} espera para cobrarse`, `Motivo: ${espera}.`, 'No se ha cobrado nada. Se cobra al resolverlo y, si pasan 15 días desde la fecha avisada, ya no se cobra con la tarjeta.');
+    return;
+  }
+  if (!(await cerrarEnlaceParaCobrar(inicial))) return;
   const cobro = transaction((): CobroTarjetaRow | null => {
     const inv = getInvoice(id);
     const p = inv ? cobroPrevisto(inv, ahora) : null;
     if (!inv || p?.estado !== 'previsto' || p.at > ahora) return null;
     // Mientras se cerraba ese enlace se ha creado otro: sigue abierto. Se intenta en la próxima pasada.
     if (inv.stripe_session_id !== inicial.stripe_session_id) return null;
+    if (motivoDeEspera(inv, Date.now())) return null;
     const cobroId = newId('ctar');
     const t = Date.now();
     negocioRun(

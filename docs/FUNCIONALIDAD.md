@@ -4965,7 +4965,7 @@ Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_t
 
 Decisión de Eduardo y textos de Legal del 25-12-2026. Sin suscripciones de
 Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
-`billing.cardRenewal`, apagado de fábrica; pide correo saliente y Stripe.
+`billing.cardRenewal`, apagado de fábrica; pide correo saliente, Stripe y un buzón de clientes conectado.
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
 1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
@@ -4990,7 +4990,17 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    factura. Solo si cada línea es una renovación avisada y el importe no supera
    el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene
    y el cliente recibe cómo pagarla. Con una baja pedida o la cuota cancelada
-   también se retiene, y lo mira una persona: al cliente no se le escribe. El intento se
+   también se retiene, y lo mira una persona: al cliente no se le escribe. Cuenta lo
+   que el cliente envía en «Gestionar mi contrato» desde ese momento, sin esperar a que
+   se tramite: finalizar; no renovar esa cuota; no renovar el plan, el correo o la IA (toda
+   la cuenta); y trasladar un dominio (sus dominios). También si la solicitud está ya
+   cerrada y la cuota sigue activa: cerrarla no prueba que haya cambiado de idea. Solo las
+   del último año. Con una pedida antes del aviso, no se anuncia el cobro. El cobro
+   **espera** mientras haya una transferencia sin resolver, el banco sin leer, un correo de
+   esa cuenta sin atender (el aviso se contesta al buzón de clientes, y `cuentas` dice de
+   quién es) o ese buzón lleve dos horas sin leerse; a los 15 días de la fecha
+   avisada ya no se cobra. Quien conteste desde una dirección que no consta en la cuenta
+   no se reconoce: ese mensaje lo ve una persona como cualquier otro. El intento se
    guarda antes de pedirlo: tras un reinicio se pregunta a Stripe y solo se repite
    si no lo tiene y todo sigue como cuando se avisó. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
 5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo

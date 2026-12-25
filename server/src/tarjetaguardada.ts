@@ -23,7 +23,7 @@ const HORA = 3_600_000;
 const PREGUNTAR_TRAS_MS = 25 * HORA;
 const DESCARTAR_TRAS_MS = 72 * HORA;
 
-export const PERMISO_VERSION = '1';
+export const PERMISO_VERSION = '2';
 export const PERMISO_TITULO = 'Guardar mi tarjeta y cobrar automáticamente las renovaciones anuales';
 export const TEXTO_QUITAR = 'Si quitas la tarjeta, la renovación no se cobrará automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago.';
 
@@ -92,6 +92,9 @@ export function tarjetaActiva(workspaceId: string): TarjetaRow | null {
   return negocioGet<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'activa' AND modo = ?", workspaceId, getStripeKeyMode() ?? '') ?? null;
 }
 
+/** ¿Ha guardado una que todavía no se ha leído? */
+export const tarjetaPorLeer = (workspaceId: string): boolean => !!negocioGet("SELECT 1 FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'por_leer' AND retirada_at IS NULL", workspaceId);
+
 export const getTarjeta = (id: string): TarjetaRow | null => negocioGet<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE id = ?', id) ?? null;
 
 export const tarjetaDeSesionPedida = (sessionId: string): TarjetaRow | null =>
@@ -111,7 +114,7 @@ function euros(cents: number): string {
  * texto cambia `PERMISO_VERSION`.
  */
 export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): string {
-  return `Autorizas a Nubimio a cargar en esta tarjeta, una vez al año, la renovación de tus ${soloDominios ? 'dominios' : 'servicios'} al precio vigente más IVA (hoy, ${euros(yearlyBaseCents)} + IVA). Te avisaremos por correo al menos 30 días antes de cada cargo. Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.`;
+  return `Autorizas a Nubimio a cargar en esta tarjeta, cada año, la renovación de tus ${soloDominios ? 'dominios' : 'servicios'} al precio vigente más IVA (hoy, ${euros(yearlyBaseCents)} + IVA). Si se renuevan en fechas distintas, habrá un cargo en cada fecha. Te avisaremos por correo al menos 30 días antes de cada cargo. Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.`;
 }
 
 /**

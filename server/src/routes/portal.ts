@@ -99,7 +99,7 @@ import { quitarTarjetaDelCliente } from '../cobrotarjeta';
 import { baseAnualCobrable, tieneCuotaMensual } from '../cuotascobrables';
 import { avisosEnviados, dadaDeBaja } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
-import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva } from '../tarjetaguardada';
+import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
 import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
@@ -255,12 +255,14 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
 /** La tarjeta guardada de la cuenta, para el Área de clientes. */
 function portalAutopay(ws: WorkspaceRow, ahora: number) {
   const t = tarjetaActiva(ws.id);
-  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId))) : [];
+  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
   const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
   return {
     available: guardarDisponible(ws.id),
     card: t ? { brand: marcaLegible(t), last4: t.ultimos4 ?? '', expMonth: t.caduca_mes ?? 0, expYear: t.caduca_anio ?? 0, since: t.activa_at ?? t.permiso_at } : null,
     consent: permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR', tieneCuotaMensual(ws)),
+    // Ha dado el permiso y Stripe aún no ha dicho qué tarjeta es: ya se puede quitar.
+    pending: tarjetaPorLeer(ws.id),
     removeText: TEXTO_QUITAR,
     next: proximo ? { at: proximo.cobrar_at!, amountCents: proximo.lineas.reduce((s, l) => s + l.totalCents, 0) } : null,
   };

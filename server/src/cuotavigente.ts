@@ -49,15 +49,38 @@ export function avisosEnviados(workspaceId: string): AvisoEnviado[] {
 }
 
 /**
- * ¿Se ha dado de baja la cuota, o tiene la cuenta un fin de contrato con fecha?
- * Entonces nada se cobra con la tarjeta: lo que quede por pagar lo decide una persona.
+ * ¿Se ha dado de baja la cuota, o la ha pedido el cliente? Entonces nada se cobra con
+ * la tarjeta: lo que quede por pagar lo decide una persona.
+ *
+ * Cuenta desde que envía «Finalizar contrato», «No renovar» o «Trasladar dominio» en su
+ * Área de clientes, sin esperar a que alguien lo tramite, porque es lo que allí se le dice.
+ * Vale en cualquier estado, también cerrada: si la cuota sigue activa, cerrarla no dice
+ * que el cliente haya cambiado de idea. Solo la del último año, para que una que se
+ * resolvió siguiendo con el servicio no impida la renovación del año siguiente.
  */
-export function dadaDeBaja(subId: string): boolean {
-  return !negocioGet(
-    `SELECT 1 FROM workspace_subscriptions s WHERE s.id = ? AND s.status = 'active' AND s.cancelled_at IS NULL
+export function dadaDeBaja(subId: string, venceMs: number): boolean {
+  const sub = negocioGet<{ workspace_id: string; es_dominio: number }>(
+    `SELECT s.workspace_id, COALESCE(json_extract(p.provision, '$.kind'), '') = 'domain' AS es_dominio
+       FROM workspace_subscriptions s LEFT JOIN catalog_products p ON p.id = s.product_id
+      WHERE s.id = ? AND s.status = 'active' AND s.cancelled_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM contratos_fin_previsto f WHERE f.workspace_id = s.workspace_id)`,
     subId,
   );
+  if (!sub) return true;
+  const pedidas = negocioAll<{ accion: string; tipo: string; objetivo: string | null }>(
+    `SELECT json_extract(meta, '$.gestionPortal') AS accion, json_extract(meta, '$.objetivoTipo') AS tipo, json_extract(meta, '$.objetivoId') AS objetivo
+       FROM requests
+      WHERE workspace_id = ? AND source = 'portal' AND created_at >= ? AND json_extract(meta, '$.gestionPortal') IN ('finalizar', 'no_renovar', 'trasladar')`,
+    sub.workspace_id,
+    venceMs - 365 * DAY,
+  );
+  return pedidas.some((r) => {
+    if (r.accion === 'finalizar') return true;
+    // Qué cuota paga cada dominio no se guarda (`dominiosPorCuota`): se retienen todos los de la cuenta.
+    if (r.accion === 'trasladar') return !!sub.es_dominio;
+    // El plan, el correo y la IA no dicen qué cuotas llevan dentro.
+    return r.tipo !== 'cuota' || r.objetivo === subId;
+  });
 }
 
 interface Cuota {

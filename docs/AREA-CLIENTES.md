@@ -520,9 +520,10 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
 - **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
   `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
   card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
-- **El resumen** lleva `autopay: { available, card, consent, removeText, next }`.
+- **El resumen** lleva `autopay: { available, card, pending, consent, removeText, next }`.
   `card` es `{ brand, last4, expMonth, expYear, since }` o `null`, y `next`, el
-  próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `removeText` se
+  próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `pending`: ha guardado
+  una y Stripe aún no ha dicho cuál es; ya se puede quitar. `removeText` se
   enseña antes de quitarla.
 - **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
   last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.

@@ -10,11 +10,12 @@
 import { fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingAutomation } from './billingsettings';
+import { buzonDeClientes } from './captacionrespuestas';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile, stripeDisponible } from './company';
 import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
 import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
-import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, precioConocido, precioDeRenovacion } from './cuotavigente';
+import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
 import { listWorkspaces, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { finDeContrato } from './legal';
 import { TarjetaRow, nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
@@ -191,7 +192,8 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     to: destino,
     kind: 'renewal_notice',
     workspaceId: ws.id,
-    replyTo: getBillingProfile().email || undefined,
+    // La baja se pide respondiendo: la respuesta tiene que llegar a un buzón que lee Skyway (`cobrotarjeta.ts`).
+    replyTo: buzonDeClientes()?.buzon || getBillingProfile().email || undefined,
     subject: texto.subject,
     label: 'Renovación',
     preheader: texto.paragraphs[0],
@@ -240,6 +242,8 @@ export async function avisosRenovacionTick(ahora = Date.now()): Promise<void> {
         // Un correo por fecha y clase de factura: la del dominio va aparte.
         const grupos = new Map<string, CuotaPorRenovar[]>();
         for (const c of cuotasPorRenovar(ws, ahora)) {
+          // Ha pedido no seguir: no se le anuncia un cobro.
+          if (dadaDeBaja(c.subId, c.venceMs)) continue;
           const k = `${c.venceMs}:${c.dominio}:${c.cobrable}:${c.currency}`;
           grupos.set(k, [...(grupos.get(k) ?? []), c]);
         }
