@@ -108,6 +108,8 @@ import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE 
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
 import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
+import { esWebDePrueba, pideAprobacion } from '../borradosintoken';
+import { avisarSinSesion } from '../sinsesion';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -1472,7 +1474,11 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             : `Para eliminar el servicio, confirma con su nombre («${found.service.name}») en el parámetro confirm. Se eliminarán sus datos (volúmenes y copias de seguridad) sin posibilidad de recuperarlos.`,
       });
     }
-    return eliminarServicio(req, reply, found.project, found.service);
+    const dePrueba = esWebDePrueba(found.project.id, found.service);
+    if (!dePrueba && pideAprobacion(req, reply, 'borrar_servicio')) return reply;
+    const r = await eliminarServicio(req, reply, found.project, found.service);
+    if (!getService(id)) avisarSinSesion(req, 'Web de prueba eliminada', found.service.name);
+    return r;
   });
 
   /**

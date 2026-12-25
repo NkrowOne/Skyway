@@ -20,7 +20,8 @@ Se crean en **Mi perfil → Tokens de API**. El token completo (`sky_…`) solo 
 muestra una vez; guárdalo en un gestor de secretos. Cada token **hereda los
 permisos del usuario que lo crea**:
 
-- Token de un **admin** → control total (incluye gestión de usuarios y ajustes).
+- Token de un **admin** → control de todo, salvo lo que exige a una persona: usuarios, claves,
+  borrados, envíos y dinero. Eso se prepara en «Por aprobar» (docs/FUNCIONALIDAD.md §7.2.3).
 - Token de un **miembro** → solo sus workspaces asignados. Ideal para dar a un
   cliente acceso programático acotado, o para un agente con permisos limitados.
 

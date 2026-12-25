@@ -60,7 +60,7 @@ import {
 import { ProductRow, WorkspaceRow } from '../types';
 import { VISIBLE_NAME_RE } from '../util';
 import { publicProduct } from './products';
-import { negocioErrorHandler, parseBody, quoteLineSchema } from './quotes';
+import { exigeDuenoOSesion, negocioErrorHandler, parseBody, quoteLineSchema } from './quotes';
 
 const NO_CONTROL = 'No puede contener saltos de línea ni caracteres de control.';
 const unaLinea = (max: number, min = 0) => z.string().trim().min(min).max(max).regex(VISIBLE_NAME_RE, NO_CONTROL);
@@ -395,6 +395,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
     }
     const ws = body.workspaceId ? getWorkspace(body.workspaceId) : undefined;
     if (body.workspaceId && !ws) throw new QuoteError(400, 'validation', 'La cuenta no existe.', { workspaceId: 'La cuenta no existe.' });
+    exigeDuenoOSesion(req, ws?.id);
     const currency = accountCurrency(ws);
     const lines = [...catalogQuoteLines(body.items, { currency }), ...((body.extraLines ?? []) as QuoteLineInput[])];
     const cliente = ws

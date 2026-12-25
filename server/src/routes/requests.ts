@@ -14,7 +14,7 @@ import { rateLimit } from '../ratelimit';
 import { requirePersona } from './captacion';
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
-import { negocioErrorHandler, parseBody } from './quotes';
+import { exigeDuenoOSesion, negocioErrorHandler, parseBody } from './quotes';
 import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
 import { getProduct, getWorkspace } from '../db';
 import { QuoteLineInput } from '../quotes';
@@ -92,6 +92,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     const r = load((req.params as { id: string }).id);
     const existente = r.quoteId ? getQuote(r.quoteId) : null;
     if (existente && existente.status !== 'cancelled') return { quote: quoteAdminView(existente), created: false };
+    exigeDuenoOSesion(req, r.workspaceId);
     const u = currentUser(req);
     const settings = getQuoteSettings();
     // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como

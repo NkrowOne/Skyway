@@ -6001,6 +6001,9 @@ y el nuevo; lo demás de cada ruta responde `403 session_required`:
 | `POST`, `DELETE /projects/:id/asistente`, `PUT …/tope` | en proyectos de la empresa, si su IA cabe en los 30 € |
 | `POST /workspaces/:id/mail/mailboxes` | en la cuenta de la empresa; Mailway envía la configuración al administrador dueño del token y la respuesta no lleva la contraseña |
 
+Con un token, un presupuesto para una cuenta sin propietario responde `403 session_required`: al
+aceptarlo, su correo recibiría acceso a la cuenta.
+
 Lo que un token no puede hacer aunque sea de un administrador: crear, cambiar o eliminar usuarios
 (con otro administrador se abriría una sesión sin estos límites), cambiar los canales y los umbrales
 de las alertas, cerrar los avisos de lo que él mismo ha hecho, ni obtener la contraseña o el enlace
@@ -6015,7 +6018,12 @@ prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonce
   una web a medida, cambiar un documento legal y avisar a los clientes, activar la IA de un proyecto
   o el asistente de una web, subir su tope, subir el máximo por dominio, confirmar que un cliente está
   avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
-  registros, cambiar la contraseña de un buzón y borrar los restos de servicios eliminados.
+  registros, cambiar la contraseña de un buzón, borrar los restos de servicios eliminados y lo que un
+  token de administrador no puede hacer (`borradosintoken.ts`, `403 approval_required` con la acción que
+  hay que pedir): borrar un proyecto, un servicio, una copia o una cuenta, y cambiar un proyecto de
+  cuenta. Las webs de prueba de la empresa sí se borran con el token, con aviso: solo webs subidas, en el
+  proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, y sin ningún
+  dominio fuera del dominio base. El token de un cliente sigue valiendo para lo suyo.
 - **Lo que se lee lo escribe Skyway** con lo que tiene guardado: qué va a pasar, a quién afecta, cuánto
   cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello.
 - **La huella** cubre todo lo que se lee y la petición exacta (en un correo, destinatario, asunto y

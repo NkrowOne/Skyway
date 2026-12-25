@@ -17,7 +17,8 @@ import { fechaCorreo } from './brandmail';
 import { MOTIVOS_RETIRADA, cobroVigente } from './cobroretirado';
 import { verCorreoPreparado } from './correospreparados';
 import { vistaCorreoCuenta } from './cuentacorreo';
-import { getInvoice, getProduct, getProject, getProjectAiKey, getWorkspace } from './db';
+import { getInvoice, getProduct, getProject, getProjectAiKey, getService, getWorkspace, listProjects, listServices, listWorkspaceUsers, workspaceHasInvoices } from './db';
+import { listBackups } from './backups';
 import { fichaEncargo, getEncargo } from './encargosweb';
 import { DocumentoLegalId, ID_DOCUMENTOS, cuentasConAceptacion, documentoLegal, urlDocumentoValida } from './legal';
 import { findOrphanBackups, findOrphanVolumes } from './purge';
@@ -28,7 +29,7 @@ import { topeDominioCents } from './registrador';
 import { DIAS_PREAVISO, correoDeCuenta } from './routes/legal';
 import { ajustesSchema as recomendacionesSchema } from './routes/recomendaciones';
 import { ORPHAN_CONFIRM_WORD } from './routes/system';
-import type { ProjectRow, WorkspaceRow } from './types';
+import type { ProjectRow, ServiceRow, WorkspaceRow } from './types';
 
 interface Accion {
   /** Cómo se llama en el aviso: sin nombres de clientes ni direcciones. */
@@ -62,6 +63,16 @@ function proyectoDe(projectId: string): { project: ProjectRow; ws: WorkspaceRow 
   if (!project.workspace_id) throw no(409, 'no_workspace', 'El proyecto no pertenece a ninguna cuenta.');
   return { project, ws: cuentaDe(project.workspace_id) };
 }
+
+function servicioDe(serviceId: string): ServiceRow {
+  const s = getService(serviceId);
+  if (!s) throw no(404, 'not_found', 'El servicio no existe.');
+  return s;
+}
+
+const TIPO_SERVICIO: Record<ServiceRow['type'], string> = { git: 'Web o aplicación', image: 'Web o aplicación', database: 'Base de datos' };
+const dominios = (s: ServiceRow): string => ((s.config as { domains?: string[] }).domains ?? []).join(', ');
+const deQuienEs = (p: ProjectRow): string => (p.workspace_id ? `A «${cuentaDe(p.workspace_id).name}» y a quien use sus servicios.` : 'A la empresa: el proyecto no es de ningún cliente.');
 
 const diaValido = (v: string): boolean => {
   const d = new Date(`${v}T12:00:00Z`);
@@ -416,6 +427,97 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
       };
     },
   ),
+
+  borrar_servicio: accion('borrar un servicio', z.object({ serviceId: id }).strict(), (d) => {
+    const s = servicioDe(d.serviceId);
+    const project = getProject(s.project_id)!;
+    return {
+      ficha: {
+        titulo: `Borrar el servicio «${s.name}» del proyecto «${project.name}»`,
+        efecto: 'Deja de funcionar y se borran sus datos y sus copias de seguridad en el servidor.',
+        afecta: deQuienEs(project),
+        coste: 'Nada.',
+        deshacer: 'No desde aquí. Lo borrado no se puede recuperar.',
+        datos: [fila('Tipo', TIPO_SERVICIO[s.type]), fila('Direcciones', dominios(s) || 'Ninguna'), fila('Copias que se borran', String(listBackups(s.id).length))],
+      },
+      peticion: { method: 'DELETE', url: `/api/services/${seg(s.id)}?confirm=${seg(s.name)}`, body: {} },
+    };
+  }),
+
+  borrar_proyecto: accion('borrar un proyecto', z.object({ projectId: id }).strict(), (d) => {
+    const project = getProject(d.projectId);
+    if (!project) throw no(404, 'not_found', 'El proyecto no existe.');
+    const servicios = listServices(project.id);
+    return {
+      ficha: {
+        titulo: `Borrar el proyecto «${project.name}» entero`,
+        efecto: 'Dejan de funcionar todos sus servicios y se borran sus datos y sus copias de seguridad en el servidor.',
+        afecta: deQuienEs(project),
+        coste: 'Nada.',
+        deshacer: 'No desde aquí. Lo borrado no se puede recuperar.',
+        datos: servicios.length
+          ? servicios.map((s) => fila(TIPO_SERVICIO[s.type], [s.name, dominios(s)].filter(Boolean).join(' · ')))
+          : [fila('Servicios', 'Ninguno')],
+      },
+      peticion: { method: 'DELETE', url: `/api/projects/${seg(project.id)}?confirm=${seg(project.name)}`, body: {} },
+    };
+  }),
+
+  borrar_copia: accion('borrar una copia de seguridad', z.object({ serviceId: id, fichero: z.string().min(1).max(255) }).strict(), (d) => {
+    const s = servicioDe(d.serviceId);
+    const copias = listBackups(s.id);
+    const copia = copias.find((c) => c.file === d.fichero);
+    if (!copia) throw no(404, 'not_found', 'La copia no existe.');
+    const project = getProject(s.project_id)!;
+    return {
+      ficha: {
+        titulo: `Borrar una copia de «${s.name}», del ${fechaCorreo(copia.createdAt)}`,
+        efecto: 'Se borra esa copia de seguridad del servidor. Los datos actuales no cambian.',
+        afecta: deQuienEs(project),
+        coste: 'Nada.',
+        deshacer: 'No. La copia borrada no se puede recuperar.',
+        datos: [fila('Copia', copia.file), fila('Copias que quedan', String(copias.length - 1))],
+      },
+      peticion: { method: 'DELETE', url: `/api/services/${seg(s.id)}/backups/${seg(copia.file)}`, body: {} },
+    };
+  }),
+
+  borrar_cuenta: accion('borrar la cuenta de un cliente', z.object({ workspaceId: id }).strict(), (d) => {
+    const ws = cuentaDe(d.workspaceId);
+    if (workspaceHasInvoices(ws.id, true)) throw no(409, 'has_invoices', 'La cuenta tiene facturas emitidas y no puede eliminarse. Hay que suspenderla.');
+    const usuarios = listWorkspaceUsers(ws.id);
+    const proyectos = listProjects().filter((p) => p.workspace_id === ws.id);
+    return {
+      ficha: {
+        titulo: `Borrar la cuenta «${ws.name}»`,
+        efecto: 'Se borran la cuenta y los usuarios de la lista. Sus proyectos siguen funcionando, sin cuenta.',
+        afecta: `A «${ws.name}»: sus usuarios ya no podrán entrar.`,
+        coste: 'Nada.',
+        deshacer: 'No. Hay que crear la cuenta de nuevo.',
+        datos: [fila('Usuarios', usuarios.map((u) => u.email).join('\n') || 'Ninguno'), fila('Proyectos', proyectos.map((p) => p.name).join('\n') || 'Ninguno')],
+      },
+      peticion: { method: 'DELETE', url: `/api/workspaces/${seg(ws.id)}`, body: {} },
+    };
+  }),
+
+  cuenta_de_proyecto: accion('cambiar un proyecto de cuenta', z.object({ projectId: id, workspaceId: id.nullable() }).strict(), (d) => {
+    const project = getProject(d.projectId);
+    if (!project) throw no(404, 'not_found', 'El proyecto no existe.');
+    if (d.workspaceId === project.workspace_id) throw no(409, 'no_changes', 'El proyecto ya está en esa cuenta.');
+    const antes = project.workspace_id ? cuentaDe(project.workspace_id).name : 'Sin cuenta';
+    const ahora = d.workspaceId ? cuentaDe(d.workspaceId).name : 'Sin cuenta';
+    return {
+      ficha: {
+        titulo: `Pasar el proyecto «${project.name}» a otra cuenta`,
+        efecto: 'La cuenta nueva pasa a verlo y a gestionarlo. La anterior deja de tener acceso.',
+        afecta: `A quien use la cuenta «${antes}» y la cuenta «${ahora}». Su web sigue funcionando.`,
+        coste: 'Nada. El consumo del proyecto pasa a contar en la cuenta nueva.',
+        deshacer: 'Sí, pero hay que volver a dar los accesos y a activar la IA del proyecto.',
+        datos: [fila('Cuenta actual', antes), fila('Cuenta nueva', ahora)],
+      },
+      peticion: { method: 'PATCH', url: `/api/projects/${seg(project.id)}`, body: { workspaceId: d.workspaceId } },
+    };
+  }),
 };
 
 /** Valida los datos y calcula lo que se va a leer y a ejecutar. Lanza si no se puede hacer. */

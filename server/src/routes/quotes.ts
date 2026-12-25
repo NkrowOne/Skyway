@@ -10,6 +10,7 @@ import { evidenciaDelPanel } from '../evidencia';
 import { audit } from '../audit';
 import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
+import { daAccesoAjeno } from '../borradosintoken';
 import { avisarSinSesion, diferencias } from '../sinsesion';
 import {
   QuoteError,
@@ -115,6 +116,13 @@ const settingsSchema = z.object({
   acuseSolicitudes: z.boolean().optional(),
 });
 
+/** Ver `daAccesoAjeno`: también lo usan «Lanzar» y las solicitudes. */
+export function exigeDuenoOSesion(req: FastifyRequest, workspaceId: string | null | undefined): void {
+  if (daAccesoAjeno(req, workspaceId)) {
+    throw new QuoteError(403, 'session_required', 'Esa cuenta no tiene propietario y, al aceptar el presupuesto, su correo recibiría acceso. Exige la sesión del navegador, no un token de API.');
+  }
+}
+
 /** Errores de zod por campo (`lines.0.label` → mensaje). */
 export function zodFieldErrors(err: ZodError): Record<string, string> {
   const out: Record<string, string> = {};
@@ -204,6 +212,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/quotes', async (req, reply) => {
     const body = parseBody(quoteInputSchema, req.body) as QuoteInput;
+    exigeDuenoOSesion(req, body.workspaceId);
     const q = createQuote(body, actorOf(req), currentUser(req)?.id ?? null);
     audit(req, 'quote_created', { type: 'quote', id: q.id, detail: `${q.number} · ${q.customer_name}` });
     reply.code(201);
@@ -215,6 +224,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/quotes/:id', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(quoteInputSchema.partial(), req.body) as Partial<QuoteInput>;
+    if (body.workspaceId !== undefined || body.email !== undefined) exigeDuenoOSesion(req, body.workspaceId === undefined ? q.workspace_id : body.workspaceId);
     const r = updateQuote(q, body, actorOf(req));
     audit(req, 'quote_updated', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r) };

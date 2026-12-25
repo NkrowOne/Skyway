@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { pideAprobacion } from '../borradosintoken';
 import { assertProjectAccess, currentUser, moduleGate, requireAuth } from '../auth';
 import { audit } from '../audit';
 import {
@@ -133,6 +134,7 @@ export async function opsRoutes(app: FastifyInstance): Promise<void> {
     const found = load(id);
     if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
+    if (pideAprobacion(req, reply, 'borrar_copia')) return reply;
     if (!deleteBackup(id, file)) return reply.code(404).send({ error: 'Backup no encontrado' });
     audit(req, 'backup_deleted', { type: 'service', id, detail: file });
     return { ok: true };

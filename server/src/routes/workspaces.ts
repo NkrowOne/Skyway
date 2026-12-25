@@ -4,6 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { pideAprobacion } from '../borradosintoken';
 import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
@@ -541,6 +542,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
+    if (pideAprobacion(req, reply, 'borrar_cuenta')) return reply;
     // Conservación fiscal: una cuenta con facturas emitidas NO se borra (la BD
     // las eliminaría en cascada). Debe suspenderse para preservar el histórico.
     if (workspaceHasInvoices(id, true)) {
