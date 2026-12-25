@@ -153,6 +153,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
+    await cerrarSesionesDeCorreo(r.user.email);
     return { ok: true };
   });
 

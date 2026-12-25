@@ -8,7 +8,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { conectarCuentaEnMailway, cuentaAsentada, olvidarCuentaConectada } from '../src/cuentanubimio';
-import { closeDb, createUser, createWorkspaceRow, initDb, listAudit, setSetting } from '../src/db';
+import { hashApiToken } from '../src/auth';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertPasswordLink, listAudit, setSetting } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { resetPortalMailCache } from '../src/routes/portal';
 import { SKYWAY_URL_SETTING } from '../src/sso';
@@ -414,6 +415,19 @@ describe('Skyway se da a conocer a Mailway', () => {
 });
 
 describe('salida encadenada', () => {
+  it('el canje de un enlace actualiza también el acceso integrado', async () => {
+    const u = createUser('enlace@correo.test', hashPassword('secreto123'), 'owner', wsCorreo.id);
+    const token = 'd'.repeat(64);
+    const t = Date.now();
+    insertPasswordLink({ user_id: u.id, token_hash: hashApiToken(token), purpose: 'reset', created_by: null, created_at: t, expires_at: t + 60_000 });
+    expect((await call('POST', '/api/auth/password-link/x', SAME_ORIGIN, { password: 'otra-clave-456' })).status).toBe(404);
+    expect(rutas('POST', '/cuenta-nubimio/salida')).toHaveLength(0);
+    const r = await call('POST', `/api/auth/password-link/${token}`, SAME_ORIGIN, { password: 'otra-clave-456' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email)).toEqual([u.email]);
+    expect((await call('POST', `/api/auth/password-link/${token}`, SAME_ORIGIN, { password: 'otra-clave-789' })).status).toBe(404);
+    expect(rutas('POST', '/cuenta-nubimio/salida')).toHaveLength(1);
+  });
   it('al cerrar sesión en Skyway se cierran en Mailway las sesiones de la cuenta', async () => {
     const cookie = await entrar(owner.email);
     const r = await call('POST', '/api/auth/logout', conSesion(cookie), {});

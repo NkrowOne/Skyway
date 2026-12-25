@@ -30,6 +30,7 @@ import { MotivoRetirada, registrarCobroRetirado } from '../src/cobroretirado';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, createUser, getInvoice, initDb, insertApiToken, listAlerts, negocioAll, negocioGet, negocioRun, setSetting, updateInvoice, updateWorkspace } from '../src/db';
 import { diaMadrid } from '../src/fechamadrid';
+import { avisarPagoRecibido } from '../src/pagorecibido';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
@@ -141,6 +142,27 @@ afterAll(async () => {
 });
 
 describe('llega el pago de un presupuesto', () => {
+  it('el aviso conserva la moneda aceptada aunque cambie la fila del presupuesto', async () => {
+    const q = await aceptado();
+    avisarPagoRecibido({ ...q, paid_at: Date.now(), currency: 'USD' }, 'tarjeta');
+    await respira();
+    expect(aLaAdministracion()).toHaveLength(1);
+    expect(aLaAdministracion()[0].text).toContain('145,20 €');
+    expect(aLaAdministracion()[0].text).not.toContain('145,20 USD');
+  });
+
+  it('un anticipo de otra moneda bloquea la transferencia agrupada antes de pagar la otra factura', async () => {
+    const emitida = await aceptado();
+    const borrador = await aceptado(false);
+    const factura = getInvoice(emitida.deposit_invoice_id!)!;
+    negocioRun("UPDATE workspace_invoices SET currency = 'USD' WHERE id = ?", borrador.deposit_invoice_id);
+    await transfiere(factura.total_cents, factura.number + ' ' + borrador.number);
+    expect(abierta('qonto_otra_moneda', 'qonto:qonto_otra_moneda:tx-' + evento)).toBeTruthy();
+    expect(getInvoice(factura.id)?.status).toBe('issued');
+    expect(getQuote(borrador.id)?.paid_at).toBeNull();
+    expect(aLaAdministracion()).toHaveLength(0);
+  });
+
   it('con tarjeta: lo saben la administración y el cliente, una vez cada uno aunque Stripe repita el aviso', async () => {
     const q = await aceptado();
     await pagaConTarjeta(q, 'evt_repetido');

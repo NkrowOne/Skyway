@@ -48,7 +48,7 @@ import {
 } from '../src/db';
 import { paradasVivas } from '../src/enviocomercialparadas';
 import { RUTAS_GESTION } from '../src/gestionauth';
-import { getQuote } from '../src/quotes';
+import { enviarPresupuestoPendiente, getQuote, reenviarPresupuesto, registrarEnvio } from '../src/quotes';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
@@ -734,5 +734,53 @@ describe('cierre', () => {
     const r = await call('DELETE', '/api/captacion-admin/buzones/soporte', admin());
     expect(r.json.sinRevocar).toEqual([]);
     expect(mw.appPasswords.filter((a) => a.mailboxId === 'mbx_soporte' && !a.revokedAt)).toHaveLength(0);
+  });
+});
+
+
+describe('continuidad de las propuestas comerciales', () => {
+  it('una baja conserva la historia, cierra el borrador y no entrega ni vuelve a preparar propuestas', async () => {
+    oportunidad('ciclo-borrador', 'presentada');
+    oportunidad('ciclo-previo', 'presentada');
+    oportunidad('ciclo-contrato', 'presentada');
+    const crear = (slug: string) => call('POST', `/api/captacion-admin/oportunidades/${slug}/presupuesto`, admin(), {});
+    const borrador = await crear('ciclo-borrador');
+    const previo = await crear('ciclo-previo');
+    const contrato = await crear('ciclo-contrato');
+    expect(contrato.status).toBe(201);
+    const contratoId = contrato.json.quote.id;
+    negocioRun("UPDATE quotes SET status = 'accepted' WHERE id = ?", contratoId);
+    expect((await call('POST', '/api/captacion/bajas', admin(), { slug: 'ciclo-contrato' })).status).toBe(200);
+    const historico = await crear('ciclo-contrato');
+    expect(historico.status).toBe(200);
+    expect(historico.json.quote.id).toBe(contratoId);
+    expect(borrador.status).toBe(201);
+    expect(previo.status).toBe(201);
+    const id = borrador.json.quote.id;
+    const previoId = previo.json.quote.id;
+    registrarEnvio(getQuote(previoId)!, { automatico: true }, 'prueba');
+    const antes = getQuote(previoId)!;
+    expect(antes.envio_pendiente).toBeGreaterThan(0);
+    for (const slug of ['ciclo-borrador', 'ciclo-previo']) {
+      expect((await call('POST', '/api/captacion/bajas', admin(), { slug })).status).toBe(200);
+      expect((await crear(slug)).json.code).toBe('baja');
+    }
+    const denegada = await call('POST', `/api/quotes/${id}/send`, admin(), { sendEmail: false });
+    expect(denegada.status, denegada.body).toBe(409);
+    expect(denegada.json.code).toBe('baja');
+    expect(getQuote(id)!.version).toBe(0);
+    expect((await reenviarPresupuesto(getQuote(previoId)!)).ok).toBe(false);
+    await enviarPresupuestoPendiente(previoId);
+    expect(getQuote(previoId)!.envio_pendiente).toBe(0);
+    expect(getQuote(previoId)!.version).toBe(antes.version);
+    await cierreCaptacionTick();
+    expect(getQuote(id)!.status).toBe('cancelled');
+    expect(getQuote(previoId)!.status).toBe('cancelled');
+    expect(getQuote(contratoId)!.status).toBe('accepted');
+    expect(negocioAll('SELECT version FROM quote_versions WHERE quote_id = ?', previoId)).toEqual([{ version: antes.version }]);
+    // Repetir la pasada no elimina el borrador ni el historial del presupuesto previo.
+    await cierreCaptacionTick();
+    expect(getQuote(id)).toBeTruthy();
+    expect(getQuote(previoId)).toBeTruthy();
   });
 });

@@ -48,6 +48,7 @@ import {
   updateProduct,
   createSubscription,
   getInvoice,
+  getCaptacionOportunidad,
   getPlan,
   getProduct,
   getSetting,
@@ -1365,6 +1366,13 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
   return getQuote(id)!;
 }
 
+/** Se limita a propuestas de captación no aceptadas; no modifica el circuito contractual. */
+function bajaDePropuesta(q: QuoteRow): boolean {
+  return !!q.propuesta_slug && q.status !== 'accepted' && getCaptacionOportunidad(q.propuesta_slug)?.no_contactar === 1;
+}
+
+const AVISO_BAJA_PROPUESTA = 'La oportunidad de captación está de baja. No se envía la propuesta.';
+
 function assertEditable(q: QuoteRow): void {
   if (q.status === 'accepted' || q.status === 'cancelled') {
     throw new QuoteError(409, 'quote_locked', q.status === 'accepted' ? 'Un presupuesto aceptado no se puede modificar.' : 'Un presupuesto cancelado no se puede modificar.');
@@ -1546,6 +1554,7 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     const actual = getQuote(q.id);
     if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
     assertEditable(actual);
+    if (bajaDePropuesta(actual)) throw new QuoteError(409, 'baja', AVISO_BAJA_PROPUESTA);
     const c = conDescuentoRecomendacion(actual, quoteContent(actual));
     assertSendable(actual, c);
     const now = Date.now();
@@ -1615,11 +1624,11 @@ export async function enviarPresupuestoPendiente(quoteId: string): Promise<void>
     let siguiente = 0;
     let enviado = false;
     // Si el cliente ya ha respondido, el enlace no le dice nada nuevo.
-    if (q.status === 'sent') {
+    if (q.status === 'sent' && !bajaDePropuesta(q)) {
       // Con clave: si el corte llegó después de entregarlo, Mailway no lo envía otra vez.
       const r = await emailQuoteToClient(q, quotePublicUrl(q), { clave: `quote:${q.id}:v${q.version}` });
       enviado = r.ok;
-      if (!r.ok && q.envio_pendiente < INTENTOS_ENVIO) siguiente = q.envio_pendiente + 1;
+      if (!r.ok && !bajaDePropuesta(getQuote(q.id) ?? q) && q.envio_pendiente < INTENTOS_ENVIO) siguiente = q.envio_pendiente + 1;
     }
     transaction(() => {
       if (enviado) addEvent(q.id, 'emailed', 'sistema', `Enviado a ${q.email}`, q.version);
@@ -1660,6 +1669,7 @@ export async function reenviarPresupuesto(q: QuoteRow): Promise<{ ok: true } | {
 }
 
 async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensaje?: string; clave?: string } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (bajaDePropuesta(getQuote(q.id) ?? q)) return { ok: false, error: AVISO_BAJA_PROPUESTA };
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
   const c = sentContent(q);
@@ -1680,6 +1690,8 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensa
   const anulado = avisoDescuentoAnulado(q);
   if (anulado) parrafos.push(anulado);
   if (opts.mensaje?.trim()) parrafos.push(opts.mensaje.trim().slice(0, 2000));
+  // El PDF se prepara de forma asíncrona: comprobar la baja justo antes de entregar el correo.
+  if (bajaDePropuesta(getQuote(q.id) ?? q)) return { ok: false, error: AVISO_BAJA_PROPUESTA };
   return sendBrandMail({
     to: q.email,
     kind: 'quote',
@@ -2654,7 +2666,7 @@ function onInvoiceIssued(invoiceId: string): void {
     severity: 'critical',
     type: 'quote_paid_invoice_mismatch',
     title: `Factura distinta de lo cobrado: ${inv.number ?? inv.id}`,
-    message: `El presupuesto ${q.number} consta cobrado por ${fmtEur(cobrado, q.currency)} y su factura se ha emitido por ${fmtEur(inv.total_cents, inv.currency)}.`,
+    message: `El presupuesto ${q.number} consta cobrado por ${fmtEur(cobrado, c.currency)} y su factura se ha emitido por ${fmtEur(inv.total_cents, inv.currency)}.`,
     explanation: 'La factura no se ha marcado como cobrada. Comprueba el ingreso y rectifica la factura o registra el cobro manualmente.',
     dedupeKey: `quote:${q.id}:invoice_mismatch`,
   });
@@ -2912,6 +2924,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
       now - DAY_MS,
     );
     for (const q of candidatos) {
+      const actual = getQuote(q.id);
+      if (!actual || bajaDePropuesta(actual) || !['sent', 'changes_requested'].includes(actual.status)) continue;
       // Se marca ANTES de enviar: un tick que se solape no manda un segundo recordatorio.
       if (negocioRun('UPDATE quotes SET reminder_sent_at = ? WHERE id = ? AND reminder_sent_at IS NULL', now, q.id) !== 1) continue;
       const url = quotePublicUrl(q);

@@ -28,7 +28,7 @@ import { cuandoActivo, siActivo } from './esperavigia';
 import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
-import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
+import { acceptedContent, getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
 import { markIssuedInvoicePaid } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { InvoiceRow } from './types';
@@ -215,7 +215,9 @@ function devueltaAntesDeLeerla(o: Objetivo, m: QontoMovimiento): CobroRetiradoRo
 }
 
 function fmt(cents: number, moneda: string): string {
-  return new Intl.NumberFormat('es-ES', { style: 'currency', currency: moneda || 'EUR' }).format(cents / 100);
+  const currency = moneda.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) return (cents / 100).toFixed(2) + ' (moneda sin verificar)';
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
 }
 
 function guardar(m: QontoMovimiento, resultado: ResultadoIngreso, detalle: string | null, facturas: string[]): IngresoRow {
@@ -247,6 +249,14 @@ export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
   return transaction(() => conciliar(m));
 }
 
+function monedaDelObjetivo(o: Objetivo): string {
+  const q = o.presupuesto ?? (o.factura ? presupuestoDeFactura(o.factura.id) : undefined);
+  const pactada = q ? acceptedContent(q).currency.trim().toUpperCase() : '';
+  const factura = o.factura ?? (q?.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined);
+  const divisa = factura ? factura.currency.trim().toUpperCase() : pactada;
+  return q && divisa !== pactada ? '' : divisa;
+}
+
 function conciliar(m: QontoMovimiento): IngresoRow | null {
   if (m.lado !== 'credit' || m.estado !== 'completed' || m.importeCents <= 0) return null;
   const previo = negocioGet<IngresoRow>('SELECT * FROM qonto_ingresos WHERE qonto_id = ?', m.id);
@@ -255,7 +265,11 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
   const quien = m.ordenante || 'un ordenante sin nombre';
   // Un presupuesto ya cobrado se nombra a menudo en pagos posteriores (las cuotas):
   // solo cuenta si el importe es el suyo, que es cuando puede ser un pago repetido.
-  const objetivos = documentosDelConcepto(m).filter((o) => !o.presupuesto || pendienteDe(o) !== null || cobradoDe(o) === m.importeCents);
+  // Las instrucciones de un anticipo incompatible muestran cero. Conservar su
+  // referencia para que bloquee el lote en vez de pagar solo las demás facturas.
+  const objetivos = documentosDelConcepto(m).filter((o) =>
+    !o.presupuesto || pendienteDe(o) !== null || cobradoDe(o) === m.importeCents || (!o.presupuesto.paid_at && !monedaDelObjetivo(o)),
+  );
 
   if (objetivos.length === 0) {
     if (!avisarPedidoCancelado(m)) avisarSinReferencia(m);
@@ -271,15 +285,19 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
     else fireAlert(base);
   };
 
-  const moneda = (objetivos[0].factura?.currency ?? objetivos[0].presupuesto?.currency ?? 'EUR').toUpperCase();
-  if (m.moneda !== moneda) {
+  // Un ingreso solo puede liquidar documentos expresados en su propia moneda.
+  // Verificar el conjunto antes de sumar importes o marcar cualquier cobro.
+  const moneda = m.moneda.trim().toUpperCase();
+  const monedas = objetivos.map(monedaDelObjetivo);
+  if (!/^[A-Z]{3}$/.test(moneda) || monedas.some((divisa) => divisa !== moneda)) {
+    const documentos = objetivos.map((o, i) => `${o.numero} (${monedas[i] || 'moneda ausente o incompatible'})`).join(', ');
     alertar(
       'qonto_otra_moneda',
       'Transferencia en otra moneda',
-      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${nombres}, en ${moneda}).`,
-      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
+      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${documentos}).`,
+      'No se ha marcado nada como cobrado. Comprueba en Qonto la moneda de todos los documentos y concilia manualmente si corresponde.',
     );
-    return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+    return guardar(m, 'otra_moneda', `${moneda || 'sin moneda'} frente a ${[...new Set(monedas)].join(', ')}`, []);
   }
 
   const devueltas = objetivos.map((o) => devueltaAntesDeLeerla(o, m));
@@ -291,7 +309,8 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
   const abiertos = objetivos.filter((o) => pendienteDe(o) !== null);
   const cerrados = objetivos.filter((o) => pendienteDe(o) === null);
   const esperado = abiertos.reduce((s, o) => s + (pendienteDe(o) ?? 0), 0);
-  const partes = partesAnteriores(claves);
+  // Un ingreso parcial antiguo no se puede sumar en otra moneda.
+  const partes = partesAnteriores(claves).filter((p) => p.moneda.trim().toUpperCase() === moneda);
   const yaRecibido = partes.reduce((s, p) => s + p.importe_cents, 0);
   // Los documentos que este ingreso deja cobrados. Nunca los que ya lo estaban.
   let imputar: Objetivo[] | null = null;

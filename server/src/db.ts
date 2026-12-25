@@ -1810,9 +1810,17 @@ export function getUser(userId: string): UserRow | undefined {
   return stmt('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
 }
 
-/** Cambia la contraseña e invalida las sesiones y cookies previas del usuario (bump de epoch). */
+/** Actualiza las credenciales de una persona y su ciclo de acceso en una transacción. */
 export function updateUserPassword(userId: string, passwordHash: string): void {
-  stmt('UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?').run(passwordHash, userId);
+  transaction(() => {
+    stmt('UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?').run(passwordHash, userId);
+    const t = now();
+    // Mantiene las filas a efectos de auditoría y de los topes de emisión existentes.
+    stmt('UPDATE portal_login_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
+    stmt('UPDATE sso_tickets SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
+    stmt('UPDATE gestion_tickets SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
+    stmt('UPDATE password_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
+  });
 }
 
 // ---------- settings ----------
