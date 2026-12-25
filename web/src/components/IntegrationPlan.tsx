@@ -221,8 +221,10 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
       queryClient.invalidateQueries({ queryKey: ['env', serviceId] });
       queryClient.invalidateQueries({ queryKey: ['service', serviceId] });
       const partes: string[] = [];
-      if (res.result.applied.length > 0) partes.push(`Se han aplicado ${res.result.applied.length} cambio(s)${res.deploymentId ? ' y se ha iniciado un despliegue' : ''}.`);
-      if (res.result.pending.length > 0) partes.push(`Quedan ${res.result.pending.length} pendientes de aprobar.`);
+      const hechos = res.result.applied.length;
+      const quedan = res.result.pending.length;
+      if (hechos > 0) partes.push(`${hechos === 1 ? 'Se ha aplicado 1 cambio' : `Se han aplicado ${hechos} cambios`}${res.deploymentId ? ' y se ha iniciado un despliegue' : ''}.`);
+      if (quedan > 0) partes.push(quedan === 1 ? 'Queda 1 pendiente de aprobar.' : `Quedan ${quedan} pendientes de aprobar.`);
       if (res.result.errors.length > 0) partes.push(res.result.errors.join(' '));
       toast(partes.join(' ') || 'No había cambios que aplicar.', res.result.errors.length > 0 ? 'err' : 'ok');
     },
