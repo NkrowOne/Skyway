@@ -220,6 +220,7 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
     .filter((s) => s.status === 'active' && s.firstChargeAt === null)
     .reduce((sum, s) => sum + (s.interval === 'yearly' ? Math.round((s.qty * s.unitCents) / 12) : Math.round(s.qty * s.unitCents)), 0);
   if (asignado && asignado.price_cents > 0) mrr += asignado.interval === 'yearly' ? Math.round(asignado.price_cents / 12) : asignado.price_cents;
+  if (ws.billing_exempt) mrr = 0;
   const estados = isAdmin ? ['draft', 'sent', 'changes_requested'] : ['sent', 'changes_requested'];
   const openQuotes = negocioAll<Pick<QuoteRow, 'id' | 'number' | 'title' | 'status'>>(
     `SELECT id, number, title, status FROM quotes WHERE workspace_id = ? AND status IN (${estados.map(() => '?').join(',')}) ORDER BY created_at DESC LIMIT 20`,

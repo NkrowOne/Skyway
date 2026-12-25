@@ -711,6 +711,8 @@ export interface WorkspaceRow {
   last_dunning_action_at: number | null;
   /** Cuenta exenta del corte automático por impago (clientes de trato especial). */
   dunning_exempt: number;
+  /** «Sin facturación»: no se le generan facturas automáticas. */
+  billing_exempt: number;
   /** Servicio de IA cortado por impago. */
   ai_suspended: number;
   // Gateway de IA por cuenta (ver `aigateway.ts`). Opcionales en el tipo porque

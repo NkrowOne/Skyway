@@ -369,6 +369,9 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   invoice_generated: { cat: 'billing', admin: 'Borrador de factura generado' },
   invoice_created: { cat: 'billing', admin: 'Factura creada' },
   invoice_deleted: { cat: 'billing', admin: 'Factura eliminada' },
+  billing_period_skipped: { cat: 'billing', admin: 'Periodo sin facturar' },
+  billing_period_reopened: { cat: 'billing', admin: 'Periodo vuelto a facturar' },
+  billing_exempt_changed: { cat: 'billing', admin: 'Facturación de la cuenta activada o desactivada' },
   invoice_auto_generated: { cat: 'billing', admin: 'Borrador del ciclo generado' },
   invoice_auto_issued: { cat: 'billing', admin: 'Factura emitida automáticamente' },
   invoice_updated: {

@@ -51,6 +51,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   cobros_tarjeta: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cargos_cuota: ['se_conserva', 'Fecha e importe de cada cargo anunciado, sin destinatario'],
   cuotas_vigentes: ['se_conserva', 'Precio de cada cuota, sin datos personales'],
+  billing_skipped_periods: ['se_conserva', 'Periodos que se decidió no facturar: fechas, motivo e importe, sin datos del cliente'],
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   minutos_cargos: ['se_conserva', 'Meses y tramos de los cargos por cambios, sin datos personales'],

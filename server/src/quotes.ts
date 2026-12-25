@@ -2322,6 +2322,10 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       actual.id,
     );
     addEvent(actual.id, 'accepted', who, `Aceptado por ${datos.name}`, actual.version);
+    // Una cuenta «Sin facturación» no genera cuotas: que la administración lo sepa.
+    if (getWorkspace(workspaceId)?.billing_exempt && (c.planId || c.lines.some((l) => l.period !== 'once'))) {
+      warnings.push('La cuenta está marcada «Sin facturación»: sus cuotas no se facturan. Si deben cobrarse, desmarca la casilla.');
+    }
     // La factura, la confirmación y el aviso van después: apuntados aquí, un corte no los pierde.
     apuntarPorConfirmar({ quoteId: actual.id, emitir: !!invoiceId && settings.onAccept === 'issue', propietarioId: ownerCreatedId, avisos: warnings }, now);
 
