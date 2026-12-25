@@ -18,7 +18,7 @@ import { lineaTraslado } from './captacioncircuito';
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
 import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace, yaAvisado } from './db';
-import { direccionDeAviso } from './direccionaviso';
+import { direccionDeAviso, direccionFueraDe, esDelDominio } from './direccionaviso';
 import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
 import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptacionesLegales } from './legal';
 import { productoDominio } from './provision';
@@ -219,9 +219,12 @@ async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): P
 }
 
 async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, quien: QuienPide, caducaMs: number): Promise<TrasladoDeCuenta> {
+  // Si el registrador suspende el dominio, el titular tiene que poder leer su mensaje: nunca una dirección de ese mismo dominio (Legal, 25-12-2026).
+  const correo = esDelDominio(quien.correo, dominio) ? direccionFueraDe(ws, dominio) : quien.correo;
+  if (!correo) throw new TrasladoError(409, 'transfer_holder_email', `El correo del titular no puede ser de ${dominio}. Añade otra dirección de correo en «Mis datos».`);
   let titular: Titular;
   try {
-    titular = titularDeCuenta(ws, quien.correo);
+    titular = titularDeCuenta(ws, correo);
   } catch (e) {
     if (e instanceof RegistradorError) throw new TrasladoError(409, 'transfer_holder_data', 'Faltan datos del titular: completa el NIF, el teléfono y el domicilio en «Mis datos».');
     throw e;

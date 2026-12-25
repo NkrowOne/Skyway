@@ -4878,6 +4878,21 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     código de traslado y cuando la cuenta se queda sin servicios, porque con él
     puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
     registrador necesita «Zone → DNS → Edit».
+  - Correo del titular (`verificaciontitular.ts`): el registrador puede pedirle que lo
+    confirme y suspender el dominio si no lo hace. Dondominio da el estado
+    (`domain/getinfo` con `infoType: contact`): se mira cada hora el primer día y
+    después cada día. Mientras falte, el cliente recibe hasta tres avisos, separados
+    cuatro días, y desde el segundo se pide a Dondominio que repita su mensaje
+    (`domain/resendverificationmail`). Con la confirmación caducada o tras el tercer
+    aviso, se avisa a la administración cada semana. Si consta como confirmado o no
+    aplica, no se escribe a nadie. La API de Cloudflare no da ese estado: el cliente
+    recibe un aviso al registrar el dominio y otro a los siete días, y cada día se
+    comprueba que el dominio conserva sus servidores DNS, porque Cloudflare los
+    cambia a los 15 días sin confirmar. Si faltan en dos lecturas seguidas, se avisa
+    al cliente y a la administración. Los avisos no dan la dirección del remitente:
+    ninguno de los dos la documenta para estos dominios. Al traer un dominio, el correo
+    del titular nunca es de ese mismo dominio (`409 transfer_holder_email`): suspendido,
+    no podría leer el mensaje.
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con

@@ -151,6 +151,18 @@ describe('.es automático', () => {
     expect(falso.correos).toHaveLength(0);
   });
 
+  it('el correo del titular nunca es del dominio que se trae: si se suspende, no leería el mensaje', async () => {
+    const c = cuenta();
+    const suyo = 'correo-propio.es';
+    negocioRun('UPDATE users SET email = ? WHERE id = ?', `ana@${suyo}`, c.duena.id);
+    updateWorkspace(c.ws.id, { billing_email: `facturas@${suyo}` } as never);
+    expect((await pedir(c, suyo)).json.code).toBe('transfer_holder_email');
+    expect(pedidos()).toHaveLength(0);
+    updateWorkspace(c.ws.id, { billing_email: 'ana@otro.test' } as never);
+    expect((await pedir(c, suyo)).status).toBe(201);
+    expect(pedidos()[0].params.ownerContactEmail).toBe('ana@otro.test');
+  });
+
   it('dos pulsaciones no piden dos traslados', async () => {
     const c = cuenta();
     const r = await Promise.all([pedir(c, 'doble.es'), pedir(c, 'doble.es')]);
