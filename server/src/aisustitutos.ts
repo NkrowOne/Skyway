@@ -143,7 +143,8 @@ export function textoCambioDeModelo(o: {
   const precio = sube
     ? `${sube.pct > 0 ? `El precio por uso del modelo nuevo sube alrededor de un ${sube.pct} % de media.` : 'El precio por uso del modelo nuevo cambia, aunque de media no sube.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, responde a este correo antes de esa fecha para darte de baja de la IA sin coste. La baja cuenta desde el día de tu respuesta.`
     : o.precio === 'igual'
-      ? 'El precio que pagas no sube.'
+      // La misma cuenta puede tener además un servicio que paga al proveedor: solo se habla de lo que cobra Nubimio.
+      ? 'El precio que pagas a Nubimio no sube.'
       : `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`;
   return {
     subject: 'Cambio del modelo de IA de tu servicio',
@@ -189,8 +190,10 @@ async function avisarCuentas(s: Sustitucion, m: ModeloVigilado, now: number): Pr
     const devueltos = avisosDevueltos(id);
     if (!destino || devueltos.some((d) => d.to_addr === destino)) continue;
     const porGateway = negocioAll<{ incluida: number }>("SELECT incluida FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked'", id);
-    const pagaPorModelo = porGateway.some((k) => !k.incluida) && (s.provider !== 'gemini' || workspaceBillingMode(ws) === 'cost_plus');
-    let precio: 'igual' | 'proveedor' | Subida = porGateway.length === 0 ? 'proveedor' : 'igual';
+    // Lo que Skyway no ofrece no pasa por el gateway: quien lo usa se lo paga al proveedor, aunque tenga clave de Skyway.
+    const alProveedor = !s.permitido || porGateway.length === 0;
+    const pagaPorModelo = !alProveedor && porGateway.some((k) => !k.incluida) && (s.provider !== 'gemini' || workspaceBillingMode(ws) === 'cost_plus');
+    let precio: 'igual' | 'proveedor' | Subida = alProveedor ? 'proveedor' : 'igual';
     if (pagaPorModelo) {
       const [antes, despues] = [costPlusPrice(s.model), costPlusPrice(s.sustituto)];
       // Sin los dos precios no se puede decir cuánto cambia: se avisa cuando se sepan.

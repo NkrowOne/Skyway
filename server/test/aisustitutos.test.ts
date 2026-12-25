@@ -411,7 +411,7 @@ describe('los servicios que nombran el modelo', () => {
 describe('texto del aviso', () => {
   const base = { proveedor: 'OpenAI', antes: 'a', despues: 'b', aplicarAt: Date.parse('2027-01-07T00:00:00Z'), retirada: '2027-01-14', subeDesde: Date.parse('2027-01-25T12:00:00Z'), hecho: false };
   it('dice qué cambia, cuándo, cuánto sube y cómo darse de baja', () => {
-    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas no sube.');
+    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas a Nubimio no sube.');
     const t = textoCambioDeModelo({ ...base, precio: { pct: 16, antes: '1 €, + IVA', despues: '2 €, + IVA' } });
     const texto = t.paragraphs!.join(' ');
     expect(texto).toContain('sube alrededor de un 16 % de media');
@@ -421,6 +421,19 @@ describe('texto del aviso', () => {
   });
   it('si ya se ha cambiado, lo dice en pasado', () => {
     expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Lo hemos cambiado');
+  });
+
+  it('un modelo que Skyway no ofrece lo cobra el proveedor: se avisa aunque la cuenta tenga clave de Skyway', async () => {
+    const { id } = cuenta('Clave propia y de Skyway');
+    updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
+    setAllowedModels(['gpt-6.2-sol']);
+    const p = createProject('Bot directo', 'bot-directo');
+    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', id, p.id);
+    const s = createService(p.id, 'Bot', 'bot', 'image', { image: 'alpine' } as any);
+    setEnv(s.id, { OPENAI_MODEL: 'gpt-4o-2024-05-13' });
+    await pasada(hoy, [{ ...anuncio('gpt-4o-2024-05-13'), estado: 'redirigido', fecha: null }]);
+    expect(correos.map((c) => c.workspaceId)).toEqual([id]);
+    expect(correos[0].paragraphs!.join(' ')).toContain('se paga directamente a OpenAI');
   });
 
   it('a quien paga por modelo le llega cuánto sube; un correo devuelto no cuenta como aviso', async () => {
