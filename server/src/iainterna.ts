@@ -17,6 +17,7 @@
  */
 import crypto from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
+import { modeloVigente } from './aialias';
 import { anthropicSegments } from './aigateway';
 import { getListUsd, getPricesConfig } from './aiprices';
 import { getProviderApiKey, getProviderBaseUrl } from './aiproviders';
@@ -33,7 +34,9 @@ const TOPE = 'ai.interna.topeCents';
 const COMPARTIDA = 'ai.interna.compartida';
 export const AJUSTES_IA_INTERNA: readonly string[] = [CLAVE, COMPARTIDA];
 export const TOPE_DEFECTO_CENTS = 1_500;
-export const MODELO_INTERNO = 'claude-sonnet-5-6';
+const MODELO_ELEGIDO = 'claude-sonnet-5-6';
+/** El elegido o, si su proveedor lo retira, su sustituto. Al cambiar, las pruebas que dependen de él se repiten (`pruebaia.ts`). */
+export const modeloInterno = (): string => modeloVigente(MODELO_ELEGIDO);
 /** La alerta de que se ha detenido. El nombre es de cuando solo leía respuestas. */
 export const AVISO_IA_INTERNA = 'captacion:respuestas-ia';
 const HORA_MS = 3_600_000;
@@ -133,7 +136,7 @@ export function estadoIaInterna(): EstadoIaInterna {
     claveDeClientes: !!getProviderApiKey('anthropic'),
     topeCents: topeCents(),
     gastoCents: Math.ceil(gastoInternoCents()),
-    modelo: MODELO_INTERNO,
+    modelo: modeloInterno(),
     disponible: !motivo,
     motivo,
   };
@@ -157,7 +160,7 @@ const cliente = (apiKey: string) => new Anthropic({ apiKey, authToken: null, bas
 /** Pregunta a Anthropic si la clave vale (no gasta). Sin red no se puede saber: null. */
 export async function claveValida(apiKey: string): Promise<boolean | null> {
   try {
-    await cliente(apiKey).models.retrieve(MODELO_INTERNO);
+    await cliente(apiKey).models.retrieve(modeloInterno());
     return true;
   } catch (err) {
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return false;
@@ -175,7 +178,7 @@ export async function probarIaInterna(): Promise<void> {
 
 function apuntarGasto(r: Anthropic.Message, origen: ClaveEnUso['origen']): void {
   const cfg = getPricesConfig();
-  const usd = getListUsd()[MODELO_INTERNO];
+  const usd = getListUsd()[modeloInterno()];
   // Sin cambio guardado se cuenta un dólar como un euro: si falla, que sea por exceso.
   const cambio = cfg.fxRate ?? 1;
   const usos = anthropicSegments(r.usage);
@@ -186,7 +189,7 @@ function apuntarGasto(r: Anthropic.Message, origen: ClaveEnUso['origen']): void 
     workspaceId: CUENTA_USO_INTERNO,
     keyId: origen === 'clientes' ? CLAVE_DE_CLIENTES : null,
     provider: 'anthropic',
-    model: MODELO_INTERNO,
+    model: modeloInterno(),
     billing: 'cost_plus',
     currency: cfg.currency,
     tokensIn: t.in,
@@ -213,7 +216,7 @@ export async function preguntarJson(p: { sistema: string; mensaje: string; image
   let r: Anthropic.Message;
   try {
     r = await cliente(enUso.apiKey).messages.create({
-      model: MODELO_INTERNO,
+      model: modeloInterno(),
       max_tokens: MAX_TOKENS,
       system: p.sistema,
       messages: [{ role: 'user', content: p.imagen ? [{ type: 'image', source: { type: 'base64', media_type: p.imagen.tipo, data: p.imagen.base64 } }, { type: 'text', text: p.mensaje }] : p.mensaje }],

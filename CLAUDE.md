@@ -232,6 +232,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   pueda cobrar. El flujo de un proveedor que solo da el uso al final
   (OpenAI) no se corta cuando el cliente se va: se lee entero para cobrar
   el uso exacto.
+- **Modelos de IA retirados** (`aisustitutos.ts`, `aialias.ts`,
+  [docs/VIGILANCIA-CICLO-IA.md](docs/VIGILANCIA-CICLO-IA.md)): se cambian automáticamente,
+  siempre por otro del mismo proveedor (otro sería otro encargado de datos: Legal). Todo
+  código que use un modelo pasa por `modeloVigente()`. Una variable nueva que nombre un
+  modelo se apunta en `VARIABLES_MODELO`. Una subida de precio no se cobra antes de su plazo.
 - **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
   abre también el correo. El salto solo lo pide la sesión del navegador
