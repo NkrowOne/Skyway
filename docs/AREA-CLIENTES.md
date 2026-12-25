@@ -471,7 +471,7 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `removeText` se
   enseña antes de quitarla.
 - **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
-  last4 }` y no cuenta como vencida. El cliente puede pagarla antes.
+  last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.
 - El número completo nunca pasa por Skyway ni por la web.
 
 ### Pago con tarjeta

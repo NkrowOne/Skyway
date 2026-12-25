@@ -17,7 +17,7 @@
  */
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
-import { baseAnualCobrable } from './cuotascobrables';
+import { baseAnualCobrable, tieneCuotaMensual } from './cuotascobrables';
 import { Permiso, permisoTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
@@ -1162,12 +1162,12 @@ export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
   const ws = getWorkspace(inv.workspace_id);
   if (!ws || tarjetaActiva(ws.id)) return null;
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
-  let base = baseAnualCobrable(ws);
-  if (q) {
+  const c = q ? acceptedContent(q) : null;
+  const conMensual = !!c && (!!c.planId || c.lines.some((l) => l.period === 'monthly'));
+  let base = baseAnualCobrable(ws, Date.now(), conMensual);
+  if (q && c) {
     // Todavía no hay cuotas: se cuentan las del presupuesto que se está pagando.
-    const c = acceptedContent(q);
-    const conMensual = !!c.planId || !!ws.plan_id || c.lines.some((l) => l.period === 'monthly');
-    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!conMensual || l.provision?.kind === 'domain'));
+    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!(conMensual || tieneCuotaMensual(ws)) || l.provision?.kind === 'domain'));
     base += computeQuoteTotals(anuales, c.discountPct, c.depositPct, q.number).yearly.baseCents;
   }
   return permisoTarjeta(ws.id, base, inv.currency);

@@ -824,7 +824,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         .sort((a, b) => (b.issued_at ?? b.created_at) - (a.issued_at ?? a.created_at))
         .slice(0, 100)
         .map((i) => portalInvoice(i, termsDays, ahora));
-      const pendientes = invoices.filter((i) => i.pendingCents > 0);
+      // Lo que se cargará en la tarjeta guardada no le toca pagarlo al cliente.
+      const pendientes = invoices.filter((i) => i.pendingCents > 0 && !i.autoCharge);
       const subscriptions = listSubscriptions(ws.id)
         .filter((s) => s.status !== 'cancelled')
         .map((s) => {

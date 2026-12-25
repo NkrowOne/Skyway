@@ -114,9 +114,12 @@ export function cuotasPorRenovar(ws: WorkspaceRow, nowMs: number, conFacturadas 
   return out;
 }
 
-/** Lo que cuesta al año, sin IVA y al precio de hoy, todo lo que se puede cobrar con la tarjeta. */
-export function baseAnualCobrable(ws: WorkspaceRow, nowMs = Date.now()): number {
+/**
+ * Lo que cuesta al año, sin IVA y al precio de hoy, todo lo que se puede cobrar con la tarjeta.
+ * `soloDominios`: la cuenta va a tener también una cuota mensual (la del presupuesto que está pagando).
+ */
+export function baseAnualCobrable(ws: WorkspaceRow, nowMs = Date.now(), soloDominios = false): number {
   return cuotasPorRenovar(ws, nowMs, true)
-    .filter((c) => c.cobrable && c.currency === 'EUR')
+    .filter((c) => c.cobrable && (c.dominio || !soloDominios) && c.currency === 'EUR')
     .reduce((s, c) => s + Math.round(c.hoyCents * c.qty), 0);
 }

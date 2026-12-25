@@ -505,6 +505,7 @@ describe('cuando el cobro no sale', () => {
     const vista = (await api('GET', `${c.ruta}/overview`, c.dueno)).json;
     expect(vista.invoices[0].autoCharge).toMatchObject({ brand: 'Visa', last4: '4242' });
     expect(vista.autopay.next.amountCents).toBe(4719);
+    expect(vista.balance).toMatchObject({ dueCents: 0, overdueCents: 0 });
     await api('DELETE', `${c.ruta}/tarjeta`, c.dueno);
     await vivir(15);
     expect(stripe.intentos).toEqual([]);
@@ -623,6 +624,26 @@ describe('en el presupuesto', () => {
     stripe.sesiones.get(ultimaSesion())!.status = 'complete';
     await webhook('checkout.session.completed', ultimaSesion());
     expect(tarjetaActiva(getQuote(q.id)!.workspace_id!)).toMatchObject({ ultimos4: '4242', permiso_via: 'client_link' });
+  });
+
+  it('con una cuota mensual en el presupuesto no se ofrece guardarla: esa renovación irá con el consumo', async () => {
+    configurarLegal();
+    saveQuoteSettings({ onAccept: 'issue' });
+    const c = cliente();
+    const q = createQuote(
+      {
+        workspaceId: c.ws, customerName: c.nombre, email: c.correo, title: 'Mantenimiento',
+        lines: [
+          { label: 'Alta', qty: 1, unitCents: 5000, taxRate: 21, period: 'once' },
+          { label: 'Mantenimiento', qty: 1, unitCents: 1000, taxRate: 21, period: 'monthly' },
+        ],
+      },
+      'admin@nubimio.test',
+    );
+    const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@nubimio.test')).quote;
+    acceptQuote(enviado, { version: enviado.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '', ua: '', userId: null });
+    const { json } = await api('GET', `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1]}`);
+    expect(json.quote.payment).toMatchObject({ cardPayment: true, autopay: null });
   });
 
   it('las cláusulas entran una sola vez y la del cobro solo con el ajuste activado', () => {
