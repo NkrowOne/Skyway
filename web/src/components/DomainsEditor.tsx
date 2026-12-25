@@ -933,7 +933,7 @@ export default function DomainsEditor({
     if (d === generated || (rootDomain && d.endsWith(`.${rootDomain}`))) return '';
     const zona = zonas?.names.filter((z) => d === z || d.endsWith(`.${z}`)).sort((a, b) => b.length - a.length)[0];
     if (!zona || d === zona || !d.slice(0, -(zona.length + 1)).includes('.')) return null;
-    return `El certificado gratuito de Cloudflare solo cubre ${zona} y un nivel de subdominio: este nombre va sin proxy.`;
+    return `El certificado gratuito de Cloudflare solo cubre ${zona} y un nivel de subdominio: este nombre se publica sin proxy.`;
   };
 
   /** Toda edición pasa por aquí: la lista en el orden del principal y las renuncias limpias. */

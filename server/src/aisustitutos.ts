@@ -154,7 +154,7 @@ export function textoCambioDeModelo(o: {
     heading: 'Cambio del modelo de IA',
     paragraphs: [
       o.hecho
-        ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No tienes que hacer nada.**`
+        ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No es necesario que hagas nada.**`
         : `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
       precio,
       `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, responde a este correo y lo revisaremos.`,

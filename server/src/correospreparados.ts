@@ -195,7 +195,7 @@ export async function verCorreoPreparado(id: string): Promise<CorreoPreparadoVis
 export async function pdfDeCorreoPreparado(id: string): Promise<{ nombre: string; datos: Buffer }> {
   const f = fila(id);
   const { pdf } = await abrir(f);
-  if (!pdf) throw new CorreoPreparadoError(404, 'not_found', 'Este correo no lleva ningún adjunto.');
+  if (!pdf) throw new CorreoPreparadoError(404, 'not_found', 'Este correo no incluye ningún adjunto.');
   return { nombre: f.pdf_nombre, datos: pdf };
 }
 

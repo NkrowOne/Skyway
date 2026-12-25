@@ -307,7 +307,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
     const copia = await createBackup(proyecto, s);
     try {
       if (copia.size > MAX_BYTES_COPIA_BASE) {
-        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: si la solicitas, se te entrega aparte.`);
+        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: puedes solicitarla por separado.`);
         return null;
       }
       const ruta = resolveBackupFile(s.id, copia.file);
@@ -317,7 +317,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
       deleteBackup(s.id, copia.file);
     }
   } catch {
-    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
+    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega por separado.`);
     return null;
   }
 }
@@ -382,7 +382,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       yield { nombre: `contenidos/${c.id}-${c.nombre}`, contenido: await leerContenido(c) };
     } catch (err) {
       if (!(err instanceof ContenidoError)) throw err;
-      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega aparte.`);
+      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega por separado.`);
     }
   }
 
@@ -399,7 +399,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       } catch (err) {
         // Un fichero ilegible no deja al cliente sin el resto de sus datos.
         if (!(err instanceof DocumentoError)) throw err;
-        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega aparte.`);
+        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega por separado.`);
       }
     }
   }
@@ -461,7 +461,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       }
       const entregables = files.filter((f) => !esFicheroSensible(f.path));
       if (entregables.length < files.length) {
-        notas.push(`En la web «${s.name}» no van ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
+        notas.push(`En la web «${s.name}» no se incluyen ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
       }
       for (const f of entregables) {
         let contenido: Buffer;
@@ -494,10 +494,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
 
   // Correo: el contenido no pasa por Skyway (lo entrega Mailway en su panel).
   yield texto('correo/LEEME.txt', [
-    'El contenido de los buzones no va en este archivo.',
+    'Este archivo no incluye el contenido de los buzones.',
     '',
     'Por seguridad, el correo nunca sale del servidor de correo hacia el resto de la plataforma.',
-    'Si necesitas el contenido de tus buzones, solicítalo y se te entrega aparte, en formato estándar.',
+    'Puedes solicitar el contenido de tus buzones por separado, en formato estándar.',
   ]);
 
   yield texto('LEEME.txt', leeme(ws, ex, notas));
@@ -554,7 +554,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
     '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
     '- servicios.json: proyectos, servicios y dominios.',
-    '- web/: los ficheros de cada web, o el repositorio del que sale.',
+    '- web/: los ficheros de cada web,o el repositorio de origen.',
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',

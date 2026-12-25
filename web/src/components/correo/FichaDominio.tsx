@@ -267,7 +267,7 @@ export function DomainCard({
                   <p className="text-xs leading-5 text-subtle">
                     Para crear todos los registros en una sola operación, descarga el fichero de zona e impórtalo en Cloudflare, en DNS →
                     Registros → Importar y exportar, sin activar el proxy. Importar añade y no sustituye: los registros de los
-                    servicios de este proyecto que usan el dominio van comentados (elimina antes el registro actual de ese nombre) y,
+                    servicios de este proyecto que usan el dominio están comentados (elimina antes el registro actual de ese nombre) y,
                     si el dominio ya tiene un SPF, no importes el del fichero: combínalos en uno
                     {spfSugerido ? <> (<span className="break-all font-mono">{spfSugerido}</span>)</> : ''}.
                   </p>

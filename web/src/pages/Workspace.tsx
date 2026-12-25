@@ -420,7 +420,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         message={
           previa?.error
             ? 'El cambio no se puede aplicar así.'
-            : 'Con el tope activo, todos los servicios llevan límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
+            : 'Con el tope activo, todos los servicios tienen límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
         }
         confirmLabel={previa?.error ? 'Entendido' : previa?.requiereForzar ? 'Aplicar de todos modos' : 'Aplicar'}
         confirmVariant={previa?.requiereForzar && !previa.error ? 'danger' : 'primary'}
@@ -464,7 +464,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         {previa?.reparto && !previa.error && (
           <p className="mt-2 text-xs text-subtle">
             Suma: {round2(previa.reparto.total.cpuCores)} de {round2(previa.reparto.cap.cpuCores)} núcleos y {fmtMb(previa.reparto.total.memoryMb)} de {fmtMb(previa.reparto.cap.memoryMb)}.
-            {previa.requiereForzar && ' Los servicios marcados pueden caerse por falta de memoria al aplicar el límite.'}
+            {previa.requiereForzar && ' Los servicios marcados pueden detenerse por falta de memoria al aplicar el límite.'}
           </p>
         )}
       </ConfirmModal>

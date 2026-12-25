@@ -1019,7 +1019,7 @@ async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
     const clave = `dominio-reaparece:${d.dominio}:${d.id}`;
     if (!yaAvisado(clave)) {
       await avisarAdministracion(d, d.expira_at ?? nowMs, 'Dominio trasladado que vuelve a estar en Nubimio', [
-        'El dominio se fue a otro proveedor y vuelve a estar en la cuenta del registrador, pero puede haberlo traído otra persona. No se ha devuelto a la cuenta anterior ni se ha reactivado su cuota.',
+        'El dominio se trasladó a otro proveedor y vuelve a estar en la cuenta del registrador, pero puede haberlo traído otra persona. No se ha devuelto a la cuenta anterior ni se ha reactivado su cuota.',
         'Comprueba en el registrador quién es el titular y añádelo a la cuenta que corresponda.',
       ], undefined, clave);
     }

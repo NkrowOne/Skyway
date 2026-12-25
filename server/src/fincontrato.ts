@@ -234,7 +234,7 @@ function cuentaViva(workspaceId: string): WorkspaceRow {
 
 const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? ''));
 
-const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes solicitarnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.';
+const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes solicitarnos el código de traslado para trasladarlos a otro proveedor. Basta con responder a este correo.';
 
 /** Párrafos del correo del día en que termina. Pura, para probarla sin correo. */
 export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada: Retirada; dominios: { dominio: string; expira_at: number }[] }): string[] {
@@ -242,7 +242,7 @@ export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada:
   const retirado = [...(web ? ['tu web ya no está publicada'] : []), ...(correo ? ['el acceso a tus buzones está cerrado'] : []), ...(ia ? ['tus claves de IA ya no funcionan'] : [])];
   return [
     `Los servicios de tu cuenta han terminado el ${fechaEs(d.finAt)}.${retirado.length > 0 ? ` Desde entonces, ${enumerar(retirado)}. No hemos borrado nada.` : ''}`,
-    `Hasta el ${fechaEs(d.hasta)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
+    `Hasta el ${fechaEs(d.hasta)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si lo solicitas por escrito.`,
     ...(correo
       ? [
           'La copia no incluye los mensajes de tus buzones. Para conservarlos, responde a este correo antes de esa fecha: los trasladaremos a tu nuevo proveedor o te los entregaremos en un archivo, sin coste. Los mensajes que lleguen hasta esa fecha también se guardan y te los entregaremos. Las personas que te escriban no recibirán ningún aviso: comunica tu nueva dirección a tus contactos.',
@@ -270,7 +270,7 @@ export function textoFinPrevisto(d: { finAt: number; retirada: Retirada; dominio
   return [
     `Los servicios de tu cuenta terminarán el ${fechaEs(d.finAt)}.${activos ? ` Hasta ese día, ${activos} ${web && correo ? 'seguirán activos' : web ? 'seguirá activa' : 'seguirá activo'}.` : ''}`,
     `${cierre ? `Al terminar, ${cierre}. ` : ''}No borraremos nada en ese momento: tendrás hasta el ${fechaEs(descargaPrevista(d.finAt))} para descargar una copia de tus datos desde el Área de clientes.`,
-    ...(correo ? ['Si vas a llevar tus buzones a otro proveedor, responde a este correo antes de la fecha de fin: trasladaremos los mensajes sin coste y sin que pierdas el acceso.'] : []),
+    ...(correo ? ['Si vas a trasladar tus buzones a otro proveedor, responde a este correo antes de la fecha de fin: trasladaremos los mensajes sin coste y sin que pierdas el acceso.'] : []),
     ...(d.ampliaciones ?? []).map(textoAnualidad),
     ...(d.dominios > 0 ? [DOMINIOS] : []),
     'Si necesitas otra fecha, responde a este correo antes de ese día.',
@@ -507,7 +507,7 @@ const avisarDeLaFecha = unaVez(async function previsto(ws) {
  */
 export async function deshacerFin(workspaceId: string, ahora = Date.now()): Promise<{ cuotas: number; avisado: boolean }> {
   const ws = cuentaViva(workspaceId);
-  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está pedida: el fin del contrato no se puede deshacer.', 409, 'deletion_requested');
+  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está solicitada: el fin del contrato no se puede deshacer.', 409, 'deletion_requested');
   const previsto = finPrevisto(workspaceId);
   const fila = finDeContrato(workspaceId) === null ? undefined : negocioGet<{ fin_at: number; aviso_at: number | null; antes: string | null; pedido_at: number | null }>('SELECT fin_at, aviso_at, antes, pedido_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
   if (!previsto && !fila) throw new ErrorSupresion('El contrato de la cuenta sigue activo.', 409, 'contract_active');
@@ -643,7 +643,7 @@ export function textoFinAnulado(d: { terminado: boolean; conDeuda: boolean }): s
   if (!d.terminado) return ['Hemos anulado la fecha de fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones.'];
   return [
     'Hemos anulado el fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones, y no suprimiremos tus datos.',
-    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Estamos reactivando tus servicios; puede llevar algún tiempo si necesitamos repetir una comprobación.',
+    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Estamos reactivando tus servicios; puede tardar un tiempo si necesitamos repetir una comprobación.',
   ];
 }
 
@@ -725,7 +725,7 @@ function cerrarRecepciones(ahora: number): void {
 /** Cierra o vuelve a abrir la recepción de correo durante el plazo de descarga, porque el cliente lo ha pedido por escrito. */
 export function cambiarRecepcion(workspaceId: string, cerrada: boolean, ahora = Date.now()): EstadoRecepcion {
   cuentaViva(workspaceId);
-  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está pedida.', 409, 'deletion_requested');
+  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está solicitada.', 409, 'deletion_requested');
   if (finDeContrato(workspaceId) === null || recepcionDe(workspaceId) === null) {
     throw new ErrorSupresion('Solo se puede cambiar con el contrato terminado y el acceso al correo cerrado.', 409, 'mail_not_closed');
   }
