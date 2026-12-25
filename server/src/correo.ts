@@ -211,11 +211,12 @@ function registrar(fila: {
   status: 'sent' | 'failed';
   error: string | null;
   messageId: string | null;
+  operacionHash?: string;
 }): void {
   try {
     negocioRun(
-      `INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error, message_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error, message_id, operacion_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `ml_${crypto.randomBytes(8).toString('hex')}`,
       Date.now(),
       fila.workspaceId,
@@ -226,10 +227,17 @@ function registrar(fila: {
       fila.status,
       fila.error ? sinSecretos(fila.error).slice(0, 500) : null,
       fila.messageId ? fila.messageId.slice(0, 300) : null,
+      fila.operacionHash ?? null,
     );
   } catch {
     /* el registro nunca debe romper el envío */
   }
+}
+
+/** Prueba positiva de aceptación del transporte para esta operación (no entrega al buzón). */
+const operacionHash = (clave: string): string => crypto.createHash('sha256').update(clave).digest('hex');
+export function confirmacionEnvioAutomatico(clave: string): number | null {
+  return negocioGet<{ ts: number }>("SELECT ts FROM mail_log WHERE operacion_hash = ? AND status = 'sent' ORDER BY ts DESC LIMIT 1", operacionHash(clave))?.ts ?? null;
 }
 
 /** Identificador en `mail_log` del último envío de un tipo a una cuenta: para saber después si ese correo ha vuelto. */
@@ -472,7 +480,9 @@ async function unIntentoMailway(
     return { ok: false, reintentable: true, incierto: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
   }
   if (!res.ok) {
-    return { ok: false, reintentable: false, error: `Mailway ha rechazado el envío (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+    // Un conflicto de idempotencia puede ser un intento anterior en curso o
+    // confirmado con un cuerpo distinto; no es una prueba de que no salió.
+    return { ok: false, reintentable: false, incierto: res.status === 409, error: `Mailway ha rechazado el envío (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
   }
   if (json.status === 'sent') {
     return { ok: true, messageId: typeof json.messageId === 'string' ? json.messageId : typeof json.id === 'string' ? json.id : null };
@@ -624,9 +634,11 @@ export interface MailMeta {
   idempotencyKey?: string;
   /** Sale por Mailway o no sale: el SMTP de respaldo cambiaría el remitente. */
   sinRespaldo?: boolean;
+  /** Solo para avisos periódicos durables: registrar inicio antes del transporte. */
+  antesDeEnviar?: () => void;
 }
 
-export type DeliverResult = { ok: true; transport: MailTransport; messageId?: string } | { ok: false; error: string };
+export type DeliverResult = { ok: true; transport: MailTransport; messageId?: string } | { ok: false; error: string; incierto?: boolean };
 
 /** Con dos servidores en marcha, el cliente recibiría cada correo dos veces: el que está en espera no envía ninguno. */
 const EN_ESPERA = 'Este servidor está en espera y no envía correos.';
@@ -641,7 +653,7 @@ async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> 
   }
 }
 
-async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: true } | { ok: false; error: string; incierto?: boolean }> {
   const smtp = getSmtpSettings();
   if (!smtp) return { ok: false, error: 'Falta configurar el correo saliente.' };
   // Si el remitente ya trae nombre («Facturación <facturas@…>») se respeta.
@@ -651,7 +663,7 @@ async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: 
     return { ok: true };
   } catch (err) {
     const error = err instanceof MailError ? err.message : err instanceof Error ? err.message : 'error desconocido';
-    return { ok: false, error: error.slice(0, 300) };
+    return { ok: false, error: error.slice(0, 300), incierto: err instanceof MailError ? err.entregaIncierta : true };
   }
 }
 
@@ -664,6 +676,12 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
   const kind = meta.kind || 'otro';
   const asunto = typeof msg.subject === 'string' ? msg.subject : '';
   const destino = typeof msg.to === 'string' ? msg.to : '';
+  let inicioRegistrado = false;
+  const comenzar = () => {
+    if (inicioRegistrado || !meta.antesDeEnviar) return;
+    meta.antesDeEnviar();
+    inicioRegistrado = true;
+  };
   const final = (r: DeliverResult, transport: MailTransport, messageId: string | null = null, nota: string | null = null): DeliverResult => {
     registrar({
       workspaceId,
@@ -674,8 +692,9 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       status: r.ok ? 'sent' : 'failed',
       error: r.ok ? nota : r.error,
       messageId,
+      operacionHash: meta.antesDeEnviar && meta.idempotencyKey ? operacionHash(meta.idempotencyKey) : undefined,
     });
-    return r.ok ? r : { ok: false, error: sinSecretos(r.error) };
+    return r.ok ? r : { ok: false, error: sinSecretos(r.error), ...(meta.antesDeEnviar && r.incierto !== undefined ? { incierto: r.incierto } : {}) };
   };
 
   try {
@@ -689,24 +708,30 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       if (!adjuntosAptos(msg.attachments)) {
         intento = { ok: false, reintentable: true, error: 'Los adjuntos superan el límite de la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
       } else {
+        comenzar();
         intento = await enviarPorMailway(msg, meta, marca);
       }
       if (intento.ok) return final({ ok: true, transport: 'mailway', ...(intento.messageId ? { messageId: intento.messageId } : {}) }, 'mailway', intento.messageId);
+      // Un aviso periódico no se puede perder: ante un error de Mailway que admite reintento (5xx, sin
+      // respuesta) hace lo mismo que cualquier correo. Solo lo que no se puede repetir queda sin confirmar.
+      const sinConfirmar = intento.incierto === true && !intento.reintentable;
       if ((intento.reintentable || intento.respaldo) && permiteRespaldo) {
+        comenzar();
         const smtp = await enviarPorSmtp(msg, marca.fromName);
         if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
-        return final({ ok: false, error: `${intento.error} Respaldo por SMTP: ${smtp.error}` }, 'smtp');
+        return final({ ok: false, error: `${intento.error} Respaldo por SMTP: ${smtp.error}`, incierto: smtp.incierto }, 'smtp');
       }
-      return final({ ok: false, error: intento.error }, 'mailway');
+      return final({ ok: false, error: intento.error, incierto: sinConfirmar }, 'mailway');
     }
 
     if (meta.sinRespaldo) return final({ ok: false, error: 'El envío por Mailway no está activo.' }, 'smtp');
     if (!smtpConfigured()) return final({ ok: false, error: 'Falta configurar el correo saliente.' }, 'smtp');
+    comenzar();
     const smtp = await enviarPorSmtp(msg, marca.fromName);
-    return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error }, 'smtp');
+    return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error, incierto: smtp.incierto }, 'smtp');
   } catch (err) {
     const error = err instanceof Error ? err.message : 'error desconocido';
-    return final({ ok: false, error: error.slice(0, 300) }, getMailTransport());
+    return final({ ok: false, error: error.slice(0, 300), incierto: inicioRegistrado }, getMailTransport());
   }
 }
 

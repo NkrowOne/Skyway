@@ -33,7 +33,7 @@ import { lecturaDeCobros } from './cobroporconfirmar';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
 import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
-import { mailReady } from './correo';
+import { confirmacionEnvioAutomatico, mailReady } from './correo';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
@@ -293,19 +293,52 @@ interface FilaRecordatorio {
   estado: 'enviando' | 'enviado' | 'fallido';
   intentos: number;
   updated_at: number;
+  envio_iniciado_at: number | null;
+}
+
+const ESPERA_RESERVA_MS = 5 * 60_000;
+const claveRecordatorio = (workspaceId: string, vence: number, dias: number): string => ['renovacion', workspaceId, vence, dias].join(':');
+const claveInciertoRecordatorio = (filaId: string): string => 'recordatorio_renovacion:' + filaId + ':incierto';
+
+/** Una aceptación confirmada se recupera sin enviar otra vez. Sin prueba, no se reenvía a ciegas. */
+function recuperarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number): boolean {
+  const confirmado = confirmacionEnvioAutomatico(claveRecordatorio(r.workspaceId, r.venceMs, dias));
+  if (confirmado !== null) {
+    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ?", confirmado, fila.id);
+    resolveAlertsByDedupe(claveInciertoRecordatorio(fila.id));
+    resolveAlertsByDedupe('ws:' + r.workspaceId + ':renewal_reminder_failed');
+    return true;
+  }
+  if (fila.envio_iniciado_at === null) return false;
+  if (fila.envio_iniciado_at >= 0 && Date.now() - fila.updated_at < ESPERA_RESERVA_MS) return true;
+  const motivo = 'No hay confirmación de aceptación del correo de renovación. Revisa el registro del transporte antes de reenviar.';
+  negocioRun("UPDATE recordatorios_renovacion SET ultimo_error = ? WHERE id = ? AND COALESCE(ultimo_error, '') <> ?", motivo, fila.id, motivo);
+  fireWorkspaceAlert({ severity: 'warning', workspaceId: r.workspaceId, type: 'negocio', title: 'Recordatorio de renovación sin confirmar', message: motivo, dedupeKey: claveInciertoRecordatorio(fila.id), quiet: true });
+  return true;
 }
 
 /** Envía un recordatorio ya reservado. Devuelve si ha salido; un fallo queda en la fila y en una alerta interna. */
 async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number, nowMs: number): Promise<boolean> {
   const ws = getWorkspace(r.workspaceId);
   if (!ws) return false;
-  const fallo = (detalle: string): false => {
-    negocioRun(
-      "UPDATE recordatorios_renovacion SET estado = 'fallido', intentos = intentos + 1, ultimo_error = ?, updated_at = ? WHERE id = ?",
+  let inicio = false;
+  let marca = fila.updated_at;
+  const fallo = (detalle: string, incierto = false): false => {
+    const cambiado = negocioRun(
+      "UPDATE recordatorios_renovacion SET estado = ?, intentos = intentos + 1, ultimo_error = ?, updated_at = ?, envio_iniciado_at = CASE WHEN ? THEN envio_iniciado_at ELSE NULL END WHERE id = ? AND estado = 'enviando' AND updated_at = ?",
+      incierto ? 'enviando' : 'fallido',
       detalle.slice(0, 300),
       Date.now(),
+      Number(incierto),
       fila.id,
+      marca,
     );
+    if (cambiado !== 1) return false;
+    if (incierto) {
+      // El estado sigue reservado hasta que se constate la aceptación o intervenga administración.
+      fireWorkspaceAlert({ severity: 'warning', workspaceId: ws.id, type: 'negocio', title: 'Recordatorio de renovación sin confirmar', message: 'El transporte no confirmó la aceptación. Revisa el registro antes de reenviar.', dedupeKey: claveInciertoRecordatorio(fila.id), quiet: true });
+      return false;
+    }
     if (fila.intentos === 0) auditSystem('renewal_reminder_failed', `${ws.name}: ${detalle.slice(0, 200)}`, { type: 'workspace', id: ws.id });
     fireWorkspaceAlert({
       severity: 'warning',
@@ -344,15 +377,24 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
       details: texto.details,
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
-      idempotencyKey: `renovacion:${ws.id}:${r.venceMs}:${dias}`,
+      idempotencyKey: claveRecordatorio(ws.id, r.venceMs, dias),
+      antesDeEnviar: () => {
+        const ahora = Date.now();
+        const cambio = negocioRun("UPDATE recordatorios_renovacion SET envio_iniciado_at = ?, updated_at = ? WHERE id = ? AND estado = 'enviando' AND envio_iniciado_at IS NULL AND updated_at = ?", ahora, ahora, fila.id, marca);
+        if (cambio !== 1) throw new Error('El recordatorio ya no está reservado.');
+        marca = ahora;
+        inicio = true;
+      },
     });
-    if (!res.ok) return fallo(res.error);
-    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ?", Date.now(), fila.id);
+    if (!res.ok) return fallo(res.error, res.incierto === true || (inicio && res.incierto === undefined));
+    const confirmado = negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ? AND estado = 'enviando' AND updated_at = ?", Date.now(), fila.id, marca);
+    if (confirmado !== 1) return false;
+    resolveAlertsByDedupe(claveInciertoRecordatorio(fila.id));
     resolveAlertsByDedupe(`ws:${ws.id}:renewal_reminder_failed`);
     auditSystem('renewal_reminder_sent', `${ws.name} (${dias} días, ${fechaLocal(r.venceMs)}) → ${destino}`, { type: 'workspace', id: ws.id });
     return true;
   } catch (err) {
-    return fallo(errorTexto(err));
+    return fallo(errorTexto(err), inicio);
   }
 }
 
@@ -362,8 +404,14 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
  * Si el de 30 no llegó a salir (ajuste activado tarde), no se manda con retraso:
  * solo el de 7.
  */
+let recordatoriosEnMarcha = false;
 export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> {
-  if (!getBillingAutomation().emailOnRenewal) return;
+  if (recordatoriosEnMarcha || !getBillingAutomation().emailOnRenewal) return;
+  recordatoriosEnMarcha = true;
+  try { await recordatoriosRenovacionPasada(nowMs); } finally { recordatoriosEnMarcha = false; }
+}
+
+async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
   for (const r of proximasRenovaciones(nowMs)) {
     try {
       const ws = getWorkspace(r.workspaceId);
@@ -375,8 +423,8 @@ export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> 
       const ahora = Date.now();
       // La reserva va antes del envío: la clave única impide un segundo correo.
       const nueva = negocioRun(
-        `INSERT OR IGNORE INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, intentos, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'enviando', 0, ?, ?)`,
+        `INSERT OR IGNORE INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, intentos, created_at, updated_at, envio_iniciado_at)
+         VALUES (?, ?, ?, ?, 'enviando', 0, ?, ?, NULL)`,
         newId('rren'),
         r.workspaceId,
         r.venceMs,
@@ -384,12 +432,18 @@ export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> 
         ahora,
         ahora,
       );
-      const fila = negocioGet<FilaRecordatorio>('SELECT id, estado, intentos, updated_at FROM recordatorios_renovacion WHERE workspace_id = ? AND vence_at = ? AND dias = ?', r.workspaceId, r.venceMs, dias);
+      const fila = negocioGet<FilaRecordatorio>('SELECT id, estado, intentos, updated_at, envio_iniciado_at FROM recordatorios_renovacion WHERE workspace_id = ? AND vence_at = ? AND dias = ?', r.workspaceId, r.venceMs, dias);
       if (!fila) continue;
-      // Un fallo se reintenta (pocas veces, y como mucho cada hora); lo enviado no se repite.
-      const reintento = fila.estado === 'fallido' && fila.intentos < MAX_INTENTOS_RECORDATORIO && ahora - fila.updated_at >= 3600_000;
-      if (nueva !== 1 && !reintento) continue;
-      await enviarRecordatorio(fila, r, dias, nowMs);
+      if (fila.estado === 'enviado') continue;
+      if (nueva !== 1) {
+        if (recuperarRecordatorio(fila, r, dias)) continue;
+        // Solo una reserva sin inicio, o un fallo confirmado, vuelve a intentarse.
+        const espera = fila.estado === 'fallido' ? 3600_000 : ESPERA_RESERVA_MS;
+        if (fila.intentos >= MAX_INTENTOS_RECORDATORIO || ahora - fila.updated_at < espera) continue;
+        const reservada = negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviando', updated_at = ? WHERE id = ? AND estado = ? AND updated_at = ? AND envio_iniciado_at IS NULL", ahora, fila.id, fila.estado, fila.updated_at);
+        if (reservada !== 1) continue;
+      }
+      await enviarRecordatorio({ ...fila, updated_at: ahora }, r, dias, nowMs);
     } catch (err) {
       auditSystem('renewal_reminder_failed', `${r.workspaceId}: ${errorTexto(err).slice(0, 200)}`, { type: 'workspace', id: r.workspaceId });
     }

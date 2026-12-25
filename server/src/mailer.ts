@@ -16,7 +16,7 @@ import tls from 'node:tls';
 import { randomBytes } from 'node:crypto';
 
 export class MailError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly entregaIncierta = false) {
     super(message);
     this.name = 'MailError';
   }
@@ -722,6 +722,7 @@ export async function sendMail(cfg: SmtpConfig, msg: MailMessage): Promise<void>
   const remitente = buzonDe(cfg.from);
 
   const sesion = await abrirSesion(cfg);
+  let entregaIncierta = false;
   try {
     exigir(await sesion.comando(`MAIL FROM:<${remitente}>`), [2], 'El servidor SMTP rechazó el remitente (MAIL FROM)');
     for (const destino of rcpt) {
@@ -730,11 +731,15 @@ export async function sendMail(cfg: SmtpConfig, msg: MailMessage): Promise<void>
     exigir(await sesion.comando('DATA'), [3], 'El servidor SMTP rechazó el envío del cuerpo (DATA)');
     // El cuerpo no se registra nunca; solo se escribe con su punto de cierre.
     sesion.escribir(dotStuff(mime));
+    entregaIncierta = true; // el punto final puede llegar aunque se pierda la respuesta
     sesion.escribir(`.${CRLF}`);
-    exigir(await sesion.leer(), [2], 'El servidor SMTP no aceptó el mensaje');
+    const confirmacion = await sesion.leer();
+    if ([2, 4, 5].includes(Math.floor(confirmacion.code / 100))) entregaIncierta = false;
+    exigir(confirmacion, [2], 'El servidor SMTP no aceptó el mensaje');
   } catch (err) {
     sesion.destruir();
-    throw comoMailError(err);
+    const fallo = comoMailError(err);
+    throw entregaIncierta ? new MailError(fallo.message, true) : fallo;
   }
   await sesion.despedir();
 }
