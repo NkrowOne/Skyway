@@ -20,6 +20,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { buildApp } from '../src/app';
+import { conservarMarcas } from '../src/lineaseditadas';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { avisosRenovacionTick } from '../src/avisorenovacion';
 import { billingAutomationTick } from '../src/billingauto';
@@ -31,12 +32,13 @@ import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/comp
 import { conClausulasDeRenovacion } from '../src/condicionesrenovacion';
 import { baseAnualCobrable } from '../src/cuotascobrables';
 import {
-  closeDb, createInvoice, createProduct, createSubscription, createUser, createWorkspaceRow, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
+  closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
 import { enlaceStripeFactura } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
+import { avisoDeStripe } from '../src/stripeavisos';
 import { TarjetaRow, permisoTarjeta, tarjetaActiva, tarjetasTick, textoPermiso, textoPermisoCuota } from '../src/tarjetaguardada';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
@@ -216,6 +218,15 @@ async function vivir(dias: number, cadaDia: () => void | Promise<void> = () => u
     await cadaDia();
   }
 }
+/** La sesión del navegador del administrador. */
+async function entrar(): Promise<string> {
+  const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@nubimio.test', password: 'secreto123' } });
+  expect(r.statusCode, r.body).toBe(200);
+  return String([r.headers['set-cookie']].flat()[0]).split(';')[0];
+}
+const conToken = () => ({ authorization: `Bearer ${adminToken}` });
+const ajustar = (payload: object, headers: Record<string, string>) => app.inject({ method: 'PUT', url: '/api/billing/automation', headers, payload });
+const editar = (id: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/invoices/${id}`, headers: conToken(), payload });
 const facturas = (c: Cliente) => negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE workspace_id = ? AND status <> 'draft' ORDER BY issued_at", c.ws);
 const correos = (c: Cliente, asunto = '') => smtp.enviados.filter((e) => e.to === c.correo && e.subject.includes(asunto));
 const avisos = (c: Cliente) => smtp.enviados.filter((e) => e.to === c.correo && /Tu renovación del|Cambia el precio/.test(e.subject));
@@ -862,7 +873,8 @@ describe('lo que espera o frena un cobro: solicitudes, transferencias y correos'
   });
 
   it('no se activa sin un buzón donde leer las bajas', async () => {
-    const activar = async () => (await app.inject({ method: 'PUT', url: '/api/billing/automation', headers: { authorization: `Bearer ${adminToken}` }, payload: { cardRenewal: true } })).statusCode;
+    const cookie = await entrar();
+    const activar = async () => (await ajustar({ cardRenewal: true }, { cookie })).statusCode;
     expect(await activar()).toBe(200);
     setSetting('captacion.buzon.clientes', null);
     expect(await activar()).toBe(400);
@@ -1196,9 +1208,190 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect(stripe.intentos).toEqual([]);
   });
 
+  it('activar un cobro automático exige la sesión del navegador; desactivarlo, no, y todo queda en la auditoría', async () => {
+    setBillingAutomation({ cardRenewal: false, monthlyAutopay: false, directDebit: false });
+    for (const k of ['cardRenewal', 'monthlyAutopay', 'directDebit']) {
+      const r = await ajustar({ [k]: true, emailOnPaid: true }, conToken());
+      expect([r.statusCode, r.json().code], k).toEqual([403, 'session_required']);
+    }
+    expect((await ajustar({ cardRenewal: true, monthlyAutopay: true, directDebit: true }, { cookie: await entrar() })).statusCode).toBe(200);
+    // Guardar otro ajuste con los tres ya activados no los activa.
+    expect((await ajustar({ cardRenewal: true, monthlyAutopay: true, directDebit: true, dunningGraceDays: 15 }, conToken())).statusCode).toBe(200);
+    expect((await ajustar({ cardRenewal: false }, conToken())).json().automation).toMatchObject({ cardRenewal: false, monthlyAutopay: false, directDebit: false });
+    const detalles = listAudit({}).filter((a) => a.action === 'billing_automation_updated').map((a) => a.detail ?? '');
+    for (const estado of ['activado', 'desactivado']) {
+      for (const que of ['renovaciones con la tarjeta guardada', 'cobro automático de la cuota mensual', 'domiciliación bancaria']) expect(detalles.some((d) => d.includes(`${que}: ${estado}`)), que).toBe(true);
+    }
+  });
+
+  /** El borrador del mes, como lo devuelve el editor del panel: sin lo que solo sabe el servidor. */
+  const borrador = async (c: Cliente) => {
+    setBillingAutomation({ autoIssue: false });
+    const leer = () => negocioGet<InvoiceRow>("SELECT * FROM workspace_invoices WHERE workspace_id = ? AND status = 'draft'", c.ws);
+    for (let i = 0; i < 40 && !leer(); i++) await vivir(1);
+    const inv = leer()!;
+    const lineas = (JSON.parse(inv.lines) as InvoiceLine[]).map(({ label, kind, qty, unitCents, taxRate, irpfRate, chargeId }) => ({ label, kind, qty, unitCents, taxRate, irpfRate, chargeId }));
+    return { inv, lineas };
+  };
+  const emitir = async (c: Cliente, id: string) => {
+    setBillingAutomation({ autoIssue: true });
+    const r = await editar(id, { status: 'issued' });
+    expect(r.statusCode, r.body).toBe(200);
+    return cobroPrevisto(facturas(c)[0]);
+  };
+
+  it('editar el borrador no borra lo que se comprueba antes de cobrar', async () => {
+    activar();
+    // Guardado sin cambiar nada: se carga igual.
+    const c = cliente({ mensual: true, dias: 200 });
+    await guardar(c);
+    const uno = await borrador(c);
+    expect((await editar(uno.inv.id, { lines: uno.lineas })).statusCode).toBe(200);
+    expect((await emitir(c, uno.inv.id))?.estado).toBe('previsto');
+    // Con una subida del catálogo: sigue sin cargarse después de guardar.
+    const d = cliente({ mensual: true, dias: 200 });
+    await guardar(d);
+    updateProduct(negocioGet<{ product_id: string }>("SELECT product_id FROM workspace_subscriptions WHERE workspace_id = ? AND interval = 'monthly'", d.ws)!.product_id, { price_cents: 1500 });
+    const dos = await borrador(d);
+    expect((await editar(dos.inv.id, { lines: dos.lineas.map((l) => ({ ...l, monthlyFee: { key: 'x', cents: 1 } })) })).statusCode).toBe(200);
+    expect(await emitir(d, dos.inv.id)).toBeNull();
+  });
+
+  it('una línea añadida o encarecida a mano, por el precio o por la cantidad, no se carga', async () => {
+    activar();
+    const cambios: ((ls: Json[]) => Json[])[] = [
+      (ls) => ls.map((l) => ({ ...l, unitCents: l.unitCents + 100 })),
+      (ls) => ls.map((l) => ({ ...l, qty: l.qty * 2 })),
+      (ls) => [...ls, { label: 'Trabajo extra', kind: 'custom', qty: 1, unitCents: 5000, taxRate: 21 }],
+      (ls) => ls.map((l) => ({ ...l, label: 'Otro concepto' })),
+    ];
+    for (const cambio of cambios) {
+      const c = cliente({ mensual: true, dias: 200 });
+      await guardar(c);
+      const { inv, lineas } = await borrador(c);
+      expect((await editar(inv.id, { lines: cambio(lineas) })).statusCode).toBe(200);
+      expect(await emitir(c, inv.id)).toBeNull();
+    }
+    // Una rebaja sí se carga.
+    const c = cliente({ mensual: true, dias: 200 });
+    await guardar(c);
+    const { inv, lineas } = await borrador(c);
+    await editar(inv.id, { lines: lineas.map((l) => ({ ...l, unitCents: l.unitCents - 100 })) });
+    expect((await emitir(c, inv.id))?.estado).toBe('previsto');
+  });
+
+  it('la anualidad del plan no entra en el cargo del mes aunque se edite el borrador', () => {
+    const guardada: InvoiceLine = { label: 'Plan', kind: 'plan', qty: 1, unitCents: 9000, amountCents: 9000, annualPlan: true };
+    expect(conservarMarcas([guardada], [{ label: 'Plan', kind: 'plan', qty: 1, unitCents: 9000 }])[0]).toMatchObject({ annualPlan: true });
+    const rebajada: InvoiceLine = { label: 'Descuento', kind: 'discount', qty: 1, unitCents: -500, amountCents: -500 };
+    expect(conservarMarcas([guardada, rebajada], [{ label: 'Plan', kind: 'plan', qty: 1, unitCents: 9000 }])[0]).toMatchObject({ noAceptada: true });
+  });
+
+  it('la subida se mira en lo que se paga: también cuenta una cantidad mayor o un descuento menor', async () => {
+    activar();
+    for (const sube of [
+      (c: Cliente) => void negocioRun("UPDATE workspace_subscriptions SET qty = 2 WHERE workspace_id = ? AND interval = 'monthly'", c.ws),
+      (c: Cliente) => void updateWorkspace(c.ws, { discount_pct: 0 }),
+    ]) {
+      const c = cliente({ mensual: true, dias: 200 });
+      updateWorkspace(c.ws, { discount_pct: 20 });
+      await guardar(c);
+      sube(c);
+      await primera(c);
+      expect(cobroPrevisto(facturas(c)[0])).toBeNull();
+      expect(cobroDeFactura(facturas(c)[0].id)).toBeNull();
+    }
+  });
+
+  it('un cargo puesto por la administración no se carga; los minutos y el asistente, que el cliente contrató, sí', async () => {
+    activar();
+    for (const aceptado of [0, 1]) {
+      const c = cliente({ mensual: true, dias: 200 });
+      await guardar(c);
+      createPendingCharge({ workspace_id: c.ws, product_id: null, label: 'Cambios', kind: 'custom', qty: 1, unit_cents: 2000, tax_rate: 21, irpf_rate: 0, aceptado });
+      await primera(c);
+      expect(cobroPrevisto(facturas(c)[0])?.estado ?? null).toBe(aceptado ? 'previsto' : null);
+    }
+  });
+
+  it('una cuota añadida después del permiso no se carga hasta que el cliente la paga una vez', async () => {
+    activar();
+    const c = cliente({ mensual: true, dias: 200 });
+    await guardar(c);
+    const p = createProduct({ name: 'Extra', billing_model: 'subscription', interval: 'monthly', price_cents: 500, tax_rate: 21, currency: 'EUR' });
+    createSubscription({ workspace_id: c.ws, product_id: p.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: Date.now(), cancelled_at: null });
+    await primera(c);
+    expect(cobroPrevisto(facturas(c)[0])).toBeNull();
+    expect((await editar(facturas(c)[0].id, { status: 'paid', payment_method: 'bank_transfer' })).statusCode).toBe(200);
+    await vivir(40);
+    expect(stripe.intentos.map((i) => i.amount)).toEqual([facturas(c)[1].total_cents]);
+  });
+
+  it('con el recibo en trámite, la factura no se anula, no se da por pagada ni se rectifica', async () => {
+    const c = cliente({ mensual: true, dias: 200 });
+    activar();
+    await guardar(c, 'sepa_debit');
+    stripe.responde = 'procesando';
+    await primera(c);
+    await vivir(8);
+    const f = facturas(c)[0];
+    expect(cobroDeFactura(f.id)?.estado).toBe('en_curso');
+    for (const status of ['void', 'paid']) {
+      const r = await editar(f.id, { status });
+      expect([r.statusCode, r.json().code], status).toEqual([409, 'cobro_en_curso']);
+    }
+    const rect = await app.inject({ method: 'POST', url: `/api/invoices/${f.id}/rectify`, headers: conToken(), payload: { reason: 'Error en el importe', cause: 'R1' } });
+    expect([rect.statusCode, rect.json().code], rect.body).toEqual([409, 'cobro_en_curso']);
+    stripe.intentos[0].status = 'succeeded';
+    await vivir(1);
+    expect(facturas(c)[0].status).toBe('paid');
+    await vivir(25);
+    expect(stripe.intentos.filter((i) => i.amount === f.total_cents).length).toBe(facturas(c).filter((x) => cobroDeFactura(x.id)).length);
+  });
+
+  it('con la cuenta suspendida o la baja pedida no se carga la cuota', async () => {
+    activar();
+    for (const frena of [(c: Cliente) => void updateWorkspace(c.ws, { status: 'suspended' }), (c: Cliente) => solicitar(c, 'finalizar', 'cuenta'), (c: Cliente) => solicitar(c, 'no_renovar', 'plan')]) {
+      const c = cliente({ mensual: true, dias: 200 });
+      await guardar(c);
+      await primera(c);
+      frena(c);
+      expect(cobroPrevisto(facturas(c)[0])?.estado).toBe('retenido');
+      await vivir(8);
+      expect(stripe.intentos).toEqual([]);
+    }
+  });
+
+  it('tras un recibo rechazado o devuelto hace falta un permiso nuevo', async () => {
+    activar();
+    for (const devuelto of [false, true]) {
+      stripe.intentos.length = 0;
+      const c = cliente({ mensual: true, dias: 200 });
+      await guardar(c, 'sepa_debit');
+      stripe.responde = 'procesando';
+      await primera(c);
+      await vivir(8);
+      const i = stripe.intentos.at(-1)!;
+      if (devuelto) {
+        i.status = 'succeeded';
+        await vivir(1);
+        expect(facturas(c)[0].status).toBe('paid');
+        expect(tarjetaActiva(c.ws)).not.toBeNull();
+        avisoDeStripe({ id: 'evt_dev', type: 'charge.dispute.created', data: { object: { id: 'dp_1', charge: 'ch_1', payment_intent: i.id, amount: i.amount, currency: 'eur', reason: 'debit_not_authorized', status: 'lost' } } } as never);
+      } else {
+        Object.assign(i, { status: 'requires_payment_method', error: { code: 'insufficient_funds' } });
+        await vivir(1);
+      }
+      expect(tarjetaActiva(c.ws) ?? null).toBeNull();
+      await vivir(40);
+      expect(stripe.intentos).toHaveLength(1);
+    }
+  });
+
   it('los ajustes dependen uno de otro, y las condiciones llevan la cláusula de la cuota', async () => {
     setBillingAutomation({ cardRenewal: true, monthlyAutopay: false, directDebit: false });
-    const poner = (payload: object) => app.inject({ method: 'PUT', url: '/api/billing/automation', headers: { authorization: `Bearer ${adminToken}` }, payload });
+    const cookie = await entrar();
+    const poner = (payload: object) => ajustar(payload, { cookie });
     expect((await poner({ directDebit: true })).statusCode).toBe(400);
     expect((await poner({ monthlyAutopay: true, directDebit: true })).json().automation).toMatchObject({ monthlyAutopay: true, directDebit: true });
     const con = conClausulasDeRenovacion('5. Renovación y baja.\nY.\n\n6. Datos.\nZ.', true, true);

@@ -24,7 +24,7 @@ import { getInvoice, getWorkspace, listUnpaidIssuedInvoices, negocioAll, negocio
 import { cerrarEnlaceParaCobrar, conciliarCobroStripe } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { CobroDeStripe, buscarCobroGuardado, cobrarTarjetaGuardada } from './stripe';
-import { TipoPago, esDomiciliacion, getTarjeta, nombreTarjeta, retirarTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { TipoPago, esDomiciliacion, getTarjeta, nombreTarjeta, retirarDomiciliacionDevuelta, retirarTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { ingresosPorResolver } from './transferencias';
 import type { InvoiceRow } from './types';
 import { id as newId } from './util';
@@ -135,6 +135,7 @@ function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
         const pagada = getInvoice(cobro.invoice_id)?.status !== 'issued';
         if (!cerrar(r.estado, r.id, r.motivo, !pagada)) return;
         soltarFactura();
+        if (r.estado === 'rechazado') retirarDomiciliacionDevuelta(cobro.tarjeta_id);
         auditSystem('card_charge_failed', `${numero} · ${r.motivo}`, objetivo);
         resolveAlertsByDedupe(claveAlerta(cobro));
       });
@@ -197,7 +198,7 @@ async function retomar(secret: string, cobro: CobroTarjetaRow): Promise<void> {
     transaction(() => {
       const porPagar = !!inv && inv.status === 'issued' && pendienteDeFactura(inv) > 0;
       const baja = p?.estado === 'retenido' && p.baja;
-      const motivo = p?.estado === 'retenido' ? p.motivo : getTarjeta(t.id)?.estado !== 'activa' ? 'tarjeta_quitada' : 'la factura ha cambiado';
+      const motivo = p?.estado === 'retenido' ? p.motivo : getTarjeta(t.id)?.estado === 'activa' ? 'la factura ha cambiado' : getTarjeta(t.id)?.retirada_por === 'cliente' ? 'tarjeta_quitada' : 'la forma de pago ya no está guardada';
       negocioRun(
         "UPDATE cobros_tarjeta SET estado = ?, motivo = ?, cliente_por_avisar = ?, updated_at = ? WHERE id = ? AND estado = 'en_curso'",
         porPagar ? 'retenido' : 'anulado',

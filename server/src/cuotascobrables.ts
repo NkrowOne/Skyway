@@ -149,8 +149,7 @@ export function cuotaMensual(ws: WorkspaceRow): Permiso['cuota'] {
   const precios: Record<string, number> = {};
   let base = 0;
   if (plan) {
-    precios[`plan:${plan.id}`] = plan.price_cents;
-    base += plan.price_cents - Math.round((plan.price_cents * descuento) / 100);
+    base += precios[`plan:${plan.id}`] = plan.price_cents - Math.round((plan.price_cents * descuento) / 100);
   }
   const fijas = negocioAll<{ id: string; qty: number; unit_cents: number | null; price_cents: number; currency: string; moneda: string }>(
     `SELECT s.id, s.qty, s.unit_cents, p.price_cents, s.currency, p.currency AS moneda
@@ -161,10 +160,8 @@ export function cuotaMensual(ws: WorkspaceRow): Permiso['cuota'] {
   for (const s of fijas) {
     const pactado = s.unit_cents !== null;
     if ((pactado ? s.currency : s.moneda).toUpperCase() !== 'EUR') return null;
-    const unidad = s.unit_cents ?? s.price_cents;
-    precios[`sub:${s.id}`] = unidad;
-    const importe = Math.round(unidad * s.qty);
-    base += pactado ? importe : importe - Math.round((importe * descuento) / 100);
+    const importe = Math.round((s.unit_cents ?? s.price_cents) * s.qty);
+    base += precios[`sub:${s.id}`] = pactado ? importe : importe - Math.round((importe * descuento) / 100);
   }
   return base > 0 ? { monthlyBaseCents: base, precios } : null;
 }

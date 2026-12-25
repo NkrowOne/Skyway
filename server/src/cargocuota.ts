@@ -8,7 +8,8 @@
  * cobro lo hace `cobrotarjeta.ts`, igual que el de una renovación anual.
  *
  * Todo lo que lleva la factura está autorizado, con dos condiciones: una renovación
- * anual necesita su aviso de 30 días, y una subida de la cuota, también.
+ * anual necesita su aviso de 30 días, y una subida de la cuota, también. Lo que no conste
+ * que el cliente ha aceptado se paga con el enlace: ante la duda, no se cobra.
  */
 import { getBillingAutomation } from './billingsettings';
 import { diaDeCobro } from './diacobro';
@@ -59,8 +60,8 @@ export const esFacturaDelMes = (inv: Pick<InvoiceRow, 'origin' | 'invoice_type'>
 
 /**
  * El último precio de esa cuota que ha aceptado el cliente: el de la última factura
- * del mes que ha pagado o, sin ninguna, el que tenía al dar el permiso. Null: la ha
- * contratado después.
+ * del mes que ha pagado o, sin ninguna, el que tenía al dar el permiso, con su cantidad y su
+ * descuento. Null: no consta, porque la cuota es posterior.
  */
 function precioAceptado(inv: InvoiceRow, tarjeta: TarjetaRow, clave: string): number | null {
   for (const f of negocioAll<{ lines: string }>(
@@ -68,8 +69,8 @@ function precioAceptado(inv: InvoiceRow, tarjeta: TarjetaRow, clave: string): nu
     inv.workspace_id,
     inv.id,
   )) {
-    const l = lineasDe(f).find((x) => x.monthlyFee?.key === clave);
-    if (l) return l.monthlyFee!.unitCents;
+    const l = lineasDe(f).find((x) => x.monthlyFee?.key === clave && !x.noAceptada);
+    if (l) return l.monthlyFee!.cents;
   }
   return preciosAutorizados(tarjeta)[clave] ?? null;
 }
@@ -95,10 +96,13 @@ export function motivoSinCargo(inv: InvoiceRow, tarjeta: TarjetaRow): string | n
   if (inv.currency.toUpperCase() !== 'EUR') return 'la factura no está en euros';
   const lineas = lineasDe(inv);
   if (lineas.some((l) => l.kind === 'plan' && l.annualPlan)) return 'la factura lleva una anualidad del plan, que no se autorizó';
+  const sinAceptar = lineas.find((l) => l.noAceptada);
+  if (sinAceptar) return `no consta que el cliente haya aceptado «${sinAceptar.label}» o su importe`;
   for (const l of lineas) {
     if (!l.monthlyFee) continue;
     const aceptado = precioAceptado(inv, tarjeta, l.monthlyFee.key);
-    if (aceptado !== null && l.monthlyFee.unitCents > aceptado) return `«${l.label}» ha subido de precio y no consta que se avisara con 30 días`;
+    if (aceptado === null) return `«${l.label}» se ha añadido después de autorizar el cobro`;
+    if (l.monthlyFee.cents > aceptado) return `«${l.label}» ha subido de precio y no consta que se avisara con 30 días`;
   }
   if (desdeAnuales(inv, tarjeta) === null) return 'la factura lleva una renovación anual que no se avisó con 30 días';
   return null;

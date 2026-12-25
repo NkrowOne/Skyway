@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
-import { avisarSinSesion, diferencias, sesionOToken } from '../sinsesion';
+import { avisarSinSesion, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
@@ -185,6 +185,8 @@ export function isOverdue(inv: Pick<InvoiceRow, 'status' | 'total_cents' | 'issu
   return due != null && due < nowMs;
 }
 
+const NOMBRE_COBRO = { cardRenewal: 'renovaciones con la tarjeta guardada', monthlyAutopay: 'cobro automático de la cuota mensual', directDebit: 'domiciliación bancaria' } as const;
+
 export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
   app.addHook('preHandler', requireAdmin);
@@ -310,6 +312,13 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         directDebit: z.boolean().optional(),
       })
       .parse(req.body ?? {});
+    // Empezar a cobrar automáticamente lo decide una persona; dejar de hacerlo, también un token.
+    const cobros = ['cardRenewal', 'monthlyAutopay', 'directDebit'] as const;
+    const previos = getBillingAutomation();
+    if (req.authMethod !== 'cookie' && cobros.some((k) => body[k] === true && !previos[k])) {
+      const texto = 'Activar el cobro automático exige la sesión del navegador en Skyway.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Activar el cobro automático');
+    }
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
     const merged = { ...getBillingAutomation(), ...body };
     if (merged.dunningCancelDays < merged.dunningGraceDays) {
@@ -355,7 +364,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.monthlyAutopay === false) body.directDebit = false;
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
-    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
+    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: [`auto-emisión ${automation.autoIssue ? 'on' : 'off'}`, ...cobros.filter((k) => antes[k] !== automation[k]).map((k) => `${NOMBRE_COBRO[k]}: ${automation[k] ? 'activado' : 'desactivado'}`)].join(' · ') });
     anotarRebaja(req, 'Facturación automática', rebajaDeAutomatizacion(antes, automation), { type: 'system', id: 'billing' });
     return { ok: true, automation };
   });

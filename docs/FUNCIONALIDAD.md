@@ -5026,6 +5026,17 @@ factura entera.
 - **No se cobra**, y se paga con el enlace: una cuota que ha subido respecto a la última
   factura mensual pagada o al permiso, una renovación anual sin su aviso de 30 días, la
   anualidad de un plan, un importe mayor que el anunciado, o si la forma de pago ha cambiado.
+  Tampoco lo que no conste que el cliente ha aceptado (`noAceptada`): un cargo puesto por la
+  administración, una línea añadida o encarecida al editar el borrador (`lineaseditadas.ts`) y
+  una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
+  paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
+  baja pedida, nada.
+- **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
+  (`409 cobro_en_curso`): se podría cobrar dos veces.
+- **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así
+  hace falta un permiso nuevo.
+- **Activar** cualquiera de los tres ajustes exige la sesión del navegador (`403`); desactivarlos
+  puede hacerlo también un token. Cada cambio queda en la auditoría.
 - **Domiciliación.** Tarda unos 6 días hábiles: mientras tanto, la factura está en curso, no
   se ofrece otro pago ni cuenta como impago. A los 14 días sin respuesta se avisa a la
   administración. El cliente puede devolver el recibo durante 8 semanas y no se puede

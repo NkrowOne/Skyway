@@ -66,7 +66,8 @@ import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { importe as importeStripe } from '../stripeavisos';
 import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
-import { cobroPrevisto } from '../cobroprevisto';
+import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
+import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
 import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
@@ -125,9 +126,6 @@ const lineSchema = z.object({
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
   annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
-  // Cuota del mes o anualidad de un plan: con ellas se decide si se carga en la forma de pago guardada.
-  monthlyFee: z.object({ key: z.string().trim().max(80), unitCents: z.number().int() }).optional(),
-  annualPlan: z.boolean().optional(),
   // Premio de una recomendación que descuenta la línea: es la constancia de que ya está utilizado.
   recomendacionId: z.string().trim().max(60).optional(),
 });
@@ -162,7 +160,9 @@ export function cuota(base: number, rate: number): number {
  * Se fija en el bucle de suscripciones porque en `rawLines` ya se ha perdido el
  * vínculo con la suscripción (tramos y cuota fija comparten kind:'subscription').
  */
-export type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
+export type LineDraft = LineaConMarcas & { discountable?: boolean };
+/** Lo que decide si la factura se carga automáticamente lo pone el servidor: no se admite del editor (`lineaseditadas.ts`). */
+type LineaConMarcas = z.infer<typeof lineSchema> & Pick<InvoiceLine, 'monthlyFee' | 'annualPlan' | 'noAceptada'>;
 
 /**
  * Aplica el descuento comercial de la cuenta/plan (%) empujando UNA línea de
@@ -312,7 +312,7 @@ export interface Totals {
  * es base + IVA − retención. Todo se recomputa siempre en el servidor.
  */
 export function computeTotals(
-  rawLines: z.infer<typeof lineSchema>[],
+  rawLines: LineaConMarcas[],
   opts: { defaultTaxRate: number; irpfRate: number; regime: VatRegime },
 ): Totals {
   const zeroVat = isZeroVatRegime(opts.regime);
@@ -332,6 +332,7 @@ export function computeTotals(
     ...(l.annualFee ? { annualFee: l.annualFee } : {}),
     ...(l.monthlyFee ? { monthlyFee: l.monthlyFee } : {}),
     ...(l.annualPlan ? { annualPlan: true } : {}),
+    ...(l.noAceptada ? { noAceptada: true } : {}),
     ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
@@ -1587,6 +1588,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     return true;
   };
 
+  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   const rawLines: LineDraft[] = [];
   // Denominador del prorrateo: el mes completo que cierra este ciclo.
   const nominalMs = nominalPeriodMs(cycle.end, ws.billing_day);
@@ -1645,7 +1647,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       unitCents: importe,
       taxRate: profile.vatRate,
       irpfRate: 0, // la cuota de un plan no está sujeta a retención
-      ...(anual ? { annualPlan: true } : { monthlyFee: { key: `plan:${seg.planId}`, unitCents: seg.priceCents } }),
+      ...(anual ? { annualPlan: true } : { monthlyFee: { key: `plan:${seg.planId}`, cents: seg.priceCents - cuota(seg.priceCents, Math.min(100, discountPct)) } }),
       discountable: true,
     });
   }
@@ -1654,7 +1656,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
-  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   // Descuento por recomendación sin utilizar: se gasta en la primera renovación
   // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
   // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
@@ -1703,6 +1704,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
       // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
+      const mes = roundCents(sub.qty * unitPrice);
       const renovacion = vence !== null ? precioDeRenovacion(sub, precioDeHoy(sub, product.price_cents, discountPct), vence) : null;
       const retenido = !!renovacion?.retenido;
       const precio = retenido ? renovacion.unitCents : unitPrice;
@@ -1719,7 +1721,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         taxRate: rate,
         irpfRate: irpf,
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
-        ...(anual ? {} : { monthlyFee: { key: `sub:${sub.id}`, unitCents: unitPrice } }),
+        ...(anual ? {} : { monthlyFee: { key: `sub:${sub.id}`, cents: mes - (negotiated ? 0 : cuota(mes, Math.min(100, discountPct))) } }),
         discountable: conDescuento,
       });
       // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
@@ -1754,7 +1756,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
-    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true });
+    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
   }
   if (otherCurrencies.size > 0) {
     throw new BillingError(
@@ -1964,6 +1966,7 @@ function cobroDiferidoFallido(sesion: StripeCheckoutSession): boolean {
   return sesion.paymentIntentStatus === 'requires_payment_method' || sesion.paymentIntentStatus === 'canceled';
 }
 
+const ERROR_COBRANDOSE = 'El banco está tramitando el cobro automático de esta factura. Espera al resultado, que puede tardar varios días, antes de cambiarla.';
 const ERROR_COBRO_EN_CURSO = 'Stripe tiene un pago de esta factura en curso o pendiente de conciliar: no se crea otro enlace hasta que se resuelva. Revísalo en Stripe.';
 
 /**
@@ -2393,6 +2396,10 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (target !== inv.status && !ALLOWED_TRANSITIONS[inv.status].includes(target)) {
       return reply.code(409).send({ error: `Transición de estado no permitida (${inv.status} → ${target}).` });
     }
+    // Con el cobro pedido al banco (una domiciliación tarda días), anularla o darla por cobrada
+    // reabriría el mes o la deuda y se podría cobrar dos veces. Tampoco se cambia lo que se debe.
+    const cobrandose = [target !== inv.status && (target === 'void' || target === 'paid') ? inv.id : null, target !== inv.status ? inv.rectifies_invoice_id : null].some((f) => f && cobroDeFactura(f)?.estado === 'en_curso');
+    if (cobrandose) return reply.code(409).send({ error: ERROR_COBRANDOSE, code: 'cobro_en_curso' });
     // Una factura ya revertida por una rectificativa viva no se anula además: el
     // cliente quedaría abonado dos veces (la anulación y la rectificativa) y el
     // periodo constaría como sin facturar. Primero se anula la rectificativa.
@@ -2443,7 +2450,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           const regime = body.vatRegime ?? inv.vat_regime;
           const defaultTaxRate = body.taxRate ?? inv.tax_rate;
           const irpfRate = body.irpfRate ?? inv.irpf_rate;
-          const raw = (body.lines ?? parseLines(inv.lines)) as z.infer<typeof lineSchema>[];
+          const raw: LineaConMarcas[] = body.lines ? conservarMarcas(parseLines(inv.lines), body.lines) : (parseLines(inv.lines) as LineaConMarcas[]);
           const totals = computeTotals(raw, { defaultTaxRate, irpfRate, regime });
           fields.lines = JSON.stringify(totals.lines);
           fields.subtotal_cents = totals.subtotal;
@@ -2574,6 +2581,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (original.status !== 'issued' && original.status !== 'paid') {
       return reply.code(409).send({ error: 'Solo se rectifican facturas emitidas; un borrador se edita directamente.' });
     }
+    if (cobroDeFactura(id)?.estado === 'en_curso') return reply.code(409).send({ error: ERROR_COBRANDOSE, code: 'cobro_en_curso' });
     if (original.invoice_type === 'rectificativa') {
       return reply.code(409).send({ error: 'Una rectificativa no se rectifica; corrige la factura original.' });
     }

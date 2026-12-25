@@ -67,6 +67,7 @@ export interface TarjetaRow {
   mandato: string | null;
   activa_at: number | null;
   retirada_at: number | null;
+  retirada_por: string | null;
 }
 
 /** Quién da el permiso, para la constancia. */
@@ -293,7 +294,7 @@ function retirar(t: TarjetaRow, por: string, enStripe = true): void {
  * una tarjeta sin leer), que si no se activarían después. Deja de usarse en el
  * momento; en Stripe se elimina en segundo plano. Devuelve si había.
  */
-export function retirarTarjeta(workspaceId: string, por: 'cliente' | 'fin_contrato'): boolean {
+export function retirarTarjeta(workspaceId: string, por: 'cliente' | 'fin_contrato' | 'recibo_devuelto'): boolean {
   const habia = transaction(() => {
     const filas = negocioAll<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'activa'", workspaceId);
     for (const t of filas) retirar(t, por);
@@ -307,6 +308,12 @@ export function retirarTarjeta(workspaceId: string, por: 'cliente' | 'fin_contra
   });
   if (habia) trasGuardar(quitarPendientesEnStripe);
   return habia;
+}
+
+/** El banco ha devuelto o rechazado un recibo: puede haber revocado la orden. No se cobra otro sin un permiso nuevo. */
+export function retirarDomiciliacionDevuelta(tarjetaId: string | null): void {
+  const t = tarjetaId ? getTarjeta(tarjetaId) : null;
+  if (t?.estado === 'activa' && esDomiciliacion(t)) retirarTarjeta(t.workspace_id, 'recibo_devuelto');
 }
 
 let quitando = false;

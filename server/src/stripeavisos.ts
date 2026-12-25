@@ -10,13 +10,14 @@
  * y la factura que Skyway puso en los metadatos (`invoiceId`, en la sesión y
  * en el PaymentIntent); nunca datos de la tarjeta.
  */
+import { cobroDeFactura } from './cobroprevisto';
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getStripeKeyMode } from './company';
 import { fechaCorreo } from './brandmail';
 import { claveReclamacionPerdida } from './cobroretirado';
 import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
-import { pagadaPorDomiciliacion } from './tarjetaguardada';
+import { pagadaPorDomiciliacion, retirarDomiciliacionDevuelta } from './tarjetaguardada';
 
 /** Eventos de Stripe que solo avisan. */
 export const EVENTOS_AVISO_STRIPE = [
@@ -150,6 +151,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
         return;
       }
       if (factura && pagadaPorDomiciliacion(factura.id)) {
+        retirarDomiciliacionDevuelta(cobroDeFactura(factura.id)?.tarjeta_id ?? null);
         lanzar(
           {
             ...comun,

@@ -13,7 +13,7 @@
 import { CargoCuotaRow, DIAS_AVISO_CUOTA, anuncioDevuelto, cargoDeCuota, esFacturaDelMes, motivoSinCargo } from './cargocuota';
 import { stripeAdmiteCuenta } from './company';
 import { mismaAnualidad } from './cuotaanual';
-import { DIAS_AVISO, avisosEnviados, dadaDeBaja } from './cuotavigente';
+import { DIAS_AVISO, avisosEnviados, bajaDeCuentaPedida, dadaDeBaja } from './cuotavigente';
 import { cobrosRetiradosDe } from './cobroretirado';
 import { getWorkspace, negocioGet } from './db';
 import { finDeContrato } from './legal';
@@ -56,12 +56,14 @@ const retener = (motivo: string, baja = false): Prevision => ({ estado: 'retenid
 function previsionDelMes(inv: InvoiceRow, cargo: CargoCuotaRow, tarjeta: TarjetaRow | null, lineas: InvoiceLine[], pendiente: number, ahora: number): Prevision {
   if (!tarjeta || tarjeta.id !== cargo.tarjeta_id) return retener('la forma de pago ha cambiado después de enviar la factura');
   if (lineas.some((l) => l.annualFee && dadaDeBaja(l.annualFee.subscriptionId, l.annualFee.dueAt))) return retener('hay una baja pedida o una cuota cancelada', true);
+  if (bajaDeCuentaPedida(inv.workspace_id, ahora)) return retener('el cliente ha pedido la baja', true);
   const motivo = motivoSinCargo(inv, tarjeta);
   if (motivo) return retener(motivo);
   if (pendiente > cargo.importe_cents) return retener('el importe de la factura supera el que se avisó');
   if (anuncioDevuelto(cargo)) return retener('el correo con la factura ha vuelto sin entregar');
   const ws = getWorkspace(inv.workspace_id);
-  if (!ws || finDeContrato(ws.id) !== null) return retener('el contrato de la cuenta ha terminado');
+  if (!ws || finDeContrato(ws.id) !== null) return retener('el contrato de la cuenta ha terminado', true);
+  if (ws.status !== 'active') return retener('la cuenta está suspendida');
   // Sin constancia del correo no hay aviso: los 5 días no han empezado.
   if (cargo.anunciado_at === null) {
     if (ahora > cargo.created_at + MARGEN_COBRO_DIAS * DAY) return retener('la factura no se ha podido enviar');
