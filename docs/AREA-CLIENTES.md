@@ -665,7 +665,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     correo, WhatsApp o una web anterior) se crea `info@`.
   - **Dominio propio, dos vías** (desde #498). La vista trae `proveedor` (la empresa que
     lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
-    `maquetaUrl` (su web antes de publicarla) y `servidores`: `null` si no se ofrece, o
+    `maquetaUrl` (su web antes de publicarla), `enRevision` (cobrada, y en preparación hasta
+    que conste su revisión completa) y `servidores`: `null` si no se ofrece, o
     `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
     - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
       devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
