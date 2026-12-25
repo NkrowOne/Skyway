@@ -23,6 +23,7 @@ import {
   validarLogo,
 } from '../brandmail';
 import { cuentaTick } from '../cuentanubimio';
+import { fijarCuentaPropia } from '../cuentapropia';
 import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { generatePortalKey } from '../portalauth';
@@ -82,8 +83,8 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     // Estas dos direcciones deciden a dónde van los enlaces de acceso de los
     // clientes y el acceso de un administrador al panel de Nubimio. Con la
     // clave de gestión no se cambian: quien la robara de la web pública podría
-    // apuntarlas a un dominio suyo.
-    if (req.authMethod === 'gestion') {
+    // apuntarlas a un dominio suyo. Con un token tampoco, por lo mismo.
+    if (req.authMethod !== 'cookie') {
       const cambiaWeb = rest.publicUrl !== undefined && rest.publicUrl !== getPortalSettings().publicUrl;
       const cambiaPanel = skywayUrl !== undefined && !skywayUrlFromEnv() && normalizePublicBase(skywayUrl) !== skywayPublicUrl();
       if (cambiaWeb || cambiaPanel) {
@@ -91,6 +92,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
       }
     }
     savePortalSettings(rest);
+    if (rest.publicUrl !== undefined && req.authMethod === 'cookie') fijarCuentaPropia();
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
     // La marca y la dirección del panel son lo que Skyway presenta a Mailway
     // para la cuenta única: si llegan en el cambio, se le dicen ya, sin esperar

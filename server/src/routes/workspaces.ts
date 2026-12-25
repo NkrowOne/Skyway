@@ -319,6 +319,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.forzar && resolverGestion(req)) {
       return reply.code(403).send({ error: 'La clave de gestión no puede forzar el reparto de RAM.', code: 'gestion_forzar_denied' });
     }
+    // El día de corte decide cuándo se pone a cero el gasto de IA del mes: cambiarlo estrena presupuesto.
+    if (req.authMethod === 'token' && body.billingDay !== undefined && body.billingDay !== ws.billing_day) {
+      return reply.code(403).send({ error: 'El día de facturación se cambia con la sesión del navegador, no con un token de API.', code: 'session_required' });
+    }
     const cambiaPlan = body.planId !== undefined && (body.planId || null) !== ws.plan_id;
     // Solo se comprueba al CAMBIAR de plan: reenviar el plan actual (aunque se haya
     // archivado después de contratarlo) no es una contratación nueva.

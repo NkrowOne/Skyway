@@ -889,7 +889,7 @@ describe('aviso legal de la web', () => {
     expect(a).toMatchObject({ servicio_id: null, buzon: 'info@opticavega.es' });
     const pedidos = () => correosA(email).filter((c) => c.subject.includes('Revisa tu web antes de la publicación'));
     expect(pedidos()).toHaveLength(1);
-    expect(pedidos()[0].html).toContain(`/dominio/${token}#aviso`);
+    expect(pedidos()[0].html).toContain(`/dominio/${token}?paso=aviso#aviso`);
     // Confirmar publica la web: antes se le enseña y se le ofrece la ronda de ajustes que ha pagado.
     expect(pedidos()[0].html).toContain('una ronda de ajustes');
     expect(pedidos()[0].html).toContain(r.json.alta.aviso.maquetaUrl);

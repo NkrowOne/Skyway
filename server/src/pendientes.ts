@@ -76,6 +76,8 @@ export interface Pendiente {
   accion: string;
   /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
   desde: number | null;
+  /** En las filas de alertas, su tipo: con él, el panel de Nubimio separa lo que lleva el equipo. */
+  alerta?: string;
   /** El propietario puede decidir que no le aplica y quitarlo de la lista. */
   omitible: boolean;
   omitido: boolean;
@@ -1309,6 +1311,7 @@ function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
     return {
       id: familia ? `alertas:${clave}` : `alerta:${primera.id}`,
       tipo: 'alertas_abiertas',
+      alerta: primera.type,
       grupo: 'plataforma',
       gravedad: alertas.some((a) => a.severity === 'critical') ? 'urgente' : 'atencion',
       titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),

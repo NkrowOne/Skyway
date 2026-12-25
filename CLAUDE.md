@@ -207,7 +207,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **IA del proyecto** (`projectai.ts`, `routes/projectai.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.3): la clave `skai_` de
   un proyecto se emite y se renueva solo con sesión de navegador
-  (`requireSession`); su secreto se guarda cifrado con `ai-keys.key` para
+  (`requireSession`; en los proyectos de la empresa, un token de administrador la activa
+  hasta `TOPE_SIN_SESION_CENTS`, que solo sube un PR con Ciberseguridad); su secreto se guarda cifrado con `ai-keys.key` para
   entregarlo a los servicios al desplegar y nunca se devuelve ni se registra.
   Una variable del servicio gana siempre a la que pone Skyway. Las tarifas
   de IA (`aiprices.ts`) nunca se inventan: página oficial o catálogo fechado;

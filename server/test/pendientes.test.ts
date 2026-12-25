@@ -730,7 +730,7 @@ describe('elementos de la bandeja', () => {
 
     const b = await bandeja();
     const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
-    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', alerta: 'service_down', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
     expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
     expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
     expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
@@ -738,7 +738,7 @@ describe('elementos de la bandeja', () => {
 
     // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
     insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
-    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', alerta: 'service_down', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
     limpiar();
   });
 
@@ -755,7 +755,8 @@ describe('elementos de la bandeja', () => {
     expect(r.json.totales.total).toBe(r.json.totales.urgente + r.json.totales.atencion + r.json.totales.info);
     expect(r.json.pendientes.length).toBeGreaterThan(4);
     for (const p of r.json.pendientes) {
-      expect(Object.keys(p).sort()).toEqual(['accion', 'cuenta', 'desde', 'detalle', 'enlace', 'gravedad', 'grupo', 'id', 'omitible', 'omitido', 'tipo', 'titulo']);
+      const claves = ['accion', 'cuenta', 'desde', 'detalle', 'enlace', 'gravedad', 'grupo', 'id', 'omitible', 'omitido', 'tipo', 'titulo'];
+      expect(Object.keys(p).sort()).toEqual(p.tipo === 'alertas_abiertas' ? ['alerta', ...claves].sort() : claves);
       expect(['urgente', 'atencion', 'info']).toContain(p.gravedad);
       expect(p.enlace.startsWith('/')).toBe(true);
     }

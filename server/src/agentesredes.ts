@@ -10,11 +10,9 @@
  * escribe en un lote y se lee su resultado (condiciones de Ciberseguridad).
  */
 import { z } from 'zod';
-import { getPortalSettings } from './brandmail';
-import { findServiceIdByDomain, getProject, getService } from './db';
+import { webPropia } from './cuentapropia';
 import { execInContainer } from './docker/containers';
 import { ArchivoInexistente, contenedorEnMarcha, downloadFile, uploadFile } from './files';
-import { esCuentaDeCliente } from './legal';
 import type { ProjectRow, ServiceRow } from './types';
 
 const ENTRADA = '/data/.entrada-redes';
@@ -47,11 +45,8 @@ export class RedesError extends Error {
  * cuenta interna, sin contrato: lo que cuenta es `esCuentaDeCliente`.
  */
 export function webDeNubimio(): Web {
-  const { publicUrl } = getPortalSettings();
-  const id = publicUrl ? findServiceIdByDomain(new URL(publicUrl).hostname) : undefined;
-  const service = id ? getService(id) : undefined;
-  const project = service ? getProject(service.project_id) : undefined;
-  if (service?.type === 'git' && project && !(project.workspace_id && esCuentaDeCliente(project.workspace_id))) return { project, service };
+  const web = webPropia();
+  if (web) return web;
   throw new RedesError(404, 'web_no_encontrada', 'Ningún servicio propio sirve la dirección pública de la web.');
 }
 
