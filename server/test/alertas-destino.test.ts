@@ -43,7 +43,7 @@ const CON_FICHA = [
   'service_down', 'crash_loop', 'cpu_high', 'mem_high', 'deploy_failed', 'deploy_interrupted', 'autodeploy_failing', 'backup_failed', 'disk_quota', 'disk_quota_soon',
   'env_imported', 'mail_password_renewed', 'mail_password_renewal_failed', 'mail_login_deploy_failed', 'red_borde',
   'quote_accepted', 'quote_confirmation_failed', 'quote_rejected', 'quote_changes_requested', 'quote_transfer_notified', 'quote_paid', 'quote_provision_failed',
-  'quote_start_failed', 'quote_paid_invoice_mismatch', 'quote_alta_extra_tardio', 'quote_unpaid_cancelled', 'trabajo_pagado', 'recomendacion_anulada', 'request_new', 'encargo_web_bloqueado',
+  'quote_start_failed', 'quote_paid_invoice_mismatch', 'quote_alta_extra_tardio', 'quote_unpaid_cancelled', 'trabajo_pagado', 'recomendacion_anulada', 'request_new', 'encargo_web_bloqueado', 'encargo_web_factura',
   'alta_web', 'alta_contenidos', 'portal_invoice_transfer_notified', 'portal_document_review', 'portal_document_rejected', 'portal_document_copy_failed', 'portal_assistant_notice_failed',
   'internal_document_expiring', 'invoice_auto_issued', 'invoice_email_failed', 'ws_invoice_overdue', 'ws_ai_suspended', 'ws_cancelled', 'ws_cancelled_paid', 'ws_reactivated',
   'overdue_held', 'overdue_notice_failed', 'overdue_unconfirmed', 'dunning_cut_failed', 'billing_plan_currency_mixed',
