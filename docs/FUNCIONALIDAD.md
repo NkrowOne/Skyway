@@ -105,6 +105,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
                         cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
+  cuentapropia.ts       qué cuenta y qué proyectos son de la empresa y no de un cliente
   cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
   direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
   fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
@@ -5956,6 +5957,32 @@ variables de entorno en cada despliegue (§5.5) y mide su consumo aparte: el del
 proyecto es el de sus claves, también las revocadas, dentro del ciclo de facturación
 de la cuenta, que es quien lo paga.
 
+**Sin la sesión de una persona.** En los proyectos de la empresa (`esProyectoPropio`), el token
+`sky_` de un administrador también activa la IA y cambia su presupuesto:
+
+- Siempre incluida (`409 included_only`: no se factura) y con presupuesto (`400 budget_required`).
+- Hasta 30 € al mes entre toda la IA de la empresa (`TOPE_SIN_SESION_CENTS`, `409 budget_over_cap`).
+  Cuentan las claves creadas con sesión y lo gastado este mes por las revocadas; una clave sin
+  presupuesto ocupa el tope entero. Subirlo es un cambio de código que revisa Ciberseguridad.
+- La respuesta no lleva el secreto (`key: null`) y la administración recibe un aviso cada vez.
+- Con un token, una clave (`PATCH /workspaces/:id/keys/:keyId`) solo se restringe: menos modelos,
+  menos ritmo o antes su caducidad. Su presupuesto se sube solo en la cuenta de la empresa y dentro
+  del tope. Tampoco amplía `PUT /workspaces/:id/ai/settings` ni cambia el modo de cobro
+  (`403 session_required`), y en la cuenta de un cliente no desbloquea una clave ni activa la IA.
+  Cada cambio queda en auditoría y en un aviso con el valor anterior y el nuevo.
+- `PUT /ai/gateway/config` exige la sesión para las claves de los proveedores, `baseUrl`,
+  `topeTotalCents`, `accountDefaults`, `billingMode` y `anthropicBetas`. Con un token,
+  `allowedModels` solo quita modelos.
+- Lo que decide cuánto cuenta cada petición no se cambia con un token: costes, margen, cambio del
+  dólar, moneda y fuente (`/ai/gateway/prices/*`, salvo `prices/sync`), la moneda de la empresa ni
+  el día de facturación de una cuenta, que pone el gasto a cero.
+- La cuenta de la empresa está fijada en el ajuste `cuentaPropia` (`cuentapropia.ts`): se anota una
+  vez, al arrancar con la primera versión que lo tiene, y después solo cuando una persona guarda
+  con su sesión la dirección de la web en Área de clientes. Un token no cambia esa dirección ni la
+  del panel. Sin cuenta fijada, ninguna es de la empresa.
+
+En los proyectos de clientes, y para renovar la clave, sigue haciendo falta la sesión.
+
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
   propietario necesita la IA activada en su cuenta, el autoservicio de IA abierto y la
@@ -5996,9 +6023,9 @@ de la cuenta, que es quien lo paga.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/ai/availability?workspaceId=` | auth | si se puede ofrecer la IA al crear un proyecto → `{available, canActivate, reason, reasonText}` |
-| PATCH | `/projects/:id/ai` | admin (session) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
+| PATCH | `/projects/:id/ai` | admin (session; en un proyecto de la empresa, también con token) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
 | GET | `/projects/:id/ai` | +access | estado de la IA del proyecto: `enabled`, `canManage`, `canActivate`, `reason`, `account`, `key` (prefijo, estado, presupuesto, gasto; nunca el secreto), `variables` (la clave sale con `value: null`), `endpoints`, `providers`, `prices` (venta por modelo), `services` (`deployed`, `pending`) y `usage` del ciclo (`byModel`, `byDay`; `costCents` solo para la administración) |
-| POST | `/projects/:id/ai` | manage (session) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
+| POST | `/projects/:id/ai` | manage (session; en un proyecto de la empresa, también un token de administrador) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
 | POST | `/projects/:id/ai/rotate` | manage (session) | renueva la clave: `{redeploy?}` → `{key, redeployed, ai}` |
 | DELETE | `/projects/:id/ai` | manage | desactiva la IA: revoca la clave → `{ok, redeployed, ai}` |
 

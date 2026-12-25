@@ -229,6 +229,10 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
+    // La moneda es también la de las tarifas de IA que no tienen otra: de ella depende cuánto cuenta cada petición.
+    if (req.authMethod === 'token' && body.currency !== undefined && body.currency !== current.currency) {
+      return reply.code(403).send({ error: 'La moneda se cambia con la sesión del navegador, no con un token de API.', code: 'session_required' });
+    }
     const sinCuenta = body.stripeTestAccounts?.find((id) => !getWorkspace(id));
     if (sinCuenta) return reply.code(400).send({ error: `La cuenta de prueba «${sinCuenta}» no existe.` });
     const next: BillingProfile = {
