@@ -15,6 +15,7 @@
 import { auditSystem } from './audit';
 import { getBillingAutomation } from './billingsettings';
 import { getStripeKeyMode, getStripeSecretKey, stripeDisponible } from './company';
+import { CONDICIONES_COBRO } from './condicionesrenovacion';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction, trasGuardar } from './db';
 import { finDeContrato } from './legal';
 import { quitarTarjetaDeStripe, tarjetaDeSesion } from './stripe';
@@ -25,19 +26,15 @@ const HORA = 3_600_000;
 const PREGUNTAR_TRAS_MS = 25 * HORA;
 const DESCARTAR_TRAS_MS = 72 * HORA;
 
-export const PERMISO_VERSION = '2';
-export const PERMISO_TITULO = 'Guardar mi tarjeta y cobrar automáticamente las renovaciones anuales';
-export const TITULO_CUOTA: Record<TipoPago, string> = {
-  card: 'Cobrar automáticamente mis facturas en mi tarjeta',
-  sepa_debit: 'Cobrar automáticamente mis facturas por domiciliación bancaria',
-};
+/** Cambian con el texto de su casilla o con la versión de las condiciones. */
+export const PERMISO_VERSION = '3';
 export const CUOTA_VERSION = 'C1';
-/** Lo que se enseña antes de quitar una forma de pago que cobra la cuota. */
+/** Lo que se enseña antes de eliminar una forma de pago que cobra la cuota. */
 export const TEXTO_QUITAR_CUOTA: Record<TipoPago, string> = {
-  card: 'Si quitas la tarjeta, tus facturas no se cobrarán automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago con cada factura.',
-  sepa_debit: 'Si anulas la domiciliación, tus facturas no se cobrarán automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago con cada factura.',
+  card: 'Si eliminas la tarjeta, tus facturas no se cobrarán automáticamente. Recibirás un enlace de pago con cada una.',
+  sepa_debit: 'Si anulas la domiciliación, tus facturas no se cobrarán automáticamente. Recibirás un enlace de pago con cada una.',
 };
-export const TEXTO_QUITAR = 'Si quitas la tarjeta, la renovación no se cobrará automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago.';
+export const TEXTO_QUITAR = 'Si eliminas la tarjeta, la renovación no se cobrará automáticamente. Recibirás un enlace de pago.';
 
 /** Como lo llama Stripe: tarjeta o adeudo SEPA. */
 export type TipoPago = 'card' | 'sepa_debit';
@@ -155,12 +152,12 @@ function euros(cents: number): string {
 }
 
 /**
- * Texto del permiso (Legal, 25-12-2026). `soloDominios`: la cuenta paga también una cuota
- * mensual, y entonces solo se cobran así sus dominios (`cuotascobrables.ts`). Un cambio de
- * texto cambia `PERMISO_VERSION`.
+ * Lo que dice la casilla: una frase que acaba nombrando las condiciones, que la web enlaza (Eduardo y Legal, 25-12-2026).
+ * `soloDominios`: la cuenta paga también una cuota mensual, y entonces solo se cobran así sus
+ * dominios (`cuotascobrables.ts`). Un cambio de texto cambia `PERMISO_VERSION`.
  */
 export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): string {
-  return `Autorizas a Nubimio a cargar en esta tarjeta, cada año, la renovación de tus ${soloDominios ? 'dominios' : 'servicios'} al precio vigente más IVA (hoy, ${euros(yearlyBaseCents)} + IVA). Si se renuevan en fechas distintas, habrá un cargo en cada fecha. Te avisaremos por correo al menos 30 días antes de cada cargo. Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.`;
+  return `Autorizo a Nubimio a cobrar cada año en esta tarjeta la renovación de mis ${soloDominios ? 'dominios' : 'servicios'} (precio actual: ${euros(yearlyBaseCents)} + IVA), con aviso por correo al menos 30 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /**
@@ -170,16 +167,13 @@ export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): st
  */
 export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: number, currency: string, soloDominios: boolean): Permiso | null {
   if (yearlyBaseCents <= 0 || currency.toUpperCase() !== 'EUR' || !guardarDisponible(workspaceId)) return null;
-  return { version: `${PERMISO_VERSION}.${Number(soloDominios)}.${yearlyBaseCents}`, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents, soloDominios), yearlyBaseCents, soloDominios, kind: 'card', cuota: null };
+  return { version: `${PERMISO_VERSION}.${Number(soloDominios)}.${yearlyBaseCents}`, title: textoPermiso(yearlyBaseCents, soloDominios), text: CONDICIONES_COBRO.titulo, yearlyBaseCents, soloDominios, kind: 'card', cuota: null };
 }
 
-/** Texto del permiso para la factura de cada mes (Legal, 25-12-2026). Un cambio de texto cambia `CUOTA_VERSION`. */
+/** La casilla para la factura de cada mes. Un cambio de texto cambia `CUOTA_VERSION`. */
 export function textoPermisoCuota(kind: TipoPago, monthlyBaseCents: number): string {
-  const [medio, final] =
-    kind === 'card'
-      ? ['a cargar en esta tarjeta cada mes', 'Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.']
-      : ['a cobrar por domiciliación en tu cuenta cada mes', 'Puedes anularla cuando quieras en tu Área de clientes. En el paso siguiente, Stripe te pide el IBAN y la orden de domiciliación.'];
-  return `Autorizas a Nubimio ${medio} la cuota de tu plan (hoy, ${euros(monthlyBaseCents)} + IVA) y, si figuran en la factura, el consumo adicional, los trabajos que hayas aceptado aparte y las renovaciones anuales de tus dominios y servicios adicionales, al precio vigente más IVA. Te enviaremos cada factura, con el importe y la fecha del cargo, al menos 5 días antes; las renovaciones anuales te las avisaremos con 30 días. ${final}`;
+  const medio = kind === 'card' ? 'en esta tarjeta' : 'por domiciliación en mi cuenta';
+  return `Autorizo a Nubimio a cobrar cada mes ${medio} el importe de mis facturas (cuota actual: ${euros(monthlyBaseCents)} + IVA), con aviso por correo al menos 5 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /** Las casillas de una cuenta con cuota mensual, una por forma de pago; ninguna si no está activado. */
@@ -188,8 +182,8 @@ export function permisosCuota(workspaceId: string | null, cuota: Permiso['cuota'
   const tipos: TipoPago[] = getBillingAutomation().directDebit ? ['card', 'sepa_debit'] : ['card'];
   return tipos.map((kind) => ({
     version: `${CUOTA_VERSION}.${kind}.${cuota.monthlyBaseCents}`,
-    title: TITULO_CUOTA[kind],
-    text: textoPermisoCuota(kind, cuota.monthlyBaseCents),
+    title: textoPermisoCuota(kind, cuota.monthlyBaseCents),
+    text: CONDICIONES_COBRO.titulo,
     yearlyBaseCents: 0,
     soloDominios: false,
     kind,
@@ -201,8 +195,8 @@ export function permisosCuota(workspaceId: string | null, cuota: Permiso['cuota'
 export const casilla = (p: Permiso | null) =>
   p && { version: p.version, title: p.title, text: p.text, kind: p.kind, yearlyBaseCents: p.yearlyBaseCents, monthlyBaseCents: p.cuota?.monthlyBaseCents ?? 0 };
 
-/** Lo que se guarda como prueba: el título y el texto de la casilla. */
-export const textoDelPermiso = (p: Permiso): string => `${p.title}. ${p.text}`;
+/** Lo que se guarda como prueba: la frase de la casilla y las condiciones que enlaza, con su versión. */
+export const textoDelPermiso = (p: Permiso): string => `${p.title} Versión ${CONDICIONES_COBRO.version} de ${CONDICIONES_COBRO.donde}.`;
 
 /** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
 export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invoiceId: string | null; customerId: string; permiso: Permiso; quien: QuienPermite }): void {

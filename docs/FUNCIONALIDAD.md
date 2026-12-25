@@ -124,7 +124,7 @@ server/src/
   cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
   cargocuota.ts         el cargo de la factura de cada mes: día, aviso y por qué no se cobraría (§6.11.2)
   cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
-  condicionesrenovacion.ts  cláusulas de cobro automático y de cambios de precio de todos los presupuestos (Legal)
+  condicionesrenovacion.ts  cláusulas de cobro automático (remite a `/condiciones-cobro`) y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -4970,7 +4970,9 @@ Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
 1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
-   `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
+   `tarjetas_guardadas` quedan el texto exacto, su versión y la de las condiciones que enlaza
+   (`CONDICIONES_COBRO`; su texto, en la web, `/condiciones-cobro`: tiene que estar publicada
+   antes de activar el ajuste, y si cambia se sube la versión en los dos sitios), la fecha, la IP y la
    persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
    constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
    cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera

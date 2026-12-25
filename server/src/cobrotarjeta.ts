@@ -266,7 +266,7 @@ export function textoCobroFallido(c: Pick<CobroTarjetaRow, 'estado' | 'motivo'>,
   }
   return {
     subject: `Factura ${d.numero}: pago pendiente`,
-    paragraphs: [c.motivo === 'tarjeta_quitada' ? `${d.domiciliacion ? 'Has anulado la domiciliación' : 'Has quitado tu tarjeta'}. La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente ${d.domiciliacion ? 'en tu cuenta bancaria' : 'en tu tarjeta'}.`, pagar],
+    paragraphs: [c.motivo === 'tarjeta_quitada' ? `${d.domiciliacion ? 'Has anulado la domiciliación' : 'Has eliminado tu tarjeta'}. La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente ${d.domiciliacion ? 'en tu cuenta bancaria' : 'en tu tarjeta'}.`, pagar],
   };
 }
 

@@ -96,7 +96,7 @@ export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents
   const baja = fechaCorreo(p.bajaAt);
   const total = importeAviso(p.totalCents, currency);
   const junto = conLaCuota ? ', junto con la cuota del mes' : '';
-  const quitar = tarjeta && esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'quita la tarjeta';
+  const quitar = tarjeta && esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'elimina la tarjeta';
   const nombres = p.lineas.map((l) => l.concepto);
   const servicios = nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0];
   if (p.subidas.length > 0) {

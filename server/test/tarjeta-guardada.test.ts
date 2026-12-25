@@ -282,12 +282,12 @@ describe('guardar y quitar la tarjeta', () => {
   it('sin pagar nada: se guarda el permiso con su texto, y la tarjeta se ve sin su número', async () => {
     const c = cliente();
     let r = await api('GET', `${c.ruta}/overview`, c.dueno);
-    expect(r.json.autopay).toMatchObject({ available: true, card: null, next: null, consent: { yearlyBaseCents: 3900, text: textoPermiso(3900, false) } });
-    expect(r.json.autopay.consent.text).toContain('39\u00a0€ + IVA');
+    expect(r.json.autopay).toMatchObject({ available: true, card: null, next: null, consent: { yearlyBaseCents: 3900, title: textoPermiso(3900, false), text: 'condiciones del cobro automático' } });
+    expect(r.json.autopay.consent.title).toContain('39\u00a0€ + IVA');
     const t = await guardar(c);
     expect(stripe.peticiones[0].get('mode')).toBe('setup');
     expect(t).toMatchObject({ estado: 'activa', marca: 'visa', ultimos4: '4242', caduca_mes: 8, caduca_anio: 2030 });
-    expect(t.permiso_texto).toContain(textoPermiso(3900, false));
+    expect(t.permiso_texto).toBe(`${textoPermiso(3900, false)} Versión 1.0 de nubimio.com/condiciones-cobro.`);
     r = await api('GET', `${c.ruta}/overview`, c.dueno);
     expect(r.json.autopay.card).toMatchObject({ brand: 'Visa', last4: '4242', expMonth: 8, expYear: 2030 });
     expect(JSON.stringify(r.json)).not.toMatch(/pm_cs|cus_/);
@@ -445,7 +445,7 @@ describe('aviso y cobro', () => {
     const c = cliente({ mensual: true });
     expect(baseAnualCobrable(getWorkspace(c.ws)!)).toBe(0);
     expect((await api('GET', `${c.ruta}/overview`, c.dueno)).json.autopay.consent).toBeNull();
-    expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.text).toContain('la renovación de tus dominios al precio vigente');
+    expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.title).toContain('la renovación de mis dominios');
     expect(permisoTarjeta(c.ws, 1200, 'EUR', true)!.version).not.toBe(permisoTarjeta(c.ws, 1200, 'EUR', false)!.version);
   });
 
@@ -652,10 +652,10 @@ describe('lo que frena un cobro', () => {
 
   it('un enlace creado mientras se cierra el anterior: no se cobra con él abierto', async () => {
     const { c, f } = await esperandoElCobro();
-    stripe.sesiones.set('cs_live_vieja', { mode: 'payment', customer: '', status: 'open', invoiceId: f.id, amount: 4719, guarda: false });
+    stripe.sesiones.set('cs_live_vieja', { mode: 'payment', customer: '', status: 'open', invoiceId: f.id, amount: 4719, guarda: false, tipo: 'card' });
     updateInvoice(f.id, { stripe_session_id: 'cs_live_vieja', stripe_url: 'https://checkout.stripe.com/c/pay/cs_live_vieja' });
     stripe.mientras = () => {
-      stripe.sesiones.set('cs_live_nueva', { mode: 'payment', customer: '', status: 'open', invoiceId: f.id, amount: 4719, guarda: false });
+      stripe.sesiones.set('cs_live_nueva', { mode: 'payment', customer: '', status: 'open', invoiceId: f.id, amount: 4719, guarda: false, tipo: 'card' });
       updateInvoice(f.id, { stripe_session_id: 'cs_live_nueva' });
     };
     vi.setSystemTime(Date.now() + 8 * DAY);
@@ -965,11 +965,11 @@ describe('en el presupuesto', () => {
       'admin@nubimio.test',
     );
     const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@nubimio.test')).quote;
-    expect(getQuoteSettings().domainTerms).toMatch(/\d bis\. Cobro automático de las renovaciones[^]*\d ter\. Cambios de precio y de condiciones/);
+    expect(getQuoteSettings().domainTerms).toMatch(/\d bis\. Cobro automático\.[^]*\d ter\. Cambios de precio y de condiciones/);
     acceptQuote(enviado, { version: enviado.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '', ua: '', userId: null });
     const ruta = `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1]}`;
     const { json } = await api('GET', ruta);
-    expect(json.quote.payment.autopay).toMatchObject({ yearlyBaseCents: 3900, text: textoPermiso(3900, false) });
+    expect(json.quote.payment.autopay).toMatchObject({ yearlyBaseCents: 3900, title: textoPermiso(3900, false) });
     const r = await api('POST', `${ruta}/stripe-link`, undefined, { guardarTarjeta: json.quote.payment.autopay.version });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(stripe.sesiones.get(ultimaSesion())).toMatchObject({ mode: 'payment', guarda: true, amount: 24200 });
@@ -1004,7 +1004,9 @@ describe('en el presupuesto', () => {
     const con = conClausulasDeRenovacion(base, true);
     expect(sin).toContain('5 bis. Cambios de precio y de condiciones');
     expect(sin).not.toContain('5 ter');
-    expect(con).toContain('Si además paga una cuota mensual, solo se cobran así las renovaciones de sus dominios.');
+    expect(con).toContain('5 bis. Cobro automático. Es voluntario. Si lo autoriza, Nubimio cobra las renovaciones anuales en su tarjeta, con aviso previo por correo, según las condiciones publicadas en nubimio.com/condiciones-cobro.');
+    // Las cláusulas largas de antes se sustituyen.
+    expect(conClausulasDeRenovacion(base.replace('\n\n6.', '\n\n5 bis. Cobro automático de las renovaciones. Largo.\n\n6.'), true)).toBe(con);
     expect(con).toContain('5 ter. Cambios de precio y de condiciones');
     expect(con.indexOf('5 ter')).toBeLessThan(con.indexOf('6. Datos'));
     expect(conClausulasDeRenovacion(con, true)).toBe(con);
@@ -1030,8 +1032,8 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     activar();
     ({ autopay } = (await api('GET', `${c.ruta}/overview`, c.dueno)).json);
     expect(autopay.consents.map((p: Json) => p.kind)).toEqual(['card', 'sepa_debit']);
-    expect(autopay.consents[1].text).toBe(textoPermisoCuota('sepa_debit', 1000));
-    expect(autopay.consents[1].text).toContain('(hoy, 10\u00a0€ + IVA)');
+    expect(autopay.consents[1].title).toBe(textoPermisoCuota('sepa_debit', 1000));
+    expect(autopay.consents[1].title).toContain('(cuota actual: 10\u00a0€ + IVA)');
     expect(autopay.consent.kind).toBe('card');
     const t = await guardar(c, 'sepa_debit');
     expect(stripe.peticiones.at(-1)!.get('allowed_payment_method_types[0]')).toBe('sepa_debit');
@@ -1200,8 +1202,7 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect((await poner({ directDebit: true })).statusCode).toBe(400);
     expect((await poner({ monthlyAutopay: true, directDebit: true })).json().automation).toMatchObject({ monthlyAutopay: true, directDebit: true });
     const con = conClausulasDeRenovacion('5. Renovación y baja.\nY.\n\n6. Datos.\nZ.', true, true);
-    expect(con).toContain('5 quater. Cobro automático de la cuota.');
-    expect(con).not.toContain('solo se cobran así las renovaciones de sus dominios');
+    expect(con).toContain('5 bis. Cobro automático. Es voluntario. Si lo autoriza, Nubimio cobra sus facturas y sus renovaciones en su tarjeta o su cuenta bancaria');
     expect(conClausulasDeRenovacion(con, true, true)).toBe(con);
     expect((await poner({ cardRenewal: false })).json().automation).toMatchObject({ cardRenewal: false, monthlyAutopay: false, directDebit: false });
   });
