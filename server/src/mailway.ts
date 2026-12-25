@@ -1129,16 +1129,18 @@ export async function setClientSuspended(clientId: string, suspended: boolean): 
  * Con el cliente suspendido, sus buzones rechazan el correo que llega y quien
  * escribe recibe el error, o vuelven a recibirlo. Solo en un Mailway que lo
  * declare (`features.receptionClosed`): uno anterior respondería bien sin hacer
- * nada. Una vez guardado, si el motor falla lo repite Mailway, que además avisa
- * (`incidenciascorreo.ts`): aquí no se vuelve a pedir.
+ * nada. No se da por hecho hasta confirmar el estado del motor; si falla,
+ * Mailway también lo reintenta, y Skyway conserva su tarea pendiente.
  */
 export async function setClientReceptionClosed(clientId: string, closed: boolean): Promise<void> {
   if ((await getInfo()).features?.receptionClosed !== true) {
     if (!closed) return; // nunca se cerró
     throw new MailwayError('http', 'Esta versión de Mailway no permite cerrar la recepción de correo. Hay que actualizarla.', 502);
   }
-  const res = await mailwayFetch<{ client?: { id?: unknown }; reception?: unknown }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
-  if (res.client?.id !== clientId || !res.reception) {
+  const res = await mailwayFetch<{ client?: { id?: unknown; receptionClosedAt?: unknown }; reception?: { applied?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
+  const at = res.client?.receptionClosedAt;
+  const estadoCorrecto = closed ? typeof at === 'number' && Number.isFinite(at) : at === null;
+  if (res.client?.id !== clientId || !estadoCorrecto || res.reception?.applied !== true) {
     throw new MailwayError('http', `Mailway no ha confirmado que la recepción de correo esté ${closed ? 'cerrada' : 'abierta'}.`, 502);
   }
 }

@@ -523,6 +523,23 @@ describe('vencimiento por impago: web y correo', () => {
     }
   });
 
+  it('la apertura de la recepción pendiente tampoco anuncia una reactivación prematura', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Tienda Recepción', () => (mw.fallarRecepcion = true));
+      expect(deVuelta(c)).toHaveLength(0);
+      expect(negocioGet<{ correo_hecho: number }>('SELECT correo_hecho FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toMatchObject({ correo_hecho: 0 });
+      mw.fallarRecepcion = false;
+      await asentarCortes();
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+    } finally {
+      mw.fallarRecepcion = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
   it('si los servicios tardan días en volver, el cliente lo sabe ese día', async () => {
     setBillingAutomation({ emailOnOverdue: true });
     const t0 = Date.now();
