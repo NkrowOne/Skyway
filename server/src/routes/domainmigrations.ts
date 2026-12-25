@@ -32,6 +32,7 @@ import { getProject } from '../db';
 import { MailwayError } from '../mailway';
 import { rateLimit } from '../ratelimit';
 import { ProjectRow } from '../types';
+import { planDeVariablesPara } from '../valorestapados';
 import { domainSchema } from './services';
 
 const hostSchema = z.object({
@@ -165,6 +166,7 @@ export async function domainMigrationRoutes(app: FastifyInstance): Promise<void>
     // Sin promesas: un `onSend` asíncrono deja que el manejador se ejecute tras un rechazo (ver `anotarEnvio`).
     r.addHook('onSend', (_req, reply, payload, seguir) => seguir(null, conCodigo(reply.statusCode, payload)));
     r.addHook('preHandler', requireAuth);
+    r.addHook('preSerialization', (req, _reply, payload, seguir) => seguir(null, planDeVariablesPara(req, payload)));
 
     /** Vista previa: mapa de nombres, correo de Mailway y variables, con su huella. Sin efectos. */
     r.post(

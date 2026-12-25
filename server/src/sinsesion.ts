@@ -8,6 +8,9 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { fireAlert } from './alerts';
 import { currentUser, requireSession } from './auth';
 
+/** Avisos de lo que se ha hecho con un token: solo los cierra una persona. */
+export const AVISOS_DE_TOKEN: ReadonlySet<string> = new Set(['cambio_sin_sesion', 'ia_sin_sesion']);
+
 export const conToken = (req: FastifyRequest): boolean => req.authMethod === 'token';
 
 /** La sesión del navegador o el token de un administrador. La clave de gestión no: `requireSession` la rechaza. */

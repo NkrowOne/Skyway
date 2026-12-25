@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
-import { closeDb, createProject, createService, createUser, getEnv, getProjectVars, initDb, insertApiToken, setEnv, setProjectVars } from '../src/db';
+import { closeDb, createProject, createService, createUser, getEnv, getProjectVars, initDb, insertApiToken, setEnv, setProjectVars, updateService } from '../src/db';
 import { hashPassword, randomToken } from '../src/util';
 
 /** Las variables que lee un token: los secretos, tapados; y devolverlos tapados no los borra. */
@@ -16,11 +16,13 @@ let servicio = '';
 const GUARDADAS = {
   NODE_ENV: 'production', PORT: '3000', MODELO: 'claude-haiku-5-5', DEBUG: 'false', PUBLIC_API: 'https://api.nubimio.test',
   DATABASE_URL: '${{db.DATABASE_URL}}', ORIGEN: '${{db.POSTGRES_PASSWORD}}',
+  // Referencia de una referencia: ninguna de las dos se llama como un secreto.
+  API_URL: '${{db.DB_HOST}}', DB_PW: 'melocoton', LLAVE: 'ciruela', CODIGO: '7788',
   ADMIN_PASSWORD: 'manzana', PIN: '1234', SMTP_USER: 'ana', AVISOS: 'https://hooks.test/T0/B0/xyz', CONEXION: 'postgres://ana:abc@db:5432/x', RARO: 'Zx9_kP2qLm81',
 };
-const SECRETOS = ['manzana', '1234', 'xyz', 'ana:abc', 'Zx9_kP2qLm81', 'clave-de-la-base', 'compartida-secreta'];
+const SECRETOS = ['manzana', 'melocoton', 'ciruela', '7788', '1234', 'xyz', 'ana:abc', 'Zx9_kP2qLm81', 'clave-de-la-base', 'compartida-secreta'];
 
-async function pedir(method: 'GET' | 'PATCH' | 'PUT', url: string, payload?: object, sesion = false) {
+async function pedir(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: object, sesion = false) {
   const headers: Record<string, string> = sesion ? { cookie, 'sec-fetch-site': 'same-origin' } : { authorization: `Bearer ${token}` };
   const r = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
   return { status: r.statusCode, json: r.json(), raw: r.body };
@@ -36,7 +38,7 @@ beforeAll(async () => {
   proyecto = createProject('Tienda', 'tienda').id;
   servicio = createService(proyecto, 'web', 'web', 'git', { webhookSecret: 'secreto-del-webhook', buildArgs: { NPM: 'x' } } as never).id;
   const db = createService(proyecto, 'db', 'db', 'database', { template: 'postgres' } as never).id;
-  setEnv(db, { POSTGRES_PASSWORD: 'clave-de-la-base', DATABASE_URL: 'postgres://x:clave-de-la-base@db:5432/x' });
+  setEnv(db, { POSTGRES_PASSWORD: 'clave-de-la-base', DB_HOST: '${{shared.STRIPE_KEY}}', DATABASE_URL: 'postgres://x:clave-de-la-base@db:5432/x' });
   app = buildApp();
   await app.ready();
 });
@@ -54,9 +56,9 @@ it('un token ve qué variables hay y lo inofensivo, nunca un secreto', async () 
   expect(r.status, r.raw).toBe(200);
   sinSecretos(r.raw);
   expect(r.json.vars).toEqual({
-    ...GUARDADAS, ADMIN_PASSWORD: '•••', PIN: '•••', SMTP_USER: '•••', AVISOS: '•••', CONEXION: '•••', RARO: '•••',
+    ...GUARDADAS, DB_PW: '•••', LLAVE: '•••', CODIGO: '•••', ADMIN_PASSWORD: '•••', PIN: '•••', SMTP_USER: '•••', AVISOS: '•••', CONEXION: '•••', RARO: '•••',
   });
-  expect(r.json.resolved).toMatchObject({ NODE_ENV: 'production', DATABASE_URL: '•••', ORIGEN: '•••', STRIPE_KEY: '•••', REGION: 'eu' });
+  expect(r.json.resolved).toMatchObject({ NODE_ENV: 'production', DATABASE_URL: '•••', ORIGEN: '•••', API_URL: '•••', STRIPE_KEY: '•••', REGION: 'eu' });
   sinSecretos((await pedir('PATCH', `/api/services/${servicio}/env`, { set: { DEBUG: 'true' } })).raw);
   const compartidas = await pedir('GET', `/api/projects/${proyecto}/vars`);
   expect(compartidas.json.vars).toEqual({ STRIPE_KEY: '•••', REGION: 'eu' });
@@ -98,4 +100,21 @@ it('no guarda «•••» como valor de una variable que no existe', async () 
     }
   }
   expect(getEnv(servicio)).toEqual(GUARDADAS);
+});
+
+it('el plan de un cambio de dominio tampoco los enseña', async () => {
+  updateService(servicio, 'web', { domains: ['tienda.test'] } as never);
+  setEnv(servicio, { WEB_URL: 'https://tienda.test', AVISOS: 'https://tienda.test/hooks/abretesesamo' });
+  const cuerpo = { fromDomain: 'tienda.test', toDomain: 'nueva.test', soloWeb: true };
+  const url = `/api/projects/${proyecto}/domain-migrations/plan`;
+  const deToken = await pedir('POST', url, cuerpo);
+  expect(deToken.status, deToken.raw).toBe(200);
+  expect(deToken.raw).not.toContain('abretesesamo');
+  const cambio = (r: typeof deToken, key: string) => r.json.variables.cambios.find((c: { key: string }) => c.key === key);
+  expect(cambio(deToken, 'AVISOS')).toMatchObject({ antes: '•••', despues: '•••' });
+  expect(cambio(deToken, 'WEB_URL')).toMatchObject({ antes: 'https://tienda.test', despues: 'https://nueva.test' });
+  const deSesion = await pedir('POST', url, cuerpo, true);
+  expect(cambio(deSesion, 'AVISOS').despues).toBe('https://nueva.test/hooks/abretesesamo');
+  // La huella es la misma: lo que revisa un token es lo que se aplica.
+  expect(deToken.json.expect).toBe(deSesion.json.expect);
 });

@@ -723,9 +723,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: 'Solo un administrador puede gestionar a otro propietario.' });
     }
     const body = patchMemberSchema.parse(req.body);
-    // Cambiar la contraseña de otro usuario es acuñar una credencial: exige sesión.
-    if (body.password && req.authMethod !== 'cookie') {
-      return reply.code(403).send({ error: 'Restablecer la contraseña requiere una sesión de navegador, no un token de API' });
+    // Cambiar la contraseña de otro usuario es acuñar una credencial, y hacerlo propietario, dar más permisos: exige sesión.
+    if ((body.password || (body.role && body.role !== target.role)) && req.authMethod !== 'cookie') {
+      return reply.code(403).send({ error: 'Restablecer la contraseña o cambiar el rol requiere una sesión de navegador, no un token de API' });
     }
     // Solo un admin puede ascender a propietario; un propietario mantiene el rol como mucho a miembro.
     const callerIsAdmin = me.role === 'admin';

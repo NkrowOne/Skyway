@@ -5282,9 +5282,9 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/tokens` | session | crea token (`{name, expiresDays?}`) → devuelve el valor una vez |
 | DELETE | `/tokens/:id` | session | revoca un token (solo desde el navegador: un token no puede revocar a otros) |
 | GET | `/users` | admin | lista usuarios |
-| POST | `/users` | admin | crea usuario (`{email, password, role, projectIds, workspaceId?}`): un miembro puede nacer dentro de una cuenta de cliente (sus proyectos deben ser de esa cuenta; cuenta la cuota de usuarios); un administrador no admite cuenta (400) |
-| PATCH | `/users/:id` | admin | cambia rol / proyectos / contraseña / **cuenta** (`workspaceId`, `null` = sin cuenta). Es la única vía para mover un usuario de cuenta: se retiran sus proyectos salvo que lleguen los de la cuenta nueva en la misma petición; respeta la cuota de destino (409); un propietario no puede quedar sin cuenta; nadie cambia la suya propia. Auditado como `user_workspace_changed` |
-| DELETE | `/users/:id` | admin | elimina usuario (deja ≥1 admin) |
+| POST | `/users` | admin (session) | crea usuario (`{email, password, role, projectIds, workspaceId?}`): un miembro puede nacer dentro de una cuenta de cliente (sus proyectos deben ser de esa cuenta; cuenta la cuota de usuarios); un administrador no admite cuenta (400) |
+| PATCH | `/users/:id` | admin (session) | cambia rol / proyectos / contraseña / **cuenta** (`workspaceId`, `null` = sin cuenta). Es la única vía para mover un usuario de cuenta: se retiran sus proyectos salvo que lleguen los de la cuenta nueva en la misma petición; respeta la cuota de destino (409); un propietario no puede quedar sin cuenta; nadie cambia la suya propia. Auditado como `user_workspace_changed` |
+| DELETE | `/users/:id` | admin (session) | elimina usuario (deja ≥1 admin) |
 | POST | `/users/:id/password-link` | admin | envía por correo un enlace de restablecimiento a un usuario de cliente → `{ok, sent}`; nunca a un administrador (403 `forbidden`); `404 not_found`, `409 panel_url_missing` |
 
 Desde la terminal del servidor, `tools/token.js` crea tokens iguales a los de `POST /tokens` (de un
@@ -5309,7 +5309,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | GET | `/workspaces/:id/usage/now` | manage | uso real de este momento: `{available, cpuCores, memoryMb, running}` (suma de los contenedores en marcha). Es otra cosa que lo reservado (`allocation`, la suma de límites) |
 | GET | `/workspaces/:id/usage/series?days=` | manage | serie temporal de uso por cubos (para gráficas) + top de proyectos por consumo |
 | POST | `/workspaces/:id/members` | manage (session) | crea un sub-usuario del workspace (el propietario solo crea miembros) |
-| PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario |
+| PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario; el rol y la contraseña, solo con la sesión del navegador |
 | DELETE | `/workspaces/:id/members/:userId` | manage | elimina un sub-usuario del workspace |
 | POST | `/workspaces/:id/members/:userId/password-link` | manage | envía por correo al miembro un enlace de restablecimiento → `{ok, sent}` (`sent: false` sin correo configurado); 5 por persona y hora (`429 rate_limited`); `404 member_not_found` (otra cuenta o administrador), `403 forbidden` (un propietario no gestiona a otro), `409 panel_url_missing` |
 | GET | `/workspaces/:id/services` | manage | «qué tiene» la cuenta (§6.4): `account`, `quota`, `usage`, `subscriptions`, `mrrCents`, `currency`, `mail`, `ai` (precio de venta), `openQuotes` y `pendingJobs`; un propietario no ve presupuestos en borrador |
@@ -5329,7 +5329,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` (la contraseña, una sola vez); `404 domain_not_found`, `409 mail_limit`/`mail_exists`/`mail_reserved`/`mail_domain_not_ready` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/password` | manage (session) | genera una contraseña nueva → `{password}` (una sola vez); `404 mailbox_not_found` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/suspend` · `…/activate` | manage | → `{mailbox}` |
-| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/setup-link` | manage | enlace de configuración del titular → `{url, expiresAt}` |
+| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/setup-link` | manage (session) | enlace de configuración del titular → `{url, expiresAt}` |
 | DELETE | `/workspaces/:id/mail/mailboxes/:mailboxId` | manage | `{confirm}` con la dirección completa → `{ok}`; `400 confirm_mismatch`, `409 mail_in_use` |
 | POST | `/workspaces/:id/mail/aliases` | manage | `{domainId, localPart, destinations[1..20]}` → `201 {alias}` |
 | DELETE | `/workspaces/:id/mail/aliases/:aliasId` | manage | → `{ok}`; `404 alias_not_found` |
@@ -5999,6 +5999,13 @@ y el nuevo; lo demás de cada ruta responde `403 session_required`:
 | `POST`, `DELETE /projects/:id/asistente`, `PUT …/tope` | en proyectos de la empresa, si su IA cabe en los 30 € |
 | `POST /workspaces/:id/mail/mailboxes` | en la cuenta de la empresa; Mailway envía la configuración al administrador dueño del token y la respuesta no lleva la contraseña |
 
+Lo que un token no puede hacer aunque sea de un administrador: crear, cambiar o eliminar usuarios
+(con otro administrador se abriría una sesión sin estos límites), cambiar los canales y los umbrales
+de las alertas, cerrar los avisos de lo que él mismo ha hecho, ni obtener la contraseña o el enlace
+de configuración de un buzón. Los valores de las variables que lee van tapados salvo los de una
+lista corta de nombres de ajuste (`NODE_ENV`, `PORT`, `*_URL`…), y los que salen de una referencia,
+siempre (`valorestapados.ts`); también en el plan de un cambio de dominio.
+
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
   propietario necesita la IA activada en su cuenta, el autoservicio de IA abierto y la
@@ -6247,8 +6254,8 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/copias-externas/segunda-contrasena` | admin + session | `{operacion: 'anadir'\|'cambiar', contrasena, etiqueta, actual}` o `{operacion: 'quitar', actual}` → 202 `{ok, peticion}`: otra contraseña que abre las mismas copias (docs/COPIAS.md §9.4). `actual` es la de la cuenta de quien lo pide; `contrasena`, de 20 a 128 caracteres, viaja cifrada para el host, que no la guarda. El resultado, en `estado.segundaContrasena` (`{otras, etiqueta, desde}`) y en `estado.ultimaPeticion`. Límite de 10 cada 15 minutos. 400 `peticion_no_valida` o `invalid_password`; 409 `segunda_contrasena` (ya hay una, o no hay ninguna), `copias_no_instaladas`, `copias_no_preparadas` o `copias_ocupadas`. Audita `copias_externas_segunda_contrasena` (o `…_segunda_rechazada`) y crea la alerta `copias_externas_contrasena` |
 | PUT | `/system/copias-externas/repositorios` | admin + session | `{repositorios: ['propietario/repositorio', …]}` (20 como máximo) → `{ok, repositorios}`: los que guarda la copia diaria además de los que se despliegan (docs/COPIAS.md §2.4). Los nuevos se comprueban con la conexión de GitHub del operador. 400 `repositorios_no_validos` o `repositorio_sin_acceso`. Audita `copias_externas_repositorios` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
-| GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
-| PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |
+| GET | `/settings` | admin | ajustes (secretos como booleanos; sin la sesión del navegador, las direcciones del webhook y de Discord, tapadas) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
+| PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); con un token, ningún `alert*` (403 `session_required`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |
 | POST | `/settings/github/test` | admin | valida el token de GitHub |
 | DELETE | `/settings/github` | admin | borra el token de GitHub |
 | POST | `/settings/alerts/test` | admin | envía notificación de prueba |
@@ -6261,7 +6268,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
 | GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
-| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible |
+| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`cambio_sin_sesion`, `ia_sin_sesion`), solo con la sesión del navegador |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
 | GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |
@@ -6345,9 +6352,9 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 | POST | `/projects/:id/mail/invites` | manage | `{email, name?(≤80), ttlHours?(1-720, 168 por defecto)}` → 201 `{invite:{id, url, email, name, expiresAt, existingUser}}`: enlace de bienvenida de la persona de contacto (crea su acceso al panel de Mailway y entra en la puesta en marcha); sirve una vez y sustituye al pendiente de ese correo. La URL se devuelve aquí y nunca se audita. 403 con la cuenta suspendida; 409 con el cliente suspendido o si el correo ya es de otra cuenta de Mailway (`user_exists`, sin decir de cuál), y 409 si Mailway exige la cuenta Nubimio a quien administra ese cliente (su `nubimio_account_required`: no hay acceso que crear). Audita `mailway_invite_created`. 10/min |
 | GET | `/projects/:id/mail/invites/:inviteId/url` | manage | `{invite:{id, url, email, name, expiresAt, existingUser:null}}` de un enlace pendiente; 404 si ya no es válido (`invite_invalid`), 409 si Mailway ya no conserva la URL (`invite_not_recoverable`). Audita `mailway_invite_viewed`. 20/min |
 | DELETE | `/projects/:id/mail/invites/:inviteId` | manage | revoca un enlace pendiente → `{ok, revoked:true}`; uno caducado o ya revocado → `{ok, revoked:false}` sin llamar a Mailway; uno aceptado → 409. Audita `mailway_invite_revoked` |
-| POST | `/projects/:id/mail/mailboxes` | manage | `{domainId, localPart, displayName?(≤80)}` → `{mailbox, password}` (la contraseña, **una sola vez**). `localPart` como en Mailway: `a-z0-9._-`, sin `+`. Los nombres reservados (abuse, admin, administrator, hostmaster, postmaster, root, security, ssladmin, webmaster) solo los crea un admin (403) |
-| POST | `/projects/:id/mail/mailboxes/:mailboxId/password` | manage | nueva contraseña (una vez); los dispositivos deben reconfigurarse |
-| POST | `/projects/:id/mail/mailboxes/:mailboxId/setup-link` | auth + access | `{includePassword?, password?}` → `{url, expiresAt, hasPassword}`; la contraseña solo se incluye si se aporta, y entonces exige **manage** y un tope de 5 cada 10 min por usuario (Mailway la comprueba). La URL no se audita |
+| POST | `/projects/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?(≤80)}` → `{mailbox, password}` (la contraseña, **una sola vez**). `localPart` como en Mailway: `a-z0-9._-`, sin `+`. Los nombres reservados (abuse, admin, administrator, hostmaster, postmaster, root, security, ssladmin, webmaster) solo los crea un admin (403) |
+| POST | `/projects/:id/mail/mailboxes/:mailboxId/password` | manage (session) | nueva contraseña (una vez); los dispositivos deben reconfigurarse |
+| POST | `/projects/:id/mail/mailboxes/:mailboxId/setup-link` | access (session) | `{includePassword?, password?}` → `{url, expiresAt, hasPassword}`; la contraseña solo se incluye si se aporta, y entonces exige **manage** y un tope de 5 cada 10 min por usuario (Mailway la comprueba). La URL no se audita |
 | DELETE | `/projects/:id/mail/mailboxes/:mailboxId` | manage | revoca antes las claves de API `Skyway · …` con ese buzón como remitente y elimina el buzón → `{ok, revokedApiKeys}`; si queda otra clave activa, 409 de Mailway |
 | DELETE | `/projects/:id/mail/app-passwords/:appId` | manage | revoca una contraseña de aplicación del cliente (404 si no es suya). Audita `mailway_app_password_revoked` |
 | DELETE | `/projects/:id/mail/api-keys/:keyId` | manage | revoca una clave de API del cliente (404 si no es suya). Audita `mailway_api_key_revoked` |
@@ -6497,7 +6504,7 @@ desplegar: 409 `migration_services_pending`.
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | POST | `/plan` | `{fromDomain, toDomain, soloWeb?, hosts?, excluidas?}` → `PlanSkyway {hosts[{serviceId, from, to, modo, serviceName, error}], dnsWeb, correoDisponible: si/no_vinculado/sin_dominio/mailway_antiguo, correo, variables{cambios, notas, wordpress, huella}, servicios[{serviceId, nombre, reinicio, motivos}], webhooks, avisos, bloqueos, expect}`. `motivos` ⊂ `dominios`, `variables`, `compartidas`, `remitente`, `referencias`; `reinicio` = se despliega con una sola copia. `webhooks` = `WebhookEnRiesgo[]` (`{serviceId, serviceName, proveedores, evidencias, hosts[{serviceId, from, to}]}`; proveedores `telegram`, `discord`, `slack`, `whatsapp`, `twilio`, `stripe` o `webhook`): servicios con webhooks en nombres que redirigen; «Servir también» vuelve a pedir el plan con esos nombres en `hosts` con `modo: 'servir'`. Con un Mailway que lo informa, cada buzón de `correo` trae `appsManuales`. Sin efectos. 30/min |
-| POST | `/projects/:id/domain-migrations` | `{fromDomain, toDomain, soloWeb?, hosts, excluidas, expect}` → 201 `MigracionSkyway` (+ `dns` del DNS automático), o 200 si ya estaba abierto con el mismo origen y destino. 409 `plan_changed` si `expect` no es la huella del plan, `migration_blocked` con el primer bloqueo, `migration_exists` con otro cambio abierto (también si Mailway devuelve uno que no abrió este proyecto) |
+| POST | `/projects/:id/domain-migrations` | (sin la sesión del navegador, `antes` y `despues` de cada variable van tapados como en `/env`) `{fromDomain, toDomain, soloWeb?, hosts, excluidas, expect}` → 201 `MigracionSkyway` (+ `dns` del DNS automático), o 200 si ya estaba abierto con el mismo origen y destino. 409 `plan_changed` si `expect` no es la huella del plan, `migration_blocked` con el primer bloqueo, `migration_exists` con otro cambio abierto (también si Mailway devuelve uno que no abrió este proyecto) |
 | GET | `/projects/:id/domain-migrations` | `{abierta, anteriores (últimas 5), dominios}`; `?ligera=1` sin consultar a Mailway (el aviso de la página del proyecto) |
 | GET | `/:mid` | `MigracionSkyway {estado, paso, error, hosts[{…, dns, certificado}], compuertas[dns_web, certificados, correo], servicios[{despliegue, estado, error}], redirecciones, correo (vista de Mailway en vivo, caché de 10 s), variables (antes de pasar), alPasar (con `motivos`), webhooks, usuariosSinGestionar, appsManuales, ipServidor, avisos, puede*, fechas}`. `webhooks` como en el plan (en `preparando` y `lista`; en `pasada`, solo los nombres que siguen redirigiendo). `usuariosSinGestionar` (en `pasada` y `dando_de_baja`; vacío en el resto) = `[{mailboxId, email, login, pendiente, usos[{ambito: 'service'\|'project', serviceId, serviceName, key, usuario, estado: 'cambiara'\|'no_entra'}]}]`. `appsManuales` = `[{mailboxId, email, apps, usadoEnProyecto}]`: buzones pendientes con contraseñas de aplicación creadas a mano; `usadoEnProyecto` si además lo usa algún servicio del proyecto (§6.1). El error de un servicio cuyo despliegue de correo ha fallado dos veces lo explica (alerta `mail_login_deploy_failed`) |
 | POST | `/:mid/check` | vuelve a medir (DNS, certificados y correo) y deja `lista` o `preparando`; con un alta en Mailway sin confirmar, la busca y la vincula. 60/min |

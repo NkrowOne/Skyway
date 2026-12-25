@@ -174,7 +174,8 @@ export async function cuentaCorreoRoutes(app: FastifyInstance): Promise<void> {
     });
   }
 
-  app.post('/api/workspaces/:id/mail/mailboxes/:mailboxId/setup-link', async (req, reply) => {
+  // El enlace configura el buzón: abre su correo.
+  app.post('/api/workspaces/:id/mail/mailboxes/:mailboxId/setup-link', { preHandler: requireSession }, async (req, reply) => {
     const ws = cuentaParaEscribir(req, reply);
     if (!ws) return reply;
     const r = await enlaceConfiguracion(ws, mbId(req));

@@ -13,6 +13,9 @@ import type { FastifyRequest } from 'fastify';
 export const VALOR_TAPADO = '•••';
 
 const NOMBRE_SECRETO = /pass|pwd|secret|token|key|clave|contrase|cred|auth|salt|sign|firma|dsn|cookie|session|private|cert|seed|jwt|hash|(^|_)pin(_|$)|user|usuario|mail|webhook/i;
+/** Lo que se enseña a un token: ajustes de funcionamiento. Un nombre que no esté aquí (`DB_PW`, `LLAVE`, `CODIGO`) va tapado. */
+const NOMBRE_DE_AJUSTE =
+  /(^|_)(env|port|puerto|host|hostname|domain|dominio|url|api|origin|model|modelo|region|level|nivel|mode|modo|debug|tz|timezone|lang|locale|idioma|timeout|limit|limite|tope|max|min|ttl|days|dias|enabled|activo|version)$/i;
 const REFERENCIA = /\$\{\{\s*([^{}]*?)\s*\}\}/g;
 
 /** Interruptor, número corto, palabras en minúsculas (modelo, entorno, equipo) o el origen de una dirección. */
@@ -24,7 +27,7 @@ function formaInofensiva(valor: string): boolean {
 }
 
 function seEnsena(nombre: string, valor: string): boolean {
-  return !NOMBRE_SECRETO.test(nombre) && formaInofensiva(valor);
+  return NOMBRE_DE_AJUSTE.test(nombre) && !NOMBRE_SECRETO.test(nombre) && formaInofensiva(valor);
 }
 
 /** Lo escrito en la variable: una referencia dice de dónde sale el valor, no cuál es. */
@@ -42,11 +45,30 @@ export function variablesPara(req: FastifyRequest, vars: Record<string, string>)
   return Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, guardadoTapado(k, v)]));
 }
 
-/** Las ya resueltas. Una que apunta a un secreto (`${{db.PGPASSWORD}}`) se tapa aunque su nombre no lo diga. */
+/**
+ * Las ya resueltas. Lo que sale de una referencia va siempre tapado: la variable a la
+ * que apunta puede apuntar a otra, y al final de la cadena puede haber un secreto.
+ */
 export function resueltasPara(req: FastifyRequest, resueltas: Record<string, string>, guardadas: Record<string, string>): Record<string, string> {
   if (!tapaSecretos(req)) return resueltas;
-  const deSecreto = (k: string) => [...(guardadas[k] ?? '').matchAll(REFERENCIA)].some(([, ref]) => NOMBRE_SECRETO.test(ref.split('.').at(-1)!));
-  return Object.fromEntries(Object.entries(resueltas).map(([k, v]) => [k, seEnsena(k, v) && !deSecreto(k) ? v : VALOR_TAPADO]));
+  const deReferencia = (k: string) => /\$\{\{/.test(guardadas[k] ?? '');
+  return Object.fromEntries(Object.entries(resueltas).map(([k, v]) => [k, seEnsena(k, v) && !deReferencia(k) ? v : VALOR_TAPADO]));
+}
+
+/** El plan de un cambio de dominio enseña cada variable antes y después: los mismos valores, con la misma regla. */
+export function planDeVariablesPara<T>(req: FastifyRequest, respuesta: T): T {
+  if (!tapaSecretos(req) || !respuesta || typeof respuesta !== 'object') return respuesta;
+  const tapar = (key: string, v: string | null) => (v === null ? null : guardadoTapado(key, v));
+  const recorrer = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(recorrer);
+    if (!x || typeof x !== 'object') return x;
+    const o = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, recorrer(v)]));
+    if (typeof o.key === 'string' && ('antes' in o || 'despues' in o)) {
+      return { ...o, antes: tapar(o.key, o.antes as string | null), despues: tapar(o.key, o.despues as string | null) };
+    }
+    return o;
+  };
+  return recorrer(respuesta) as T;
 }
 
 /** Sustituye los valores que vuelven tapados por los guardados; `sinValor` es la primera variable que no tenía ninguno. */

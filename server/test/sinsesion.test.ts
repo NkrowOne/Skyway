@@ -166,3 +166,32 @@ it('asistente: solo en un proyecto de la empresa y si su IA cabe en el tope', as
 });
 
 it('el aviso es interno: el cliente no lo ve', () => expect(esAvisoInterno('cambio_sin_sesion')).toBe(true));
+
+it('un token no crea, cambia ni elimina a quien puede acceder', async () => {
+  const otro = createUser('persona@test.local', hashPassword('secreto123'), 'member', cliente);
+  await cerrado('POST', '/api/users', { email: 'intruso@test.local', password: 'secreto12345', role: 'admin' });
+  for (const cuerpo of [{ role: 'admin' }, { password: 'secreto12345' }, { workspaceId: empresa }]) await cerrado('PATCH', `/api/users/${otro.id}`, cuerpo);
+  await cerrado('DELETE', `/api/users/${otro.id}`, {});
+  await cerrado('PATCH', `/api/workspaces/${cliente}/members/${otro.id}`, { role: 'owner' });
+  expect((await pedir('POST', '/api/users', { email: 'alta@test.local', password: 'secreto12345', role: 'member' }, true)).status).toBe(201);
+});
+
+it('un token no apaga ni cierra los avisos de lo que hace', async () => {
+  setSetting('alertWebhookUrl', 'https://hooks.test/T0/abretesesamo');
+  for (const cuerpo of [{ alertWebhookUrl: '' }, { alertTelegramChat: '1' }, { alertCpuPercent: 100 }]) await cerrado('PUT', '/api/settings', cuerpo);
+  expect((await pedir('GET', '/api/settings')).raw).not.toContain('abretesesamo');
+  expect((await pedir('GET', '/api/settings', undefined, true)).raw).toContain('abretesesamo');
+  setSetting('alertWebhookUrl', null);
+  await pedir('PUT', '/api/registrador/limites', { topeCents: Math.max(100, topeDominioCents() - 1) });
+  const [aviso] = listAlerts({ limit: 5 }).filter((a) => a.type === 'cambio_sin_sesion');
+  expect((await pedir('POST', `/api/alerts/${aviso.id}/resolve`, {})).status).toBe(403);
+  expect((await pedir('POST', `/api/alerts/${aviso.id}/resolve`, {}, true)).status).toBe(200);
+});
+
+it('el enlace de configuración y la contraseña de un buzón no salen por un token', async () => {
+  const proyecto = createProject('Correo', 'correo', null, empresa).id;
+  await cerrado('POST', `/api/workspaces/${empresa}/mail/mailboxes/mbx_1/setup-link`, {});
+  await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes`, { domainId: 'dom_1', localPart: 'nuevo' });
+  await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/password`, {});
+  await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/setup-link`, {});
+});
