@@ -393,7 +393,7 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'team', titulo: 'Equipo', texto: 'Añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.' },
   { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
   { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
-  { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Pedir el traslado al registrador con el código del cliente. Desactivado, el traslado se pide con un presupuesto.' },
+  { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Solicitar el traslado al registrador con el código del cliente. Desactivado, el traslado se solicita con un presupuesto.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
@@ -1231,12 +1231,12 @@ function AjustesPresupuestos() {
           </Field>
           <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
             <span className="min-w-0">
-              <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente pide una ampliación</span>
+              <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente solicita una ampliación</span>
               <span className="block text-xs text-subtle">
                 Con los precios del catálogo. Sin este ajuste, la petición espera en «Solicitudes».
               </span>
             </span>
-            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />
+            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente solicita una ampliación" />
           </label>
           <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
             <span className="min-w-0">
@@ -1265,7 +1265,7 @@ function AjustesPresupuestos() {
               <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene.">
                 <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
               </Field>
-              <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio.">
+              <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y solicitan otro dominio.">
                 <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
               </Field>
               <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">

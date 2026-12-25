@@ -536,7 +536,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
             </li>
             <li>
               Ejecuta esta orden en la terminal de tu ordenador e inicia sesión con la cuenta de Google donde se guardarán las
-              copias. Solo pide acceso a los ficheros que crean las propias copias.
+              copias. Solo requiere acceso a los ficheros que crean las propias copias.
               {clienteId.trim() && clienteSecreto.trim() ? (
                 <Orden orden={ordenAutorizarDrive(clienteId.trim(), clienteSecreto.trim())} />
               ) : (
@@ -1590,7 +1590,7 @@ export default function CopiasExternas() {
           onClick={() => lanzar({ accion: 'copia' })}
           loading={cargando({ accion: 'copia' })}
           disabled={bloqueo !== null}
-          title={bloqueo ?? 'Pide al servidor una copia completa ahora'}
+          title={bloqueo ?? 'Solicita al servidor una copia completa ahora'}
         >
           <CloudUpload size={13} /> Hacer copia ahora
         </Button>

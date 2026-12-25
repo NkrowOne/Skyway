@@ -377,7 +377,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
 
         {pedidos.length > 0 && (
           <div>
-            <p className="eyebrow mb-1.5 text-subtle">Productos pedidos</p>
+            <p className="eyebrow mb-1.5 text-subtle">Productos solicitados</p>
             <ul className="divide-y divide-line rounded-lg border border-line">
               {pedidos.map((it, i) => (
                 <li key={`${it.productId}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">

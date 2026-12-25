@@ -234,7 +234,7 @@ function cuentaViva(workspaceId: string): WorkspaceRow {
 
 const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? ''));
 
-const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.';
+const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes solicitarnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.';
 
 /** Párrafos del correo del día en que termina. Pura, para probarla sin correo. */
 export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada: Retirada; dominios: { dominio: string; expira_at: number }[] }): string[] {

@@ -91,7 +91,7 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remi
     const m = cuerpo(c, listo, envio.buzon);
     const deBaja = estaDeBaja(f, m.to);
     if (f.uso === 'captacion' && !excepcionBaja && deBaja) {
-      throw new EnvioRespuestaError('baja', 'Está de baja: no se le escribe. Solo se le contesta si pide una confirmación, pregunta por sus datos, se queja o ha vuelto a escribir.');
+      throw new EnvioRespuestaError('baja', 'Está de baja: no se le escribe. Solo se le contesta si solicita una confirmación, pregunta por sus datos, se queja o ha vuelto a escribir.');
     }
     // Antes de enviar: el enlace tiene que abrirse en cuanto llegue.
     const previo = activarPresupuesto(listo, f.slug, { huella: presupuesto, deBaja: deBaja || excepcionBaja, actor });

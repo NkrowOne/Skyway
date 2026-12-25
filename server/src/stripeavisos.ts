@@ -157,7 +157,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: consulta ? 'Consulta del banco sobre un cobro de Stripe' : 'Reclamación de un cobro en Stripe',
           message: [
             consulta
-              ? `El banco ${quien ? `de ${quien}` : 'del titular'} ha pedido información sobre el pago de ${importe(obj.amount, obj.currency)} ${ref}.`
+              ? `El banco ${quien ? `de ${quien}` : 'del titular'} ha solicitado información sobre el pago de ${importe(obj.amount, obj.currency)} ${ref}.`
               : `${quien ?? 'El titular'} ha reclamado a su banco el pago de ${importe(obj.amount, obj.currency)} ${ref}.`,
             `Motivo: ${MOTIVOS_RECLAMACION.get(texto(obj.reason) ?? '') ?? 'sin especificar'}.`,
             ...(typeof limite === 'number' ? [`Puedes responder hasta el ${fechaCorreo(limite * 1000)}.`] : []),
@@ -183,7 +183,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: 'Transferencia por menos importe del facturado',
           message: `Ha llegado una transferencia para ${ref}, pero faltan ${importe(falta, obj.currency)} de ${importe(obj.amount, obj.currency)}.`,
           explanation:
-            'La factura sigue pendiente. Pide al cliente que transfiera el importe pendiente a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
+            'La factura sigue pendiente. Solicita al cliente que transfiera el importe pendiente a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
           dedupeKey: `stripe:incompleta:${eventId}`,
           workspaceId: factura?.workspaceId ?? cuentaDeCliente(obj.customer),
         },

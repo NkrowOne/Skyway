@@ -72,13 +72,13 @@ export const FAQ: FaqEntry[] = [
       '- **Nueva web**: sube o arrastra tus archivos, escribe un nombre y pulsa **Publicar web**. La dirección se asigna automáticamente.\n' +
       '- **Cambios**: publicación automática.\n' +
       '- **Ajustes de cada web**: dirección, contraseña, versiones y eliminar.\n\n' +
-      'Se entra con el mismo correo y la misma contraseña.',
+      'Se accede con el mismo correo y la misma contraseña.',
     keywords: ['skyway web', 'mis webs', 'panel sencillo', 'panel facil', 'webs', 'cliente', 'sin conocimientos', 'simple', 'hosting', 'dashboard'],
   },
   {
     id: 'web-estatica-credenciales',
     category: 'primeros-pasos',
-    question: '¿Puedo dar acceso a alguien para subir una web sin darle cuenta en el panel?',
+    question: '¿Puedo dar acceso a otra persona para subir una web sin darle cuenta en el panel?',
     answer:
       'Sí. En la pestaña **Web**, **Acceso con credenciales → Crear credenciales**. El usuario y la contraseña solo dan acceso a los archivos de esa web. La contraseña se muestra una sola vez.\n\n' +
       'Con esos datos, la web se abre como una **carpeta de red (WebDAV)**:\n\n' +
@@ -572,7 +572,7 @@ export const FAQ: FaqEntry[] = [
       '- **Añadir una passkey** (huella, Face ID, llave de seguridad o el gestor de contraseñas): permite iniciar sesión sin escribir la contraseña y es resistente al phishing. Puedes registrar varias y eliminar las que ya no utilices.\n' +
       '- **Cambiar la contraseña**: al hacerlo se cierran todas las demás sesiones abiertas y los tokens de sesión anteriores dejan de ser válidos.\n' +
       '- **Revocar los tokens de API** que ya no necesites.\n\n' +
-      'Si sospechas que alguien ha accedido a tu cuenta, cambia la contraseña (esto cierra las sesiones ajenas) y revisa tus tokens.',
+      'Si sospechas que otra persona ha accedido a tu cuenta, cambia la contraseña (esto cierra las sesiones ajenas) y revisa tus tokens.',
     keywords: ['passkey', 'passkeys', 'webauthn', 'huella', 'face id', 'contraseña', 'password', 'cambiar', 'sesion', 'sesiones', 'cerrar sesion', 'seguridad', 'cuenta', 'phishing', '2fa'],
     links: [{ label: 'Mi perfil', to: '/account' }],
   },

@@ -123,7 +123,7 @@ function Copias({ workspaceId }: { workspaceId: string }) {
   return (
     <Section
       title="Copia de los datos"
-      description="Un ZIP con los datos de la cuenta. El cliente también puede pedirlo en su Área de clientes."
+      description="Un ZIP con los datos de la cuenta. El cliente también puede solicitarlo en su Área de clientes."
       actions={
         <Button size="sm" variant="secondary" onClick={() => pedir.mutate()} loading={pedir.isPending} disabled={lista.some((x) => x.estado === 'preparando')}>
           Preparar copia
@@ -330,7 +330,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         <div className="flex flex-col gap-3 px-4 py-3 text-sm text-sub">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <StatusBadge tone={s.estado === 'hecha' ? 'ok' : 'warn'} label={s.estado === 'hecha' ? 'Terminada' : 'Pendiente'} />
-            <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Pedida el ${fmtDate(s.pedidaEn)}`}</span>
+            <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Solicitada el ${fmtDate(s.pedidaEn)}`}</span>
             {s.certificadoEn && <span>Certificado enviado el {fmtDate(s.certificadoEn)}</span>}
             {s.certificadoEnEspera && (
               <Link to="/client-area#certificados" className="font-medium text-acc-soft hover:underline">
