@@ -250,14 +250,14 @@ export function textoCobroFallido(c: Pick<CobroTarjetaRow, 'estado' | 'motivo'>,
   const en = d.tarjeta ? ` en ${d.tarjeta}` : '';
   const pagar = `Puedes pagarla${d.vence ? ` hasta el ${d.vence}` : ''} desde tu Área de clientes, con tarjeta o por transferencia.`;
   if (c.estado === 'confirmar') {
-    return { subject: `Confirma el pago de tu renovación: factura ${d.numero}`, paragraphs: [`Tu banco pide que confirmes el pago de ${d.importe}${en}, así que no se ha cobrado la factura ${d.numero}.`, `${pagar} El banco te pedirá la confirmación al pagar.`] };
+    return { subject: `Confirma el pago de tu renovación: factura ${d.numero}`, paragraphs: [`Tu banco solicita que confirmes el pago de ${d.importe}${en}. La factura ${d.numero} sigue pendiente de cobro.`, `${pagar} El banco solicitará la confirmación al pagar.`] };
   }
   if (c.estado === 'rechazado') {
     return { subject: `No se ha podido cobrar tu renovación: factura ${d.numero}`, paragraphs: [`Tu banco no ha aceptado el cobro de ${d.importe}${en}, por la factura ${d.numero}.`, `${pagar} No volveremos a intentar el cobro de esta factura en tu tarjeta.`] };
   }
   return {
     subject: `Factura ${d.numero}: pago pendiente`,
-    paragraphs: [c.motivo === 'tarjeta_quitada' ? `Has quitado tu tarjeta, así que la factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente en tu tarjeta.`, pagar],
+    paragraphs: [c.motivo === 'tarjeta_quitada' ? `Has quitado tu tarjeta. La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente en tu tarjeta.`, pagar],
   };
 }
 
