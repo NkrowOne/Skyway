@@ -1114,7 +1114,10 @@ async function apartarAutomaticos(uso: UsoBuzon): Promise<void> {
     severity: 'info',
     type: 'captacion_automaticos',
     title: titulo,
-    message: 'Siguen en el panel de Nubimio, en Captación → Respuestas, en «Automáticas». No se ha borrado ni contestado ninguno.',
+    message:
+      apartados === 1
+        ? 'Sigue en el panel de Nubimio, en Captación → Respuestas, en «Automáticas». No se ha eliminado ni contestado.'
+        : 'Siguen en el panel de Nubimio, en Captación → Respuestas, en «Automáticas». No se ha eliminado ni contestado ninguno.',
     dedupe_key: `captacion:automaticos:${uso}`,
   });
 }
