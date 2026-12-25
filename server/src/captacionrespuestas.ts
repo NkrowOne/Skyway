@@ -45,7 +45,7 @@ import {
   setSetting,
   transaction,
 } from './db';
-import { CABECERAS_DE_ENVIO, deLista, envioEnMasa, remitenteAutomatico } from './correosmaquina';
+import { CABECERAS_DE_ENVIO, deAdministracion, deLista, deProveedor, envioEnMasa, remitenteAutomatico } from './correosmaquina';
 import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
@@ -961,7 +961,10 @@ export const sinRespuestaPosible = (c: Correo): boolean => c.automatico || (c.ma
  * la revisión de lo ya guardado. Una solicitud de datos de una persona nunca entra.
  */
 function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud: string | null): boolean {
+  if (deAdministracion(c.de)) return false;
   if (uso === 'captacion' && c.automatico) return true;
+  // Sus boletines sí se apartan.
+  if (!c.masivo && deProveedor(c.de)) return false;
   if (solicitud || deCasa(c) || DEVOLUCION.test(c.de) || c.para.some((d) => BUZON_RESERVADO.test(d))) return false;
   if (sinRespuestaPosible(c)) return true;
   if (/^\s*(re|rv|fwd?)\s*:/i.test(c.asunto) || citaNuestra(c) || pideDerechosDeDatos(c)) return false;
@@ -987,7 +990,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   const de = normalizarCorreo(c.de);
   if (uso === 'captacion') {
     slug = de && !c.automatico ? oportunidadDe(de) : null;
-    if (c.automatico) tipo = 'automatica';
+    if (c.automatico && !deAdministracion(c.de)) tipo = 'automatica';
     else if (de && esBaja(slug, c)) {
       tipo = 'baja';
       bajaPorCorreo(slug, de, c);
@@ -1017,7 +1020,8 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
     if (!baja && vaAAutomaticas(uso, c, slug, solicitud)) tipo = 'automatica';
   }
   // Se decide al llegar, sin esperar a la IA ni a que tenga clave: el plazo ya corre.
-  const deDatos = tipo !== 'automatica' && pideDerechosDeDatos(c);
+  // El aviso automático de un proveedor queda pendiente, pero no es una persona pidiendo sus datos.
+  const deDatos = tipo !== 'automatica' && !(c.automatico && deProveedor(c.de)) && pideDerechosDeDatos(c);
   const reclama = tipo === 'baja' && !deDatos && RECLAMACION.test(enLlano(c));
   // Una baja o un aviso automático no esperan respuesta: nacen atendidos. Una baja que además pide
   // algo sobre sus datos, reclama, pregunta, quiere que se le confirme o dice algo más, no; tampoco la de quien no se sabe
@@ -1095,6 +1099,8 @@ async function apartarAutomaticos(uso: UsoBuzon): Promise<void> {
   let apartados = 0;
   for (const [id, c] of await correosDe(uso, filas)) {
     const f = filas.find((x) => x.id === id)!;
+    // Lo que ya se reservó (datos, reclamación…) de alguien que escribe él mismo no se toca.
+    if (f.ia_motivo && !c.automatico && !c.masivo) continue;
     if (!vaAAutomaticas(uso, c, f.slug, f.solicitud_id)) continue;
     negocioRun("UPDATE captacion_respuestas SET tipo = 'automatica', ia_estado = NULL, ia_motivo = NULL, categoria = NULL, resumen = NULL WHERE id = ?", id);
     atenderRespuesta(id);

@@ -656,6 +656,22 @@ describe('correos automáticos', () => {
     expect(fila(soporte)).toMatchObject({ tipo: 'soporte', atendida_at: null });
   });
 
+  it('un aviso de una administración no se aparta nunca: trae plazo', async () => {
+    const captacion = nuevo({ de: 'noreply@notificaciones.seg-social.es', asunto: 'Notificación', texto: 'Tiene una notificación disponible.', auto: 'auto-generated' });
+    const soporte = nuevo({ de: 'no-responder@correo.aepd.es', buzon: SOPORTE, asunto: 'Traslado', texto: 'Se le traslada una reclamación.', cabeceras: { 'header:Precedence:asText': 'bulk' } });
+    await pendientes();
+    expect(fila(captacion)).toMatchObject({ tipo: 'sin_identificar', atendida_at: null });
+    expect(fila(soporte)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+  });
+
+  it('el aviso de un proveedor queda pendiente sin plazo de datos, y su boletín no', async () => {
+    const cobro = nuevo({ de: 'no-reply@notify.cloudflare.com', buzon: SOPORTE, asunto: 'Pago rechazado', texto: 'No se ha podido cobrar. Consulta cómo tratamos tus datos personales.' });
+    const boletin = nuevo({ de: 'news@cloudflare.com', buzon: SOPORTE, texto: 'Novedades del mes.', cabeceras: { 'header:List-Unsubscribe': '<https://cloudflare.com/baja>' } });
+    await pendientes();
+    expect(fila(cobro)).toMatchObject({ tipo: 'soporte', ia_motivo: null, atendida_at: null });
+    expect(fila(boletin)).toMatchObject({ tipo: 'automatica' });
+  });
+
   it('en soporte, un boletín sale de pendientes y una devolución o lo que llega a privacidad@ se queda', async () => {
     const boletin = nuevo({ de: 'ofertas@proveedor.example', buzon: SOPORTE, texto: 'Aviso de privacidad y protección de datos.', cabeceras: { 'header:List-Unsubscribe': '<mailto:baja@proveedor.example>' } });
     const rebote = nuevo({ de: 'mailer-daemon@particular.example', buzon: SOPORTE, asunto: 'Undelivered Mail Returned to Sender', texto: 'No se ha podido entregar.' });
