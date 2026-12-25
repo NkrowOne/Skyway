@@ -29,6 +29,7 @@ import {
   getGithubConnector,
   getGithubInstallation,
   getProject,
+  getProjectVars,
   getService,
   getSetting,
   latestDeployment,
@@ -100,6 +101,7 @@ import { adviseEnv, repoPendingOf } from '../needs';
 import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
+import { destaparCon, errorSinValor, resueltasPara, VALOR_TAPADO, variablesPara } from '../valorestapados';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
 import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
@@ -113,9 +115,6 @@ const PANEL_MAX_AGE_MS = 4000;
 
 /** Servicios que se están eliminando: un segundo DELETE a la vez no repite el trabajo. */
 const deletingServices = new Set<string>();
-
-/** Con qué se tapan los valores de los build args en las respuestas de lectura. */
-const VALOR_TAPADO = '•••';
 
 /** Tope de importaciones del `.env` del repositorio por usuario y minuto (cada una son varias peticiones a GitHub). */
 const IMPORTACIONES_POR_MINUTO = 10;
@@ -1524,9 +1523,10 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
     const references = availableReferences(found.service);
+    const guardadas = getEnv(id);
     return {
-      vars: getEnv(id),
-      resolved: resolveServiceEnv(found.service),
+      vars: variablesPara(req, guardadas),
+      resolved: resueltasPara(req, resolveServiceEnv(found.service), { ...getProjectVars(found.project.id), ...guardadas }),
       references,
       // Lo que el repositorio necesita y aún no tiene, como propuestas de un clic.
       ...adviseEnv(found.service, references),
@@ -1542,7 +1542,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const body = z.object({ vars: z.record(z.string()) }).parse(req.body);
     const mala = invalidEnvKey(Object.keys(body.vars));
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
-    setEnv(id, body.vars);
+    const { vars, sinValor } = destaparCon(getEnv(id), body.vars);
+    if (sinValor) return reply.code(400).send(errorSinValor(sinValor));
+    setEnv(id, vars);
     bumpConfigRev([id]);
     audit(req, 'service_env_updated', {
       type: 'service',
@@ -1567,10 +1569,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const body = envPatchSchema.parse(req.body ?? {});
     const mala = invalidEnvKey([...Object.keys(body.set), ...body.unset]);
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
-    const cambiadas = Object.keys(body.set).length;
+    const { vars: set, sinValor } = destaparCon(getEnv(id), body.set);
+    if (sinValor) return reply.code(400).send(errorSinValor(sinValor));
+    const cambiadas = Object.keys(set).length;
     const quitadas = body.unset.filter((k) => !Object.hasOwn(body.set, k)).length;
     if (cambiadas + quitadas > 0) {
-      patchEnv(id, body.set, body.unset);
+      patchEnv(id, set, body.unset);
       bumpConfigRev([id]);
       audit(req, 'service_env_updated', {
         type: 'service',
@@ -1578,7 +1582,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         detail: `${found.service.name}: ${cambiadas} definidas, ${quitadas} eliminadas`,
       });
     }
-    return { ok: true, needsRedeploy: cambiadas + quitadas > 0, vars: getEnv(id) };
+    return { ok: true, needsRedeploy: cambiadas + quitadas > 0, vars: variablesPara(req, getEnv(id)) };
   });
 
   /**
@@ -1618,7 +1622,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const plan = planEnvImport(files, envImportContextFor(found.service));
       // Sin ficheros no hay nada que aplicar ni que recordar: no se persiste un informe vacío.
       const apply = body.apply && files.length > 0;
-      const report = finalizeEnvImport(found.service, plan, { source: 'manual', apply });
+      const completo = finalizeEnvImport(found.service, plan, { source: 'manual', apply });
+      const tapado = (key: string, value: string) => variablesPara(req, { [key]: value })[key];
+      const report = { ...completo, imported: completo.imported.map((i) => (i.value === undefined ? i : { ...i, value: tapado(i.key, i.value) })) };
       const n = report.imported.length;
       const m = report.pending.length;
       const pendientes = m > 0 ? `; ${m === 1 ? '1 pendiente' : `${m} pendientes`} de valor` : '';

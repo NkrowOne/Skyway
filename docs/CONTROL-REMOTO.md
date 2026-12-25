@@ -48,6 +48,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/services/SVC_ID/res
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"set":{"NODE_ENV":"production"},"unset":["DEBUG"]}' "$BASE/api/services/SVC_ID/env"
 # (PUT con {"vars":{…}} reemplaza la lista ENTERA: borra lo que no vaya en ella)
+# Al leer con un token, los secretos salen como «•••». Si se envían así, se conserva el guardado.
 
 # Reconstruir un commit concreto (p. ej. una versión cuya imagen ya se purgó)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \

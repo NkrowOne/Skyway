@@ -27,6 +27,7 @@ import {
   setProjectWorkspace,
   updateProjectMeta,
 } from '../db';
+import { destaparCon, errorSinValor, variablesPara } from '../valorestapados';
 import { envPatchSchema, invalidEnvKey, publicServiceConfig } from './services';
 import { toDeployFeedItem } from '../events';
 import { dockerAvailable } from '../docker/client';
@@ -401,7 +402,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     if (!getProject(id)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, id)) return reply;
-    return { vars: getProjectVars(id) };
+    return { vars: variablesPara(req, getProjectVars(id)) };
   });
 
   app.put('/api/projects/:id/vars', async (req, reply) => {
@@ -411,7 +412,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const body = z.object({ vars: z.record(z.string()) }).parse(req.body);
     const mala = invalidEnvKey(Object.keys(body.vars));
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
-    setProjectVars(id, body.vars);
+    const { vars, sinValor } = destaparCon(getProjectVars(id), body.vars);
+    if (sinValor) return reply.code(400).send(errorSinValor(sinValor));
+    setProjectVars(id, vars);
     bumpProjectConfigRev(id);
     audit(req, 'project_vars_updated', { type: 'project', id, detail: `${Object.keys(body.vars).length} variables` });
     return { ok: true, needsRedeploy: true, affected: affectedServices(id) };
@@ -429,14 +432,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const body = envPatchSchema.parse(req.body ?? {});
     const mala = invalidEnvKey([...Object.keys(body.set), ...body.unset]);
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
-    const cambiadas = Object.keys(body.set).length;
+    const { vars: set, sinValor } = destaparCon(getProjectVars(id), body.set);
+    if (sinValor) return reply.code(400).send(errorSinValor(sinValor));
+    const cambiadas = Object.keys(set).length;
     const quitadas = body.unset.filter((k) => !Object.hasOwn(body.set, k)).length;
     if (cambiadas + quitadas > 0) {
-      patchProjectVars(id, body.set, body.unset);
+      patchProjectVars(id, set, body.unset);
       bumpProjectConfigRev(id);
       audit(req, 'project_vars_updated', { type: 'project', id, detail: `${cambiadas} definidas, ${quitadas} eliminadas` });
     }
-    return { ok: true, needsRedeploy: cambiadas + quitadas > 0, vars: getProjectVars(id), affected: affectedServices(id) };
+    return { ok: true, needsRedeploy: cambiadas + quitadas > 0, vars: variablesPara(req, getProjectVars(id)), affected: affectedServices(id) };
   });
 }
 
