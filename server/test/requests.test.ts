@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createUser, initDb, insertApiToken } from '../src/db';
+import { closeDb, createUser, initDb, insertApiToken, negocioRun, negocioAll } from '../src/db';
 import { QuoteError } from '../src/quotes';
 import { _resetRequestMailThrottle, createRequest, getRequest } from '../src/requests';
 import { hashPassword, randomToken } from '../src/util';
@@ -107,6 +107,26 @@ describe('API de solicitudes', () => {
     expect(r.status).toBe(200);
     expect(r.json.created).toBe(false);
     expect(r.json.quote.id).toBe(quoteId);
+  });
+
+  it('recupera un enlace perdido sin duplicar y no devuelve el presupuesto de otra solicitud', async () => {
+    const { id } = createRequest(base);
+    const url = `/api/requests/${id}/quote`;
+    const first = await call('POST', url);
+    expect(first.status).toBe(201);
+    negocioRun('UPDATE requests SET quote_id = NULL WHERE id = ?', id);
+    const recovered = await call('POST', url);
+    expect(recovered.status).toBe(200);
+    expect(recovered.json.created).toBe(false);
+    expect(getRequest(id)?.quoteId).toBe(first.json.quote.id);
+    expect(negocioAll('SELECT id FROM quotes WHERE request_id = ?', id)).toHaveLength(1);
+    const other = createRequest({ ...base, email: 'otra@example.test' });
+    negocioRun('UPDATE requests SET quote_id = ? WHERE id = ?', first.json.quote.id, other.id);
+    const blocked = await call('POST', `/api/requests/${other.id}/quote`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.json.code).toBe('request_quote_conflict');
+    expect(blocked.json.quote).toBeUndefined();
+    expect(negocioAll('SELECT id FROM quotes WHERE request_id = ?', other.id)).toHaveLength(0);
   });
 
   it('responde 404 con código estable y exige administrador', async () => {
