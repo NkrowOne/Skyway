@@ -4,12 +4,13 @@
  * regla de impago y lo que cobra `cobrotarjeta.ts`. No cobra nada.
  *
  * Solo se cobra lo que se avisó: cada línea es una anualidad con su aviso enviado
- * y el importe no lo supera. Cualquier otra cosa la paga el cliente.
+ * a esa misma tarjeta, dentro de lo que autorizó, y el importe no lo supera.
+ * Cualquier otra cosa la paga el cliente.
  */
 import { getBillingAutomation } from './billingsettings';
 import { stripeAdmiteCuenta } from './company';
 import { mismaAnualidad } from './cuotaanual';
-import { DIAS_AVISO, avisosEnviados } from './cuotavigente';
+import { DIAS_AVISO, avisosEnviados, dadaDeBaja } from './cuotavigente';
 import { cobrosRetiradosDe } from './cobroretirado';
 import { getWorkspace, negocioGet } from './db';
 import { finDeContrato } from './legal';
@@ -44,36 +45,45 @@ export interface CobroTarjetaRow {
 export const cobroDeFactura = (invoiceId: string): CobroTarjetaRow | null =>
   negocioGet<CobroTarjetaRow>('SELECT * FROM cobros_tarjeta WHERE invoice_id = ?', invoiceId) ?? null;
 
-export type Prevision = { estado: 'previsto'; at: number; tarjeta: TarjetaRow } | { estado: 'retenido'; motivo: string };
+export type Prevision = { estado: 'previsto'; at: number; tarjeta: TarjetaRow } | { estado: 'retenido'; motivo: string; /** Hay una baja de por medio: al cliente no se le pide el pago; lo mira una persona. */ baja: boolean };
 
-/** Null: no se anunció ningún cobro de esta factura, o ya se ha resuelto de otra forma. */
-export function cobroPrevisto(inv: InvoiceRow, ahora = Date.now()): Prevision | null {
+/**
+ * Null: no se anunció ningún cobro de esta factura, o ya se ha resuelto de otra forma.
+ * `propio`: el intento a medias que se vuelve a comprobar antes de repetirlo.
+ */
+export function cobroPrevisto(inv: InvoiceRow, ahora = Date.now(), propio: CobroTarjetaRow | null = null): Prevision | null {
   if (inv.status !== 'issued' || inv.invoice_type === 'rectificativa') return null;
   const lineas = safeParse<InvoiceLine[]>(inv.lines, []);
   if (!Array.isArray(lineas) || !lineas.some((l) => l.annualFee)) return null;
   const tarjeta = tarjetaActiva(inv.workspace_id);
-  if (!tarjeta || cobroDeFactura(inv.id)) return null;
+  const cobro = cobroDeFactura(inv.id);
+  if (!tarjeta || (cobro && cobro.id !== propio?.id)) return null;
   const pendiente = pendienteDeFactura(inv);
   // Pagada, pagándose ahora mismo, o devuelta por el banco: no se cobra encima.
-  if (pendiente <= 0 || inv.transfer_notified_at || inv.stripe_pending_session || cobrosRetiradosDe(inv.id).length > 0) return null;
+  if (pendiente <= 0 || inv.transfer_notified_at || (inv.stripe_pending_session && inv.stripe_pending_session !== propio?.id) || cobrosRetiradosDe(inv.id).length > 0) return null;
 
-  const avisos = avisosEnviados(inv.workspace_id).filter((a) => a.con_tarjeta === 1 && a.cobrar_at !== null);
-  const cubiertas = lineas
-    .filter((l) => l.annualFee)
-    .map((l) => {
-      const aviso = avisos.find((a) => a.lineas.some((x) => x.subId === l.annualFee!.subscriptionId && mismaAnualidad(x.venceMs, l.annualFee!.dueAt)));
+  const avisos = avisosEnviados(inv.workspace_id).filter((a) => a.tarjeta_id && a.cobrar_at !== null);
+  const anuales = lineas.filter((l) => l.annualFee);
+  const avisadasEn = (deEsta: boolean) =>
+    anuales.map((l) => {
+      const aviso = avisos.find((a) => (a.tarjeta_id === tarjeta.id) === deEsta && a.lineas.some((x) => x.subId === l.annualFee!.subscriptionId && mismaAnualidad(x.venceMs, l.annualFee!.dueAt)));
       const linea = aviso?.lineas.find((x) => x.subId === l.annualFee!.subscriptionId && mismaAnualidad(x.venceMs, l.annualFee!.dueAt));
       return aviso && linea ? { aviso, linea } : null;
     });
-  if (cubiertas.every((c) => c === null)) return null;
-
-  const retener = (motivo: string): Prevision => ({ estado: 'retenido', motivo });
+  const cubiertas = avisadasEn(true);
+  const retener = (motivo: string, baja = false): Prevision => ({ estado: 'retenido', motivo, baja });
+  if (cubiertas.every((c) => c === null)) {
+    // El aviso nombraba otra tarjeta y ya no hay tiempo para avisar de esta.
+    return avisadasEn(false).some((c) => c !== null) ? retener('la tarjeta ha cambiado después del aviso') : null;
+  }
+  if (anuales.some((l) => dadaDeBaja(l.annualFee!.subscriptionId))) return retener('hay una baja pedida o una cuota cancelada', true);
+  if (tarjeta.solo_dominios && anuales.some((l) => !l.annualFee!.domain)) return retener('el cliente solo autorizó cobrar así sus dominios');
   if (cubiertas.includes(null)) return retener('la factura lleva una renovación que no se avisó');
   if (lineas.some((l) => !l.annualFee && l.kind !== 'discount')) return retener('la factura lleva conceptos que no son la renovación');
   if (!getBillingAutomation().cardRenewal) return retener('el cobro con la tarjeta guardada está desactivado');
   if (!stripeAdmiteCuenta(inv.workspace_id)) return retener('Stripe está en modo de prueba para esta cuenta');
   const ws = getWorkspace(inv.workspace_id);
-  if (!ws || ws.status !== 'active' || finDeContrato(ws.id) !== null) return retener('el contrato de la cuenta ha terminado');
+  if (!ws || ws.status !== 'active' || finDeContrato(ws.id) !== null) return retener('el contrato de la cuenta ha terminado', true);
   const avisado = cubiertas.reduce((s, c) => s + c!.linea.totalCents, 0);
   // Un céntimo por unidad: la factura redondea el IVA y el descuento de todas las líneas juntas.
   const redondeo = cubiertas.reduce((s, c) => s + Math.max(1, Math.ceil(c!.linea.qty)), 0);

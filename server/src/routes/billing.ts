@@ -67,7 +67,7 @@ import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } fro
 import { importe as importeStripe } from '../stripeavisos';
 import { cobroPrevisto } from '../cobroprevisto';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
-import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, sesionCompletada, tarjetaDeSesionPedida } from '../tarjetaguardada';
+import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -2018,7 +2018,9 @@ export async function enlaceStripeFactura(
       // Abierta con otro importe: la factura se ha rectificado después (o se ha
       // anulado su rectificativa) y ese enlace cobraría lo que no es.
       const guardaba = tarjetaDeSesionPedida(inv.stripe_session_id);
-      const otroPermiso = opts.guardar !== undefined && (opts.guardar ? guardaba?.permiso_texto !== `${opts.guardar.permiso.title}. ${opts.guardar.permiso.text}` : !!guardaba);
+      // Un permiso anulado al quitar la tarjeta no vale para el que se da ahora.
+      const vigente = guardaba?.retirada_at === null ? guardaba.permiso_texto : null;
+      const otroPermiso = opts.guardar !== undefined && (opts.guardar ? vigente !== textoDelPermiso(opts.guardar.permiso) : !!guardaba);
       if (!sesion && otroPermiso) return { ok: false, motivo: 'stripe', error: 'Stripe no responde y el enlace abierto no coincide con lo que ha elegido el cliente sobre su tarjeta.' };
       const otroImporte = sesion?.status === 'open' && (otroPermiso || (sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency)));
       if (!sesion || (sesion.status === 'open' && !otroImporte)) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };

@@ -240,6 +240,11 @@ export function confirmacionEnvioAutomatico(clave: string): number | null {
   return negocioGet<{ ts: number }>("SELECT ts FROM mail_log WHERE operacion_hash = ? AND status = 'sent' ORDER BY ts DESC LIMIT 1", operacionHash(clave))?.ts ?? null;
 }
 
+/** Identificador en `mail_log` de ese envío, para saber después si ha vuelto. */
+export function envioAutomatico(clave: string): string | null {
+  return negocioGet<{ id: string }>("SELECT id FROM mail_log WHERE operacion_hash = ? AND status = 'sent' ORDER BY ts DESC LIMIT 1", operacionHash(clave))?.id ?? null;
+}
+
 /** Identificador en `mail_log` del último envío de un tipo a una cuenta: para saber después si ese correo ha vuelto. */
 export function ultimoEnvio(workspaceId: string, kind: string): string | null {
   return (

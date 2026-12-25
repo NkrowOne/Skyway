@@ -5,9 +5,12 @@
  * - `tarjetas_guardadas`: el permiso del cliente (texto, versión, fecha, IP y
  *   persona) y lo único que se guarda de su tarjeta: marca, cuatro últimas
  *   cifras y caducidad. El número lo tiene Stripe. Una fila no se borra al
- *   quitar la tarjeta: es la prueba del permiso y de su retirada.
+ *   quitar la tarjeta: es la prueba del permiso y de su retirada. `solo_dominios` es
+ *   el alcance de lo que autorizó. Una fila sin leer con `retirada_at` ya no vale:
+ *   se lee solo para eliminar la tarjeta en Stripe.
  * - `avisos_renovacion`: el correo que anuncia el importe y la fecha, 30 días
- *   antes. Sin uno enviado no se cobra con la tarjeta ni se aplica una subida.
+ *   antes, y la tarjeta que nombra (vacía si no lleva). Sin uno enviado, o si el
+ *   correo ha vuelto (`correo_id`), no se cobra con ella ni se aplica una subida.
  * - `cobros_tarjeta`: UNA fila por factura, escrita antes de pedir el cobro a
  *   Stripe: la clave única impide cobrarla dos veces.
  * - `cuotas_vigentes`: el último precio de cada cuota anual que conoce el cliente.
@@ -31,6 +34,7 @@ export function crearEsquemaTarjetaGuardada(db: Database.Database): void {
       estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'por_leer', 'activa', 'retirada', 'descartada')),
       permiso_version TEXT NOT NULL,
       permiso_texto TEXT NOT NULL,
+      solo_dominios INTEGER NOT NULL,
       permiso_at INTEGER NOT NULL,
       permiso_via TEXT NOT NULL,
       permiso_ip TEXT NOT NULL DEFAULT '',
@@ -49,7 +53,7 @@ export function crearEsquemaTarjetaGuardada(db: Database.Database): void {
       workspace_id TEXT NOT NULL,
       vence_at INTEGER NOT NULL,
       dominio INTEGER NOT NULL,
-      con_tarjeta INTEGER NOT NULL,
+      tarjeta_id TEXT NOT NULL DEFAULT '',
       lineas TEXT NOT NULL,
       total_cents INTEGER NOT NULL,
       currency TEXT NOT NULL,
@@ -59,8 +63,9 @@ export function crearEsquemaTarjetaGuardada(db: Database.Database): void {
       ultimo_error TEXT,
       intento_at INTEGER,
       enviado_at INTEGER,
+      correo_id TEXT,
       created_at INTEGER NOT NULL,
-      UNIQUE (workspace_id, vence_at, dominio, con_tarjeta)
+      UNIQUE (workspace_id, vence_at, dominio, tarjeta_id)
     );
 
     CREATE TABLE IF NOT EXISTS cobros_tarjeta (

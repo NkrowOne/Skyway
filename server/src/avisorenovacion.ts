@@ -12,7 +12,7 @@ import { auditSystem } from './audit';
 import { getBillingAutomation } from './billingsettings';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile, stripeDisponible } from './company';
-import { confirmacionEnvioAutomatico, mailReady } from './correo';
+import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
 import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
 import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, precioConocido, precioDeRenovacion } from './cuotavigente';
 import { listWorkspaces, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
@@ -35,7 +35,7 @@ export interface AvisoRow {
   workspace_id: string;
   vence_at: number;
   dominio: number;
-  con_tarjeta: number;
+  tarjeta_id: string;
   lineas: string;
   total_cents: number;
   currency: string;
@@ -43,6 +43,7 @@ export interface AvisoRow {
   estado: 'pendiente' | 'enviando' | 'enviado';
   intentos: number;
   intento_at: number | null;
+  correo_id: string | null;
 }
 
 /** Las diez de la mañana del primer día en que ese instante ya ha pasado. */
@@ -144,17 +145,18 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
   const p = preparar(cuotas, tarjeta, ahora);
   if (!p) return;
   const [{ venceMs, currency, dominio }] = cuotas;
-  const clave = [ws.id, venceMs, Number(dominio), Number(!!tarjeta)] as const;
+  const clave = [ws.id, venceMs, Number(dominio), tarjeta?.id ?? ''] as const;
+  // Si el cliente cambia de tarjeta, la nueva lleva su propio aviso, con sus 30 días.
   negocioRun(
-    `INSERT OR IGNORE INTO avisos_renovacion (id, workspace_id, vence_at, dominio, con_tarjeta, lineas, total_cents, currency, cobrar_at, created_at)
+    `INSERT OR IGNORE INTO avisos_renovacion (id, workspace_id, vence_at, dominio, tarjeta_id, lineas, total_cents, currency, cobrar_at, created_at)
      VALUES (?, ?, ?, ?, ?, '[]', 0, ?, NULL, ?)`,
     newId('ren'),
     ...clave,
     currency,
     Date.now(),
   );
-  const fila = negocioGet<AvisoRow>('SELECT * FROM avisos_renovacion WHERE workspace_id = ? AND vence_at = ? AND dominio = ? AND con_tarjeta = ?', ...clave)!;
-  if (fila.estado === 'enviado') return;
+  const fila = negocioGet<AvisoRow>('SELECT * FROM avisos_renovacion WHERE workspace_id = ? AND vence_at = ? AND dominio = ? AND tarjeta_id = ?', ...clave)!;
+  if (fila.estado === 'enviado') return repetirSiHaVuelto(ws, fila);
   if (fila.estado === 'enviando') {
     // Skyway se paró a mitad, o el servidor de correo no contestó: solo vale si consta que salió.
     const confirmado = confirmacionEnvioAutomatico(claveEnvio(fila.id, fila.intentos));
@@ -197,6 +199,10 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
     action: base ? (tarjeta ? { label: 'Ver mi tarjeta', url: `${base}/clientes/facturas` } : { label: 'Ver mis servicios', url: `${base}/clientes/servicios` }) : undefined,
     idempotencyKey: claveEnvio(fila.id, intento),
+    // Con esto el registro de correos guarda la clave del envío: por ella se sabe si salió y si ha vuelto.
+    antesDeEnviar: () => {
+      if (negocioRun("UPDATE avisos_renovacion SET intento_at = ? WHERE id = ? AND estado = 'enviando' AND intentos = ?", Date.now(), fila.id, intento) !== 1) throw new Error('El aviso ya no está reservado.');
+    },
   });
   if (res.ok) return darPorEnviado(ws, fila.id, Date.now());
   if (res.incierto) return alertar(ws, `Aviso de renovación sin confirmar: ${ws.name}`, 'No consta si el correo que avisa de la renovación ha salido. Compruébalo en el registro de correos.');
@@ -205,9 +211,18 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
 }
 
 function darPorEnviado(ws: WorkspaceRow, id: string, at: number): void {
-  if (negocioRun("UPDATE avisos_renovacion SET estado = 'enviado', enviado_at = ?, ultimo_error = NULL WHERE id = ? AND estado = 'enviando'", at, id) !== 1) return;
+  const { intentos } = negocioGet<{ intentos: number }>('SELECT intentos FROM avisos_renovacion WHERE id = ?', id)!;
+  const correo = envioAutomatico(claveEnvio(id, intentos));
+  if (negocioRun("UPDATE avisos_renovacion SET estado = 'enviado', enviado_at = ?, correo_id = ?, ultimo_error = NULL WHERE id = ? AND estado = 'enviando'", at, correo, id) !== 1) return;
   resolveAlertsByDedupe(claveAlerta(ws.id));
   auditSystem('renewal_notice_sent', ws.name, { type: 'workspace', id: ws.id });
+}
+
+/** El correo ha vuelto y la cuenta tiene ya otra dirección: el aviso se envía otra vez, con sus 30 días. Con la misma, lo dice «Pendientes». */
+function repetirSiHaVuelto(ws: WorkspaceRow, fila: AvisoRow): void {
+  const correo = negocioGet<{ to_addr: string }>('SELECT to_addr FROM mail_log WHERE id = ? AND devuelto_at IS NOT NULL', fila.correo_id);
+  if (!correo || correo.to_addr.trim().toLowerCase() === (ws.billing_email ?? '').trim().toLowerCase()) return;
+  negocioRun("UPDATE avisos_renovacion SET estado = 'pendiente', enviado_at = NULL, correo_id = NULL WHERE id = ? AND estado = 'enviado'", fila.id);
 }
 
 let enMarcha = false;
@@ -228,7 +243,11 @@ export async function avisosRenovacionTick(ahora = Date.now()): Promise<void> {
           const k = `${c.venceMs}:${c.dominio}:${c.cobrable}:${c.currency}`;
           grupos.set(k, [...(grupos.get(k) ?? []), c]);
         }
-        for (const cuotas of grupos.values()) await avisar(ws, cuotas, cuotas[0].cobrable && cuotas[0].currency === 'EUR' ? tarjeta : null, ahora);
+        for (const cuotas of grupos.values()) {
+          const [c] = cuotas;
+          const autorizada = c.cobrable && c.currency === 'EUR' && (c.dominio || !tarjeta?.solo_dominios);
+          await avisar(ws, cuotas, autorizada ? tarjeta : null, ahora);
+        }
       } catch (err) {
         auditSystem('renewal_notice_failed', `${ws.id}: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, { type: 'workspace', id: ws.id });
       }

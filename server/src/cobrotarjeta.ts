@@ -37,12 +37,12 @@ function alertar(cobro: Pick<CobroTarjetaRow, 'invoice_id' | 'workspace_id'>, ti
 
 const nombreDe = (inv: InvoiceRow | undefined, id: string): string => inv?.number ?? id;
 
-/** Anota que no se cobrará con la tarjeta y que hay que decírselo al cliente. */
-function anotarRetenido(inv: InvoiceRow, motivo: string): void {
+/** Anota que no se cobrará con la tarjeta y, salvo con una baja de por medio, que hay que decírselo al cliente. */
+function anotarRetenido(inv: InvoiceRow, motivo: string, avisarle = true): void {
   const t = Date.now();
   const nueva = negocioRun(
     `INSERT OR IGNORE INTO cobros_tarjeta (id, invoice_id, workspace_id, tarjeta_id, estado, importe_cents, currency, motivo, cliente_por_avisar, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'retenido', ?, ?, ?, 1, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'retenido', ?, ?, ?, ?, ?, ?)`,
     newId('ctar'),
     inv.id,
     inv.workspace_id,
@@ -50,6 +50,7 @@ function anotarRetenido(inv: InvoiceRow, motivo: string): void {
     pendienteDeFactura(inv),
     inv.currency,
     motivo,
+    Number(avisarle),
     t,
     t,
   );
@@ -156,12 +157,23 @@ async function retomar(secret: string, cobro: CobroTarjetaRow): Promise<void> {
     return aplicar(cobro, { estado: 'incierto', motivo: err instanceof Error ? err.message.slice(0, 200) : 'error' });
   }
   if (r) return aplicar(cobro, r);
+  // Stripe no lo tiene. Mientras contestaba ha podido cambiar todo: se comprueba otra vez, como la primera.
   const inv = getInvoice(cobro.invoice_id);
-  if (!inv || inv.status !== 'issued' || pendienteDeFactura(inv) !== cobro.importe_cents || t.estado !== 'activa') {
+  const p = inv ? cobroPrevisto(inv, Date.now(), cobro) : null;
+  if (!inv || p?.estado !== 'previsto' || p.tarjeta.id !== cobro.tarjeta_id || pendienteDeFactura(inv) !== cobro.importe_cents) {
     // Nunca se llegó a cobrar y ya no procede.
     transaction(() => {
       const porPagar = !!inv && inv.status === 'issued' && pendienteDeFactura(inv) > 0;
-      negocioRun("UPDATE cobros_tarjeta SET estado = ?, cliente_por_avisar = ?, updated_at = ? WHERE id = ? AND estado = 'en_curso'", porPagar ? 'retenido' : 'anulado', Number(porPagar), Date.now(), cobro.id);
+      const baja = p?.estado === 'retenido' && p.baja;
+      const motivo = p?.estado === 'retenido' ? p.motivo : getTarjeta(t.id)?.estado !== 'activa' ? 'tarjeta_quitada' : 'la factura ha cambiado';
+      negocioRun(
+        "UPDATE cobros_tarjeta SET estado = ?, motivo = ?, cliente_por_avisar = ?, updated_at = ? WHERE id = ? AND estado = 'en_curso'",
+        porPagar ? 'retenido' : 'anulado',
+        motivo,
+        Number(porPagar && !baja && !inv.transfer_notified_at),
+        Date.now(),
+        cobro.id,
+      );
       if (inv?.stripe_pending_session === cobro.id) updateInvoice(inv.id, { stripe_pending_session: null });
     });
     return;
@@ -169,18 +181,21 @@ async function retomar(secret: string, cobro: CobroTarjetaRow): Promise<void> {
   await pedir(secret, cobro, inv);
 }
 
-async function cobrar(secret: string, inicial: InvoiceRow, ahora: number): Promise<void> {
-  // Un enlace abierto permitiría pagar a la vez que se cobra.
-  if (!(await cerrarEnlaceParaCobrar(inicial))) return;
+async function cobrar(secret: string, id: string, ahora: number): Promise<void> {
+  // Un enlace abierto permitiría pagar a la vez que se cobra. La lista se leyó antes de otros cobros: se relee.
+  const inicial = getInvoice(id);
+  if (!inicial || !(await cerrarEnlaceParaCobrar(inicial))) return;
   const cobro = transaction((): CobroTarjetaRow | null => {
-    const inv = getInvoice(inicial.id);
+    const inv = getInvoice(id);
     const p = inv ? cobroPrevisto(inv, ahora) : null;
     if (!inv || p?.estado !== 'previsto' || p.at > ahora) return null;
-    const id = newId('ctar');
+    // Mientras se cerraba ese enlace se ha creado otro: sigue abierto. Se intenta en la próxima pasada.
+    if (inv.stripe_session_id !== inicial.stripe_session_id) return null;
+    const cobroId = newId('ctar');
     const t = Date.now();
     negocioRun(
       `INSERT INTO cobros_tarjeta (id, invoice_id, workspace_id, tarjeta_id, estado, importe_cents, currency, created_at, updated_at) VALUES (?, ?, ?, ?, 'en_curso', ?, ?, ?, ?)`,
-      id,
+      cobroId,
       inv.id,
       inv.workspace_id,
       p.tarjeta.id,
@@ -189,10 +204,10 @@ async function cobrar(secret: string, inicial: InvoiceRow, ahora: number): Promi
       t,
       t,
     );
-    updateInvoice(inv.id, { stripe_pending_session: id, stripe_session_id: null, stripe_url: null });
+    updateInvoice(inv.id, { stripe_pending_session: cobroId, stripe_session_id: null, stripe_url: null });
     return cobroDeFactura(inv.id);
   });
-  if (cobro) await pedir(secret, cobro, getInvoice(inicial.id)!);
+  if (cobro) await pedir(secret, cobro, getInvoice(id)!);
 }
 
 /** El correo al cliente cuando la renovación no se ha cobrado con su tarjeta. */
@@ -241,8 +256,11 @@ async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
     action: base ? { label: 'Pagar la factura', url: `${base}/clientes/facturas` } : undefined,
     idempotencyKey: `cobro-tarjeta:${c.id}`,
+    // Sin esto, el envío no dice si se quedó sin confirmar.
+    antesDeEnviar: () => void negocioRun('UPDATE cobros_tarjeta SET updated_at = ? WHERE id = ?', Date.now(), c.id),
   });
-  // Sin confirmar no se repite (la alerta la abre el propio envío): mejor uno de menos que dos.
+  // Sin confirmar no se repite: mejor uno de menos que dos.
+  if (!r.ok && r.incierto) alertar(c, `Correo sin confirmar a ${ws.name}`, 'No consta si ha salido el correo que dice que su renovación no se ha cobrado.', 'Compruébalo en el registro de correos. No se envía otra vez.');
   const fin = r.ok || r.incierto || c.cliente_intentos + 1 >= MAX_INTENTOS_CORREO;
   if (fin) negocioRun('UPDATE cobros_tarjeta SET cliente_por_avisar = 0, cliente_avisado_at = ? WHERE id = ?', r.ok ? Date.now() : null, c.id);
 }
@@ -268,10 +286,10 @@ export async function cobrosTarjetaTick(ahora = Date.now()): Promise<void> {
       const p = cobroPrevisto(inv, ahora);
       if (p?.estado === 'retenido') {
         await aislar(inv.id, async () => {
-          anotarRetenido(inv, p.motivo);
-          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `La renovación ${nombreDe(inv, inv.id)} no se cobra con la tarjeta`, `Motivo: ${p.motivo}.`, 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
+          anotarRetenido(inv, p.motivo, !p.baja);
+          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `La renovación ${nombreDe(inv, inv.id)} no se cobra con la tarjeta`, `Motivo: ${p.motivo}.`, p.baja ? 'Al cliente no se le escribe. Anula la factura si no procede o acuerda con él cómo pagarla.' : 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
         });
-      } else if (secret && p && p.at <= ahora) await aislar(inv.id, () => cobrar(secret, inv, ahora));
+      } else if (secret && p && p.at <= ahora) await aislar(inv.id, () => cobrar(secret, inv.id, ahora));
     }
     for (const c of negocioAll<CobroTarjetaRow>('SELECT * FROM cobros_tarjeta WHERE cliente_por_avisar = 1')) await aislar(c.invoice_id, () => avisarCliente(c));
   } finally {

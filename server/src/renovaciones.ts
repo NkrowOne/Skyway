@@ -34,7 +34,7 @@ import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
 import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { confirmacionEnvioAutomatico, mailReady } from './correo';
-import { avisosEnviados, precioDeHoy, precioDeRenovacion } from './cuotavigente';
+import { avisosEnviados, dadaDeBaja, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
@@ -225,8 +225,8 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     }
     if (descuento) g.descuentoCents = descuento;
     const tarjeta = conCobro ? tarjetaActiva(c.workspace_id) : null;
-    const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.con_tarjeta === 1 && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
-    if (tarjeta && aviso?.cobrar_at) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
+    const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
+    if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);

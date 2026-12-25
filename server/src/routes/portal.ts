@@ -95,7 +95,7 @@ import { rateLimit } from '../ratelimit';
 import { cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
 import { baseAnualCobrable, tieneCuotaMensual } from '../cuotascobrables';
-import { avisosEnviados } from '../cuotavigente';
+import { avisosEnviados, dadaDeBaja } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
 import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
@@ -253,7 +253,7 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
 /** La tarjeta guardada de la cuenta, para el Área de clientes. */
 function portalAutopay(ws: WorkspaceRow, ahora: number) {
   const t = tarjetaActiva(ws.id);
-  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.con_tarjeta === 1 && (a.cobrar_at ?? 0) > ahora) : [];
+  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId))) : [];
   const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
   return {
     available: guardarDisponible(ws.id),

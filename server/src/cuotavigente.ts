@@ -31,18 +31,33 @@ export interface LineaAvisada {
 
 export interface AvisoEnviado {
   id: string;
-  con_tarjeta: number;
+  /** La tarjeta que nombraba; vacío si no llevaba cobro. */
+  tarjeta_id: string;
   cobrar_at: number | null;
   enviado_at: number;
   lineas: LineaAvisada[];
 }
 
-/** Avisos ya enviados a la cuenta. */
+/** Avisos ya enviados a la cuenta. Uno que ha vuelto no lo ha recibido nadie: no cuenta. */
 export function avisosEnviados(workspaceId: string): AvisoEnviado[] {
   return negocioAll<Omit<AvisoEnviado, 'lineas'> & { lineas: string }>(
-    "SELECT id, con_tarjeta, cobrar_at, enviado_at, lineas FROM avisos_renovacion WHERE workspace_id = ? AND estado = 'enviado'",
+    `SELECT a.id, a.tarjeta_id, a.cobrar_at, a.enviado_at, a.lineas
+       FROM avisos_renovacion a LEFT JOIN mail_log m ON m.id = a.correo_id
+      WHERE a.workspace_id = ? AND a.estado = 'enviado' AND m.devuelto_at IS NULL`,
     workspaceId,
   ).map((a) => ({ ...a, lineas: safeParse<LineaAvisada[]>(a.lineas, []) }));
+}
+
+/**
+ * ¿Se ha dado de baja la cuota, o tiene la cuenta un fin de contrato con fecha?
+ * Entonces nada se cobra con la tarjeta: lo que quede por pagar lo decide una persona.
+ */
+export function dadaDeBaja(subId: string): boolean {
+  return !negocioGet(
+    `SELECT 1 FROM workspace_subscriptions s WHERE s.id = ? AND s.status = 'active' AND s.cancelled_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM contratos_fin_previsto f WHERE f.workspace_id = s.workspace_id)`,
+    subId,
+  );
 }
 
 interface Cuota {

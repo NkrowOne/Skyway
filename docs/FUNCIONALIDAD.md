@@ -4956,12 +4956,15 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
    persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
    constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
-   cambiarla y al terminar el contrato.
+   cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera
+   guardando en ese momento. El alcance del permiso (`solo_dominios`) se guarda con él.
 2. **Aviso** (`avisos_renovacion`), entre 45 y 30 días antes: importe con IVA,
    día del cargo, tarjeta y cómo darse de baja. Sale aunque «Recordar las
    renovaciones anuales» esté apagado, porque es una condición del contrato. Uno
-   por fecha; el dominio, aparte. Un correo sin confirmar cuenta como no
-   enviado. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
+   por fecha y tarjeta; el dominio, aparte. Un correo sin confirmar o devuelto
+   cuenta como no enviado: el devuelto se repite cuando cambia la dirección de
+   facturación. Si el cliente cambia de tarjeta, la nueva lleva su propio aviso,
+   también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
    30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
    enlace.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
@@ -4969,9 +4972,11 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    anterior y se avisa a la administración. Una rebaja se aplica siempre.
 4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
    factura. Solo si cada línea es una renovación avisada y el importe no supera
-   el del aviso; si no, se retiene y el cliente recibe cómo pagarla. El intento se
+   el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene
+   y el cliente recibe cómo pagarla. Con una baja pedida o la cuota cancelada
+   también se retiene, y lo mira una persona: al cliente no se le escribe. El intento se
    guarda antes de pedirlo: tras un reinicio se pregunta a Stripe y solo se repite
-   si no lo tiene. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
+   si no lo tiene y todo sigue como cuando se avisó. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
 5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
    con el enlace al Área de clientes y la regla de impago espera 7 días.
 
