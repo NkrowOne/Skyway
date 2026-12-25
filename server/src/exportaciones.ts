@@ -21,7 +21,7 @@ import path from 'path';
 import { Transform } from 'stream';
 import { auditSystem } from './audit';
 import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
-import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { config } from './config';
 import { ContenidoError, contenidosDeCuenta, leerContenido } from './contenidos';
 import { exigirCuentaViva } from './cuentasuprimida';
@@ -645,7 +645,10 @@ async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> 
       workspaceId: ws.id,
       subject: 'Tus datos están listos para descargar',
       heading: 'Tus datos están listos para descargar',
+      label: 'Datos',
+      preheader: 'La copia de tus datos está disponible en el Área de clientes.',
       paragraphs: [
+        saludoCorreo(ws.contact_name || ws.name),
         'Hemos preparado una copia de los datos de tu cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de tus webs.',
         'La descarga está en el Área de clientes y exige iniciar sesión con tu cuenta.',
       ],
