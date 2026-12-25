@@ -29,7 +29,7 @@ import { getPortalSettings, notifyAdmin } from './brandmail';
 import { alertaAbierta, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, documentosExigibles, esOpcional, getDocumentosLegales, guardarDocumentoLegal } from './legal';
-import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
+import { HuellasLegales, cuerpoDePagina, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
 
 const AJUSTE = 'legal_web';
@@ -183,6 +183,8 @@ interface Leido {
   huella: string;
   /** null si la web todavía no marca el texto. */
   huellas: HuellasLegales | null;
+  /** El texto marcado con sus párrafos; vacío si la web no lo marca. */
+  cuerpo: string;
   nueva: boolean;
   /** Se ha comprobado que las cláusulas son las de la primera lectura de esa versión. */
   mismasClausulas: boolean;
@@ -218,7 +220,7 @@ async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.inf
       `Las cláusulas o los subencargados de «${doc.titulo}» han cambiado sin subir la versión ${version}. Hay que publicar una versión nueva o recuperar el texto anterior.`,
     );
   }
-  return { doc, version, texto, huella: sha256(texto), huellas, nueva: orden > 0, mismasClausulas: huellas !== null && clausulas !== '' };
+  return { doc, version, texto, huella: sha256(texto), huellas, cuerpo: cuerpoDePagina(html), nueva: orden > 0, mismasClausulas: huellas !== null && clausulas !== '' };
 }
 
 // ---------- guardar lo leído ----------
@@ -251,6 +253,11 @@ export const subencargadosPublicados = (): string[] => leerAjuste().subencargado
 /** El último texto leído de una versión; vacío si no se ha leído ninguno. */
 export function textoVigente(documento: DocumentoLegalId, version: string): string {
   return textoLegal(huellaVigente(documento, version))?.texto ?? '';
+}
+
+/** La copia con sus párrafos del texto de una huella; vacía si no se guardó. */
+export function copiaLegal(huella: string): string {
+  return negocioGet<{ cuerpo: string }>("SELECT cuerpo FROM textos_legales WHERE huella = ? AND cuerpo <> '' LIMIT 1", huella)?.cuerpo ?? '';
 }
 
 export function textoLegal(huella: string): { documento: DocumentoLegalId; version: string; texto: string; at: number } | undefined {
@@ -287,7 +294,10 @@ function guardarLeido(leidos: Leido[]): { nuevas: Leido[]; cambiadas: Leido[] } 
         );
         if (antes && !l.nueva) cambiadas.push(l);
       }
-      // También en una copia guardada antes de que la web marcara sus cláusulas.
+      // También en una copia guardada antes de que la web marcara sus cláusulas o de que se guardara con sus párrafos.
+      if (l.cuerpo) {
+        negocioRun("UPDATE textos_legales SET cuerpo = ? WHERE documento = ? AND version = ? AND huella = ? AND cuerpo = ''", l.cuerpo, l.doc.id, l.version, l.huella);
+      }
       if (l.huellas) {
         negocioRun(
           "UPDATE textos_legales SET huella_texto = ? WHERE documento = ? AND version = ? AND huella = ? AND huella_texto = ''",

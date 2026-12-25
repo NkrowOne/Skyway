@@ -761,6 +761,11 @@ queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 dí
 de preaviso (cláusula 8 del contrato de encargo; cláusula 5 de las condiciones de
 uso, que no quedan `pendiente`: el correo dice cómo darse de baja).
 
+El correo de aceptación lleva un PDF con la copia del texto de cada documento
+aceptado (LSSI art. 27.4), con los títulos y párrafos de la página
+(`textos_legales.cuerpo`). Sin esa copia (web anterior o versión puesta a mano)
+lleva solo la versión y la dirección.
+
 La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
 cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).
 Skyway pide `/publicado.json` y la página de cada documento en la dirección que

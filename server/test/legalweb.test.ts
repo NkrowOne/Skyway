@@ -11,7 +11,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
 import { aceptacionesDe, cuentaConContrato, documentoLegal, documentosExigibles, estadoLegalDe, guardarDocumentoLegal } from '../src/legal';
-import { huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
+import { cuerpoDePagina, huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
 import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../src/legalweb';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
@@ -268,6 +268,16 @@ describe('la huella de las cláusulas', () => {
     expect(textoDePagina(html)).toBe('Versión Lo presta Ana al cliente. NIF Ana Plazo: 30 días & “más”, con estas condiciones Otra cosa\n\nEnlaces: https://a.test/?a=1&b=2');
     expect(textoDePagina('<main><a href="/x">Uno</a></main>')).toBe('Uno');
     expect(huellasDePagina('<main>sin marca</main>')).toBeNull();
+  });
+
+  it('guarda la copia del documento con sus títulos, párrafos y listas', async () => {
+    const html =
+      '<main><p>Fuera</p><div data-legal="texto"><h2>1. Contrato</h2><p>Lo presta <span data-legal="partes">Ana</span>\n   con <a href="https://a.test/c">estas condiciones</a>.</p><ul><li>Web</li><li>Correo</li></ul><h3>Más</h3><p>Fin &amp; punto.</p><dl><dt>NIF</dt> <dd>B123</dd></dl></div></main>';
+    expect(cuerpoDePagina(html)).toBe('## 1. Contrato\n\nLo presta Ana con estas condiciones (https://a.test/c).\n\n- Web\n- Correo\n\n## Más\n\nFin & punto.\n\nNIF: B123');
+    expect(cuerpoDePagina('<main>sin marca</main>')).toBe('');
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    expect(negocioAll<{ cuerpo: string }>('SELECT cuerpo FROM textos_legales').every((t) => t.cuerpo.startsWith('Lo presta Titular Uno'))).toBe(true);
   });
 
   it('si cambian las cláusulas con la misma versión, no se adopta ni se guarda; con otra versión, sí', async () => {

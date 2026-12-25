@@ -261,17 +261,17 @@ const ACEPTADO = `(
 export function versionesAceptadas(
   workspaceId: string,
   quoteId: string | null,
-): { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] {
-  const filas = negocioAll<Pick<AceptacionLegalRow, 'documento' | 'version' | 'url' | 'at' | 'quote_id'>>(
-    `SELECT documento, version, url, at, quote_id FROM aceptaciones_legales
+): { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number; huella: string }[] {
+  const filas = negocioAll<Pick<AceptacionLegalRow, 'documento' | 'version' | 'url' | 'at' | 'quote_id' | 'huella'>>(
+    `SELECT documento, version, url, at, quote_id, huella FROM aceptaciones_legales
       WHERE workspace_id = ? ORDER BY (quote_id IS NOT NULL AND quote_id = ?) DESC, at DESC LIMIT 50`,
     workspaceId,
     quoteId ?? '',
   );
-  const out: { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] = [];
+  const out: { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number; huella: string }[] = [];
   for (const d of DOCUMENTOS_LEGALES) {
     const f = filas.find((r) => r.documento === d.id);
-    if (f) out.push({ documento: d.id, titulo: d.titulo, version: f.version, url: f.url, at: f.at });
+    if (f) out.push({ documento: d.id, titulo: d.titulo, version: f.version, url: f.url, at: f.at, huella: f.huella });
   }
   return out;
 }
@@ -403,7 +403,7 @@ export function avisarCambioDeEmisor(antes: BillingProfile, ahora: BillingProfil
     type: 'legal_emisor',
     title: 'Han cambiado los datos del titular en los documentos legales',
     message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF y la dirección del perfil de facturación, que acaban de cambiar.',
-    explanation: 'Revisa si es necesario publicar una versión nueva de los dos documentos (Área de clientes → Contrato de encargo y condiciones de dominios) y avisar a los clientes que ya los aceptaron.',
+    explanation: 'Revisa si es necesario publicar una versión nueva de los dos documentos (Área de clientes → Documentos que acepta el cliente) y avisar a los clientes que ya los aceptaron.',
     dedupeKey: 'legal:emisor',
   });
 }
