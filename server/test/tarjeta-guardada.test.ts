@@ -1044,8 +1044,8 @@ describe('en el presupuesto', () => {
     acceptQuote(enviado, { version: enviado.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '', ua: '', userId: null });
     const ruta = `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1]}`;
     const { json } = await api('GET', ruta);
-    expect(json.quote.payment.autopay).toMatchObject({ yearlyBaseCents: 3900, accepted: true, title: 'La tarjeta se guardará para los próximos cobros. Condiciones.', text: 'Condiciones' });
-    // Una web que aún no enseña el aviso no manda la versión: paga sin guardar nada.
+    expect(json.quote.payment.autopay).toMatchObject({ yearlyBaseCents: 3900, accepted: true, title: textoPermiso(3900, false) });
+    // Una web anterior enseña la casilla: sin marcarla, no manda la versión: paga sin guardar nada.
     await api('POST', `${ruta}/stripe-link`, undefined, {});
     expect(stripe.sesiones.get(ultimaSesion())).toMatchObject({ guarda: false });
     setBillingAutomation({ emailOnPaid: true });
@@ -1056,8 +1056,8 @@ describe('en el presupuesto', () => {
     await webhook('checkout.session.completed', ultimaSesion());
     const guardada = tarjetaActiva(getQuote(q.id)!.workspace_id!)!;
     expect(guardada).toMatchObject({ ultimos4: '4242', permiso_via: 'client_link' });
-    // La prueba lleva la cláusula aceptada, el aviso y la versión de las condiciones.
-    expect(guardada.permiso_texto).toMatch(/^Presupuesto \S+, \d bis\. Cobro automático\. Al pagar con tarjeta[^]*La tarjeta se guardará[^]*Versión 1\.1 de nubimio\.com\/condiciones-cobro\.$/);
+    // La prueba lleva la cláusula aceptada y la versión de las condiciones.
+    expect(guardada.permiso_texto).toMatch(/^Presupuesto \S+, \d bis\. Cobro automático\. Al pagar con tarjeta[^]*orden SEPA\. Versión 1\.1 de nubimio\.com\/condiciones-cobro\.$/);
     const recibos = () => smtp.enviados.filter((e) => e.to === 'nuevo@cliente.test' && e.subject.startsWith('Pago recibido'));
     for (let i = 0; i < 200 && recibos().length === 0; i++) await new Promise((f) => setTimeout(f, 5));
     expect(recibos()[0].text).toContain('La tarjeta se ha guardado para los próximos cobros.');

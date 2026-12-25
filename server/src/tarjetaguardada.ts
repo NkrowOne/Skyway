@@ -89,7 +89,7 @@ export interface Permiso {
   kind: TipoPago;
   /** Si autoriza también la factura de cada mes: la cuota de hoy, sin IVA, y lo que cuesta cada parte. */
   cuota: { monthlyBaseCents: number; precios: Record<string, number> } | null;
-  /** La cláusula del presupuesto con la que ya lo ha autorizado: al pagar no hay casilla, solo se le avisa. */
+  /** La cláusula del presupuesto con la que ya lo ha autorizado: al pagar no hay casilla ni aviso (Eduardo, 25-12-2026). */
   aceptado?: string;
 }
 
@@ -201,14 +201,11 @@ export function permisosCuota(workspaceId: string | null, cuota: Permiso['cuota'
   }));
 }
 
-/** Lo que se lee junto al botón de pago cuando el permiso ya está en el presupuesto aceptado (Legal, 25-12-2026). */
-const AVISO_GUARDAR = { title: 'La tarjeta se guardará para los próximos cobros. Condiciones.', text: 'Condiciones' } as const;
 const ACEPTADO = 'P1.';
 
 /** El mismo permiso, dado al aceptar el presupuesto que lleva esa cláusula. */
 export const permisoAceptado = (p: Permiso, presupuesto: string, clausula: string): Permiso => ({
   ...p,
-  ...AVISO_GUARDAR,
   version: `${ACEPTADO}${p.version}`,
   aceptado: `Presupuesto ${presupuesto}, ${clausula}`,
 });
@@ -221,12 +218,12 @@ export const guardadaAlPagar = (invoiceId: string): boolean =>
 export const quitadaDesde = (workspaceId: string, desde: number): boolean =>
   !!negocioGet("SELECT 1 FROM tarjetas_guardadas WHERE workspace_id = ? AND retirada_por = 'cliente' AND retirada_at >= ?", workspaceId, desde);
 
-/** La casilla tal como la enseña la web; con `accepted` no es una casilla, sino el aviso junto al botón. */
+/** La casilla tal como la enseña la web; con `accepted` no la enseña, solo devuelve la versión: ya se aceptó con el presupuesto. */
 export const casilla = (p: Permiso | null) =>
   p && { version: p.version, title: p.title, text: p.text, kind: p.kind, yearlyBaseCents: p.yearlyBaseCents, monthlyBaseCents: p.cuota?.monthlyBaseCents ?? 0, accepted: !!p.aceptado };
 
-/** Lo que se guarda como prueba: la frase de la casilla (o la cláusula aceptada y el aviso) y las condiciones que enlaza, con su versión. */
-export const textoDelPermiso = (p: Permiso): string => `${p.aceptado ? `${p.aceptado} ` : ''}${p.title} Versión ${CONDICIONES_COBRO.version} de ${CONDICIONES_COBRO.donde}.`;
+/** Lo que se guarda como prueba: la frase de la casilla (o la cláusula aceptada con el presupuesto) y las condiciones que enlaza, con su versión. */
+export const textoDelPermiso = (p: Permiso): string => `${p.aceptado ?? p.title} Versión ${CONDICIONES_COBRO.version} de ${CONDICIONES_COBRO.donde}.`;
 
 /** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
 export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invoiceId: string | null; customerId: string; permiso: Permiso; quien: QuienPermite }): void {

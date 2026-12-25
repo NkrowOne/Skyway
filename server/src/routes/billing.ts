@@ -2045,7 +2045,7 @@ export async function enlaceStripeFactura(
       const guardaba = tarjetaDeSesionPedida(inv.stripe_session_id);
       // Un permiso anulado al quitar la tarjeta no vale para el que se da ahora.
       const vigente = guardaba?.retirada_at === null ? guardaba : null;
-      // La versión lleva el importe, que el aviso sin casilla no dice.
+      // La versión lleva el importe, que la cláusula del presupuesto no dice.
       const otroPermiso = opts.guardar
         ? vigente?.permiso_texto !== textoDelPermiso(opts.guardar.permiso) || vigente.permiso_version !== opts.guardar.permiso.version
         : !!guardaba;

@@ -4996,7 +4996,7 @@ Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
 1. **Permiso.** Lo da al aceptar un presupuesto con la cláusula «Cobro automático» y pagarlo con
-   tarjeta (Eduardo, 25-12-2026): junto al botón se le avisa de que se guardará, sin casilla. Solo en la
+   tarjeta (Eduardo, 25-12-2026), sin casilla ni aviso al pagar: Stripe enseña el suyo en su página, y no se oculta. Solo en la
    factura que se paga al aceptar y si lo aceptó el cliente, no la administración. Si algo de la cuenta se contrató sin
    esa cláusula o a mano, o si ha quitado una tarjeta después de aceptarla, se le pregunta con la casilla
    (`cobroAceptado`, en `quotes.ts`), como en su Área. Un enlace de pago que guarda la tarjeta no se envía ni se

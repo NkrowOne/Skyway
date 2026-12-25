@@ -519,9 +519,8 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   frase entera de la casilla y `text`, las palabras de esa frase que la web enlaza a
   `/condiciones-cobro`, en otra pestaña. Sin marcar, y se puede pagar sin ella.
 - **Sin casilla** (`accepted: true`): el presupuesto aceptado ya lleva la cláusula del cobro
-  automático. La web enseña `title` junto al botón, como aviso, y envía la misma `version` en un
-  campo oculto. En el enlace del presupuesto, sin sesión, ofrece también pagar sin guardarla
-  (no envía `guardarTarjeta`): puede pagar otra persona. Una web anterior no conoce el campo y enseña una casilla sin marcar.
+  automático. La web no enseña nada y envía la `version` en un campo oculto. Una web anterior
+  no conoce el campo y enseña la casilla sin marcar.
 - **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
   `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
   card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
