@@ -119,7 +119,7 @@ export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents
     subject: `Tu renovación del ${fecha}: ${total}`,
     paragraphs: [
       `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta!)}, por la renovación de: ${servicios}.`,
-      'No tienes que hacer nada.',
+      'No es necesario que hagas nada.',
       `Si prefieres pagar de otra forma, quita la tarjeta en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago. Si no quieres renovar, responde a este correo antes del ${baja}: la baja no tiene coste ni penalización.`,
     ],
   };

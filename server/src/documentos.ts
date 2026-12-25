@@ -741,7 +741,7 @@ export async function subirDocumento(
   const ws = datos.workspaceId ? getWorkspace(datos.workspaceId) : null;
   if (datos.workspaceId && !ws) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
   if (!ws && !tipo.interno) throw new DocumentoError(400, 'validation', 'Elige el cliente del documento.');
-  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no va en la ficha de un cliente.');
+  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no se guarda en la ficha de un cliente.');
   exigirPdf(datos.pdf);
   if (datos.pdfFirmado) {
     if (!tipo.interno) throw new DocumentoError(400, 'validation', 'La copia firmada solo se guarda aquí en la documentación interna.');

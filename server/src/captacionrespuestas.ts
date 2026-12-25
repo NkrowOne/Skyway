@@ -761,7 +761,7 @@ const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRe
 const QUE_QUIERE: Readonly<Record<string, string>> = {
   interesado: 'quiere seguir adelante',
   pregunta: 'pide información',
-  cambio: 'pide cambios en su propuesta',
+  cambio: 'solicita cambios en su propuesta',
   incidencia: 'necesita ayuda',
   queja: 'ha enviado una queja',
 };

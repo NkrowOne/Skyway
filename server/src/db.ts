@@ -1276,7 +1276,7 @@ export function initDb(): void {
   crearEsquemaAsistente(db);
   // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
   crearEsquemaContenidos(db);
-  // La declaración de un cambio pedido por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
+  // La declaración de un cambio solicitado por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
   ensureColumn('declaraciones_contenidos', 'solicitud_id', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'canal', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'numero', 'TEXT');

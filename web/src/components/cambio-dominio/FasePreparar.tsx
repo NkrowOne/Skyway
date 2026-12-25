@@ -170,7 +170,7 @@ export default function FasePreparar({
           {correo?.hacia.cloudflare
             ? 'Registros del correo creados en Cloudflare. '
             : 'Añade estos registros en tu proveedor de DNS: el fichero de zona los incluye todos. '}
-          {nuevos.length > 0 && 'Los registros de la web van comentados: elimina antes el registro anterior de cada nombre, si existe.'}
+          {nuevos.length > 0 && 'Los registros de la web están comentados: elimina antes el registro anterior de cada nombre, si existe.'}
         </p>
         {otroProveedor && correo && (
           <Aviso tono="warn" className="mt-2">
@@ -179,7 +179,7 @@ export default function FasePreparar({
               servidor
               {correo.hacia.cloudflare
                 ? '.'
-                : ': en el fichero de zona va comentado, porque importarlo lo añadiría al actual en vez de sustituirlo.'}
+                : ': en el fichero de zona está comentado, porque importarlo lo añadiría al actual en vez de sustituirlo.'}
             </p>
             {correo.hacia.cloudflare && (
               <div className="mt-2">
