@@ -1346,7 +1346,10 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     await vivir(1);
     expect(facturas(c)[0].status).toBe('paid');
     await vivir(25);
-    expect(stripe.intentos.filter((i) => i.amount === f.total_cents).length).toBe(facturas(c).filter((x) => cobroDeFactura(x.id)).length);
+    // La factura del mes siguiente puede cargarse ya o un día después, según cuándo salga su correo:
+    // lo que se comprueba es que el recibo de esta no se repite y que ningún cobro se pide dos veces.
+    expect(stripe.intentos.filter((i) => i.cobroId === cobroDeFactura(f.id)!.id)).toHaveLength(1);
+    expect(new Set(stripe.intentos.map((i) => i.cobroId)).size).toBe(stripe.intentos.length);
   });
 
   it('con la cuenta suspendida o la baja pedida no se carga la cuota', async () => {
