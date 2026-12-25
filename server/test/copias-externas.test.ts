@@ -21,7 +21,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
-import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_CONTRASENA, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
+import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_COBERTURA, ALERTA_COPIAS_CONTRASENA, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
 import {
   closeDb,
   createProject,
@@ -35,6 +35,7 @@ import {
   listAudit,
   resolveAlert,
   setUserProjects,
+  setSetting,
 } from '../src/db';
 import type { ProjectRow, UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -1343,5 +1344,72 @@ describe('avisos de copias atrasadas o fallidas', () => {
     comprobarCopiasExternas(new Date(t0));
     expect(abiertas(ALERTA_COPIAS_FALLIDAS)).toEqual([]);
     expect(todas(ALERTA_COPIAS_FALLIDAS)).toHaveLength(2);
+  });
+});
+
+describe('cobertura independiente de copias de correo y restauración', () => {
+  const ahora = Date.parse('2026-12-25T10:00:00Z');
+  const abiertasCobertura = () => listAlerts({ openOnly: true, limit: 200 }).filter(a => a.type === ALERTA_COPIAS_COBERTURA);
+  const abiertasTitulo = (titulo: string) => abiertasCobertura().filter(a => a.title === titulo);
+  const correo = 'No consta una copia horaria reciente del correo';
+  const restore = 'Prueba de restauración mensual sin evidencia reciente';
+  const reloj = 'Reloj o marcas de cobertura de copias no verificables';
+  const falla = 'Última prueba de restauración fallida';
+  beforeEach(() => {
+    for (const a of abiertasCobertura()) resolveAlert(a.id);
+    for (const k of ['correoHorariaObservada','avisoAtrasoCorreoHoraria','correoHorariaDesde','avisoAtrasoRestauracion','restauracionDesde','relojCobertura','pruebaRestauracionFallida']) {
+      setSetting('copiasExternas.'+k,null);
+    }
+  });
+  const con = (cambios: Record<string,unknown>, t=ahora) => estadoEjemplo({
+    programacion:{activa:true,horaria:true},
+    ultimaHoraria:{id:'20261225-090000',fin:iso(t-H),resultado:'correcta'},
+    ...cambios,
+  },t);
+  it('Skyway al día no prueba el correo; sin historia no avisa, con marca perdida alerta y se recupera',()=>{
+    escribir('estado.json',con({ultimaHorariaCorreo:null}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+    escribir('estado.json',con({ultimaHorariaCorreo:{id:'20261225-060000',fin:iso(ahora-4*H),resultado:'correcta'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    fs.rmSync(path.join(carpeta(),'estado.json'));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    escribir('estado.json',con({ultimaHorariaCorreo:null}));
+    comprobarCopiasExternas(new Date(ahora+H));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    escribir('estado.json',con({ultimaHorariaCorreo:{id:'20261225-100000',fin:iso(ahora),resultado:'correcta'}}));
+    comprobarCopiasExternas(new Date(ahora+H));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+    escribir('estado.json',con({ultimaHorariaCorreo:null,sinCopias:{desde:iso(ahora),motivo:'Pausa deliberada'}},ahora+10*H));
+    comprobarCopiasExternas(new Date(ahora+10*H));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+  });
+  it('sin prueba al principio no alerta; después de 35 días sí, y una nueva prueba cierra el atraso',()=>{
+    for (const dias of [0,34,36]) {
+      const t=ahora+dias*24*H;
+      escribir('estado.json',con({ultimaPruebaRestauracion:null},t));
+      comprobarCopiasExternas(new Date(t));
+      expect(abiertasTitulo(restore)).toHaveLength(dias>35?1:0);
+    }
+    const t=ahora+36*24*H;
+    escribir('estado.json',con({},t));
+    comprobarCopiasExternas(new Date(t));
+    expect(abiertasTitulo(restore)).toHaveLength(0);
+  });
+  it('el resultado de una prueba fallida es alerta propia y fecha futura no se toma por evidencia sana',()=>{
+    escribir('estado.json',con({ultimaPruebaRestauracion:{fecha:iso(ahora-H),resultado:'fallida',ejecucion:'20261225-090000'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(falla)).toHaveLength(1);
+    escribir('estado.json',con({ultimaPruebaRestauracion:{fecha:iso(ahora+H),resultado:'correcta',ejecucion:'20261225-110000'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(reloj)).toHaveLength(1);
+    expect(abiertasTitulo(falla)).toHaveLength(1);
+    escribir('estado.json',con({}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(reloj)).toHaveLength(0);
+    expect(abiertasTitulo(falla)).toHaveLength(0);
   });
 });

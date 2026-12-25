@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { fireAlert } from './alerts';
 import { config } from './config';
 import { getSetting, resolveAlertsByDedupe, setSetting } from './db';
+import { evaluarCoberturaCopias, RESTAURACION_ATRASADA_MS } from './copiascobertura';
 import {
   campo,
   dejarPeticion,
@@ -608,6 +609,7 @@ export function hayFicheroKit(): boolean {
 export const ALERTA_COPIAS_ATRASADAS = 'copias_externas_atrasadas';
 export const ALERTA_COPIAS_FALLIDAS = 'copias_externas_fallidas';
 export const ALERTA_COPIAS_CONTRASENA = 'copias_externas_contrasena';
+export const ALERTA_COPIAS_COBERTURA = 'copias_externas_cobertura';
 
 const DEDUPE_ATRASO = 'system:copias-externas:atrasadas';
 const dedupeFallo = (id: string) => `system:copias-externas:fallida:${id}`;
@@ -783,6 +785,83 @@ function atrasoHoraria(estado: EstadoCopias | null): Atraso {
   };
 }
 
+
+const MARCA_CORREO_OBSERVADO = 'copiasExternas.correoHorariaObservada';
+const MARCA_RELOJ_COBERTURA = 'copiasExternas.relojCobertura';
+const MARCA_PRUEBA_FALLIDA = 'copiasExternas.pruebaRestauracionFallida';
+
+/** Las marcas de cada recorrido son independientes de la copia correcta diaria. */
+function avisarCobertura(lectura: Lectura<EstadoCopias>, ahora: number): void {
+  const estado = lectura.valor;
+  // Sin fichero no sabemos si la instalación se retiró: no borrar evidencia ni avisos de cobertura.
+  if (!estado) return;
+  const anterior = Number(getSetting(MARCA_CORREO_OBSERVADO));
+  const previo = Number.isFinite(anterior) && anterior > 0 ? anterior : null;
+  const cobertura = evaluarCoberturaCopias(estado, previo, ahora);
+  if (estado?.configuradas === false) setSetting(MARCA_CORREO_OBSERVADO, null);
+  else if (cobertura.observadoCorreo !== null && cobertura.observadoCorreo !== previo) {
+    setSetting(MARCA_CORREO_OBSERVADO, String(cobertura.observadoCorreo));
+  }
+  avisarAtraso({
+    ...cobertura.correo,
+    limiteMs: HORARIA_ATRASADA_MS,
+    marca: 'copiasExternas.avisoAtrasoCorreoHoraria',
+    marcaDesde: 'copiasExternas.correoHorariaDesde',
+    tipo: ALERTA_COPIAS_COBERTURA,
+    dedupe: 'system:copias-externas:correo-horaria-atrasada',
+    titulo: 'No consta una copia horaria reciente del correo',
+    mensaje: (fin) => fin !== null
+      ? `La última marca registrada del correo es del ${fechaUtc(fin)}, hace más de 3 horas. La copia de Skyway no acredita la del correo.`
+      : 'Se observaba una copia horaria del correo, pero ya no hay evidencia reciente verificable de ella.',
+    explicacion: 'Comprueba si Mailway sigue a cargo de este servidor y si su recorrido de copias se ejecuta. Si se trasladó o se retiró deliberadamente, revisa la configuración. No presupone pérdida de datos.',
+  }, lectura, ahora);
+  // Una fecha incoherente no sustituye la señal de atraso: el aviso de reloj explica la incertidumbre.
+  if (!cobertura.restauracion.fechaInvalida) avisarAtraso({
+    ...cobertura.restauracion,
+    limiteMs: RESTAURACION_ATRASADA_MS,
+    marca: 'copiasExternas.avisoAtrasoRestauracion',
+    marcaDesde: 'copiasExternas.restauracionDesde',
+    tipo: ALERTA_COPIAS_COBERTURA,
+    dedupe: 'system:copias-externas:prueba-restauracion-atrasada',
+    titulo: 'Prueba de restauración mensual sin evidencia reciente',
+    mensaje: (fin) => fin !== null
+      ? `La última prueba registrada fue el ${fechaUtc(fin)}, hace más de 35 días. Una copia diaria correcta no demuestra que pueda restaurarse.`
+      : 'No consta una prueba de restauración verificable desde que se observó la copia diaria activa, hace más de 35 días.',
+    explicacion: 'Comprueba la restauración de prueba del host y sus resultados. No se realizará ninguna restauración desde este aviso.',
+  }, lectura, ahora);
+  const dedupeReloj = 'system:copias-externas:reloj-cobertura';
+  if (cobertura.relojInvalido) {
+    if (!getSetting(MARCA_RELOJ_COBERTURA)) {
+      fireAlert({ severity: 'warning', type: ALERTA_COPIAS_COBERTURA, dedupeKey: dedupeReloj,
+        title: 'Reloj o marcas de cobertura de copias no verificables',
+        message: 'Hay una fecha de pausa, de copia horaria del correo o de prueba de restauración incoherente. No se cuenta como evidencia reciente.',
+        explanation: 'Revisa la sincronización de reloj y el estado que escribe el host.' });
+      setSetting(MARCA_RELOJ_COBERTURA, '1');
+    }
+  } else {
+    setSetting(MARCA_RELOJ_COBERTURA, null);
+    resolveAlertsByDedupe(dedupeReloj);
+  }
+  // El host ya avisa del fallo de la prueba; mantener además la señal en el panel
+  // sin duplicar envío por los canales externos.
+  const dedupePrueba = 'system:copias-externas:prueba-restauracion-fallida';
+  const anteriorFallo = getSetting(MARCA_PRUEBA_FALLIDA);
+  if (cobertura.restauracion.fallida) {
+    const episodio = String(cobertura.restauracion.fin);
+    if (anteriorFallo !== episodio) {
+      resolveAlertsByDedupe(dedupePrueba);
+      fireAlert({ severity: 'warning', type: ALERTA_COPIAS_COBERTURA, dedupeKey: dedupePrueba, quiet: true,
+        title: 'Última prueba de restauración fallida',
+        message: 'La última prueba de restauración registrada no terminó correctamente. Aunque la copia diaria esté al día, no consta recuperación comprobada.',
+        explanation: 'Revisa el resultado de la prueba del host y repítela en un entorno aislado con autorización.' });
+      setSetting(MARCA_PRUEBA_FALLIDA, episodio);
+    }
+  } else if (!cobertura.restauracion.programada || (cobertura.restauracion.fin !== null && estado?.ultimaPruebaRestauracion?.resultado === 'correcta')) {
+    setSetting(MARCA_PRUEBA_FALLIDA, null);
+    resolveAlertsByDedupe(dedupePrueba);
+  }
+}
+
 /**
  * Comprobación periódica (planificador): avisa en el panel, y por los canales
  * configurados, si la última copia externa ha fallado o si las copias se
@@ -797,5 +876,6 @@ export function comprobarCopiasExternas(ahora: Date = new Date()): 'success' | '
   if (lectura.ilegible) return 'failed';
   if (copiasInstaladas(lectura.valor)) avisarFallo(lectura.valor);
   for (const atraso of [atrasoDiaria(lectura.valor), atrasoHoraria(lectura.valor)]) avisarAtraso(atraso, lectura, ahora.getTime());
+  avisarCobertura(lectura, ahora.getTime());
   return copiasInstaladas(lectura.valor) ? 'success' : 'skipped';
 }
