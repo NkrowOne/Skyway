@@ -72,7 +72,7 @@ const FICHAS: readonly FichaError[] = [
   {
     codigo: 401,
     titulo: { grueso: 'Acceso', resto: 'restringido' },
-    texto: 'Esta página pide usuario y contraseña.',
+    texto: 'Esta página solicita usuario y contraseña.',
     acciones: 'solo-reintentar',
   },
   {

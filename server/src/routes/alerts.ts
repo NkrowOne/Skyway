@@ -13,6 +13,7 @@ import {
   resolveAlert,
 } from '../db';
 import { esFalloDelServidor } from '../deploy/diagnose';
+import { AVISOS_DE_TOKEN, conToken, exigeSesion } from '../sinsesion';
 import { AlertRow, UserRow } from '../types';
 
 /**
@@ -73,6 +74,8 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
     if (user.role !== 'admin' && (!alert.project_id || !canAccessProject(user, alert.project_id))) {
       return reply.code(403).send({ error: 'No tienes acceso a esta alerta' });
     }
+    // Lo que ha hecho un token no lo da por visto otro token.
+    if (conToken(req) && AVISOS_DE_TOKEN.has(alert.type)) return exigeSesion(reply, 'Cerrar este aviso');
     if (!resolveAlert(id)) return reply.code(404).send({ error: 'Alerta no encontrada o ya resuelta' });
     return { ok: true };
   });

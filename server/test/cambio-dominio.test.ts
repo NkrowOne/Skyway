@@ -11,7 +11,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   closeDb,
   createDeployment,
@@ -29,7 +29,6 @@ import {
   getProjectVars,
   getService,
   initDb,
-  insertApiToken,
   insertDomainMigration,
   insertMailwayLink,
   listAlerts,
@@ -59,7 +58,7 @@ import { appPasswordName } from '../src/mailconnect';
 import { MAILWAY_SETTING, projectExternalRef, resetMailwayCaches } from '../src/mailway';
 import { configuracionTraefikSkyway } from '../src/redirecciones';
 import type { GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { dnsFalso } from './dnsfake';
 import { MW_BASE, MW_TOKEN, fakeFetch, marcarListo, mw, vistaCambio } from './mailwayfake';
 
@@ -103,10 +102,8 @@ let memberHeaders: Record<string, string>;
 let member: UserRow;
 let workspaceId = '';
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 const admin = () => ({ cookie: adminCookie, ...SAME_ORIGIN });
@@ -191,10 +188,10 @@ beforeAll(async () => {
   resetMailwayCaches();
   const ws = createWorkspaceRow('Cliente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   workspaceId = ws.id;
-  ownerHeaders = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+  ownerHeaders = sesionDe(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   // El miembro opera los proyectos que se le asignen, pero no gestiona su estructura.
   member = createUser('member@example.com', hashPassword('contraseña1'), 'member', ws.id);
-  memberHeaders = bearerFor(member);
+  memberHeaders = sesionDe(member);
 });
 
 afterAll(async () => {
@@ -862,7 +859,7 @@ describe('arranque: seguir los despliegues que estaban en curso', () => {
 let propietarios = 0;
 function nuevoPropietario(): void {
   propietarios += 1;
-  ownerHeaders = bearerFor(createUser(`owner-${propietarios}@example.com`, hashPassword('contraseña1'), 'owner', workspaceId));
+  ownerHeaders = sesionDe(createUser(`owner-${propietarios}@example.com`, hashPassword('contraseña1'), 'owner', workspaceId));
 }
 
 describe('el estado en que queda Mailway tras un fallo decide el de Skyway', () => {
@@ -1259,7 +1256,7 @@ describe('arranque y módulo del correo', () => {
 
   it('con el módulo «Correo» desactivado, el plan lo dice en vez de «no está en Mailway»', async () => {
     const ws = createWorkspaceRow('Sin correo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) });
-    const owner = bearerFor(createUser('owner-sin-correo@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    const owner = sesionDe(createUser('owner-sin-correo@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     const proj = createProject('Sin correo', 'sin-correo', null, ws.id);
     createService(proj.id, 'Web', 'web', 'git', gitCfg(['www.sincorreo.es']));
     const r = await call('POST', `/api/projects/${proj.id}/domain-migrations/plan`, owner, { fromDomain: 'sincorreo.es', toDomain: 'sincorreo2.es' });

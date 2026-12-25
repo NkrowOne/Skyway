@@ -13,7 +13,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   closeDb,
   createProject,
@@ -24,7 +24,6 @@ import {
   getManagedEnv,
   getService,
   initDb,
-  insertApiToken,
   listAudit,
   listServices,
   setEnv,
@@ -41,7 +40,7 @@ import { mailTargets, mailVarsOf } from '../src/mailenv';
 import { parseManifest } from '../src/manifest';
 import { adviseNeeds, detectNeeds } from '../src/needs';
 import type { DetectedNeeds, GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -87,10 +86,8 @@ async function githubFetch(input: string | URL | Request, init: RequestInit = {}
 
 // ---------- utilidades ----------
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -192,14 +189,14 @@ beforeAll(async () => {
   const modules = JSON.stringify(['mail', 'domains', 'databases']);
   const wsA = createWorkspaceRow('Tienda', { cpu_cores: 64, memory_mb: 131072, modules_override: modules, max_services: 100 });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
-  ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
+  ownerA = sesionDe(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
   setUserProjects(member.id, [projA.id]);
-  memberA = bearerFor(member);
+  memberA = sesionDe(member);
 
   const wsB = createWorkspaceRow('Otro', { cpu_cores: 64, memory_mb: 131072, modules_override: modules });
   projB = createProject('Otro', 'otro', null, wsB.id);
-  ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
+  ownerB = sesionDe(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
   // Una base de OTRO proyecto: el plan de A no puede reutilizarla jamás.
   dbB = createService(projB.id, 'PostgreSQL', 'postgresql', 'database', { template: 'postgres', version: '16-alpine' });
   setEnv(dbB.id, { DATABASE_URL: 'postgresql://b' });
@@ -680,7 +677,7 @@ describe('plan de integraciones', () => {
   it('con la propiedad del dominio pendiente, el correo queda pendiente con su motivo', async () => {
     const ws = createWorkspaceRow('Pendiente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'databases']) });
     const proj = createProject('Pendiente', 'pendiente', null, ws.id);
-    const owner = bearerFor(createUser('owner-p@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    const owner = sesionDe(createUser('owner-p@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     expect((await call('POST', `/api/projects/${proj.id}/mail/link`, owner, { mode: 'create' })).status).toBe(201);
     mw.requireOwnership = true;
     try {
@@ -699,7 +696,7 @@ describe('plan de integraciones', () => {
   it('sin el módulo «Correo» el correo se bloquea, y sin «Bases de datos» la base', async () => {
     const ws = createWorkspaceRow('Sin módulos', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) });
     const proj = createProject('Sin módulos', 'sin-modulos', null, ws.id);
-    const owner = bearerFor(createUser('owner-s@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    const owner = sesionDe(createUser('owner-s@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     const svc = webService(proj, 'Web', { 'skyway.json': MANIFIESTO });
     const r = await call('POST', `/api/services/${svc.id}/integrations/apply`, owner, {});
     expect(r.status, r.raw).toBe(200);

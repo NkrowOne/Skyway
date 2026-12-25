@@ -220,7 +220,7 @@ describe('la tarea diaria', () => {
   });
 });
 
-it('solo la sesión del navegador del administrador lo ve, lo cuenta o lo activa', async () => {
+it('un token del administrador lo consulta; activarlo o desactivarlo, solo la sesión del navegador', async () => {
   const app = buildApp();
   await app.ready();
   const mismo = { 'sec-fetch-site': 'same-origin' };
@@ -231,8 +231,10 @@ it('solo la sesión del navegador del administrador lo ve, lo cuenta o lo activa
   const url = '/api/system/registros';
   for (const headers of [{}, { authorization: `Bearer ${token}` }]) {
     expect((await app.inject({ method: 'PUT', url, payload: { activo: false }, headers })).statusCode).toBeGreaterThanOrEqual(401);
-    expect((await app.inject({ method: 'POST', url: `${url}/contar`, headers })).statusCode).toBeGreaterThanOrEqual(401);
   }
+  expect((await app.inject({ method: 'POST', url: `${url}/contar` })).statusCode).toBe(401);
+  expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+  expect((await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } })).json()).toMatchObject({ activo: true });
   expect((await app.inject({ method: 'GET', url, headers: { cookie } })).json()).toMatchObject({ activo: true, dias: 90 });
   expect((await app.inject({ method: 'PUT', url, payload: { activo: false }, headers: { cookie, ...mismo } })).json().activo).toBe(false);
   expect([...RUTAS_GESTION].some((r) => r.includes('/system/registros'))).toBe(false);

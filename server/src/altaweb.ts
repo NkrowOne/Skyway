@@ -957,7 +957,7 @@ function perderNombre(a: AltaRow, motivo: keyof typeof NOMBRE_PERDIDO): void {
     preheader: 'El cliente elegirá otro nombre. Revisa la diferencia de precio.',
     heading: 'Un dominio con sobrecoste no se ha podido registrar',
     paragraphs: [
-      `El cliente pagó un sobrecoste por ${nombre}, que ${NOMBRE_PERDIDO[motivo]}. Le hemos pedido que elija otro nombre y ese importe se descontará del siguiente.`,
+      `El cliente pagó un sobrecoste por ${nombre}, que ${NOMBRE_PERDIDO[motivo]}. Le hemos solicitado que elija otro nombre y ese importe se descontará del siguiente.`,
       'Cuando elija, comprueba si hay que devolverle una diferencia y corrige la cuota anual del sobrecoste.',
     ],
     details: [...detallesAviso(a, `${nombre} ${NOMBRE_PERDIDO[motivo]}.`), { label: 'Sobrecoste pagado', value: `${fmtEur(a.sobrecoste_pagado_cents)} + IVA` }],
@@ -1387,7 +1387,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
       throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
     }
     const extra = fueraDelModelo(sinMarcosPermitidos(texto));
-    if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
+    if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: solicita su texto a Legal antes de publicarla.`, false);
   }
   // Las reseñas no cuentan todavía: el negocio elige su ficha con la web publicada (`rehacerCookies`).
   const cookies = cookiesDe(paginasHtml, aviso, false);
@@ -1447,7 +1447,7 @@ function cookiesDe(paginas: string[], aviso: DatosAviso, resenas: boolean): Ajus
     // Una profesión regulada es casi siempre sanitaria o jurídica: el mapa, solo con su botón, y nada más.
     return ajustesDeCookies(paginas, { delicada: aviso.profesion !== null, resenas });
   } catch (err) {
-    throw new FalloPaso(`El aviso de cookies de la web no se puede preparar: ${(err as Error).message}. Pide a Legal que lo revise.`, false);
+    throw new FalloPaso(`El aviso de cookies de la web no se puede preparar: ${(err as Error).message}. Solicita a Legal que lo revise.`, false);
   }
 }
 
@@ -2017,7 +2017,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está pedido.');
   actualizar(a.id, olvidarServidores(a));
   const extra = await conReserva(a, () => presupuestoExtra(getAlta(a.id)!, { label: producto.name, unitCents: producto.price_cents }));
-  evento(a.id, 'pago_extra', 'El cliente pide un dominio nuevo: enviado su presupuesto.');
+  evento(a.id, 'pago_extra', 'El cliente solicita un dominio nuevo: enviado su presupuesto.');
   return { alta: getAlta(a.id)!, presupuestoUrl: extra.url };
 }
 
@@ -2025,7 +2025,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
 // Administración
 // ---------------------------------------------------------------------------
 
-export async function reintentarAlta(altaId: string, motivo = 'Reintento pedido desde el panel.'): Promise<AltaRow> {
+export async function reintentarAlta(altaId: string, motivo = 'Reintento solicitado desde el panel.'): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   asegurarAbierta(a);
@@ -2280,7 +2280,7 @@ async function enviarImprescindible(a: AltaRow, correo: CorreoAlta, clave: strin
 
 const FRASE_AVISO = 'En la misma página, revisa la web y su «Aviso legal y privacidad»: contiene tus datos como titular y se publica en tu nombre.';
 /** Condiciones del presupuesto, punto 2. Confirmar el aviso publica la web: los ajustes se piden antes. */
-const RONDA_AJUSTES = 'El precio incluye una ronda de ajustes de textos, fotografías y horario antes de publicar. Para pedir cambios, responde a este correo con una sola lista. Confirma el aviso legal cuando los cambios estén hechos.';
+const RONDA_AJUSTES = 'El precio incluye una ronda de ajustes de textos, fotografías y horario antes de publicar. Para solicitar cambios, responde a este correo con una sola lista. Confirma el aviso legal cuando los cambios estén hechos.';
 
 /** La web solo espera a que el cliente revise su aviso legal. */
 async function correoAviso(a: AltaRow, recordatorio: boolean): Promise<void> {
@@ -2779,7 +2779,7 @@ async function avisarRespuesta(a: AltaRow, texto: string, otroRemitente = ''): P
       dominio
         ? 'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.'
         : a.estado === 'publicando'
-          ? 'Responde al cliente. Si pide ajustes, aplícalos antes de que confirme el aviso legal, porque la web se publica con esa confirmación.'
+          ? 'Responde al cliente. Si solicita ajustes, aplícalos antes de que confirme el aviso legal, porque la web se publica con esa confirmación.'
           : 'Responde desde el buzón de respuestas.',
       ...(otroRemitente ? ['La respuesta llega desde una dirección distinta de la del cliente. Comprueba la identidad del remitente antes de hacer cambios.'] : []),
       `**Respuesta${otroRemitente ? '' : ' del cliente'}:**\n${texto.slice(0, 1500)}`,

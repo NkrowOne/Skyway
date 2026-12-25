@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
+import { avisarSinSesion, diferencias, sesionOToken } from '../sinsesion';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
@@ -620,12 +621,14 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Actividad del libro (código, tipo y epígrafe). Fuera de `RUTAS_GESTION`: se
-  // cambia con la sesión de Skyway.
+  // cambia con la sesión de Skyway o con un token de la administración.
   app.get('/api/accounting/actividad', async () => ({ actividad: getActividad() }));
-  app.put('/api/accounting/actividad', { preHandler: requireSession }, async (req, reply) => {
+  app.put('/api/accounting/actividad', { preHandler: sesionOToken }, async (req, reply) => {
     const r = actividadSchema.safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa la actividad.', code: 'validation' });
+    const antes = getActividad();
     setActividad(r.data);
+    avisarSinSesion(req, 'Actividad del libro registro cambiada', diferencias({ ...antes }, { ...getActividad() }));
     audit(req, 'accounting_activity_updated', { type: 'system', id: 'accounting', detail: r.data.codigo ? `${r.data.codigo}${r.data.tipo} ${r.data.epigrafe}`.trim() : 'sin actividad' });
     return { actividad: getActividad() };
   });
@@ -647,22 +650,26 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     return { plazo };
   });
 
-  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: solo con la sesión de Skyway.
-  app.put('/api/accounting/plazos/:id', { preHandler: requireSession }, async (req, reply) => {
+  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: con la sesión de Skyway o un token de la administración.
+  app.put('/api/accounting/plazos/:id', { preHandler: sesionOToken }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const r = plazoSchema.safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa las fechas.', code: 'validation' });
+    const antes = listarPlazos(Number(/20\d{2}/.exec(id)?.[0] ?? 0)).find((p) => p.id === id);
     const cambio = cambiarPlazo(id, r.data);
     if (cambio === null) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
     if (typeof cambio === 'string') return reply.code(400).send({ error: cambio, code: 'validation' });
     audit(req, 'tax_deadline_updated', { type: 'system', id: 'accounting', detail: `${id}: ${cambio.desde} a ${cambio.hasta}` });
+    avisarSinSesion(req, `Plazo fiscal cambiado: ${id}`, antes ? diferencias(antes, cambio) : `${cambio.desde} a ${cambio.hasta}`);
     return { plazo: cambio };
   });
 
-  app.put('/api/accounting/regimen-iva', { preHandler: requireSession }, async (req, reply) => {
+  app.put('/api/accounting/regimen-iva', { preHandler: sesionOToken }, async (req, reply) => {
     const r = z.object({ regimen: z.enum(['trimestral', 'anual']) }).strict().safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: 'El régimen de IVA es trimestral o anual.', code: 'validation' });
+    const antes = getRegimenIva();
     setRegimenIva(r.data.regimen);
+    avisarSinSesion(req, 'Régimen de IVA cambiado', diferencias({ regimen: antes }, { regimen: r.data.regimen }));
     audit(req, 'tax_vat_period_updated', { type: 'system', id: 'accounting', detail: r.data.regimen });
     return { regimenIva: getRegimenIva() };
   });

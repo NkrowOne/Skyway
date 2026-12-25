@@ -189,7 +189,7 @@ export default function GithubAppPanel() {
         </div>
         <p className="mt-3 flex items-start gap-1.5 text-xs text-subtle">
           <Zap size={12} className="mt-px shrink-0 text-acc-soft" />
-          Solo pide permiso de lectura de los repositorios y el aviso de cada push. Skyway nunca envía cambios a GitHub.
+          Solo requiere permiso de lectura de los repositorios y el aviso de cada push. Skyway nunca envía cambios a GitHub.
         </p>
       </div>
     );

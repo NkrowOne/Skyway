@@ -283,7 +283,7 @@ export function crearPresupuestoDeOportunidad(
   const actual = presupuestosPorSlug(slug).get(slug);
   // El contrato ya aceptado y su historial no son una propuesta comercial nueva.
   if (actual?.status === 'accepted') return { quote: actual, creado: false };
-  if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha pedido la baja: no se le prepara ningún presupuesto.');
+  if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha solicitado la baja: no se le prepara ningún presupuesto.');
   if (actual && vivo(actual)) return { quote: actual, creado: false };
   const activos = listProducts(false).filter((p) => p.active);
   const soloCorreo = opciones.oferta === 'correo';

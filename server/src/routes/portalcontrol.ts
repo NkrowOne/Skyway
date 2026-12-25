@@ -53,7 +53,7 @@ const limiteTraslado = rateLimit({
   windowMs: 24 * HORA_MS,
   key: (req) => `traslado:${idDe(req.params)}`,
   code: 'rate_limited',
-  message: 'Ya has pedido este código varias veces hoy. Revisa el correo del titular del dominio, también la carpeta de correo no deseado.',
+  message: 'Ya has solicitado este código varias veces hoy. Revisa el correo del titular del dominio, también la carpeta de correo no deseado.',
 });
 
 const limiteTraer = rateLimit({ max: 5, windowMs: 24 * HORA_MS, key: (req) => `traer:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
