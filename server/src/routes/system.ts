@@ -4,7 +4,7 @@ import { spawn } from 'child_process';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
-import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { currentUser, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { config } from '../config';
 import { getProject, getSetting, setSetting } from '../db';
@@ -22,6 +22,7 @@ import { esIpv6Publicable } from '../domains';
 import { aplicarAislamiento, estadoAislamiento, MigracionEnCurso, revisarAislamiento } from '../aislamientored';
 import { aislamientoActivo, conciliarYAnotar, fijarAislamiento, fijarProyectosElegidos, proyectosElegidos } from '../redesborde';
 import { domainSchema } from './services';
+import { registroScheduler } from '../schedulerregistro';
 import {
   SYSTEM_BACKUP_RETENTION,
   createSystemBackup,
@@ -81,6 +82,9 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       espera: enEspera(),
       ...(currentUser(req)?.role === 'admin' ? { dataDir: config.dataDir } : {}),
     }));
+
+    // Diagnóstico del servidor, no de un proyecto ni de una cuenta.
+    secured.get('/api/system/scheduler', { preHandler: requireAdminSinGestion }, async () => registroScheduler.resumen());
 
     /** Desglose de lo que ocupa Docker (imágenes, contenedores, volúmenes, caché). */
     secured.get('/api/system/docker-usage', { preHandler: requireAdmin }, async (_req, reply) => {
