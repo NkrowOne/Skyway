@@ -339,6 +339,7 @@ describe('envío por SMTP y registro', () => {
     expect(r.json.items).toMatchObject([{ error: 'La dirección de destino no existe.', errorOriginal: original }]);
 
     expect(motivoDeEnvio('452 4.2.2 Mailbox full')).toBe('El buzón de destino está lleno.');
+    expect(motivoDeEnvio('452 4.2.2 Mailbox full', true)).toBe('el buzón de destino está lleno.');
     expect(motivoDeEnvio('No se ha podido conectar con Mailway (UND_ERR_CONNECT_TIMEOUT).')).toBe('No se ha podido conectar con Mailway.');
     // Lo que no se reconoce queda igual: es la única pista.
     for (const otro of ['Contraseña rechazada', 'Mailway ha rechazado la clave de envío (401).', '451 4.4.5 Rate limit exceeded (IP 192.0.2.5)']) expect(motivoDeEnvio(otro)).toBe(otro);

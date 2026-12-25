@@ -1414,7 +1414,7 @@ function anotarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
         type: 'stripe_pago_huerfano',
         title: 'Cobro de Stripe sin factura asociada',
         message: 'Stripe ha cobrado un pago que no corresponde a ninguna factura de Skyway.',
-        explanation: `Puede ser de una factura eliminada o ajeno a Skyway. Revísalo en el panel de Stripe. ${enStripe}`,
+        explanation: `Puede corresponder a una factura eliminada o ser ajeno a Skyway. Revísalo en el panel de Stripe. ${enStripe}`,
         dedupeKey: `stripe:huerfano:${sessionId}`,
       });
       break;

@@ -445,11 +445,11 @@ export function diagnose(error: string | null, logs: string): Diagnosis | null {
 export function explainExitCode(code: number | null): string {
   switch (code) {
     case 137:
-      return 'Lo habitual es que se haya quedado sin memoria (código 137). Aumenta su límite de RAM o reduce el consumo.';
+      return 'Probablemente la aplicación se ha quedado sin memoria (código 137). Aumenta el límite de RAM o reduce el consumo.';
     case 139:
-      return 'La aplicación ha accedido a memoria que no le corresponde (código 139). Suele deberse a un error suyo o a una dependencia incompatible.';
+      return 'La aplicación ha accedido a memoria que no le corresponde (código 139). Suele deberse a un error de la propia aplicación o a una dependencia incompatible.';
     case 143:
-      return 'Otro programa lo ha detenido (código 143). Por ejemplo, un reinicio de Docker.';
+      return 'El sistema ha detenido la aplicación (código 143), por ejemplo al reiniciar Docker.';
     case 126:
       return 'El comando de arranque no se puede ejecutar (código 126). Revisa sus permisos y su formato.';
     case 127:

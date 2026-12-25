@@ -687,7 +687,7 @@ function anotarResultado(msg: BrandMail, res: ResultadoBrandMail): void {
       return;
     }
     // El motivo del servidor de correo suele repetir la dirección del destinatario: no se copia en la alerta.
-    const motivo = unaLinea(motivoDeEnvio(res.error), 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
+    const motivo = unaLinea(motivoDeEnvio(res.error, !!ws), 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
     const alerta = {
       severity: 'warning' as const,
       // El prefijo `portal_` lo marca como aviso interno (`esAvisoInterno`): el cliente no lo ve.

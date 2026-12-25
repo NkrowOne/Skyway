@@ -248,10 +248,12 @@ const MOTIVOS_DE_ENTREGA: readonly (readonly [RegExp, string])[] = [
 /**
  * El motivo de un envío fallido como lo lee una persona: el servidor de correo contesta en inglés y con
  * códigos. Lo que no se reconoce queda igual, sin el código de red. El original sigue en `mail_log`.
+ * Detrás de dos puntos, el motivo reconocido va en minúscula.
  */
-export function motivoDeEnvio(error: string): string {
+export function motivoDeEnvio(error: string, trasDosPuntos = false): string {
   const conocido = MOTIVOS_DE_ENTREGA.find(([patron]) => patron.test(error));
-  return conocido ? conocido[1] : error.replace(/\s*\((?:UND_ERR_[A-Z_]+|E[A-Z_]{4,})\)/, '');
+  if (!conocido) return error.replace(/\s*\((?:UND_ERR_[A-Z_]+|E[A-Z_]{4,})\)/, '');
+  return trasDosPuntos ? conocido[1].charAt(0).toLowerCase() + conocido[1].slice(1) : conocido[1];
 }
 
 export interface MailLogItem {

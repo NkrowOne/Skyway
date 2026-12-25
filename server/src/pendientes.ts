@@ -927,7 +927,7 @@ function recogerCorreo(ahora: number): Borrador[] {
       detalle:
         // Con el correo en marcha, el número ya está en el título: aquí va solo el plazo.
         (parado ? `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` : `En los últimos ${DIAS_CORREO_FALLIDO} días. `) +
-        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(motivoDeEnvio(ultimoFallo.error), 140)}` : '.'}` : ''),
+        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(motivoDeEnvio(ultimoFallo.error, true), 140)}` : '.'}` : ''),
       cuenta: null,
       enlace: '/settings#correo',
       accion: 'Ver los envíos',

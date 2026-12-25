@@ -209,7 +209,7 @@ export async function tick(): Promise<void> {
             serviceId: service.id,
             title: `Bucle de reinicios: ${service.name}${replicaTag}`,
             message: `«${service.name}»${replicaTag}, del proyecto «${project.name}», se ha reiniciado ${restartDelta} veces en los últimos 10 minutos.`,
-            explanation: `${runtime.exitCode === null ? '' : `${explainExitCode(runtime.exitCode)} `}En la pestaña «Logs» del servicio se ve lo que ocurre justo antes de cada reinicio.`,
+            explanation: `${runtime.exitCode === null ? '' : `${explainExitCode(runtime.exitCode)} `}La pestaña «Logs» del servicio muestra el error anterior a cada reinicio.`,
             dedupe: true,
           });
         }

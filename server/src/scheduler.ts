@@ -99,7 +99,7 @@ export async function systemBackupTick(now: Date): Promise<void> {
       severity: 'warning',
       type: 'system_backup_failed',
       title: 'Copia de seguridad del panel fallida',
-      message: `No se ha podido hacer la copia diaria de la base de datos de Skyway: ${(err?.message || err).toString().slice(0, 300)}`,
+      message: `No se ha podido crear la copia diaria de la base de datos de Skyway: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
         'Sin ella, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. La causa habitual es el disco lleno. Puedes repetirla en Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
@@ -286,9 +286,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
           type: 'backup_failed',
           serviceId: service.id,
           title: `Copia de seguridad fallida: ${service.name}`,
-          message: `No se ha podido hacer la copia ${schedule === 'daily' ? 'diaria' : 'semanal'} de «${service.name}», del proyecto «${project.name}»: ${(err?.message || err).toString().slice(0, 300)}`,
+          message: `No se ha podido crear la copia ${schedule === 'daily' ? 'diaria' : 'semanal'} de «${service.name}», del proyecto «${project.name}»: ${(err?.message || err).toString().slice(0, 300)}`,
           explanation:
-            'Se vuelve a intentar cada 10 minutos. Las causas habituales son la base de datos parada o el disco lleno. Puedes hacer una copia manual en la pestaña «Backups» del servicio.',
+            'Se vuelve a intentar cada 10 minutos. Las causas habituales son la base de datos parada o el disco lleno. Puedes crear una copia manual en la pestaña «Backups» del servicio.',
           dedupe: true,
         });
       }

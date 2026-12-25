@@ -205,7 +205,7 @@ describe('servicios interrumpidos', () => {
     expect(abiertas('crash_loop')).toMatchObject([
       {
         message: `«${s.name}», del proyecto «Proyecto ${n}», se ha reiniciado 5 veces en los últimos 10 minutos.`,
-        explanation: 'Lo habitual es que se haya quedado sin memoria (código 137). Aumenta su límite de RAM o reduce el consumo. En la pestaña «Logs» del servicio se ve lo que ocurre justo antes de cada reinicio.',
+        explanation: 'Probablemente la aplicación se ha quedado sin memoria (código 137). Aumenta el límite de RAM o reduce el consumo. La pestaña «Logs» del servicio muestra el error anterior a cada reinicio.',
       },
     ]);
   });
