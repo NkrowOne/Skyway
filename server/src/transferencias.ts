@@ -271,15 +271,19 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
     else fireAlert(base);
   };
 
-  const moneda = (objetivos[0].factura?.currency ?? objetivos[0].presupuesto?.currency ?? 'EUR').toUpperCase();
-  if (m.moneda !== moneda) {
+  // Un ingreso solo puede liquidar documentos expresados en su propia moneda.
+  // Verificar el conjunto antes de sumar importes o marcar cualquier cobro.
+  const moneda = m.moneda.trim().toUpperCase();
+  const monedas = objetivos.map((o) => (o.factura?.currency ?? o.presupuesto?.currency ?? '').trim().toUpperCase());
+  if (!/^[A-Z]{3}$/.test(moneda) || monedas.some((divisa) => divisa !== moneda)) {
+    const documentos = objetivos.map((o, i) => `${o.numero} (${monedas[i] || 'sin moneda'})`).join(', ');
     alertar(
       'qonto_otra_moneda',
       'Transferencia en otra moneda',
-      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${nombres}, en ${moneda}).`,
-      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
+      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${documentos}).`,
+      'No se ha marcado nada como cobrado. Comprueba en Qonto la moneda de todos los documentos y concilia manualmente si corresponde.',
     );
-    return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+    return guardar(m, 'otra_moneda', `${moneda || 'sin moneda'} frente a ${[...new Set(monedas)].join(', ')}`, []);
   }
 
   const devueltas = objetivos.map((o) => devueltaAntesDeLeerla(o, m));
