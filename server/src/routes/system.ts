@@ -4,7 +4,7 @@ import { spawn } from 'child_process';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
-import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { currentUser, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { config } from '../config';
 import { getProject, getSetting, setSetting } from '../db';
@@ -22,6 +22,7 @@ import { esIpv6Publicable } from '../domains';
 import { aplicarAislamiento, estadoAislamiento, MigracionEnCurso, revisarAislamiento } from '../aislamientored';
 import { aislamientoActivo, conciliarYAnotar, fijarAislamiento, fijarProyectosElegidos, proyectosElegidos } from '../redesborde';
 import { domainSchema } from './services';
+import { registroScheduler } from '../schedulerregistro';
 import {
   SYSTEM_BACKUP_RETENTION,
   createSystemBackup,
@@ -58,6 +59,18 @@ const HOST_CPUS = os.cpus().length;
 export async function systemRoutes(app: FastifyInstance): Promise<void> {
   // `instancia` y `enEspera`: así sabe un servidor si es él quien atiende el nombre del panel (`esperavigia.ts`).
   app.get('/api/health', async () => ({ ok: true, name: 'skyway', version: config.version, instancia: INSTANCIA, enEspera: enEspera() !== null }));
+
+  // Resumen de tareas conocidas: la consulta no adquiere identidad administrativa.
+  app.get('/api/system/scheduler', { preHandler: async (req, reply) => {
+    if (req.agente?.perfil === 'consulta') {
+      if (req.url.includes('?')) reply.code(403).send({ error: 'Esta consulta no admite parámetros' });
+      return;
+    }
+    await requireAdminSinGestion(req, reply);
+  } }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return registroScheduler.resumen();
+  });
 
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);

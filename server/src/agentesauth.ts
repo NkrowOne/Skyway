@@ -132,6 +132,7 @@ export type PerfilAgente = (typeof PERFILES_AGENTES)[number];
 // las rutas de las claves de operación, ni abre el inventario de administración.
 const RUTAS_SOLO_CONSULTA = {
   'GET /api/ai/gateway/lifecycle/summary': 'nadie',
+  'GET /api/system/scheduler': 'nadie',
 } as const satisfies Record<string, ClaseRuta>;
 const mapaConsulta = { ...RUTAS_AGENTES, ...RUTAS_SOLO_CONSULTA };
 
@@ -167,6 +168,7 @@ export const RUTAS_CONSULTA = [
   'GET /api/agentes/actividad',
   'GET /api/agentes/encargos',
   'GET /api/ai/gateway/lifecycle/summary',
+  'GET /api/system/scheduler',
 ] as const satisfies readonly Extract<keyof typeof mapaConsulta, `GET ${string}`>[];
 const rutasConsulta: Readonly<Record<string, ClaseRuta>> = Object.fromEntries(RUTAS_CONSULTA.map((r) => [r, mapaConsulta[r]]));
 
