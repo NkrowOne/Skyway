@@ -324,6 +324,12 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
       </div>
 
       <div className="grid gap-5 px-5 py-4">
+        {r.presupuestoCorreoAuto && (
+          <div className="rounded-lg border border-line p-3 text-sm">
+            <p className="font-medium">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Borrador automático, sin enviar' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'Comprobando catálogo y capacidad' : 'Preparar presupuesto personalizado'}</p>
+            <p className="mt-1 text-subtle">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Revisa la identidad y las condiciones; puedes editar conceptos, cantidades, precios e IVA antes de enviar.' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'También puedes empezar un presupuesto manual; no se duplicará.' : 'La solicitud conserva todas las preferencias. Comprueba los datos y prepara o revisa el presupuesto libremente.'}</p>
+          </div>
+        )}
         <dl className="grid gap-3 sm:grid-cols-2">
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Nombre</dt>

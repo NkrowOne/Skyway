@@ -16,7 +16,7 @@ import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequ
 import { QuoteError } from '../quotes';
 import { negocioErrorHandler, parseBody } from './quotes';
 import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
-import { getProduct, getWorkspace } from '../db';
+import { getProduct, getWorkspace, negocioAll, transaction } from '../db';
 import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
 
@@ -87,41 +87,57 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
   // Crea un presupuesto en borrador con los datos de la solicitud. Si ya tiene
   // uno vivo, lo devuelve (pulsar dos veces no crea dos presupuestos).
   app.post('/api/requests/:id/quote', async (req, reply) => {
-    const r = load((req.params as { id: string }).id);
-    const existente = r.quoteId ? getQuote(r.quoteId) : null;
-    if (existente && existente.status !== 'cancelled') return { quote: quoteAdminView(existente), created: false };
-    const u = currentUser(req);
-    const settings = getQuoteSettings();
-    // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como
-    // líneas; lo que ya no se puede presupuestar se queda fuera y se anota.
-    const { lines, omitidos } = linesFromRequest(r);
-    const q = createQuote(
-      {
-        workspaceId: r.workspaceId,
-        requestId: r.id,
-        customerName: (r.company || r.name).slice(0, 160),
-        contactName: r.name.slice(0, 120),
-        email: r.email,
-        phone: r.phone.slice(0, 40),
-        title: (r.subject || 'Presupuesto').slice(0, 160),
-        intro: settings.defaultIntro,
-        terms: settings.defaultTerms,
-        notesInternal: [
-          `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
-          omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 4000),
-        lines,
-      },
-      u ? `admin:${u.email}` : 'admin',
-      u?.id ?? null,
-    );
-    linkRequestQuote(r.id, q.id);
-    audit(req, 'request_quote_created', { type: 'request', id: r.id, detail: q.number });
-    reply.code(201);
-    return { quote: quoteAdminView(q), created: true };
+    const result = transaction(() => {
+      const r = load((req.params as { id: string }).id);
+      // El enlace puede haber quedado desactualizado. No elegir entre varios documentos.
+      const linked = r.quoteId ? getQuote(r.quoteId) : null;
+      const conflict = () => new QuoteError(409, 'request_quote_conflict', 'Revisa la vinculación de la solicitud antes de crear otro presupuesto.');
+      if (r.quoteId && (!linked || linked.request_id !== r.id || (r.workspaceId && linked.workspace_id !== r.workspaceId))) throw conflict();
+      if (linked && linked.status !== 'cancelled') return { quote: linked, created: false };
+      const prior = negocioAll<{ id: string }>("SELECT id FROM quotes WHERE request_id = ? AND status <> 'cancelled' LIMIT 2", r.id);
+      if (prior.length > 1) throw conflict();
+      if (prior.length === 1) {
+        const previous = getQuote(prior[0].id);
+        if (!previous || (r.workspaceId && previous.workspace_id !== r.workspaceId)) throw conflict();
+        linkRequestQuote(r.id, previous.id);
+        return { quote: previous, created: false };
+      }
+      const u = currentUser(req);
+      const settings = getQuoteSettings();
+      // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como
+      // líneas; lo que ya no se puede presupuestar se queda fuera y se anota.
+      const { lines, omitidos } = linesFromRequest(r);
+      const q = createQuote(
+        {
+          workspaceId: r.workspaceId,
+          requestId: r.id,
+          customerName: (r.company || r.name).slice(0, 160),
+          contactName: r.name.slice(0, 120),
+          email: r.email,
+          phone: r.phone.slice(0, 40),
+          title: (r.subject || 'Presupuesto').slice(0, 160),
+          intro: settings.defaultIntro,
+          terms: settings.defaultTerms,
+          notesInternal: [
+            `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
+            omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 4000),
+          lines,
+        },
+        u ? `admin:${u.email}` : 'admin',
+        u?.id ?? null,
+      );
+      linkRequestQuote(r.id, q.id);
+      return { quote: q, created: true };
+    });
+    if (result.created) {
+      audit(req, 'request_quote_created', { type: 'request', id: result.quote.request_id!, detail: result.quote.number });
+      reply.code(201);
+    }
+    return { quote: quoteAdminView(result.quote), created: result.created };
   });
 }
 
