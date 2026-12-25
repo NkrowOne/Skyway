@@ -46,6 +46,10 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   audit_log: ['se_conserva', '12 meses, por seguridad'],
   workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],
   gastos: ['se_conserva', '6 años (art. 30 del Código de Comercio); la cuenta, solo por su código'],
+  tarjetas_guardadas: ['se_conserva', '5 años desde el fin del contrato: prueba del permiso para cobrar con su tarjeta. La tarjeta se elimina en Stripe'],
+  avisos_renovacion: ['se_conserva', 'Fechas e importes de los avisos, sin destinatario'],
+  cobros_tarjeta: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
+  cuotas_vigentes: ['se_conserva', 'Precio de cada cuota, sin datos personales'],
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   minutos_cargos: ['se_conserva', 'Meses y tramos de los cargos por cambios, sin datos personales'],
@@ -83,7 +87,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
 export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'id', 'workspace_id', 'quote_id', 'propuesta_slug', 'modo', 'estado', 'dominio', 'token_hash', 'extra_quote_id', 'registrador',
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
-  'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
+  'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at', 'revisada_at', 'revisada_por', 'revisada_huella',
   'primeros_pasos', 'primeros_pasos_at', 'web_at', 'cookies_pendiente', 'dns_web_at', 'publicando_at', 'retraso_avisado_at', 'retraso_cliente_at', 'sobrecoste_pagado_cents',
   'zona_id', 'zona_pedida', 'servidores_at', 'correo_cambio_at',
 ];

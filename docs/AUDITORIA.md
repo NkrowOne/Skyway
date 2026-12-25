@@ -332,7 +332,7 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   fusionan solos los PR de Dependabot de los grupos de parches (`parches-…`,
   `seguridad-…`), con todas las comprobaciones del commit en verde y la rama al
   día con `main`, de modo que lo fusionado es exactamente lo que probó la CI;
-  las versiones menores y mayores las revisa una persona. El flujo con permiso
+  las demás versiones menores y las mayores las revisa una persona. El flujo con permiso
   de escritura se dispara por `workflow_run` (corre el código de `main`, no el
   del PR), solo usa `gh`, nunca descarga ni ejecuta el código del PR y recibe
   los datos del evento por variables de entorno, sin interpolarlos en el script.

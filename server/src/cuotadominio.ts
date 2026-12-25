@@ -16,7 +16,8 @@ import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
 import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
 import { parseProvision } from './provision';
-import { LineDraft, applyAccountDiscount, computeTotals, legalMention } from './routes/billing';
+import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from './cuotavigente';
+import { LineDraft, applyAccountDiscount, avisarSubidaRetenida, computeTotals, legalMention } from './routes/billing';
 import type { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { safeParse } from './util';
 
@@ -197,6 +198,7 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   const facturas = negocioAll<{ lines: string }>('SELECT lines FROM workspace_invoices WHERE workspace_id = ?', ws.id).map(lineasDe);
   const lineas: LineDraft[] = [];
   let moneda = '';
+  const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   for (const c of cuotas) {
     if (c.status !== 'active' || estaIncluida(c)) continue;
     const d = dominios.get(c.id);
@@ -208,20 +210,24 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;
     moneda ||= c.currency.toUpperCase();
     if (c.currency.toUpperCase() !== moneda) continue;
+    // Una subida que no se avisó 30 días antes de esta factura no se cobra este año.
+    const r = precioDeRenovacion(c, precioDeHoy(c, c.price_cents, descuento), vence, limite - FACTURA_DOMINIO_DIAS * DAY);
+    anotarPrecioFacturado(c.id, r.unitCents);
+    if (r.retenido) avisarSubidaRetenida(ws.id, c.producto);
     lineas.push({
       label: `${c.producto}${d ? `: ${d.dominio}` : ''} (anual)`.slice(0, 120),
       kind: 'subscription',
       qty: c.qty,
-      unitCents: c.unit_cents ?? c.price_cents,
+      unitCents: r.retenido ? r.unitCents : (c.unit_cents ?? c.price_cents),
       taxRate: c.tax_exempt ? 0 : c.tax_rate,
       irpfRate: c.irpf_rate || 0,
       annualFee: { subscriptionId: c.id, dueAt: vence, domain: true },
-      discountable: c.unit_cents === null,
+      discountable: c.unit_cents === null && !r.retenido,
     });
   }
   if (lineas.length === 0) return null;
   const profile = getBillingProfile();
-  applyAccountDiscount(lineas, ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0, profile.defaultIrpfRate);
+  applyAccountDiscount(lineas, descuento, profile.defaultIrpfRate);
   const t = computeTotals(lineas, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
   // Sin periodo propio y nunca en el ancla de la cuenta: el ciclo mensual lo daría por facturado.
   const inicio = nowMs === ws.last_billed_period_end ? nowMs + 1 : nowMs;

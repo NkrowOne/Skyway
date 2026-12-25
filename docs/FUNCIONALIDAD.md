@@ -117,6 +117,13 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  tarjetaguardada.ts    tarjeta que el cliente guarda para las renovaciones: permiso, qué tarjeta es y cómo se quita (§6.11.2)
+  avisorenovacion.ts    correo 30 días antes de cobrar una renovación o de subir su precio (§6.11.2)
+  cuotascobrables.ts    qué cuotas anuales se van a renovar, cuándo y por cuánto
+  cuotavigente.ts       el precio que conoce el cliente: una subida sin avisar a tiempo no se cobra ese año
+  cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
+  cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
+  condicionesrenovacion.ts  cláusulas de cobro automático y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -4766,6 +4773,18 @@ seguir: repetir no duplica nada.
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
   Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
   Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
+- **Revisión antes de publicar**: la maqueta que se envía a un negocio solo pasa por
+  diseño y por las comprobaciones automáticas, así que un alta cobrada **no publica la
+  web** hasta que consta su revisión completa (`POST /api/altas-web/:id/revisada`,
+  panel o token de administración). El dominio, el DNS, los buzones y los correos al
+  cliente no esperan; su página dice que la web está en preparación (`enRevision`).
+  La ficha del alta da `maquetaHuella`; si la marca la envía (`{huella}`) y la maqueta
+  ya es otra, se rechaza con `maqueta_cambiada`. Queda registrado quién la marcó (la
+  persona o el token).
+  La marca va atada a los ficheros de la maqueta (`revisada_huella`): si cambian antes
+  de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
+  cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
+  plazo. La espera no cuenta como retraso.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
@@ -4800,7 +4819,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
@@ -4953,6 +4972,60 @@ Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_t
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started|recreated`,
 `dunning_cut_failed`.
+
+#### 6.11.2 Renovación con la tarjeta guardada (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`)
+
+Decisión de Eduardo y textos de Legal del 25-12-2026. Sin suscripciones de
+Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
+`billing.cardRenewal`, apagado de fábrica; pide correo saliente, Stripe y un buzón de clientes conectado.
+Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
+
+1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
+   `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
+   persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
+   constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
+   cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera
+   guardando en ese momento. El alcance del permiso (`solo_dominios`) se guarda con él.
+2. **Aviso** (`avisos_renovacion`), entre 45 y 30 días antes: importe con IVA,
+   día del cargo, tarjeta y cómo darse de baja. Sale aunque «Recordar las
+   renovaciones anuales» esté apagado, porque es una condición del contrato. Uno
+   por fecha y tarjeta; el dominio, aparte. Un correo sin confirmar o devuelto
+   cuenta como no enviado: el devuelto se repite cuando cambia la dirección de
+   facturación. Si el cliente cambia de tarjeta, la nueva lleva su propio aviso,
+   también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
+   30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
+   enlace.
+3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
+   enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
+   anterior y se avisa a la administración. Una rebaja se aplica siempre.
+4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
+   factura. Solo si cada línea es una renovación avisada y el importe no supera
+   el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene
+   y el cliente recibe cómo pagarla. Con una baja pedida o la cuota cancelada
+   también se retiene, y lo mira una persona: al cliente no se le escribe. Cuenta lo
+   que el cliente envía en «Gestionar mi contrato» desde ese momento, sin esperar a que
+   se tramite: finalizar; no renovar esa cuota; no renovar el plan, el correo o la IA (toda
+   la cuenta); y trasladar un dominio (sus dominios). También si la solicitud está ya
+   cerrada y la cuota sigue activa: cerrarla no prueba que haya cambiado de idea. Solo las
+   del último año. Con una pedida antes del aviso, no se anuncia el cobro. El cobro
+   **espera** mientras haya una transferencia sin resolver, el banco sin leer, un correo de
+   esa cuenta sin atender (el aviso se contesta al buzón de clientes, y `cuentas` dice de
+   quién es) o ese buzón lleve dos horas sin leerse; a los 15 días de la fecha
+   avisada ya no se cobra. Quien conteste desde una dirección que no consta en la cuenta
+   no se reconoce: ese mensaje lo ve una persona como cualquier otro. El intento se
+   guarda antes de pedirlo: tras un reinicio se pregunta a Stripe y solo se repite
+   si no lo tiene y todo sigue como cuando se avisó. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
+5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
+   con el enlace al Área de clientes y la regla de impago espera 7 días.
+
+Límite: en una cuenta con cuota mensual o plan, la renovación va en la factura
+del mes, y la tarjeta no se puede usar para consumos (Legal). En ellas solo se
+cobra así el dominio, que tiene factura propia, y la casilla habla de
+«tus dominios».
+
+Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
+`card_removed`, `renewal_notice_sent|failed`, `card_charged`,
+`card_charge_failed`, `card_charge_held`, `card_charge_error`.
 
 **Buzones casi llenos** (`avisosbuzon.ts`, `billing.emailOnMailboxFull`, apagado
 por defecto; Contabilidad → Ajustes → «Avisar de los buzones casi llenos»). Cada
@@ -7102,9 +7175,9 @@ misma vuelta atrás. Dependabot (`.github/dependabot.yml`) abre cada semana, por
 ecosistema, un PR con los parches (`x.y.Z`) agrupados (`parches-npm`,
 `parches-imagenes` del `Dockerfile`, `parches-compose` de `docker-compose.yml`,
 `parches-acciones`) y, con las alertas de seguridad de npm, otro con las
-correcciones que son parche (`seguridad-npm`). Cada ecosistema tiene su día
+correcciones que son parche o versión menor (`seguridad-npm`). Cada ecosistema tiene su día
 (de lunes a jueves, a las 04:00, hora de Madrid), para que no haya dos PR de
-parches abiertos a la vez. Las versiones menores y mayores llegan en PR sueltos
+parches abiertos a la vez. Las demás versiones menores llegan en PR sueltos
 que revisa una persona; un salto mayor de las imágenes (Node 24, Traefik 4) ni
 siquiera se propone. Las imágenes llevan versión exacta
 (`node:22.24.0-alpine` en las tres etapas del `Dockerfile`, `traefik:v3.7.20`
@@ -7116,8 +7189,9 @@ sería sin pasar por la CI.
 la CI de un PR (`workflow_run`) cuya rama empieza por `dependabot/`, el flujo,
 solo con `gh` y sin descargar ni ejecutar el código del PR, busca el único PR
 abierto desde esa rama en el propio repositorio y exige: que su autor sea
-Dependabot (`app/dependabot`), que vaya contra la rama principal y que su
-último commit sea el que probó la CI; que el título sea de un grupo
+Dependabot (`app/dependabot`), que vaya contra la rama principal, que su
+último commit sea el que probó la CI y que todos sus commits sean de Dependabot
+y estén firmados por GitHub; que el título sea de un grupo
 `parches-…` o `seguridad-…` y que no modifique `.github/workflows` (GitHub no
 deja que el token de un flujo lo haga, así que los parches de las acciones de
 la CI, que no llegan al servidor, los fusiona una persona); que todas las

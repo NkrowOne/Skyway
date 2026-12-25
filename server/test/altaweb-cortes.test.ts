@@ -159,6 +159,8 @@ async function cliente(conDominio: boolean, nombre?: string): Promise<{ altaId: 
   expect((await post(`/api/quotes/${id}/paid`, admin)).status).toBe(200);
   await runProvisionJobs({ force: true });
   const alta = listAltas().find((a) => a.quote_id === id)!;
+  // La revisión completa: sin ella el alta no publica la web.
+  expect((await post(`/api/altas-web/${alta.id}/revisada`, admin)).status).toBe(200);
   const token = smtp.enviados.filter((m) => m.to === email).map((m) => /\/dominio\/([A-Za-z0-9_-]{43})/.exec(m.html)?.[1]).find(Boolean)!;
   expect(token).toBeTruthy();
   const aviso = await post(`/api/portal/altas/${token}/aviso`, portal, { domicilio: 'Calle Mayor 1, 28001 Madrid', registrales: 'Registro Mercantil de Madrid, tomo 1, folio 2, hoja M-3', autorizada: false, regulada: false });

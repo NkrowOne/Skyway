@@ -1,0 +1,271 @@
+/**
+ * Tarjeta que el cliente guarda para las renovaciones anuales: su permiso, qué
+ * tarjeta es y cómo se quita. El número lo tiene Stripe; aquí, solo la marca, las
+ * cuatro últimas cifras y la caducidad.
+ *
+ * La tarjeta nace `pendiente` con la sesión de Checkout en la que el cliente
+ * marcó la casilla. Al completarse pasa a `por_leer` (el dinero ya está
+ * conciliado: leerla puede esperar) y, leída, a `activa`. Lo que un reinicio deje
+ * a medias lo retoma `tarjetasTick`.
+ *
+ * Sin dependencias de la facturación, que lo usa al conciliar un cobro.
+ */
+import { auditSystem } from './audit';
+import { getBillingAutomation } from './billingsettings';
+import { getStripeKeyMode, getStripeSecretKey, stripeDisponible } from './company';
+import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction, trasGuardar } from './db';
+import { finDeContrato } from './legal';
+import { quitarTarjetaDeStripe, tarjetaDeSesion } from './stripe';
+import { id as newId } from './util';
+
+const HORA = 3_600_000;
+/** Una sesión de Checkout caduca a las 24 horas: después, lo que siga pendiente se pregunta. */
+const PREGUNTAR_TRAS_MS = 25 * HORA;
+const DESCARTAR_TRAS_MS = 72 * HORA;
+
+export const PERMISO_VERSION = '2';
+export const PERMISO_TITULO = 'Guardar mi tarjeta y cobrar automáticamente las renovaciones anuales';
+export const TEXTO_QUITAR = 'Si quitas la tarjeta, la renovación no se cobrará automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago.';
+
+export interface TarjetaRow {
+  id: string;
+  workspace_id: string;
+  session_id: string;
+  invoice_id: string | null;
+  customer_id: string;
+  payment_method_id: string | null;
+  marca: string | null;
+  ultimos4: string | null;
+  caduca_mes: number | null;
+  caduca_anio: number | null;
+  modo: string;
+  estado: 'pendiente' | 'por_leer' | 'activa' | 'retirada' | 'descartada';
+  permiso_version: string;
+  permiso_texto: string;
+  permiso_at: number;
+  /** Autorizó solo la renovación de sus dominios. */
+  solo_dominios: number;
+  activa_at: number | null;
+  retirada_at: number | null;
+}
+
+/** Quién da el permiso, para la constancia. */
+export interface QuienPermite {
+  via: 'client_link' | 'client_portal';
+  ip: string;
+  ua: string;
+  userId: string | null;
+}
+
+export interface Permiso {
+  version: string;
+  title: string;
+  text: string;
+  /** Lo que se renueva cada año al precio de hoy, sin IVA. */
+  yearlyBaseCents: number;
+  soloDominios: boolean;
+}
+
+const NOMBRES_MARCA: Record<string, string> = {
+  visa: 'Visa',
+  mastercard: 'Mastercard',
+  amex: 'American Express',
+  american_express: 'American Express',
+  cartes_bancaires: 'Cartes Bancaires',
+  discover: 'Discover',
+  diners: 'Diners Club',
+  jcb: 'JCB',
+  unionpay: 'UnionPay',
+};
+
+/** «Visa»; vacío si Stripe no da una marca conocida. */
+export const marcaLegible = (t: Pick<TarjetaRow, 'marca'>): string => NOMBRES_MARCA[t.marca ?? ''] ?? '';
+
+/** «tu tarjeta Visa acabada en 4242». */
+export function nombreTarjeta(t: Pick<TarjetaRow, 'marca' | 'ultimos4'>): string {
+  const marca = marcaLegible(t);
+  return `tu tarjeta ${marca ? `${marca} ` : ''}acabada en ${t.ultimos4}`;
+}
+
+/** La tarjeta con la que se puede cobrar a esa cuenta: activa y del modo de la clave de Stripe. */
+export function tarjetaActiva(workspaceId: string): TarjetaRow | null {
+  return negocioGet<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'activa' AND modo = ?", workspaceId, getStripeKeyMode() ?? '') ?? null;
+}
+
+/** ¿Ha guardado una que todavía no se ha leído? */
+export const tarjetaPorLeer = (workspaceId: string): boolean => !!negocioGet("SELECT 1 FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'por_leer' AND retirada_at IS NULL", workspaceId);
+
+export const getTarjeta = (id: string): TarjetaRow | null => negocioGet<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE id = ?', id) ?? null;
+
+export const tarjetaDeSesionPedida = (sessionId: string): TarjetaRow | null =>
+  negocioGet<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE session_id = ?', sessionId) ?? null;
+
+/** ¿Se puede ofrecer guardar una tarjeta a esa cuenta? */
+export const guardarDisponible = (workspaceId: string | null): boolean => getBillingAutomation().cardRenewal && stripeDisponible(workspaceId);
+
+/** «39 €» o «39,50 €». */
+function euros(cents: number): string {
+  return `${(cents / 100).toLocaleString('es-ES', { minimumFractionDigits: cents % 100 === 0 ? 0 : 2, maximumFractionDigits: 2, useGrouping: true })}\u00a0€`;
+}
+
+/**
+ * Texto del permiso (Legal, 25-12-2026). `soloDominios`: la cuenta paga también una cuota
+ * mensual, y entonces solo se cobran así sus dominios (`cuotascobrables.ts`). Un cambio de
+ * texto cambia `PERMISO_VERSION`.
+ */
+export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): string {
+  return `Autorizas a Nubimio a cargar en esta tarjeta, cada año, la renovación de tus ${soloDominios ? 'dominios' : 'servicios'} al precio vigente más IVA (hoy, ${euros(yearlyBaseCents)} + IVA). Si se renuevan en fechas distintas, habrá un cargo en cada fecha. Te avisaremos por correo al menos 30 días antes de cada cargo. Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.`;
+}
+
+/**
+ * La casilla que se ofrece, o null si no hay nada que renovar cada año o no se
+ * puede cobrar así. La versión lleva el importe y si es solo de los dominios: quien la marca acepta el texto
+ * que ha visto, y si el precio cambia mientras tanto se le enseña otra vez.
+ */
+export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: number, currency: string, soloDominios: boolean): Permiso | null {
+  if (yearlyBaseCents <= 0 || currency.toUpperCase() !== 'EUR' || !guardarDisponible(workspaceId)) return null;
+  return { version: `${PERMISO_VERSION}.${Number(soloDominios)}.${yearlyBaseCents}`, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents, soloDominios), yearlyBaseCents, soloDominios };
+}
+
+/** Lo que se guarda como prueba: el título y el texto de la casilla. */
+export const textoDelPermiso = (p: Permiso): string => `${p.title}. ${p.text}`;
+
+/** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
+export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invoiceId: string | null; customerId: string; permiso: Permiso; quien: QuienPermite }): void {
+  negocioRun(
+    `INSERT INTO tarjetas_guardadas (id, workspace_id, session_id, invoice_id, customer_id, modo, estado, permiso_version, permiso_texto, solo_dominios, permiso_at, permiso_via, permiso_ip, permiso_ua, permiso_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId('tar'),
+    p.workspaceId,
+    p.sessionId,
+    p.invoiceId,
+    p.customerId,
+    getStripeKeyMode() ?? '',
+    p.permiso.version,
+    textoDelPermiso(p.permiso),
+    Number(p.permiso.soloDominios),
+    Date.now(),
+    p.quien.via,
+    p.quien.ip.slice(0, 100),
+    p.quien.ua.slice(0, 300),
+    p.quien.userId,
+  );
+}
+
+/** Stripe da por completada la sesión: si el cliente marcó la casilla, su tarjeta se lee en segundo plano. */
+export function sesionCompletada(sessionId: string): void {
+  if (negocioRun("UPDATE tarjetas_guardadas SET estado = 'por_leer' WHERE session_id = ? AND estado IN ('pendiente', 'por_leer')", sessionId) !== 1) return;
+  trasGuardar(() => {
+    const t = tarjetaDeSesionPedida(sessionId);
+    if (t) void leerTarjeta(t).catch(() => undefined);
+  });
+}
+
+const leyendo = new Set<string>();
+
+async function leerTarjeta(t: TarjetaRow, ahora = Date.now()): Promise<void> {
+  const secret = getStripeSecretKey();
+  if (!secret || t.modo !== getStripeKeyMode() || leyendo.has(t.id)) return;
+  leyendo.add(t.id);
+  try {
+    const r = await tarjetaDeSesion(secret, t.session_id);
+    if (r === 'pendiente' && ahora - t.permiso_at < DESCARTAR_TRAS_MS) return;
+    if (typeof r === 'string') {
+      negocioRun("UPDATE tarjetas_guardadas SET estado = 'descartada' WHERE id = ? AND estado IN ('pendiente', 'por_leer')", t.id);
+      return;
+    }
+    transaction(() => {
+      const actual = getTarjeta(t.id);
+      if (!actual || (actual.estado !== 'pendiente' && actual.estado !== 'por_leer')) return;
+      const anterior = negocioGet<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'activa'", t.workspace_id);
+      // Dos sesiones completadas a la vez: manda el último permiso, no la última lectura.
+      const vieja = !!anterior && anterior.permiso_at > t.permiso_at;
+      // Quitó la tarjeta con esta sesión a medias: solo se lee para eliminarla en Stripe.
+      const anulada = actual.retirada_at !== null;
+      if (anterior && !vieja && !anulada) retirar(anterior, 'sustituida', anterior.payment_method_id !== r.paymentMethodId);
+      const terminada = cuentaSinRenovacion(t.workspace_id);
+      const vale = !vieja && !anulada && !terminada;
+      negocioRun(
+        `UPDATE tarjetas_guardadas SET payment_method_id = ?, marca = ?, ultimos4 = ?, caduca_mes = ?, caduca_anio = ?, estado = ?, activa_at = ?, quitar_en_stripe = ? WHERE id = ?`,
+        r.paymentMethodId,
+        r.marca,
+        r.ultimos4,
+        r.caducaMes,
+        r.caducaAnio,
+        vale ? 'activa' : 'descartada',
+        vale ? Date.now() : null,
+        Number(terminada || ((vieja || anulada) && anterior?.payment_method_id !== r.paymentMethodId)),
+        t.id,
+      );
+      if (vale) auditSystem('card_saved', `${getWorkspace(t.workspace_id)?.name ?? t.workspace_id} · permiso versión ${t.permiso_version}`, { type: 'workspace', id: t.workspace_id });
+    });
+    quitarPendientesEnStripe();
+  } finally {
+    leyendo.delete(t.id);
+  }
+}
+
+function cuentaSinRenovacion(workspaceId: string): boolean {
+  const ws = getWorkspace(workspaceId);
+  return !ws || (ws.dunning_stage ?? 0) >= 3 || finDeContrato(workspaceId) !== null;
+}
+
+function retirar(t: TarjetaRow, por: string, enStripe = true): void {
+  negocioRun("UPDATE tarjetas_guardadas SET estado = 'retirada', retirada_at = ?, retirada_por = ?, quitar_en_stripe = ? WHERE id = ? AND estado = 'activa'", Date.now(), por, Number(enStripe), t.id);
+  auditSystem('card_removed', `${getWorkspace(t.workspace_id)?.name ?? t.workspace_id} · ${por}`, { type: 'workspace', id: t.workspace_id });
+}
+
+/**
+ * Quita la tarjeta de la cuenta y anula los permisos a medias (una sesión abierta o
+ * una tarjeta sin leer), que si no se activarían después. Deja de usarse en el
+ * momento; en Stripe se elimina en segundo plano. Devuelve si había.
+ */
+export function retirarTarjeta(workspaceId: string, por: 'cliente' | 'fin_contrato'): boolean {
+  const habia = transaction(() => {
+    const filas = negocioAll<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE workspace_id = ? AND estado = 'activa'", workspaceId);
+    for (const t of filas) retirar(t, por);
+    const aMedias = negocioRun(
+      "UPDATE tarjetas_guardadas SET retirada_at = ?, retirada_por = ? WHERE workspace_id = ? AND estado IN ('pendiente', 'por_leer') AND retirada_at IS NULL",
+      Date.now(),
+      por,
+      workspaceId,
+    );
+    return filas.length > 0 || aMedias > 0;
+  });
+  if (habia) trasGuardar(quitarPendientesEnStripe);
+  return habia;
+}
+
+let quitando = false;
+function quitarPendientesEnStripe(): void {
+  void quitarEnStripe().catch(() => undefined);
+}
+
+async function quitarEnStripe(): Promise<void> {
+  const secret = getStripeSecretKey();
+  if (quitando || !secret) return;
+  quitando = true;
+  try {
+    for (const t of negocioAll<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE quitar_en_stripe = 1 AND modo = ? AND payment_method_id IS NOT NULL', getStripeKeyMode() ?? '')) {
+      try {
+        await quitarTarjetaDeStripe(secret, t.payment_method_id!);
+        negocioRun('UPDATE tarjetas_guardadas SET quitar_en_stripe = 0 WHERE id = ?', t.id);
+      } catch {
+        // Stripe no responde: se repite en la próxima pasada.
+      }
+    }
+  } finally {
+    quitando = false;
+  }
+}
+
+/** Retoma lo que quedó a medias y quita las tarjetas de los contratos terminados. */
+export async function tarjetasTick(ahora = Date.now()): Promise<void> {
+  for (const t of negocioAll<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE estado = 'por_leer' OR (estado = 'pendiente' AND permiso_at < ?)", ahora - PREGUNTAR_TRAS_MS)) {
+    await leerTarjeta(t, ahora).catch(() => undefined);
+  }
+  for (const t of negocioAll<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE estado = 'activa'")) {
+    if (cuentaSinRenovacion(t.workspace_id)) retirarTarjeta(t.workspace_id, 'fin_contrato');
+  }
+  await quitarEnStripe();
+}

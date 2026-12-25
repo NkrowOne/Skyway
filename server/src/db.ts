@@ -9,6 +9,7 @@ import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
+import { crearEsquemaTarjetaGuardada } from './tarjetaguardadaesquema';
 import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -1267,6 +1268,8 @@ export function initDb(): void {
   crearEsquemaGastos(db);
   // Recomendaciones entre clientes (esquema en `recomendacionesesquema.ts`).
   crearEsquemaRecomendaciones(db);
+  // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
+  crearEsquemaTarjetaGuardada(db);
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
@@ -6452,6 +6455,10 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Tras cobrar, la web no se publica hasta que consta su revisión completa, atada a los ficheros que se miraron.
+  ensureColumn('altas_web', 'revisada_at', 'INTEGER');
+  ensureColumn('altas_web', 'revisada_por', 'TEXT');
+  ensureColumn('altas_web', 'revisada_huella', 'TEXT');
   // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');
@@ -6618,6 +6625,7 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
   // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
   ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
+  ensureColumn('captacion_respuestas', 'cuentas', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
@@ -6999,9 +7007,10 @@ export interface StripeCobroRow {
 export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string | null; session_id: string; paid_at: number }): StripeCobroRow {
   const ts = now();
   stmt(
-    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, paid_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
+    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, payment_intent_id, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    // Un cobro con la tarjeta guardada no tiene sesión: su id es ya el del pago, y así una devolución temprana encuentra la factura.
+  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.session_id.startsWith('pi_') ? c.session_id : null, c.paid_at, ts, ts);
   return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
 }
 

@@ -662,6 +662,8 @@ export interface BillingAutomation {
   /** Confirmar al cliente cada pago recibido, con su factura. */
   emailOnPaid: boolean;
   emailOnMailboxFull: boolean;
+  /** Ofrecer guardar la tarjeta y cobrar con ella las renovaciones anuales. Requiere correo saliente y Stripe. */
+  cardRenewal: boolean;
 }
 
 // ---------- catálogo multimodular ----------

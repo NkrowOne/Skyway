@@ -120,7 +120,7 @@ export function CambiosModelo() {
         title={deshacer?.estado === 'programada' ? 'Cancelar el cambio de modelo' : 'Deshacer el cambio de modelo'}
         message={
           deshacer?.estado === 'aplicada'
-            ? `Se volverá a ofrecer ${deshacer.model}. Los servicios ya cambiados seguirán con el modelo nuevo. Si su proveedor ya lo ha retirado, las peticiones fallarán. Este cambio no se repetirá automáticamente.`
+            ? `Se volverá a ofrecer ${deshacer.model}.${deshacer.sustituto ? ' Los servicios ya cambiados seguirán con el modelo nuevo.' : ''} Si su proveedor ya lo ha retirado, las peticiones fallarán. Este cambio no se repetirá automáticamente.`
             : `${deshacer?.model ?? ''} dejará de funcionar cuando lo retire su proveedor. Este cambio no se repetirá automáticamente.`
         }
         confirmLabel={deshacer?.estado === 'programada' ? 'Cancelar el cambio' : 'Deshacer'}

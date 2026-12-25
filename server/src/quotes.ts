@@ -17,6 +17,9 @@
  */
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
+import { baseAnualCobrable, tieneCuotaMensual } from './cuotascobrables';
+import { Permiso, permisoTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -381,6 +384,8 @@ export interface PaymentInstructions {
    * importe, no está cobrada y no hay un cobro de Stripe en curso.
    */
   cardPayment: boolean;
+  /** Casilla para guardar la tarjeta y cobrar con ella las renovaciones; null si no procede. */
+  autopay: Permiso | null;
   paidAt: number | null;
   transferNotifiedAt: number | null;
 }
@@ -497,15 +502,17 @@ export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
   const int = (v: unknown, min: number, max: number, def: number): number =>
     typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : def;
+  const conCobro = getBillingAutomation().cardRenewal;
+  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, conCobro);
   return {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
-    defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
-    mailOnlyTerms: condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms),
-    mailDomainTerms: condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms),
-    mailTransferTerms: condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms),
-    domainTerms: condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms),
-    transferTerms: condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms),
+    defaultTerms: conClausulas(typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : ''),
+    mailOnlyTerms: conClausulas(condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms)),
+    mailDomainTerms: conClausulas(condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms)),
+    mailTransferTerms: conClausulas(condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms)),
+    domainTerms: conClausulas(condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms)),
+    transferTerms: conClausulas(condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms)),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
@@ -1150,6 +1157,22 @@ export function awaitsPayment(q: QuoteRow): boolean {
   return c.recurringStart === 'on_payment' && hasSomethingToStart(c);
 }
 
+/** La casilla para quien paga esa factura; null si ya tiene una tarjeta guardada o no renueva nada cada año. */
+export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
+  const ws = getWorkspace(inv.workspace_id);
+  if (!ws || tarjetaActiva(ws.id)) return null;
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
+  const c = q ? acceptedContent(q) : null;
+  const soloDominios = tieneCuotaMensual(ws) || (!!c && (!!c.planId || c.lines.some((l) => l.period === 'monthly')));
+  let base = baseAnualCobrable(ws, Date.now(), soloDominios);
+  if (q && c) {
+    // Todavía no hay cuotas: se cuentan las del presupuesto que se está pagando.
+    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!soloDominios || l.provision?.kind === 'domain'));
+    base += computeQuoteTotals(anuales, c.discountPct, c.depositPct, q.number).yearly.baseCents;
+  }
+  return permisoTarjeta(ws.id, base, inv.currency, soloDominios);
+}
+
 export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   if (q.status !== 'accepted') return null;
   const profile = getBillingProfile();
@@ -1170,6 +1193,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   // Si el banco devolvió el pago, el presupuesto sigue cobrado (sus servicios ya empezaron), pero su factura se debe otra vez.
   const devuelto = emitida?.status === 'issued' && cobrosRetiradosDe(emitida.id).length > 0;
   const paidAt = devuelto ? null : (q.paid_at ?? emitida?.paid_at ?? null);
+  const cardPayment =
+    !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id);
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1183,8 +1208,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? viva.stripe_url : null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
-    cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id),
+    cardPayment,
+    autopay: cardPayment ? permisoDeFactura(emitida!) : null,
     paidAt,
     transferNotifiedAt: q.transfer_notified_at,
   };
