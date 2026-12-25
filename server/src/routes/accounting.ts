@@ -280,8 +280,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal || auto.monthlyAutopay || auto.directDebit) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false, monthlyAutopay: false, directDebit: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -306,6 +306,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
         cardRenewal: z.boolean().optional(),
+        monthlyAutopay: z.boolean().optional(),
+        directDebit: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -341,6 +343,16 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.cardRenewal === true && !buzonDeClientes()) {
       return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
     }
+    // Se apoya en lo mismo que las renovaciones: correo, Stripe y el buzón de clientes.
+    if (body.monthlyAutopay === true && !merged.cardRenewal) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar las renovaciones con la tarjeta guardada».' });
+    }
+    if (body.directDebit === true && !merged.monthlyAutopay) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar la cuota mensual automáticamente».' });
+    }
+    // Quitar el de abajo quita los que dependen de él.
+    if (body.cardRenewal === false) body.monthlyAutopay = false;
+    if (body.monthlyAutopay === false) body.directDebit = false;
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
     audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });

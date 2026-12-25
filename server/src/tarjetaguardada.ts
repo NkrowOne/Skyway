@@ -1,7 +1,9 @@
 /**
- * Tarjeta que el cliente guarda para las renovaciones anuales: su permiso, qué
- * tarjeta es y cómo se quita. El número lo tiene Stripe; aquí, solo la marca, las
- * cuatro últimas cifras y la caducidad.
+ * Forma de pago que el cliente guarda para que se le cobre automáticamente: una
+ * tarjeta, para las renovaciones anuales y, si paga una cuota al mes, para cada
+ * factura; o una cuenta bancaria (domiciliación), solo con cuota mensual. Aquí están
+ * su permiso, cuál es y cómo se quita. El número lo tiene Stripe: solo se guardan la
+ * marca o el banco, las cuatro últimas cifras y la caducidad.
  *
  * La tarjeta nace `pendiente` con la sesión de Checkout en la que el cliente
  * marcó la casilla. Al completarse pasa a `por_leer` (el dinero ya está
@@ -16,7 +18,7 @@ import { getStripeKeyMode, getStripeSecretKey, stripeDisponible } from './compan
 import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction, trasGuardar } from './db';
 import { finDeContrato } from './legal';
 import { quitarTarjetaDeStripe, tarjetaDeSesion } from './stripe';
-import { id as newId } from './util';
+import { id as newId, safeParse } from './util';
 
 const HORA = 3_600_000;
 /** Una sesión de Checkout caduca a las 24 horas: después, lo que siga pendiente se pregunta. */
@@ -25,10 +27,24 @@ const DESCARTAR_TRAS_MS = 72 * HORA;
 
 export const PERMISO_VERSION = '2';
 export const PERMISO_TITULO = 'Guardar mi tarjeta y cobrar automáticamente las renovaciones anuales';
+export const TITULO_CUOTA: Record<TipoPago, string> = {
+  card: 'Cobrar automáticamente mis facturas en mi tarjeta',
+  sepa_debit: 'Cobrar automáticamente mis facturas por domiciliación bancaria',
+};
+export const CUOTA_VERSION = 'C1';
+/** Lo que se enseña antes de quitar una forma de pago que cobra la cuota. */
+export const TEXTO_QUITAR_CUOTA: Record<TipoPago, string> = {
+  card: 'Si quitas la tarjeta, tus facturas no se cobrarán automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago con cada factura.',
+  sepa_debit: 'Si anulas la domiciliación, tus facturas no se cobrarán automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago con cada factura.',
+};
 export const TEXTO_QUITAR = 'Si quitas la tarjeta, la renovación no se cobrará automáticamente. Tus servicios siguen contratados y te enviaremos un enlace de pago.';
+
+/** Como lo llama Stripe: tarjeta o adeudo SEPA. */
+export type TipoPago = 'card' | 'sepa_debit';
 
 export interface TarjetaRow {
   id: string;
+  tipo: TipoPago;
   workspace_id: string;
   session_id: string;
   invoice_id: string | null;
@@ -45,6 +61,13 @@ export interface TarjetaRow {
   permiso_at: number;
   /** Autorizó solo la renovación de sus dominios. */
   solo_dominios: number;
+  /** Autorizó también la factura de cada mes. */
+  cuota: number;
+  /** Lo que costaba cada cuota mensual al dar el permiso (JSON). */
+  cuota_precios: string | null;
+  /** Código del banco y referencia de la orden, si es una domiciliación. */
+  banco: string | null;
+  mandato: string | null;
   activa_at: number | null;
   retirada_at: number | null;
 }
@@ -64,6 +87,10 @@ export interface Permiso {
   /** Lo que se renueva cada año al precio de hoy, sin IVA. */
   yearlyBaseCents: number;
   soloDominios: boolean;
+  /** Con qué se paga. */
+  kind: TipoPago;
+  /** Si autoriza también la factura de cada mes: la cuota de hoy, sin IVA, y lo que cuesta cada parte. */
+  cuota: { monthlyBaseCents: number; precios: Record<string, number> } | null;
 }
 
 const NOMBRES_MARCA: Record<string, string> = {
@@ -81,8 +108,11 @@ const NOMBRES_MARCA: Record<string, string> = {
 /** «Visa»; vacío si Stripe no da una marca conocida. */
 export const marcaLegible = (t: Pick<TarjetaRow, 'marca'>): string => NOMBRES_MARCA[t.marca ?? ''] ?? '';
 
-/** «tu tarjeta Visa acabada en 4242». */
-export function nombreTarjeta(t: Pick<TarjetaRow, 'marca' | 'ultimos4'>): string {
+export const esDomiciliacion = (t: Pick<TarjetaRow, 'tipo'>): boolean => t.tipo === 'sepa_debit';
+
+/** «tu tarjeta Visa acabada en 4242» o «tu cuenta bancaria acabada en 1234». */
+export function nombreTarjeta(t: Pick<TarjetaRow, 'marca' | 'ultimos4' | 'tipo'>): string {
+  if (esDomiciliacion(t)) return `tu cuenta bancaria acabada en ${t.ultimos4}`;
   const marca = marcaLegible(t);
   return `tu tarjeta ${marca ? `${marca} ` : ''}acabada en ${t.ultimos4}`;
 }
@@ -102,6 +132,22 @@ export const tarjetaDeSesionPedida = (sessionId: string): TarjetaRow | null =>
 
 /** ¿Se puede ofrecer guardar una tarjeta a esa cuenta? */
 export const guardarDisponible = (workspaceId: string | null): boolean => getBillingAutomation().cardRenewal && stripeDisponible(workspaceId);
+
+/** ¿Se cobró esa factura por domiciliación? Lo dicen su PDF, sus correos y los avisos. */
+export const pagadaPorDomiciliacion = (invoiceId: string): boolean =>
+  !!negocioGet("SELECT 1 FROM cobros_tarjeta c JOIN tarjetas_guardadas t ON t.id = c.tarjeta_id WHERE c.invoice_id = ? AND c.estado = 'cobrado' AND t.tipo = 'sepa_debit'", invoiceId);
+
+/** ¿Está activado cobrar la factura de cada mes? */
+export const cuotaDisponible = (workspaceId: string | null): boolean => getBillingAutomation().monthlyAutopay && guardarDisponible(workspaceId);
+
+/** ¿Está activado cobrar con esa forma de pago? */
+export function cobroActivado(t: Pick<TarjetaRow, 'tipo'>): boolean {
+  const a = getBillingAutomation();
+  return a.cardRenewal && (!esDomiciliacion(t) || (a.monthlyAutopay && a.directDebit));
+}
+
+/** Lo que costaba cada cuota mensual cuando dio el permiso. */
+export const preciosAutorizados = (t: Pick<TarjetaRow, 'cuota_precios'>): Record<string, number> => safeParse<Record<string, number>>(t.cuota_precios, {}) ?? {};
 
 /** «39 €» o «39,50 €». */
 function euros(cents: number): string {
@@ -124,8 +170,36 @@ export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): st
  */
 export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: number, currency: string, soloDominios: boolean): Permiso | null {
   if (yearlyBaseCents <= 0 || currency.toUpperCase() !== 'EUR' || !guardarDisponible(workspaceId)) return null;
-  return { version: `${PERMISO_VERSION}.${Number(soloDominios)}.${yearlyBaseCents}`, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents, soloDominios), yearlyBaseCents, soloDominios };
+  return { version: `${PERMISO_VERSION}.${Number(soloDominios)}.${yearlyBaseCents}`, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents, soloDominios), yearlyBaseCents, soloDominios, kind: 'card', cuota: null };
 }
+
+/** Texto del permiso para la factura de cada mes (Legal, 25-12-2026). Un cambio de texto cambia `CUOTA_VERSION`. */
+export function textoPermisoCuota(kind: TipoPago, monthlyBaseCents: number): string {
+  const [medio, final] =
+    kind === 'card'
+      ? ['a cargar en esta tarjeta cada mes', 'Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.']
+      : ['a cobrar por domiciliación en tu cuenta cada mes', 'Puedes anularla cuando quieras en tu Área de clientes. En el paso siguiente, Stripe te pide el IBAN y la orden de domiciliación.'];
+  return `Autorizas a Nubimio ${medio} la cuota de tu plan (hoy, ${euros(monthlyBaseCents)} + IVA) y, si figuran en la factura, el consumo adicional, los trabajos que hayas aceptado aparte y las renovaciones anuales de tus dominios y servicios adicionales, al precio vigente más IVA. Te enviaremos cada factura, con el importe y la fecha del cargo, al menos 5 días antes; las renovaciones anuales te las avisaremos con 30 días. ${final}`;
+}
+
+/** Las casillas de una cuenta con cuota mensual, una por forma de pago; ninguna si no está activado. */
+export function permisosCuota(workspaceId: string | null, cuota: Permiso['cuota'], currency: string): Permiso[] {
+  if (!cuota || cuota.monthlyBaseCents <= 0 || currency.toUpperCase() !== 'EUR' || !cuotaDisponible(workspaceId)) return [];
+  const tipos: TipoPago[] = getBillingAutomation().directDebit ? ['card', 'sepa_debit'] : ['card'];
+  return tipos.map((kind) => ({
+    version: `${CUOTA_VERSION}.${kind}.${cuota.monthlyBaseCents}`,
+    title: TITULO_CUOTA[kind],
+    text: textoPermisoCuota(kind, cuota.monthlyBaseCents),
+    yearlyBaseCents: 0,
+    soloDominios: false,
+    kind,
+    cuota,
+  }));
+}
+
+/** La casilla tal como la enseña la web. */
+export const casilla = (p: Permiso | null) =>
+  p && { version: p.version, title: p.title, text: p.text, kind: p.kind, yearlyBaseCents: p.yearlyBaseCents, monthlyBaseCents: p.cuota?.monthlyBaseCents ?? 0 };
 
 /** Lo que se guarda como prueba: el título y el texto de la casilla. */
 export const textoDelPermiso = (p: Permiso): string => `${p.title}. ${p.text}`;
@@ -133,8 +207,8 @@ export const textoDelPermiso = (p: Permiso): string => `${p.title}. ${p.text}`;
 /** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
 export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invoiceId: string | null; customerId: string; permiso: Permiso; quien: QuienPermite }): void {
   negocioRun(
-    `INSERT INTO tarjetas_guardadas (id, workspace_id, session_id, invoice_id, customer_id, modo, estado, permiso_version, permiso_texto, solo_dominios, permiso_at, permiso_via, permiso_ip, permiso_ua, permiso_user_id)
-     VALUES (?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tarjetas_guardadas (id, workspace_id, session_id, invoice_id, customer_id, modo, estado, permiso_version, permiso_texto, solo_dominios, permiso_at, permiso_via, permiso_ip, permiso_ua, permiso_user_id, tipo, cuota, cuota_precios)
+     VALUES (?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId('tar'),
     p.workspaceId,
     p.sessionId,
@@ -149,6 +223,9 @@ export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invo
     p.quien.ip.slice(0, 100),
     p.quien.ua.slice(0, 300),
     p.quien.userId,
+    p.permiso.kind,
+    Number(!!p.permiso.cuota),
+    p.permiso.cuota ? JSON.stringify(p.permiso.cuota.precios) : null,
   );
 }
 
@@ -186,12 +263,14 @@ async function leerTarjeta(t: TarjetaRow, ahora = Date.now()): Promise<void> {
       const terminada = cuentaSinRenovacion(t.workspace_id);
       const vale = !vieja && !anulada && !terminada;
       negocioRun(
-        `UPDATE tarjetas_guardadas SET payment_method_id = ?, marca = ?, ultimos4 = ?, caduca_mes = ?, caduca_anio = ?, estado = ?, activa_at = ?, quitar_en_stripe = ? WHERE id = ?`,
+        `UPDATE tarjetas_guardadas SET payment_method_id = ?, marca = ?, ultimos4 = ?, caduca_mes = ?, caduca_anio = ?, banco = ?, mandato = ?, estado = ?, activa_at = ?, quitar_en_stripe = ? WHERE id = ?`,
         r.paymentMethodId,
         r.marca,
         r.ultimos4,
         r.caducaMes,
         r.caducaAnio,
+        r.banco,
+        r.mandato,
         vale ? 'activa' : 'descartada',
         vale ? Date.now() : null,
         Number(terminada || ((vieja || anulada) && anterior?.payment_method_id !== r.paymentMethodId)),

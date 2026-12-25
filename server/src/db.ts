@@ -1270,6 +1270,11 @@ export function initDb(): void {
   crearEsquemaRecomendaciones(db);
   // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
   crearEsquemaTarjetaGuardada(db);
+  ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
+  ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).

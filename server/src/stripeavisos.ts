@@ -16,6 +16,7 @@ import { getStripeKeyMode } from './company';
 import { fechaCorreo } from './brandmail';
 import { claveReclamacionPerdida } from './cobroretirado';
 import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
+import { pagadaPorDomiciliacion } from './tarjetaguardada';
 
 /** Eventos de Stripe que solo avisan. */
 export const EVENTOS_AVISO_STRIPE = [
@@ -145,6 +146,20 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
             dedupeKey: cargo ? claveReclamacionPerdida(cargo) : `${abierta}:perdida`,
           },
           'stripe_dispute_lost',
+        );
+        return;
+      }
+      if (factura && pagadaPorDomiciliacion(factura.id)) {
+        lanzar(
+          {
+            ...comun,
+            title: 'Cobro domiciliado devuelto',
+            message: `El banco ${quien ? `de ${quien}` : 'del titular'} ha devuelto el cobro de ${importe(obj.amount, obj.currency)} ${ref}.`,
+            explanation:
+              'Un adeudo se puede devolver sin motivo durante 8 semanas y la devolución no se puede recurrir. Si el servicio se ha prestado, registra el cobro retirado en Contabilidad → Facturas: el cliente recibe un correo y tiene 7 días para pagar de otra forma.',
+            dedupeKey: abierta,
+          },
+          'stripe_dispute',
         );
         return;
       }

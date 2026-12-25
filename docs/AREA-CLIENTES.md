@@ -527,6 +527,14 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   enseña antes de quitarla.
 - **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
   last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.
+- **Con cuota mensual** (`monthlyAutopay`; «Cobrar la cuota mensual automáticamente»),
+  `autopay.consents` trae una casilla por forma de pago, con `kind` (`card` o, con
+  `directDebit`, `sepa_debit`) y `monthlyBaseCents`, la cuota de hoy sin IVA. La persona
+  marca una y la web envía su `version` a `tarjeta/enlace`. `consent` es la primera, para
+  una web que aún no deje elegir. `card` lleva `kind` y `monthly` (autorizó también cada
+  factura); de una cuenta bancaria, `brand` va vacío y no caduca. `autoCharge` lleva
+  `kind` y `processing`: ya se ha pedido al banco y falta la confirmación, que en una
+  domiciliación tarda varios días. Al pagar una factura solo se ofrece la tarjeta.
 - El número completo nunca pasa por Skyway ni por la web.
 
 ### Pago con tarjeta

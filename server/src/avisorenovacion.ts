@@ -16,9 +16,10 @@ import { getBillingProfile, stripeDisponible } from './company';
 import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
 import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
 import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
+import { diaDeCobro } from './diacobro';
 import { listWorkspaces, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { finDeContrato } from './legal';
-import { TarjetaRow, nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { TarjetaRow, esDomiciliacion, nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import type { WorkspaceRow } from './types';
 import { MILLARES_SIEMPRE, id as newId } from './util';
 
@@ -47,13 +48,6 @@ export interface AvisoRow {
   correo_id: string | null;
 }
 
-/** Las diez de la mañana del primer día en que ese instante ya ha pasado. */
-export function diaDeCobro(ms: number): number {
-  const d = new Date(ms);
-  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10).getTime();
-  return t >= ms ? t : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 10).getTime();
-}
-
 export function importeAviso(cents: number, currency = 'EUR'): string {
   return new Intl.NumberFormat('es-ES', { style: 'currency', currency, ...MILLARES_SIEMPRE }).format(cents / 100).replace(/\s/g, '\u00a0');
 }
@@ -72,8 +66,9 @@ function preparar(cuotas: CuotaPorRenovar[], tarjeta: TarjetaRow | null, ahora: 
   const limite = Math.min(...cuotas.map((c) => c.limiteMs));
   const natural = Math.max(...cuotas.map((c) => c.facturaMs));
   if (ahora < Math.min(limite, natural) - ABRE_DIAS * DAY) return null;
-  const cobrarAt = tarjeta ? diaDeCobro(Math.max(natural, ahora + DIAS_AVISO * DAY)) : null;
-  if (cobrarAt !== null && cobrarAt > diaDeCobro(natural + RETRASO_MAX_DIAS * DAY)) return null;
+  const cargo = Math.max(...cuotas.map((c) => c.cargoMs));
+  const cobrarAt = tarjeta ? diaDeCobro(Math.max(cargo, ahora + DIAS_AVISO * DAY)) : null;
+  if (cobrarAt !== null && cobrarAt > diaDeCobro(cargo + RETRASO_MAX_DIAS * DAY)) return null;
   const lineas = cuotas.map((c): LineaAvisada => {
     const aplica = Math.min(c.limiteMs, c.facturaMs);
     // Una hora de margen: cuenta cuándo sale el correo, no cuándo se prepara.
@@ -95,11 +90,13 @@ function preparar(cuotas: CuotaPorRenovar[], tarjeta: TarjetaRow | null, ahora: 
 }
 
 /** Textos de Legal (25-12-2026). Pura, para probarla sin correo. */
-export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents' | 'cobrarAt' | 'bajaAt'>, venceMs: number, tarjeta: Pick<TarjetaRow, 'marca' | 'ultimos4'> | null, currency: string): { subject: string; paragraphs: string[] } {
+export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents' | 'cobrarAt' | 'bajaAt'>, venceMs: number, tarjeta: Pick<TarjetaRow, 'marca' | 'ultimos4' | 'tipo'> | null, currency: string, conLaCuota = false): { subject: string; paragraphs: string[] } {
   const conTarjeta = tarjeta && p.cobrarAt !== null;
   const fecha = fechaCorreo(conTarjeta ? p.cobrarAt! : venceMs);
   const baja = fechaCorreo(p.bajaAt);
   const total = importeAviso(p.totalCents, currency);
+  const junto = conLaCuota ? ', junto con la cuota del mes' : '';
+  const quitar = tarjeta && esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'quita la tarjeta';
   const nombres = p.lineas.map((l) => l.concepto);
   const servicios = nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0];
   if (p.subidas.length > 0) {
@@ -108,9 +105,9 @@ export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents
       paragraphs: [
         ...p.subidas.map((l) => `Desde esta renovación, ${l.concepto} pasa de ${importeAviso(l.anteriorCents, currency)} a ${importeAviso(l.unitCents, currency)} al año${l.qty > 1 ? ' por unidad' : ''}, más IVA.`),
         conTarjeta
-          ? `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}.`
+          ? `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}${junto}.`
           : `El ${fecha} se renuevan tus servicios por ${total} (IVA incluido).`,
-        ...(conTarjeta ? ['Si prefieres pagar de otra forma, quita la tarjeta en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago.'] : []),
+        ...(conTarjeta ? [`Si prefieres pagar de otra forma, ${quitar} en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago.`] : []),
         `Si no estás de acuerdo, responde a este correo antes del ${baja}: te daremos de baja sin coste ni penalización.`,
       ],
     };
@@ -118,9 +115,9 @@ export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents
   return {
     subject: `Tu renovación del ${fecha}: ${total}`,
     paragraphs: [
-      `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta!)}, por la renovación de: ${servicios}.`,
+      `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta!)}${junto}, por la renovación de: ${servicios}.`,
       'No tienes que hacer nada.',
-      `Si prefieres pagar de otra forma, quita la tarjeta en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago. Si no quieres renovar, responde a este correo antes del ${baja}: la baja no tiene coste ni penalización.`,
+      `Si prefieres pagar de otra forma, ${quitar} en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago. Si no quieres renovar, responde a este correo antes del ${baja}: la baja no tiene coste ni penalización.`,
     ],
   };
 }
@@ -186,7 +183,7 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     fila.intentos,
   );
   if (reservado !== 1) return;
-  const texto = textoAviso(p, venceMs, tarjeta, currency);
+  const texto = textoAviso(p, venceMs, tarjeta, currency, cuotas.some((c) => c.conLaCuota));
   const base = portalPublicUrl();
   const res = await sendBrandMail({
     to: destino,
@@ -199,7 +196,7 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     preheader: texto.paragraphs[0],
     heading: texto.subject,
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
-    action: base ? (tarjeta ? { label: 'Ver mi tarjeta', url: `${base}/clientes/facturas` } : { label: 'Ver mis servicios', url: `${base}/clientes/servicios` }) : undefined,
+    action: base ? (tarjeta ? { label: esDomiciliacion(tarjeta) ? 'Ver mi forma de pago' : 'Ver mi tarjeta', url: `${base}/clientes/facturas` } : { label: 'Ver mis servicios', url: `${base}/clientes/servicios` }) : undefined,
     idempotencyKey: claveEnvio(fila.id, intento),
     // Con esto el registro de correos guarda la clave del envío: por ella se sabe si salió y si ha vuelto.
     antesDeEnviar: () => {

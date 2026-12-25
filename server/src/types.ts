@@ -818,6 +818,10 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Cuota fija del mes: de qué plan o suscripción es y su precio entero, sin prorratear. Con él se ve si ha subido (`cargocuota.ts`). */
+  monthlyFee?: { key: string; unitCents: number };
+  /** Anualidad de un plan. */
+  annualPlan?: boolean;
   /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
   recomendacionId?: string;
 }
