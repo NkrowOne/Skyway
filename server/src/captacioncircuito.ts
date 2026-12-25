@@ -280,8 +280,10 @@ export function crearPresupuestoDeOportunidad(
   const o = getCaptacionOportunidad(slug);
   if (!o) throw new QuoteError(404, 'not_found', 'No existe esa oportunidad.');
   const actual = presupuestosPorSlug(slug).get(slug);
-  if (actual && vivo(actual)) return { quote: actual, creado: false };
+  // El contrato ya aceptado y su historial no son una propuesta comercial nueva.
+  if (actual?.status === 'accepted') return { quote: actual, creado: false };
   if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha pedido la baja: no se le prepara ningún presupuesto.');
+  if (actual && vivo(actual)) return { quote: actual, creado: false };
   const activos = listProducts(false).filter((p) => p.active);
   const soloCorreo = opciones.oferta === 'correo';
   const traslado = opciones.dominioTrasladado === true;
@@ -353,7 +355,7 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
         if (!o.no_contactar && o.estado !== 'aceptada' && q?.status === 'accepted') {
           if (cambiarEstadoCaptacion(o.slug, o.estado, 'aceptada')) anotarCambio(o.slug, 'aceptada', `presupuesto ${q.number} aceptado`);
         } else if (o.no_contactar && q?.status !== 'accepted' && suyas.length === 0 && !contactoDe(o).correos.some((c) => conCuenta.has(c))) {
-          if (q && vivo(q) && q.status !== 'draft') {
+          if (q && vivo(q)) {
             cancelQuote(q, 'sistema');
             anotarCambio(o.slug, 'descartada', `presupuesto ${q.number} cancelado por la baja`);
           }
