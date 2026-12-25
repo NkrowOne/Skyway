@@ -184,10 +184,10 @@ async function crearSesion(secretKey: string, params: URLSearchParams): Promise<
   return { id: body.id, url: body.url };
 }
 
-/** Sesión de Checkout que guarda una tarjeta sin cobrar nada (`mode=setup`). */
+/** Sesión de Checkout que guarda una tarjeta o una cuenta bancaria sin cobrar nada (`mode=setup`). La orden de domiciliación la enseña y la registra Stripe. */
 export async function crearSesionGuardarTarjeta(
   secretKey: string,
-  opts: { customer: string; currency: string; successUrl: string; cancelUrl: string },
+  opts: { customer: string; currency: string; tipo: 'card' | 'sepa_debit'; successUrl: string; cancelUrl: string },
 ): Promise<{ id: string; url: string }> {
   const params = new URLSearchParams();
   params.set('mode', 'setup');
@@ -195,17 +195,20 @@ export async function crearSesionGuardarTarjeta(
   params.set('currency', opts.currency.toLowerCase());
   params.set('success_url', opts.successUrl);
   params.set('cancel_url', opts.cancelUrl);
-  params.set('allowed_payment_method_types[0]', 'card');
+  params.set('allowed_payment_method_types[0]', opts.tipo);
   return crearSesion(secretKey, params);
 }
 
-/** Lo único que Skyway lee de una tarjeta guardada en Stripe. */
+/** Lo único que Skyway lee de una tarjeta o de una cuenta guardada en Stripe. */
 export interface TarjetaDeStripe {
   paymentMethodId: string;
   marca: string;
   ultimos4: string;
   caducaMes: number;
   caducaAnio: number;
+  /** Solo de una domiciliación: el código del banco y la referencia de la orden. */
+  banco: string | null;
+  mandato: string | null;
 }
 
 async function leerDeStripe(secretKey: string, ruta: string): Promise<{ status: number; body: any }> {
@@ -228,6 +231,7 @@ export async function tarjetaDeSesion(secretKey: string, sessionId: string): Pro
   const q = new URLSearchParams();
   q.append('expand[]', 'payment_intent.payment_method');
   q.append('expand[]', 'setup_intent.payment_method');
+  q.append('expand[]', 'setup_intent.mandate');
   const { status, body } = await leerDeStripe(secretKey, `/checkout/sessions/${sessionId}?${q.toString()}`);
   if (status === 404) return 'ninguna';
   if (status !== 200) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${status}`);
@@ -236,6 +240,12 @@ export async function tarjetaDeSesion(secretKey: string, sessionId: string): Pro
   const intento = body.setup_intent ?? body.payment_intent;
   if (intento?.status !== 'succeeded') return 'pendiente';
   const pm = intento.payment_method;
+  const cuenta = pm?.sepa_debit;
+  if (typeof pm?.id === 'string' && typeof cuenta?.last4 === 'string') {
+    const orden = intento.mandate;
+    const mandato = orden?.payment_method_details?.sepa_debit?.reference ?? orden?.id ?? orden;
+    return { paymentMethodId: pm.id, marca: '', ultimos4: cuenta.last4, caducaMes: 0, caducaAnio: 0, banco: cuenta.bank_code ? String(cuenta.bank_code) : null, mandato: typeof mandato === 'string' ? mandato : null };
+  }
   const card = pm?.card;
   if (typeof pm?.id !== 'string' || typeof card?.last4 !== 'string') return 'ninguna';
   return {
@@ -244,6 +254,8 @@ export async function tarjetaDeSesion(secretKey: string, sessionId: string): Pro
     ultimos4: card.last4,
     caducaMes: Number(card.exp_month) || 0,
     caducaAnio: Number(card.exp_year) || 0,
+    banco: null,
+    mandato: null,
   };
 }
 
@@ -286,19 +298,20 @@ function resultadoDeIntento(pi: any): CobroDeStripe {
 }
 
 /**
- * Cobra con una tarjeta guardada, sin el cliente delante. La clave de
+ * Cobra con una tarjeta guardada o por domiciliación, sin el cliente delante. Un adeudo
+ * tarda varios días en confirmarse: mientras tanto es `en_curso`. La clave de
  * idempotencia sale de `cobroId`: repetir la llamada nunca cobra dos veces.
  */
 export async function cobrarTarjetaGuardada(
   secretKey: string,
-  opts: { cobroId: string; invoiceId: string; invoiceNumber: string; customer: string; paymentMethodId: string; amountCents: number; currency: string },
+  opts: { cobroId: string; invoiceId: string; invoiceNumber: string; customer: string; paymentMethodId: string; tipo: 'card' | 'sepa_debit'; amountCents: number; currency: string },
 ): Promise<CobroDeStripe> {
   const params = new URLSearchParams();
   params.set('amount', String(stripeAmount(opts.amountCents, opts.currency)));
   params.set('currency', opts.currency.toLowerCase());
   params.set('customer', opts.customer);
   params.set('payment_method', opts.paymentMethodId);
-  params.set('allowed_payment_method_types[0]', 'card');
+  params.set('allowed_payment_method_types[0]', opts.tipo);
   params.set('off_session', 'true');
   params.set('confirm', 'true');
   params.set('description', `Factura ${opts.invoiceNumber}`);

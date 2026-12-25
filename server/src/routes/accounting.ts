@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
-import { avisarSinSesion, diferencias, sesionOToken } from '../sinsesion';
+import { avisarSinSesion, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
@@ -185,6 +185,8 @@ export function isOverdue(inv: Pick<InvoiceRow, 'status' | 'total_cents' | 'issu
   return due != null && due < nowMs;
 }
 
+const NOMBRE_COBRO = { cardRenewal: 'renovaciones con la tarjeta guardada', monthlyAutopay: 'cobro automático de la cuota mensual', directDebit: 'domiciliación bancaria' } as const;
+
 export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
   app.addHook('preHandler', requireAdmin);
@@ -280,8 +282,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal || auto.monthlyAutopay || auto.directDebit) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false, monthlyAutopay: false, directDebit: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -306,8 +308,17 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
         cardRenewal: z.boolean().optional(),
+        monthlyAutopay: z.boolean().optional(),
+        directDebit: z.boolean().optional(),
       })
       .parse(req.body ?? {});
+    // Empezar a cobrar automáticamente lo decide una persona; dejar de hacerlo, también un token.
+    const cobros = ['cardRenewal', 'monthlyAutopay', 'directDebit'] as const;
+    const previos = getBillingAutomation();
+    if (req.authMethod !== 'cookie' && cobros.some((k) => body[k] === true && !previos[k])) {
+      const texto = 'Activar el cobro automático exige la sesión del navegador en Skyway.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Activar el cobro automático');
+    }
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
     const merged = { ...getBillingAutomation(), ...body };
     if (merged.dunningCancelDays < merged.dunningGraceDays) {
@@ -341,9 +352,19 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.cardRenewal === true && !buzonDeClientes()) {
       return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
     }
+    // Se apoya en lo mismo que las renovaciones: correo, Stripe y el buzón de clientes.
+    if (body.monthlyAutopay === true && !merged.cardRenewal) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar las renovaciones con la tarjeta guardada».' });
+    }
+    if (body.directDebit === true && !merged.monthlyAutopay) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar la cuota mensual automáticamente».' });
+    }
+    // Quitar el de abajo quita los que dependen de él.
+    if (body.cardRenewal === false) body.monthlyAutopay = false;
+    if (body.monthlyAutopay === false) body.directDebit = false;
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
-    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
+    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: [`auto-emisión ${automation.autoIssue ? 'on' : 'off'}`, ...cobros.filter((k) => antes[k] !== automation[k]).map((k) => `${NOMBRE_COBRO[k]}: ${automation[k] ? 'activado' : 'desactivado'}`)].join(' · ') });
     anotarRebaja(req, 'Facturación automática', rebajaDeAutomatizacion(antes, automation), { type: 'system', id: 'billing' });
     return { ok: true, automation };
   });
