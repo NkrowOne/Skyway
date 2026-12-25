@@ -10,6 +10,7 @@ import { evidenciaDelPanel } from '../evidencia';
 import { audit } from '../audit';
 import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
+import { avisarSinSesion, diferencias } from '../sinsesion';
 import {
   QuoteError,
   QuoteInput,
@@ -194,7 +195,9 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
 
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
+    const antes = getQuoteSettings();
     const s = saveQuoteSettings(body);
+    avisarSinSesion(req, 'Ajustes de presupuestos cambiados sin una sesión', diferencias(antes, s));
     audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades} · acuseSolicitudes=${s.acuseSolicitudes}` });
     return s;
   });

@@ -54,6 +54,11 @@ curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"commit":"<SHA de 40 caracteres>"}' "$BASE/api/services/SVC_ID/deploy"
 
+# Pedir a una persona algo que exige su sesión (docs/FUNCIONALIDAD.md §7.2.3, «Por aprobar»):
+# se lee y se aprueba en /approvals. GET /api/aprobaciones da la lista de acciones y su estado
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"accion":"enviar_correo","datos":{"id":"CP_ID"},"nota":"Por qué hace falta"}' "$BASE/api/aprobaciones"
+
 # Último despliegue con logs
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/deployments/DEP_ID"
 

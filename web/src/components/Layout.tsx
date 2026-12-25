@@ -23,6 +23,7 @@ import {
   Keyboard,
   LifeBuoy,
   ListChecks,
+  ClipboardCheck,
   LogOut,
   Mail,
   Menu,
@@ -68,6 +69,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
   '/whatsapp': 'WhatsApp',
+  '/approvals': 'Por aprobar',
   '/custom-webs': 'Webs a medida',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
@@ -713,6 +715,7 @@ function MainMenu({
   const pendientes = usePendientes(isAdmin);
   const urgentes = pendientes.data?.totales.urgente ?? 0;
   const porAtender = urgentes + (pendientes.data?.totales.atencion ?? 0);
+  const porAprobar = (pendientes.data?.pendientes ?? []).filter((p) => p.tipo === 'por_aprobar').length;
   const avisoMenu =
     porAtender > 0
       ? `${porAtender} ${porAtender === 1 ? 'asunto pendiente' : 'asuntos pendientes'}`
@@ -759,6 +762,12 @@ function MainMenu({
             porAtender > 0 ? (
               <Chip size="sm" tone={urgentes > 0 ? 'err' : 'warn'}>{porAtender > 99 ? '99+' : porAtender}</Chip>
             ) : undefined,
+        },
+        {
+          to: '/approvals',
+          icon: <ClipboardCheck size={16} />,
+          label: 'Por aprobar',
+          meta: porAprobar > 0 ? <Chip size="sm" tone="warn">{porAprobar}</Chip> : undefined,
         },
       ],
     });

@@ -6,6 +6,7 @@ import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
+import { crearEsquemaAprobaciones } from './aprobacionesesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
@@ -1291,6 +1292,8 @@ export function initDb(): void {
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
   crearEsquemaCorreosPreparados(db);
+  // Lo que espera el «sí» de una persona (esquema en `aprobacionesesquema.ts`).
+  crearEsquemaAprobaciones(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();

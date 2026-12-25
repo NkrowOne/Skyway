@@ -13,6 +13,7 @@ type Alerta = Pick<AlertRow, 'type' | 'dedupe_key' | 'service_id' | 'project_id'
 const POR_CLAVE: [clave: RegExp, enlace: (id: string) => string][] = [
   [/^(?:quote|recomendacion_anulada):([^:]+)/, (id) => `/quotes/${id}`],
   [/^request:([^:]+)/, (id) => `/requests?id=${id}`],
+  [/^aprobacion:([^:]+)/, (id) => `/approvals?id=${id}`],
   [/^encargo_web:([^:]+)/, (id) => `/custom-webs?id=${id}`],
 ];
 
@@ -48,6 +49,7 @@ const POR_TIPO: Record<string, string> = {
   ia_interna: '/accounting?tab=ia#ia-interna',
   ia_sin_sesion: '/accounting?tab=ia',
   cambio_sin_sesion: '/security',
+  por_aprobar: '/approvals',
   ia_tope_total: '/accounting?tab=ia#proveedores',
   invoice_archive_failed: '/accounting?tab=facturas',
   legal_emisor: '/client-area#documentos-legales',

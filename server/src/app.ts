@@ -112,6 +112,8 @@ import { esperaRoutes } from './routes/espera';
 import './tope';
 // Se apunta a los cobros: aviso a la administración y confirmación al cliente.
 import './pagorecibido';
+// Después de los presupuestos: quien se apunta antes a un cobro lo ve sin registrar (`pagos.ts`).
+import { aprobacionesRoutes } from './routes/aprobaciones';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
@@ -499,6 +501,7 @@ export function buildApp(): FastifyInstance {
   app.register(onboardingRoutes);
   app.register(correoRoutes);
   app.register(correosPreparadosRoutes);
+  app.register(aprobacionesRoutes);
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);

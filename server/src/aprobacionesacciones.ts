@@ -1,0 +1,438 @@
+/**
+ * Lista cerrada de lo que se puede preparar para «Por aprobar» (`aprobaciones.ts`).
+ *
+ * Cada acción valida sus datos, comprueba que se puede hacer, escribe con lo
+ * guardado lo que leerá la persona y dice qué petición se ejecuta. La petición va
+ * a la misma ruta que usa el panel, con la sesión de quien aprueba: conserva sus
+ * comprobaciones y su registro en la actividad. Añadir una acción pasa por
+ * Ciberseguridad.
+ */
+import { z } from 'zod';
+import type { FichaAprobacion, Preparada } from './aprobaciones';
+import { AprobacionError } from './aprobaciones';
+import { PRECIO_ADICIONAL_CENTS, vistaDeProyecto } from './asistente';
+import { nombreFactura } from './avisoprecios';
+import { avisoSinRecibir } from './avisosimpago';
+import { fechaCorreo } from './brandmail';
+import { MOTIVOS_RETIRADA, cobroVigente } from './cobroretirado';
+import { verCorreoPreparado } from './correospreparados';
+import { vistaCorreoCuenta } from './cuentacorreo';
+import { getInvoice, getProduct, getProject, getProjectAiKey, getWorkspace } from './db';
+import { fichaEncargo, getEncargo } from './encargosweb';
+import { DocumentoLegalId, ID_DOCUMENTOS, cuentasConAceptacion, documentoLegal, urlDocumentoValida } from './legal';
+import { findOrphanBackups, findOrphanVolumes } from './purge';
+import { fmtEur } from './quotes';
+import { ajustesRecomendaciones } from './recomendaciones';
+import { DIAS_REGISTROS, recorteActivo } from './registroscontenedores';
+import { topeDominioCents } from './registrador';
+import { DIAS_PREAVISO, correoDeCuenta } from './routes/legal';
+import { ajustesSchema as recomendacionesSchema } from './routes/recomendaciones';
+import { ORPHAN_CONFIRM_WORD } from './routes/system';
+import type { ProjectRow, WorkspaceRow } from './types';
+
+interface Accion {
+  /** Cómo se llama en el aviso: sin nombres de clientes ni direcciones. */
+  nombre: string;
+  esquema: z.ZodTypeAny;
+  preparar: (datos: never) => Preparada | Promise<Preparada>;
+}
+
+const accion = <T extends z.ZodTypeAny>(nombre: string, esquema: T, preparar: (datos: z.output<T>) => Preparada | Promise<Preparada>): Accion => ({
+  nombre,
+  esquema,
+  preparar,
+});
+
+const no = (status: number, code: string, mensaje: string): AprobacionError => new AprobacionError(status, code, mensaje);
+const id = z.string().trim().regex(/^[A-Za-z0-9_-]{1,80}$/, 'El identificador no es válido.');
+const eur = (cents: number): string => fmtEur(cents, 'EUR');
+const seg = encodeURIComponent;
+const fila = (etiqueta: string, valor: string, enlace?: string): FichaAprobacion['datos'][number] => ({ etiqueta, valor, ...(enlace ? { enlace } : {}) });
+
+function cuentaDe(workspaceId: string): WorkspaceRow {
+  const ws = getWorkspace(workspaceId);
+  if (!ws) throw no(404, 'not_found', 'La cuenta no existe.');
+  return ws;
+}
+
+/** El proyecto y la cuenta que lo paga. */
+function proyectoDe(projectId: string): { project: ProjectRow; ws: WorkspaceRow } {
+  const project = getProject(projectId);
+  if (!project) throw no(404, 'not_found', 'El proyecto no existe.');
+  if (!project.workspace_id) throw no(409, 'no_workspace', 'El proyecto no pertenece a ninguna cuenta.');
+  return { project, ws: cuentaDe(project.workspace_id) };
+}
+
+const diaValido = (v: string): boolean => {
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+};
+const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener el formato AAAA-MM-DD.').refine(diaValido, 'La fecha no existe.');
+const fechaDe = (d: string): string => fechaCorreo(`${d}T12:00:00Z`);
+
+const MOTIVO_RETIRADA: Record<(typeof MOTIVOS_RETIRADA)[number], string> = {
+  reclamacion: 'El cliente ha reclamado el pago a su banco',
+  transferencia_devuelta: 'El banco ha devuelto la transferencia',
+};
+
+export const ACCIONES: Readonly<Record<string, Accion>> = {
+  enviar_correo: accion('enviar un correo', z.object({ id }).strict(), async (d) => {
+    const c = await verCorreoPreparado(d.id);
+    if (c.estado !== 'borrador') throw no(409, 'already_used', 'Ese correo ya se ha enviado, ha fallado o se ha descartado.');
+    return {
+      ficha: {
+        titulo: `Enviar un correo a ${c.para}`,
+        efecto: 'Se envía este correo, tal como se ve debajo.',
+        afecta: `Lo recibe ${c.para}.`,
+        coste: 'Nada.',
+        deshacer: 'No. Un correo enviado no se puede recuperar.',
+        datos: [
+          fila('De', c.de),
+          fila('Para', c.para),
+          fila('Asunto', c.asunto),
+          ...(c.adjunto ? [fila('Adjunto', c.adjunto.nombre, `/api/mail/preparados/${seg(d.id)}/pdf`)] : []),
+        ],
+        previa: c.html,
+      },
+      peticion: { method: 'POST', url: `/api/mail/preparados/${seg(d.id)}/enviar`, body: { huella: c.huella } },
+      fallo: (r) => {
+        const { estado, error } = r as { estado?: string; error?: string | null };
+        return estado === 'enviado' ? null : `El correo no se ha enviado${error ? `: ${error}` : '.'}`;
+      },
+    };
+  }),
+
+  publicar_web: accion('publicar una web a medida', z.object({ id }).strict(), (d) => {
+    const e = getEncargo(d.id);
+    const f = fichaEncargo(e, true);
+    if ((e.etapa !== 'cliente' && e.etapa !== 'publicacion') || !e.commit_sha) throw no(409, 'paso_no_valido', 'La web todavía no está lista para publicarse.');
+    if (e.bloqueo) throw no(409, 'bloqueado', 'El encargo está bloqueado. Resuélvelo antes de pedir su publicación.');
+    if (f.aprobacion) throw no(409, 'ya_aprobada', 'Esta versión ya está aprobada.');
+    const cliente = f.presupuesto?.cliente ?? 'el cliente';
+    return {
+      ficha: {
+        titulo: `Publicar la web «${e.titulo}»`,
+        efecto: f.conformidad
+          ? 'El equipo podrá publicar esta versión de la web en la dirección del cliente.'
+          : 'El equipo podrá publicar esta versión cuando el cliente dé también su conformidad.',
+        afecta: `A ${cliente} y a quien visite su web.`,
+        coste: 'Nada para la empresa. Al entregarla se prepara la factura del resto y empiezan las cuotas del cliente.',
+        deshacer: 'Sí. Se puede volver a la versión anterior. La factura se anula aparte.',
+        datos: [
+          fila('Cliente', cliente),
+          ...(e.url_prueba ? [fila('Web de prueba', e.url_prueba, e.url_prueba)] : []),
+          fila('Conformidad del cliente', f.conformidad && e.conformidad_at ? `Sí, el ${fechaCorreo(e.conformidad_at)}` : 'Todavía no la ha dado'),
+          fila('Revisiones pendientes', f.controlesPendientes.length ? f.controlesPendientes.join(', ') : 'Ninguna'),
+          fila('Versión', e.commit_sha.slice(0, 7)),
+        ],
+      },
+      peticion: { method: 'POST', url: `/api/encargos-web/${seg(d.id)}/aprobacion`, body: { commit: e.commit_sha } },
+    };
+  }),
+
+  documento_legal: accion(
+    'cambiar un documento legal',
+    z
+      .object({
+        documento: z.enum(ID_DOCUMENTOS),
+        version: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,39}$/, 'La versión solo admite letras, números, puntos y guiones (hasta 40).'),
+        url: z.string().trim().max(500).refine(urlDocumentoValida, 'La dirección del documento debe empezar por https://.'),
+      })
+      .strict(),
+    (d) => {
+      const antes = documentoLegal(d.documento as DocumentoLegalId);
+      if (antes.version === d.version && antes.url === d.url) throw no(409, 'no_changes', 'El documento ya tiene esa versión y esa dirección.');
+      return {
+        ficha: {
+          titulo: `Cambiar la versión de «${antes.titulo}»`,
+          efecto: 'Desde ese momento, los clientes aceptan esta versión al contratar.',
+          afecta: 'A los clientes que contraten a partir de ahora. A los actuales no se les avisa con este cambio.',
+          coste: 'Nada.',
+          deshacer: 'Sí. Se puede volver a poner la versión anterior, pero quien ya la haya aceptado queda con la nueva.',
+          datos: [
+            fila('Versión actual', antes.version || 'Ninguna', antes.url || undefined),
+            fila('Versión nueva', d.version, d.url),
+            fila('Dirección nueva', d.url),
+          ],
+        },
+        peticion: { method: 'PUT', url: `/api/legal/documentos/${d.documento}`, body: { version: d.version, url: d.url } },
+      };
+    },
+  ),
+
+  avisar_cambio_legal: accion(
+    'avisar a los clientes de un cambio legal',
+    z.object({ documento: z.enum(ID_DOCUMENTOS), cambios: z.string().trim().min(10, 'Describe el cambio en al menos 10 caracteres.').max(2000), desde: dia }).strict(),
+    (d) => {
+      const doc = documentoLegal(d.documento as DocumentoLegalId);
+      if (!doc.version || !doc.url) throw no(409, 'legal_not_configured', 'Guarda antes la versión y la dirección del documento.');
+      if (doc.avisada?.version === doc.version) throw no(409, 'already_notified', `Ya se avisó de la versión ${doc.version}.`);
+      const cuentas = cuentasConAceptacion(doc.id).map((ws) => ({ nombre: getWorkspace(ws)?.name ?? ws, correo: correoDeCuenta(ws) }));
+      const destinos = cuentas.filter((c) => c.correo);
+      const sinCorreo = cuentas.filter((c) => !c.correo);
+      if (destinos.length === 0) throw no(409, 'no_recipients', 'No hay ningún cliente al que avisar.');
+      return {
+        ficha: {
+          titulo: `Avisar por correo del cambio en «${doc.titulo}»`,
+          efecto: `Se envía un correo a cada cliente que aceptó una versión de este documento. Son ${destinos.length}.`,
+          afecta: 'A los clientes de la lista.',
+          coste: 'Nada.',
+          deshacer: 'No. Un correo enviado no se puede recuperar, y de cada versión se avisa una sola vez.',
+          datos: [
+            fila('Documento', `${doc.titulo}, versión ${doc.version}`, doc.url),
+            fila('Qué cambia', d.cambios),
+            fila('Se aplica desde', `${fechaDe(d.desde)} (como mínimo, ${DIAS_PREAVISO} días después del aviso)`),
+            fila('Lo reciben', destinos.map((c) => `${c.nombre} (${c.correo})`).join('; ')),
+            ...(sinCorreo.length ? [fila('Sin correo: no lo reciben', sinCorreo.map((c) => c.nombre).join('; '))] : []),
+          ],
+        },
+        peticion: { method: 'POST', url: `/api/legal/documentos/${d.documento}/avisar`, body: { cambios: d.cambios, desde: d.desde } },
+        fallo: (r) => {
+          const { fallidos = [] } = r as { fallidos?: { nombre: string }[] };
+          return fallidos.length ? `No lo han recibido: ${fallidos.map((c) => c.nombre).join(', ')}. A los demás se les ha enviado.` : null;
+        },
+      };
+    },
+  ),
+
+  ia_proyecto: accion(
+    'activar o cambiar la IA de un proyecto',
+    z.object({ projectId: id, presupuestoCents: z.number().int().min(100, 'El presupuesto mínimo es 1 €.').max(100_000), incluida: z.boolean() }).strict(),
+    (d) => {
+      const { project, ws } = proyectoDe(d.projectId);
+      const clave = getProjectAiKey(project.id);
+      const tope = eur(d.presupuestoCents);
+      return {
+        ficha: {
+          titulo: `${clave ? 'Cambiar' : 'Activar'} la IA de «${project.name}»`,
+          efecto: clave ? 'Cambia quién paga la IA de este proyecto y su máximo al mes.' : 'Los servicios de este proyecto podrán usar IA desde el siguiente despliegue.',
+          afecta: `A la cuenta «${ws.name}».`,
+          coste: d.incluida ? `Lo paga la empresa: hasta ${tope} al mes.` : `Lo paga el cliente según su uso: hasta ${tope} al mes.`,
+          deshacer: 'Sí. Se puede desactivar, pero lo ya consumido se paga.',
+          datos: [
+            fila('Quién lo paga', d.incluida ? 'La empresa: va incluida en su servicio' : 'El cliente, en su factura'),
+            fila('Máximo al mes', tope),
+            ...(clave
+              ? [fila('Ahora', `${clave.incluida ? 'Lo paga la empresa' : 'Lo paga el cliente'}, ${clave.budget_cents_month === null ? 'sin máximo' : `hasta ${eur(clave.budget_cents_month)} al mes`}`)]
+              : []),
+          ],
+        },
+        peticion: {
+          method: clave ? 'PATCH' : 'POST',
+          url: `/api/projects/${seg(project.id)}/ai`,
+          body: { budgetCentsMonth: d.presupuestoCents, included: d.incluida },
+        },
+      };
+    },
+  ),
+
+  asistente_activar: accion('activar el asistente con IA de una web', z.object({ projectId: id }).strict(), (d) => {
+    const { project, ws } = proyectoDe(d.projectId);
+    if (vistaDeProyecto(project)?.activo) throw no(409, 'no_changes', 'El asistente ya está activo.');
+    if (!getProjectAiKey(project.id)?.incluida) throw no(409, 'ai_not_included', 'Activa antes la IA del proyecto, incluida en el servicio.');
+    return {
+      ficha: {
+        titulo: `Activar el asistente con IA de «${project.name}»`,
+        efecto: 'El asistente de esta web empieza a contestar y a contar sus conversaciones.',
+        afecta: `A la cuenta «${ws.name}» y a quien visite su web.`,
+        coste: `Las conversaciones que pasen de las incluidas se cobran al cliente a ${eur(PRECIO_ADICIONAL_CENTS)} cada una, hasta el máximo que tenga elegido.`,
+        deshacer: 'Sí. Se puede desactivar, pero las conversaciones ya contadas se cobran.',
+        datos: [fila('Cliente', ws.name), fila('Proyecto', project.name)],
+      },
+      peticion: { method: 'POST', url: `/api/projects/${seg(project.id)}/asistente`, body: {} },
+    };
+  }),
+
+  asistente_tope: accion(
+    'cambiar el máximo de conversaciones de un asistente',
+    z.object({ projectId: id, conversaciones: z.number().int().positive().max(1_000_000) }).strict(),
+    (d) => {
+      const { project, ws } = proyectoDe(d.projectId);
+      const a = vistaDeProyecto(project);
+      if (!a?.activo) throw no(409, 'assistant_not_found', 'El asistente no está activo.');
+      const tope = a.topes.find((t) => t.conversaciones === d.conversaciones);
+      if (!tope) throw no(400, 'invalid_limit', `Elige uno de los máximos disponibles: ${a.topes.map((t) => t.conversaciones).join(', ')}.`);
+      if (a.tope === d.conversaciones) throw no(409, 'no_changes', 'El asistente ya tiene ese máximo.');
+      return {
+        ficha: {
+          titulo: `Cambiar el máximo de conversaciones de «${project.name}»`,
+          efecto: `El asistente podrá tener ${d.conversaciones} conversaciones al mes. Ahora son ${a.tope}.`,
+          afecta: `A la cuenta «${ws.name}».`,
+          coste: tope.maxCents ? `El cliente puede llegar a pagar ${eur(tope.maxCents)} más al mes, sin IVA.` : 'Nada: son las incluidas en su servicio.',
+          deshacer: 'Sí. Se puede volver al máximo anterior.',
+          datos: [fila('Cliente', ws.name), fila('Máximo actual', String(a.tope)), fila('Máximo nuevo', String(d.conversaciones))],
+        },
+        peticion: { method: 'PUT', url: `/api/projects/${seg(project.id)}/asistente/tope`, body: { conversaciones: d.conversaciones } },
+      };
+    },
+  ),
+
+  tope_dominios: accion('subir el máximo por dominio', z.object({ topeCents: z.number().int().min(100, 'El tope mínimo es 1 €.').max(5_000, 'El tope máximo es 50 €.') }).strict(), (d) => {
+    const antes = topeDominioCents();
+    if (antes === d.topeCents) throw no(409, 'no_changes', 'El máximo por dominio ya es ese.');
+    return {
+      ficha: {
+        titulo: `Poner en ${eur(d.topeCents)} el máximo que se paga por un dominio`,
+        efecto: 'Skyway podrá comprar y renovar automáticamente los dominios que no pasen de ese precio.',
+        afecta: 'A las compras de dominios de los clientes.',
+        coste: `Hasta ${eur(d.topeCents)} por dominio, que paga la empresa al registrador.`,
+        deshacer: 'Sí, pero un dominio ya comprado no se devuelve.',
+        datos: [fila('Máximo actual', eur(antes)), fila('Máximo nuevo', eur(d.topeCents))],
+      },
+      peticion: { method: 'PUT', url: '/api/registrador/limites', body: { topeCents: d.topeCents } },
+    };
+  }),
+
+  cliente_avisado: accion('confirmar que un cliente está avisado de un impago', z.object({ workspaceId: id }).strict(), (d) => {
+    const ws = cuentaDe(d.workspaceId);
+    const motivo = [1, 2, 3].map((etapa) => avisoSinRecibir(ws.id, etapa)).find(Boolean);
+    if (!motivo) throw no(409, 'nothing_to_confirm', 'No hay ningún aviso de impago pendiente de confirmar.');
+    return {
+      ficha: {
+        titulo: `Confirmar que «${ws.name}» sabe que tiene un impago`,
+        efecto: 'Desde hoy cuenta el plazo para suspender su servicio: 7 días como mínimo.',
+        afecta: `A «${ws.name}». Si no paga, su web y su correo se suspenderán.`,
+        coste: 'Nada.',
+        deshacer: 'No. Si paga, el servicio sigue o se recupera.',
+        datos: [
+          fila('Por qué es necesario', motivo === 'devuelto' ? 'El correo con el aviso ha vuelto sin entregarse' : 'Su buzón está cerrado y no puede recibir el aviso'),
+          fila('Antes de aprobar', 'Comprueba que se le ha avisado de otra forma'),
+        ],
+      },
+      peticion: { method: 'POST', url: `/api/workspaces/${seg(ws.id)}/overdue-notice/confirm`, body: {} },
+    };
+  }),
+
+  cobro_devuelto: accion(
+    'anotar un cobro devuelto por el banco',
+    z.object({ invoiceId: id, motivo: z.enum(MOTIVOS_RETIRADA), dia }).strict(),
+    (d) => {
+      const inv = getInvoice(d.invoiceId);
+      if (!inv) throw no(404, 'not_found', 'La factura no existe.');
+      const cents = cobroVigente(inv);
+      if (cents <= 0) throw no(409, 'invoice_not_paid', 'La factura no está cobrada: no hay ningún cobro que retirar.');
+      const importe = fmtEur(cents, inv.currency);
+      const cliente = getWorkspace(inv.workspace_id)?.name ?? 'el cliente';
+      return {
+        ficha: {
+          titulo: `Anotar que el banco ha devuelto el cobro de ${nombreFactura(inv)}`,
+          efecto: 'La factura vuelve a estar pendiente de pago, con un plazo de 7 días.',
+          afecta: `A «${cliente}», que vuelve a deber ese importe.`,
+          coste: `La empresa deja de contar con ${importe}.`,
+          deshacer: 'No directamente. Si el cliente vuelve a pagar, se registra un cobro nuevo.',
+          datos: [fila('Factura', nombreFactura(inv)), fila('Cliente', cliente), fila('Importe', importe), fila('Motivo', MOTIVO_RETIRADA[d.motivo]), fila('Fecha', fechaDe(d.dia))],
+        },
+        peticion: { method: 'POST', url: `/api/invoices/${seg(inv.id)}/withdrawn-payment`, body: { reason: d.motivo, amountCents: cents, withdrawnOn: d.dia } },
+      };
+    },
+  ),
+
+  recomendaciones: accion('cambiar el programa de recomendaciones', recomendacionesSchema, (d) => {
+    const antes = ajustesRecomendaciones();
+    const ahora = { ...antes, ...d };
+    const nombres = (ids: string[]): string => ids.map((p) => getProduct(p)?.name ?? p).join(', ') || 'Ninguno';
+    const lista = (a: typeof antes): [string, string][] => [
+      ['Programa', a.activo ? 'Activo' : 'Desactivado'],
+      ['Descuento', `${eur(a.descuentoCents)}, sin IVA`],
+      ['Productos que cuentan', nombres(a.productosWeb)],
+      ['Renovación con descuento', a.productoRenovacion ? nombres([a.productoRenovacion]) : 'Ninguna'],
+      ['Versión de las condiciones', a.condiciones || 'Ninguna'],
+    ];
+    const previos = lista(antes);
+    const cambios = lista(ahora).flatMap(([etiqueta, valor], i) => (valor === previos[i][1] ? [] : [fila(etiqueta, `${previos[i][1]} → ${valor}`)]));
+    if (!cambios.length) throw no(409, 'no_changes', 'El programa ya está así.');
+    return {
+      ficha: {
+        titulo: 'Cambiar el programa de recomendaciones',
+        efecto: ahora.activo ? 'Los clientes que recomienden Nubimio tendrán un descuento en su renovación.' : 'El programa queda desactivado y no admite códigos nuevos.',
+        afecta: 'A los clientes actuales y a los negocios que recomienden.',
+        coste: ahora.activo ? `${eur(ahora.descuentoCents)} menos de ingreso por cada recomendación que contrate.` : 'Nada.',
+        deshacer: 'Sí, pero los descuentos ya concedidos se respetan.',
+        datos: cambios,
+      },
+      peticion: { method: 'PUT', url: '/api/recomendaciones/ajustes', body: d },
+    };
+  }),
+
+  recortar_registros: accion('activar el recorte de registros antiguos', z.object({}).strict(), () => {
+    if (recorteActivo()) throw no(409, 'no_changes', 'El recorte ya está activo.');
+    return {
+      ficha: {
+        titulo: `Borrar los registros de más de ${DIAS_REGISTROS} días`,
+        efecto: `Cada día se borran las líneas de registro de los servicios con más de ${DIAS_REGISTROS} días.`,
+        afecta: 'A los registros técnicos de todos los servicios. Las webs y el correo siguen igual.',
+        coste: 'Nada.',
+        deshacer: 'Se puede desactivar, pero lo borrado no se recupera.',
+        datos: [fila('Se conservan', `Los últimos ${DIAS_REGISTROS} días`)],
+      },
+      peticion: { method: 'PUT', url: '/api/system/registros', body: { activo: true } },
+    };
+  }),
+
+  contrasena_buzon: accion('cambiar la contraseña de un buzón', z.object({ workspaceId: id, mailboxId: id }).strict(), async (d) => {
+    const ws = cuentaDe(d.workspaceId);
+    const correo = await vistaCorreoCuenta(ws.id, { canManage: true });
+    const buzon = correo.enabled ? correo.mailboxes.find((m) => m.id === d.mailboxId) : undefined;
+    if (!buzon) throw no(404, 'not_found', 'El buzón no existe en esa cuenta.');
+    return {
+      ficha: {
+        titulo: `Cambiar la contraseña de ${buzon.email}`,
+        efecto: 'La contraseña actual deja de funcionar. La nueva se muestra aquí una sola vez.',
+        afecta: `A quien usa ${buzon.email}: tendrá que poner la nueva en su móvil y en su ordenador.`,
+        coste: 'Nada.',
+        deshacer: 'No. La contraseña anterior no se puede recuperar.',
+        datos: [fila('Buzón', buzon.email), fila('Cuenta', ws.name)],
+      },
+      peticion: { method: 'POST', url: `/api/workspaces/${seg(ws.id)}/mail/mailboxes/${seg(buzon.id)}/password`, body: {} },
+      mostrar: (r) => {
+        const valor = (r as { password?: unknown } | null)?.password;
+        return typeof valor === 'string' ? { etiqueta: `Contraseña nueva de ${buzon.email}`, valor } : null;
+      },
+    };
+  }),
+
+  borrar_restos: accion(
+    'borrar datos de proyectos eliminados',
+    z.object({ volumenes: z.array(z.string().trim().min(1).max(255)).max(100).default([]), copias: z.array(id).max(100).default([]) }).strict(),
+    async (d) => {
+      if (!d.volumenes.length && !d.copias.length) throw no(400, 'validation', 'Indica qué volúmenes o copias hay que borrar.');
+      const volumenes = d.volumenes.length ? new Set((await findOrphanVolumes()).map((v) => v.name)) : new Set<string>();
+      const copias = new Map(d.copias.length ? findOrphanBackups().map((b) => [b.serviceId, b]) : []);
+      const ajeno = d.volumenes.find((v) => !volumenes.has(v)) ?? d.copias.find((c) => !copias.has(c));
+      if (ajeno) throw no(409, 'not_orphan', `«${ajeno}» no existe o pertenece a un proyecto en uso.`);
+      return {
+        ficha: {
+          titulo: 'Borrar datos de proyectos que ya no existen',
+          efecto: 'Se borran del servidor los datos y las copias de la lista.',
+          afecta: 'A ningún proyecto en uso: Skyway lo comprueba otra vez antes de borrar.',
+          coste: 'Nada.',
+          deshacer: 'No. Lo borrado no se puede recuperar desde aquí.',
+          datos: [
+            ...d.volumenes.map((v) => fila('Datos', v)),
+            ...d.copias.map((c) => fila('Copias', `${copias.get(c)!.latestFile ?? c} (${copias.get(c)!.files} ficheros)`)),
+          ],
+        },
+        peticion: { method: 'POST', url: '/api/system/orphans/purge', body: { confirm: ORPHAN_CONFIRM_WORD, volumes: d.volumenes, backups: d.copias } },
+      };
+    },
+  ),
+};
+
+/** Valida los datos y calcula lo que se va a leer y a ejecutar. Lanza si no se puede hacer. */
+export async function prepararAccion(nombre: string, datos: unknown): Promise<{ nombre: string; datos: unknown; preparada: Preparada }> {
+  const a = Object.hasOwn(ACCIONES, nombre) ? ACCIONES[nombre] : undefined;
+  if (!a) throw no(400, 'unknown_action', `Esa acción no se puede preparar. Las admitidas son: ${Object.keys(ACCIONES).join(', ')}.`);
+  const r = a.esquema.safeParse(datos ?? {});
+  if (!r.success) {
+    const { path, message } = r.error.issues[0];
+    throw no(400, 'validation', path.length ? `${path.join('.')}: ${message}` : message);
+  }
+  try {
+    return { nombre: a.nombre, datos: r.data, preparada: await a.preparar(r.data as never) };
+  } catch (err) {
+    // Cada módulo tiene su error, todos con el mismo estado y el mismo código.
+    const e = err as { status?: unknown; code?: unknown; message?: string };
+    if (typeof e?.status === 'number' && e.status >= 400 && typeof e.code === 'string') throw no(e.status, e.code, e.message ?? 'No se ha podido preparar.');
+    throw err;
+  }
+}

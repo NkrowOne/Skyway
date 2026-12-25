@@ -1368,6 +1368,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
 | (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
+| (sin fila propia) | `aprobaciones` | 30 días desde que se decide o caduca |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
@@ -5994,6 +5995,7 @@ y el nuevo; lo demás de cada ruta responde `403 session_required`:
 | `PUT /whatsapp/ajustes` | silencio, versión de la API y topes a la baja |
 | `PATCH /registrador/ajustes`, `PUT /registrador/limites` | bajar el tope de compra |
 | `PUT /workspaces/:id/offers` | anotar un rechazo, no retirarlo |
+| `PUT /quotes/settings` | todo |
 | `PATCH /servers/:id` | el nombre |
 | `GET /system/registros`, `POST /system/registros/contar`, `GET /system/orphans` | consultar |
 | `POST`, `DELETE /projects/:id/asistente`, `PUT …/tope` | en proyectos de la empresa, si su IA cabe en los 30 € |
@@ -6005,6 +6007,33 @@ de las alertas, cerrar los avisos de lo que él mismo ha hecho, ni obtener la co
 de configuración de un buzón. Los valores de las variables que lee van tapados salvo los de una
 lista corta de nombres de ajuste (`NODE_ENV`, `PORT`, `*_URL`…), y los que salen de una referencia,
 siempre (`valorestapados.ts`); también en el plan de un cambio de dominio.
+
+**«Por aprobar» (`aprobaciones.ts`, página `/approvals`).** Lo que necesita el sí de una persona lo
+prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonces lo hace Skyway.
+
+- **Lista cerrada** (`ACCIONES`, en `aprobacionesacciones.ts`): enviar un correo preparado, publicar
+  una web a medida, cambiar un documento legal y avisar a los clientes, activar la IA de un proyecto
+  o el asistente de una web, subir su tope, subir el máximo por dominio, confirmar que un cliente está
+  avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
+  registros, cambiar la contraseña de un buzón y borrar los restos de servicios eliminados.
+- **Lo que se lee lo escribe Skyway** con lo que tiene guardado: qué va a pasar, a quién afecta, cuánto
+  cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello.
+- **La huella** cubre todo lo que se lee y la petición exacta (en un correo, destinatario, asunto y
+  cuerpo). Se calcula otra vez al abrir y al aprobar: si algo ha cambiado, `409 changed` y no se hace.
+- **Una sola vez.** Al aprobar se marca antes de ejecutar; si Skyway se apaga en medio queda «Sin
+  confirmar» y no se repite. Caduca a las 72 horas y hay 20 pendientes como mucho.
+- **Solo con la sesión del navegador.** El aviso (`por_aprobar`) lleva a la página y no aprueba. La
+  acción pasa por la misma ruta que usa el panel, con la sesión de quien aprueba y todos sus controles.
+- Lo que solo se puede ver una vez, como una contraseña nueva, sale en esa respuesta y no se guarda.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/aprobaciones` | admin | `{pendientes, decididas, acciones}` |
+| POST | `/aprobaciones` | admin | `{accion, datos, nota?}` → 201 con su `id`. 400 `unknown_action` o `validation`, 409 `duplicate` |
+| GET | `/aprobaciones/:id` | admin | la ficha y la `huella` (null y `motivo` si ya no se puede aprobar) |
+| POST | `/aprobaciones/:id/aprobar` | admin (session) | `{huella}` → el resultado. 409 `changed` o `already_decided`, 410 `expired` |
+| POST | `/aprobaciones/:id/rechazar` | admin (session) | la cierra sin hacer nada |
+| DELETE | `/aprobaciones/:id` | admin | la retira quien la preparó |
 
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
@@ -6268,7 +6297,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
 | GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
-| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`cambio_sin_sesion`, `ia_sin_sesion`), solo con la sesión del navegador |
+| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`AVISOS_DE_TOKEN`), solo con la sesión del navegador |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
 | GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |

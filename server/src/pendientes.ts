@@ -647,6 +647,26 @@ function recogerRespuestas(ahora: number): Borrador[] {
   return items;
 }
 
+/** Lo que un agente ha preparado y solo se hace con el «sí» de una persona (`aprobaciones.ts`). */
+function recogerAprobaciones(ahora: number): Borrador[] {
+  return negocioAll<{ id: string; titulo: string; created_at: number }>(
+    "SELECT id, titulo, created_at FROM aprobaciones WHERE estado = 'pendiente' AND caduca_at > ? ORDER BY created_at LIMIT ?",
+    ahora,
+    LIMITE,
+  ).map((a) => ({
+    id: `aprobacion:${a.id}`,
+    tipo: 'por_aprobar',
+    grupo: 'plataforma',
+    gravedad: 'atencion',
+    titulo: `Por aprobar: ${recorta(a.titulo, 100)}`,
+    detalle: 'No se hace nada hasta que lo apruebes.',
+    cuenta: null,
+    enlace: `/approvals?id=${a.id}`,
+    accion: 'Revisar y decidir',
+    desde: a.created_at,
+  }));
+}
+
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
 function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
   const filas = encargosPorAprobar(LIMITE + 1);
@@ -1716,6 +1736,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
+  const aprobaciones = seguro('acciones por aprobar', [] as Borrador[], () => recogerAprobaciones(ahora));
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
@@ -1735,7 +1756,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

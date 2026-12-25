@@ -35,7 +35,7 @@ import {
 } from '../sysbackup';
 
 /** Palabra que hay que escribir para eliminar datos sin proyecto. */
-const ORPHAN_CONFIRM_WORD = 'eliminar';
+export const ORPHAN_CONFIRM_WORD = 'eliminar';
 
 /** Tope de cada `docker … prune`: liberar espacio no debería llevar más. */
 const PRUNE_TIMEOUT_MS = 5 * 60_000;
