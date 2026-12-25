@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { interpretarCiclo, leerFuenteCiclo } from '../src/aiciclofuentes';
 import { cicloIaTick, combinarAvisos, estadoCicloIa, evaluarCiclo, inventarioCiclo, resumenCicloIa } from '../src/aiciclo';
 import { setAllowedModels, setGeminiApiKey } from '../src/aigateway';
+import { setProviderApiKey } from '../src/aiproviders';
 import { closeDb, createProject, createService, setEnv, setProjectVars, createWorkspaceApiKey, createWorkspaceRow, createUser, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
@@ -108,6 +109,31 @@ describe('watchdog en base de datos real aislada',()=>{
       expect(listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle')).toHaveLength(1);
       expect(JSON.stringify(resumenCicloIa(hoy+2*DIA))).not.toContain('project-1');
     } finally { process.env.SKYWAY_AI_PRICES_SYNC='off'; setSetting('ai.lifecycle.report.v1',null); }
+  });
+  it('lo que solo se ofrece se avisa junto y en español, y lo que se usa, aparte, sin esperar al día siguiente',async()=>{
+    delete process.env.SKYWAY_AI_PRICES_SYNC;
+    try {
+      setProviderApiKey('openai','test-fake-key-not-a-secret');
+      setAllowedModels(['gemini-2.5-flash','gpt-4.1','gpt-4.1-mini']);
+      const anuncio=(model:string):AvisoCiclo=>({model,estado:'anunciado',fecha:'2027-01-14',reemplazos:['gpt-6-luna']});
+      const leida=(avisos:AvisoCiclo[])=>({at:hoy,ok:true,avisos});
+      // Un informe recién hecho con el formato anterior: se rehacen los avisos sin volver a leer las fuentes.
+      setSetting('ai.lifecycle.report.v1',JSON.stringify({checkedAt:hoy,modelos:[],alertas:[],fuentes:{gemini:leida([retirada]),openai:leida([anuncio('gpt-4.1'),anuncio('gpt-4.1-mini')]),anthropic:leida([])}}));
+      const leer=vi.fn(async()=>null);
+      await cicloIaTick(hoy+100,leer);
+      expect(leer).not.toHaveBeenCalled();
+      const avisos=listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle').sort((a,b)=>a.title.localeCompare(b.title));
+      expect(avisos.map(a=>[a.title,a.message])).toEqual([
+        ['2 modelos de OpenAI que ofreces se retiran el 14-01-2027','gpt-4.1 y gpt-4.1-mini. Nadie los usa.'],
+        ['Google sustituye gemini-2.5-flash','Lo usa 1 servicio. 6 peticiones en los últimos 30 días. Alternativa: gemini-3.5-flash-lite.'],
+      ]);
+      expect(avisos[0].explanation).toContain('Quítalos de «Modelos permitidos», en «IA de los clientes», antes de esa fecha.');
+      // Quitar el modelo cierra su aviso y el del grupo se actualiza, sin avisar otra vez.
+      setAllowedModels(['gemini-2.5-flash','gpt-4.1']);
+      await cicloIaTick(hoy+DIA+200,async(p)=>p==='gemini'?[retirada]:p==='openai'?[anuncio('gpt-4.1'),anuncio('gpt-4.1-mini')]:[]);
+      const despues=listAlerts({openOnly:true}).filter(a=>a.id===avisos[0].id);
+      expect(despues.map(a=>[a.id,a.title,a.message])).toEqual([[avisos[0].id,'gpt-4.1 se retira el 14-01-2027','Está permitido y nadie lo usa.']]);
+    } finally { process.env.SKYWAY_AI_PRICES_SYNC='off'; setAllowedModels([]); setProviderApiKey('openai',null); setSetting('ai.lifecycle.report.v1',null); }
   });
   it('reintenta exclusivamente proveedores sin cobertura al cabo de una hora',async()=>{
     delete process.env.SKYWAY_AI_PRICES_SYNC;
