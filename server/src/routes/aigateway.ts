@@ -76,6 +76,7 @@ import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { estadoCicloIa, resumenCicloIa } from '../aiciclo';
 import { estadoTopeIa, guardarTopeTotal, topeTotalAlcanzado } from '../topeia';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -1149,6 +1150,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       billingMode: getGlobalBillingMode(),
       accountDefaults: getAiAccountDefaults(),
       topeTotal: estadoTopeIa(),
+    });
+
+    mgmt.get('/api/ai/gateway/lifecycle/summary', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: resumenCicloIa(), alcance: 'gateway; no cubre tráfico directo externo' };
+    });
+    mgmt.get('/api/ai/gateway/lifecycle', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: estadoCicloIa(), alcance: 'gateway de IA, modelos internos y configuraciones de claves; no detecta tráfico directo fuera del gateway' };
     });
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
