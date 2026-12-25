@@ -658,8 +658,8 @@ export function EditorBar({
   return (
     <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
-        <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-        {/* En un móvil estrecho no cabe junto a los dos botones: queda el punto, y el texto para el lector de pantalla */}
+        <IconoEstado tone="warn" size={14} className="pulse-soft shrink-0" />
+        {/* En un móvil estrecho no cabe junto a los dos botones: queda el icono, y el texto para el lector de pantalla */}
         <span className="line-clamp-2 leading-4 max-[379px]:sr-only">{dirtyLabel}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">

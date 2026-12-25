@@ -17,7 +17,7 @@ import {
 import { CloudflareConfigView, DnsAutoResult, DomainCheck, DomainsConfig, Me, PlanReemplazoDns } from '../types';
 import { cx, Tone } from '../utils';
 import { DnsAutoChip } from './DnsAutoResult';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Modal, Skeleton, StatusBadge, useToast } from './ui';
+import { Button, Chip, ConfirmModal, CopyButton, ErrorState, IconoEstado, Modal, Skeleton, StatusBadge, useToast } from './ui';
 
 /*
  * Una cápsula corta por dominio (`StatusBadge`): la superficie de la fila es
@@ -715,10 +715,10 @@ function DomainRow({
       </div>
       {faltaPareja && (
         /* Una línea, no una fila sugerida: sin la pareja, quien escribe la otra
-           forma en el navegador no llega a la web. El punto y el texto van
+           forma en el navegador no llega a la web. El icono y el texto van
            juntos y el botón sigue al texto, también cuando en móvil parte. */
         <div className="mt-1 flex items-start gap-2 text-xs">
-          <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
+          <IconoEstado tone="warn" size={14} className="mt-[3px] shrink-0 text-warn" />
           <p className="min-w-0 flex-1 break-words leading-5 text-warn">
             Sin <span className="font-mono">{faltaPareja.falta}</span>:{' '}
             {faltaPareja.tipo === 'www' ? 'la web no responde con www.' : 'la web no responde sin www.'}{' '}

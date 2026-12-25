@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
-import { Chip, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
+import { Chip, ErrorState, IconoEstado, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
 /** Asuntos que se enseñan de entrada: lo que cabe sin empujar los proyectos fuera de la pantalla. */
@@ -18,17 +18,26 @@ const BOTON_TEXTO = 'tap press text-xs font-medium text-subtle transition-colors
 // los resuelve el orden de la hoja de estilos, no el de escritura.
 const BOTON_ENLACE = 'tap press text-xs font-semibold text-acc-soft hover:underline';
 
+const GRAVEDAD = {
+  urgente: { tone: 'err', label: 'Urgente', color: 'text-err' },
+  atencion: { tone: 'warn', label: 'Atención', color: 'text-warn' },
+  info: { tone: 'neutral', label: 'Información', color: 'text-sub' },
+} as const;
+
 /**
  * Un asunto: qué pasa, qué hay que hacer y el enlace a donde se hace. La
- * gravedad se dice con el punto de color y, en lo urgente, con su etiqueta;
- * nada de fondos teñidos, que con cinco filas seguidas dejan de distinguirse.
+ * gravedad se dice con el icono de la escala de estados (no solo con el color)
+ * y, en lo urgente, con su etiqueta; nada de fondos teñidos, que con cinco filas
+ * seguidas dejan de distinguirse.
  */
 function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente) => void; ocupado: boolean }) {
-  const punto = p.gravedad === 'urgente' ? 'bg-err' : p.gravedad === 'atencion' ? 'bg-warn' : 'bg-line2';
+  const g = GRAVEDAD[p.gravedad] ?? GRAVEDAD.info;
   return (
     <li className={cx('flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-5', p.omitido && 'opacity-60')}>
       <div className="flex min-w-0 flex-1 gap-3">
-        <span aria-hidden className={cx('mt-[7px] h-2 w-2 shrink-0 rounded-full', punto)} />
+        <span role="img" aria-label={g.label} className={cx('mt-0.5 shrink-0', g.color)}>
+          <IconoEstado tone={g.tone} size={16} />
+        </span>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
