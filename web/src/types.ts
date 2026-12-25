@@ -664,6 +664,10 @@ export interface BillingAutomation {
   emailOnMailboxFull: boolean;
   /** Ofrecer guardar la tarjeta y cobrar con ella las renovaciones anuales. Requiere correo saliente y Stripe. */
   cardRenewal: boolean;
+  /** Cobrar cada factura mensual en la tarjeta guardada, 5 días después de enviarla. Requiere `cardRenewal`. */
+  monthlyAutopay: boolean;
+  /** Ofrecer también la domiciliación bancaria. Requiere `monthlyAutopay` y activarla antes en Stripe. */
+  directDebit: boolean;
 }
 
 // ---------- catálogo multimodular ----------

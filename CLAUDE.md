@@ -353,8 +353,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   retoma una tarea periódica. Si añades un paso, añade su caso a
   `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
 - **Tarjeta guardada** (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`,
-  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): solo cobra renovaciones anuales
-  avisadas 30 días antes, y nunca más de lo avisado. `cobroPrevisto()` es la única
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): con tarjeta o por
+  domiciliación, solo cobra renovaciones anuales avisadas 30 días antes y facturas del mes
+  enviadas 5 días antes (`cargocuota.ts`), y nunca más de lo avisado. `cobroPrevisto()` es la única
   comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación

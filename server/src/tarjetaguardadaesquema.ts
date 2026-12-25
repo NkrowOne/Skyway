@@ -14,6 +14,13 @@
  * - `cobros_tarjeta`: UNA fila por factura, escrita antes de pedir el cobro a
  *   Stripe: la clave única impide cobrarla dos veces.
  * - `cuotas_vigentes`: el último precio de cada cuota anual que conoce el cliente.
+ * - `cargos_cuota`: el cargo de una factura del mes: importe, día y dónde, y cuándo
+ *   salió el correo que lo anuncia. Sin `anunciado_at` no se cobra (`cargocuota.ts`).
+ *
+ * Una fila de `tarjetas_guardadas` puede ser también una cuenta bancaria (`tipo`
+ * `sepa_debit`): `banco` y `ultimos4` son de su IBAN y `mandato`, la referencia de la
+ * domiciliación en Stripe. `cuota`: autorizó también la factura de cada mes, y
+ * `cuota_precios`, lo que costaba entonces cada cuota.
  */
 import type Database from 'better-sqlite3';
 
@@ -85,6 +92,17 @@ export function crearEsquemaTarjetaGuardada(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_cobros_tarjeta_estado ON cobros_tarjeta(estado);
+
+    CREATE TABLE IF NOT EXISTS cargos_cuota (
+      invoice_id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      tarjeta_id TEXT NOT NULL,
+      importe_cents INTEGER NOT NULL,
+      cobrar_at INTEGER NOT NULL,
+      anunciado_at INTEGER,
+      correo_id TEXT,
+      created_at INTEGER NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS cuotas_vigentes (
       subscription_id TEXT PRIMARY KEY,

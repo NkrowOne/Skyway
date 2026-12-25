@@ -177,6 +177,7 @@ function Automatico({ className }: { className?: string }) {
             <LineaAutomatica activa={a.emailOnOverdue}>Avisa al cliente por correo si no paga</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnRenewal}>Recuerda al cliente cada renovación anual</LineaAutomatica>
             <LineaAutomatica activa={a.cardRenewal}>Cobra las renovaciones con la tarjeta guardada</LineaAutomatica>
+            <LineaAutomatica activa={a.monthlyAutopay}>Cobra la cuota mensual con la tarjeta guardada{a.directDebit ? ' o por domiciliación' : ''}</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnMailboxFull}>Avisa al cliente cuando un buzón está casi lleno</LineaAutomatica>
           </ul>
           <p className="mt-3 text-xs leading-5 text-subtle">
