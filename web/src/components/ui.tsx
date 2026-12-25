@@ -960,6 +960,7 @@ export function ConfirmModal({
   title,
   message,
   confirmLabel = 'Eliminar',
+  cancelLabel = 'Cancelar',
   // Por defecto rojo (borrados). Acciones reversibles como reiniciar pasan un tono más sereno.
   confirmVariant = 'danger',
   loading,
@@ -974,6 +975,8 @@ export function ConfirmModal({
   title: string;
   message: string;
   confirmLabel?: string;
+  /** Otro texto cuando la acción que se confirma ya se llama «Cancelar». */
+  cancelLabel?: string;
   confirmVariant?: ButtonProps['variant'];
   loading?: boolean;
   /**
@@ -1050,7 +1053,7 @@ export function ConfirmModal({
       )}
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
-          Cancelar
+          {cancelLabel}
         </Button>
         <Button variant={confirmVariant} onClick={onConfirm} loading={loading} disabled={!matches}>
           {confirmLabel}

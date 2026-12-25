@@ -1,11 +1,12 @@
-/** Watchdog de IA: una lectura diaria de fuentes públicas y del inventario local. Nunca genera contenido ni cambia modelos. */
+/** Watchdog de IA: una lectura diaria de fuentes públicas y del inventario local. Nunca genera contenido; de cambiar los modelos retirados se ocupa `aisustitutos.ts`. */
 import { createHash } from 'node:crypto';
 import { getAllowedModels } from './aigateway';
 import { AI_PROVIDERS, isAiProvider, providerOf, providerVendor, configuredProviders, type AiProvider } from './aiproviders';
 import { FUENTES_CICLO, leerFuenteCiclo, type AvisoCiclo } from './aiciclofuentes';
 import { getSetting, setSetting, negocioAll, resolveAlertsByDedupe } from './db';
 import { fireAlert } from './alerts';
-import { MODELO_INTERNO, estadoIaInterna } from './iainterna';
+import { sustituirRetirados, VARIABLES_MODELO } from './aisustitutos';
+import { modeloInterno, estadoIaInterna } from './iainterna';
 import { explicacionActivada, getModeloExplicacion } from './deploy/explicacionia';
 
 const DAY = 86_400_000;
@@ -13,7 +14,7 @@ const RETRY = 3_600_000;
 const KEY = 'ai.lifecycle.report.v1';
 const PREFIX = 'ai:lifecycle:';
 /** El formato de los avisos. Si cambia, la primera pasada tras publicar los rehace sin esperar al día. */
-const FORMATO = 2;
+const FORMATO = 3;
 export interface UsoModelo { provider: AiProvider; model: string; projectId: string | null; workspaceId: string | null; requests: number }
 export interface ModeloVigilado { provider: AiProvider; model: string; permitido: boolean; interno: boolean; proyectos: string[]; cuentas: string[]; servicios?: string[]; declaradoEnServicio?: boolean; peticiones: number; configuradoEnClaves: boolean }
 interface EstadoFuente { at: number | null; ok: boolean; avisos: AvisoCiclo[] }
@@ -21,7 +22,7 @@ interface Informe { formato?: number; checkedAt: number; fuentes: Partial<Record
 const modeloValido = (m: string) => /^[a-z][a-z0-9._-]{1,149}$/.test(m);
 const claveModelo=(p: AiProvider,m:string)=>`${p}:${m}`;
 // Solo nombres de configuración que representan un identificador de modelo; nunca API_KEY, TOKEN o toda la configuración.
-const NOMBRES_MODELO=['OPENAI_MODEL','ANTHROPIC_MODEL','GEMINI_MODEL','GOOGLE_GEMINI_MODEL','AI_MODEL','SKYWAY_AI_MODEL','SKYWAY_WATCHDOG_MODELS'];
+const NOMBRES_MODELO=[...VARIABLES_MODELO,'SKYWAY_WATCHDOG_MODELS'];
 function proveedorDeclarado(model:string): AiProvider|null {
   if (!modeloValido(model)) return null;
   if (/^claude-/.test(model)) return 'anthropic';
@@ -36,7 +37,7 @@ function modelosDeclarados(key:string,value:string): string[] {
   if (key==='SKYWAY_WATCHDOG_MODELS') { try { raw=JSON.parse(value); } catch { return []; } }
   else raw=[value.trim()];
   if (!Array.isArray(raw) || raw.length>20) return [];
-  const expected=key==='OPENAI_MODEL'?'openai':key==='ANTHROPIC_MODEL'?'anthropic':key==='GEMINI_MODEL'||key==='GOOGLE_GEMINI_MODEL'?'gemini':null;
+  const expected=key==='OPENAI_MODEL'?'openai':key==='ANTHROPIC_MODEL'?'anthropic':/^(?:GOOGLE_)?GEMINI_/.test(key)?'gemini':null;
   return raw.filter((v):v is string=>typeof v==='string' && proveedorDeclarado(v)!==null && (!expected||proveedorDeclarado(v)===expected));
 }
 function informeAnterior(): Informe | null {
@@ -90,7 +91,7 @@ export function inventarioCiclo(now: number): ModeloVigilado[] {
   }
   if (configured.has('gemini') && explicacionActivada()) { const modelo=getModeloExplicacion(); if (modeloValido(modelo)) get('gemini',modelo).interno=true; }
   // El modelo de IA interna se incluye aunque tenga una clave propia y no haya tráfico reciente.
-  if (estadoIaInterna().configurada) get('anthropic',MODELO_INTERNO).interno=true;
+  if (estadoIaInterna().configurada) get('anthropic',modeloInterno()).interno=true;
   return [...out.values()].map(m=>({...m,proyectos:[...new Set(m.proyectos)].sort(),cuentas:[...new Set(m.cuentas)].sort(),servicios:[...new Set(m.servicios)].sort()})).sort((a,b)=>claveModelo(a.provider,a.model).localeCompare(claveModelo(b.provider,b.model)));
 }
 export function evaluarCiclo(aviso: AvisoCiclo, now: number): 'warning'|'critical'|null {
@@ -176,12 +177,14 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
         fireAlert({ severity: 'warning', type: 'ai_lifecycle_source', title: `No se ha podido leer la lista de retiradas de ${providerVendor(provider)}`, message: 'Se conserva la última lectura y se volverá a intentar automáticamente.', explanation: masInformacion(provider, true), dedupeKey: key, repetirTrasMs: 7 * DAY });
       }
     }));
+    // Lo que se cambia automáticamente no deja nada que hacer: solo se avisa del resto.
+    const resueltos = await sustituirRetirados(modelos, AI_PROVIDERS.flatMap((p) => fuentes[p]?.avisos ?? []), (a) => evaluarCiclo(a, now) !== null, enUso, now);
     // Los que solo se ofrecen se avisan juntos: con la misma causa, la solución es la misma.
     const soloOfrecidos = new Map<string, { m: ModeloVigilado; aviso: AvisoCiclo; severity: 'warning' | 'critical' }[]>();
     for (const m of modelos) {
       const fuente = fuentes[m.provider];
       const aviso = fuente?.avisos.find((a) => a.model === m.model);
-      if (!aviso) continue;
+      if (!aviso || resueltos.has(m.model)) continue;
       const severity = evaluarCiclo(aviso, now);
       if (!severity) continue;
       if (!enUso(m)) {

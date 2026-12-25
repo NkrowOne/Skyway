@@ -78,6 +78,11 @@ export function interpretarCiclo(provider: AiProvider, md: string): AvisoCiclo[]
       if (estado) agregar(model,estado,fecha(f[3] ?? ''),reemplazos.get(model) ?? []);
       else if (limpiar(f[1] ?? '')==='Active') agregar(model,'vigente',null,[]);
     }
+    // La tabla nombra la versión con fecha; el alias sin ella («claude-opus-4-5») apunta a esa versión y se retira el mismo día.
+    for (const a of [...out.values()]) {
+      const alias=a.model.replace(/-\d{8}$/,'');
+      if (!out.has(alias)) out.set(alias,{...a,model:alias,reemplazos:a.reemplazos.filter((s)=>s!==alias)});
+    }
   } else {
     // La edición Markdown contiene tablas HTML; solo el primer id de la celda es el modelo.
     let tablas = 0;
