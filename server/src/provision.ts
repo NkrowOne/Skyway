@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
+import { asegurarClienteCorreo } from './buzonescontratados';
 import { programarBuzonesContratados } from './cuentacorreo';
 import { siActivo } from './esperavigia';
 import { DocumentoLegalId, cuentaConContrato } from './legal';
@@ -38,9 +39,8 @@ import {
   updateWorkspace,
   updateWorkspaceAi,
 } from './db';
-import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } from './mailway';
+import { MailwayError, mailwayConfigured } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
-import { setClientPlan } from './mailwayplanes';
 import { EffectiveQuota, effectiveQuota, productosDeExceso, workspacePlan } from './quota';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { PlanRow, ProductRow } from './types';
@@ -583,12 +583,8 @@ async function applyMail(job: ProvisionJobRow, pl: JobPayload): Promise<LocalOut
   if (!mailwayConfigured()) throw new ProvisionFailure('Mailway no está configurado.', true);
   const planId = p.mailPlanId || undefined;
   // `ensure` es idempotente en Mailway: repetirlo devuelve el mismo cliente.
-  const res = await ensureClient({ externalRef: workspaceExternalRef(ws.id), name: workspaceClientName(ws), contactEmail: ownerEmail(ws.id), planId });
-  let planChanged = false;
-  if (!res.created && planId && res.client.planId !== planId) {
-    await setClientPlan(res.client.id, planId);
-    planChanged = true;
-  }
+  const res = await asegurarClienteCorreo(ws.id, { name: workspaceClientName(ws), contactEmail: ownerEmail(ws.id), planId });
+  const planChanged = res.planChanged;
   return {
     result: { clientId: res.client.id, created: res.created, planId: planId ?? res.client.planId ?? null, planChanged },
     summary: res.created ? 'cliente de correo creado' : planChanged ? `plan de correo cambiado a ${planId}` : 'el cliente de correo ya existía',

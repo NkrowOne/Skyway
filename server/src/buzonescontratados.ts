@@ -24,8 +24,8 @@ import { auditSystem } from './audit';
 import { aniversario, primeraRenovacion, unidadesCobradas } from './cuotaanual';
 import { buzonesPorUnidad, getMailwayLink, getProduct, listWorkspaceProjects, negocioAll, negocioGet, negocioRun } from './db';
 import { finDeContrato } from './legal';
-import { MailwayPlan, acceptedClientRefs, getInfo, mailwayConfigured, workspaceExternalRef } from './mailway';
-import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin, setClientContratados } from './mailwayplanes';
+import { MailwayClient, MailwayError, MailwayPlan, acceptedClientRefs, ensureClient, getInfo, mailwayConfigured, workspaceExternalRef } from './mailway';
+import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin, setClientContratados, setClientPlan } from './mailwayplanes';
 import { ProductRow, SubscriptionRow } from './types';
 import { sumarMeses } from './util';
 
@@ -171,6 +171,59 @@ async function ponerEnMailway(workspaceId: string, clientId: string, antes: numb
   const texto = (x: number | null) => (x === null ? 'los del plan' : String(x));
   auditSystem('mail_contracted_mailboxes', `${texto(antes)} → ${texto(n)}`, { type: 'workspace', id: workspaceId });
   return cliente;
+}
+
+/**
+ * Alta de correo de una cuenta. Desde un Mailway que admite el contrato de
+ * alta se fija el límite al crear, antes de poder abrir el panel de correo.
+ * La referencia externa sigue siendo idempotente: un cliente ya existente
+ * NO se modifica mediante ensure; se comprueba y reconcilia por separado.
+ * Con la versión anterior que admite PATCH se mantiene ese camino.
+ */
+export function asegurarClienteCorreo(workspaceId: string, input: { name: string; contactEmail?: string; planId?: string }):
+  Promise<{ client: MailwayClient; created: boolean; planChanged: boolean }> {
+  return enCola(workspaceId, async () => {
+    const n = buzonesContratados(workspaceId);
+    const features = n === null ? undefined : (await getInfo()).features;
+    if (n !== null && features?.buzonesContratados !== true) {
+      // La cuenta paga por unidades. No dar por entregado un correo cuyo límite
+      // no se puede aplicar en todos los puntos de acceso.
+      throw new MailwayError('http', 'Hay que actualizar Mailway para aplicar los buzones contratados.', 502);
+    }
+    const planes = n === null ? [] : await listMailPlansWithin(PLAZO_MS);
+    if (n !== null && input.planId && (maximoDelPlan(planes, input.planId) ?? -1) < n) {
+      throw new MailwayError('http', 'El plan de Mailway no permite todos los buzones contratados.', 502);
+    }
+    const externalRef = workspaceExternalRef(workspaceId);
+    const atomico = n !== null && features?.buzonesContratadosEnAlta === true;
+    const r = await ensureClient({ ...input, externalRef, ...(atomico ? { buzonesContratados: n } : {}) });
+    if (r.client.externalRef !== externalRef) {
+      throw new MailwayError('http', 'Mailway no ha confirmado el cliente de esta cuenta.', 502);
+    }
+    let client = r.client;
+    const planChanged = !!(!r.created && input.planId && client.planId !== input.planId);
+    if (planChanged) {
+      await setClientPlan(client.id, input.planId!);
+      client = { ...client, planId: input.planId };
+    }
+    if (input.planId && client.planId !== input.planId) {
+      throw new MailwayError('http', 'Mailway no ha confirmado el plan contratado.', 502);
+    }
+    if (n !== null) {
+      const planMax = maximoDelPlan(planes, client.planId);
+      if (planMax === null || planMax < n) {
+        throw new MailwayError('http', 'El plan de Mailway no permite todos los buzones contratados.', 502);
+      }
+      if (r.created && atomico && client.buzonesContratados !== n) {
+        throw new MailwayError('http', 'Mailway no ha confirmado los buzones contratados al crear el cliente.', 502);
+      }
+      if (client.buzonesContratados !== n) {
+        client = await ponerEnMailway(workspaceId, client.id, client.buzonesContratados ?? null, n);
+      }
+      guardarFila(workspaceId, n, null, planMax);
+    }
+    return { client, created: r.created, planChanged };
+  });
 }
 
 /** ¿Ha cambiado el número de la cuenta desde la última vez que se llevó a Mailway? Sin red. */
