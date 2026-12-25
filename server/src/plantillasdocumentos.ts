@@ -227,7 +227,7 @@ Durante la revisión puede pedir los ajustes que encajen con lo presupuestado. U
 
 ## 6. Cuota y cambios
 
-La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el tiempo de cambios al mes de su plan. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el soporte. Los cambios de contenido se contratan aparte. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
 
 ## 6 bis. Cambios de precio y de condiciones
 
