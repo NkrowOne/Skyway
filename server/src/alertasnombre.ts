@@ -81,6 +81,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   encargo_web_factura: 'Web entregada sin facturación preparada',
   captacion_respuesta: 'Respuestas de los negocios',
   captacion_buzon_sin_leer: 'Buzón sin leer',
+  captacion_automaticos: 'Correos automáticos apartados',
   aviso_sin_correo: 'Aviso sin enviar por correo',
   captacion_rebote: 'Propuesta devuelta',
   envio_comercial: 'Correos a negocios detenidos',

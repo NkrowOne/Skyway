@@ -248,7 +248,8 @@ describe('las respuestas por correo', () => {
   });
 
   it('lo que ya está en el buzón general no se avisa: ni lo suyo ni lo de captación que también ha llegado allí', async () => {
-    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) => buzon.push({ id, en, de, at, jmap: { to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
+    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) =>
+      buzon.push({ id, en, de, at, jmap: { subject: 'Re: ASUNTO PRIVADO', to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
     const [HOLA, ALIAS, DIRECTA] = ['hola@nubimio.test', 'propuestas@web.nubimio.test', 'respuestas@web.nubimio.test'];
     const esperan = () => negocioAll<{ jmap_id: string }>('SELECT jmap_id FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at').map((f) => f.jmap_id);
     conectar('captacion', DIRECTA);
@@ -288,7 +289,8 @@ describe('las respuestas por correo', () => {
     buzon.push({ id: 'c1', de: 'sur@taller-prueba.es', at: Date.now() - 3000 });
     await respuestasCaptacionTick();
     expect(correo.enviados[0].subject).toContain('PRUEBA Taller Sur');
-    buzon.push({ id: 'c2', de: 'otro@desconocido.test', at: Date.now() - 2000 }, { id: 'c3', de: 'mas@desconocido.test', at: Date.now() - 1000 });
+    const contesta = { subject: 'Re: ASUNTO PRIVADO' };
+    buzon.push({ id: 'c2', de: 'otro@desconocido.test', at: Date.now() - 2000, jmap: contesta }, { id: 'c3', de: 'mas@desconocido.test', at: Date.now() - 1000, jmap: contesta });
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(2);
   });

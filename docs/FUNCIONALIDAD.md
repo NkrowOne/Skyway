@@ -4133,8 +4133,22 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
   queda `sin_identificar` y una persona indica en el panel de qué negocio es.
   Un aviso automático no cuenta como respuesta: se reconoce por
-  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
-  por un asunto de ausencia.
+  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond`,
+  un asunto de ausencia o una dirección de envío automático (`no-reply`,
+  `notifications`, `mailer-daemon`, `postmaster`…, `correosmaquina.ts`).
+- Lo que no espera respuesta queda como `automatica`: cerrado, sin plazo, sin
+  aviso y a la vista en el panel, en «Automáticas». Entran los avisos de un
+  programa, los boletines (`List-Unsubscribe`, `Precedence: bulk`), lo que llega
+  por una lista sin ser respuesta y, en el buzón de captación, lo de una
+  dirección que no consta que no responde a un correo nuestro, no nombra la
+  propuesta y no pide nada sobre sus datos. No se ofrece contestar a un envío
+  automático ni a un boletín.
+- Nunca se apartan así una solicitud sobre datos personales de una persona, lo
+  dirigido a `privacidad@`, `abuse@`, `security@` o `seguridad@`, una respuesta a
+  un correo nuestro ni, en los buzones de soporte, una devolución. Las bajas se
+  registran igual que antes.
+- Al actualizar, lo automático que estuviera pendiente se aparta una sola vez, sin
+  borrarlo ni contestarlo; queda la cifra en la actividad y en un aviso.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
