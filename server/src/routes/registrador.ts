@@ -1,9 +1,10 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
+import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { requireAdmin, requireAuth, requireSession } from '../auth';
 import { rateLimit } from '../ratelimit';
-import { comprobarDominios, guardarAjustesRegistrador, vistaAjustesRegistrador } from '../registrador';
+import { comprobarDominios, guardarAjustesRegistrador, topeDominioCents, vistaAjustesRegistrador } from '../registrador';
 import { getRemitente, guardarRemitente } from '../remitente';
 import { guardarAjustesRespuestas, vistaAjustesRespuestas } from '../respuestascorreo';
 import { ConexionRespuestasError, conectarRespuestasConMailway } from '../respuestasmailway';
@@ -82,6 +83,16 @@ const remitenteSchema = z
   })
   .strict();
 
+/** Sin una persona delante, el tope de compra de dominios solo baja y el cambio del dólar, que decide qué cabe en él, no se toca. */
+function soloBajaElTope(req: FastifyRequest, body: { topeCents?: number }): boolean {
+  if (!conToken(req)) return true;
+  return Object.keys(body).every((k) => k === 'topeCents') && (body.topeCents === undefined || body.topeCents <= topeDominioCents());
+}
+
+function avisarTope(req: FastifyRequest, nuevo: number | undefined): void {
+  if (nuevo !== undefined) avisarSinSesion(req, 'Tope de compra de dominios cambiado', diferencias({ céntimos: topeDominioCents() }, { céntimos: nuevo }));
+}
+
 function vista() {
   return { ...vistaAjustesRegistrador(), respuestas: vistaAjustesRespuestas() };
 }
@@ -92,8 +103,10 @@ export async function registerRegistradorRoutes(app: FastifyInstance): Promise<v
 
     secured.get('/api/registrador/ajustes', { preHandler: requireAdmin }, async () => vista());
 
-    secured.patch('/api/registrador/ajustes', { preHandler: [requireAdmin, requireSession] }, async (req) => {
+    secured.patch('/api/registrador/ajustes', { preHandler: [requireAdmin, sesionOToken] }, async (req, reply) => {
       const body = ajustesSchema.parse(req.body ?? {});
+      if (!soloBajaElTope(req, body)) return exigeSesion(reply, 'Con un token solo se baja el tope de compra: este cambio');
+      avisarTope(req, body.topeCents);
       const { respuestas, ...registrador } = body;
       guardarAjustesRegistrador(registrador);
       if (respuestas !== undefined) guardarAjustesRespuestas(respuestas);
@@ -134,8 +147,10 @@ export async function registerRegistradorRoutes(app: FastifyInstance): Promise<v
     );
 
     // Límites de compra (sin secretos): también desde el panel de Nubimio con la clave de gestión.
-    secured.put('/api/registrador/limites', { preHandler: requireAdmin }, async (req) => {
+    secured.put('/api/registrador/limites', { preHandler: requireAdmin }, async (req, reply) => {
       const body = limitesSchema.parse(req.body ?? {});
+      if (!soloBajaElTope(req, body)) return exigeSesion(reply, 'Con un token solo se baja el tope de compra: este cambio');
+      avisarTope(req, body.topeCents);
       guardarAjustesRegistrador(body);
       audit(req, 'registrador_ajustes', { type: 'settings', id: 'registrador', detail: `tope ${body.topeCents ?? '-'} céntimos, cambio ${body.usdEurCents ?? '-'}` });
       return { ok: true, ajustes: vista() };

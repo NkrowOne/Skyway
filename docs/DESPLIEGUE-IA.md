@@ -417,7 +417,7 @@ curl -s "${AUTH[@]}" "$BASE/api/help/issues?serviceId=$SVC" | jq .issues
 Despliegue automático por push, activo por defecto (`config.autoDeploy: false` lo desactiva):
 webhook de la GitHub App (sin configuración); webhook por servicio
 `POST /api/webhooks/github/:serviceId` (evento `push`, cuerpo JSON, HMAC con
-`service.config.webhookSecret`; URL en `GET /api/services/:id` → `webhook.url`); y sondeo de la rama
+`service.config.webhookSecret`, que solo se ve con la sesión del navegador; URL en `GET /api/services/:id` → `webhook.url`); y sondeo de la rama
 cada ~1 min.
 
 ### 9.1 Web estática

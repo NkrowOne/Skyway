@@ -2433,11 +2433,11 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     /**
      * Crear un buzón da una identidad nueva en el dominio y su contraseña: lo
      * hacen el propietario de la cuenta o un administrador, como el resto de
-     * acciones que entregan credenciales.
+     * acciones que entregan credenciales, y con su sesión: un token no las recibe.
      */
     secured.post(
       '/api/projects/:id/mail/mailboxes',
-      { preHandler: rateLimit({ max: 30, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 30, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
@@ -2478,7 +2478,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.post(
       '/api/projects/:id/mail/mailboxes/:mailboxId/password',
-      { preHandler: rateLimit({ max: 10, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 10, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
@@ -2501,7 +2501,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.post(
       '/api/projects/:id/mail/mailboxes/:mailboxId/setup-link',
-      { preHandler: rateLimit({ max: 30, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 30, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply);
         if (!ctx) return reply;

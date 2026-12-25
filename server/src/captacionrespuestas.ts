@@ -113,6 +113,24 @@ export function ajuste(uso: UsoLeido): AjusteBuzon | null {
   return a && typeof a.buzon === 'string' && typeof a.clave === 'string' ? a : null;
 }
 
+/** Donde escriben los clientes: el suyo o, si no está conectado, el general. */
+export const buzonDeClientes = (): AjusteBuzon | null => ajuste('clientes') ?? ajuste('soporte');
+
+/** Cuentas de cliente de esa dirección, para `cuentas`: «,id1,id2,», o null. La dirección no se guarda. */
+function cuentasDe(de: string): string | null {
+  const ids = negocioAll<{ id: string }>(
+    `SELECT id FROM workspaces WHERE LOWER(TRIM(COALESCE(billing_email, ''))) = ?
+      UNION SELECT workspace_id FROM users WHERE LOWER(email) = ? AND role = 'owner' AND workspace_id IS NOT NULL`,
+    de,
+    de,
+  ).map((w) => w.id);
+  return ids.length > 0 ? `,${ids.join(',')},` : null;
+}
+
+/** ¿Hay un correo de esa cuenta que nadie ha atendido todavía? */
+export const correoSinAtender = (workspaceId: string): boolean =>
+  !!negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE atendida_at IS NULL AND cuentas LIKE ?', `%,${workspaceId},%`);
+
 /** Cambia solo la marca de lectura; si mientras tanto se cambió o quitó el buzón, no escribe. */
 export function anotarLectura(uso: UsoLeido, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error' | 'errorDesde'>): void {
   const a = ajuste(uso);
@@ -733,6 +751,8 @@ export interface FilaRespuesta {
   enviada_at: number | null;
   /** La solicitud del cliente a la que pertenece, por el código del asunto. */
   solicitud_id: string | null;
+  /** Las cuentas de cliente del remitente («,id,»), o null: con uno sin atender no se cobra con la tarjeta. */
+  cuentas: string | null;
 }
 
 const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'solicitud_id'>>) => `captacion:respuesta:${f.uso}:${f.solicitud_id ?? f.slug ?? '-'}`;
@@ -956,7 +976,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?')) || (tipo === 'baja' && diceAlgoMas(c.texto));
   const cerrada = tipo === 'automatica' || (tipo === 'baja' && !espera && slug !== null);
   const nuevas = negocioRun(
-    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at, solicitud_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at, solicitud_id, cuentas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
     uso,
     c.id,
@@ -971,6 +991,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
     // Si el aviso llega a este mismo buzón, avisar de él no acabaría nunca.
     nuestra ? Date.now() : null,
     solicitud,
+    de && !nuestra && !c.automatico ? cuentasDe(de) : null,
   );
   if (solicitud && nuevas > 0) anotarFotografias(solicitud, c.imagenes.length);
   if (!cerrada) avisar({ uso, slug, solicitud_id: solicitud });

@@ -91,6 +91,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
+- **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
+  se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
+  Abrir algo más pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
@@ -349,6 +352,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `trasGuardar`. Lo que siga en segundo plano se anota antes en la base y lo
   retoma una tarea periódica. Si añades un paso, añade su caso a
   `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
+- **Tarjeta guardada** (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): solo cobra renovaciones anuales
+  avisadas 30 días antes, y nunca más de lo avisado. `cobroPrevisto()` es la única
+  comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la
@@ -387,7 +394,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
   Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
   reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
-- **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
+- **Secretos**: nunca los registres ni los devuelvas en claro (las variables, sin la
+  sesión del navegador, pasan por `valorestapados.ts`; los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
   los PR abiertos chocan siempre en las mismas líneas. Se pone al publicar, con

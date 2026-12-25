@@ -12,6 +12,7 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
+import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail, fechaCorreo, saludoCorreo, sendBrandMail } from '../brandmail';
 import { getWorkspace, listWorkspaceUsers } from '../db';
@@ -63,10 +64,13 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
       web: estadoLegalWeb(),
     }));
 
-    admin.put('/api/legal/web', { preHandler: requireSession }, async (req, reply) => {
+    admin.put('/api/legal/web', { preHandler: sesionOToken }, async (req, reply) => {
       const body = z.object({ activo: z.boolean() }).strict().safeParse(req.body ?? {});
       if (!body.success) return reply.code(400).send({ error: body.error.issues[0].message, code: 'validation' });
+      if (conToken(req) && !body.data.activo) return exigeSesion(reply, 'Dejar de leer la versión de la web');
+      const antes = estadoLegalWeb().activo;
       activarLegalWeb(body.data.activo);
+      avisarSinSesion(req, 'Versión de los documentos legales', diferencias({ 'leer de la web': antes }, { 'leer de la web': body.data.activo }));
       audit(req, 'legal_web_ajuste', { type: 'legal', id: 'web', detail: body.data.activo ? 'la versión se lee de la web' : 'la versión se indica manualmente' });
       if (body.data.activo) await sincronizarLegalWeb();
       return { documentos: getDocumentosLegales(), configurado: legalConfigurado(), web: estadoLegalWeb() };

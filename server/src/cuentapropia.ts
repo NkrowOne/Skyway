@@ -26,7 +26,7 @@ const NINGUNA = 'ninguna';
  * Anota qué cuenta es la de la empresa. No se deduce en cada petición porque la
  * dirección pública y los dominios se pueden cambiar con un token, y bastaría
  * moverlos para que la cuenta de un cliente pasara por propia. Se llama solo cuando
- * una persona guarda la dirección con su sesión. Sin web que la sirva, no cambia.
+ * una persona cambia la dirección con su sesión. Sin web que la sirva, no cambia.
  */
 export function fijarCuentaPropia(): void {
   const cuenta = webPropia()?.project.workspace_id;
@@ -39,6 +39,8 @@ export function estrenarCuentaPropia(): void {
   setSetting(AJUSTE, NINGUNA);
   fijarCuentaPropia();
 }
+
+export const hayCuentaPropia = (): boolean => (getSetting(AJUSTE) ?? NINGUNA) !== NINGUNA;
 
 /** La cuenta de la empresa. Si no se sabe cuál es, ninguna. */
 export function esCuentaPropia(workspaceId: string): boolean {

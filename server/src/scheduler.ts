@@ -8,6 +8,9 @@ import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { avisosRenovacionTick } from './avisorenovacion';
+import { cobrosTarjetaTick } from './cobrotarjeta';
+import { tarjetasTick } from './tarjetaguardada';
 import { conexionesTick } from './conexiones';
 import { sincronizarQonto } from './transferencias';
 import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billing';
@@ -166,6 +169,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     billingAutomationTick(nowDate);
     return { estado: 'checked' };
   });
+  // Renovaciones con la tarjeta guardada: leer las tarjetas nuevas, avisar 30 días antes y cobrar
+  // lo avisado. Sin esperarlas (hablan con Stripe y con el correo) y nunca lanzan ni se solapan.
+  void tarjetasTick()
+    .catch(() => undefined)
+    .then(() => avisosRenovacionTick())
+    .then(() => cobrosTarjetaTick())
+    .catch(() => undefined);
   // La vigilancia comprueba los ficheros; sus propias alertas siguen diciendo
   // si las copias externas están fallando, no el resultado de esta lectura.
   await registroScheduler.ejecutar('copias_externas', () => {
