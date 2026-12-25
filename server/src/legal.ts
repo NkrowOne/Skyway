@@ -25,12 +25,23 @@ import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db
 import type { BillingProfile } from './types';
 import { safeParse } from './util';
 
-export type DocumentoLegalId = 'encargo' | 'dominios';
+export type DocumentoLegalId = 'uso' | 'encargo' | 'dominios';
 
-export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string }[] = [
+/**
+ * «uso» (las condiciones de uso de todos los servicios, Legal 25-12-2026) es
+ * opcional: se pide al aceptar un presupuesto desde que la web lo publica, y
+ * las cuentas anteriores no lo deben. Por eso no cuenta como contrato.
+ */
+export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string; opcional?: boolean }[] = [
+  { id: 'uso', titulo: 'Condiciones de uso', opcional: true },
   { id: 'encargo', titulo: 'Contrato de protección de datos' },
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
+
+/** Los que una cuenta necesita para que se active el correo, la web o el dominio. */
+export const ID_CONTRATO: readonly DocumentoLegalId[] = ['encargo', 'dominios'];
+
+export const esOpcional = (id: DocumentoLegalId): boolean => DOCUMENTOS_LEGALES.some((d) => d.id === id && d.opcional === true);
 
 /** La conformidad del cliente con su web a medida (`conformidadweb.ts`): no es de la contratación, y comparte tabla y plazo. */
 export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
@@ -119,9 +130,14 @@ export function documentoLegal(id: DocumentoLegalId): DocumentoLegal {
   return getDocumentosLegales().find((d) => d.id === id)!;
 }
 
-/** Todos los documentos tienen versión y URL. */
+/** Los que se piden ahora: los obligatorios y los opcionales que ya tienen versión y dirección. */
+export function documentosExigibles(): DocumentoLegal[] {
+  return getDocumentosLegales().filter((d) => !esOpcional(d.id) || (d.version !== '' && d.url !== ''));
+}
+
+/** Todos los documentos que se piden tienen versión y URL. */
 export function legalConfigurado(): boolean {
-  return getDocumentosLegales().every((d) => d.version !== '' && d.url !== '');
+  return documentosExigibles().every((d) => d.version !== '' && d.url !== '');
 }
 
 /**
@@ -166,13 +182,13 @@ export function marcarAvisoEnviado(id: DocumentoLegalId, version: string): void 
  * publicó otra mientras el cliente tenía la página abierta). Al contratar se
  * aceptan todos (`ids`); en el Área de clientes, solo los que falten.
  */
-export function comprobarVersionesVistas(vistas: unknown, ids: readonly DocumentoLegalId[] = ID_DOCUMENTOS): Partial<Record<DocumentoLegalId, DocumentoLegal>> {
+export function comprobarVersionesVistas(vistas: unknown, ids: readonly DocumentoLegalId[] = documentosExigibles().map((d) => d.id)): Partial<Record<DocumentoLegalId, DocumentoLegal>> {
   if (!legalConfigurado()) {
     throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtalo más tarde o ponte en contacto con nosotros.');
   }
   const v = vistas && typeof vistas === 'object' ? (vistas as Record<string, unknown>) : {};
   const out: Partial<Record<DocumentoLegalId, DocumentoLegal>> = {};
-  for (const d of getDocumentosLegales().filter((x) => ids.includes(x.id))) {
+  for (const d of documentosExigibles().filter((x) => ids.includes(x.id))) {
     if (v[d.id] !== d.version) {
       throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelve a cargar la página y revísala antes de aceptar.`);
     }
@@ -264,7 +280,7 @@ export function versionesAceptadas(
  * La cuenta ha aceptado o firmado alguna versión de cada documento que se le
  * pide: por defecto, todos. Una versión posterior sin aceptar no lo impide.
  */
-export function cuentaConContrato(workspaceId: string, documentos: readonly DocumentoLegalId[] = ID_DOCUMENTOS): boolean {
+export function cuentaConContrato(workspaceId: string, documentos: readonly DocumentoLegalId[] = ID_CONTRATO): boolean {
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
@@ -420,12 +436,15 @@ function conDominioGestionado(workspaceId: string): boolean {
 
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
   const terminado = finDeContrato(workspaceId) !== null;
-  return getDocumentosLegales().map((d) => {
+  return getDocumentosLegales().flatMap((d) => {
     const ultima = negocioGet<{ version: string; at: number }>(
       `SELECT version, at FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1`,
       workspaceId,
       d.id,
     );
+    // Las condiciones de uso se aceptan con un presupuesto (Legal, 25-12-2026): a
+    // las cuentas anteriores no se les piden ni se les enseñan.
+    if (esOpcional(d.id) && !ultima) return [];
     const actual = d.version
       ? negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? AND version = ?`, workspaceId, d.id, d.version)
       : undefined;
@@ -435,8 +454,8 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
       version: d.version,
       url: d.url,
       aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
-      pendiente: !terminado && d.version !== '' && !actual,
-      aplica: d.id !== 'dominios' || conDominioGestionado(workspaceId),
+      pendiente: !esOpcional(d.id) && !terminado && d.version !== '' && !actual,
+      aplica: !esOpcional(d.id) && (d.id !== 'dominios' || conDominioGestionado(workspaceId)),
     };
   });
 }
@@ -447,7 +466,9 @@ export function cuentasConAceptacion(documento: DocumentoLegalId): string[] {
 }
 
 /** Vista pública de los documentos para quien va a aceptar (presupuesto o Área de clientes). */
-export function documentosParaAceptar(): { id: DocumentoLegalId; titulo: string; version: string; url: string }[] {
+export function documentosParaAceptar(ids?: readonly DocumentoLegalId[]): { id: DocumentoLegalId; titulo: string; version: string; url: string }[] {
   if (!legalConfigurado()) return [];
-  return getDocumentosLegales().map(({ id, titulo, version, url }) => ({ id, titulo, version, url }));
+  return documentosExigibles()
+    .filter((d) => !ids || ids.includes(d.id))
+    .map(({ id, titulo, version, url }) => ({ id, titulo, version, url }));
 }

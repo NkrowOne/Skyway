@@ -28,7 +28,7 @@ import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
 import { alertaAbierta, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { cuandoActivo, siActivo } from './esperavigia';
-import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
+import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, documentosExigibles, esOpcional, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
 
@@ -75,7 +75,7 @@ function guardarAjuste(cambios: Guardado): void {
 }
 
 const SIN_DIRECCIONES = 'Falta la dirección de la web o la de algún documento';
-const faltanDirecciones = () => !getPortalSettings().publicUrl || getDocumentosLegales().some((d) => !d.version || !d.url);
+const faltanDirecciones = () => !getPortalSettings().publicUrl || documentosExigibles().some((d) => !d.version || !d.url);
 
 export function estadoLegalWeb(): EstadoLegalWeb {
   const g = leerAjuste();
@@ -194,10 +194,12 @@ async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.inf
   if (!publicado) throw new Incoherencia(`La web no publica «${doc.titulo}».`);
   if (publicado.ruta !== pagina.pathname) throw new Incoherencia(`La web publica «${doc.titulo}» en otra dirección (${publicado.ruta}).`);
   const { version } = publicado;
-  const orden = compararVersiones(version, doc.version);
-  if (orden === null) throw new Incoherencia(`La versión de «${doc.titulo}» no se puede comparar: la web dice ${version} y Skyway, ${doc.version}.`);
+  // Sin versión todavía (un documento opcional que se adopta ahora), la primera que publique la web vale.
+  const primera = doc.version === '';
+  const orden = primera ? (partes(version) ? 1 : null) : compararVersiones(version, doc.version);
+  if (orden === null) throw new Incoherencia(`La versión de «${doc.titulo}» no se puede comparar: la web dice ${version} y Skyway, ${doc.version || '(ninguna)'}.`);
   if (orden < 0) throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}», anterior a la vigente (${doc.version}).`);
-  if (partes(version)![0] - partes(doc.version)![0] > 1) {
+  if (!primera && partes(version)![0] - partes(doc.version)![0] > 1) {
     throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}» y la vigente es la ${doc.version}: es un salto demasiado grande.`);
   }
   const html = await descargar(pagina, MAX_PAGINA);
@@ -390,8 +392,14 @@ async function leerYGuardar(): Promise<boolean> {
     const origen = new URL(base);
     if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
     const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));
-    // Los dos o ninguno: el cliente los acepta juntos.
-    const leidos = await Promise.all(docs.map((d) => leerDocumento(d, origen, documentos)));
+    // Un documento opcional que la web ya publica se adopta la primera vez: su dirección es la que dice la web.
+    const pedidos = docs.flatMap((d) => {
+      if (!esOpcional(d.id) || (d.version && d.url)) return [d];
+      const p = documentos.find((x) => x.id === d.id);
+      return p ? [{ ...d, url: new URL(p.ruta, origen.origin).href }] : [];
+    });
+    // Todos o ninguno: el cliente los acepta juntos.
+    const leidos = await Promise.all(pedidos.map((d) => leerDocumento(d, origen, documentos)));
     avisar(guardarLeido(leidos));
     cerrarSuperados(leidos);
     const huellas: Guardado['huellas'] = {};

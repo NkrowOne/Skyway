@@ -1289,10 +1289,10 @@ function AjustesPresupuestos() {
   );
 }
 
-// ---------- Contrato de encargo y condiciones de dominios ----------
+// ---------- Documentos que acepta el cliente ----------
 
 interface DocumentoLegal {
-  id: 'encargo' | 'dominios';
+  id: 'uso' | 'encargo' | 'dominios';
   titulo: string;
   version: string;
   url: string;
@@ -1325,7 +1325,7 @@ function DocumentosLegales() {
   return (
     <section id="documentos-legales" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="text-base font-semibold">Contrato de encargo y condiciones de dominios</h2>
+        <h2 className="text-base font-semibold">Documentos que acepta el cliente</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           El cliente los acepta con el presupuesto. Sin esa aceptación no se activan el correo, la web ni el dominio.
         </p>
@@ -1418,7 +1418,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  const puedeAvisar = !!doc.version && doc.avisada?.version !== doc.version && !!doc.desde && doc.id === 'encargo';
+  const puedeAvisar = !!doc.version && doc.avisada?.version !== doc.version && !!doc.desde && doc.id !== 'dominios';
   return (
     <div className="rounded-lg border border-line p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -1449,7 +1449,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
       <Modal open={avisando} onClose={() => setAvisando(false)} title={`Avisar del cambio en «${doc.titulo}»`}>
         <div className="flex flex-col gap-3">
           <p className="text-sm text-subtle">
-            Se envía un correo a cada cliente que aceptó una versión anterior, con la dirección del texto nuevo. El cambio se aplica dentro de 30 días como mínimo, y el cliente puede oponerse hasta esa fecha. Solo se avisa una vez por versión.
+            Se envía un correo a cada cliente que aceptó una versión anterior, con la dirección del texto nuevo. El cambio se aplica dentro de 30 días como mínimo, y el cliente puede {doc.id === 'uso' ? 'darse de baja sin coste antes de' : 'oponerse hasta'} esa fecha. Solo se avisa una vez por versión.
           </p>
           <Field label="Cambios">
             <textarea className="input min-h-24" value={cambios} onChange={(e) => setCambios(e.target.value)} />

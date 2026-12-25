@@ -69,6 +69,7 @@ import {
   QuoteError,
   acceptQuote,
   commentQuote,
+  documentosDelPresupuesto,
   fmtEur,
   getPortalQuoteForWorkspace,
   getQuoteByPublicToken,
@@ -80,6 +81,7 @@ import {
   quotePdf,
   quotePublicUrl,
   rejectQuote,
+  sentContent,
 } from '../quotes';
 import { vistaCliente, vistaPublica } from '../recomendaciones';
 import { claseDeServicio } from '../servicioclase';
@@ -618,7 +620,7 @@ function quoteActionRoutes(
     if (!body) return reply;
     try {
       await confirmarLegalConLaWeb();
-      comprobarHuellasVistas(body.legalHashes);
+      comprobarHuellasVistas(body.legalHashes, documentosDelPresupuesto(sentContent(q).lines));
     } catch (err) {
       if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
       throw err;
