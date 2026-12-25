@@ -795,19 +795,47 @@ export function urlDocumentoCliente(docId: string): string {
 // ---------------------------------------------------------------------------
 
 export const DIAS_ENLACE_FIRMA = 30;
+/** Con el enlace y sin el buzón se podrían probar códigos: cada enlace tiene un tope en total (Ciberseguridad). */
+export const CODIGOS_POR_ENLACE = 10;
+export const ERRORES_POR_ENLACE = 20;
 const huellaEnlace = (token: string): string => sha256(Buffer.from(token));
+const nuevoEnlaceFirma = (): string => crypto.randomBytes(32).toString('base64url');
 
-/** Uno por documento: el aviso siguiente deja sin valor el anterior. En la base solo queda la huella. */
-function crearEnlaceFirma(docId: string, user: UserRow): string {
-  const token = crypto.randomBytes(32).toString('base64url');
+/**
+ * Uno por documento: el aviso siguiente deja sin valor el anterior. En la base solo queda la huella. Se guarda
+ * cuando el correo ya ha salido: si el envío falla, el enlace anterior sigue valiendo.
+ */
+function guardarEnlaceFirma(docId: string, user: UserRow, token: string): void {
   const at = Date.now();
   negocioRun(
-    `INSERT INTO documento_enlaces (documento_id, user_id, correo, huella, creado_at, expira_at) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO documento_enlaces (documento_id, user_id, correo, huella, creado_at, expira_at)
+     SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM documentos WHERE id = ? AND estado = 'pendiente')
      ON CONFLICT (documento_id) DO UPDATE SET user_id = excluded.user_id, correo = excluded.correo, huella = excluded.huella,
-       creado_at = excluded.creado_at, expira_at = excluded.expira_at`,
-    docId, user.id, user.email, huellaEnlace(token), at, at + DIAS_ENLACE_FIRMA * 86_400_000,
+       creado_at = excluded.creado_at, expira_at = excluded.expira_at, codigos = 0, errores = 0`,
+    docId, user.id, user.email, huellaEnlace(token), at, at + DIAS_ENLACE_FIRMA * 86_400_000, docId,
   );
-  return token;
+}
+
+const enlaceNoValido = (): DocumentoError => new DocumentoError(404, 'link_invalid', 'Este enlace ya no es válido. Puedes ver el documento en tu Área de clientes.');
+
+/** Al pasar del tope el enlace se borra y se avisa a la administración; el documento sigue pendiente. */
+function anularEnlace(d: DocumentoRow, actor: Actor): void {
+  const enlace = negocioGet<{ creado_at: number }>('SELECT creado_at FROM documento_enlaces WHERE documento_id = ?', d.id);
+  if (!enlace) return;
+  negocioRun('DELETE FROM documento_enlaces WHERE documento_id = ?', d.id);
+  evento(d.id, 'enlace_anulado', actor, 'Demasiados códigos solicitados o incorrectos desde el enlace del aviso');
+  void notifyAdmin({
+    subject: `Enlace de firma anulado: ${d.titulo}`,
+    heading: 'Se ha anulado un enlace de firma',
+    paragraphs: [
+      'Desde el enlace del aviso se han solicitado demasiados códigos o se han escrito códigos incorrectos demasiadas veces.',
+      'El documento sigue pendiente de firma. La persona puede firmarlo en su Área de clientes, o puedes enviarle el aviso de nuevo.',
+    ],
+    details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
+    workspaceId: d.workspace_id,
+    type: 'portal_document_link_blocked',
+    dedupeKey: `documento:${d.id}:enlace:${enlace.creado_at}`,
+  }).catch(() => undefined);
 }
 
 export interface EnlaceFirma {
@@ -837,7 +865,7 @@ export function enlaceDeFirma(token: string): EnlaceFirma {
     !fila || !documento || !workspace || !firmante || firmante.role !== 'owner' || firmante.workspace_id !== workspace.id ||
     firmante.email !== fila.correo || workspace.status !== 'active' || finDeContrato(workspace.id) !== null || finPrevisto(workspace.id)
   ) {
-    throw new DocumentoError(404, 'link_invalid', 'Este enlace ya no es válido. Puedes ver el documento en tu Área de clientes.');
+    throw enlaceNoValido();
   }
   return { documento, firmante, workspace, huella, enviadoAt: fila.creado_at };
 }
@@ -957,7 +985,8 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
   // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
   const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   // El botón abre el documento; el Área, con su sesión, sigue disponible.
-  const enlace = `${portalPublicUrl()}/firmar?t=${crearEnlaceFirma(docId, owner)}`;
+  const token = nuevoEnlaceFirma();
+  const enlace = `${portalPublicUrl()}/firmar?t=${token}`;
   const r = await sendBrandMail({
     to: owner.email,
     kind: 'legal_sign',
@@ -980,6 +1009,7 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
     action: { label: 'Leer y firmar', url: enlace },
   });
   if (!r.ok) return { avisado: false, motivo: `No se ha podido enviar el correo: ${r.error}` };
+  guardarEnlaceFirma(docId, owner, token);
   evento(docId, 'avisado', actor, `Correo a ${owner.email}`);
   return { avisado: true, motivo: null };
 }
@@ -1075,8 +1105,8 @@ export function marcarFinDeUso(docId: string, actor: Actor): DocumentoRow {
   return getDocumento(docId);
 }
 
-export function registrarDescarga(docId: string, clase: ClaseFichero, actor: Actor): void {
-  evento(docId, 'descargado', actor, NOMBRE_FICHERO[clase]);
+export function registrarDescarga(docId: string, clase: ClaseFichero, actor: Actor, porEnlace = false): void {
+  evento(docId, 'descargado', actor, `${NOMBRE_FICHERO[clase]}${porEnlace ? ', con entrada por el enlace del aviso' : ''}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1114,6 +1144,10 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, po
   const anterior = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM documento_codigos WHERE documento_id = ?', docId);
   if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de solicitar otro.');
   const f = fichero(docId, 'original');
+  if (porEnlace && negocioRun('UPDATE documento_enlaces SET codigos = codigos + 1 WHERE documento_id = ? AND codigos < ?', docId, CODIGOS_POR_ENLACE) !== 1) {
+    anularEnlace(d, actor);
+    throw enlaceNoValido();
+  }
   const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   negocioRun(
     `INSERT INTO documento_codigos (documento_id, user_id, correo, hash, sha256, intentos, enviado_at, expira_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
@@ -1137,6 +1171,8 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, po
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
+    // Un código que no ha salido no cuenta para el tope del enlace.
+    if (porEnlace) negocioRun('UPDATE documento_enlaces SET codigos = codigos - 1 WHERE documento_id = ? AND codigos > 0', docId);
     throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
   }
   evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}${porEnlace ? ', con entrada por el enlace del aviso' : ''}`, at);
@@ -1168,7 +1204,15 @@ export async function firmarEnLinea(
   if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Solicita otro.');
   const dado = Buffer.from(hashCodigo(docId, f.sha256, user.id, datos.codigo));
   if (!crypto.timingSafeEqual(dado, Buffer.from(fila.hash))) {
-    evento(docId, 'codigo_erroneo', actor);
+    evento(docId, 'codigo_erroneo', actor, enlaceAt ? 'Con entrada por el enlace del aviso' : '');
+    if (enlaceAt) {
+      negocioRun('UPDATE documento_enlaces SET errores = errores + 1 WHERE documento_id = ?', docId);
+      const enlace = negocioGet<{ errores: number }>('SELECT errores FROM documento_enlaces WHERE documento_id = ?', docId);
+      if (!enlace || enlace.errores >= ERRORES_POR_ENLACE) {
+        anularEnlace(d, actor);
+        throw enlaceNoValido();
+      }
+    }
     throw new DocumentoError(400, 'code_invalid', 'El código no es correcto.');
   }
 
@@ -1468,6 +1512,7 @@ const HECHOS: Record<string, string> = {
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',
+  enlace_anulado: 'Enlace del aviso anulado',
   firmado_cliente: 'Firmado por el cliente',
   aceptado_cliente: 'Aceptado en línea por el cliente',
   firmado_subido: 'Documento firmado recibido',
@@ -1485,7 +1530,7 @@ const HECHOS: Record<string, string> = {
   justificante: 'Justificante emitido',
 };
 /** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
-const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo']);
+const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo', 'enlace_anulado']);
 export const nombreHecho = (tipo: string): string => HECHOS[tipo] ?? tipo;
 
 /**

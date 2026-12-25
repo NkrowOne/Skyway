@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaCobrosRetirados } from './cobroretiradoesquema';
 import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
-import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearDisparadoresEnlaceFirma, crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
@@ -1309,6 +1309,8 @@ export function initDb(): void {
 
   // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
   ensureSupresionesSchema();
+  // El enlace del aviso de firma se borra al cambiar quien firma o la cuenta (necesita las tablas de las bajas).
+  crearDisparadoresEnlaceFirma(db);
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();

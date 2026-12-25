@@ -305,7 +305,7 @@ describe('firma en línea', () => {
 });
 
 describe('el enlace del aviso de firma', () => {
-  const sinSesion = () => ({ authorization: `Bearer ${portalKey}`, 'x-portal-client-ip': '198.51.100.9', 'x-portal-client-ua': 'Navegador del correo' });
+  const sinSesion = (ip = '198.51.100.9') => ({ authorization: `Bearer ${portalKey}`, 'x-portal-client-ip': ip, 'x-portal-client-ua': 'Navegador del correo' });
   const porEnlace = (t: string) => `/api/portal/documentos/by-token/${t}`;
   const abre = (t: string) => call('GET', porEnlace(t), sinSesion());
   const enlaceDelCorreo = () => {
@@ -362,7 +362,7 @@ describe('el enlace del aviso de firma', () => {
     expect((await abre(token)).status).toBe(404);
   });
 
-  it('caducado, sustituido, anulado o inventado responde lo mismo', async () => {
+  it('caducado, sustituido, anulado o inventado responde lo mismo, y lo borrado no revive', async () => {
     const { doc, token } = await conEnlace();
     const inventado = await abre('x'.repeat(43));
     expect(inventado.status).toBe(404);
@@ -373,32 +373,103 @@ describe('el enlace del aviso de firma', () => {
       expect(r.json).toEqual(inventado.json);
       expect((await call('POST', `${porEnlace(t)}/codigo`, sinSesion(), {})).status).toBe(404);
     };
+    const avisaDeNuevo = async () => {
+      expect((await call('POST', `/api/documentos/${doc.id}/avisar`, conSesion(), {})).json.avisado).toBe(true);
+      return enlaceDelCorreo();
+    };
     // Un aviso nuevo deja sin valor el anterior.
-    await call('POST', `/api/documentos/${doc.id}/avisar`, conSesion(), {});
-    const nuevo = enlaceDelCorreo();
+    let nuevo = await avisaDeNuevo();
     await igual(token);
+    expect((await abre(nuevo)).status).toBe(200);
+    // Si el correo no sale, el que había sigue valiendo.
+    correo.falla = true;
+    expect((await call('POST', `/api/documentos/${doc.id}/avisar`, conSesion(), {})).json.avisado).toBe(false);
+    correo.falla = false;
     expect((await abre(nuevo)).status).toBe(200);
     // Caducado.
     negocioRun('UPDATE documento_enlaces SET expira_at = ? WHERE documento_id = ?', Date.now() - 1, doc.id);
     await igual(nuevo);
-    negocioRun('UPDATE documento_enlaces SET expira_at = ? WHERE documento_id = ?', Date.now() + DIA, doc.id);
-    // Cambia el correo de quien firma.
-    negocioRun('UPDATE users SET email = ? WHERE id = ?', 'otra@cliente.test', ana.id);
-    await igual(nuevo);
-    negocioRun('UPDATE users SET email = ? WHERE id = ?', ana.email, ana.id);
-    // Cuenta suspendida.
-    negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", ws.id);
-    await igual(nuevo);
-    negocioRun("UPDATE workspaces SET status = 'active' WHERE id = ?", ws.id);
-    // Baja solicitada, aunque falte para el fin.
-    negocioRun('INSERT INTO contratos_fin_previsto (workspace_id, fin_at, created_at, pedido_at) VALUES (?, ?, ?, ?)', ws.id, Date.now() + 30 * DIA, Date.now(), Date.now());
-    await igual(nuevo);
-    negocioRun('DELETE FROM contratos_fin_previsto WHERE workspace_id = ?', ws.id);
-    expect((await abre(nuevo)).status).toBe(200);
+    // Cambia el correo de quien firma, se suspende la cuenta o pide la baja: se borra, y deshacerlo no lo recupera.
+    const casos: [hacer: () => void, deshacer: () => void][] = [
+      [
+        () => negocioRun('UPDATE users SET email = ? WHERE id = ?', 'otra@cliente.test', ana.id),
+        () => negocioRun('UPDATE users SET email = ? WHERE id = ?', ana.email, ana.id),
+      ],
+      [
+        () => updateWorkspace(ws.id, { status: 'suspended' }),
+        () => updateWorkspace(ws.id, { status: 'active' }),
+      ],
+      [
+        () => negocioRun('INSERT INTO contratos_fin_previsto (workspace_id, fin_at, created_at, pedido_at) VALUES (?, ?, ?, ?)', ws.id, Date.now() + 30 * DIA, Date.now(), Date.now()),
+        () => negocioRun('DELETE FROM contratos_fin_previsto WHERE workspace_id = ?', ws.id),
+      ],
+    ];
+    for (const [hacer, deshacer] of casos) {
+      nuevo = await avisaDeNuevo();
+      expect((await abre(nuevo)).status).toBe(200);
+      hacer();
+      await igual(nuevo);
+      deshacer();
+      await igual(nuevo);
+    }
+    nuevo = await avisaDeNuevo();
     // Anulado.
     await call('POST', `/api/documentos/${doc.id}/anular`, conSesion(), { motivo: 'prueba' });
     await igual(nuevo);
     expect(negocioAll('SELECT * FROM documento_enlaces WHERE documento_id = ?', doc.id)).toHaveLength(0);
+  });
+
+  const eventos = async (id: string): Promise<Json[]> => (await call('GET', `/api/documentos/${id}`, conSesion())).json.documento.eventos;
+  const otroMinuto = (id: string) => negocioRun('UPDATE documento_codigos SET enviado_at = enviado_at - 61000 WHERE documento_id = ?', id);
+
+  it('con 20 códigos incorrectos el enlace se borra, se avisa y el historial lo cuenta', async () => {
+    const { doc, token } = await conEnlace();
+    const desde = sinSesion('198.51.100.20');
+    const ver = (await abre(token)).json.documento;
+    await call('GET', `${porEnlace(token)}/original`, desde);
+    let r = { status: 0, json: null as Json };
+    for (let n = 0; n < 20 / CODIGO_INTENTOS; n += 1) {
+      otroMinuto(doc.id);
+      expect((await call('POST', `${porEnlace(token)}/codigo`, desde, {})).status).toBe(200);
+      const codigo = codigoRecibido() === '000000' ? '111111' : '000000';
+      for (let i = 0; i < CODIGO_INTENTOS; i += 1) {
+        r = await call('POST', `${porEnlace(token)}/firmar`, desde, { ...FIRMANTE, codigo, sha256: huella(ver), acepto: true });
+      }
+    }
+    expect([r.status, r.json.code]).toEqual([404, 'link_invalid']);
+    expect((await abre(token)).status).toBe(404);
+    expect(getDocumento(doc.id).estado).toBe('pendiente');
+    expect(correo.avisos.map((a) => a.subject)).toEqual([`Enlace de firma anulado: ${doc.titulo}`]);
+    const hechos = await eventos(doc.id);
+    expect(hechos.filter((e) => e.tipo === 'codigo_erroneo')).toHaveLength(20);
+    expect(hechos.filter((e) => ['codigo_erroneo', 'descargado'].includes(e.tipo)).every((e) => e.detalle.includes('enlace del aviso'))).toBe(true);
+    expect(hechos.some((e) => e.tipo === 'enlace_anulado')).toBe(true);
+    expect(registroIntegro(doc.id)).toBe(true);
+    // El aviso siguiente empieza de cero.
+    await call('POST', `/api/documentos/${doc.id}/avisar`, conSesion(), {});
+    expect((await abre(enlaceDelCorreo())).status).toBe(200);
+  });
+
+  it('admite 10 códigos en total; uno que no sale no cuenta y el undécimo borra el enlace', async () => {
+    const { doc, token } = await conEnlace();
+    const pide = () => {
+      otroMinuto(doc.id);
+      return call('POST', `${porEnlace(token)}/codigo`, sinSesion('198.51.100.21'), {});
+    };
+    const gastados = () => negocioGet<{ codigos: number }>('SELECT codigos FROM documento_enlaces WHERE documento_id = ?', doc.id)!.codigos;
+    // El freno por hora se prueba aparte: aquí se parte de nueve ya pedidos.
+    negocioRun('UPDATE documento_enlaces SET codigos = 9 WHERE documento_id = ?', doc.id);
+    correo.falla = true;
+    expect((await pide()).status).toBe(502);
+    correo.falla = false;
+    expect(gastados()).toBe(9);
+    expect((await pide()).status).toBe(200);
+    const antes = correo.enviados.length;
+    const r = await pide();
+    expect([r.status, r.json.code]).toEqual([404, 'link_invalid']);
+    expect(correo.enviados).toHaveLength(antes);
+    expect(correo.avisos.map((a) => a.subject)).toEqual([`Enlace de firma anulado: ${doc.titulo}`]);
+    expect((await abre(token)).status).toBe(404);
   });
 });
 

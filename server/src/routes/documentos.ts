@@ -519,7 +519,7 @@ export async function portalEnlaceFirmaRoutes(portal: FastifyInstance): Promise<
     app.get(`${BASE}/original`, { preHandler: porIp(60) }, async (req, reply) => {
       const e = enlaceDeFirma(token(req));
       const pdf = await leerFichero(e.documento.id, 'original');
-      registrarDescarga(e.documento.id, 'original', actor(req, e));
+      registrarDescarga(e.documento.id, 'original', actor(req, e), true);
       apunta(req, 'portal_document_downloaded', e, 'original');
       return enviarPdf(reply, nombreFichero(e.documento, 'original'), pdf);
     });

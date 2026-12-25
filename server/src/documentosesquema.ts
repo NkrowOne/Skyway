@@ -119,7 +119,10 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
       correo TEXT NOT NULL,
       huella TEXT NOT NULL UNIQUE,
       creado_at INTEGER NOT NULL,
-      expira_at INTEGER NOT NULL
+      expira_at INTEGER NOT NULL,
+      -- Tope por enlace: códigos pedidos y códigos erróneos desde él.
+      codigos INTEGER NOT NULL DEFAULT 0,
+      errores INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS documento_eventos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,4 +216,24 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
   if (!columnas.has('envio_mensaje')) db.exec("ALTER TABLE documentos ADD COLUMN envio_mensaje TEXT NOT NULL DEFAULT ''");
   const deFirmas = new Set((db.pragma('table_info(documento_firmas)') as { name: string }[]).map((c) => c.name));
   if (!deFirmas.has('enlace_at')) db.exec('ALTER TABLE documento_firmas ADD COLUMN enlace_at INTEGER');
+}
+
+/**
+ * El enlace del aviso se borra, no solo deja de valer, cuando cambia quien firma o su cuenta deja de estar en
+ * marcha: así no revive si después se deshace. Va en disparadores para que valga por cualquier camino que
+ * cambie esos datos. Se llama cuando ya existen las tablas de las bajas.
+ */
+export function crearDisparadoresEnlaceFirma(db: Database.Database): void {
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_persona AFTER UPDATE OF email, role, workspace_id ON users
+      WHEN OLD.email IS NOT NEW.email OR OLD.role IS NOT NEW.role OR OLD.workspace_id IS NOT NEW.workspace_id
+      BEGIN DELETE FROM documento_enlaces WHERE user_id = NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_cuenta AFTER UPDATE OF status ON workspaces
+      WHEN NEW.status IS NOT 'active'
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_baja AFTER INSERT ON contratos_fin
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.workspace_id); END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_baja_prevista AFTER INSERT ON contratos_fin_previsto
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.workspace_id); END;
+  `);
 }
