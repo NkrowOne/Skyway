@@ -62,6 +62,7 @@ const POR_TIPO: Record<string, string> = {
   servidor_en_espera: '/',
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
+  scheduler_task: '/monitor',
   system_backup_failed: '/settings#copias-panel',
   traefik_parado: '/monitor',
   tras_reinicio: '/monitor',

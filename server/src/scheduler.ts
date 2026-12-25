@@ -9,7 +9,7 @@ import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { conexionesTick } from './conexiones';
 import { sincronizarQonto } from './transferencias';
-import { repasarPagosStripe } from './routes/billing';
+import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billing';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
@@ -53,10 +53,11 @@ import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sys
 import { copiaZonasTick } from './dnsservidor';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
+import { registroScheduler, TICK_SCHEDULER_MS, type ResultadoScheduler } from './schedulerregistro';
 import { vigilarDominiosTick } from './vigiladominios';
 import { vigilarWebsTick } from './vigilaweb';
 
-const TICK_MS = 10 * 60_000;
+const TICK_MS = TICK_SCHEDULER_MS;
 /** Hora local a partir de la cual se ejecutan los backups programados. */
 const RUN_AFTER_HOUR = 4;
 const SYSTEM_BACKUP_DEDUPE = 'system:backup';
@@ -82,19 +83,20 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-export async function systemBackupTick(now: Date): Promise<void> {
+export async function systemBackupTick(now: Date): Promise<ResultadoScheduler> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
   if (!isDue('daily', newestTs, now)) {
     // La copia que deja cada actualización (`scripts/skyway`) vale por la del día. Sin aplicar
     // aquí la retención, con una actualización diaria no se aplicaba nunca y se acumulaban todas.
     pruneSystemBackups(undefined, undefined, now);
-    return;
+    return { estado: 'skipped', motivo: 'not_due' };
   }
   try {
     const entry = await createSystemBackup();
     pruneSystemBackups();
     auditSystem('system_backup_created', `${entry.file} (programado diario)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
+    return { estado: 'success' };
   } catch (err: any) {
     fireAlert({
       severity: 'warning',
@@ -105,6 +107,7 @@ export async function systemBackupTick(now: Date): Promise<void> {
         'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
+    return { estado: 'failed', error: 'failure' };
   }
 }
 
@@ -112,17 +115,33 @@ export async function systemBackupTick(now: Date): Promise<void> {
  * Lo cobrado, antes que nada que reclame, cancele o corte: si el servidor ha
  * estado parado, el cliente pudo pagar mientras tanto.
  */
-export async function leerCobros(): Promise<void> {
-  await withDeadline(Promise.allSettled([sincronizarQonto(), repasarPagosStripe()]), COBROS_DEADLINE_MS, 'La lectura de los cobros no ha terminado a tiempo');
+// El resultado pertenece a la llamada observada. Un marcador global puede
+// avanzar por una pasada concurrente, y no demuestra el éxito de esta lectura.
+function resultadoLectura(estado: 'completa' | 'incompleta' | 'no_configurada'): ResultadoScheduler {
+  if (estado === 'no_configurada') return { estado: 'skipped', motivo: 'not_configured' };
+  return estado === 'completa' ? { estado: 'success' } : { estado: 'failed', error: 'incomplete' };
+}
+
+async function qontoConRegistro(): Promise<ResultadoScheduler> {
+  return resultadoLectura((await sincronizarQonto()).estadoLectura);
+}
+
+async function stripeConRegistro(): Promise<ResultadoScheduler> {
+  return resultadoLectura((await repasarPagosStripeConEstado()).estadoLectura);
+}
+
+export async function leerCobros(observar = false): Promise<void> {
+  const lecturas = observar
+    ? [registroScheduler.ejecutar('qonto', qontoConRegistro), registroScheduler.ejecutar('stripe', stripeConRegistro)]
+    : [sincronizarQonto(), repasarPagosStripe()];
+  // Mantiene el plazo y la regla de impago anteriores: no cancela ni vuelve
+  // a iniciar un trabajo que siga en curso tras vencer el plazo.
+  await withDeadline(Promise.allSettled(lecturas), COBROS_DEADLINE_MS, 'La lectura de los cobros no ha terminado a tiempo');
 }
 
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
-  try {
-    await systemBackupTick(nowDate);
-  } catch {
-    /* nunca debe tumbar el tick de los backups de servicios */
-  }
+  await registroScheduler.ejecutar('copia_panel', () => systemBackupTick(nowDate));
   try {
     // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
     cerrarMeses(nowDate.getTime());
@@ -130,27 +149,27 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
   }
   try {
-    await leerCobros();
+    await leerCobros(true);
   } catch (err: any) {
     log.warn(err?.message || String(err));
   }
   // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
   // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.
   void finesDeContratoTick(nowDate.getTime());
-  try {
-    // Facturación automática del ciclo + corte por impago (no dependen de Docker).
+  // La evaluación inicia también algunos trabajos en segundo plano: el retorno
+  // no prueba que cada operación comercial se haya completado.
+  await registroScheduler.ejecutar('facturacion', () => {
     billingAutomationTick(nowDate);
-  } catch {
-    /* aislado: un fallo de facturación no debe tumbar el resto del tick */
-  }
-  try {
-    // Copias externas que se atrasan o fallan: solo lee los ficheros que deja el
-    // host (no depende de Docker), y precisamente cuando algo va mal en el
-    // servidor es cuando más importa enterarse.
-    comprobarCopiasExternas(nowDate);
-  } catch (err: any) {
-    log.warn(`Copias externas: ${err?.message || err}`);
-  }
+    return { estado: 'checked' };
+  });
+  // La vigilancia comprueba los ficheros; sus propias alertas siguen diciendo
+  // si las copias externas están fallando, no el resultado de esta lectura.
+  await registroScheduler.ejecutar('copias_externas', () => {
+    const estado = comprobarCopiasExternas(nowDate);
+    if (estado === 'skipped') return { estado: 'skipped', motivo: 'not_configured' };
+    if (estado === 'failed') return { estado: 'failed', error: 'incomplete' };
+    return { estado: 'success' };
+  });
   try {
     // Tarifa de los proveedores de IA al día (una vez al día): el margen se calcula sobre el
     // coste real, no sobre el que había cuando se configuró el gateway.
@@ -186,7 +205,11 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
-  void altasTick(nowDate.getTime());
+  void registroScheduler.ejecutar('alta_web', async () => {
+    await altasTick(nowDate.getTime());
+    // La rutina mantiene las incidencias de cada alta: su retorno no certifica el alta.
+    return { estado: 'checked' };
+  });
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
@@ -300,18 +323,30 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
 }
 
 let interval: NodeJS.Timeout | null = null;
+let vigilanciaRegistro: NodeJS.Timeout | null = null;
 let tickRunning = false;
 
 export function startScheduler(log: { warn: (msg: string) => void }): void {
   if (interval) return;
+  registroScheduler.inicializar();
+  // Distinto temporizador: aunque tickRunning siga ocupado, se ven sus atrasos.
+  vigilanciaRegistro = setInterval(() => registroScheduler.comprobar(), 60_000);
+  vigilanciaRegistro.unref();
   interval = setInterval(() => {
     // Sin solape: un backup grande puede tardar más que el intervalo, y el
     // tick siguiente volvería a verlo «pendiente» y lanzaría otro volcado
     // encima del que aún está en marcha.
     if (tickRunning) return;
     tickRunning = true;
-    siActivo(() => tick(log))
-      .catch((err) => log.warn(`scheduler: ${err?.message || err}`))
+    registroScheduler.ejecutar('ciclo', async () => {
+      let activo = false;
+      await siActivo(() => {
+        activo = true;
+        return tick(log);
+      });
+      return activo ? { estado: 'success' } : { estado: 'skipped', motivo: 'not_active' };
+    })
+      .catch(() => log.warn('No se pudo completar el registro del planificador.'))
       .finally(() => {
         tickRunning = false;
       });
@@ -322,5 +357,7 @@ export function startScheduler(log: { warn: (msg: string) => void }): void {
 /** Apagado ordenado: no arranca ningún ciclo más (el que esté en curso termina). */
 export function stopScheduler(): void {
   if (interval) clearInterval(interval);
+  if (vigilanciaRegistro) clearInterval(vigilanciaRegistro);
   interval = null;
+  vigilanciaRegistro = null;
 }
