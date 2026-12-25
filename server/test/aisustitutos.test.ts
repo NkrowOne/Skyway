@@ -130,9 +130,13 @@ describe('elegir el sustituto', () => {
     expect(candidatosDe(anuncio('gpt-viejo', '2027-01-14', ['gpt-caro']), c([cadena]))[0].model).toBe('gpt-mini-parecido');
     expect(candidatosDe(anuncio('gpt-viejo', '2027-01-14', ['gpt-otro']), c([], ['gpt-otro']))[0].model).toBe('gpt-mini-parecido');
   });
-  it('sin el precio anterior no se elige nada; si el proveedor ya responde con otro, ese', () => {
+  it('sin el precio anterior no se elige nada; si el proveedor ya responde con otro, el que cabe y, si no, ese', () => {
     expect(candidatosDe(anuncio('gpt-desconocido', '2027-01-14', ['gpt-otro']), c())).toEqual([]);
-    expect(candidatosDe({ model: 'gpt-viejo', estado: 'redirigido', fecha: null, reemplazos: ['gpt-caro'] }, c())[0].model).toBe('gpt-caro');
+    const redirigido = (model: string): AvisoCiclo => ({ model, estado: 'redirigido', fecha: null, reemplazos: ['gpt-caro'] });
+    // Si hay uno que cabe en el límite, ese; el que impone el proveedor, solo si no hay otro.
+    expect(candidatosDe(redirigido('gpt-viejo'), c())[0].model).toBe('gpt-otro');
+    expect(candidatosDe(redirigido('gpt-viejo'), c([], ['gpt-otro', 'gpt-mini-parecido'])).map((x) => x.model)).toEqual(['gpt-caro']);
+    expect(candidatosDe(redirigido('gpt-desconocido'), c())[0].model).toBe('gpt-caro');
   });
   it('7 días antes de la retirada, o ya si ha pasado', () => {
     expect(cuandoAplicar(anuncio('x'), hoy)).toBe(Date.parse('2027-01-07T00:00:00Z'));
@@ -380,11 +384,36 @@ describe('los servicios que nombran el modelo', () => {
 });
 
 describe('texto del aviso', () => {
-  const base = { proveedor: 'OpenAI', antes: 'a', despues: 'b', aplicarAt: Date.parse('2027-01-07T00:00:00Z'), retirada: '2027-01-14', subeDesde: Date.parse('2027-01-25T12:00:00Z') };
-  it('dice qué cambia, cuándo y qué pasa con el precio', () => {
+  const base = { proveedor: 'OpenAI', antes: 'a', despues: 'b', aplicarAt: Date.parse('2027-01-07T00:00:00Z'), retirada: '2027-01-14', subeDesde: Date.parse('2027-01-25T12:00:00Z'), hecho: false };
+  it('dice qué cambia, cuándo, cuánto sube y cómo darse de baja', () => {
     expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas no sube.');
-    const sube = textoCambioDeModelo({ ...base, precio: 'sube' }).paragraphs!.join(' ');
-    expect(sube).toContain('25 de enero de 2027');
-    expect(sube).toContain('sin coste');
+    const t = textoCambioDeModelo({ ...base, precio: { pct: 16, antes: '1 €, + IVA', despues: '2 €, + IVA' } });
+    const texto = t.paragraphs!.join(' ');
+    expect(texto).toContain('sube alrededor de un 16 % de media');
+    expect(texto).toContain('25 de enero de 2027');
+    expect(texto).toContain('La baja cuenta desde el día de tu respuesta');
+    expect(t.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['Precio actual', 'Precio nuevo']));
+  });
+  it('si ya se ha cambiado, lo dice en pasado', () => {
+    expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Lo hemos cambiado');
+  });
+
+  it('a quien paga por modelo le llega cuánto sube; un correo devuelto no cuenta como aviso', async () => {
+    const { id } = cuenta('Paga por modelo', ['gpt-5.1']);
+    updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
+    const retirada = anuncio('gpt-5.1', '2027-01-14', ['gpt-6.2-sol']);
+    await pasada(hoy, [retirada]);
+    expect(correos[0].paragraphs!.join(' ')).toMatch(/sube alrededor de un 1\d % de media/);
+    expect(correos[0].details!.find((d) => d.label === 'Precio nuevo')!.value).toContain('+ IVA');
+    const destino = String(correos[0].to);
+    negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, devuelto_at) VALUES ('m1', ?, ?, 'ai_model_change', ?, 's', 'smtp', 'sent', ?)", hoy, id, destino, hoy + 1);
+    await pasada(hoy + DIA, [retirada]);
+    expect(sustituciones()['gpt-5.1'].avisadas).toEqual({});
+    expect(correos).toHaveLength(1);
+    // Con otra dirección se avisa de nuevo y el plazo empieza ahí.
+    negocioRun("UPDATE workspaces SET billing_email = 'nueva@ejemplo.es' WHERE id = ?", id);
+    await pasada(hoy + 2 * DIA, [retirada]);
+    expect(correos).toHaveLength(2);
+    expect(sustituciones()['gpt-5.1'].avisadas[id]).toBe(hoy + 2 * DIA);
   });
 });

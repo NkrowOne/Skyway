@@ -19,7 +19,7 @@
 import { CambioServicio, guardarSustitucion, modeloVigente, PLAZO_SUBIDA_MS, setSustitucionAutomatica, Sustitucion, sustitucionAutomatica, sustituciones } from './aialias';
 import type { AvisoCiclo } from './aiciclofuentes';
 import type { ModeloVigilado } from './aiciclo';
-import { costPlusPrice, getAllowedModels, setAllowedModels, workspaceBillingMode } from './aigateway';
+import { costPlusPrice, getAllowedModels, saleFromCost, setAllowedModels, workspaceBillingMode } from './aigateway';
 import { allowAvailableModels, getAvailableModels, getListUsd, ListPrice } from './aiprices';
 import { AiProvider, getProviderApiKey, modeloEnProveedor, providerOf, providerVendor } from './aiproviders';
 import { fireAlert } from './alerts';
@@ -34,6 +34,7 @@ import { triggerDeploy } from './deploy/deployer';
 import { imageExists } from './docker/containers';
 import { fechaLargaMadrid } from './fechamadrid';
 import { markManualAction } from './monitor';
+import type { AiModelPriceRow } from './types';
 
 const DIA = 86_400_000;
 /** «Un poco más caro» (Eduardo, 25-12-2026): lo máximo que puede subir sin preguntar. */
@@ -87,10 +88,11 @@ export function candidatosDe(aviso: AvisoCiclo, c: Candidatos): { model: string;
     else if (vale(m)) oficiales.push(m);
   }
   const conVariacion = (m: string) => ({ model: m, variacionPct: antes ? variacion(antes, c.tarifas[m]) : null });
-  // Si el proveedor ya responde con otro, ese es el que se está usando y pagando.
-  if (aviso.estado === 'redirigido') return oficiales.map(conVariacion);
+  // Si el proveedor ya responde con otro y ninguno cabe en el límite, ese es el que se está usando: se
+  // adopta y se avisa a la administración (Finanzas, 25-12-2026).
+  const impuestos = aviso.estado === 'redirigido' ? oficiales.map(conVariacion) : [];
   // Sin el precio anterior no se puede saber si el nuevo sube: lo decide una persona.
-  if (!antes || precioMedio(antes) <= 0) return [];
+  if (!antes || precioMedio(antes) <= 0) return impuestos;
   const cabe = (x: { variacionPct: number | null }) => x.variacionPct !== null && x.variacionPct <= MAX_SUBIDA_PCT;
   const parecidos = Object.keys(c.tarifas)
     .filter((m) => vale(m) && !oficiales.includes(m) && !ESPECIAL.test(m))
@@ -98,7 +100,7 @@ export function candidatosDe(aviso: AvisoCiclo, c: Candidatos): { model: string;
     // Mucho más barato es otra categoría de modelo, no un equivalente.
     .filter((x) => cabe(x) && x.variacionPct! >= -60)
     .sort((a, b) => Number(gama(b.model) === gama(aviso.model)) - Number(gama(a.model) === gama(aviso.model)) || Math.abs(a.variacionPct!) - Math.abs(b.variacionPct!) || b.model.localeCompare(a.model));
-  return [...oficiales.map(conVariacion).filter(cabe), ...parecidos].slice(0, 5);
+  return [...[...oficiales.map(conVariacion).filter(cabe), ...parecidos].slice(0, 5), ...impuestos.filter((x) => !cabe(x))];
 }
 
 /** Cuándo se cambia uno que alguien usa: 7 días antes de la retirada, o ya si ha ocurrido. */
@@ -113,32 +115,67 @@ const cuentasDe = (m: ModeloVigilado): string[] => [
   ...new Set([...m.cuentas, ...m.proyectos.map((id) => getProject(id)?.workspace_id)].filter((id): id is string => !!id && !!getWorkspace(id))),
 ];
 
+interface Subida { pct: number; antes: string; despues: string }
+
+/** Precio de venta por millón de tokens, como en el presupuesto: sin IVA. */
+function precioVisible(row: AiModelPriceRow): string {
+  const e = (micros: number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: row.currency }).format(saleFromCost(micros, row.margin_pct) / 1e8);
+  return `${e(row.cost_micros_in)} de entrada y ${e(row.cost_micros_out)} de salida por millón de tokens, + IVA`;
+}
+
+/** Cuánto le sube el precio a quien paga por modelo. null: no sube. */
+function subidaDeVenta(antes: AiModelPriceRow, despues: AiModelPriceRow): Subida | null {
+  const medio = (p: AiModelPriceRow) => saleFromCost(3 * p.cost_micros_in + p.cost_micros_out, p.margin_pct);
+  const pct = Math.round((medio(despues) / medio(antes) - 1) * 100);
+  // Aunque la media no suba, la entrada o la salida pueden hacerlo: se dice igual.
+  const algo = saleFromCost(despues.cost_micros_in, despues.margin_pct) > saleFromCost(antes.cost_micros_in, antes.margin_pct) || saleFromCost(despues.cost_micros_out, despues.margin_pct) > saleFromCost(antes.cost_micros_out, antes.margin_pct);
+  return algo ? { pct, antes: precioVisible(antes), despues: precioVisible(despues) } : null;
+}
+
 /** Texto del aviso. Pura, para probarla sin correo. */
 export function textoCambioDeModelo(o: {
-  proveedor: string; antes: string; despues: string; aplicarAt: number; retirada: string | null; precio: 'igual' | 'sube' | 'proveedor'; subeDesde: number;
+  proveedor: string; antes: string; despues: string; aplicarAt: number; retirada: string | null; subeDesde: number;
+  /** El cambio ya se ha hecho: el proveedor lo había retirado. */
+  hecho: boolean;
+  precio: 'igual' | 'proveedor' | Subida;
 }): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
-  const precio = {
-    igual: 'El precio que pagas no sube.',
-    sube: `El precio por uso del modelo nuevo es algo mayor. **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, puedes darte de baja de la IA sin coste antes de esa fecha: responde a este correo.`,
-    proveedor: `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`,
-  }[o.precio];
+  const sube = typeof o.precio === 'object' ? o.precio : null;
+  const precio = sube
+    ? `${sube.pct > 0 ? `El precio por uso del modelo nuevo sube alrededor de un ${sube.pct} % de media.` : 'El precio por uso del modelo nuevo cambia, aunque de media no sube.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, responde a este correo antes de esa fecha para darte de baja de la IA sin coste. La baja cuenta desde el día de tu respuesta.`
+    : o.precio === 'igual'
+      ? 'El precio que pagas no sube.'
+      : `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`;
   return {
     subject: 'Cambio del modelo de IA de tu servicio',
     label: 'Inteligencia artificial',
-    preheader: 'El cambio es automático y no tienes que hacer nada.',
+    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y cómo darte de baja sin coste.' : 'El cambio es automático y no tienes que hacer nada.',
     heading: 'Cambio del modelo de IA',
     paragraphs: [
-      `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
+      o.hecho
+        ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No tienes que hacer nada.**`
+        : `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
       precio,
-      'Si después del cambio notas algo distinto en las respuestas, contesta a este correo y lo revisaremos.',
+      `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, contesta a este correo y lo revisaremos.`,
     ],
     details: [
-      { label: 'Modelo actual', value: o.antes },
+      { label: o.hecho ? 'Modelo anterior' : 'Modelo actual', value: o.antes },
       { label: 'Modelo nuevo', value: o.despues },
       { label: 'Fecha del cambio', value: fechaLargaMadrid(o.aplicarAt) },
+      ...(sube ? [{ label: 'Precio actual', value: sube.antes }, { label: 'Precio nuevo', value: sube.despues }] : []),
       ...(o.retirada ? [{ label: `Retirada de ${o.proveedor}`, value: fechaLargaMadrid(Date.parse(`${o.retirada}T12:00:00Z`)) }] : []),
     ],
   };
+}
+
+const avisosDevueltos = (workspaceId: string) =>
+  negocioAll<{ to_addr: string; ts: number }>("SELECT to_addr, ts FROM mail_log WHERE workspace_id = ? AND kind = 'ai_model_change' AND devuelto_at IS NOT NULL", workspaceId);
+
+/** Un correo devuelto no es un aviso (Legal, 25-12-2026): el plazo de la subida empieza con el que sí llegue. */
+function olvidarAvisosDevueltos(): void {
+  for (const s of Object.values(sustituciones())) {
+    const avisadas = Object.fromEntries(Object.entries(s.avisadas).filter(([id, at]) => !avisosDevueltos(id).some((d) => Math.abs(d.ts - at) < 3_600_000)));
+    if (Object.keys(avisadas).length < Object.keys(s.avisadas).length) guardarSustitucion({ ...s, avisadas });
+  }
 }
 
 /** Avisa a cada cuenta una sola vez. Si un correo falla, se repite al día siguiente. */
@@ -148,18 +185,26 @@ async function avisarCuentas(s: Sustitucion, m: ModeloVigilado, now: number): Pr
     if (s.avisadas[id] !== undefined) continue;
     const ws = getWorkspace(id)!;
     const destino = destinatarioDe(ws)?.correo;
-    if (!destino) continue;
+    // A una dirección que lo ha devuelto no se insiste: mientras tanto se respeta el precio anterior.
+    const devueltos = avisosDevueltos(id);
+    if (!destino || devueltos.some((d) => d.to_addr === destino)) continue;
     const porGateway = negocioAll<{ incluida: number }>("SELECT incluida FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked'", id);
     const pagaPorModelo = porGateway.some((k) => !k.incluida) && (s.provider !== 'gemini' || workspaceBillingMode(ws) === 'cost_plus');
-    const precio = porGateway.length === 0 ? 'proveedor' : pagaPorModelo && (s.variacionPct ?? 1) > 0 ? 'sube' : 'igual';
-    const texto = textoCambioDeModelo({ proveedor: providerVendor(s.provider), antes: s.model, despues: s.sustituto, aplicarAt: s.aplicarAt, retirada: s.fecha, precio, subeDesde: now + PLAZO_SUBIDA_MS });
+    let precio: 'igual' | 'proveedor' | Subida = porGateway.length === 0 ? 'proveedor' : 'igual';
+    if (pagaPorModelo) {
+      const [antes, despues] = [costPlusPrice(s.model), costPlusPrice(s.sustituto)];
+      // Sin los dos precios no se puede decir cuánto cambia: se avisa cuando se sepan.
+      if (!antes || !despues) continue;
+      precio = subidaDeVenta(antes, despues) ?? 'igual';
+    }
+    const texto = textoCambioDeModelo({ proveedor: providerVendor(s.provider), antes: s.model, despues: s.sustituto, aplicarAt: s.aplicarAt, retirada: s.fecha, hecho: s.aplicadaAt !== null, precio, subeDesde: now + PLAZO_SUBIDA_MS });
     const r = await sendBrandMail({
       ...texto,
       paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
       to: destino,
       kind: 'ai_model_change',
       workspaceId: id,
-      idempotencyKey: `cambio-modelo:${id}:${s.model}:${s.sustituto}`,
+      idempotencyKey: `cambio-modelo:${id}:${s.model}:${s.sustituto}:${devueltos.length}`,
     });
     if (!r.ok) continue;
     s.avisadas[id] = now;
@@ -202,6 +247,7 @@ export async function sustituirRetirados(
   now: number,
 ): Promise<Set<string>> {
   const resueltos = new Set<string>();
+  olvidarAvisosDevueltos();
   if (!sustitucionAutomatica()) return resueltos;
   const salientes = new Map(avisos.filter((a) => a.estado === 'retirado' || a.estado === 'redirigido' || a.estado === 'anunciado').map((a) => [a.model, a]));
   const c: Candidatos = { tarifas: getListUsd(), salientes, utilizables: new Set([...getAllowedModels(), ...getAvailableModels().filter((m) => m.listed !== false).map((m) => m.model)]) };
@@ -226,16 +272,23 @@ export async function sustituirRetirados(
       }
       s = { ...nueva(m, aviso, now), sustituto: elegido?.model ?? null, variacionPct: elegido?.variacionPct ?? null, aplicarAt: usado ? cuandoAplicar(aviso, now) : now };
       guardarSustitucion(s);
+      if ((s.variacionPct ?? 0) > MAX_SUBIDA_PCT) {
+        fireAlert({ severity: 'warning', type: 'ai_lifecycle', title: `El cambio de ${s.model} sube el precio un ${Math.round(s.variacionPct!)} %`, message: `${providerVendor(s.provider)} ya responde con ${s.sustituto} y no hay otro equivalente más barato.`,
+          explanation: 'Revisa el cambio en «Cambios de modelo». Al cliente no se le cobra la subida hasta 30 días después de su aviso.', dedupeKey: `${claveAlerta(s.model)}:sube` });
+      }
     }
     // Escrito en el código del programa: no hay variable que cambiar y lo tiene que ver una persona.
     const conVariable = new Set(serviciosQueNombran(m.model).map((d) => d.serviceId));
     if (!(m.servicios ?? []).some((id) => !conVariable.has(id))) resueltos.add(m.model);
-    if (usado) await avisarCuentas(s, m, now).catch(() => undefined);
     try {
       // Aplicada pero vuelta a permitir a mano: se retira otra vez, porque ya no responde.
       if (s.estado === 'aplicada') {
         if (m.permitido) await cambiarPermitidos(s.model, s.sustituto);
       } else if (now >= s.aplicarAt) await aplicar(s, now);
+      // Con fecha: el nuevo se ofrece ya, con su precio, para poder decirlo en el aviso.
+      else if (m.permitido && s.sustituto && !getAllowedModels().includes(s.sustituto)) await allowAvailableModels([s.sustituto]);
+      const actual = sustituciones()[m.model];
+      if (usado && actual) await avisarCuentas(actual, m, now).catch(() => undefined);
       resolveAlertsByDedupe(claveAlerta(m.model));
     } catch {
       fireAlert({ severity: 'warning', type: 'ai_lifecycle', title: `No se ha podido cambiar el modelo ${m.model}`, message: 'Falta el precio del modelo nuevo. Se volverá a intentar automáticamente.', dedupeKey: claveAlerta(m.model), repetirTrasMs: 7 * DIA });

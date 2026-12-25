@@ -21,11 +21,11 @@ Se ejecuta automáticamente con el scheduler de Skyway, una vez al día, incluso
 
 Decisión de Eduardo del 25-12-2026: los modelos retirados se cambian sin intervención, con aviso a quien los usa. Código en `aisustitutos.ts` (qué y cuándo) y `aialias.ts` (quién responde por quién). Se desactiva en «IA → Cambios de modelo».
 
-- **Sustituto**: siempre del mismo proveedor. Primero, el que recomienda; si sube más de un 25 % (`MAX_SUBIDA_PCT`, media de tres partes de entrada y una de salida), el más parecido en gama y precio. Se comprueba que la clave del operador lo tiene. Sin ninguno válido no se cambia nada y se avisa a la administración. Si el proveedor ya responde con otro modelo, se adopta ese.
+- **Sustituto**: siempre del mismo proveedor. Primero, el que recomienda; si sube más de un 25 % (`MAX_SUBIDA_PCT`, media de tres partes de entrada y una de salida), el más parecido en gama y precio. Se comprueba que la clave del operador lo tiene. Sin ninguno válido no se cambia nada y se avisa a la administración. Si el proveedor ya responde con otro modelo y ninguno cabe en el límite, se adopta ese y se avisa a la administración (Finanzas).
 - **Cuándo**: sin uso, al detectarlo. En uso, 7 días antes de la retirada; hasta entonces y durante esos 7 días se puede deshacer.
 - **Gateway**: la petición al modelo anterior la atiende el nuevo, con los mismos topes, y se mide al coste real. Una clave limitada al anterior sirve para su sustituto. Si el nuevo rechaza la petición (400), se repite una vez sin los parámetros que ya no admite.
 - **Servicios** que nombran el modelo en una variable: se cambia y se despliega con la misma imagen, de uno en uno, de 5 a 8 h (Madrid). Si el despliegue falla, se restablece la variable y se avisa. No se toca un servicio con otros cambios sin desplegar ni se arranca uno parado. Un modelo escrito en el código (`SKYWAY_WATCHDOG_MODELS`) sigue avisando.
-- **Clientes**: un correo por cuenta y cambio (`ai_model_change`). Con coste y margen, una subida no se cobra hasta 30 días después del aviso, y nunca si no se ha podido avisar.
+- **Clientes**: un correo por cuenta y cambio (`ai_model_change`). Con coste y margen, una subida no se cobra hasta 30 días después del aviso, y nunca si no se ha podido avisar: un correo devuelto no cuenta. El correo dice cuánto sube, con el precio actual y el nuevo; la respuesta vale como baja (Legal).
 - **Deshacer**: en el panel o con `POST /api/ai/gateway/sustituciones/deshacer`. Vuelve el modelo anterior al gateway y no se repite; las variables ya cambiadas en un servicio se cambian allí.
 
 ## Cobertura pendiente
