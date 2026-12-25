@@ -17,6 +17,8 @@
  */
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
+import { baseAnualCobrable } from './cuotascobrables';
+import { Permiso, permisoTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
@@ -382,6 +384,8 @@ export interface PaymentInstructions {
    * importe, no está cobrada y no hay un cobro de Stripe en curso.
    */
   cardPayment: boolean;
+  /** Casilla para guardar la tarjeta y cobrar con ella las renovaciones; null si no procede. */
+  autopay: Permiso | null;
   paidAt: number | null;
   transferNotifiedAt: number | null;
 }
@@ -1153,6 +1157,22 @@ export function awaitsPayment(q: QuoteRow): boolean {
   return c.recurringStart === 'on_payment' && hasSomethingToStart(c);
 }
 
+/** La casilla para quien paga esa factura; null si ya tiene una tarjeta guardada o no renueva nada cada año. */
+export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
+  const ws = getWorkspace(inv.workspace_id);
+  if (!ws || tarjetaActiva(ws.id)) return null;
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
+  let base = baseAnualCobrable(ws);
+  if (q) {
+    // Todavía no hay cuotas: se cuentan las del presupuesto que se está pagando.
+    const c = acceptedContent(q);
+    const conMensual = !!c.planId || !!ws.plan_id || c.lines.some((l) => l.period === 'monthly');
+    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!conMensual || l.provision?.kind === 'domain'));
+    base += computeQuoteTotals(anuales, c.discountPct, c.depositPct, q.number).yearly.baseCents;
+  }
+  return permisoTarjeta(ws.id, base, inv.currency);
+}
+
 export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   if (q.status !== 'accepted') return null;
   const profile = getBillingProfile();
@@ -1173,6 +1193,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   // Si el banco devolvió el pago, el presupuesto sigue cobrado (sus servicios ya empezaron), pero su factura se debe otra vez.
   const devuelto = emitida?.status === 'issued' && cobrosRetiradosDe(emitida.id).length > 0;
   const paidAt = devuelto ? null : (q.paid_at ?? emitida?.paid_at ?? null);
+  const cardPayment =
+    !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id);
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1186,8 +1208,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? viva.stripe_url : null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
-    cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !paidAt && amount > 0 && stripeDisponible(emitida.workspace_id),
+    cardPayment,
+    autopay: cardPayment ? permisoDeFactura(emitida!) : null,
     paidAt,
     transferNotifiedAt: q.transfer_notified_at,
   };

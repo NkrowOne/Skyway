@@ -32,8 +32,10 @@ import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludo
 import { lecturaDeCobros } from './cobroporconfirmar';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
-import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { confirmacionEnvioAutomatico, mailReady } from './correo';
+import { avisosEnviados, precioDeHoy, precioDeRenovacion } from './cuotavigente';
+import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
@@ -154,6 +156,8 @@ export interface Renovacion {
   dominio?: { dominio: string; expiraMs: number | null } | null;
   /** Descuento por recomendación, sin IVA (ya restado de los importes). */
   descuentoCents?: number;
+  /** Se ha avisado de que se cobrará con la tarjeta guardada: cuándo y en cuál. */
+  cargo?: { at: number; tarjeta: string };
   /** Lleva algo más que dominios. */
   otrosServicios?: boolean;
 }
@@ -181,6 +185,7 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
   const descuentos = new Map<string, number>();
+  const conCobro = getBillingAutomation().cardRenewal;
   const premios = new Map<string, RecomendacionRow | null>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
@@ -196,7 +201,9 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       descuentos.set(c.workspace_id, ws?.discount_pct ?? 0);
     }
     // Un precio pactado ya lleva su descuento; el de tarifa recibe el de la cuenta (como en la factura).
-    const unidad = c.unit_cents ?? Math.round(c.price_cents * (1 - (descuentos.get(c.workspace_id) ?? 0) / 100));
+    const hoy = precioDeHoy(c, c.price_cents, descuentos.get(c.workspace_id) ?? 0);
+    const aplica = c.es_dominio ? Math.min(vence, suDominio?.expira_at ?? vence) - FACTURA_DOMINIO_DIAS * DAY : vence;
+    const unidad = precioDeRenovacion(c, hoy, vence, aplica).unitCents;
     // El descuento por recomendación se gasta en la primera renovación, como en la factura.
     if (!premios.has(c.workspace_id)) premios.set(c.workspace_id, premioPendiente(c.workspace_id));
     const bruto = Math.round(unidad * c.qty);
@@ -217,6 +224,9 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       g.otrosServicios = true;
     }
     if (descuento) g.descuentoCents = descuento;
+    const tarjeta = conCobro ? tarjetaActiva(c.workspace_id) : null;
+    const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.con_tarjeta === 1 && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
+    if (tarjeta && aviso?.cobrar_at) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -251,7 +261,9 @@ export function textoRecordatorioRenovacion(
   const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
     `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
-    r.facturaDominio !== 'emitida'
+    r.cargo
+      ? `El ${fechaCorreo(r.cargo.at)} la cobraremos en ${r.cargo.tarjeta}. Recibirás la factura en esta dirección.`
+      : r.facturaDominio !== 'emitida'
       ? 'Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.'
       : r.otrosServicios
         ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirás en esta dirección. Puedes pagarlas desde el Área de clientes.'

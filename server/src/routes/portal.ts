@@ -17,7 +17,7 @@ import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
-import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from '../company';
+import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
 import { pendienteDeFactura } from '../saldofacturas';
 import {
   getInvoice,
@@ -72,6 +72,7 @@ import {
   getQuoteByPublicToken,
   markQuoteViewed,
   notifyQuoteTransfer,
+  permisoDeFactura,
   portalQuoteSummaries,
   portalQuoteView,
   quotePdf,
@@ -82,6 +83,7 @@ import { vistaCliente, vistaPublica } from '../recomendaciones';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
   ResultadoEnlaceStripe,
+  clienteDeStripe,
   enlaceStripeFactura,
   invoiceFilename,
   invoicePdf,
@@ -90,6 +92,12 @@ import {
   vueltaFacturasAreaClientes,
 } from './billing';
 import { rateLimit } from '../ratelimit';
+import { cobroPrevisto } from '../cobroprevisto';
+import { quitarTarjetaDelCliente } from '../cobrotarjeta';
+import { baseAnualCobrable } from '../cuotascobrables';
+import { avisosEnviados } from '../cuotavigente';
+import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
+import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
 import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
@@ -213,6 +221,9 @@ function invoiceConcept(inv: InvoiceRow): string {
 
 function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendiente = pendienteDeFactura(inv)) {
   const dueAt = invoiceDueAt(inv, termsDays);
+  const prevision = pendiente > 0 ? cobroPrevisto(inv, ahora) : null;
+  const cargo = prevision?.estado === 'previsto' ? prevision : null;
+  const cardPayment = pendiente > 0 && !inv.stripe_pending_session && stripeDisponible(inv.workspace_id);
   return {
     id: inv.id,
     number: inv.number ?? '',
@@ -221,7 +232,7 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
     issuedAt: inv.issued_at ?? inv.created_at,
     dueAt,
     paidAt: inv.paid_at,
-    overdue: pendiente > 0 && dueAt != null && dueAt < ahora,
+    overdue: pendiente > 0 && !cargo && dueAt != null && dueAt < ahora,
     totalCents: inv.total_cents,
     // Lo que falta por pagar, con sus rectificativas descontadas (0: nada que pedir).
     pendingCents: pendiente,
@@ -230,15 +241,33 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
     stripeUrl: pendiente > 0 && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
-    cardPayment: pendiente > 0 && !inv.stripe_pending_session && stripeDisponible(inv.workspace_id),
+    cardPayment,
+    // Se cobrará con la tarjeta guardada en esa fecha: el cliente no tiene que pagarla.
+    autoCharge: cargo ? { at: Math.max(cargo.at, ahora), brand: marcaLegible(cargo.tarjeta), last4: cargo.tarjeta.ultimos4 ?? '' } : null,
+    // Casilla para guardar la tarjeta al pagar esta factura; null si no procede.
+    autopay: cardPayment ? permisoDeFactura(inv) : null,
     transferNotifiedAt: inv.transfer_notified_at ?? null,
+  };
+}
+
+/** La tarjeta guardada de la cuenta, para el Área de clientes. */
+function portalAutopay(ws: WorkspaceRow, ahora: number) {
+  const t = tarjetaActiva(ws.id);
+  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.con_tarjeta === 1 && (a.cobrar_at ?? 0) > ahora) : [];
+  const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
+  return {
+    available: guardarDisponible(ws.id),
+    card: t ? { brand: marcaLegible(t), last4: t.ultimos4 ?? '', expMonth: t.caduca_mes ?? 0, expYear: t.caduca_anio ?? 0, since: t.activa_at ?? t.permiso_at } : null,
+    consent: permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR'),
+    removeText: TEXTO_QUITAR,
+    next: proximo ? { at: proximo.cobrar_at!, amountCents: proximo.lineas.reduce((s, l) => s + l.totalCents, 0) } : null,
   };
 }
 
 /** La factura como la ve el cliente, con el plazo de pago del perfil vivo (exportación de datos). */
 export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
   const days = getBillingProfile().paymentTermsDays;
-  const { stripeUrl: _url, cardPayment: _pago, ...vista } = portalInvoice(inv, Number.isFinite(days) ? days : 30, ahora);
+  const { stripeUrl: _url, cardPayment: _pago, autopay: _casilla, ...vista } = portalInvoice(inv, Number.isFinite(days) ? days : 30, ahora);
   return vista;
 }
 
@@ -409,7 +438,11 @@ const accessRequestSchema = z.object({
 const dnssecSchema = z.object({ activado: z.boolean() }).strict();
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
-const stripeLinkSchema = z.object({ vuelta: z.string().trim().max(2000).optional() });
+const stripeLinkSchema = z.object({
+  vuelta: z.string().trim().max(2000).optional(),
+  /** Versión de la casilla que ha marcado el cliente para guardar su tarjeta. Sin ella, no se guarda. */
+  guardarTarjeta: z.string().trim().max(40).optional(),
+});
 
 // ---------- pago con tarjeta (Stripe) ----------
 
@@ -465,7 +498,11 @@ function responderEnlace(req: FastifyRequest, reply: FastifyReply, r: ResultadoE
 }
 
 /** Lo común a las dos rutas: Stripe configurado, cuerpo válido y vuelta permitida. */
-function prepararEnlace(req: FastifyRequest, reply: FastifyReply, porDefecto: string | null): { successUrl: string; cancelUrl: string } | null {
+function prepararEnlace(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  porDefecto: string | null,
+): { successUrl: string; cancelUrl: string; version: string | undefined } | null {
   if (!stripeDisponible()) {
     portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
     return null;
@@ -477,7 +514,27 @@ function prepararEnlace(req: FastifyRequest, reply: FastifyReply, porDefecto: st
     portalError(reply, 400, 'return_url_invalid', 'La dirección de vuelta no está permitida.');
     return null;
   }
-  return urls;
+  return { ...urls, version: body.guardarTarjeta || undefined };
+}
+
+/**
+ * El permiso que da el cliente al marcar la casilla: null si no la ha marcado, y
+ * `false` (ya respondido) si lo que marcó no es lo que se ofrece ahora.
+ */
+function permisoMarcado(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  via: QuienPermite['via'],
+  version: string | undefined,
+  permiso: Permiso | null,
+): { permiso: Permiso; quien: QuienPermite } | null | false {
+  if (!version) return null;
+  if (!permiso || permiso.version !== version) {
+    portalError(reply, 409, 'card_consent_changed', 'El texto de la autorización ha cambiado. Recarga la página y revísalo antes de continuar.');
+    return false;
+  }
+  const { ip, ua } = portalClient(req);
+  return { permiso, quien: { via, ip, ua, userId: req.portalUser?.id ?? null } };
 }
 
 /**
@@ -601,7 +658,10 @@ function quoteActionRoutes(
     }
     const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
     if (!inv) return portalError(reply, 409, 'nothing_to_pay', 'Este presupuesto no tiene ningún pago pendiente.');
-    const r = await enlaceStripeFactura(inv, { ...urls, ...OPCIONES_PORTAL, alRegistrar: auditarEnlace(req, inv.id) });
+    const { version, ...vuelta } = urls;
+    const guardar = permisoMarcado(req, reply, via, version, version ? permisoDeFactura(inv) : null);
+    if (guardar === false) return reply;
+    const r = await enlaceStripeFactura(inv, { ...vuelta, ...OPCIONES_PORTAL, guardar, alRegistrar: auditarEnlace(req, inv.id) });
     return responderEnlace(req, reply, r);
   });
 }
@@ -814,6 +874,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           holder: (profile as { accountHolder?: string }).accountHolder || profile.companyName,
           termsDays,
         },
+        // La tarjeta de las renovaciones anuales: cuál es, lo que se autoriza y el próximo cargo avisado.
+        autopay: portalAutopay(ws, ahora),
         quotes: portalQuoteSummaries(ws.id).slice(0, 50),
         invoices,
         subscriptions,
@@ -981,8 +1043,41 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       if (!visibleInvoice(inv, ws.id)) return portalError(reply, 404, 'invoice_not_found', 'La factura no existe.');
       const urls = prepararEnlace(req, reply, vueltaFacturasAreaClientes());
       if (!urls) return reply;
-      const r = await enlaceStripeFactura(inv, { ...urls, ...OPCIONES_PORTAL, alRegistrar: auditarEnlace(req, inv.id) });
+      const { version, ...vuelta } = urls;
+      const guardar = permisoMarcado(req, reply, 'client_portal', version, version ? permisoDeFactura(inv) : null);
+      if (guardar === false) return reply;
+      const r = await enlaceStripeFactura(inv, { ...vuelta, ...OPCIONES_PORTAL, guardar, alRegistrar: auditarEnlace(req, inv.id) });
       return responderEnlace(req, reply, r);
+    });
+
+    // Tarjeta para las renovaciones: guardar una sin pagar nada, o cambiar la que hay.
+    cuenta.post('/api/portal/accounts/:ws/tarjeta/enlace', { preHandler: limiteEnlacePago() }, async (req, reply) => {
+      const ws = req.portalWorkspace!;
+      const urls = prepararEnlace(req, reply, vueltaFacturasAreaClientes());
+      if (!urls) return reply;
+      const { version, ...vuelta } = urls;
+      const guardar = permisoMarcado(req, reply, 'client_portal', version ?? '-', permisoTarjeta(ws.id, baseAnualCobrable(ws), 'EUR'));
+      if (!guardar) return reply;
+      const secret = getStripeSecretKey();
+      if (!secret) return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
+      try {
+        const customer = await clienteDeStripe(secret, ws);
+        const sesion = await crearSesionGuardarTarjeta(secret, { customer, currency: 'EUR', ...vuelta });
+        apuntarPermiso({ workspaceId: ws.id, sessionId: sesion.id, invoiceId: null, customerId: customer, ...guardar });
+        portalAudit(req, 'portal_card_link', { type: 'workspace', id: ws.id });
+        return { url: sesion.url };
+      } catch (err) {
+        if (!(err instanceof StripeError)) throw err;
+        req.log.warn({ motivo: err.message }, 'Área de clientes: Stripe no ha creado la sesión para guardar la tarjeta');
+        return portalError(reply, 502, 'payment_unavailable', 'No se ha podido conectar con la pasarela de pago. Vuelve a intentarlo más tarde.');
+      }
+    });
+
+    cuenta.delete('/api/portal/accounts/:ws/tarjeta', async (req, reply) => {
+      const ws = req.portalWorkspace!;
+      if (!quitarTarjetaDelCliente(ws.id)) return portalError(reply, 404, 'card_not_found', 'La cuenta no tiene ninguna tarjeta guardada.');
+      portalAudit(req, 'portal_card_removed', { type: 'workspace', id: ws.id });
+      return { ok: true };
     });
 
     quoteActionRoutes(cuenta, '/api/portal/accounts/:ws/quotes/:id', 'client_portal', (req) =>

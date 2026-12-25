@@ -667,6 +667,7 @@ const FALLO_CON_AVISO_PROPIO: ReadonlySet<string> = new Set([
   'invoice_overdue',
   'mailbox_full',
   'renewal_reminder',
+  'renewal_notice',
   'request_reply',
   'assistant_usage',
   'legal_supresion',

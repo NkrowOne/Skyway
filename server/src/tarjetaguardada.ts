@@ -106,10 +106,14 @@ export function textoPermiso(yearlyBaseCents: number): string {
   return `Autorizas a Nubimio a cargar en esta tarjeta, una vez al año, la renovación de tus servicios al precio vigente más IVA (hoy, ${euros(yearlyBaseCents)} + IVA). Te avisaremos por correo al menos 30 días antes de cada cargo. Puedes quitar la tarjeta cuando quieras en tu Área de clientes. La guarda Stripe.`;
 }
 
-/** La casilla que se ofrece, o null si no hay nada que renovar cada año o no se puede cobrar así. */
+/**
+ * La casilla que se ofrece, o null si no hay nada que renovar cada año o no se
+ * puede cobrar así. La versión lleva el importe: quien la marca acepta el texto
+ * que ha visto, y si el precio cambia mientras tanto se le enseña otra vez.
+ */
 export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: number, currency: string): Permiso | null {
   if (yearlyBaseCents <= 0 || currency.toUpperCase() !== 'EUR' || !guardarDisponible(workspaceId)) return null;
-  return { version: PERMISO_VERSION, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents), yearlyBaseCents };
+  return { version: `${PERMISO_VERSION}.${yearlyBaseCents}`, title: PERMISO_TITULO, text: textoPermiso(yearlyBaseCents), yearlyBaseCents };
 }
 
 /** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
