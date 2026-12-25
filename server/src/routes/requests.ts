@@ -13,6 +13,7 @@ import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
 import { responderSolicitud, respuestaInicial, vistaDeSolicitud } from '../respuestasolicitud';
 import { rateLimit } from '../ratelimit';
 import { requirePersona } from './captacion';
+import { ImagenError, leerImagen, vistaImagenes } from '../imagenessolicitud';
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
 import { exigeDuenoOSesion, negocioErrorHandler, parseBody } from './quotes';
@@ -47,7 +48,25 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/requests/:id', async (req) => {
     const r = load((req.params as { id: string }).id);
-    return { request: r, respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+    return { request: r, imagenes: vistaImagenes(r.id), respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+  });
+
+  // Siempre como descarga, con el tipo que comprobó el servidor y sin caché.
+  app.get('/api/requests/:id/imagenes/:imagen', async (req, reply) => {
+    const { id, imagen } = req.params as { id: string; imagen: string };
+    try {
+      const { tipo, nombre, datos } = await leerImagen(load(id).id, imagen);
+      audit(req, 'request_image_downloaded', { type: 'request', id, detail: imagen });
+      return reply
+        .header('Content-Disposition', `attachment; filename="${nombre}"`)
+        .header('Cache-Control', 'no-store')
+        .header('Content-Security-Policy', "default-src 'none'")
+        .type(tipo)
+        .send(datos);
+    } catch (err) {
+      if (err instanceof ImagenError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
   });
 
   // El correo como lo recibirá quien la envió. Sin `texto`, el inicial.

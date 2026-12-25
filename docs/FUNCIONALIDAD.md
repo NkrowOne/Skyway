@@ -1385,6 +1385,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
+| (90 días) | `solicitud_imagenes` y sus ficheros | Logotipo y fotografías de una solicitud de presupuesto: 90 días desde que se reciben o, si se contrata, desde que se acepta (`imagenessolicitud.ts`) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `visitas` | `visitas_dia` | 25 meses |
@@ -3980,7 +3981,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Facturas | listar, generar y crear en una cuenta; `PATCH`/`DELETE /api/invoices/:id`, su PDF, enviarla por correo y rectificarla. Sin el enlace de pago de Stripe. |
 | Contabilidad | `GET`/`PUT /api/billing/profile` (con el límite de arriba), `GET`/`PUT /api/billing/automation`, `GET /api/accounting/summary`, `…/invoices` y `…/export.csv`. |
 | Presupuestos | todo su ciclo (`/api/quotes*`: crear, previsualizar, ajustes, cambiar, enviar, duplicar, cancelar, aceptar, factura del resto, activar lo recurrente, registrar el pago y PDF). |
-| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id`, `POST /api/requests/:id/quote` y, para contestarla por correo con la plantilla de Nubimio (`respuestasolicitud.ts`), `POST /api/requests/:id/vista` (`{ texto? }` → `{ html }`, no envía nada) y `POST /api/requests/:id/responder` (`{ texto }`): solo una persona con su sesión y solo a la dirección de la solicitud. `respondidaAt` dice cuándo se contestó por última vez. |
+| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id`, `POST /api/requests/:id/quote`, `GET /api/requests/:id/imagenes/:imagen` (el logotipo y las fotografías que añadió, como descarga) y, para contestarla por correo con la plantilla de Nubimio (`respuestasolicitud.ts`), `POST /api/requests/:id/vista` (`{ texto? }` → `{ html }`, no envía nada) y `POST /api/requests/:id/responder` (`{ texto }`): solo una persona con su sesión y solo a la dirección de la solicitud. `respondidaAt` dice cuándo se contestó por última vez. |
 | Altas | `POST /api/clients/onboard` (sin `ai`), `GET /api/launch/options`, `POST /api/launch` y los trabajos de aprovisionamiento (listar, reintentar, cancelar). |
 | Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
 | IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |

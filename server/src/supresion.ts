@@ -108,6 +108,7 @@ import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripe
 import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
+import { suprimirImagenesDeSolicitudes } from './imagenessolicitud';
 
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
@@ -538,6 +539,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   quitarAvisosDeCuenta(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id IN (SELECT id FROM requests WHERE workspace_id = ?)', ws);
+  suprimirImagenesDeSolicitudes(ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",
     ws,
