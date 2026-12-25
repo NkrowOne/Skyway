@@ -77,6 +77,12 @@ export interface TrasladoDeCuenta {
   desde: number;
 }
 
+/**
+ * Uno que ya está aquí o que ha pedido otra cuenta: la misma respuesta que uno bloqueado.
+ * Decir por qué revelaría qué dominios tienen los demás.
+ */
+const noAdmitido = () => new TrasladoError(409, 'transfer_not_allowed', 'El dominio no se puede trasladar ahora. Comprueba en tu proveedor que está desbloqueado.');
+
 const importe = (cents: number, moneda: string): string => new Intl.NumberFormat('es-ES', { style: 'currency', currency: moneda }).format(cents / 100);
 
 const cuotaAnual = (ext: Extension, moneda: string): ProductRow | undefined => {
@@ -134,7 +140,10 @@ function apuntar(ws: WorkspaceRow, dominio: string, estado: 'presupuesto' | 'en_
       id, ws.id, dominio, estado, quoteId, cuotaCents, ahora, ahora,
     );
   } catch (e) {
-    if (/UNIQUE/.test((e as Error).message)) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está pedido.');
+    if (/UNIQUE/.test((e as Error).message)) {
+      const suyo = negocioGet("SELECT 1 FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado IN ('presupuesto', 'en_curso')", ws.id, dominio);
+      throw suyo ? new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está pedido.') : noAdmitido();
+    }
     throw e;
   }
   return negocioGet<Fila>('SELECT * FROM traslados_entrada WHERE id = ?', id)!;
@@ -207,7 +216,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
     negocioRun('DELETE FROM traslados_entrada WHERE id = ?', fila.id);
     if (!(e instanceof RegistradorError)) throw e;
     if (e.code === 'red') throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
-    if (e.code === 'no_disponible') throw new TrasladoError(409, 'transfer_not_allowed', 'El dominio no se puede trasladar ahora. Comprueba en tu proveedor que está desbloqueado.');
+    if (e.code === 'no_disponible') throw noAdmitido();
     throw new TrasladoError(409, 'transfer_rejected', 'El registrador no ha aceptado el traslado. Comprueba el código y que el dominio esté desbloqueado.');
   }
   return vista(fila);
@@ -225,16 +234,15 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   if (producto.price_cents !== p.cuotaCents) throw new TrasladoError(409, 'transfer_price', 'La cuota anual ha cambiado. Revísala y vuelve a confirmarlo.');
   const ahora = Date.now();
   if (p.caducaMs < ahora) throw new TrasladoError(409, 'transfer_expired', 'El dominio ha caducado. Renuévalo en tu proveedor antes de trasladarlo.');
-  if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio)) {
-    throw new TrasladoError(409, 'transfer_already_here', 'Ese dominio ya está en Nubimio.');
-  }
+  const consta = negocioGet<{ workspace_id: string | null }>("SELECT workspace_id FROM registros_dominio WHERE dominio = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio);
+  if (consta) throw consta.workspace_id === ws.id ? new TrasladoError(409, 'transfer_already_here', 'Ese dominio ya está en tu cuenta.') : noAdmitido();
   // Las que su presupuesto ya no puede cumplir no impiden pedirlo otra vez.
   for (const f of negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado = 'presupuesto'", ws.id, dominio)) {
     if (vista(f).estado === 'cancelado') marcar(f.id, 'fallido');
   }
   // Uno que ya está en nuestras cuentas sin constar aquí (el de Nubimio, por ejemplo) no se le da a quien lo pida.
   try {
-    if (await buscarEnRegistradores(dominio)) throw new TrasladoError(409, 'transfer_already_here', 'Ese dominio ya está en Nubimio.');
+    if (await buscarEnRegistradores(dominio)) throw noAdmitido();
   } catch (e) {
     if (e instanceof RegistradorError) throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
     throw e;

@@ -239,10 +239,14 @@ describe('aislado', () => {
   it('un dominio que ya está en Nubimio no se le da a nadie, conste o no en Skyway', async () => {
     const c = cuenta();
     dd.enCuenta.set('nubimio.es', { status: 'active', tsExpir: fecha(300) });
-    expect((await pedir(c, 'nubimio.es')).json.code).toBe('transfer_already_here');
+    expect((await pedir(c, 'nubimio.es')).json.code).toBe('transfer_not_allowed');
     const b = cuenta();
     await pedir(b, 'deotra.es');
-    expect((await pedir(c, 'deotra.es')).json.code).toBe('transfer_exists');
+    expect((await pedir(c, 'deotra.es')).json.code).toBe('transfer_not_allowed');
+    // Ni se nota: responde lo mismo que un dominio bloqueado en su proveedor.
+    const deOtra = await pedir(c, 'deotra.es');
+    dd.trasladable = false;
+    expect((await pedir(c, 'bloqueado.es')).raw).toBe(deOtra.raw);
     expect(filas('nubimio.es')).toHaveLength(0);
     expect((await llamar(c, 'GET')).raw).not.toContain('deotra.es');
   });

@@ -266,7 +266,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   momento y, pagado, el traslado lo hace una persona: Cloudflare no lo permite por su
   API. El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo
   va con presupuesto. El código de traslado nunca se guarda, se registra ni se devuelve.
-  Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida, y solo
+  Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida
+  (responde lo mismo que uno bloqueado, para no revelar los de otros clientes), y solo
   se añade sin una persona lo que el registrador aceptó con el código de esa cuenta.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
