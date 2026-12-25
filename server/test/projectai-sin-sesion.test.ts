@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { currentCycleStartMs, setAiAccountDefaults, setAllowedModels, setAnthropicApiKey } from '../src/aigateway';
+import { currentCycleStartMs, getAllowedModels, setAiAccountDefaults, setAllowedModels, setAnthropicApiKey } from '../src/aigateway';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
-import { savePortalSettings } from '../src/brandmail';
+import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
+import { esCuentaPropia, estrenarCuentaPropia, fijarCuentaPropia } from '../src/cuentapropia';
 import {
-  closeDb, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, getProjectAiKey, getWorkspace, initDb, insertApiToken, listAlerts, negocioAll, negocioRun,
-  setModelPrice, updateWorkspaceApiKey,
+  closeDb, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, getModelPrice, getProjectAiKey, getWorkspace, initDb, insertApiToken, listAlerts, listAudit, negocioAll,
+  negocioRun, setModelPrice, setSetting, updateWorkspaceApiKey,
 } from '../src/db';
 import { registrarAceptacionesLegales } from '../src/legal';
 import { TOPE_SIN_SESION_CENTS } from '../src/projectai';
@@ -52,6 +53,7 @@ beforeEach(() => {
   negocioRun('DELETE FROM workspace_api_keys');
   negocioRun('DELETE FROM alerts');
   savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+  fijarCuentaPropia();
 });
 afterAll(async () => {
   await app.close();
@@ -197,10 +199,114 @@ describe('con un token, una clave solo se restringe', () => {
     const url = '/api/ai/gateway/config';
     const reservados = [
       { geminiApiKey: 'x' }, { anthropicApiKey: '' }, { openaiApiKey: 'x' }, { baseUrl: 'https://otro.test' }, { topeTotalCents: 100000 }, { accountDefaults: { maxKeys: 50 } },
+      { billingMode: 'cost_plus' }, { anthropicBetas: [] }, { anthropicBetas: null },
     ];
     for (const cuerpo of reservados) expect((await pedir('PUT', url, cuerpo)).json.code, JSON.stringify(cuerpo)).toBe('session_required');
-    // Los modelos que se ofrecen no mueven claves ni dinero: siguen abiertos a los agentes.
-    expect((await pedir('PUT', url, { allowedModels: ['claude-sonnet-5-5'] })).status).toBe(200);
     expect((await pedir('PUT', url, { accountDefaults: { maxKeys: 50 } }, true)).status).toBe(200);
+  });
+
+  it('de los modelos permitidos solo quita', async () => {
+    const url = '/api/ai/gateway/config';
+    setAllowedModels(['claude-sonnet-5-5', 'claude-haiku-5-5']);
+    expect((await pedir('PUT', url, { allowedModels: ['claude-sonnet-5-5', 'claude-opus-5-5'] })).json.code).toBe('session_required');
+    expect(getAllowedModels()).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5']);
+    expect((await pedir('PUT', url, { allowedModels: ['claude-sonnet-5-5'] })).json.allowedModels).toEqual(['claude-sonnet-5-5']);
+    expect((await pedir('PUT', url, { allowedModels: ['claude-sonnet-5-5', 'claude-haiku-5-5'] })).json.code).toBe('session_required');
+  });
+
+  it('avisa y anota el valor anterior y el nuevo, en una clave y en una cuenta', async () => {
+    const p = proyecto(empresa);
+    await activar(p.id, { budgetCentsMonth: 1000 });
+    const url = `/api/workspaces/${empresa}/keys/${getProjectAiKey(p.id)!.id}`;
+    const anotado = (action: string) => listAudit({ action })[0].detail;
+    const avisos = () => listAlerts({ limit: 50 }).filter((a) => a.type === 'ia_sin_sesion' && a.title.startsWith('Límites'));
+
+    await pedir('PATCH', url, { budgetCentsMonth: 2000, allowedModels: ['claude-sonnet-5-5'] });
+    const deLaClave = 'modelos: sin límite → claude-sonnet-5-5; presupuesto: 10,00 € → 20,00 €';
+    expect(anotado('ws_api_key_updated')).toContain(deLaClave);
+    expect(avisos()[0].message).toContain(deLaClave);
+    expect(avisos()[0].message).toContain('token:agentes');
+    // Sin cambios, o con una persona delante, no hay aviso.
+    await pedir('PATCH', url, { budgetCentsMonth: 2000 });
+    await pedir('PATCH', url, { budgetCentsMonth: 1500 }, true);
+    expect(avisos()).toHaveLength(1);
+
+    const ajustes = `/api/workspaces/${empresa}/ai/settings`;
+    await pedir('PUT', ajustes, { enabled: true, budgetCentsMonth: 4000 }, true);
+    await pedir('PUT', ajustes, { budgetCentsMonth: 2500 });
+    expect(JSON.parse(anotado('ws_ai_settings_updated')!)).toMatchObject({ budgetCentsMonth: 2500, antes: { budgetCentsMonth: 4000 } });
+    expect(avisos().some((a) => a.message.startsWith('presupuesto: 40,00 € → 25,00 €'))).toBe(true);
+    expect(avisos()).toHaveLength(2);
+    // Tampoco en la cuenta de la empresa se amplía ni se cambia el modo de cobro.
+    for (const cuerpo of [{ budgetCentsMonth: 2501 }, { budgetCentsMonth: null }, { billingMode: 'cost_plus' }]) {
+      expect((await pedir('PUT', ajustes, cuerpo)).json.code, JSON.stringify(cuerpo)).toBe('session_required');
+    }
+    expect(esAvisoInterno('ia_sin_sesion')).toBe(true);
+  });
+});
+
+describe('un token no anula el tope por otra vía', () => {
+  it('ni con los costes, el margen, el cambio del dólar, la moneda o la fuente', async () => {
+    const base = '/api/ai/gateway/prices';
+    const antes = getModelPrice('claude-sonnet-5-5');
+    const intentos: ['POST' | 'PUT' | 'DELETE', string, object][] = [
+      ['PUT', `${base}/claude-sonnet-5-5`, { costCentsMtokIn: 0, costCentsMtokOut: 0 }],
+      ['DELETE', `${base}/claude-sonnet-5-5`, {}],
+      ['PUT', `${base}/config`, { fxRate: 0.0001 }],
+      ['PUT', `${base}/config`, { url: 'https://otro.test/tarifas.json' }],
+      ['POST', `${base}/anthropic/load`, { fxRate: 0.0001 }],
+      ['POST', `${base}/allow`, { models: ['claude-opus-5-5'] }],
+      ['PUT', '/api/billing/profile', { currency: 'KWD' }],
+    ];
+    for (const [metodo, url, cuerpo] of intentos) {
+      const r = await pedir(metodo, url, cuerpo);
+      expect(r, `${metodo} ${url}`).toMatchObject({ status: 403, json: { code: 'session_required' } });
+    }
+    expect(getModelPrice('claude-sonnet-5-5')).toEqual(antes);
+    expect((await pedir('PUT', `${base}/config`, { defaultMarginPct: 20 }, true)).status).toBe(200);
+  });
+
+  it('ni cambiando el día de facturación, que pone el gasto a cero', async () => {
+    const url = `/api/workspaces/${empresa}`;
+    const dia = getWorkspace(empresa)!.billing_day;
+    expect((await pedir('PATCH', url, { billingDay: dia + 1 })).json.code).toBe('session_required');
+    expect(getWorkspace(empresa)!.billing_day).toBe(dia);
+    // El mismo día no cambia nada, y el resto de la ficha sigue abierto.
+    expect((await pedir('PATCH', url, { billingDay: dia, notes: 'x' })).status).toBe(200);
+    expect((await pedir('PATCH', url, { billingDay: dia + 1 }, true)).status).toBe(200);
+    await pedir('PATCH', url, { billingDay: dia }, true);
+  });
+
+  it('ni haciendo pasar otra cuenta por la de la empresa', async () => {
+    const ajustes = '/api/portal-admin/settings';
+    const otra = createWorkspaceRow('Sin contrato todavía', { max_projects: 10, max_services: 10 }).id;
+    const suyo = proyecto(otra);
+    createService(suyo.id, 'web', 'web', 'git', { domains: ['otra.test'] } as never);
+    expect((await pedir('PUT', ajustes, { publicUrl: 'https://otra.test' })).status).toBe(403);
+    expect((await pedir('PUT', ajustes, { publicUrl: 'https://www.nubimio.test', activity: 'Webs' })).status).toBe(200);
+
+    // Aunque la dirección o el dominio acabaran en otra cuenta, la fijada no cambia.
+    savePortalSettings({ publicUrl: 'https://otra.test' });
+    estrenarCuentaPropia();
+    expect([esCuentaPropia(otra), esCuentaPropia(empresa)]).toEqual([false, true]);
+    expect((await activar(suyo.id, { budgetCentsMonth: 100 })).status).toBe(403);
+
+    // La cambia una persona al guardar la dirección, y nunca a la de un cliente con contrato.
+    expect((await pedir('PUT', ajustes, { publicUrl: 'https://otra.test' }, true)).status).toBe(200);
+    expect([esCuentaPropia(otra), esCuentaPropia(empresa)]).toEqual([true, false]);
+    setSetting('cuentaPropia', cliente);
+    expect(esCuentaPropia(cliente)).toBe(false);
+  });
+
+  it('al estrenar el ajuste se busca una vez; si no se encuentra, ninguna cuenta es de la empresa', () => {
+    setSetting('cuentaPropia', null);
+    savePortalSettings({ publicUrl: 'https://nadie.test' });
+    estrenarCuentaPropia();
+    savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+    estrenarCuentaPropia();
+    expect(esCuentaPropia(empresa)).toBe(false);
+    setSetting('cuentaPropia', null);
+    estrenarCuentaPropia();
+    expect(esCuentaPropia(empresa)).toBe(true);
   });
 });

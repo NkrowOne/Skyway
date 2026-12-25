@@ -4,7 +4,7 @@
  * agentes cerraba un ciclo de carga que cambiaba el orden de quien escucha un cobro.
  */
 import { getPortalSettings } from './brandmail';
-import { findServiceIdByDomain, getProject, getService } from './db';
+import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { esCuentaDeCliente } from './legal';
 import type { ProjectRow, ServiceRow } from './types';
 
@@ -18,13 +18,35 @@ export function webPropia(): { project: ProjectRow; service: ServiceRow } | null
   return null;
 }
 
-/** La cuenta de la web de Nubimio. Si no se sabe cuál es, ninguna. */
+const AJUSTE = 'cuentaPropia';
+/** Se buscó y no se encontró: solo la fija una persona guardando la dirección de la web. */
+const NINGUNA = 'ninguna';
+
+/**
+ * Anota qué cuenta es la de la empresa. No se deduce en cada petición porque la
+ * dirección pública y los dominios se pueden cambiar con un token, y bastaría
+ * moverlos para que la cuenta de un cliente pasara por propia. Se llama solo cuando
+ * una persona guarda la dirección con su sesión. Sin web que la sirva, no cambia.
+ */
+export function fijarCuentaPropia(): void {
+  const cuenta = webPropia()?.project.workspace_id;
+  if (cuenta) setSetting(AJUSTE, cuenta);
+}
+
+/** Al arrancar, una sola vez en la vida de la instalación: la que hay al estrenar este ajuste. */
+export function estrenarCuentaPropia(): void {
+  if (getSetting(AJUSTE) !== null) return;
+  setSetting(AJUSTE, NINGUNA);
+  fijarCuentaPropia();
+}
+
+/** La cuenta de la empresa. Si no se sabe cuál es, ninguna. */
 export function esCuentaPropia(workspaceId: string): boolean {
-  return webPropia()?.project.workspace_id === workspaceId;
+  return getSetting(AJUSTE) === workspaceId && !esCuentaDeCliente(workspaceId);
 }
 
 /**
- * Un proyecto de la empresa: sin cuenta o en la misma que la web de Nubimio. Aquí no
+ * Un proyecto de la empresa: sin cuenta o en la de la empresa. Aquí no
  * basta con `esCuentaDeCliente`: un cliente que aún no ha aceptado su contrato
  * pasaría por propio.
  */

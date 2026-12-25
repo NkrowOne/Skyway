@@ -5967,10 +5967,19 @@ de la cuenta, que es quien lo paga.
 - La respuesta no lleva el secreto (`key: null`) y la administración recibe un aviso cada vez.
 - Con un token, una clave (`PATCH /workspaces/:id/keys/:keyId`) solo se restringe: menos modelos,
   menos ritmo o antes su caducidad. Su presupuesto se sube solo en la cuenta de la empresa y dentro
-  del tope. En la cuenta de un cliente, un token tampoco desbloquea una clave ni amplía
-  `PUT /workspaces/:id/ai/settings` (`403 session_required`).
+  del tope. Tampoco amplía `PUT /workspaces/:id/ai/settings` ni cambia el modo de cobro
+  (`403 session_required`), y en la cuenta de un cliente no desbloquea una clave ni activa la IA.
+  Cada cambio queda en auditoría y en un aviso con el valor anterior y el nuevo.
 - `PUT /ai/gateway/config` exige la sesión para las claves de los proveedores, `baseUrl`,
-  `topeTotalCents` y `accountDefaults`.
+  `topeTotalCents`, `accountDefaults`, `billingMode` y `anthropicBetas`. Con un token,
+  `allowedModels` solo quita modelos.
+- Lo que decide cuánto cuenta cada petición no se cambia con un token: costes, margen, cambio del
+  dólar, moneda y fuente (`/ai/gateway/prices/*`, salvo `prices/sync`), la moneda de la empresa ni
+  el día de facturación de una cuenta, que pone el gasto a cero.
+- La cuenta de la empresa está fijada en el ajuste `cuentaPropia` (`cuentapropia.ts`): se anota una
+  vez, al arrancar con la primera versión que lo tiene, y después solo cuando una persona guarda
+  con su sesión la dirección de la web en Área de clientes. Un token no cambia esa dirección ni la
+  del panel. Sin cuenta fijada, ninguna es de la empresa.
 
 En los proyectos de clientes, y para renovar la clave, sigue haciendo falta la sesión.
 

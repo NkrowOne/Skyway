@@ -19,6 +19,7 @@ vi.mock('../src/docker/containers', async (o) => ({
 import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
+import { fijarCuentaPropia } from '../src/cuentapropia';
 import { registrarBaja } from '../src/captacionbajas';
 import { config } from '../src/config';
 import { MAIL_SETTING } from '../src/correo';
@@ -57,6 +58,7 @@ beforeAll(async () => {
 beforeEach(() => {
   Object.assign(docker, { disponible: true, lineas: [], leidos: [] });
   savePortalSettings({ publicUrl: 'https://nubimio.test' });
+  fijarCuentaPropia();
   fs.rmSync(path.join(config.dataDir, 'copias'), { recursive: true, force: true });
   fs.mkdirSync(peticiones, { recursive: true });
   fs.writeFileSync(path.join(config.dataDir, 'copias', 'estado.json'), JSON.stringify({ formato: 1, configuradas: true, programacion: { activa: true, hora: '03:30' } }));
@@ -152,8 +154,8 @@ it('ve qué falla en una aplicación propia, sin una línea de su registro, y na
   expect((await pedir('GET', `/api/agentes/servicios/${servicios.otra}/errores`)).status).toBe(200);
   docker.leidos.length = 0;
   for (const s of ['cliente', 'base']) expect((await pedir('GET', `/api/agentes/servicios/${servicios[s]}/errores`)).status, s).toBe(404);
-  // Sin saber cuál es la web propia, una cuenta interna tampoco se da por propia.
-  savePortalSettings({ publicUrl: 'https://nadie.test' });
+  // Sin saber cuál es la cuenta de la empresa, una cuenta interna tampoco se da por propia.
+  setSetting('cuentaPropia', null);
   expect((await pedir('GET', `/api/agentes/servicios/${servicios.nubimio}/errores`)).status).toBe(404);
   expect(docker.leidos).toEqual([]);
   docker.disponible = false;
