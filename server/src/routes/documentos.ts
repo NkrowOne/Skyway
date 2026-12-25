@@ -14,9 +14,10 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
-import { currentUser, requireAdmin } from '../auth';
+import { currentUser, requireAdmin, requireSession } from '../auth';
 import { getWorkspace } from '../db';
 import {
+  ORDENES_DOCUMENTOS,
   Actor,
   CALIDADES,
   CLASES_FICHERO,
@@ -39,6 +40,7 @@ import {
   documentosNecesarios,
   enviarAFirmar,
   MAX_DETALLE,
+  MAX_MOTIVO,
   eventosDe,
   ficherosDe,
   firmaTitular,
@@ -47,6 +49,7 @@ import {
   generarDocumento,
   getDocumento,
   guardarCasos,
+  guardarEnvio,
   guardarFirmaTitular,
   guardarNotas,
   leerFichero,
@@ -65,10 +68,15 @@ import {
   subirFirmado,
 } from '../documentos';
 import { destinatarioDe } from '../clientaccounts';
+import { evidenciaDelPanel } from '../evidencia';
+import { autorizarFirma, estadoFirmaAutomatica, retirarFirma } from '../firmaautomatica';
 import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../plantillasdocumentos';
 import { portalAudit, portalClient } from '../portalauth';
 import { runProvisionJobs } from '../provision';
 import { rateLimit } from '../ratelimit';
+import { SENTIDOS } from '../ordenlista';
+import { PASSWORD_MAX } from '../passwordlinks';
+import { verifyPasswordAsync } from '../util';
 
 /** Un PDF en base64 ocupa un tercio más, y el resto del formulario cabe de sobra en 64 KB. */
 const MAX_BASE64 = Math.ceil((MAX_PDF_BYTES * 4) / 3) + 4;
@@ -90,6 +98,9 @@ const firmanteSchema = {
   nif: z.string().trim().min(5, 'Indica el NIF de quien firma.').max(40),
   calidad: z.enum(CALIDADES),
 };
+
+/** La contraseña se prueba aquí: el mismo freno que los códigos de recuperación. */
+const limiteAutorizar = rateLimit({ max: 10, windowMs: 15 * 60_000, code: 'rate_limited' });
 
 function valida<T extends z.ZodTypeAny>(schema: T, dato: unknown): z.output<T> {
   const r = schema.safeParse(dato ?? {});
@@ -148,7 +159,7 @@ function exigirPersonaSalvoInterno(req: FastifyRequest, tipo: string, workspaceI
 function actorAdmin(req: FastifyRequest): Actor {
   const u = currentUser(req)!;
   // El historial distingue lo que prepara un token de lo que hace una persona.
-  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ...evidenciaDelPanel(req) };
 }
 
 const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;
@@ -171,6 +182,7 @@ const fichaAdmin = (d: DocumentoRow) => ({
   interno: tipoDocumento(d.tipo)?.interno ?? false,
   destinatario: destinatario(d),
   notas: d.notas,
+  envio: { motivo: d.envio_motivo, mensaje: d.envio_mensaje },
   creadoPor: d.creado_por,
   copiaPendiente: d.copia_pendiente === 1,
   seFirma: tipoDocumento(d.tipo)?.seFirma ?? false,
@@ -195,6 +207,9 @@ const fichaAdmin = (d: DocumentoRow) => ({
   registroIntegro: registroIntegro(d.id),
 });
 
+/** El motivo de los subencargados distintos y el mensaje para el cliente: se guardan en el borrador y se envían con él. */
+const envioSchema = z.object({ motivo: z.string().trim().max(MAX_MOTIVO).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') });
+
 const listaSchema = z.object({
   q: z.string().max(200).optional(),
   tipo: z.string().max(40).optional(),
@@ -204,6 +219,8 @@ const listaSchema = z.object({
   vencen: z.enum(['1']).optional(),
   desde: z.coerce.number().int().nonnegative().optional(),
   hasta: z.coerce.number().int().nonnegative().optional(),
+  orden: z.enum(ORDENES_DOCUMENTOS).optional(),
+  sentido: z.enum(SENTIDOS).optional(),
   pagina: z.coerce.number().int().min(1).optional(),
   porPagina: z.coerce.number().int().min(1).max(100).optional(),
 });
@@ -239,18 +256,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
     // La firma manuscrita del titular: se guarda y se elimina, pero ninguna ruta devuelve la imagen.
     admin.get('/api/documentos/firma-titular', async () => ({ firma: firmaTitular() ?? null }));
 
-    admin.post('/api/documentos/firma-titular', { bodyLimit: MAX_FIRMA_BASE64 + 4096 }, async (req, reply) => {
-      const b = valida(
-        z.object({
-          lugar: z.string().trim().max(80).default(''),
-          png: z.string().max(MAX_FIRMA_BASE64, 'La imagen no puede pasar de 1 MB.').regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige una imagen PNG.').transform((v) => Buffer.from(v, 'base64')),
-        }).strict(),
-        req.body,
-      );
-      const firma = await guardarFirmaTitular(b.png, b.lugar, actorAdmin(req));
-      audit(req, 'firma_titular_guardada', { type: 'documento', id: 'firma-titular', detail: `huella ${firma.sha256}` });
-      return reply.code(201).send({ firma });
-    });
+    // Firma automática (`firmaautomatica.ts`): qué se autoriza y si lo está. Darla y retirarla, más abajo.
+    admin.get('/api/documentos/firma-automatica', async (req) => estadoFirmaAutomatica(currentUser(req)!.id));
 
     admin.get('/api/documentos/:id', async (req) => ({ documento: fichaAdmin(getDocumento(idDe(req))) }));
 
@@ -320,11 +327,12 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           ...firmanteSchema,
           campos: z.record(z.string().max(40), z.string().max(4000)).default({}),
           notas: z.string().max(2000).default(''),
+          envio: envioSchema.optional(),
         }),
         req.body,
       );
       const d = await generarDocumento(
-        { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
+        { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas, envio: b.envio },
         actorAdmin(req),
       );
       const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
@@ -339,8 +347,45 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     });
 
+    // Autorizar la firma automática obliga a Nubimio en contratos futuros: solo en
+    // Skyway, con la sesión del navegador y la contraseña otra vez. Ni un token ni
+    // la sesión del panel de Nubimio.
+    admin.register(async (local) => {
+      local.addHook('preHandler', requireSession);
+
+      local.post('/api/documentos/firma-automatica', { preHandler: limiteAutorizar }, async (req, reply) => {
+        const b = valida(z.object({ clave: z.string().min(1, 'Introduce tu contraseña.').max(PASSWORD_MAX), huella: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.') }).strict(), req.body);
+        const u = currentUser(req)!;
+        if (!(await verifyPasswordAsync(b.clave, u.password_hash))) {
+          audit(req, 'firma_automatica_rechazada', { type: 'documento', id: 'firma-automatica', detail: 'contraseña incorrecta' });
+          throw new DocumentoError(400, 'invalid_password', 'La contraseña no es correcta.');
+        }
+        autorizarFirma(b.huella, actorAdmin(req));
+        audit(req, 'firma_automatica_autorizada', { type: 'documento', id: 'firma-automatica', detail: `huella del texto ${b.huella}` });
+        return reply.code(201).send(estadoFirmaAutomatica(u.id));
+      });
+
+      local.delete('/api/documentos/firma-automatica', async (req) => {
+        if (retirarFirma(actorAdmin(req))) audit(req, 'firma_automatica_retirada', { type: 'documento', id: 'firma-automatica' });
+        return estadoFirmaAutomatica(currentUser(req)!.id);
+      });
+    });
+
     admin.register(async (persona) => {
       persona.addHook('preHandler', requirePersona);
+
+      persona.post('/api/documentos/firma-titular', { bodyLimit: MAX_FIRMA_BASE64 + 4096 }, async (req, reply) => {
+        const b = valida(
+          z.object({
+            lugar: z.string().trim().max(80).default(''),
+            png: z.string().max(MAX_FIRMA_BASE64, 'La imagen no puede pasar de 1 MB.').regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige una imagen PNG.').transform((v) => Buffer.from(v, 'base64')),
+          }).strict(),
+          req.body,
+        );
+        const firma = await guardarFirmaTitular(b.png, b.lugar, actorAdmin(req));
+        audit(req, 'firma_titular_guardada', { type: 'documento', id: 'firma-titular', detail: `huella ${firma.sha256}` });
+        return reply.code(201).send({ firma });
+      });
 
       persona.delete('/api/documentos/firma-titular', async (req) => {
         if (borrarFirmaTitular()) audit(req, 'firma_titular_eliminada', { type: 'documento', id: 'firma-titular' });
@@ -348,9 +393,10 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       });
 
       persona.patch('/api/documentos/:id', async (req) => {
-        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), envio: envioSchema.optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
         let d = getDocumento(idDe(req));
         if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
+        if (b.envio) d = guardarEnvio(d.id, b.envio);
         if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
         if (b.finUso) d = marcarFinDeUso(d.id, actorAdmin(req));
         if (b.interno) d = cambiarDatosInternos(d.id, b.interno, actorAdmin(req));
@@ -360,7 +406,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, ...envioSchema.shape }), req.body);
         const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, correo: b.correo, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };

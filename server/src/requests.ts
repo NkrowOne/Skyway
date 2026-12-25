@@ -3,13 +3,19 @@
  * el Área de clientes. Llegan de gente anónima a través del portal, así que
  * todo se acota aquí (tamaños, `meta`, idempotencia por `externalId`) y el aviso
  * al administrador por correo se agrupa: como mucho uno cada dos minutos. La
- * alerta del panel sale siempre, una por solicitud.
+ * alerta del panel sale siempre, una por solicitud. El correo que no sale se
+ * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
-import { auditSystem } from './audit';
-import { adminNotifyEmail, canSendMail, notifyAdmin, sendBrandMail } from './brandmail';
+import crypto from 'node:crypto';
+import { intencionCorreo } from './correopresupuestointencion';
+import { pedirAcuse } from './acusesolicitud';
+import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
-import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
+import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
+import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
 import { id as newId, safeParse } from './util';
 
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
@@ -32,7 +38,12 @@ export interface RequestRow {
   message: string;
   meta: Record<string, string | string[]>;
   quoteId: string | null;
+  presupuestoCorreoAuto?: { estado:string; motivo:string|null };
+  /** «CAMBIO-7K4Q»: el código del asunto de los correos de esta solicitud. */
+  referencia: string | null;
   notes: string;
+  /** La última vez que se contestó por correo desde el panel. */
+  respondidaAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -53,9 +64,14 @@ interface RequestDbRow {
   message: string;
   meta: string;
   quote_id: string | null;
+  auto_quote_estado: string | null;
+  auto_quote_motivo: string | null;
   notes: string;
   created_at: number;
   updated_at: number;
+  aviso_at: number | null;
+  respondida_at: number | null;
+  referencia: string | null;
 }
 
 const KINDS: readonly RequestKind[] = ['quote', 'change', 'support', 'other'];
@@ -149,7 +165,10 @@ function view(r: RequestDbRow): RequestRow {
     message: r.message,
     meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
     quoteId: r.quote_id,
+    ...(r.auto_quote_estado ? { presupuestoCorreoAuto:{estado:r.auto_quote_estado,motivo:r.auto_quote_motivo} } : {}),
+    referencia: r.referencia,
     notes: r.notes,
+    respondidaAt: r.respondida_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -158,6 +177,53 @@ function view(r: RequestDbRow): RequestRow {
 export function getRequest(requestId: string): RequestRow | null {
   const r = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
   return r ? view(r) : null;
+}
+
+/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+export function referenciaNueva(): string {
+  for (;;) {
+    const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
+    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
+  }
+}
+
+/** Solo un código nuestro, nunca otro texto: es lo que ven los agentes. */
+export const esReferencia = (t: string | null): t is string => /^CAMBIO-[A-Z\d]{4}$/.test(t ?? '');
+
+const RE_REFERENCIA = /(?<![A-Z\d])CAMBIO[\s-]*([A-Z\d]{4})(?![A-Z\d])/gi;
+
+const CORREOS_POR_SOLICITUD = 5;
+const PLAZO_CORREOS_MS = 30 * 86_400_000;
+
+/**
+ * La solicitud de un correo, por el código de su asunto. El código solo ordena: se
+ * puede adivinar o reenviar, y lo que llega así acaba en una página web. Por eso
+ * cuenta solo si lo envía el cliente que la hizo, con el dominio comprobado
+ * (DMARC), a una solicitud abierta y reciente. Si algo no cuadra, el correo sigue
+ * en la bandeja normal y no se dice por qué (condiciones de Ciberseguridad, 23-12-2026).
+ */
+export function solicitudDelCorreo(c: { asunto: string; de: string; dominioComprobado: boolean; recibidaAt: number }): string | null {
+  if (!c.dominioComprobado) return null;
+  const codigos = new Set([...c.asunto.matchAll(RE_REFERENCIA)].map((m) => `CAMBIO-${m[1].toUpperCase()}`));
+  const suyas = [...codigos].flatMap((x) => negocioGet<RequestDbRow>('SELECT * FROM requests WHERE referencia = ?', x) ?? []);
+  // Con dos códigos no se sabe de cuál es. «Cambio hora» no es un código: no hay ninguna solicitud con él.
+  if (suyas.length !== 1) return null;
+  const r = suyas[0];
+  // Las nuevas solicitudes contextuales requieren revisión humana, no la automatización del correo.
+  if (esMetaCambioWeb(safeParse<unknown>(r.meta, {}))) return null;
+  if (r.kind !== 'change' || (r.status !== 'new' && r.status !== 'in_progress') || c.recibidaAt - r.created_at > PLAZO_CORREOS_MS) return null;
+  const de = c.de.trim().toLowerCase();
+  const deLaCuenta = r.workspace_id ? getWorkspace(r.workspace_id)?.billing_email : null;
+  if (![r.email, r.user_email, deLaCuenta].some((x) => x?.trim().toLowerCase() === de)) return null;
+  const { n } = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM captacion_respuestas WHERE solicitud_id = ?', r.id)!;
+  return n < CORREOS_POR_SOLICITUD ? r.id : null;
+}
+
+/** Cuántos correos han llegado de cada solicitud: ni el remitente ni nada de lo que dicen. */
+export function correosPorSolicitud(): Map<string, number> {
+  return new Map(
+    negocioAll<{ id: string; n: number }>('SELECT solicitud_id AS id, COUNT(*) AS n FROM captacion_respuestas WHERE solicitud_id IS NOT NULL GROUP BY solicitud_id').map((r) => [r.id, r.n]),
+  );
 }
 
 export function listRequests(filter: { status?: string; kind?: string } = {}): RequestRow[] {
@@ -213,6 +279,11 @@ export function createRequest(input: {
   meta?: Record<string, string | string[]>;
   workspaceId?: string | null;
   userEmail?: string | null;
+  /** Solo desde la ruta del portal, tras comprobar propietario. */
+  gestionOwnerId?: string;
+  gestionCorreoComprobado?: boolean;
+  /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
+  referencia?: string;
 }): { id: string; created: boolean } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
@@ -222,11 +293,11 @@ export function createRequest(input: {
   }
   if (!KINDS.includes(input.kind)) errors.kind = 'El tipo de solicitud no es válido.';
   if (!SOURCES.includes(input.source)) errors.source = 'El origen no es válido.';
-  const name = linea(input.name);
-  const company = linea(input.company);
-  const email = linea(input.email).toLowerCase();
-  const phone = linea(input.phone);
-  const subject = linea(input.subject);
+  let name = linea(input.name);
+  let company = linea(input.company);
+  let email = linea(input.email).toLowerCase();
+  let phone = linea(input.phone);
+  let subject = linea(input.subject);
   const message = texto(input.message);
   if (!name || name.length > L.name) errors.name = `Indica un nombre de hasta ${L.name} caracteres.`;
   if (company.length > L.company) errors.company = `La empresa admite hasta ${L.company} caracteres.`;
@@ -234,22 +305,60 @@ export function createRequest(input: {
   if (phone.length > L.phone) errors.phone = `El teléfono admite hasta ${L.phone} caracteres.`;
   if (subject.length > L.subject) errors.subject = `El asunto admite hasta ${L.subject} caracteres.`;
   if (!message || message.length > L.message) errors.message = `Escribe un mensaje de hasta ${L.message} caracteres.`;
-  const meta = sanitizeMeta(input.meta, errors);
+  let meta = sanitizeMeta(input.meta, errors);
+  const gestion = leerGestion(input.meta, externalId, input.kind);
+  if (!gestion) leerGestion(meta, externalId, input.kind); // también tras normalizar nombres de meta
+  const cambioWeb = leerCambioWeb(input.meta, externalId, input.kind);
+  if (!cambioWeb) leerCambioWeb(meta, externalId, input.kind);
   const workspaceId = input.workspaceId ?? null;
   if (workspaceId && !getWorkspace(workspaceId)) errors.workspaceId = 'La cuenta no existe.';
-  const userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
+  let userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
 
+  if (gestion || cambioWeb) {
+    if (input.source !== 'portal') throw new QuoteError(403, 'forbidden', 'No tienes acceso a esta cuenta.');
+    identidadGestion(workspaceId, input.gestionOwnerId);
+  }
+  const comprobarPrevia = (id: string): string => {
+    if (gestion) {
+      const previa = getRequest(id);
+      const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message);
+      if (previa?.meta.gestionInternaVersion !== '1' || previa.meta.gestionInternaHuella !== huella) {
+        throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    if (cambioWeb) {
+      const previa = getRequest(id);
+      const huella = huellaCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+      if (previa?.meta.cambioWebInternaVersion !== '1' || previa.meta.cambioWebInternaHuella !== huella) {
+        throw new QuoteError(409,'conflict','Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    return id;
+  };
   if (externalId) {
     const previa = previaDe(externalId, workspaceId);
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false };
   }
+  if (gestion) {
+    const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado);
+    ({ name, company, phone, subject, email, meta } = preparada);
+    userEmail = preparada.email;
+  }
+  if (cambioWeb) {
+    const preparada = prepararCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+    ({name,company,phone,subject,email,meta}=preparada);
+    userEmail=preparada.email;
+  }
+  const auto=input.kind==='quote'&&input.source==='web_form'&&workspaceId===null&&userEmail===null?intencionCorreo(input.meta):{estado:'no_aplica' as const};
   const id = newId('req');
+  // Este circuito no genera una referencia consumible por el ejecutor del correo.
+  const referencia = cambioWeb ? null : input.referencia ?? null;
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -260,19 +369,23 @@ export function createRequest(input: {
       company,
       email,
       phone,
-      subject,
+      referencia ? `${subject} (${referencia})` : subject,
       message,
       JSON.stringify(meta),
       t,
       t,
+      referencia,
+      auto.estado==='no_aplica'?null:auto.estado,
+      auto.estado==='revision'?auto.motivo:null,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
     const previa = externalId ? previaDe(externalId, workspaceId) : null;
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false };
     throw err;
   }
   avisarSolicitudNueva(id);
+  if (input.source === 'web_form') pedirAcuse(id);
   return { id, created: true };
 }
 
@@ -287,6 +400,8 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
   if (patch.notes !== undefined) fields.notes = texto(patch.notes).slice(0, REQUEST_LIMITS.notes);
   const keys = Object.keys(fields);
   if (keys.length > 0) {
+    // Quien la cambia ya la ha visto: un correo atrasado no le diría nada.
+    if (actual.aviso_at === null) fields.aviso_at = Date.now();
     fields.updated_at = Date.now();
     const all = Object.keys(fields);
     negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
@@ -294,9 +409,21 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
   return getRequest(requestId);
 }
 
+/** Ya se le ha contestado: deja de ser nueva y no hay que avisar de ella. */
+export function marcarRespondida(requestId: string, ahora = Date.now()): void {
+  negocioRun(
+    "UPDATE requests SET respondida_at = ?, status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, aviso_at = COALESCE(aviso_at, ?), updated_at = ? WHERE id = ?",
+    ahora, ahora, ahora, requestId,
+  );
+}
+
 export function deleteRequest(requestId: string): boolean {
   const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
-  if (borradas > 0) negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
+  if (borradas > 0) {
+    negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
+    negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
+    negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id = ?', requestId);
+  }
   return borradas > 0;
 }
 
@@ -324,8 +451,10 @@ const KIND_LABEL: Record<RequestKind, string> = { quote: 'presupuesto', change: 
 
 /** Intervalo mínimo entre dos correos de «solicitudes nuevas». */
 export const REQUEST_MAIL_INTERVAL_MS = 2 * 60_000;
+/** Solicitudes por correo: con más, el resto sale en el siguiente. */
+const POR_CORREO = 100;
 let ultimoCorreo = 0;
-let pendientes: string[] = [];
+let enviando = false;
 let temporizador: NodeJS.Timeout | null = null;
 
 function avisarSolicitudNueva(requestId: string): void {
@@ -343,38 +472,61 @@ function avisarSolicitudNueva(requestId: string): void {
     dedupeKey: `request:${r.id}`,
     skipEmail: true,
   });
-  if (!canSendMail() || !adminNotifyEmail()) return;
-  pendientes.push(requestId);
+  programarResumen();
+}
+
+function programarResumen(): void {
   if (temporizador) return;
-  const espera = Math.max(0, ultimoCorreo + REQUEST_MAIL_INTERVAL_MS - Date.now());
   temporizador = setTimeout(() => {
     temporizador = null;
     void enviarResumen();
-  }, espera);
+  }, Math.max(0, ultimoCorreo + REQUEST_MAIL_INTERVAL_MS - Date.now()));
   temporizador.unref();
 }
 
-async function enviarResumen(): Promise<void> {
-  const ids = pendientes;
-  pendientes = [];
-  if (ids.length === 0) return;
-  ultimoCorreo = Date.now();
-  const filas = ids.map(getRequest).filter((r): r is RequestRow => !!r);
-  if (filas.length === 0) return;
-  const to = adminNotifyEmail();
-  if (!to) return;
+/** Olvida lo que solo está en memoria, como al arrancar de nuevo. */
+export function reiniciarAvisosParaPruebas(): void {
+  if (temporizador) clearTimeout(temporizador);
+  temporizador = null;
+  ultimoCorreo = 0;
+}
+
+/** Lo que un correo caído o un reinicio dejaron sin avisar. La llama el planificador; nunca lanza. */
+export async function solicitudesTick(ahora = Date.now()): Promise<void> {
+  if (!temporizador && tocaAvisar('solicitudes', ahora)) await enviarResumen(ahora);
+}
+
+async function enviarResumen(ahora = Date.now()): Promise<void> {
+  // La que entre mientras se envía sigue sin marcar: sale al terminar.
+  if (enviando) return;
+  enviando = true;
+  try {
+    const filas = negocioAll<RequestDbRow>('SELECT * FROM requests WHERE aviso_at IS NULL ORDER BY created_at ASC, rowid ASC LIMIT ?', POR_CORREO).map(view);
+    if (filas.length === 0) return avisoResuelto('solicitudes');
+    ultimoCorreo = Date.now();
+    if (!(await enviarCorreo(filas, ahora))) return;
+    negocioRun(`UPDATE requests SET aviso_at = ? WHERE id IN (${filas.map(() => '?').join(',')})`, Date.now(), ...filas.map((r) => r.id));
+    if (negocioGet('SELECT 1 AS n FROM requests WHERE aviso_at IS NULL LIMIT 1')) programarResumen();
+  } catch (err) {
+    console.warn(`[solicitudes] no se ha podido preparar el aviso: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    enviando = false;
+  }
+}
+
+function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
   const una = filas.length === 1 ? filas[0] : null;
-  const panel = skywayPublicUrl();
-  const res = await sendBrandMail({
-    to,
-    kind: 'admin_notice',
+  const web = portalPublicUrl();
+  const skyway = skywayPublicUrl();
+  // Se contesta en el panel de Nubimio: desde ahí la respuesta lleva la plantilla.
+  const url = web ? `${web}/panel/solicitudes${una ? `/${una.id}` : ''}` : skyway ? `${skyway}/requests${una ? `?id=${una.id}` : ''}` : '';
+  const correo = {
     workspaceId: una?.workspaceId ?? null,
-    internal: true,
     label: 'Solicitud',
     preheader: una
-      ? `${una.company || una.name} ha enviado una solicitud. Puedes contestar respondiendo a este correo.`
+      ? `${una.company || una.name} ha enviado una solicitud. Puedes responder desde el panel de Nubimio.`
       : `Han llegado ${filas.length} solicitudes nuevas.`,
-    action: panel ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url: una ? `${panel}/requests?id=${una.id}` : `${panel}/requests` } : undefined,
+    action: url ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url } : undefined,
     subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
     heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
     paragraphs: una
@@ -392,22 +544,25 @@ async function enviarResumen(): Promise<void> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
+            .filter(([k]) => !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
       : undefined,
-    footnote: una ? 'Para contestar, responde a este correo: la respuesta le llega al cliente.' : undefined,
+    footnote: una ? 'Responde desde el panel, con el botón «Responder por correo». Así, el mensaje lleva la plantilla de Nubimio.' : undefined,
     replyTo: una?.email,
+  };
+  return avisarSeguro({
+    familia: 'solicitudes',
+    ids: filas.map((r) => r.id),
+    correo,
+    sinCorreo: {
+      titulo: una ? 'Hay una solicitud nueva' : `Hay ${filas.length} solicitudes nuevas`,
+      mensaje: `${una ? 'Está pendiente' : 'Están pendientes'} de respuesta en «Solicitudes».`,
+    },
+    accionFallo: 'request_email_failed',
+    ahora,
   });
-  if (!res.ok) auditSystem('request_email_failed', res.error);
-  // Lo que haya llegado mientras se enviaba sale en el siguiente turno.
-  if (pendientes.length > 0 && !temporizador) {
-    temporizador = setTimeout(() => {
-      temporizador = null;
-      void enviarResumen();
-    }, REQUEST_MAIL_INTERVAL_MS);
-    temporizador.unref();
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -454,7 +609,7 @@ export function encodeRequestItems(items: RequestItem[]): string[] {
 /** Solo para pruebas: reinicia el agrupado de correos. */
 export function _resetRequestMailThrottle(): void {
   ultimoCorreo = 0;
-  pendientes = [];
   if (temporizador) clearTimeout(temporizador);
   temporizador = null;
 }
+

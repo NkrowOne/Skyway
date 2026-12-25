@@ -10,9 +10,9 @@
  * que solo envía `proxied: false` y nada más; con su confirmación expresa,
  * sustituir el A/AAAA/CNAME del hosting anterior de un dominio que pasa a este
  * servidor (`batch`, que lo sustituye de una vez y sin estados intermedios); y,
- * tras restaurar las copias en otro servidor, llevar a la IP nueva los
- * registros A que apuntaban a la anterior (`tools/copias.ts repuntar`), que
- * solo envía `content`.
+ * al trasladar a otro servidor todo o una pieza (`dnsservidor.ts`), llevar a la
+ * dirección nueva los registros que apuntaban a la anterior. Y el cliente, en su
+ * Área de clientes, elimina los que él mismo añadió (`dnscliente.ts`).
  *
  * Los errores de Cloudflare se traducen a mensajes en español listos para la
  * interfaz, con `statusCode` para el manejador global (nunca 401: la interfaz
@@ -24,6 +24,8 @@ export const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 
 /** Comentario con el que se marcan los registros que crea Skyway. */
 export const COMENTARIO_SKYWAY = 'Skyway';
+/** Comentario de los que añade el cliente en su Área de clientes (`dnscliente.ts`): los únicos que puede eliminar. */
+export const COMENTARIO_CLIENTE = 'Añadido por el cliente';
 
 const TIMEOUT_MS = 15_000;
 
@@ -59,16 +61,21 @@ export interface CfRegistro {
   proxied: boolean;
   ttl: number;
   comment: string | null;
+  /** Solo la lleva un MX. */
+  priority: number | null;
 }
 
 /** Cuerpo del alta de un registro. */
 export interface CfRegistroNuevo {
   type: string;
   name: string;
-  content: string;
+  /** Un SRV no lo lleva: va en `data`. */
+  content?: string;
+  data?: Record<string, string | number>;
   ttl: number;
   proxied: boolean;
-  comment: string;
+  comment?: string;
+  priority?: number;
 }
 
 /**
@@ -78,7 +85,7 @@ export interface CfRegistroNuevo {
  */
 export interface CfLote {
   deletes?: { id: string }[];
-  posts?: (Omit<CfRegistroNuevo, 'comment'> & { comment?: string })[];
+  posts?: CfRegistroNuevo[];
 }
 
 export interface CfInfoToken {
@@ -262,6 +269,7 @@ interface RegistroCrudo {
   proxied?: boolean;
   ttl?: number;
   comment?: string | null;
+  priority?: number;
 }
 
 function aZona(z: ZonaCruda): CfZona {
@@ -277,6 +285,7 @@ function aRegistro(r: RegistroCrudo): CfRegistro {
     proxied: Boolean(r.proxied),
     ttl: r.ttl ?? 1,
     comment: r.comment ?? null,
+    priority: r.priority ?? null,
   };
 }
 
@@ -299,11 +308,12 @@ export class CloudflareClient {
     this.timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   }
 
-  private async peticion<T>(
+  /** La petición con sus plazos, sin interpretar la respuesta. */
+  private async enviar(
     method: string,
     path: string,
     opts: { query?: Record<string, string | undefined>; body?: unknown } = {},
-  ): Promise<CfSobre<T>> {
+  ): Promise<{ res: Response; texto: string }> {
     const url = new URL(this.baseUrl + path);
     for (const [clave, valor] of Object.entries(opts.query || {})) {
       if (valor !== undefined) url.searchParams.set(clave, valor);
@@ -315,10 +325,8 @@ export class CloudflareClient {
     const alCortar = () => ctrl.abort();
     if (this.signal?.aborted) ctrl.abort();
     else this.signal?.addEventListener('abort', alCortar, { once: true });
-    let res: Response;
-    let texto: string;
     try {
-      res = await fetch(url, {
+      const res = await fetch(url, {
         method,
         headers: {
           Authorization: `Bearer ${this.token}`,
@@ -327,7 +335,7 @@ export class CloudflareClient {
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: ctrl.signal,
       });
-      texto = await res.text();
+      return { res, texto: await res.text() };
     } catch (err) {
       if (ctrl.signal.aborted) {
         throw new CloudflareError(504, 'Cloudflare no ha respondido a tiempo. Vuelve a intentarlo en unos minutos.', 'cloudflare_timeout');
@@ -338,6 +346,14 @@ export class CloudflareClient {
       clearTimeout(plazo);
       this.signal?.removeEventListener('abort', alCortar);
     }
+  }
+
+  private async peticion<T>(
+    method: string,
+    path: string,
+    opts: { query?: Record<string, string | undefined>; body?: unknown } = {},
+  ): Promise<CfSobre<T>> {
+    const { res, texto } = await this.enviar(method, path, opts);
     let sobre: CfSobre<T> | null = null;
     try {
       sobre = texto ? (JSON.parse(texto) as CfSobre<T>) : null;
@@ -463,8 +479,27 @@ export class CloudflareClient {
   }
 
   /**
-   * Borra un registro. Solo lo usa la limpieza de Ajustes → Cloudflare, y solo
-   * tras comprobar con `getRecord` que es el que creó Skyway sin cambios.
+   * La zona entera en formato BIND, con el proxy de cada registro en un
+   * comentario (`cf-proxied`). Es lo que admite «Importar» en Cloudflare. No
+   * responde en el sobre JSON, salvo si falla.
+   */
+  async exportarZona(zoneId: string): Promise<string> {
+    const { res, texto } = await this.enviar('GET', `/zones/${encodeURIComponent(zoneId)}/dns_records/export`);
+    if (res.ok) return texto;
+    let errores: CfMensaje[] = [];
+    try {
+      errores = (JSON.parse(texto) as CfSobre<unknown>).errors ?? [];
+    } catch {
+      /* sin detalle: basta el código HTTP */
+    }
+    throw errorDeCloudflare(res.status, errores);
+  }
+
+  /**
+   * Borra un registro. Lo usan la limpieza de Ajustes → Cloudflare, tras
+   * comprobar con `getRecord` que es el que creó Skyway sin cambios, y el
+   * traslado de servidor (`dnsservidor.ts`), sobre un AAAA que llevaba al
+   * servidor anterior o un registro que creó él mismo.
    */
   async deleteRecord(zoneId: string, recordId: string): Promise<void> {
     await this.peticion<unknown>('DELETE', `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`);
@@ -487,9 +522,9 @@ export class CloudflareClient {
 
   /**
    * Cambia el destino de un registro. El cuerpo es solo `content`: el nombre,
-   * el tipo, el proxy, el TTL y el comentario se conservan. Solo lo usa
-   * `tools/copias.ts repuntar`, sobre los registros A que apuntaban
-   * exactamente a la IP anterior del servidor.
+   * el tipo, el proxy, el TTL y el comentario se conservan. Solo lo usa el
+   * traslado de servidor (`dnsservidor.ts`), sobre los registros A y AAAA que
+   * apuntaban exactamente al servidor anterior.
    */
   async cambiarContenido(zoneId: string, recordId: string, content: string): Promise<CfRegistro> {
     const sobre = await this.peticion<RegistroCrudo>(

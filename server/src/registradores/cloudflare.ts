@@ -15,6 +15,8 @@
  *   201 si ha terminado; 202 con `state: in_progress` si sigue en marcha.
  * - `GET /accounts/{id}/registrar/registrations/{dominio}/registration-status`
  *   → `state`: in_progress | succeeded | failed | action_required | blocked.
+ * - `GET /accounts/{id}/registrar/registrations/{dominio}` → `status` (`active`,
+ *   `transfer_pending`…), `expires_at` y `auto_renew` (consultada el 22-12-2026).
  * SIN CONFIRMAR en la documentación (beta): el nombre exacto de los campos del
  * contacto del titular (se usa la forma del ejemplo: `email`, `phone`,
  * `postal_info.{name, organization, address.{street, city, state,
@@ -22,10 +24,15 @@
  * registración y cómo se marca un dominio premium (solo se ve `tier:
  * "standard"`): todo lo que no es `standard` se trata como premium.
  *
- * Renovación: la API no tiene una orden para renovar a demanda; Cloudflare
- * renueva sola, al caducar, cada dominio con la renovación automática activa.
- * Por eso los dominios de Cloudflare la conservan (`renovaciones.ts` avisa a la
- * administración si la renovación no se ha cobrado, para que decida en su panel).
+ * Renovación (developers.cloudflare.com/api/registrar/registrations/, consultada
+ * el 22-12-2026): no hay una orden para renovar a demanda. Lo que hay es la
+ * renovación automática de cada dominio, que nace APAGADA (`auto_renew` es
+ * `false` al registrar) y con ella encendida Cloudflare cobra y renueva en los 30
+ * días anteriores a la caducidad:
+ * - `PATCH /accounts/{id}/registrar/registrations/{dominio}` `{auto_renew}`.
+ * - `GET /accounts/{id}/registrar/registrations/{dominio}` → `expires_at`,
+ *   `auto_renew` y `status`.
+ * `renovaciones.ts` la enciende al cobrar y la vuelve a apagar al renovarse.
  *
  * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
  */
@@ -172,17 +179,63 @@ export async function estadoRegistroCf(cred: CfCredenciales, dominio: string): P
   return { estado, error: e ? String(e.message ?? e.code ?? '').slice(0, 300) : undefined };
 }
 
+const rutaRegistro = (cred: CfCredenciales, dominio: string): string => `${cuenta(cred)}/registrar/registrations/${encodeURIComponent(dominio)}`;
+
+/** Estado y caducidad de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null } | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
+  if (status === 404) return null;
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const r = sobre.result;
+  if (String(r?.domain_name ?? '').toLowerCase() !== dominio) return null;
+  const expira = Date.parse(String(r?.expires_at ?? ''));
+  return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null };
+}
+
+/** Enciende o apaga la renovación automática. Un 202 es una orden admitida que Cloudflare termina después. */
+export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
+  const estado = estadoDe(sobre.result);
+  if (status >= 400 || sobre.success === false || estado === 'failed' || estado === 'blocked' || estado === 'action_required') {
+    throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  }
+}
+
+/** Caducidad actual del dominio, o null si Cloudflare no la da. */
+export async function caducidadCf(cred: CfCredenciales, dominio: string): Promise<number | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const ms = Date.parse(String(sobre.result?.expires_at ?? ''));
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /** Zona de un dominio en la cuenta, o null. */
-export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] } | null> {
+export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[]; activa?: true } | null> {
   const q = new URLSearchParams({ name: dominio, 'account.id': cred.accountId });
   const { status, sobre } = await llamar<Record<string, any>[]>(cred, 'GET', `/zones?${q}`);
   if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   const z = (sobre.result ?? []).find((x) => x?.name === dominio);
-  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [] } : null;
+  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [], ...(z.status === 'active' ? { activa: true as const } : {}) } : null;
 }
 
-/** Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. */
-export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] }> {
+/** Pide a Cloudflare que mire ya si el dominio usa los servidores de la zona. */
+export async function comprobarActivacionCf(cred: CfCredenciales, zonaId: string): Promise<void> {
+  await llamar(cred, 'PUT', `/zones/${encodeURIComponent(zonaId)}/activation_check`);
+}
+
+/** Elimina una zona que nadie ha llegado a usar: con el nombre y el estado comprobados, nunca una activa. */
+export async function eliminarZonaPendienteCf(cred: CfCredenciales, dominio: string, zonaId: string): Promise<void> {
+  const ruta = `/zones/${encodeURIComponent(zonaId)}`;
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', ruta);
+  if (status >= 400 || sobre.result?.name !== dominio || sobre.result?.status !== 'pending') return;
+  await llamar(cred, 'DELETE', ruta);
+}
+
+/**
+ * Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. Con `soloNueva`, un
+ * rechazo al crearla nunca devuelve la que haya creado otro.
+ */
+export async function asegurarZonaCf(cred: CfCredenciales, dominio: string, soloNueva = false): Promise<{ id: string; nameServers: string[] }> {
   const ya = await buscarZonaCf(cred, dominio);
   if (ya && ya.nameServers.length >= 2) return ya;
   if (!ya) {
@@ -196,7 +249,7 @@ export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Pro
       if (ns.length >= 2) return { id: String(sobre.result.id), nameServers: ns };
     } else if (status >= 400) {
       // Puede que otra pasada la haya creado entretanto: se vuelve a buscar abajo.
-      const otra = await buscarZonaCf(cred, dominio);
+      const otra = soloNueva ? null : await buscarZonaCf(cred, dominio);
       if (!otra) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
       if (otra.nameServers.length >= 2) return otra;
     }
@@ -204,4 +257,46 @@ export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Pro
   const final = await buscarZonaCf(cred, dominio);
   if (!final || final.nameServers.length < 2) throw new CfRegistrarError('Cloudflare no ha devuelto los servidores de nombres de la zona.', 'proveedor');
   return final;
+}
+
+/** Registro DS: lo que el registrador publica para enlazar la firma de la zona con su extensión. */
+export interface RegistroDs {
+  keytag: number;
+  algorithm: number;
+  digesttype: number;
+  digest: string;
+}
+
+export interface CfDnssec {
+  /** `active`: firmada y con su DS publicado. `pending`: firmada, sin DS. */
+  estado: 'active' | 'pending' | 'disabled' | 'pending-disabled' | 'error' | 'desconocido';
+  /** Último cambio de la firma, o null si nunca se ha activado. */
+  cambiadoMs: number | null;
+  ds: RegistroDs | null;
+}
+
+const ESTADOS_DNSSEC = ['active', 'pending', 'disabled', 'pending-disabled', 'error'] as const;
+
+function aDnssec(r: Record<string, any> | undefined): CfDnssec {
+  const cambiado = Date.parse(String(r?.modified_on ?? ''));
+  const ds = { keytag: Number(r?.key_tag), algorithm: Number(r?.algorithm), digesttype: Number(r?.digest_type), digest: String(r?.digest ?? '') };
+  const completo = [ds.keytag, ds.algorithm, ds.digesttype].every((n) => Number.isInteger(n) && n > 0) && /^[0-9a-f]{40,128}$/i.test(ds.digest);
+  return {
+    estado: ESTADOS_DNSSEC.find((e) => e === r?.status) ?? 'desconocido',
+    cambiadoMs: Number.isFinite(cambiado) ? cambiado : null,
+    ds: completo ? ds : null,
+  };
+}
+
+export async function dnssecCf(cred: CfCredenciales, zonaId: string): Promise<CfDnssec> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `/zones/${encodeURIComponent(zonaId)}/dnssec`);
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  return aDnssec(sobre.result);
+}
+
+/** Activa o desactiva DNSSEC en la zona. Al desactivarlo, Cloudflare la sigue firmando: quien tenga el DS en caché la valida igual. */
+export async function cambiarDnssecCf(cred: CfCredenciales, zonaId: string, activo: boolean): Promise<CfDnssec> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', `/zones/${encodeURIComponent(zonaId)}/dnssec`, { status: activo ? 'active' : 'disabled' });
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  return aDnssec(sobre.result);
 }

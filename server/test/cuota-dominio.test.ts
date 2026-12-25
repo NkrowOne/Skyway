@@ -18,6 +18,7 @@ vi.mock('../src/registrador', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/registrador')>()),
   desactivarRenovacionAutomatica: async () => 'desactivada',
   asegurarNameservers: async () => ({ estado: 'correctos' }),
+  vigenciaEnRegistrador: async () => ({ expiraMs: null, renovable: true }),
   renovarEnRegistrador: async (dominio: string) => {
     registrador.renovados.push(dominio);
     return { expiraMs: null };
@@ -26,7 +27,7 @@ vi.mock('../src/registrador', async (importOriginal) => ({
 
 import { dunningTick, reactivateWorkspaceIfCurrent, renovacionDominioTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
-import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { aniversario } from '../src/cuotaanual';
 import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
@@ -281,11 +282,49 @@ describe('recordatorio', () => {
 });
 
 describe('precios escritos en las condiciones', () => {
-  const textos = { mailOnlyTerms: CONDICIONES_SOLO_CORREO, mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO, domainTerms: CONDICIONES_DOMINIO };
-  const p = (name: string, price_cents: number, dominio: boolean) => ({ name, price_cents, dominio, soloCorreo: !dominio });
+  const textos = {
+    defaultTerms:
+      'Una web por 200 € + IVA. El dominio, 12 € + IVA si es .es o 20 € + IVA si es .com. La renovación cuesta 39 € + IVA. El espacio, 3 € + IVA. Los cambios, 22,50 € + IVA por cada 30 minutos.',
+    mailOnlyTerms: CONDICIONES_SOLO_CORREO,
+    mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
+    mailTransferTerms: CONDICIONES_CORREO_CON_TRASLADO,
+    domainTerms: CONDICIONES_DOMINIO,
+    transferTerms: CONDICIONES_TRASLADO,
+  };
+  const p = (name: string, price_cents: number, dominio = false) => ({ name, price_cents, dominio });
+  const catalogo = [
+    p('Web de una página', 20000),
+    p('Renovación de la web de una página', 3900),
+    p('Espacio adicional de la web, 10 GB al mes', 300),
+    p('Desarrollo a medida, hora', 4500),
+    p('Dominio .es', 1200, true),
+    p('Dominio .com', 2000, true),
+    p('Solo correo Básico: alta', 4900),
+    p('Solo correo Básico: buzón al año', 1500),
+    p('Solo correo Negocio: alta', 7900),
+    p('Solo correo Negocio: buzón al año', 2500),
+  ];
 
-  it('avisa del producto cuyo precio ya no es el del texto', () => {
-    expect(preciosFueraDeCondiciones([p('.es', 1200, true), p('.com', 2000, true), p('alta', 4900, false), p('buzón', 1500, false)], textos)).toEqual([]);
-    expect(preciosFueraDeCondiciones([p('.es', 200, true), p('.com', 2050, true), p('alta', 5900, false)], textos)).toEqual(['.es', '.com', 'alta']);
+  it('con los precios vigentes no avisa de ninguno', () => {
+    expect(preciosFueraDeCondiciones([...catalogo, p('Bono de 5 horas', 1), p('Solo correo: alta', 4900)], textos)).toEqual([]);
+  });
+
+  it('avisa de cada producto cuyo precio ya no es el del texto', () => {
+    for (const producto of catalogo) {
+      expect(preciosFueraDeCondiciones([{ ...producto, price_cents: producto.price_cents + 150 }], textos)).toEqual([producto.name]);
+    }
+    expect(preciosFueraDeCondiciones([p('Solo correo: alta', 5900)], textos)).toEqual(['Solo correo: alta']);
+  });
+
+  it('unas condiciones generales vacías no prometen ningún precio', () => {
+    expect(preciosFueraDeCondiciones(catalogo, { ...textos, defaultTerms: '' })).toEqual([]);
+  });
+
+  it('las condiciones de «Solo correo» describen los dos planes, con dominio nuevo, trasladado y sin él', () => {
+    for (const texto of [CONDICIONES_SOLO_CORREO, CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO]) {
+      expect(texto).toContain('Plan Básico: alta del servicio, por 49 € + IVA en un único pago');
+      expect(texto).toContain('Plan Negocio: alta del servicio, por 79 € + IVA en un único pago');
+      expect(texto.split('\n\n').map((x) => x.split('.', 1)[0])).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+    }
   });
 });

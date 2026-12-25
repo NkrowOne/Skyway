@@ -8,6 +8,7 @@ import { cx, timeAgo } from '../utils';
 import { ModuleLogo } from './ModuleIcon';
 import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, useToast } from './ui';
 import { useCreateGithubApp } from './useGithubApp';
+import { EnLinea } from './listas';
 
 /**
  * Cuentas de GitHub del proyecto.
@@ -137,8 +138,8 @@ export default function GithubModal({
                       </span>
                       <p className="mt-3 text-sm font-medium">Conectar una cuenta de GitHub</p>
                       <p className="mx-auto mt-1 max-w-md text-xs text-sub">
-                        En GitHub se seleccionan los repositorios visibles para Skyway. Solo aparecen los de las cuentas donde se
-                        instale la App; para un repositorio ajeno en el que seas colaborador, utiliza un token personal (más abajo).
+                        En GitHub se eligen los repositorios que puede ver Skyway. Para un repositorio ajeno en el que colaboras, utiliza un token
+                        personal, más abajo.
                       </p>
                       <Button className="mt-4" onClick={connectAccount}>
                         <ModuleLogo kind="github" size={14} /> Conectar con GitHub
@@ -156,8 +157,8 @@ export default function GithubModal({
                               <ModuleLogo kind="github" size={18} />
                             </span>
                             <div className="min-w-0">
-                              <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium">
-                                @{inst.accountLogin}
+                              <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                                <span className="min-w-0">@{inst.accountLogin}</span>
                                 {inst.suspended ? (
                                   <span className="inline-flex items-center gap-1 rounded-md border border-err/25 bg-err/10 px-1.5 py-px text-micro font-medium text-err">
                                     <ShieldAlert size={9} /> suspendida
@@ -172,9 +173,13 @@ export default function GithubModal({
                                 )}
                               </p>
                               <p className="mt-px text-xs text-subtle">
-                                {inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados'} ·
-                                conectada por {inst.createdBy} · {timeAgo(inst.createdAt)}
-                                {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin usar'}
+                                <EnLinea
+                                  datos={[
+                                    inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados',
+                                    `conectada por ${inst.createdBy} ${timeAgo(inst.createdAt)}`,
+                                    inst.lastUsedAt ? `último despliegue ${timeAgo(inst.lastUsedAt)}` : 'sin uso',
+                                  ]}
+                                />
                               </p>
                             </div>
                           </div>
@@ -230,7 +235,7 @@ export default function GithubModal({
                           es donde la gente se rendía y se quedaba con los tokens. */}
                       <p className="mt-3 text-sm font-medium">Conectar GitHub sin tokens</p>
                       <p className="mx-auto mt-1 max-w-md text-xs text-sub">
-                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta con un clic.
+                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta desde GitHub sin crear tokens.
                       </p>
                       {appStatus.data?.panelReachable === false && (
                         <p className="mx-auto mt-2 max-w-md text-xs text-warn">
@@ -297,8 +302,8 @@ export default function GithubModal({
               </summary>
 
               <p className="mt-2 text-xs text-subtle">
-                Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que solo seas colaborador:
-                un token clásico con permiso «repo» tiene los mismos accesos que tu usuario (los de tipo fine-grained, solo los permisos concedidos). Los tokens caducan: se recomienda la App en cuanto esté disponible.
+                Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que colaboras. Un token clásico con
+                permiso «repo» tiene los mismos accesos que tu usuario. Los tokens pueden caducar: es preferible utilizar la App.
               </p>
 
               {pats.length > 0 && (
@@ -317,9 +322,13 @@ export default function GithubModal({
                             {c.name} <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                           </p>
                           <p className="mt-px text-xs text-subtle">
-                            {c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token'} ·
-                            conectado por {c.created_by} · {timeAgo(c.created_at)}
-                            {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                            <EnLinea
+                              datos={[
+                                c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token',
+                                `conectado por ${c.created_by} ${timeAgo(c.created_at)}`,
+                                c.last_used_at ? `último despliegue ${timeAgo(c.last_used_at)}` : 'sin uso',
+                              ]}
+                            />
                           </p>
                         </div>
                       </div>

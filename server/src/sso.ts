@@ -16,6 +16,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from './audit';
 import { hashApiToken, setAuthCookie, signToken } from './auth';
+import { claveIp } from './claveip';
 import { consumeSsoTicket, getSetting, getUser, getWorkspace, insertSsoTicket, setSetting } from './db';
 import { primaryPanelDomain } from './paneldomain';
 import { prunePortalTokensSometimes } from './portalaccess';
@@ -43,7 +44,7 @@ export function normalizePublicBase(raw: string | null | undefined): string {
 
 /**
  * URL pública del panel de Skyway: `https://SKYWAY_DOMAIN` si está definido
- * y, si no, la de Ajustes → Área de clientes. Nunca la de la petición: la que
+ * y, si no, la de «Área de clientes». Nunca la de la petición: la que
  * pide el salto es la web pública, que puede llegar por la red interna.
  */
 export function skywayPublicUrl(): string {
@@ -88,7 +89,7 @@ export function redeemSkywaySsoTicket(ticket: string): UserRow | null {
 
 /** `POST /api/auth/sso`: público, limitado por IP. */
 export async function skywaySsoRoutes(app: FastifyInstance): Promise<void> {
-  const limite = rateLimit({ max: 20, windowMs: 60_000, key: (req) => `sso:${req.ip}`, code: 'rate_limited' });
+  const limite = rateLimit({ max: 20, windowMs: 60_000, key: (req) => `sso:${claveIp(req.ip)}`, code: 'rate_limited' });
   app.post('/api/auth/sso', { preHandler: limite }, async (req, reply) => {
     const parsed = z.object({ ticket: z.string().min(1).max(200) }).safeParse(req.body);
     const user = parsed.success ? redeemSkywaySsoTicket(parsed.data.ticket) : null;

@@ -17,6 +17,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const smtp = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; html: string; text: string }[] }));
+// El DNS simulado ya apunta aquí: la web contesta.
+vi.mock('../src/sondaweb', () => ({ webResponde: async () => true }));
+
 vi.mock('../src/mailer', async (original) => ({
   ...(await original<typeof import('../src/mailer')>()),
   sendMail: async (_cfg: unknown, msg: never) => {
@@ -208,7 +211,7 @@ async function pagarConTarjeta(ruta: string, headers: Record<string, string>): P
   const id = String(url).split('/').pop()!;
   const s = stripe.sesiones.get(id)!;
   const objeto = { id, payment_status: 'paid', client_reference_id: s.invoiceId, metadata: { invoiceId: s.invoiceId }, amount_total: s.amount, currency: 'eur' };
-  const raw = JSON.stringify({ id: `evt_${id}`, type: 'checkout.session.completed', data: { object: objeto } });
+  const raw = JSON.stringify({ id: `evt_${id}`, type: 'checkout.session.completed', livemode: true, data: { object: objeto } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -275,7 +278,7 @@ beforeAll(async () => {
   savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
   setSmtpSettings({ host: 'smtp.test', from: 'avisos@nubimio.test' });
   setSetting('serverIp', IP);
-  setSetting('stripeSecretKey', 'sk_test_x');
+  setSetting('stripeSecretKey', 'sk_live_x');
   setSetting('stripeWebhookSecret', WHSEC);
   setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
   setSetting(MAILWAY_SETTING.token, MW_TOKEN);

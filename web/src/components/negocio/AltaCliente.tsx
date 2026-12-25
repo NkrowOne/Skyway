@@ -233,7 +233,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
                     .filter((p) => !p.archived)
                     .map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} · {p.price_cents === 0 ? 'gratis' : dinero(p.price_cents, p.currency)}
+                        {p.name} · {p.price_cents === 0 ? 'sin coste' : dinero(p.price_cents, p.currency)}
                       </option>
                     ))}
                 </select>
@@ -253,7 +253,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Interruptor
               icon={<UserRound size={16} />}
               titulo="Crear el usuario propietario"
-              texto="El cliente accede al panel y al Área de clientes con este correo. La contraseña se genera aleatoriamente y no se comunica: el acceso se realiza mediante un enlace."
+              texto="El cliente accede al panel y al Área de clientes con este correo, mediante un enlace."
               checked={d.ownerOn}
               onChange={(v) => set({ ownerOn: v, ownerEmail: v && !d.ownerEmail ? d.billingEmail : d.ownerEmail })}
             />
@@ -314,7 +314,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Interruptor
               icon={<Bot size={16} />}
               titulo="Clave de IA"
-              texto="Crea una clave para el gateway de IA de la cuenta. El secreto se muestra una sola vez al terminar."
+              texto="Crea una clave de IA para la cuenta. El secreto se muestra una sola vez al terminar."
               checked={d.aiOn}
               onChange={(v) => set({ aiOn: v })}
             />

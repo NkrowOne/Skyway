@@ -42,8 +42,12 @@ describe('cookie de sesión', () => {
   });
 
   it('cerrar sesión la borra en la misma ruta', async () => {
-    const r = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie, ...SO } });
+    // La sesión de esta prueba es independiente de la que usan las demás.
+    const cerrar = `skyway_token=${signToken(adminId)}`;
+    const r = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie: cerrar, ...SO } });
     expect(r.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: cerrar } })).json().user).toBeNull();
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json().user.id).toBe(adminId);
     const borrado = String(r.headers['set-cookie']);
     expect(borrado).toMatch(/^skyway_token=;/);
     expect(borrado).toContain('Path=/');

@@ -4,10 +4,11 @@ import { config } from './config';
 import { campo, dejarPeticion, fecha, leerJson, listarPeticiones, listaValida, PeticionDejada, texto } from './peticioneshost';
 
 /**
- * Órdenes del servidor: actualizar y reiniciar Skyway y Mailway sin entrar en
- * él (`POST /api/system/ordenes`). El panel deja la petición y la ejecuta el
- * host con `scripts/ordenes/ordenes.sh`, que vuelve a comprobarlo todo con su
- * propia lista: aquí solo se rechaza antes lo que el host rechazaría.
+ * Órdenes del servidor: actualizar y reiniciar Skyway y Mailway, y activar o
+ * desactivar algunas de sus funciones, sin entrar en él
+ * (`POST /api/system/ordenes`). El panel deja la petición y la ejecuta el host
+ * con `scripts/ordenes/ordenes.sh`, que vuelve a comprobarlo todo con su propia
+ * lista: aquí solo se rechaza antes lo que el host rechazaría.
  */
 
 /**
@@ -16,9 +17,14 @@ import { campo, dejarPeticion, fecha, leerJson, listarPeticiones, listaValida, P
  */
 export const ORDENES = {
   actualizar: ['skyway', 'mailway'],
+  // La máquina entera, nunca: si no vuelve a arrancar, solo se enciende en el panel del
+  // proveedor. Se reinicia desde su consola («sudo skyway reiniciar servidor»).
   reiniciar: ['skyway', 'traefik', 'mailway'],
-  // Parches de seguridad del sistema. No hay «desactivar»: eso solo se hace en el servidor.
-  activar: ['parches'],
+  // Parches de seguridad del sistema: solo se activan. Desactivarlos se hace en el servidor.
+  // Traslado: traer el correo de otro proveedor desde «Mi buzón» (Mailway). Mientras está
+  // activo lo ven todos los titulares, así que también se puede desactivar desde aquí.
+  activar: ['parches', 'traslado'],
+  desactivar: ['traslado'],
 } as const;
 
 export type AccionOrden = keyof typeof ORDENES;
@@ -38,8 +44,8 @@ export function carpetaOrdenes(): string {
 
 export const ordenSchema = z
   .object({
-    accion: z.enum(['actualizar', 'reiniciar', 'activar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar», «reiniciar» o «activar».' }) }),
-    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway» o «parches».' }) }),
+    accion: z.enum(['actualizar', 'reiniciar', 'activar', 'desactivar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar», «reiniciar», «activar» o «desactivar».' }) }),
+    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches', 'traslado'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway», «parches» o «traslado».' }) }),
     // Queda en la auditoría y en el historial: quien lo lea después tiene que saber por qué se reinició.
     motivo: z
       .string({ required_error: 'Indica el motivo.', invalid_type_error: 'El motivo debe ser un texto.' })

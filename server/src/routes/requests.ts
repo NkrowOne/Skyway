@@ -8,6 +8,10 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quotes';
+import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
+import { responderSolicitud, respuestaInicial, vistaDeSolicitud } from '../respuestasolicitud';
+import { rateLimit } from '../ratelimit';
+import { requirePersona } from './captacion';
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
 import { negocioErrorHandler, parseBody } from './quotes';
@@ -15,6 +19,8 @@ import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from
 import { getProduct, getWorkspace } from '../db';
 import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
+import { gestionAdministrativa } from '../gestioncontrato';
+import { cambioWebAdministrativo } from '../cambiowebportal';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -38,7 +44,32 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     return { requests: listRequests(qs), counts: { new: countNewRequests() } };
   });
 
-  app.get('/api/requests/:id', async (req) => ({ request: load((req.params as { id: string }).id) }));
+  app.get('/api/requests/:id', async (req) => {
+    const r = load((req.params as { id: string }).id);
+    return { request: r, respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+  });
+
+  // El correo como lo recibirá quien la envió. Sin `texto`, el inicial.
+  app.post('/api/requests/:id/vista', { preHandler: requirePersona }, async (req, reply) => {
+    const r = load((req.params as { id: string }).id);
+    const { texto } = parseBody(z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2).optional() }).strict(), req.body ?? {});
+    reply.header('Cache-Control', 'no-store');
+    return vistaDeSolicitud(r, texto);
+  });
+
+  // Contestarla: solo una persona con su sesión, nunca un token de API.
+  app.post('/api/requests/:id/responder', { preHandler: [requirePersona, rateLimit({ max: 30, windowMs: 60 * 60_000 })] }, async (req, reply) => {
+    const r = load((req.params as { id: string }).id);
+    const { texto } = parseBody(z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2) }).strict(), req.body);
+    try {
+      await responderSolicitud(r, texto);
+    } catch (err) {
+      if (err instanceof EnvioRespuestaError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
+    audit(req, 'request_replied', { type: 'request', id: r.id });
+    return { request: load(r.id) };
+  });
 
   app.patch('/api/requests/:id', async (req) => {
     const r = load((req.params as { id: string }).id);

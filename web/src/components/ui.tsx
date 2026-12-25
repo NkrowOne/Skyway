@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, Copy, Info, Loader2, X } from 'lucide-react';
-import { usePresence } from '../hooks';
+import { useDesborde, usePresence } from '../hooks';
 import { copyToClipboard, cx, Tone } from '../utils';
 
 // ---------- Button ----------
@@ -198,7 +198,8 @@ export function Segmented<T extends string | number>({
       role="group"
       aria-label={label}
       className={cx(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
+        // Si no cabe en una línea, las opciones pasan a la siguiente: deslizadas no se verían.
+        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
         full && 'flex w-full',
         className,
       )}
@@ -361,15 +362,16 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cx('flex flex-wrap items-end justify-between gap-x-4 gap-y-3', className)}>
+    <header className={cx('flex min-h-9 flex-wrap items-end justify-between gap-x-4 gap-y-3 max-sm:items-center', className)}>
       <div className="min-w-0">
         {eyebrow && (
-          <p className="mb-1 eyebrow text-subtle">{eyebrow}</p>
+          // En el móvil sobra: la barra de arriba ya dice dónde estás.
+          <p className="mb-1 eyebrow text-subtle max-sm:hidden">{eyebrow}</p>
         )}
-        <h1 className="truncate text-2xl font-semibold text-txt">{title}</h1>
+        <h1 className="truncate text-2xl font-semibold text-txt max-sm:text-xl">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-sub">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
@@ -417,7 +419,10 @@ export function Section({
 /**
  * Menú anclado. Había tres implementaciones a mano (Layout, LogViewer,
  * LogsTab), cada una con su forma de cerrarse —y ninguna cerraba con Esc.
- * Esta cierra al pulsar fuera, con Esc, y devuelve el foco al disparador.
+ * Esta cierra al pulsar fuera, con Esc, y devuelve el foco al disparador. Las
+ * flechas recorren las entradas. Si debajo no cabe, se abre hacia arriba (en
+ * las últimas filas de una lista quedaba fuera de la pantalla) y, si a lo
+ * ancho no cabe con su lado, se abre con el otro: `align` es el preferido.
  */
 export function Menu({
   open,
@@ -436,15 +441,43 @@ export function Menu({
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [arriba, setArriba] = useState(false);
+  const [lugar, setLugar] = useState({ lado: align, corre: 0 });
+
+  useLayoutEffect(() => {
+    const ancla = ref.current?.parentElement?.getBoundingClientRect();
+    if (!open || !mounted || !ancla) return;
+    // Las medidas sin transformar: al medir, la animación de entrada ya lo encoge.
+    const alto = ref.current!.offsetHeight + 12;
+    setArriba(window.innerHeight - ancla.bottom < alto && ancla.top > alto);
+    // Lo que se sale de la pantalla con cada lado, con 8 px de margen: con un botón a la izquierda
+    // en el móvil, un menú alineado por la derecha perdía los iconos.
+    const ancho = ref.current!.offsetWidth + 8;
+    const fuera = { right: ancho - ancla.right, left: ancla.left + ancho - document.documentElement.clientWidth };
+    const otro = align === 'right' ? 'left' : 'right';
+    const lado = fuera[align] > 0 && fuera[otro] < fuera[align] ? otro : align;
+    // Si tampoco cabe entero con ese, se corre lo que falte.
+    setLugar({ lado, corre: Math.max(0, fuera[lado]) });
+  }, [open, mounted, align]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      const ancla = ref.current?.parentElement;
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) && ancla?.contains(document.activeElement)) {
+        const entradas = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+        if (entradas.length === 0) return;
+        e.preventDefault();
+        const i = entradas.indexOf(document.activeElement as HTMLElement);
+        const paso = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? (i < 0 ? -1 : i - 1) : e.key === 'Home' ? 0 : -1;
+        entradas.at(paso % entradas.length)?.focus();
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         // Esc cierra el menú y nada más: sin esto, un menú abierto dentro de
         // un diálogo cerraba también el diálogo (ambos escuchan en window).
         e.stopPropagation();
+        if (ref.current?.contains(document.activeElement)) ancla?.querySelector<HTMLElement>('button')?.focus();
         onCloseRef.current();
       }
     };
@@ -475,9 +508,10 @@ export function Menu({
     <div
       ref={ref}
       role="menu"
+      style={{ [lugar.lado]: -lugar.corre }}
       className={cx(
-        'lit lit-alto absolute top-full z-50 mt-1.5 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
-        align === 'right' ? 'right-0' : 'left-0',
+        'lit lit-alto absolute z-50 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
+        arriba ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
         closing ? 'menu-out' : 'menu-in',
         className,
       )}
@@ -494,6 +528,7 @@ export function MenuItem({
   children,
   danger,
   active,
+  disabled,
   className,
 }: {
   onClick?: () => void;
@@ -501,6 +536,7 @@ export function MenuItem({
   children: React.ReactNode;
   danger?: boolean;
   active?: boolean;
+  disabled?: boolean;
   className?: string;
 }) {
   return (
@@ -508,8 +544,9 @@ export function MenuItem({
       type="button"
       role="menuitem"
       onClick={onClick}
+      disabled={disabled}
       className={cx(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-[--dur-1]',
+        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-[--dur-1] disabled:opacity-45',
         danger ? 'text-err hover:bg-err/10' : active ? 'bg-surface2 text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
         className,
       )}
@@ -551,7 +588,8 @@ export function Field({
   const Rotulo = group ? 'legend' : 'span';
   return (
     <Envoltorio className="block min-w-0">
-      <Rotulo className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
+      {/* 18 px, el alto de una etiqueta «Configurado»: así el campo de al lado queda a la misma altura */}
+      <Rotulo className="mb-1.5 flex min-h-[18px] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
       {children}
       {error ? (
         <span className="mt-1 flex items-center gap-1 text-xs text-err">
@@ -641,7 +679,8 @@ export function EditorBar({
     <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
         <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-        <span className="truncate">{dirtyLabel}</span>
+        {/* En un móvil estrecho no cabe junto a los dos botones: queda el punto, y el texto para el lector de pantalla */}
+        <span className="line-clamp-2 leading-4 max-[379px]:sr-only">{dirtyLabel}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
         {dirty && onDiscard && (
@@ -752,8 +791,14 @@ export function Skeleton({ className }: { className?: string }) {
 const FOCUSABLES =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Si el panel que contiene la ventana está a la vista. Las de una pestaña que se oculta sin
+ * desmontarse se retiran con ella y vuelven al abrirla: con «Atrás» se quedaban encima de otra.
+ */
+export const PanelVisible = createContext(true);
+
 export function Modal({
-  open,
+  open: pedida,
   onClose,
   title,
   children,
@@ -774,6 +819,7 @@ export function Modal({
    */
   dirty?: boolean;
 }) {
+  const open = useContext(PanelVisible) && pedida;
   // Presencia: el modal permanece montado durante la animación de salida.
   const { mounted, closing } = usePresence(open, 220);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
@@ -1015,22 +1061,34 @@ export function ConfirmModal({
 }
 
 // ---------- Tabs ----------
+/** Identificadores de una pestaña y de su panel, para relacionarlos. */
+export const idsPestana = (key: string) => ({ pestana: `pestana-${key}`, panel: `panel-${key}` });
+
 /** Tabs 13px con subrayado de 2px animado (transición de left/width). */
 export function Tabs({
   tabs,
   active,
   onChange,
+  enPagina,
+  conPanel,
   className,
 }: {
-  tabs: { key: string; label: string }[];
+  /** `pendiente`: la pestaña tiene cambios sin guardar, y se marca aunque esté abierta otra. */
+  tabs: { key: string; label: string; pendiente?: boolean }[];
   active: string;
   onChange: (key: string) => void;
+  /** Bajo el título de una página: la primera pestaña empieza en su misma vertical. */
+  enPagina?: boolean;
+  /** Cada pestaña abre un panel con `idsPestana`: el lector de pantalla los relaciona. */
+  conPanel?: boolean;
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const mascara = useDesborde(listRef);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
-  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian.
-  const tabKeys = tabs.map((t) => t.key).join('|');
+  // Firma estable del conjunto de pestañas: la barra se recoloca si cambian. El punto de «sin guardar»
+  // ensancha la suya y desplaza las siguientes.
+  const tabKeys = tabs.map((t) => (t.pendiente ? `${t.key}*` : t.key)).join('|');
 
   useLayoutEffect(() => {
     const c = listRef.current;
@@ -1038,36 +1096,69 @@ export function Tabs({
     if (!c || !el) return;
     // La marca de la pestaña activa es el guion del logo: corto y bajo el
     // principio de la etiqueta, no una raya de lado a lado.
-    setBar({ left: el.offsetLeft + 14, width: Math.min(18, el.offsetWidth - 28) });
+    const colocar = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(el);
+      const izquierda = parseFloat(paddingLeft);
+      const left = el.offsetLeft + izquierda;
+      const width = Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight));
+      setBar((b) => (b?.left === left && b.width === width ? b : { left, width }));
+    };
+    colocar();
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
-    // con muchas pestañas), sin arrastrar el scroll de la página.
-    const left = el.offsetLeft;
-    const right = left + el.offsetWidth;
-    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
-    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth + 12, behavior: 'smooth' });
+    // con muchas pestañas), sin arrastrar el scroll de la página. Con 12 px a cada lado, fuera del borde desvanecido.
+    const left = el.offsetLeft - 12;
+    const right = el.offsetLeft + el.offsetWidth + 12;
+    if (left < c.scrollLeft) c.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    else if (right > c.scrollLeft + c.clientWidth) c.scrollTo({ left: right - c.clientWidth, behavior: 'smooth' });
+    // En la primera visita la fuente llega después de pintar y mueve las pestañas: la marca va detrás.
+    const cambios = new ResizeObserver(colocar);
+    cambios.observe(el);
+    return () => cambios.disconnect();
   }, [active, tabKeys]);
+
+  // Flechas, Inicio y Fin mueven el foco; Intro o la barra espaciadora abren la pestaña. Abrirla al
+  // pasar por ella llenaría el historial del navegador, porque muchas viven en la dirección.
+  const moverFoco = (e: React.KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt y flecha es «Atrás» en el navegador.
+    const i = tabs.findIndex((t) => t.key === (e.target as HTMLElement).dataset.tabKey);
+    const destino = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (i < 0 || destino === undefined) return;
+    e.preventDefault();
+    const { key } = tabs[(destino + tabs.length) % tabs.length];
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-tab-key="${CSS.escape(key)}"]`)?.focus();
+  };
+
+  // Una sola parada del tabulador: la pestaña abierta.
+  const conFoco = tabs.some((t) => t.key === active) ? active : tabs[0]?.key;
 
   return (
     <div
       ref={listRef}
       role="tablist"
-      className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line px-2 [scrollbar-width:none]', className)}
+      onKeyDown={moverFoco}
+      style={mascara}
+      className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line [scrollbar-width:none]', !enPagina && 'px-2', className)}
     >
-      {tabs.map((t) => (
+      {tabs.map((t, i) => (
         <button
           key={t.key}
           data-tab-key={t.key}
+          id={conPanel ? idsPestana(t.key).pestana : undefined}
           role="tab"
           aria-selected={active === t.key}
+          aria-controls={conPanel && active === t.key ? idsPestana(t.key).panel : undefined}
+          tabIndex={conFoco === t.key ? 0 : -1}
           onClick={() => onChange(t.key)}
           className={cx(
             // La fila desplaza en horizontal y recorta lo que sobresale: el
             // anillo de foco va por dentro para que se vea entero.
             'shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors duration-150 focus-visible:outline-offset-[-2px]',
+            enPagina && i === 0 && 'pl-0',
             active === t.key ? 'font-semibold text-txt' : 'text-sub hover:text-txt',
           )}
         >
           {t.label}
+          {t.pendiente && <span role="img" aria-label="(cambios sin guardar)" className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warn align-middle" />}
         </button>
       ))}
       {bar && (

@@ -54,14 +54,14 @@ const settingsSchema = z
     publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     brandName: z.string().trim().max(120).optional(),
     supportEmail: z.union([z.literal(''), z.string().trim().email('El correo de soporte no es válido.').max(200)]).optional(),
-    // Pie de los correos a clientes (el WhatsApp sale de Ajustes → WhatsApp).
+    // Pie de los correos a clientes (el WhatsApp sale de «WhatsApp»).
     activity: z.string().trim().max(120).optional(),
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
-    // Qué gestiona el propio cliente: claves de IA, buzones y alias, y su equipo.
+    // Qué gestiona el propio cliente: claves de IA, buzones y alias, su equipo, su alojamiento y sus dominios.
     selfService: z
-      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional() })
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional() })
       .strict()
       .optional(),
   })
@@ -173,7 +173,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     const to = parsed.data.to ?? (currentUser(req)?.email || adminNotifyEmail());
     // La web del panel espera 200 también cuando el envío falla: `{ ok: false, to, error }`.
     if (!to) return { ok: false, to: '', error: 'No hay ningún correo al que enviar la prueba.' };
-    if (!canSendMail()) return { ok: false, to, error: 'No hay servidor de correo configurado. Configúralo en Contabilidad.' };
+    if (!canSendMail()) return { ok: false, to, error: 'Falta configurar el correo saliente.' };
     const url = portalPublicUrl();
     const r = await sendBrandMail({
       to,

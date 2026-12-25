@@ -24,6 +24,19 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
 | `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
+**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): la web
+muestra una nota al aceptar («Si prefieres no recibirlas, escríbenos…») y envía
+su versión en `offersNotice`, que queda en la prueba de la aceptación. La cuenta
+tiene tres estados (`offers.state`): `informado` (vio la nota: se le puede
+recomendar), `sin_ofertas` (se ha opuesto: se mantiene en todos sus
+presupuestos) y `sin_informar` (cuenta anterior, o aceptó la administración:
+solo si pregunta). Si un cliente pide no recibir propuestas de otros
+servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
+(`offers_rejected_at`) y la etiqueta sale de ella: no ocupa una de las diez y no
+se quita al editarlas. Volver a admitirlas se anota en la cuenta, pestaña
+«Datos», con la sesión del navegador (`PUT /api/workspaces/:id/offers`). No
+afecta a los correos del servicio.
+
 `workspaces` tiene además `contact_name` y `contact_phone` (`contactName` y
 `contactPhone` en `PATCH /api/workspaces/:id`), y el perfil fiscal,
 `accountHolder`: titular de la cuenta bancaria que se muestra en el pago por
@@ -117,6 +130,13 @@ creó el propietario). La factura sale en un correo aparte solo si la cuenta la 
 otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
 intentan por separado y cada fallo queda avisado.
 
+Lo que queda por hacer se apunta en la misma transacción que la aceptación
+(`aceptaciones_por_confirmar`, `confirmaciones.ts`) y se borra al terminar: un reinicio o un
+servidor de correo caído no dejan al cliente sin su confirmación (LSSI art. 28, 24 horas).
+La tarea periódica la repite a los 10 minutos y después cada vez más espaciada, hasta cada 2
+horas. A las 6 horas sin conseguirlo avisa a la administración, y a los 3 días deja de
+intentarlo.
+
 Pasos posteriores, todos idempotentes:
 
 - `balance-invoice`: borrador del resto (pago único menos lo facturado en el
@@ -168,15 +188,20 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   de la aceptación (30 por defecto; 0 = nunca) un pedido que espera al cobro y no
   ha empezado se cancela y se avisa a la administración. No se cancela si el
   cliente avisó de la transferencia, si hay un pago con tarjeta en curso o si ha
-  entrado una transferencia que nombra el pedido y no cuadra. Con Qonto
-  configurado y sin una lectura completa en las últimas 24 horas no se cancela
-  nada (alerta `quote_unpaid_held`): el pago puede haber llegado. Una factura ya
+  entrado una transferencia que nombra el pedido y no cuadra. Tampoco sin haber
+  leído los cobros hace un momento y desde el último arranque (`lecturaDeCobros`):
+  el pago puede haber llegado con el servidor parado. Si Qonto o Stripe llevan más
+  de 24 horas sin leerse, queda la alerta `quote_unpaid_held`. Una factura ya
   emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
   salta la alerta `quote_paid_after_cancel` y no se activa nada.
-- **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
-  moneda), el cobro queda registrado, el historial lo anota («Cobro registrado,
-  servicios sin iniciar») y la administración recibe un aviso, una sola vez. Se
-  inicia a mano desde la ficha; el sistema no lo reintenta solo.
+- **Si el inicio falla tras el cobro**, el cobro permanece registrado y las
+  cuotas y trabajos de ese intento se deshacen juntos. Un fallo interno vuelve
+  a intentarse tras 1, 5, 15, 60 y 240 minutos, con la espera guardada en la
+  base de datos. Un conflicto de negocio (por ejemplo, otra moneda) o seis
+  intentos fallidos requieren revisión e inicio manual desde la ficha. La
+  administración recibe un aviso al primer fallo y, si procede, al agotarse
+  los reintentos; al conseguir el inicio, se cierra la alerta. Los fallos
+  históricos, cuya causa no se distinguía, conservan la revisión manual.
 - **Tras un reinicio**: la tarea periódica inicia lo que consta cobrado y sigue
   sin empezar.
 
@@ -248,8 +273,8 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/accept` | Aceptación registrada por la administración → `{ quote, account }`. |
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
-| `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. |
-| `GET /api/quotes/:id/pdf` | PDF rotulado «PRESUPUESTO», con la advertencia de que no es una factura. |
+| `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. Si su factura no puede recoger el cobro, no se registra: `409 invoice_void` (anulada) o `409 nothing_due` (compensada entera por su rectificativa). |
+| `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
@@ -283,9 +308,11 @@ aplazada, fallida o cancelada, con el sistema como autor).
 |---|---|---|
 | `validDays` | 30 | Validez al enviar. |
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
-| `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo»: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
+| `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo», con los planes Básico y Negocio: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
 | `mailDomainTerms` | el texto de Legal | Las mismas, cuando «Solo correo» lleva un dominio nuevo. |
+| `mailTransferTerms` | el texto de Legal | Las mismas, cuando el cliente traslada a Nubimio el dominio que ya tiene. |
 | `domainTerms` | el texto de Legal | Condiciones de un dominio nuevo, o de su sobrecoste, para quien ya es cliente. |
+| `transferTerms` | el texto de Legal | Condiciones de un presupuesto que solo lleva el traslado de un dominio. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |
@@ -293,6 +320,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `cancelUnpaidDays` | 30 | Días tras la aceptación sin cobro en que se cancela un pedido que espera al pago (0 = nunca). Debe coincidir con las condiciones del presupuesto. |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
 | `autoQuoteUpgrades` | `false` | Una ampliación prudente pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»): cuenta activa y al corriente, `ai`, `mail` y `hosting_plan` con una unidad por tipo, el resto con 10 por producto como mucho, y no más de 3 automáticos por cuenta en 24 horas. Si no, queda la solicitud (`meta.autoQuoteSkipped` con el motivo) para la administración. |
+| `acuseSolicitudes` | `false` | Quien rellena el formulario de la web recibe un correo que confirma que su solicitud ha llegado (`acusesolicitud.ts`). No lleva nada de lo que ha escrito, tampoco el nombre. Uno al día por dirección (sin contar lo que va tras un «+»), 20 por hora y 40 al día; si el correo falla, se repite durante 6 horas. |
 
 La marca, la URL pública y el correo de soporte son los ajustes del Área de
 clientes (`portal`).
@@ -310,8 +338,23 @@ presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
 el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
 fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
-cada 2 minutos y agrupa las que lleguen mientras tanto. Un cliente puede dejar
-10 comentarios por presupuesto y hora (`429 rate_limited`).
+cada 2 minutos y agrupa las que lleguen mientras tanto. `requests.aviso_at` dice
+cuándo salió: mientras esté vacío, falta por avisar, y ni un reinicio ni un correo
+caído lo pierden (`avisoseguro.ts`). Si no sale, se avisa por los demás canales sin
+datos del cliente, la alerta queda abierta y el planificador lo repite, cada vez con
+más espera, hasta una hora. Un cliente puede dejar
+10 comentarios por presupuesto y hora (`429 rate_limited`); el mismo texto repetido
+en esa hora cuenta como uno.
+
+Los demás avisos a la administración (`notifyAdmin`: transferencia notificada,
+rechazo, cambios solicitados, un alta que necesita a una persona…) tampoco se
+pierden: el correo se apunta en `avisos_por_enviar` a la vez que lo que se avisa y
+se borra al salir (`avisosporenviar.ts`). Lo que quede lo envía el planificador; si
+son varios, en un solo correo.
+
+`meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha
+indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
+sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
 
 ## Lanzar cliente
 
@@ -340,6 +383,18 @@ cliente necesita un correo de contacto (`400 validation`). Si enviar o activar
 falla, el presupuesto no se pierde: queda creado y el motivo va en `warnings`.
 
 ## Aprovisionamiento
+
+Para una cuenta con buzones contratados por unidades, Skyway fija el límite
+en la creación idempotente de su cliente de Mailway si este anuncia
+`buzonesContratadosEnAlta`. Si ya existe, se comprueba su límite real y se
+reconcilia con el pago; si la versión admite solo actualizarlo, se usa ese
+camino y no se confirma la entrega mientras no lo confirme Mailway. Las
+cuentas sin cuotas de buzones conservan la configuración de su plan.
+Una cuenta gestionada por unidades no se da por entregada si Mailway no puede
+aplicar el límite o su plan no admite todos los buzones pagados.
+La reactivación de un cliente suspendido tampoco se anuncia como terminada
+mientras Mailway indique `suspensionPending`.
+
 
 Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto):
 
@@ -402,8 +457,11 @@ Ampliar servicios es presupuestar de nuevo, nunca tocar la cuenta a mano:
   además se crea y se envía solo el presupuesto de la cuenta con esas líneas (autor
   «sistema»); el cliente lo acepta como cualquier otro y todo sigue el camino de
   siempre. Sin él, la administración ve la solicitud y la convierte en presupuesto
-  con un clic. Si crear o enviar el presupuesto automático falla, la solicitud
-  se conserva y la prepara la administración.
+  con un clic. Si crear el presupuesto automático falla, la solicitud
+  se conserva y la prepara la administración. La solicitud y su presupuesto, ya
+  enviado, se guardan de una vez; su correo queda anotado (`quotes.envio_pendiente`)
+  y se repite durante un día aunque Skyway se apague o el correo no responda. Lo
+  mismo vale para el presupuesto de un dominio extra del alta.
 - El cliente solo pide productos ofrecidos en el Área de clientes y en la moneda de
   su cuenta; el precio sale siempre del catálogo, no de lo que envíe la web.
 

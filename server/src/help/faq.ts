@@ -32,7 +32,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Accede al proyecto y pulsa **Nuevo servicio → Repositorio de GitHub**. Selecciona la cuenta de GitHub con la que se va a clonar, el repositorio y la rama (puedes pegar la URL o escribir `owner/repo` si no aparece en la lista).\n\n' +
       'Skyway construye la imagen con el `Dockerfile` del repositorio o, si no existe, detecta el lenguaje con Nixpacks y la construye automáticamente. El primer despliegue se inicia al crear el servicio y puede seguirse en tiempo real en la pestaña **Despliegues**.\n\n' +
-      'Si la aplicación escucha en un puerto distinto del 3000, modifícalo en **Ajustes → Puerto interno** (Skyway inyecta la variable `PORT`; se recomienda que la aplicación la lea).',
+      'Si la aplicación escucha en un puerto distinto del 3000, modifícalo en **Ajustes del servicio → Puerto interno** (Skyway inyecta la variable `PORT`; se recomienda que la aplicación la lea).',
     keywords: ['nuevo servicio', 'crear', 'desplegar', 'deploy', 'repositorio', 'repo', 'github', 'empezar', 'primera vez', 'aplicacion', 'app', 'subir'],
   },
   {
@@ -116,7 +116,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Necesito un Dockerfile o Skyway construye mi aplicación automáticamente?',
     answer:
       'No es necesario. Si el repositorio contiene un `Dockerfile`, se utiliza. En caso contrario, **Nixpacks** detecta el lenguaje (Node, Python, Go, Ruby, PHP, Rust, Java…) a partir de los archivos del repositorio y construye la imagen con un comando de compilación y de arranque adecuados.\n\n' +
-      'Es posible forzar una u otra opción en **Ajustes → Constructor** (Automático, Dockerfile o Nixpacks). Con Nixpacks también se dispone de **Comando de compilación** y de la variable `NIXPACKS_NODE_VERSION` para fijar la versión de Node.\n\n' +
+      'Es posible forzar una u otra opción en **Ajustes del servicio → Constructor** (Automático, Dockerfile o Nixpacks). Con Nixpacks también se dispone de **Comando de compilación** y de la variable `NIXPACKS_NODE_VERSION` para fijar la versión de Node.\n\n' +
       'Un `Dockerfile` ofrece control total y compilaciones reproducibles: si la detección de Nixpacks no es correcta (por ejemplo, en monorepos con varios lenguajes), es la opción recomendada.',
     keywords: ['dockerfile', 'nixpacks', 'constructor', 'builder', 'build', 'construir', 'detecta', 'lenguaje', 'node', 'python', 'railpack', 'version de node'],
   },
@@ -191,7 +191,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Cómo ejecuto varias copias de mi servicio?',
     answer:
-      'En **Ajustes → Recursos → Réplicas** (de 1 a 10). Traefik reparte el tráfico del dominio entre todas y el panel muestra cuántas están en ejecución. Con la estrategia **Sin corte**, los despliegues sustituyen las réplicas una a una y siempre queda una en servicio; con **Una sola copia**, todas las réplicas se detienen antes de iniciar las nuevas.\n\n' +
+      'En **Ajustes del servicio → Recursos → Réplicas** (de 1 a 10). Traefik reparte el tráfico del dominio entre todas y el panel muestra cuántas están en ejecución. Con la estrategia **Sin corte**, los despliegues sustituyen las réplicas una a una y siempre queda una en servicio; con **Una sola copia**, todas las réplicas se detienen antes de iniciar las nuevas.\n\n' +
       'Requisitos: el servicio no puede tener **volúmenes** (varias copias escribiendo en el mismo disco se sobrescribirían) ni **Puerto público** (solo una puede ocuparlo). Las réplicas consumen CPU y RAM de la cuota de la cuenta.\n\n' +
       'En un servicio que no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios, como un bot o un worker), cada réplica es una copia más en marcha **a la vez y de forma permanente**, y Ajustes lo avisa. Un bot de polling (Telegram, Discord…) solo admite una réplica; un worker tiene que repartir el trabajo con `SKYWAY_REPLICA` y `SKYWAY_REPLICAS` o usar una cola.\n\n' +
       'En la pestaña **Logs**, las líneas de las réplicas 2 en adelante incluyen el prefijo `[r2]`, `[r3]`…',
@@ -202,7 +202,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Cómo despliego un bot o un worker sin que haya dos copias a la vez?',
     answer:
-      'Skyway sustituye la versión en marcha de una de estas dos formas, que se eligen en **Ajustes → Despliegue y parada → Al desplegar**:\n\n' +
+      'Skyway sustituye la versión en marcha de una de estas dos formas, que se eligen en **Ajustes del servicio → Despliegue y parada → Al desplegar**:\n\n' +
       '- **Sin corte**: la versión nueva se inicia y se valida mientras la anterior sigue atendiendo, por lo que durante unos segundos hay dos copias. Es lo adecuado para una web o una API.\n' +
       '- **Una sola copia**: se detiene la versión anterior y después se inicia la nueva. Hay unos segundos sin servicio, pero nunca dos copias a la vez. Es lo adecuado para un bot que solicita actualizaciones (con dos copias, Telegram responde con un error 409 «Conflict: terminated by other getUpdates request») y para un worker que procesa trabajos de una cola.\n\n' +
       'Con **Automático (recomendado)**, Skyway elige «Una sola copia» si el servicio no tiene dominio, ni ruta de healthcheck (en Ajustes o en el `railway.json` del repositorio), ni otros servicios del proyecto que lo llamen por la red interna (con `${{bot.INTERNAL_URL}}` o `http://bot:3000` en sus variables, build args o comando de arranque); en otro caso, «Sin corte». Un bot de **Telegram o Discord** sin dominio, reconocido por su biblioteca en el repositorio (telegraf, grammy, python-telegram-bot, aiogram, discord.js, discord.py…), va siempre con «Una sola copia», aunque tenga healthcheck o lo llamen otros servicios. El selector indica cuál se aplica en cada momento y por qué. Con volúmenes o puerto público siempre se usa «Una sola copia». Skyway no ve una llamada escrita en el código o en un fichero de configuración de otro servicio (por ejemplo, un `proxy_pass` de nginx): si un servicio sin dominio recibe llamadas así, elige **Sin corte**. Los servicios ya desplegados que pasan a «Una sola copia» al actualizar Skyway reciben un aviso en Alertas.\n\n' +
@@ -215,7 +215,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cuánta CPU y memoria consume mi servicio y cómo cambio sus límites?',
     answer:
       'La pestaña **Métricas** muestra CPU, memoria, red y disco en tiempo real y el histórico a 24 h / 7 d / 30 d con media y pico. En **Monitor** se muestran todos los servicios a la vez.\n\n' +
-      'Los límites se ajustan en **Ajustes → Recursos** (CPUs, RAM, Disco) y se aplican **en caliente**, sin volver a desplegar. Si un proceso supera la RAM asignada, el sistema lo finaliza (código de salida 137) y Skyway lo diagnostica como falta de memoria.\n\n' +
+      'Los límites se ajustan en **Ajustes del servicio → Recursos** (CPUs, RAM, Disco) y se aplican **en caliente**, sin volver a desplegar. Si un proceso supera la RAM asignada, el sistema lo finaliza (código de salida 137) y Skyway lo diagnostica como falta de memoria.\n\n' +
       'La suma de recursos de todos los servicios está limitada por la **cuota de la cuenta**; puedes consultarla en Cuentas y clientes y, si necesitas ampliarla, solicítalo al administrador.',
     keywords: ['metricas', 'cpu', 'memoria', 'ram', 'recursos', 'limite', 'cuota', 'consumo', '137', 'oom', 'out of memory', 'lento', 'disco'],
   },
@@ -239,7 +239,7 @@ export const FAQ: FaqEntry[] = [
       '1. Si hay **comando al parar**, se ejecuta dentro del contenedor (por ejemplo, para vaciar una cola o cerrar conexiones), con el mismo plazo que la gracia. Si falla, la parada continúa.\n' +
       '2. Se envía **SIGTERM** al proceso principal para que termine de forma ordenada.\n' +
       '3. Si no ha terminado al agotar la **gracia de parada**, se envía **SIGKILL**.\n\n' +
-      'La gracia y el comando se configuran en **Ajustes → Despliegue y parada** (en una base de datos, solo la gracia). La gracia es de 30 segundos por defecto, de 0 a 600; si el servicio viene de Railway y define `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`, se usa ese valor. En una base de datos va de 10 a 600 y esa variable no se aplica.\n\n' +
+      'La gracia y el comando se configuran en **Ajustes del servicio → Despliegue y parada** (en una base de datos, solo la gracia). La gracia es de 30 segundos por defecto, de 0 a 600; si el servicio viene de Railway y define `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`, se usa ese valor. En una base de datos va de 10 a 600 y esa variable no se aplica.\n\n' +
       'Las aplicaciones se ejecutan con un **init** como proceso principal del contenedor, que entrega SIGTERM a la aplicación: sin manejador, termina al momento. No lo incluyen las bases de datos ni las imágenes con su propio proceso de inicio (s6-overlay, systemd, tini…).\n\n' +
       'Si el registro indica que una copia **no terminó con SIGTERM y se detuvo con SIGKILL** (código de salida 137), la causa depende de la copia:\n\n' +
       '- **La copia se creó sin init** (antes de que Skyway lo añadiera). La aplicación, como proceso principal, no recibe la señal, y Detener o Reiniciar esperan la gracia completa sin efecto aparente. **Vuelve a desplegar el servicio una vez**: la copia nueva incluye el init y la parada es inmediata.\n' +
@@ -266,7 +266,7 @@ export const FAQ: FaqEntry[] = [
     category: 'despliegues',
     question: '¿Qué se pierde al eliminar un servicio o un proyecto?',
     answer:
-      'Al eliminar un servicio (**Ajustes → Zona de peligro → Eliminar servicio**) o un proyecto (menú del proyecto → **Eliminar proyecto**) se eliminan **siempre todos sus datos**: contenedores, volúmenes con los datos de las bases de datos y de las rutas persistentes, copias de seguridad guardadas en el servidor, imágenes compiladas, variables e historial de despliegues. No es posible recuperarlos.\n\n' +
+      'Al eliminar un servicio (**Ajustes del servicio → Zona de peligro → Eliminar servicio**) o un proyecto (menú del proyecto → **Eliminar proyecto**) se eliminan **siempre todos sus datos**: contenedores, volúmenes con los datos de las bases de datos y de las rutas persistentes, copias de seguridad guardadas en el servidor, imágenes compiladas, variables e historial de despliegues. No es posible recuperarlos.\n\n' +
       'Para confirmar, escribe el nombre exacto del servicio o del proyecto. Si necesitas conservar algún dato, descarga antes una copia desde la pestaña **Backups** de cada base de datos.\n\n' +
       'Los volúmenes que un servicio comparte con otro del mismo proyecto (por ejemplo, en una aplicación completa) se conservan hasta que se elimina el último servicio que los utiliza. Eliminar un proyecto solo está disponible para el propietario de la cuenta y para la administración de la plataforma.\n\n' +
       'Los buzones y dominios de correo de Mailway no se eliminan con el proyecto: el cliente de correo queda desvinculado.\n\n' +
@@ -326,7 +326,7 @@ export const FAQ: FaqEntry[] = [
       'En **Ajustes del servicio → Dominios**, escribe el nombre (`app.midominio.com`) y guarda. Skyway configura Traefik, solicita el certificado TLS a Let\'s Encrypt y redirige HTTP a HTTPS: normalmente el dominio está en servicio en uno o dos minutos.\n\n' +
       'Previamente, en el proveedor de DNS, crea un registro **A** del dominio que apunte a la **IP del servidor** (el panel la muestra junto al campo y permite **comprobar el DNS** al momento). Para `www` y otros subdominios puedes utilizar un **CNAME** al dominio principal.\n\n' +
       'La web debe responder con y sin www, por lo que al añadir `midominio.com` (o `www.midominio.com`) se añade también la otra forma: la casilla «Añadir también www.midominio.com» que aparece debajo del campo está marcada por defecto, y desmarcarla es la única forma de no añadirla. Eliminar después una de las dos requiere confirmación. Si a un dominio le falta su pareja, su fila lo indica («Sin www.midominio.com: la web no responde con www.») con un botón «Añadir». El dominio con www es la **dirección principal** (chip «Principal»): la que reciben `PUBLIC_URL` y `PUBLIC_DOMAIN`. Sin www, lo es el primer dominio propio, y el subdominio generado solo si es el único.\n\n' +
-      'La comprobación del DNS se repite automáticamente mientras no sea correcta. Lo recomendado es servir la web con el **proxy de Cloudflare** (nube naranja): así queda detrás de Cloudflare, con su caché y su protección. El modo SSL/TLS de la zona debe ser «Completo (estricto)» o «Completo», nunca «Flexible»: con «Flexible» la web entra en un bucle de redirecciones y la fila lo indica como «Bucle en Cloudflare». Let\'s Encrypt emite el certificado igualmente, porque Cloudflare deja pasar `/.well-known/acme-challenge` hasta el servidor. Si la zona está en el Cloudflare conectado por el administrador, el panel comprueba con su API que el registro apunta al servidor y la fila indica «Configurado» con el proxy; si no, indica «Proxy de Cloudflare», porque desde fuera no se puede comprobar su destino. El administrador puede activar o desactivar el proxy de un dominio con **Activar proxy en Cloudflare** y **Desactivar proxy en Cloudflare**, en el detalle del dominio; desactivarlo es útil para un servicio que no funciona detrás del proxy (subidas de más de 100 MB o peticiones de más de 100 s en el plan gratuito de Cloudflare). El certificado gratuito de Cloudflare solo cubre el dominio y un nivel de subdominio: un nombre más profundo (`api.tienda.midominio.com`) va sin proxy.\n\n' +
+      'La comprobación del DNS se repite automáticamente mientras no sea correcta. Se recomienda que el dominio apunte **directamente al servidor**, sin el proxy de Cloudflare (nube gris): en España, las operadoras bloquean direcciones IP de Cloudflare durante los partidos de LaLiga y las webs que las comparten dejan de cargar. El servidor protege las webs con un límite de peticiones por IP y un cortafuegos de aplicaciones. El **proxy de Cloudflare** (nube naranja) es útil durante un ataque: con él, el modo SSL/TLS de la zona debe ser «Completo (estricto)» o «Completo», nunca «Flexible»: con «Flexible» la web entra en un bucle de redirecciones y la fila lo indica como «Bucle en Cloudflare». Let\'s Encrypt emite el certificado igualmente, porque Cloudflare deja pasar `/.well-known/acme-challenge` hasta el servidor. Si la zona está en el Cloudflare conectado por el administrador, el panel comprueba con su API que el registro apunta al servidor y la fila indica «Configurado» con el proxy; si no, indica «Proxy de Cloudflare», porque desde fuera no se puede comprobar su destino. El administrador puede activar o desactivar el proxy de un dominio con **Activar proxy en Cloudflare** y **Desactivar proxy en Cloudflare**, en el detalle del dominio; desactivarlo es útil para un servicio que no funciona detrás del proxy (subidas de más de 100 MB o peticiones de más de 100 s en el plan gratuito de Cloudflare). El certificado gratuito de Cloudflare solo cubre el dominio y un nivel de subdominio: un nombre más profundo (`api.tienda.midominio.com`) va sin proxy.\n\n' +
       'El dominio requiere que el servicio tenga **Puerto interno**: un worker sin puerto no puede tener dominio.',
     keywords: ['dominio', 'domain', 'dns', 'registro a', 'cname', 'https', 'ssl', 'tls', 'certificado', 'subdominio', 'traefik', 'lets encrypt', 'apuntar', 'ip', 'www', 'principal', 'public_url', 'proxy'],
   },
@@ -335,7 +335,7 @@ export const FAQ: FaqEntry[] = [
     category: 'dominios',
     question: '¿Se crea automáticamente el registro DNS de mis dominios en Cloudflare?',
     answer:
-      'Solo cuando el dominio lo da de alta el **administrador de la plataforma** y ha conectado su cuenta de Cloudflare en **Ajustes → Cloudflare**. En ese caso, al guardar, los dominios nuevos que estén en sus zonas (también la pareja con o sin www que se añade con cada uno) reciben un registro **A** hacia la IP del servidor, con el proxy de Cloudflare si la plataforma tiene HTTPS configurado (sin HTTPS, sin proxy), y el panel muestra el resultado de cada uno («DNS creado en Cloudflare», «DNS ya configurado», «Conflicto en Cloudflare» u «omitido» si el dominio no está en su Cloudflare).\n\n' +
+      'Solo cuando el dominio lo da de alta el **administrador de la plataforma** y ha conectado su cuenta de Cloudflare en **Ajustes → Cloudflare**. En ese caso, al guardar, los dominios nuevos que estén en sus zonas (también la pareja con o sin www que se añade con cada uno) reciben un registro **A** hacia la IP del servidor, sin el proxy de Cloudflare, y el panel muestra el resultado de cada uno («DNS creado en Cloudflare», «DNS ya configurado», «Conflicto en Cloudflare» u «omitido» si el dominio no está en su Cloudflare).\n\n' +
       'Al guardar nunca se modifica ni se elimina un registro existente: si el nombre ya tiene un registro A, AAAA o CNAME que apunta a otro sitio (por ejemplo, el del hosting anterior de la web, o un comodín que apunta a otro sitio), se indica como **conflicto**. Para trasladar la web a este servidor, **Reemplazar en Cloudflare** junto al dominio muestra los registros exactos que se sustituirían (también el AAAA del hosting anterior, y si tenía el proxy activado) y, tras tu confirmación, los sustituye en una sola operación por el registro A hacia el servidor; la copia de lo sustituido permite **Restaurar** en **Ajustes → Cloudflare**. Nunca se reemplazan los nombres del panel, del correo ni los de otro proyecto. Si prefieres cambiarlo manualmente, **Reintentar en Cloudflare** vuelve a comprobarlo después. En la importación de Railway solo se configuran los dominios que el administrador marca en la vista previa. Los nombres que se crean quedan reservados al proyecto para el que se crearon hasta que el administrador elimina su registro en **Ajustes → Cloudflare**. Las otras modificaciones también son expresas: **Activar proxy en Cloudflare** y **Desactivar proxy en Cloudflare** activan o desactivan el proxy de los registros A del dominio que apuntan al servidor y no modifican nada más. Los dominios de correo que da de alta el administrador también reciben los registros que les faltan (MX, SPF, DKIM, DMARC…) con las cuentas de Cloudflare de Mailway, sin modificar los que ya existen; requiere Mailway 1.1 o posterior.\n\n' +
       'Cuando el dominio lo añade el propietario o un miembro de la cuenta, el DNS no se modifica: crea tú el registro en tu proveedor de DNS (el panel indica cuál) o, para el correo, usa **Configurar en Cloudflare** con una cuenta de Cloudflare de tu cliente de correo.',
     keywords: ['cloudflare', 'dns automatico', 'automatico', 'registro a', 'zona', 'conflicto', 'token', 'crear registro', 'apuntar', 'no se crea el dns', 'proxy'],
@@ -348,7 +348,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Cuando una web no carga, quien la visita ve una página con el código del error y un título. El código indica la causa.\n\n' +
       '**502 «Error de conexión» o 504 «Tiempo de espera agotado»**: Traefik llega al contenedor pero no hay respuesta en el puerto esperado. Casi siempre se debe a que el **Puerto interno** (Ajustes) no coincide con el puerto en el que escucha la aplicación, o a que la aplicación escucha en `localhost` en lugar de `0.0.0.0`. Comprueba en **Logs** en qué puerto se inicia y ajusta uno u otro; lo recomendable es que la aplicación lea la variable `PORT`.\n\n' +
-      '**404 «Web no encontrada»**: el dominio no está asignado a ningún servicio. Comprueba que está escrito exactamente igual en Ajustes → Dominios.\n\n' +
+      '**404 «Web no encontrada»**: el dominio no está asignado a ningún servicio. Comprueba que está escrito exactamente igual en Ajustes del servicio → Dominios.\n\n' +
       '**503 «Servicio no disponible»**: el dominio es de un servicio que no está en ejecución (detenido, sin desplegar o con el último despliegue fallido), o que se desplegó antes de añadir el dominio o sin puerto interno. Consulta su estado y el registro, y vuelve a desplegarlo.\n\n' +
       'Si la aplicación responde ella misma un 404, un 500 o un 503, se ve su propia página, no esta.',
     keywords: ['502', '503', '504', 'bad gateway', 'gateway timeout', '404', 'not found', 'dominio no funciona', 'no carga', 'no responde', 'se queda cargando', 'caido', 'traefik', 'error de conexion', 'tiempo de espera agotado', 'servicio no disponible', 'web no encontrada', 'pagina de error'],
@@ -378,7 +378,7 @@ export const FAQ: FaqEntry[] = [
     category: 'dominios',
     question: '¿Cómo se conectan entre sí los servicios de un proyecto sin salir a internet?',
     answer:
-      'Todos los servicios de un proyecto están en la misma red privada y se resuelven por el **nombre del servicio** (en minúsculas y con guiones, tal como aparece en Ajustes → Dirección interna). Por ejemplo, desde la aplicación se accede a la base de datos como `postgres:5432` o a otra API como `http://api:3000`.\n\n' +
+      'Todos los servicios de un proyecto están en la misma red privada y se resuelven por el **nombre del servicio** (en minúsculas y con guiones, tal como aparece en Ajustes del servicio → Dirección interna). Por ejemplo, desde la aplicación se accede a la base de datos como `postgres:5432` o a otra API como `http://api:3000`.\n\n' +
       'No es necesario un dominio ni un **Puerto público** para la comunicación entre servicios; el puerto público expone el servicio directamente en la IP del servidor sin pasar por Traefik y, en bases de datos, las deja accesibles desde internet.\n\n' +
       'Para no escribir los hosts manualmente, utiliza referencias `${{Servicio.VARIABLE}}` en Variables.',
     keywords: ['interno', 'interna', 'red', 'privada', 'conectar servicios', 'hostname', 'host', 'puerto publico', 'exponer', 'direccion interna', 'nombre del servicio'],
@@ -389,11 +389,11 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo creo buzones de correo con mi dominio y los conecto a mi aplicación?',
     answer:
       'En la página del proyecto, pulsa **Correo**. La primera vez, el propietario de la cuenta pulsa **Activar correo**, que crea el cliente de correo de la cuenta con el plan que asigna el administrador de la plataforma. Todos los proyectos de una cuenta que activan el correo comparten ese cliente, con el nombre de la cuenta: los dominios, los buzones y el plan son los mismos en todos ellos. Si el correo se desactivó antes, al volver a activarlo se recupera el mismo cliente con sus dominios y buzones.\n\n' +
-      '- **Dominios**: añade el dominio (`tuempresa.com`); los dominios de los servicios del proyecto aparecen como sugerencias que se añaden con un clic. Crea en tu proveedor de DNS los registros que se indican en **Registros DNS** (MX, SPF, DKIM y DMARC) o descarga el **fichero de zona** e impórtalo en Cloudflare (DNS → Registros → Importar y exportar). Importar añade y no sustituye: los registros de la web de los servicios del proyecto van comentados (elimina primero el registro actual de ese nombre) y, si el dominio ya tiene un SPF, combínalo con el valor que indica la tarjeta en lugar de crear otro. Si el dominio está en una cuenta de Cloudflare del cliente, **Configurar en Cloudflare** muestra los cambios y los aplica. **Verificar ahora** comprueba el estado. Si el dominio recibe actualmente el correo en otro proveedor (Google, Microsoft…), el panel lo avisa antes de añadirlo y en la tarjeta: añadirlo no mueve el correo, que sigue llegando allí hasta que cambies el MX.\n' +
+      '- **Dominios**: añade el dominio (`tuempresa.com`); los dominios de los servicios del proyecto aparecen como sugerencias. Crea en tu proveedor de DNS los registros que se indican en **Registros DNS** (MX, SPF, DKIM y DMARC) o descarga el **fichero de zona** e impórtalo en Cloudflare (DNS → Registros → Importar y exportar). Importar añade y no sustituye: los registros de la web de los servicios del proyecto van comentados (elimina primero el registro actual de ese nombre) y, si el dominio ya tiene un SPF, combínalo con el valor que indica la tarjeta en lugar de crear otro. Si el dominio está en una cuenta de Cloudflare del cliente, **Configurar en Cloudflare** muestra los cambios y los aplica. **Verificar ahora** comprueba el estado. Si el dominio recibe actualmente el correo en otro proveedor (Google, Microsoft…), el panel lo avisa antes de añadirlo y en la tarjeta: añadirlo no mueve el correo, que sigue llegando allí hasta que cambies el MX.\n' +
       '- **Webmail con tu dominio** (opcional): en la ficha del dominio, **Webmail en webmail.tuempresa.com** configura el acceso al webmail con el dominio de la empresa y un certificado propio. Crea el registro DNS que se indica y pulsa **Comprobar** hasta que el estado pase de «Esperando DNS» a «Emitiendo certificado» y a «En servicio». Es necesario haber comprobado antes la propiedad del dominio.\n' +
       '- **Webmail propio**: si el servicio de correo crea el webmail automáticamente, la pestaña **Dominios** muestra el de cada dominio con su estado, y el interruptor **Crear el webmail automáticamente** lo activa o lo desactiva para el cliente de correo (en una cuenta, para todos sus proyectos). Al desactivarlo, los webmail creados automáticamente dejan de funcionar y los titulares vuelven al webmail general.\n' +
       '- **Configuración inicial**: **Enviar configuración inicial** crea un enlace para la persona de contacto del cliente. Con él crea su propio acceso al panel de correo y un asistente le guía para añadir el dominio y los buzones. El enlace sirve una sola vez y caduca en el plazo elegido; se puede copiar, enviar por correo, volver a ver mientras esté pendiente o revocar.\n' +
-      '- **Buzones**: el propietario de la cuenta crea las direcciones que necesite; info, contacto y no-reply se proponen con un clic (los nombres reservados, como postmaster o abuse, solo los crea el administrador). La contraseña se muestra **una sola vez**; para configurar el correo en un teléfono o en un ordenador, envía al titular el **enlace de configuración**.\n' +
+      '- **Buzones**: el propietario de la cuenta crea las direcciones que necesite; info, contacto y no-reply aparecen como sugerencias (los nombres reservados, como postmaster o abuse, solo los crea el administrador). La contraseña se muestra **una sola vez**; para configurar el correo en un teléfono o en un ordenador, envía al titular el **enlace de configuración**.\n' +
       '- **Conectar a un servicio**: elige el servicio y el buzón remitente. En modo **SMTP** se añaden `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`… con una contraseña de aplicación propia; en modo **API**, `MAILWAY_API_URL`, `MAILWAY_API_KEY` y `MAIL_FROM`. Es necesario volver a desplegar el servicio para aplicarlas. Si el servicio ya estaba conectado, la credencial anterior se revoca y **Volver a desplegar ahora** aparece marcado: sin desplegar, el servicio no puede enviar correo hasta el siguiente despliegue. En modo API, `MAILWAY_API_URL` es la dirección base del servicio de correo: para enviar, haz POST a `{MAILWAY_API_URL}/v1/send` con la cabecera `Authorization: Bearer {MAILWAY_API_KEY}`. Para un bot o un worker que solo envía se recomienda el modo API: la clave solo envía desde su buzón, mientras que la contraseña de aplicación también permite leer el buzón por IMAP. Las credenciales vigentes se pueden revocar desde la misma pestaña.\n' +
       '- **Actualización del servidor de correo**: si una actualización del servidor de correo invalida la contraseña de aplicación de un servicio conectado por SMTP, Skyway crea una nueva para el mismo buzón, la guarda en sus variables y vuelve a desplegar el servicio, sin intervención. En **Conectar a un servicio** se indica cuándo se renovó o por qué no ha sido posible todavía (por ejemplo, porque el servicio está detenido: se renueva cuando vuelve a estar en marcha). Los servicios conectados por la API de envío no se ven afectados.\n\n' +
       'Si el botón **Correo** indica que no está disponible, el plan de la cuenta no incluye el módulo «Correo» o el administrador aún no ha conectado Mailway.',
@@ -437,7 +437,7 @@ export const FAQ: FaqEntry[] = [
     category: 'bases-de-datos',
     question: 'Tengo mis datos en otra base (Railway, otro servidor). ¿Cómo los importo?',
     answer:
-      'Si eres administrador o propietario del workspace, en la base de datos de destino encontrarás **Copiar datos desde otra base**: indica la URL de conexión de origen (`postgres://…`, `mysql://…`, `mongodb://…`); Skyway comprueba que responde y realiza el volcado y la restauración, con el registro en tiempo real.\n\n' +
+      'Si eres administrador o propietario de la cuenta, en la base de datos de destino encontrarás **Copiar datos desde otra base**: indica la URL de conexión de origen (`postgres://…`, `mysql://…`, `mongodb://…`); Skyway comprueba que responde y realiza el volcado y la restauración, con el registro en tiempo real.\n\n' +
       'La copia **sobrescribe** el destino, por lo que debe realizarse antes de apuntar la aplicación a la base de datos nueva. Redis y MinIO no se copian por esta vía.\n\n' +
       'Si procede de Railway con el proyecto completo, el **importador de Railway** (en la página de proyectos) recrea servicios, variables y dominios y deja la copia de datos como último paso.',
     keywords: ['migrar', 'migracion', 'importar datos', 'railway', 'copiar', 'otra base', 'externa', 'mover', 'traer datos', 'volcar'],
@@ -463,7 +463,7 @@ export const FAQ: FaqEntry[] = [
       '- **Falta una variable** (`X is not defined`, `KeyError`, `Missing required env`): añádela en Variables y vuelve a desplegar.\n' +
       '- **No conecta con la base de datos** (`ECONNREFUSED`, `getaddrinfo ENOTFOUND`): el host debe ser el nombre del servicio, no `localhost`; utiliza una referencia `${{Base.DATABASE_URL}}`.\n' +
       '- **Credenciales rechazadas** (`password authentication failed`, `Access denied`): la referencia apunta a otra variable o hay un valor copiado manualmente que ha caducado.\n' +
-      '- **Falta memoria** (código 137, `heap out of memory`): aumenta la RAM en Ajustes → Recursos.\n' +
+      '- **Falta memoria** (código 137, `heap out of memory`): aumenta la RAM en Ajustes del servicio → Recursos.\n' +
       '- **Módulo no encontrado** (`Cannot find module`, `ModuleNotFoundError`): la dependencia no está en `package.json`/`requirements.txt`, o falta un paso de compilación.\n\n' +
       'El asistente puede realizar esta revisión: consulta «mi servicio no arranca» con el servicio seleccionado.',
     keywords: ['no arranca', 'no funciona', 'se cierra', 'se cae', 'crash', 'reinicia', 'bucle', 'restarting', 'loop', 'caido', 'caida', 'excepcion', 'error', 'falla', 'exit', 'codigo de salida', 'econnrefused', 'not defined', 'cannot find module', 'app', 'aplicacion', 'servicio'],
@@ -474,7 +474,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo recibo aviso de que un servicio ha dejado de funcionar?',
     answer:
       'Skyway supervisa todos los servicios y crea una **alerta** cuando uno deja de funcionar, entra en bucle de reinicios, mantiene CPU o RAM al límite, supera su cuota de disco o falla un despliegue o una copia de seguridad. Las alertas se muestran en el **panel de notificaciones** y en la página **Alertas**, con una explicación de la causa probable.\n\n' +
-      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Alertas y notificaciones. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
+      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Canal de avisos. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
       'Para compartir el estado con tus usuarios, activa la **Página de estado** pública del proyecto: disponibilidad de 90 días e incidencias, sin necesidad de iniciar sesión.',
     keywords: ['alertas', 'alerta', 'notificacion', 'aviso', 'discord', 'telegram', 'caida', 'monitorizar', 'uptime', 'disponibilidad', 'pagina de estado', 'status page', 'campana'],
   },
@@ -484,7 +484,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Puedo publicar una página de estado para mis usuarios?',
     answer:
       'Sí. En la cabecera del proyecto, pulsa **Página de estado**: se obtiene un enlace público (con un token en la URL, sin inicio de sesión) que muestra el estado de cada servicio, la disponibilidad de los últimos 90 días y las incidencias.\n\n' +
-      'Es posible publicar un **aviso de mantenimiento** en la parte superior y **rotar el enlace** si se ha compartido en exceso. La activación y la rotación del token las realiza el administrador del workspace.',
+      'Es posible publicar un **aviso de mantenimiento** en la parte superior y **rotar el enlace** si se ha compartido en exceso. La activación y la rotación del token las realiza el administrador de la cuenta.',
     keywords: ['pagina de estado', 'status', 'estado publico', 'enlace publico', 'mantenimiento', 'incidencias', 'compartir estado'],
   },
 
@@ -495,8 +495,8 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo conecto mi cuenta de GitHub para desplegar repositorios privados?',
     answer:
       'La opción recomendada es la **GitHub App**: en el proyecto (o al crear el servicio), pulsa **Conectar con GitHub**, selecciona tu cuenta u organización e indica qué repositorios puede ver Skyway. No caduca, no almacena contraseñas ni tokens y activa el despliegue automático por webhook.\n\n' +
-      'Si no puedes instalar Apps en tu cuenta, conecta un **token personal** (conector) desde el proyecto: un token clásico con permiso `repo` ve los mismos repositorios que tu usuario. El token se almacena en el servidor y no se vuelve a mostrar.\n\n' +
-      'A continuación, en cada servicio, selecciona en **Ajustes → Cuenta de GitHub para clonar** la cuenta con la que se clona.',
+      'Si no puedes instalar Apps en tu cuenta, conecta un **token personal** desde el proyecto: un token clásico con permiso `repo` ve los mismos repositorios que tu usuario. El token se almacena en el servidor y no se vuelve a mostrar.\n\n' +
+      'A continuación, en cada servicio, selecciona en **Ajustes del servicio → Cuenta de GitHub para clonar** la cuenta con la que se clona.',
     keywords: ['github', 'conectar', 'github app', 'instalar', 'privado', 'repositorio privado', 'token', 'conector', 'permiso', 'autorizar', 'cuenta'],
   },
   {
@@ -515,7 +515,7 @@ export const FAQ: FaqEntry[] = [
     question: 'El despliegue indica «GitHub rechazó la credencial»',
     answer:
       'Skyway envió una credencial y GitHub no la aceptó: el **token personal ha caducado**, se ha revocado o se ha rotado en GitHub. Los tokens clásicos caducan automáticamente si se les asignó una fecha.\n\n' +
-      'Solución: elimina el conector del proyecto y vuelve a crearlo con un token nuevo o, preferiblemente, conecta la **GitHub App** al proyecto y selecciónala en **Ajustes del servicio → Cuenta de GitHub para clonar**: emite un token nuevo en cada despliegue y el problema no se repite.\n\n' +
+      'Solución: elimina la cuenta en el proyecto → **Cuentas de GitHub** y vuelve a conectarla con un token nuevo o, preferiblemente, conecta la **GitHub App** al proyecto y selecciónala en **Ajustes del servicio → Cuenta de GitHub para clonar**: emite un token nuevo en cada despliegue y el problema no se repite.\n\n' +
       'Si utilizabas la GitHub App y falla, es posible que la instalación se haya desinstalado o que se haya retirado el repositorio: compruébalo en GitHub → Settings → Applications.',
     keywords: ['credencial', 'token', 'caducado', 'expirado', 'rechazo', 'authentication failed', 'bad credentials', 'invalid username', 'no clona', 'clone', 'permission'],
   },
@@ -555,7 +555,7 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'cuenta-suspendida',
     category: 'cuenta-y-facturacion',
-    question: 'El workspace está suspendido y no puedo desplegar',
+    question: 'La cuenta está suspendida y no puedo desplegar',
     answer:
       'La cuenta se suspende cuando hay facturas pendientes fuera de plazo o por decisión del administrador. Mientras esté suspendida, **no es posible crear servicios ni iniciar despliegues**, aunque los servicios en ejecución siguen funcionando.\n\n' +
       'Comprueba en **Cuentas y clientes** si hay una factura vencida y realiza el pago (o notifica la transferencia); la cuenta se reactiva al registrarse el pago. Si no hay deuda pendiente, contacta con el administrador de la plataforma.',
@@ -635,24 +635,24 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Cómo envía Skyway el correo a los clientes (presupuestos, enlaces, avisos)?',
     answer:
-      'En **Ajustes → Correo a clientes** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
+      'En **Ajustes → Correo saliente** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
       'Con el interruptor «Si Mailway falla, enviar por SMTP» el correo se envía por SMTP cuando Mailway no responde. **Enviar correo de prueba** comprueba la vía y **Últimos envíos** lista cada correo con su estado y el error, si lo hubo.\n\n' +
       'Si Mailway no está conectado en Skyway, esa sección te lo indica y enlaza a su ajuste.',
     keywords: ['correo a clientes', 'mailway', 'smtp', 'remitente', 'enviar correo', 'correo de prueba', 'no se envia', 'no llega', 'ultimos envios', 'presupuesto no llega'],
-    links: [{ label: 'Correo a clientes', to: '/settings#correo' }],
+    links: [{ label: 'Correo saliente', to: '/settings#correo' }],
   },
   {
     id: 'autoservicio-area-clientes',
     category: 'cuenta-y-facturacion',
     question: '¿Qué puede hacer el cliente por su cuenta en el Área de clientes?',
     answer:
-      'En **Área de clientes → Lo que el cliente puede hacer por su cuenta** activas o desactivas tres bloques, y el cambio se guarda al momento:\n\n' +
+      'En **Área de clientes → Gestiones disponibles para el cliente** activas o desactivas tres bloques, y el cambio se guarda al momento:\n\n' +
       '- **IA**: crear y revocar sus claves de IA.\n' +
       '- **Correo**: crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.\n' +
       '- **Equipo**: añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.\n\n' +
       'Si desactivas uno, el cliente lo sigue viendo pero no puede cambiarlo: lo gestionas tú desde su ficha.',
     keywords: ['autoservicio', 'area de clientes', 'portal', 'cliente gestiona', 'permisos del cliente', 'buzones', 'claves de ia', 'equipo', 'desactivar'],
-    links: [{ label: 'Área de clientes', to: '/client-area' }],
+    links: [{ label: 'Gestiones disponibles para el cliente', to: '/client-area#autoservicio' }],
   },
   {
     id: 'enlace-crear-contrasena',
@@ -661,11 +661,11 @@ export const FAQ: FaqEntry[] = [
     answer:
       'En **Usuarios**, pulsa **Enviar enlace para crear contraseña** en el usuario. Recibe un correo con un enlace a `/crear-contrasena` donde elige su contraseña.\n\n' +
       'El enlace es válido **una sola vez** y caduca (2 horas para restablecer, 72 horas para una invitación). Al usarlo se cierran sus sesiones y se revocan sus tokens y llaves de acceso. Solicitar uno nuevo anula el anterior.\n\n' +
-      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo a clientes**. También es necesaria la dirección pública del panel.',
+      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo saliente**. También es necesaria la dirección pública del panel.',
     keywords: ['enlace contraseña', 'crear contraseña', 'restablecer contraseña', 'olvide contraseña', 'invitar usuario', 'enlace caducado', 'enlace no valido', 'reset', 'password'],
     links: [
       { label: 'Usuarios', to: '/users' },
-      { label: 'Correo a clientes', to: '/settings#correo' },
+      { label: 'Correo saliente', to: '/settings#correo' },
     ],
   },
   {

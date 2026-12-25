@@ -4,7 +4,7 @@
  * web (`marcapdf.ts`), tinta sobre blanco y el cian solo en el cursor del
  * logotipo.
  *
- * Como `invoicepdf.ts`, escribe el PDF a mano, sin librerías, y es pura: el
+ * Escribe el PDF a mano, sin librerías (`pdfbase.ts`), y es pura: el
  * resultado depende solo de los datos que recibe (la fecha de creación
  * incluida). Importa porque la huella SHA-256 del fichero es lo que se firma.
  *
@@ -12,12 +12,8 @@
  * `**negrita**` y párrafos separados por una línea en blanco. Nada más: un
  * texto legal no necesita más y cualquier otra marca se imprime tal cual.
  */
-import { promisify } from 'node:util';
-import { deflate } from 'node:zlib';
-import { aWinAnsi, cadena, fmtFechaPdf, n } from './invoicepdf';
-import { FIGTREE_NEGRITA, FIGTREE_NORMAL, FuentePdf, LOGO_ALTO, LOGO_ANCHO, LOGO_CURSOR, LOGO_LETRAS } from './marcapdf';
-
-const deflateAsync = promisify(deflate);
+import { FIGTREE_NORMAL } from './marcapdf';
+import { ALTO_PAGINA, ANCHO_PAGINA, POZO, RAYA, TINTA, TINTA_2, altoLogo, ancho, cadena, fuenteDe, legible, n, opsLogo, serializarPdf } from './pdfbase';
 
 export interface ParteDocumento {
   /** «El Cliente», «Nubimio». */
@@ -37,7 +33,7 @@ export interface DocumentoPdf {
   partes?: ParteDocumento[];
   cuerpo: string;
   /** Recuadros para firmar en papel, uno por parte, con el nombre de quien firma. */
-  firmas?: { rotulo: string; nombre: string; detalle: string; /** Aquí va la firma del titular (`firmapdf.ts`). */ nuestra?: boolean }[];
+  firmas?: { rotulo: string; nombre: string; detalle: string; /** Solo en la de Nubimio: la fecha del documento. En su recuadro va la firma del titular (`firmapdf.ts`). */ fecha?: string; /** El cliente ya lo aceptó en línea: lo dice su recuadro, sin sitio para firmar. */ aceptado?: string }[];
   /** Frase antes de los recuadros. */
   cierre?: string;
   /** Izquierda del pie de cada página. */
@@ -48,43 +44,17 @@ export interface DocumentoPdf {
   creado: number;
 }
 
-const ANCHO = 595.28;
-const ALTO = 841.89;
+const ANCHO = ANCHO_PAGINA;
+const ALTO = ALTO_PAGINA;
 const MARGEN = 60;
 const DERECHA = ANCHO - MARGEN;
 const UTIL = DERECHA - MARGEN;
 const Y_MINIMO = 82;
-const TINTA = '0.075 0.098 0.157';
-const TINTA_2 = '0.294 0.322 0.392';
-const RAYA = '0.863 0.875 0.902';
-const CIAN = '0.043 0.71 0.847';
-const POZO = '0.957 0.957 0.969';
 
 const CUERPO = 9.5;
 /** Lo que ocupa el recuadro de las firmas, con sus nombres. */
 const ALTO_FIRMAS = 140;
 const INTERLINEA = 14;
-
-/**
- * Figtree recortada no trae las letras de otros alfabetos latinos: «Š» o «ć»
- * se quedan sin su tilde en lugar de salir como una interrogación. El nombre
- * de una persona tiene que leerse.
- */
-function legible(texto: string): string {
-  let salida = '';
-  for (const ch of texto.normalize('NFC')) {
-    const [b] = aWinAnsi(ch);
-    const falta = (b === 0x3f && ch !== '?') || (b !== 0x20 && b !== undefined && FIGTREE_NORMAL.anchos[b] === 0);
-    salida += falta ? ch.normalize('NFD').replace(/\p{Diacritic}/gu, '') : ch;
-  }
-  return salida;
-}
-
-function ancho(texto: string, tam: number, fuente: FuentePdf): number {
-  let suma = 0;
-  for (const b of aWinAnsi(texto)) suma += fuente.anchos[b] ?? 0;
-  return (suma * tam) / 1000;
-}
 
 interface Trozo {
   texto: string;
@@ -98,8 +68,6 @@ function trozosDe(texto: string): Trozo[] {
     .filter(Boolean)
     .map((t) => (/^\*\*[^*]+\*\*$/.test(t) ? { texto: t.slice(2, -2), negrita: true } : { texto: t, negrita: false }));
 }
-
-const fuenteDe = (negrita: boolean): FuentePdf => (negrita ? FIGTREE_NEGRITA : FIGTREE_NORMAL);
 
 /** Parte un texto con negritas en líneas de como mucho `max` puntos. */
 function lineasDe(texto: string, max: number, tam: number, negrita = false): Trozo[][] {
@@ -169,10 +137,8 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
     ops.push(`q ${color} RG ${n(grosor)} w ${n(x1)} ${n(base)} m ${n(x2)} ${n(base)} l S Q`);
   };
   const logo = (x: number, base: number, anchoLogo: number): void => {
-    const e = anchoLogo / LOGO_ANCHO;
-    ops.push(`q ${e.toFixed(6)} 0 0 ${e.toFixed(6)} ${n(x)} ${n(base)} cm ${TINTA} rg ${LOGO_LETRAS} f ${CIAN} rg ${LOGO_CURSOR} re f Q`);
+    ops.push(opsLogo(x, base, anchoLogo));
   };
-  const altoLogo = (anchoLogo: number): number => (LOGO_ALTO / LOGO_ANCHO) * anchoLogo;
 
   const nuevaPagina = (): void => {
     ops = [];
@@ -331,10 +297,11 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
       const x = MARGEN + i * (col + hueco);
       texto(x, inicio, f.rotulo, 11, true);
       ops.push(`q ${POZO} rg ${n(x)} ${n(inicio - 78)} ${n(col)} 66 re f Q`);
-      raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
-      if (f.nuestra) recuadro = { pagina: paginas.length - 1, caja: [x + 12, inicio - 76, col - 24, 62].map(n).join(' ') };
+      if (f.aceptado) lineasDe(f.aceptado, col - 24, 8.5).slice(0, 5).forEach((l, k) => pinta(l, x + 12, inicio - 28 - k * 11, 8.5));
+      else raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
+      if (f.fecha) recuadro = { pagina: paginas.length - 1, caja: [x + 12, inicio - 76, col - 24, 62].map(n).join(' ') };
       let cy = inicio - 90;
-      texto(x, cy, f.nuestra ? 'Firmado en la fecha que figura en la cabecera.' : 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
+      if (!f.aceptado) texto(x, cy, f.fecha ? `Fecha: ${f.fecha}` : 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
       cy -= 16;
       for (const l of lineasDe(f.nombre, col, CUERPO, true)) {
         pinta(l, x, cy, CUERPO);
@@ -359,65 +326,5 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
     textoDer(numero, 44, 7.5, false, TINTA_2);
   });
 
-  return serializar(paginas, d, recuadro);
-}
-
-async function flujo(contenido: Buffer, extra = ''): Promise<Buffer> {
-  const c = await deflateAsync(contenido, { level: 6 });
-  return Buffer.concat([Buffer.from(`<< /Length ${c.length} /Filter /FlateDecode${extra} >>\nstream\n`, 'latin1'), c, Buffer.from('\nendstream', 'latin1')]);
-}
-
-/** Una fuente TrueType incrustada: el diccionario, su descriptor y el fichero. */
-function fuentePdf(f: FuentePdf, descriptor: number, fichero: number): [string, string] {
-  const anchos = f.anchos.slice(32).join(' ');
-  return [
-    `<< /Type /Font /Subtype /TrueType /BaseFont /${f.nombre} /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 /Widths [${anchos}] /FontDescriptor ${descriptor} 0 R >>`,
-    `<< /Type /FontDescriptor /FontName /${f.nombre} /Flags 32 /FontBBox [${f.caja.join(' ')}] /ItalicAngle 0 /Ascent ${f.ascendente}` +
-      ` /Descent ${f.descendente} /CapHeight ${f.mayusculas} /StemV ${f.grosor} /FontFile2 ${fichero} 0 R >>`,
-  ];
-}
-
-/** Monta el fichero: objetos, tabla xref con los offsets reales y trailer. */
-async function serializar(paginas: string[][], d: DocumentoPdf, recuadro: { pagina: number; caja: string } | null): Promise<Buffer> {
-  const objetos: (string | Buffer)[] = [];
-  // 1 catálogo, 2 páginas, 3-5 fuente normal, 6-8 negrita, 9 información y,
-  // desde el 10, pares (contenido, página).
-  const numPagina = (i: number): number => 11 + i * 2;
-  objetos.push('<< /Type /Catalog /Pages 2 0 R /Lang (es-ES) /ViewerPreferences << /DisplayDocTitle true >> >>');
-  objetos.push(`<< /Type /Pages /Kids [${paginas.map((_, i) => `${numPagina(i)} 0 R`).join(' ')}] /Count ${paginas.length} >>`);
-  for (const [fuente, base] of [[FIGTREE_NORMAL, 3], [FIGTREE_NEGRITA, 6]] as const) {
-    objetos.push(...fuentePdf(fuente, base + 1, base + 2), await flujo(fuente.ttf, ` /Length1 ${fuente.ttf.length}`));
-  }
-  objetos.push(`<< /Title ${cadena(d.titulo)} /Author ${cadena(d.autor)} /Producer (Skyway) /Creator (Skyway) /CreationDate ${cadena(fmtFechaPdf(d.creado))} >>`);
-  const contenidos = await Promise.all(paginas.map((p) => flujo(Buffer.from(p.join('\n'), 'latin1'))));
-  contenidos.forEach((c, i) => {
-    objetos.push(c);
-    objetos.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(ANCHO)} ${n(ALTO)}] /Resources << /Font << /F1 3 0 R /F2 6 0 R >> >>${recuadro?.pagina === i ? ` /NubimioFirma [${recuadro.caja}]` : ''} /Contents ${numPagina(i) - 1} 0 R >>`,
-    );
-  });
-
-  const partes: Buffer[] = [];
-  let pos = 0;
-  const escribe = (b: Buffer): void => {
-    partes.push(b);
-    pos += b.length;
-  };
-  escribe(Buffer.from('%PDF-1.5\n%\xe2\xe3\xcf\xd3\n', 'latin1'));
-  const offsets: number[] = [];
-  objetos.forEach((o, i) => {
-    offsets.push(pos);
-    escribe(Buffer.from(`${i + 1} 0 obj\n`, 'latin1'));
-    escribe(typeof o === 'string' ? Buffer.from(o, 'latin1') : o);
-    escribe(Buffer.from('\nendobj\n', 'latin1'));
-  });
-  const xref = pos;
-  escribe(
-    Buffer.from(
-      `xref\n0 ${objetos.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}` +
-        `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R /Info 9 0 R >>\nstartxref\n${xref}\n%%EOF\n`,
-      'latin1',
-    ),
-  );
-  return Buffer.concat(partes);
+  return serializarPdf(paginas, d, recuadro);
 }

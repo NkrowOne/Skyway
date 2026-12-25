@@ -7,9 +7,12 @@
  * - Una oportunidad con el presupuesto aceptado pasa a «aceptada». Cuando el
  *   alta de su web termina, la maqueta ya está copiada en la cuenta del cliente
  *   y se retira.
- * - Presentada hace 30 días y sin respuesta: pasa a «rechazada» y se retira su
- *   maqueta. Falla cerrado: si el buzón de respuestas no se está leyendo, o hay
- *   correos sin identificar, no se cierra ninguna (podría haber contestado).
+ * - Presentada hace 60 días y sin respuesta (Eduardo, 23-12-2026: «todas las
+ *   propuestas caducan a los 60 días»): pasa a «rechazada» y se retira su maqueta.
+ *   Falla cerrado: si el buzón de respuestas no se está leyendo, o hay correos
+ *   sin identificar, no se cierra ninguna (podría haber contestado).
+ * - De baja: se retira su maqueta en la pasada siguiente. Un presupuesto que
+ *   siguiera abierto se cancela, para que no quede nada que le escriba.
  * - Retirar solo borra el servicio `maqueta-<slug>` del proyecto «Maquetas».
  *
  * Nada de esto escribe a nadie.
@@ -25,26 +28,31 @@ import {
   getService,
   listCaptacionOportunidades,
   listProducts,
+  listWorkspaces,
   negocioAll,
 } from './db';
+import { comoEnElTexto } from './condicionescorreo';
 import { dockerAvailable } from './docker/client';
+import {
+  LINEA_TRASLADO,
+  NOMBRES_CORREO_ALTA,
+  NOMBRES_CORREO_BUZON,
+  NOMBRES_RENOVACION,
+  NOMBRES_WEB,
+  PRODUCTO_CORREO_ALTA,
+  PRODUCTO_CORREO_BUZON,
+  PRODUCTO_WEB,
+  PRODUCTO_WEB_RENOVACION,
+} from './nombrescatalogo';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { purgeService, purgeSummary, warningsForAudit } from './purge';
-import { QuoteError, QuoteLineInput, QuoteRow, createQuote, getQuoteSettings } from './quotes';
+import { QuoteError, QuoteLineInput, QuoteRow, cancelQuote, createQuote, getQuoteSettings } from './quotes';
 import { ImageConfig, ProductRow, ServiceRow } from './types';
 
-/** Productos del catálogo que forman cada presupuesto, por su nombre. */
-/** La web de una página y su renovación. «Pack Arranque» es su nombre anterior: vale hasta que el catálogo cambie. */
-export const PRODUCTO_WEB = 'Web de una página';
-export const PRODUCTO_WEB_RENOVACION = 'Renovación de la web de una página';
-const NOMBRES_WEB = [PRODUCTO_WEB, 'Pack Arranque'];
-const NOMBRES_RENOVACION = [PRODUCTO_WEB_RENOVACION, 'Renovación Pack Arranque'];
-export const PRODUCTO_CORREO_ALTA = 'Solo correo: alta';
-export const PRODUCTO_CORREO_BUZON = 'Solo correo: buzón al año';
 /** Buzones que admite el plan básico de correo. */
 export const MAX_BUZONES = 5;
-/** Días sin respuesta tras presentar la propuesta. */
-export const DIAS_SIN_RESPUESTA = 30;
+/** Días sin respuesta tras presentar la propuesta: lo que está disponible, con su precio. */
+export const DIAS_SIN_RESPUESTA = 60;
 const PROYECTO_MAQUETAS = 'maquetas';
 const DIA_MS = 86_400_000;
 
@@ -54,7 +62,7 @@ const DIA_MS = 86_400_000;
 const vivo = (q: QuoteRow) => !['rejected', 'cancelled', 'expired'].includes(q.status);
 const peso = (q: QuoteRow) => (q.status === 'accepted' ? 2 : vivo(q) ? 1 : 0);
 
-function presupuestosPorSlug(slug?: string): Map<string, QuoteRow> {
+export function presupuestosPorSlug(slug?: string): Map<string, QuoteRow> {
   const filas = slug
     ? negocioAll<QuoteRow>('SELECT * FROM quotes WHERE propuesta_slug = ? ORDER BY created_at DESC', slug)
     : negocioAll<QuoteRow>('SELECT * FROM quotes WHERE propuesta_slug IS NOT NULL ORDER BY created_at DESC');
@@ -75,11 +83,12 @@ function altasPorSlug(): Map<string, AltaRow[]> {
 }
 
 /** Las maquetas publicadas, por slug: solo webs estáticas `maqueta-<slug>` del proyecto «Maquetas». */
-function maquetas(): Map<string, ServiceRow> {
+export function maquetas(slug?: string): Map<string, ServiceRow> {
   const out = new Map<string, ServiceRow>();
   const filas = negocioAll<{ id: string; slug: string }>(
-    "SELECT s.id, s.slug FROM services s JOIN projects p ON p.id = s.project_id WHERE LOWER(p.name) = ? AND s.slug LIKE 'maqueta-%'",
+    `SELECT s.id, s.slug FROM services s JOIN projects p ON p.id = s.project_id WHERE LOWER(p.name) = ? AND ${slug ? 's.slug = ?' : "s.slug LIKE 'maqueta-%'"}`,
     PROYECTO_MAQUETAS,
+    ...(slug ? [`maqueta-${slug}`] : []),
   );
   for (const f of filas) {
     const s = getService(f.id);
@@ -117,7 +126,7 @@ export interface VistaOportunidad {
 }
 
 /** Con maqueta, el Pack. Con web propia y correo gratuito, «Solo correo». */
-function ofertaDe(c: ContactoOportunidad, conMaqueta: boolean): Oferta {
+export function ofertaDe(c: ContactoOportunidad, conMaqueta: boolean): Oferta {
   if (conMaqueta) return 'pack';
   if (c.segmento) return c.segmento === 'A' ? 'correo' : 'pack';
   return c.web && c.correos[0] && CORREO_COMUN.test(dominioDe(c.correos[0])) ? 'correo' : 'pack';
@@ -211,10 +220,31 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
   return [linea(dominio, periodoDominio(dominio))];
 }
 
+/**
+ * El dominio que el cliente traslada a Nubimio paga la misma cuota anual que uno
+ * nuevo, con el precio del catálogo pero sin su producto, que compraría otro. Un
+ * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque, salvo
+ * que caduque pronto: entonces el traslado también lo renueva.
+ */
+export function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null, conRenovacion = extension === 'com'): QuoteLineInput {
+  if (!extension) throw new QuoteError(400, 'falta_extension', 'Elige si el dominio que se traslada termina en .es o en .com: cada uno tiene su precio.');
+  const dominio = productoDominio(activos, extension);
+  if (!dominio || dominio.interval !== 'yearly') throw catalogoIncompleto(`Falta en el catálogo la cuota anual de los dominios .${extension}.`);
+  const anual = `${comoEnElTexto(dominio.price_cents)} + IVA al año`;
+  return conRenovacion
+    ? { label: `${LINEA_TRASLADO} .${extension}, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
+    : { label: `${LINEA_TRASLADO} .es`, description: `${anual}, a partir de la fecha de caducidad actual del dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
+}
+
+const NOTA_TRASLADO: Record<ExtensionDominio, string> = {
+  es: 'Traslado de un .es: comprueba su caducidad antes de enviar el presupuesto. Si faltan 30 días o menos, el traslado incluye la renovación y se paga ahora: pon en su línea el precio del año.',
+  com: 'Traslado de un .com: comprueba antes de enviar el presupuesto que hayan pasado 60 días desde su registro o su último traslado.',
+};
+
 /** Alta del correo y sus buzones, que se pagan también el primer año. */
-function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
-  const alta = activos.find((p) => p.name === PRODUCTO_CORREO_ALTA && p.interval === 'one_off');
-  const buzon = activos.find((p) => p.name === PRODUCTO_CORREO_BUZON && p.interval === 'yearly');
+function lineasSoloCorreo(activos: ProductRow[], { buzones, dominioNuevo, dominioTrasladado, extension = null }: Omit<OpcionesPresupuesto, 'extension'> & { extension?: ExtensionDominio | null }): QuoteLineInput[] {
+  const alta = activos.find((p) => NOMBRES_CORREO_ALTA.includes(p.name) && p.interval === 'one_off');
+  const buzon = activos.find((p) => NOMBRES_CORREO_BUZON.includes(p.name) && p.interval === 'yearly');
   if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: son necesarios «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
   if ((buzon.first_charge_months ?? 0) > 0) {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» tiene la primera cuota aplazada y el primer año no se cobraría: ponla a 0 en el catálogo.`);
@@ -223,14 +253,16 @@ function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: 
   if (parseProvision(buzon.provision).kind !== 'mailboxes') {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» no crea los buzones al cobrarse: elige «Buzones de correo» en «Activación en la cuenta» del catálogo.`);
   }
-  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...lineaDominio(activos, dominioNuevo, extension)];
+  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...(dominioTrasladado ? [lineaTraslado(activos, extension)] : lineaDominio(activos, dominioNuevo, extension))];
 }
 
 export interface OpcionesPresupuesto {
   oferta: Oferta;
   /** Nubimio compra el dominio. */
   dominioNuevo: boolean;
-  /** Terminación del dominio nuevo, si cada una tiene su precio. */
+  /** El cliente traslada a Nubimio el que ya tiene. Solo en «Solo correo»: con la web, el traslado va en su propio presupuesto. */
+  dominioTrasladado?: boolean;
+  /** Terminación del dominio, si cada una tiene su precio. */
   extension?: ExtensionDominio;
   /** Solo en «Solo correo». */
   buzones: number;
@@ -249,10 +281,15 @@ export function crearPresupuestoDeOportunidad(
   const o = getCaptacionOportunidad(slug);
   if (!o) throw new QuoteError(404, 'not_found', 'No existe esa oportunidad.');
   const actual = presupuestosPorSlug(slug).get(slug);
-  if (actual && vivo(actual)) return { quote: actual, creado: false };
+  // El contrato ya aceptado y su historial no son una propuesta comercial nueva.
+  if (actual?.status === 'accepted') return { quote: actual, creado: false };
   if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha pedido la baja: no se le prepara ningún presupuesto.');
+  if (actual && vivo(actual)) return { quote: actual, creado: false };
   const activos = listProducts(false).filter((p) => p.active);
   const soloCorreo = opciones.oferta === 'correo';
+  const traslado = opciones.dominioTrasladado === true;
+  if (traslado && opciones.dominioNuevo) throw new QuoteError(400, 'dominio_dudoso', 'Elige una sola opción: registrar un dominio nuevo o trasladar el que ya tiene.');
+  if (traslado && !soloCorreo) throw new QuoteError(400, 'traslado_con_web', 'Con la web, prepara el traslado del dominio en otro presupuesto: tiene sus propias condiciones.');
   const c = contactoDe(o);
   const quote = createQuote(
     {
@@ -261,9 +298,10 @@ export function crearPresupuestoDeOportunidad(
       phone: c.telefono,
       address: c.direccion,
       title: soloCorreo ? 'Correo profesional' : 'Web y correo profesional',
-      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones, opciones.dominioNuevo, opciones.extension ?? null) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
+      lines: soloCorreo ? lineasSoloCorreo(activos, opciones) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
       // Las condiciones por defecto hablan de la web: aquí se sustituyen enteras.
-      ...(soloCorreo ? { terms: getQuoteSettings()[opciones.dominioNuevo ? 'mailDomainTerms' : 'mailOnlyTerms'] } : {}),
+      ...(soloCorreo ? { terms: getQuoteSettings()[traslado ? 'mailTransferTerms' : opciones.dominioNuevo ? 'mailDomainTerms' : 'mailOnlyTerms'] } : {}),
+      ...(traslado && opciones.extension ? { notesInternal: NOTA_TRASLADO[opciones.extension] } : {}),
       recurringStart: 'on_payment',
       propuestaSlug: o.slug,
     },
@@ -309,6 +347,7 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
     const altas = altasPorSlug();
     const publicadas = maquetas();
     const limite = now - DIAS_SIN_RESPUESTA * DIA_MS;
+    const conCuenta = new Set(listWorkspaces().map((w) => (w.billing_email ?? '').trim().toLowerCase()));
     for (const o of listCaptacionOportunidades()) {
       try {
         const q = presupuestos.get(o.slug);
@@ -316,6 +355,12 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
         let motivo: string | null = null;
         if (!o.no_contactar && o.estado !== 'aceptada' && q?.status === 'accepted') {
           if (cambiarEstadoCaptacion(o.slug, o.estado, 'aceptada')) anotarCambio(o.slug, 'aceptada', `presupuesto ${q.number} aceptado`);
+        } else if (o.no_contactar && q?.status !== 'accepted' && suyas.length === 0 && !contactoDe(o).correos.some((c) => conCuenta.has(c))) {
+          if (q && vivo(q)) {
+            cancelQuote(q, 'sistema');
+            anotarCambio(o.slug, 'descartada', `presupuesto ${q.number} cancelado por la baja`);
+          }
+          motivo = 'baja';
         } else if (
           o.estado === 'presentada' &&
           o.presentada_at &&

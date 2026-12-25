@@ -1,59 +1,76 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, CreditCard, Rocket, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { Building2, Rocket, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { api } from '../api';
-import { Button, Chip, EmptyState, ErrorState, Skeleton, StatusBadge } from '../components/ui';
+import { AccionesSecundarias, BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
+import { Button, EmptyState, ErrorState, PageHeader, Skeleton, StatusBadge } from '../components/ui';
 import { AltaClienteModal } from '../components/negocio/AltaCliente';
-import { MiniMeter } from '../components/QuotaMeter';
+import { COLUMNAS_CUENTAS, FILTROS_CUENTA, buscarCuentas, contarCuentas, estadoDeCuenta, filtrarCuentas, filtroCuentaDe, recursoMasLleno } from '../cuentas';
+import { ordenarPor } from '../orden';
 import { Me, Plan, Workspace } from '../types';
-import { cx, fmtMb } from '../utils';
+import { cx, fmtDate, fmtPct } from '../utils';
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_140px_190px_92px_104px_150px] lg:gap-x-4';
 
-function PlanPill({ workspace }: { workspace: Workspace }) {
+/** El recurso más lleno de la cuenta: es el que la limita. Los tres, en su ficha. */
+function Uso({ workspace }: { workspace: Workspace }) {
+  const { nombre, pct } = recursoMasLleno(workspace);
+  const tono = pct > 100 ? 'err' : pct >= 90 ? 'warn' : null;
+  if (pct === 0)
+    return (
+      <span className="text-subtle max-lg:hidden">
+        <span aria-hidden>—</span>
+        <span className="sr-only">Sin uso</span>
+      </span>
+    );
   return (
-    <Chip size="sm" tone="info" icon={<CreditCard size={9} aria-hidden />}>
-      {workspace.plan ? workspace.plan.name : 'sin plan'}
-    </Chip>
+    <span className="inline-flex items-center gap-2.5">
+      <span aria-hidden className="h-1 w-20 overflow-hidden rounded-full bg-surface3 max-lg:hidden">
+        <span
+          className={cx('block h-full origin-left rounded-full', tono === 'err' ? 'bg-err' : tono === 'warn' ? 'bg-warn' : 'bg-sub')}
+          style={{ transform: `scaleX(${Math.min(1, pct / 100)})` }}
+        />
+      </span>
+      <span className={cx('tnum', tono === 'err' ? 'text-err' : tono === 'warn' ? 'text-warn' : 'text-sub')}>
+        {nombre} {fmtPct(pct)}
+      </span>
+    </span>
   );
 }
 
-function WorkspaceCard({ workspace }: { workspace: Workspace }) {
-  const q = workspace.quota;
-  const a = workspace.allocation;
-  const suspended = workspace.status === 'suspended';
-  const countTone = (used: number, max: number) => (used > max ? 'text-err' : 'text-sub');
+/** Una cuenta: columnas en el ordenador y dos líneas en el móvil. */
+function FilaCuenta({ workspace: w }: { workspace: Workspace }) {
+  const { projects } = w.allocation;
+  const estado = estadoDeCuenta(w);
+  const plan = w.plan?.name ?? 'Sin plan';
   return (
-    <Link to={`/workspaces/${workspace.id}`} className="card card-hover block p-5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-line bg-surface2 text-acc-soft">
-            <Building2 size={16} />
-          </span>
-          <div className="min-w-0">
-            <h3 className="truncate text-base font-semibold">{workspace.name}</h3>
-            <p className="font-mono text-xs text-subtle">{workspace.slug}</p>
-          </div>
-        </div>
-        <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} pulse={false} />
-      </div>
-
-      <div className="mt-4 flex flex-col gap-2.5">
-        {/* Lo reservado frente al tope real: la cuota, o el techo en una cuenta ampliable. */}
-        <MiniMeter label="CPU" used={a.cpuCores} ceiling={workspace.consumption?.cap?.cpuCores ?? q.cpuCores} format={(n) => `${round2(n)}`} />
-        <MiniMeter label="RAM" used={a.memoryMb} ceiling={workspace.consumption?.cap?.memoryMb ?? q.memoryMb} format={fmtMb} />
-        <MiniMeter label="Disco" used={a.diskMb} ceiling={q.diskMb} format={fmtMb} />
-      </div>
-
-      <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-subtle">
-        <div className="flex items-center gap-3">
-          <span className={cx('tnum', countTone(a.projects, q.maxProjects))}>{a.projects}/{q.maxProjects} proy.</span>
-          <span className={cx('tnum', countTone(a.services, q.maxServices))}>{a.services}/{q.maxServices} serv.</span>
-          <span className={cx('tnum', countTone(a.members, q.maxMembers))}>{a.members}/{q.maxMembers} usu.</span>
-        </div>
-        <PlanPill workspace={workspace} />
-      </div>
+    <Link
+      to={`/workspaces/${w.id}`}
+      className={cx(
+        'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[52px] lg:items-center lg:py-2',
+        REJILLA,
+      )}
+    >
+      <span className={cx('line-clamp-2 min-w-0 break-words text-base font-medium leading-5 text-txt lg:line-clamp-1', estado.normal && 'max-lg:col-span-2')} title={w.name}>
+        {w.name}
+      </span>
+      <span className={cx('min-w-0 truncate max-lg:hidden', w.plan ? 'text-sub' : 'text-subtle')}>{plan}</span>
+      <span className="max-lg:order-4 max-lg:justify-self-end max-lg:text-xs">
+        <Uso workspace={w} />
+      </span>
+      <span className={cx('tnum max-lg:hidden', projects > w.quota.maxProjects ? 'text-err' : 'text-sub')}>
+        {projects} <span className="text-subtle">de {w.quota.maxProjects}</span>
+      </span>
+      <span className="tnum whitespace-nowrap text-sub max-lg:hidden">{fmtDate(w.created_at)}</span>
+      {/* En el móvil solo se señala lo que se sale de lo normal: «Activa» en cada fila no dice nada. */}
+      <span className={cx('flex max-lg:order-2 max-lg:justify-self-end', estado.normal && 'max-lg:hidden')}>
+        <StatusBadge tone={estado.tone} label={estado.label} />
+      </span>
+      <span className="min-w-0 truncate text-xs text-subtle max-lg:order-3 lg:hidden">
+        {plan}
+        {projects > 0 && ` · ${projects === 1 ? '1 proyecto' : `${projects} proyectos`}`}
+      </span>
     </Link>
   );
 }
@@ -82,10 +99,19 @@ export default function WorkspacesPage() {
   const [alta, setAlta] = useState(false);
   const planPorDefecto = plans.data?.plans.find((p) => p.is_default)?.id ?? '';
 
-  // Alfabético por nombre (copia: la caché de react-query no se muta).
+  const [pedido, setFiltro] = useParametro('estado');
+  const filtro = filtroCuentaDe(pedido);
+  const [texto, setTexto] = useBusqueda();
+  const [orden, setOrden] = useOrden(COLUMNAS_CUENTAS, 'nombre');
+  const todas = workspaces.data?.workspaces;
+  // Los contadores siguen a la búsqueda, no al filtro: se ve cuántas hay en cada uno sin probarlos.
+  const buscadas = useMemo(() => buscarCuentas(todas ?? [], texto), [todas, texto]);
+  const cuantas = useMemo(() => contarCuentas(buscadas), [buscadas]);
+  const enTotal = useMemo(() => contarCuentas(todas ?? []), [todas]);
+  // Primero por nombre: así las que empatan en otra columna quedan en orden alfabético.
   const list = useMemo(
-    () => [...(workspaces.data?.workspaces ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es')),
-    [workspaces.data?.workspaces],
+    () => ordenarPor(filtrarCuentas(buscadas, filtro).sort((a, b) => a.name.localeCompare(b.name, 'es')), orden),
+    [buscadas, filtro, orden],
   );
 
   if (isOwner) {
@@ -106,40 +132,33 @@ export default function WorkspacesPage() {
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
-      <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Cuentas y clientes</h1>
-          <p className="mt-1.5 text-sm text-sub">
-            Cada cuenta agrupa los proyectos de un cliente bajo una cuota de recursos compartida y su facturación
-          </p>
-        </div>
-        {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" onClick={() => navigate('/plans')}>
-              <SlidersHorizontal size={15} /> Planes
-            </Button>
-            <Button variant="secondary" onClick={() => setAlta(true)} title="Crea la cuenta, su propietario, el correo y la IA sin pasar por un presupuesto">
-              <UserPlus size={15} /> Alta rápida sin presupuesto
-            </Button>
-            <Button onClick={() => navigate('/launch')}>
-              <Rocket size={15} /> Lanzar cliente
-            </Button>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        title="Cuentas y clientes"
+        className="mb-6"
+        actions={
+          isAdmin && (
+            <>
+              <AccionesSecundarias
+                acciones={[
+                  { texto: 'Planes', icono: <SlidersHorizontal size={15} />, onClick: () => navigate('/plans') },
+                  { texto: 'Alta sin presupuesto', icono: <UserPlus size={15} />, onClick: () => setAlta(true) },
+                ]}
+              />
+              <Button onClick={() => navigate('/launch')}>
+                <Rocket size={15} />
+                <span>
+                  Lanzar<span className="max-sm:sr-only"> cliente</span>
+                </span>
+              </Button>
+            </>
+          )
+        }
+      />
 
       {workspaces.isLoading && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="card p-5">
-              <div className="flex items-center gap-2.5">
-                <Skeleton className="h-9 w-9 rounded-[10px]" />
-                <Skeleton className="h-4 w-32" />
-              </div>
-              <Skeleton className="mt-5 h-2.5 w-full rounded-full" />
-              <Skeleton className="mt-2.5 h-2.5 w-full rounded-full" />
-              <Skeleton className="mt-2.5 h-2.5 w-full rounded-full" />
-            </div>
+        <div className="card flex flex-col gap-3 p-4" aria-busy>
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-9 w-full" />
           ))}
         </div>
       )}
@@ -155,33 +174,71 @@ export default function WorkspacesPage() {
         </div>
       )}
 
-      {workspaces.data && list.length === 0 && (
+      {todas?.length === 0 && (
         <div className="card flex flex-col items-center gap-3 py-16 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-surface2 text-acc-soft">
-            <Building2 size={22} />
-          </span>
-          <p className="max-w-sm text-sm text-sub">
-            Todavía no hay cuentas de cliente. Crea una para asignarle recursos, módulos y usuarios propios.
-          </p>
+          <Building2 size={24} className="text-subtle" aria-hidden />
+          <p className="max-w-sm text-sm text-sub">Todavía no hay cuentas de cliente.</p>
           {isAdmin && (
             <div className="flex flex-wrap justify-center gap-2">
               <Button onClick={() => navigate('/launch')}>
                 <Rocket size={15} /> Lanzar cliente
               </Button>
               <Button variant="secondary" onClick={() => setAlta(true)}>
-                <UserPlus size={15} /> Alta rápida sin presupuesto
+                <UserPlus size={15} /> Alta sin presupuesto
               </Button>
             </div>
           )}
         </div>
       )}
 
-      {list.length > 0 && (
-        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
-          {list.map((w) => (
-            <WorkspaceCard key={w.id} workspace={w} />
-          ))}
-        </div>
+      {!!todas?.length && (
+        <section className="card overflow-hidden">
+          <BarraLista
+            className="border-b border-line px-4 py-3"
+            filtros={
+              <FiltroUnico
+                etiqueta="Filtrar por estado"
+                valor={filtro}
+                onChange={setFiltro}
+                opciones={FILTROS_CUENTA.map((f) => ({ ...f, cuenta: cuantas[f.key], cuantas: enTotal[f.key] }))}
+              />
+            }
+          >
+            <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar cuentas" marcador="Nombre, NIF o plan" />
+            <SelectorOrden orden={orden} onChange={setOrden} conCabecera />
+          </BarraLista>
+          {list.length === 0 ? (
+            <EmptyState
+              icon={<Building2 />}
+              title="Ninguna cuenta coincide"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setTexto('');
+                    setFiltro('');
+                  }}
+                >
+                  Restablecer filtros
+                </Button>
+              }
+            />
+          ) : (
+            <>
+              <CabeceraLista rejilla={REJILLA}>
+                {COLUMNAS_CUENTAS.map((c) => (
+                  <ColumnaOrden key={c.clave} orden={orden} clave={c.clave} onChange={setOrden} className="justify-self-start" />
+                ))}
+              </CabeceraLista>
+              <div className="divide-y divide-line">
+                {list.map((w) => (
+                  <FilaCuenta key={w.id} workspace={w} />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
       )}
 
       <AltaClienteModal open={alta} onClose={() => setAlta(false)} defaultPlanId={planPorDefecto} />

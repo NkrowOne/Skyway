@@ -39,7 +39,19 @@ export async function setClientPlan(clientId: string, planId: string): Promise<v
     method: 'PATCH',
     body: { planId },
   });
-  if (!res.client || res.client.id !== clientId) {
-    throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente cuyo plan se ha cambiado.', 502);
+  if (!res.client || res.client.id !== clientId || res.client.planId !== planId) {
+    throw new MailwayError('http', 'Mailway no ha confirmado el plan del cliente cuyo plan se ha cambiado.', 502);
   }
+}
+
+/**
+ * Dice a Mailway cuántos buzones tiene contratados el cliente (`null` = manda su
+ * plan). Solo con `features.buzonesContratados`: un Mailway anterior ignora el dato.
+ */
+export async function setClientContratados(clientId: string, n: number | null): Promise<MailwayClientConUso> {
+  const res = await mailwayFetch<{ client?: MailwayClientConUso }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { buzonesContratados: n } });
+  if (!res.client || res.client.id !== clientId || (res.client.buzonesContratados ?? null) !== n) {
+    throw new MailwayError('http', 'Mailway no ha confirmado los buzones contratados del cliente.', 502);
+  }
+  return res.client;
 }

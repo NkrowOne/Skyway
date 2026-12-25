@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
@@ -10,10 +10,12 @@ import {
   BellRing,
   Boxes,
   Building2,
+  ChevronDown,
   ChevronRight,
   CreditCard,
   FileText,
   Globe,
+  Hammer,
   Inbox,
   HardDrive,
   Landmark,
@@ -26,6 +28,7 @@ import {
   Menu,
   MessageCircle,
   Network,
+  Plug,
   Rocket,
   Search,
   Settings,
@@ -40,16 +43,18 @@ import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
-import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
+import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 import { AvatarNubimio, Marca } from './Marca';
+import ServidorEnEspera from './ServidorEnEspera';
 import { usePendientes } from './pendientes/tipos';
 
 const PAGE_LABEL: Record<string, string> = {
   '/security': 'Seguridad',
   '/settings': 'Ajustes',
+  '/connections': 'Conexiones',
   '/alerts': 'Alertas',
   '/help': 'Ayuda',
   '/users': 'Usuarios',
@@ -63,8 +68,10 @@ const PAGE_LABEL: Record<string, string> = {
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
   '/whatsapp': 'WhatsApp',
+  '/custom-webs': 'Webs a medida',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
+  '/ai-usage': 'Consumo de IA',
   '/network': 'Red de servidores',
 };
 
@@ -269,6 +276,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               label: 'Ajustes del servidor',
               keywords: 'ajustes configuracion dominios github telegram',
               to: '/settings',
+            },
+            {
+              key: 'a-connections',
+              group: 'Acciones rápidas' as const,
+              icon: <Plug size={15} className="text-subtle" />,
+              label: 'Conexiones: claves de otros servicios y su estado',
+              keywords: 'conexiones claves api token tokens integraciones anthropic gemini openai stripe qonto mailway cloudflare dondominio github telegram whatsapp ia error',
+              to: '/connections',
             },
             {
               key: 'a-network',
@@ -564,22 +579,22 @@ function AlertBell() {
             {alerts.data?.alerts.map((a) => (
               <Link
                 key={a.id}
-                to={a.project_id ? `/projects/${a.project_id}${a.service_id ? `?s=${a.service_id}` : ''}` : '/alerts'}
+                to={a.enlace ?? '/alerts'}
                 onClick={() => setOpen(false)}
-                className="block rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >
-                <div className="flex items-center gap-2">
-                  <StatusBadge
-                    tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
-                    label={a.resolved_at ? 'resuelta' : 'activa'}
-                    dot={false}
-                    className="text-micro"
-                  />
-                  <span className="truncate text-xs font-medium">{a.title}</span>
-                </div>
-                <p className="mt-0.5 truncate text-xs text-sub">
-                  {a.message} · {timeAgo(a.ts)}
-                </p>
+                {/* Sin «Activa»: es lo normal en esta lista. Solo se dice cuando ya está resuelta. */}
+                <StatusBadge
+                  tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
+                  label={a.resolved_at ? null : <span className="sr-only">{SEVERITY_LABEL[a.severity]}</span>}
+                  className="self-center"
+                />
+                <span className={cx('truncate text-xs font-medium', !!a.resolved_at && 'text-sub')}>{a.title}</span>
+                <span className="text-xs text-subtle tnum">{timeAgo(a.ts)}</span>
+                <span className="col-start-2 col-end-4 truncate text-xs text-sub">
+                  {!!a.resolved_at && 'Resuelta · '}
+                  {a.message}
+                </span>
               </Link>
             ))}
           </div>
@@ -616,7 +631,7 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
         rel="noopener"
         role="menuitem"
         onClick={onNavigate}
-        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
       >
         <span className="text-subtle">{item.icon}</span>
         <span className="flex-1 truncate">{item.label}</span>
@@ -631,15 +646,17 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
       role="menuitem"
       onClick={onNavigate}
       className={cx(
-        'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
+        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
         active ? 'bg-surface2 font-medium text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
       )}
       aria-current={active ? 'page' : undefined}
     >
-      {/* «Aquí estás»: el guion del logo, recto y sin radio, en el cian de marca. */}
-      {active && <span aria-hidden className="absolute bottom-1 left-2.5 h-0.5 w-3 bg-cursor" />}
       <span className={active ? 'text-txt' : 'text-subtle'}>{item.icon}</span>
-      <span className="flex-1 truncate">{item.label}</span>
+      <span className="flex min-w-0 flex-1 items-end gap-0.5">
+        <span className="truncate">{item.label}</span>
+        {/* «Aquí estás»: el cursor de la marca tras el nombre, como en Mailway y en el panel de Nubimio. */}
+        {active && <span aria-hidden className="mb-[3px] h-[3px] w-[9px] shrink-0 bg-cursor" />}
+      </span>
       {item.meta}
     </Link>
   );
@@ -666,8 +683,11 @@ function MainMenu({
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // El grupo plegado: null = según la página actual; al pulsarlo manda lo que se elija.
+  const [desplegado, setDesplegado] = useState<boolean | null>(null);
   const menu = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
   const location = useLocation();
   // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
   // el menú y un punto en su botón para que se vean sin abrirlo.
@@ -701,7 +721,10 @@ function MainMenu({
         : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDesplegado(null);
+      return;
+    }
     const onClick = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -716,7 +739,14 @@ function MainMenu({
     };
   }, [open]);
 
-  const groups: { label: string; items: MenuItem[] }[] = [];
+  // Con la pantalla baja la lista se desplaza: se abre con la sección actual a la vista.
+  useLayoutEffect(() => {
+    if (!open || !menu.mounted) return;
+    lista.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'center' });
+  }, [open, menu.mounted]);
+
+  // `plegado`: el grupo empieza cerrado y se abre al pulsarlo.
+  const groups: { label: string; items: MenuItem[]; plegado?: boolean }[] = [];
   if (isAdmin)
     groups.push({
       label: 'Inicio',
@@ -759,27 +789,40 @@ function MainMenu({
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
   if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
-  if (isAdmin)
-    negocio.push(
-      { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
-      {
-        to: '/requests',
-        icon: <Inbox size={16} />,
-        label: 'Solicitudes',
-        meta:
-          nuevas > 0 ? (
-            <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
-          ) : undefined,
-      },
-      { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
-      { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
-      { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
-      { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
-      { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
-      { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
-      { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
-    );
+  // Las secciones que también están en el panel de Nubimio.
+  const compartidas: MenuItem[] = isAdmin
+    ? [
+        { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
+        {
+          to: '/requests',
+          icon: <Inbox size={16} />,
+          label: 'Solicitudes',
+          meta:
+            nuevas > 0 ? (
+              <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
+            ) : undefined,
+        },
+        { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
+        { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
+        { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
+        { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
+        { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
+        { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
+      ]
+    : [];
+  const propias: MenuItem[] = isAdmin
+    ? [
+        { to: '/custom-webs', icon: <Hammer size={16} />, label: 'Webs a medida' },
+        { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
+      ]
+    : [];
+  // Con el panel conectado, esas secciones salían dos veces, aquí y allí, y con
+  // otros nombres («Contabilidad» y «Facturación»). Se quedan plegadas aparte,
+  // por si el panel no responde. Sin panel conectado, el menú de siempre.
+  if (!panelNubimio) negocio.push(...compartidas);
+  negocio.push(...propias);
   if (negocio.length) groups.push({ label: 'Negocio', items: negocio });
+  if (panelNubimio) groups.push({ label: 'También en el panel de Nubimio', items: compartidas, plegado: true });
 
   if (isAdmin)
     groups.push({
@@ -788,6 +831,7 @@ function MainMenu({
         { to: '/users', icon: <Users2 size={16} />, label: 'Usuarios' },
         { to: '/security', icon: <ShieldCheck size={16} />, label: 'Seguridad' },
         { to: '/network', icon: <Network size={16} />, label: 'Red' },
+        { to: '/connections', icon: <Plug size={16} />, label: 'Conexiones' },
         { to: '/settings', icon: <Settings size={16} />, label: 'Ajustes' },
       ],
     });
@@ -817,7 +861,9 @@ function MainMenu({
           role="menu"
           aria-label="Menú principal"
           className={cx(
-            'lit lit-alto absolute right-0 top-11 z-50 w-[288px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
+            'lit lit-alto absolute right-0 top-11 z-50 max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
+            // La administración tiene más de veinte destinos: en dos columnas se ven todos sin desplazar.
+            isAdmin ? 'w-[288px] sm:w-[540px]' : 'w-[288px]',
             menu.closing ? 'menu-out' : 'menu-in',
           )}
         >
@@ -835,15 +881,32 @@ function MainMenu({
               </span>
             </div>
           )}
-          <div className="max-h-[min(70dvh,520px)] overflow-y-auto overscroll-contain p-2">
-            {groups.map((g) => (
-              <div key={g.label} className="mb-1 last:mb-0">
-                <p className="mx-2 mb-1 mt-1.5 eyebrow text-subtle">{g.label}</p>
-                {g.items.map((it) => (
-                  <MenuRow key={it.to} item={it} active={activa(it.to)} onNavigate={close} />
-                ))}
-              </div>
-            ))}
+          <div ref={lista} className={cx('max-h-[calc(100dvh-236px)] overflow-y-auto overscroll-contain p-2', isAdmin && 'sm:columns-2 sm:gap-2')}>
+            {groups.map((g) => {
+              // Un grupo plegado se abre solo si la página actual es una de las suyas.
+              const abierto = !g.plegado || (desplegado ?? g.items.some((it) => activa(it.to)));
+              return (
+                <div key={g.label} className="mb-2 break-inside-avoid last:mb-0">
+                  {g.plegado ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setDesplegado(!abierto)}
+                      aria-expanded={abierto}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left eyebrow text-subtle hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+                    >
+                      <span className="flex-1">{g.label}</span>
+                      {!abierto && g.items.find((it) => it.meta)?.meta}
+                      <ChevronDown size={14} aria-hidden className={cx('transition-transform motion-reduce:transition-none', abierto && 'rotate-180')} />
+                    </button>
+                  ) : (
+                    // Con relleno y no con margen: al saltar de columna el margen se pierde y los títulos no quedan a la misma altura.
+                    <p className="px-2 pb-1 pt-1.5 eyebrow text-subtle">{g.label}</p>
+                  )}
+                  {abierto && g.items.map((it) => <MenuRow key={it.to} item={it} active={activa(it.to)} onNavigate={close} />)}
+                </div>
+              );
+            })}
           </div>
           <div className="border-t border-line p-2">
             <MenuRow
@@ -919,6 +982,7 @@ export default function Layout() {
   const pageLabel =
     PAGE_LABEL[location.pathname] ??
     (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+    (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
     (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';
@@ -990,7 +1054,9 @@ export default function Layout() {
           scrolled && 'shadow-[0_10px_28px_-18px_rgb(var(--color-sombra)/0.9)]',
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        {/* En Inicio solo está la firma y no encoge: con `min-w-0`, entre 640 y 680 px el
+            buscador le tapaba la última letra. Cede el buscador, que sí puede. */}
+        <div className={cx('flex items-center gap-2.5', pageLabel ? 'min-w-0' : 'shrink-0')}>
           {/* Firma «nubimio_ Skyway». Dentro de una página, en el móvil estrecho
               solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
           <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">
@@ -1002,8 +1068,8 @@ export default function Layout() {
               <ChevronRight size={14} className="shrink-0 text-subtle" />
               <span className="truncate text-sm font-medium">{pageLabel}</span>
               {clientPill && (
-                <Chip className="hidden sm:inline-flex" icon={<Building2 size={10} aria-hidden />}>
-                  {clientPill}
+                <Chip className="hidden min-w-0 !shrink-[3] sm:inline-flex" title={clientPill} icon={<Building2 size={10} aria-hidden />}>
+                  <span className="truncate">{clientPill}</span>
                 </Chip>
               )}
             </>
@@ -1031,6 +1097,7 @@ export default function Layout() {
               aria-label="Buscar"
             >
               <Search size={13} />
+              <span className="hidden sm:inline">Buscar</span>
               <Kbd className="hidden border-0 bg-transparent p-0 sm:inline">{CMD_K_LABEL}</Kbd>
             </button>
           )}
@@ -1047,8 +1114,8 @@ export default function Layout() {
           )}
           {sys && (
             <div className="mr-2 hidden items-center gap-3 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-subtle nav:flex">
-              <span title={`Carga media: ${sys.host.load[0]} de ${sys.host.cpus} núcleos`}>
-                CPU <span className="tnum font-medium text-txt">{sys.host.load[0]}</span>
+              <span title={`Carga media: ${fmtNum(sys.host.load[0])} de ${sys.host.cpus} núcleos`}>
+                CPU <span className="tnum font-medium text-txt">{fmtNum(sys.host.load[0], 2, true)}</span>
                 <span className="text-subtle">/{sys.host.cpus}</span>
               </span>
               <span aria-hidden className="h-3 w-px bg-line" />
@@ -1080,6 +1147,7 @@ export default function Layout() {
         </div>
       </header>
 
+      {sys?.espera && <ServidorEnEspera espera={sys.espera} isAdmin={isAdmin} />}
       {sys && !sys.docker && (
         <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
           <AlertTriangle size={14} />
@@ -1090,7 +1158,10 @@ export default function Layout() {
       <main
         // overscroll-contain: al tocar fondo el scroll no se encadena al
         // documento, que en iOS hacía rebotar la pantalla entera con la topbar.
-        className="flex-1 overflow-y-auto overscroll-y-contain"
+        // relative: sin él, un texto oculto (sr-only) de una página larga se
+        // colocaba fuera de <main> y alargaba el documento: al llegar al final,
+        // la pantalla entera se iba y quedaba vacía.
+        className="relative flex-1 overflow-y-auto overscroll-y-contain"
         onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 8)}
       >
         {/* La clave por ruta reinicia la animación de entrada al navegar (los searchParams no la relanzan). */}

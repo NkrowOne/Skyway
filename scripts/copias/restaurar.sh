@@ -8,13 +8,23 @@
 #   sudo bash restaurar.sh --datos datos.txt  # los datos de «skyway copias datos-recuperacion», en un fichero
 #   sudo bash restaurar.sh --kit kit-….zip    # desde un kit descargado (o su carpeta descomprimida)
 #
+# Por partes, para repartir en dos servidores lo que estaba en uno:
+#   sudo bash restaurar.sh --sin-correo       # Skyway, sus proyectos y sus webs
+#   sudo bash restaurar.sh --solo-correo      # el correo, donde ya hay un Skyway instalado (queda
+#                                             # parado; con --arrancar, en marcha; con
+#                                             # --forzar, aunque sustituya al otro Skyway)
+#
 # Opciones: --ejecucion ID | --fecha AAAA-MM-DD (por defecto, la última copia
-# completa), --ip <IPv4 de este servidor>, -y (sin preguntas).
+# completa, con el panel y el correo de las copias de cada hora posteriores;
+# --solo-completa las deja fuera), --ip <IPv4 de este servidor>, -y (sin preguntas).
+# Para pasar un servidor en uso a este (docs/MUDANZA.md): --preparar baja los datos
+# días antes, sin arrancar nada; --ipv6 <dirección o «ninguna»>, los registros AAAA.
 #
 # Este fichero es pequeño a propósito y no cambia de una versión a otra: solo
 # prepara lo mínimo (Docker, la conexión con las copias), saca de la copia
 # elegida su propio código de copias y le pasa el trabajo. Así cada copia se
-# restaura con las herramientas de su versión, aunque sea antigua.
+# restaura con las herramientas de su versión, aunque sea antigua; solo si no
+# saben unirla con las de cada hora se usan las de la última de esas.
 set -euo pipefail
 
 IMAGEN_RESTIC="${COPIAS_IMAGEN_RESTIC:-restic/restic:0.19.1}"
@@ -38,9 +48,15 @@ KIT=''
 EJECUCION=''
 FECHA=''
 IP=''
+POSTERIORES=si
+PARTE=''
+ARRANCAR=0
+FORZAR=0
+PREPARAR=0
+IPV6=''
 
 ayuda() {
-  sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -49,7 +65,13 @@ while [[ $# -gt 0 ]]; do
     --kit) KIT="${2:-}"; shift;;
     --ejecucion) EJECUCION="${2:-}"; shift;;
     --fecha) FECHA="${2:-}"; shift;;
+    --solo-completa) POSTERIORES=no;;
+    --sin-correo|--solo-correo) [[ -z "$PARTE" ]] || die "Elige «--sin-correo» o «--solo-correo», no las dos."; PARTE="${1#--}";;
+    --arrancar) ARRANCAR=1;;
+    --forzar) FORZAR=1;;
+    --preparar) PREPARAR=1;;
     --ip) IP="${2:-}"; shift;;
+    --ipv6) IPV6="${2:-}"; shift;;
     -y|--yes) ASUMIR_SI=1;;
     -h|--help|--ayuda) ayuda; exit 0;;
     *) die "Opción desconocida: $1 (prueba --ayuda)";;
@@ -57,6 +79,16 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+[[ "$ARRANCAR" == 0 || "$PARTE" == solo-correo ]] || die "«--arrancar» solo se usa con «--solo-correo»."
+[[ "$PREPARAR$IPV6" == 0 || -z "$PARTE" ]] || die "«--preparar» y «--ipv6» son para restaurar el servidor entero."
+[[ "$FORZAR" == 0 || "$PARTE" == solo-correo ]] || die "«--forzar» solo se usa con «--solo-correo»."
+# Por partes, el otro servidor sigue usando su carpeta de copias. Los datos para
+# leerla van aparte y se borran al acabar: si se quedaran como los de este, los
+# dos escribirían en la misma y la limpieza de uno borraría lo del otro.
+if [[ -n "$PARTE" ]]; then
+  CONFIG_DIR+='-origen'; ESTADO_DIR+='-origen'
+  export COPIAS_CONFIG_DIR="$CONFIG_DIR" COPIAS_ESTADO_DIR="$ESTADO_DIR" COPIAS_SIN_PANEL=1
+fi
 [[ "$(id -u)" == 0 ]] || die "Hace falta ser administrador del sistema: «sudo bash restaurar.sh»."
 [[ -z "$EJECUCION" || "$EJECUCION" =~ ^[0-9]{8}-[0-9]{6}$ ]] || die "--ejecucion tiene el formato AAAAMMDD-HHMMSS."
 [[ -z "$FECHA" || "$FECHA" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--fecha tiene el formato AAAA-MM-DD."
@@ -192,7 +224,8 @@ restic_() {
     repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=s3:${D[S3_ENDPOINT]}/${D[S3_BUCKET]}/${D[S3_PREFIJO]}")
     s3=(-o "s3.region=${D[S3_REGION]}")
   fi
-  docker run --rm --network host "${repo[@]}" \
+  # Sin registro, como en copias.sh: por la salida pasan ficheros con claves.
+  docker run --rm --log-driver none --network host "${repo[@]}" \
     -e RESTIC_PASSWORD_FILE=/run/contrasena -v "$CONFIG_DIR/contrasena:/run/contrasena:ro" \
     ${dopts[@]+"${dopts[@]}"} "$IMAGEN_RESTIC" ${s3[@]+"${s3[@]}"} "$@"
 }
@@ -240,13 +273,16 @@ ejecuciones="$(jq -c '
     | select(.alcance == "todo") ] | sort_by(.id) | reverse' <<< "$manifiestos")"
 [[ "$(jq 'length' <<< "$ejecuciones")" != 0 ]] || die "No hay ninguna copia completa en ese destino."
 
+# Con una copia o una fecha pedidas a propósito, justo esa.
+if [[ -n "$EJECUCION$FECHA" ]]; then POSTERIORES=no; fi
+ultima="$(jq -r '[.[] | select(.resultado != "incompleta")] | first | .id // empty' <<< "$ejecuciones")"
 if [[ -n "$EJECUCION" ]]; then
   jq -e --arg id "$EJECUCION" 'any(.[]; .id == $id)' >/dev/null <<< "$ejecuciones" || die "No existe la copia completa $EJECUCION."
 elif [[ -n "$FECHA" ]]; then
   EJECUCION="$(jq -r --arg d "${FECHA//-/}" '[.[] | select(.resultado != "incompleta" and (.id | startswith($d)))] | first | .id // empty' <<< "$ejecuciones")"
   [[ -n "$EJECUCION" ]] || die "No hay ninguna copia completa del $FECHA (UTC)."
 elif [[ "$ASUMIR_SI" == 1 || ! -t 0 ]]; then
-  EJECUCION="$(jq -r '[.[] | select(.resultado != "incompleta")] | first | .id // empty' <<< "$ejecuciones")"
+  EJECUCION="$ultima"
 else
   printf '%s\n' "${C_BOLD}Copias completas disponibles (la primera es la más reciente):${C_RESET}" >&2
   i=1
@@ -262,17 +298,63 @@ fi
 ok "Copia elegida: $EJECUCION"
 
 # El código de copias de esa copia: es el que sabe restaurarla.
-todas="$(restic_ -- snapshots --json --tag "ejecucion:$EJECUCION,tipo:codigo")" || die "No se ha podido leer la copia $EJECUCION."
-codigo_snap="$(jq -r 'sort_by(.time) | last | .id // empty' <<< "$todas")"
-[[ -n "$codigo_snap" ]] || die "La copia $EJECUCION no tiene el código de las herramientas."
 arranque="$ESTADO_DIR/arranque"
-rm -rf "$arranque" && mkdir -p "$arranque"
-restic_ -v "$arranque:/salida" -- restore "$codigo_snap:/elementos/codigo" --target /salida >/dev/null || die "No se ha podido leer el código de la copia."
-[[ -f "$arranque/copias/copias.sh" ]] || die "La copia $EJECUCION no trae copias.sh."
+sacar_herramientas() {
+  local todas codigo_snap
+  todas="$(restic_ -- snapshots --json --tag "ejecucion:$1,tipo:codigo")" || die "No se ha podido leer la copia $1."
+  codigo_snap="$(jq -r 'sort_by(.time) | last | .id // empty' <<< "$todas")"
+  [[ -n "$codigo_snap" ]] || die "La copia $1 no tiene el código de las herramientas."
+  rm -rf "$arranque" && mkdir -p "$arranque"
+  restic_ -v "$arranque:/salida" -- restore "$codigo_snap:/elementos/codigo" --target /salida >/dev/null || die "No se ha podido leer el código de la copia."
+  [[ -f "$arranque/copias/copias.sh" ]] || die "La copia $1 no trae copias.sh."
+}
+sabe_unir() { grep -q -- '--con-posteriores' "$arranque/copias/copias.sh"; }
+sacar_herramientas "$EJECUCION"
 
-opciones=(restaurar todo --ejecucion "$EJECUCION")
+# Si el servidor se actualizó después de la completa, sus herramientas pueden no saber
+# unir las copias de cada hora ni restaurar por partes. Las de la última copia sí, y
+# entienden las completas anteriores.
+if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && ! sabe_unir; then
+  mapfile -t posteriores < <(jq -r --arg id "$EJECUCION" '
+    def tag($p): (.tags // []) | map(select(startswith($p))) | first | if . then .[($p | length):] else null end;
+    [ .[] | select((tag("alcance:") | . == "skyway" or . == "correo") and tag("resultado:") != "incompleta") | tag("ejecucion:") | select(. != null and . > $id) ]
+    | unique | reverse | .[:3][]' <<< "$manifiestos")
+  usadas=''
+  for posterior in ${posteriores[@]+"${posteriores[@]}"}; do
+    # En un subshell: si esa copia no se puede leer, se prueba con la anterior.
+    if ( sacar_herramientas "$posterior" ) && sabe_unir; then usadas="$posterior"; break; fi
+  done
+  if [[ -n "$usadas" ]]; then
+    info "Con las herramientas de la copia $usadas, que sabe unirla con las de cada hora."
+  elif (( ${#posteriores[@]} > 0 )); then
+    printf '%s\n' "${C_ERR}! Hay copias de cada hora posteriores a $EJECUCION, pero ninguna trae herramientas que sepan unirlas.${C_RESET}" >&2
+    confirmar "Se restaura solo hasta $EJECUCION, sin lo posterior. ¿Continuar?" || die "Cancelado: no se ha cambiado nada."
+    sacar_herramientas "$EJECUCION"
+  fi
+fi
+
+[[ -z "$PARTE" || -f "$arranque/copias/por-partes.sh" ]] || die "La copia $EJECUCION es de una versión que solo se restaura entera."
+if [[ "$PARTE" == solo-correo ]]; then
+  # Sin una copia pedida a propósito, la última que lleve el correo, también las de cada hora.
+  opciones=(restaurar correo)
+  if [[ "$POSTERIORES" == no || "$EJECUCION" != "$ultima" ]]; then opciones+=(--ejecucion "$EJECUCION"); fi
+  [[ "$ARRANCAR" == 1 ]] && opciones+=(--arrancar)
+  [[ "$FORZAR" == 1 ]] && opciones+=(--forzar)
+  POSTERIORES=no
+else
+  opciones=(restaurar todo --ejecucion "$EJECUCION")
+  [[ "$PARTE" == sin-correo ]] && opciones+=(--sin-correo)
+  if [[ "$PREPARAR$IPV6" != 0 ]] && ! grep -q -- '--preparar) SOLO' "$arranque/copias/copias.sh"; then die "La copia $EJECUCION es de una versión que no admite «--preparar» ni «--ipv6»."; fi
+  [[ "$PREPARAR" == 1 ]] && opciones+=(--preparar)
+  [[ -n "$IPV6" ]] && opciones+=(--ipv6 "$IPV6")
+fi
 [[ -n "$IP" ]] && opciones+=(--ip "$IP")
+# Unir las copias posteriores, si las herramientas de esa copia saben hacerlo.
+if [[ "$POSTERIORES" == si && "$EJECUCION" == "$ultima" ]] && sabe_unir; then opciones+=(--con-posteriores); fi
 [[ "$ASUMIR_SI" == 1 ]] && opciones+=(-y)
 [[ -n "$REPO_LOCAL" ]] && opciones+=(--repositorio-local "$REPO_LOCAL")
 info "Pasando a las herramientas de copias de esa versión…"
-exec bash "$arranque/copias/copias.sh" "${opciones[@]}"
+[[ -n "$PARTE" ]] || exec bash "$arranque/copias/copias.sh" "${opciones[@]}"
+bash "$arranque/copias/copias.sh" "${opciones[@]}"
+# Con el correo solo preparado, siguen haciendo falta el día del cambio.
+if [[ ! -e "$ESTADO_DIR/correo-sin-terminar" ]]; then rm -rf "$CONFIG_DIR" "$ESTADO_DIR"; fi

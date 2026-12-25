@@ -12,11 +12,13 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
+import { type CorreoAviso, apuntarAviso, cerrarIntento, claveDeEnvio } from './avisosporenviar';
 import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './bandacorreo';
 import { getBillingProfile } from './company';
-import { getSetting, getWorkspace, setSetting } from './db';
+import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting, trasGuardar } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
-import { deliverMail, mailReady } from './correo';
+import { PIE_INTERNO, cabeceraDeAviso } from './avisospropios';
+import { deliverMail, mailReady, motivoDeEnvio } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
 
@@ -35,7 +37,9 @@ export interface PortalSettings {
   ssoEnabled: boolean;
   /**
    * Qué puede gestionar el propio cliente (Área de clientes y, si es
-   * propietario, el panel): claves de IA, buzones y alias, y su equipo.
+   * propietario, el panel): claves de IA, buzones y alias, su equipo, su
+   * alojamiento (reiniciar, registro y claves `skl_`) y sus dominios (registros
+   * DNS). Llevarse un dominio no depende de esto: siempre se puede.
    */
   selfService: PortalSelfService;
 }
@@ -44,6 +48,10 @@ export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
+  hosting: boolean;
+  domains: boolean;
+  /** Pedir a Dondominio el traslado de un .es sin presupuesto. Apagado: el traslado va con presupuesto. */
+  transfers: boolean;
 }
 
 /** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
@@ -58,7 +66,7 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true },
+  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
 };
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
@@ -68,6 +76,9 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     ai: typeof v.ai === 'boolean' ? v.ai : def.ai,
     mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
     team: typeof v.team === 'boolean' ? v.team : def.team,
+    hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
+    domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
+    transfers: typeof v.transfers === 'boolean' ? v.transfers : def.transfers,
   };
 }
 
@@ -230,6 +241,11 @@ export interface BrandMail {
   preheader?: string;
   /** Aviso para la administración: pie propio, de tú, nunca a un cliente. */
   internal?: boolean;
+  /**
+   * Aviso interno sin una sola palabra escrita por otra persona (ni su nombre): si
+   * llega a un buzón que lee Skyway, no cuenta como mensaje (`avisospropios.ts`).
+   */
+  soloSkyway?: boolean;
   /** Repite la dirección del botón en texto (solo en los correos de acceso). */
   showUrl?: boolean;
   replyTo?: string;
@@ -240,6 +256,11 @@ export interface BrandMail {
   noReply?: boolean;
   /** Sin la despedida «Un saludo, El equipo de…»: los códigos de un solo uso, que son una línea. */
   sinFirma?: boolean;
+  /**
+   * Contestación que ha escrito una persona (`respuestamarca.ts`): sin título, con
+   * todos sus párrafos y con sus direcciones web como enlaces.
+   */
+  respuesta?: boolean;
   /** Pie sin la actividad ni la dirección de la empresa. */
   pieBreve?: boolean;
   /** Solo por Mailway, con su remitente: sin el SMTP de respaldo. */
@@ -251,6 +272,8 @@ export interface BrandMail {
   workspaceId?: string | null;
   /** Clave propia y determinista del mensaje: repetir el envío no lo duplica en Mailway. */
   idempotencyKey?: string;
+  /** Inicio durable opcional para envíos periódicos cuya confirmación se vigila. */
+  antesDeEnviar?: () => void;
 }
 
 /**
@@ -270,7 +293,7 @@ export interface ContextoMarca {
   whatsapp: string;
 }
 
-/** Número público de WhatsApp (Ajustes → WhatsApp), solo si está activo; si no, vacío. */
+/** Número público de WhatsApp («WhatsApp»), solo si está activo; si no, vacío. */
 function whatsappPublico(): string {
   const a = leerAjustesWhatsapp();
   return a.activo && a.numeroPublico ? telefonoLegible(a.numeroPublico) : '';
@@ -339,6 +362,36 @@ function espaciosDuros(html: string): string {
 function parrafoHtml(texto: string): string {
   const escapado = escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
   return espaciosDuros(escapado.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>'));
+}
+
+/** Un párrafo con sus direcciones web como enlaces: quien lo recibe las abre sin copiarlas. */
+function conEnlaces(texto: string): string {
+  return texto
+    .split(/(https?:\/\/[^\s<>"'«»]*[^\s<>"'«».,;:!?)\]])/)
+    .map((trozo, i) => {
+      const url = i % 2 === 1 ? safeLink(trozo) : null;
+      return url ? `<a href="${escapeHtml(url)}" class="val" style="color:${TINTA};word-break:break-word;">${escapeHtml(trozo)}</a>` : parrafoHtml(trozo);
+    })
+    .join('');
+}
+
+/**
+ * Valor de una línea del resumen. El IBAN va en grupos de cuatro para leerlo y
+ * copiarlo sin errores, y una dirección web se abre con un toque y se ve sin
+ * «https://», que la partía en el móvil.
+ */
+function valorHtml(etiqueta: string, valor: string): string {
+  if (etiqueta === 'IBAN') {
+    const limpio = valor.replace(/\s+/g, '');
+    if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(limpio)) return escapeHtml(limpio.replace(/(.{4})(?=.)/g, '$1 '));
+  }
+  const partes = valor.split(/(https?:\/\/[^\s<>"'«»]*[^\s<>"'«».,;:!?)\]])/);
+  return partes
+    .map((trozo, i) => {
+      const url = i % 2 === 1 ? safeLink(trozo) : null;
+      return url ? `<a href="${escapeHtml(url)}" class="val" style="color:${TINTA};">${escapeHtml(trozo.replace(/^https?:\/\//, ''))}</a>` : parrafoHtml(trozo);
+    })
+    .join('');
 }
 
 /** El texto plano no lleva marcas de negrita. */
@@ -442,8 +495,6 @@ function pieCliente(ctx: ContextoMarca, logoPie: string | null): { html: string;
 /** Aviso fijo de los correos que no admiten respuesta. */
 const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no respondas a este correo.';
 
-const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
-
 /**
  * Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las
  * pruebas y el script de capturas. `html` lleva la cabecera y el logotipo por
@@ -451,7 +502,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma' | 'respuesta'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -471,7 +522,7 @@ export function renderBrandMail(
     .slice(0, 30)
     .map((d) => ({ label: unaLinea(d.label, 80), value: String(d.value ?? '').slice(0, 500) }))
     .filter((d) => d.label.length > 0 && d.value.trim().length > 0);
-  const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
+  const parrafos = (msg.respuesta ? msg.paragraphs : msg.paragraphs.slice(0, 30)).filter((p) => p.trim().length > 0);
   const opciones = (msg.choices ?? [])
     .slice(0, 12)
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
@@ -491,7 +542,7 @@ export function renderBrandMail(
       ? [{ cid: CID_LOGO, filename: 'logo.png', content: ctx.logo }]
       : [];
 
-  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
+  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
   const boton = (url: string, texto: string, secundario: boolean) =>
     `<table role="presentation" cellspacing="0" cellpadding="0" class="${secundario ? 'btn btn2' : 'btn'}" style="margin:${secundario ? '0 0 12px' : '28px 0 8px'};">` +
     `<tr><td style="${secundario ? `background:#ffffff;border:1px solid ${TINTA};` : `background:${TINTA};`}border-radius:999px;">` +
@@ -519,7 +570,7 @@ export function renderBrandMail(
     conLogo && piezas && !piezas.tipoEnCabecera && etiquetaTipo
       ? `<p class="sub" style="margin:0 0 10px;font-size:12px;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;color:${GRIS};">${escapeHtml(etiquetaTipo)}</p>`
       : '',
-    `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
+    msg.respuesta ? '' : `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
     ...parrafos.map(P),
     detalles.length > 0
       ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="res" style="margin:8px 0 4px;background:#f6f7fa;border-radius:14px;"><tr><td class="res-td" style="padding:6px 22px;">` +
@@ -528,7 +579,7 @@ export function renderBrandMail(
           .map(
             (d, i) =>
               `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
-              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${parrafoHtml(d.value)}</td></tr>`,
+              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${valorHtml(d.label, d.value)}</td></tr>`,
           )
           .join('') +
         '</table></td></tr></table>'
@@ -566,7 +617,7 @@ export function renderBrandMail(
       '</table></td></tr></table></body></html>',
     ].join('');
 
-  const lineas: string[] = [heading, ''];
+  const lineas: string[] = msg.respuesta ? [] : [heading, ''];
   for (const p of parrafos) lineas.push(sinMarcas(p.slice(0, 5000)), '');
   for (const d of detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
   if (detalles.length > 0) lineas.push('');
@@ -625,15 +676,82 @@ export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
   };
 }
 
+type ResultadoBrandMail = { ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string; incierto?: boolean };
+
+/**
+ * Tipos de correo sin alerta general al fallar: los que no van a un cliente,
+ * los que envía una persona que ve el error en ese momento y los que ya abren
+ * su propia alerta o asunto pendiente. Es una lista de excepciones para que un
+ * tipo nuevo avise sin tener que apuntarlo aquí.
+ */
+const FALLO_CON_AVISO_PROPIO: ReadonlySet<string> = new Set([
+  'admin_notice',
+  'test',
+  'preparado',
+  'quote',
+  'quote_accepted',
+  'invoice',
+  'invoice_paid',
+  'invoice_overdue',
+  'mailbox_full',
+  'renewal_reminder',
+  'request_reply',
+  'assistant_usage',
+  'legal_supresion',
+]);
+
+/**
+ * Un correo a un cliente que no sale abre una alerta para la administración, y
+ * el siguiente envío correcto del mismo tipo a la misma cuenta la cierra. Los
+ * envíos automáticos (bienvenida, enlace de acceso) descartan el resultado: sin
+ * esto, el fallo solo constaba en el registro de correos.
+ */
+function anotarResultado(msg: BrandMail, res: ResultadoBrandMail): void {
+  const kind = msg.kind ?? 'brand';
+  if (msg.internal || FALLO_CON_AVISO_PROPIO.has(kind)) return;
+  try {
+    const ws = msg.workspaceId ? getWorkspace(msg.workspaceId) : undefined;
+    const dedupeKey = `correo:${ws?.id ?? 'sin_cuenta'}:${kind}:sin_enviar`;
+    if (res.ok) {
+      resolveAlertsByDedupe(dedupeKey);
+      return;
+    }
+    // El motivo del servidor de correo suele repetir la dirección del destinatario: no se copia en la alerta.
+    const motivo = unaLinea(motivoDeEnvio(res.error, !!ws), 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
+    const alerta = {
+      severity: 'warning' as const,
+      // El prefijo `portal_` lo marca como aviso interno (`esAvisoInterno`): el cliente no lo ve.
+      type: 'portal_mail_failed',
+      title: ws ? `No se ha podido enviar un correo a ${ws.name}` : 'No se ha podido enviar un correo a un usuario',
+      // Sin cuenta no hay asunto: la alerta no se borraría con los datos de la persona.
+      message: ws ? `«${unaLinea(msg.subject, 150)}»: ${motivo}` : motivo,
+      explanation: 'El correo no ha llegado a su destinatario. Revisa el motivo en el registro de correos y vuelve a enviarlo. La alerta se cierra con el siguiente envío correcto del mismo tipo.',
+      dedupeKey,
+    };
+    if (ws) fireWorkspaceAlert({ ...alerta, workspaceId: ws.id });
+    else fireAlert(alerta);
+  } catch (err) {
+    console.warn(`[correo] no se ha podido anotar el resultado de un envío: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
-export async function sendBrandMail(
-  msg: BrandMail,
-): Promise<{ ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string }> {
+export async function sendBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
+  const res = await enviarBrandMail(msg);
+  anotarResultado(msg, res);
+  return res;
+}
+
+async function enviarBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
     const m = montarBrandMail(msg);
+    const headers =
+      msg.internal && msg.soloSkyway
+        ? cabeceraDeAviso({ asunto: m.asunto, texto: m.text, html: m.html, htmlSinImagenes: m.htmlSinImagenes, idempotencyKey: msg.idempotencyKey })
+        : undefined;
     const r = await deliverMail(
       {
         to,
@@ -641,6 +759,7 @@ export async function sendBrandMail(
         text: m.text,
         html: m.html,
         htmlSinImagenes: m.htmlSinImagenes,
+        headers,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
         attachments: [
@@ -648,7 +767,7 @@ export async function sendBrandMail(
           ...(msg.attachments ?? []),
         ],
       },
-      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo },
+      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo, antesDeEnviar: msg.antesDeEnviar },
     );
     return r;
   } catch (err) {
@@ -666,12 +785,12 @@ export function adminNotifyEmail(): string {
 
 /**
  * Avisos para el administrador que se guardan como alertas de la cuenta
- * (presupuestos, solicitudes, transferencias, fallos de envío). No son para el
+ * (presupuestos, solicitudes, transferencias, cobros que no cuadran, fallos de envío). No son para el
  * cliente y pueden llevar datos internos: ni el Área de clientes ni el panel
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'trabajo_pagado' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
 }
 
 /**
@@ -689,7 +808,9 @@ export function esAvisoParaCliente(type: string): boolean {
 
 /**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
- * también por correo. Nunca lanza.
+ * también por correo. Nunca lanza. Un correo que no sale a la primera se repite
+ * hasta que sale (`avisosporenviar.ts`): quien llama no tiene que hacerlo.
+ * Devuelve `false` solo si no ha salido y tampoco se ha podido apuntar.
  */
 export async function notifyAdmin(n: {
   subject: string;
@@ -709,14 +830,16 @@ export async function notifyAdmin(n: {
   type?: string;
   /** Clave de deduplicación de la alerta (por defecto, ninguna: una alerta por aviso). */
   dedupeKey?: string;
+  /** Sin nada escrito por otra persona: ver `BrandMail.soloSkyway`. */
+  soloSkyway?: boolean;
   /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
   skipEmail?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
     // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
-    const resumen = (n.details ?? []).filter((d) => d.value && d.value.trim()).map((d) => `${d.label}: ${d.value}`);
-    const message = (n.alertMessage ?? sinMarcas([...n.paragraphs, ...resumen].join(' '))).slice(0, 600);
+    const resumen = (n.details ?? []).filter((d) => d.value && d.value.trim()).map((d) => `${d.label}: ${d.value}`).join(' · ');
+    const message = (n.alertMessage ?? sinMarcas([...n.paragraphs, resumen].join(' ').trim())).slice(0, 600);
     // Quiet: el correo de marca ya es el canal externo; sin él la misma
     // incidencia llegaría además por los canales de alertas de la plataforma.
     if (n.workspaceId) {
@@ -742,21 +865,31 @@ export async function notifyAdmin(n: {
   } catch {
     /* la alerta nunca debe romper la acción que la produce */
   }
-  if (n.skipEmail) return;
+  if (n.skipEmail) return true;
   const to = adminNotifyEmail();
-  if (!to || !canSendMail()) return;
-  const res = await sendBrandMail({
-    to,
+  if (!to || !canSendMail()) return true;
+  const correo: CorreoAviso = {
     subject: n.subject,
     heading: n.heading,
     paragraphs: n.paragraphs,
     details: n.details,
     preheader: n.preheader,
     label: n.label,
-    internal: true,
+    soloSkyway: n.soloSkyway,
     action: n.action,
-    kind: 'admin_notice',
     workspaceId: n.workspaceId ?? null,
-  });
+  };
+  // Antes de la primera espera: queda guardado a la vez que lo que se avisa.
+  let id: string | null = null;
+  try {
+    id = apuntarAviso(correo);
+  } catch (err) {
+    console.warn(`[correo] no se ha podido apuntar un aviso a la administración: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // Dentro de una transacción sale al guardarse: si se deshace, no ha pasado nada que contar.
+  await new Promise<void>((seguir) => trasGuardar(seguir));
+  const res = await sendBrandMail({ ...correo, to, kind: 'admin_notice', internal: true, idempotencyKey: id ? claveDeEnvio('avisos', to, [id], correo) : undefined });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
+  if (id) cerrarIntento(id, res.ok);
+  return res.ok || id !== null;
 }

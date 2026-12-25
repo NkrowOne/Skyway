@@ -16,11 +16,12 @@
  * - `X-Portal-Client-Ip` y `X-Portal-Client-Ua` son evidencia (auditoría y
  *   aceptación de presupuestos): se sanean y nunca deciden un acceso.
  */
-import { isIP } from 'net';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from './audit';
 import { hashApiToken } from './auth';
+import { claveIp } from './claveip';
 import { PortalKeyRow, getActivePortalKeyByHash, getUser, getWorkspace, touchPortalKey } from './db';
+import { Evidencia, evidenciaDeLaWeb } from './evidencia';
 import { rateLimit } from './ratelimit';
 import { UserRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
@@ -58,7 +59,7 @@ export function portalError(reply: FastifyReply, status: number, code: string, e
 const limitePorClave = rateLimit({
   max: 600,
   windowMs: 60_000,
-  key: (req) => `pk:${req.portalKey?.id ?? req.ip}`,
+  key: (req) => `pk:${req.portalKey?.id ?? claveIp(req.ip)}`,
   code: 'rate_limited',
 });
 
@@ -87,18 +88,8 @@ function cabecera(req: FastifyRequest, nombre: string): string {
   return typeof v === 'string' ? v : Array.isArray(v) ? (v[0] ?? '') : '';
 }
 
-/**
- * IP y navegador de la persona según la web. Solo evidencia: una IP que no es
- * una IP se descarta, y el navegador se limpia de caracteres de control y se
- * acota, para que no pueda ensuciar la auditoría ni el PDF de la aceptación.
- */
-export function portalClient(req: FastifyRequest): { ip: string; ua: string } {
-  const ipRaw = cabecera(req, 'x-portal-client-ip').trim().slice(0, 64);
-  const ip = isIP(ipRaw) ? ipRaw : '';
-  // eslint-disable-next-line no-control-regex
-  const ua = cabecera(req, 'x-portal-client-ua').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300);
-  return { ip, ua };
-}
+/** IP y navegador de la persona según la web (`evidencia.ts`). */
+export const portalClient = (req: FastifyRequest): Evidencia => evidenciaDeLaWeb(req, 'portal');
 
 /**
  * preHandler de `/api/portal/accounts/:ws/*`: el usuario de `X-Portal-User`

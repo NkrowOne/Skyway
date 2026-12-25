@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prueba del ensayo de restauración (ensayo.sh) con contenedores de verdad: un
-# PostgreSQL y un Stalwart 1.x con un buzón y un mensaje. De mentira solo es
+# PostgreSQL, un Stalwart 1.x con un buzón y un mensaje, y una web. De mentira solo es
 # restic: entrega ficheros locales. El circuito con restic y con las peticiones
 # del panel está en prueba-real.sh. La CI la ejecuta en copias.yml.
 #
@@ -43,6 +43,8 @@ export IMAGEN_AUX=alpine:3.22.2
 source "$DIR/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR/ensayo.sh"
+# shellcheck source=scripts/copias/repositorios.sh
+source "$DIR/repositorios.sh"
 
 terminar() { docker rm -fv ensayo-origen >/dev/null 2>&1 || true; docker rmi -f ensayo-skyway-falso >/dev/null 2>&1 || true; limpiar_ensayo; rm -rf "$TMP"; }
 trap terminar EXIT
@@ -128,6 +130,62 @@ empezar; comprobar "Un buzón vacío no vale como ensayo" falla_con "ningún men
 empezar; comprobar "Un buzón que no existe se dice" falla_con "no está en la copia" ensayar_buzon nadie@prueba-copias.es
 manifiesto "$(volcado base postgres)" 0.15; empezar
 comprobar "La serie 0.15 se rechaza" falla_con "0.16 o 1.x" ensayar_buzon soporte@prueba-copias.es
+
+echo "== Web =="
+# La imagen «en marcha» tiene el mismo nombre que la guardada en la copia, pero
+# otro contenido: el ensayo no puede mover ese nombre.
+web_de_prueba() { # web_de_prueba <etiqueta> <orden>
+  printf 'FROM %s\nRUN mkdir /w && echo hola > /w/salud\nCMD %s\n' "busybox:stable" "$2" | docker build -q -t "$1" - >/dev/null
+}
+web_de_prueba ensayo-web-prueba:1 '["sh", "-c", "exec httpd -f -p $PORT -h /w"]'
+docker save ensayo-web-prueba:1 > "$TMP/imagen-web.tar"
+web_de_prueba ensayo-web-prueba:1 '["false"]'
+docker save ensayo-web-prueba:1 > "$TMP/imagen-que-no-arranca.tar"
+head -c 20000 "$TMP/imagen-web.tar" > "$TMP/imagen-cortada.tar"
+en_uso="$(docker image inspect -f '{{.Id}}' ensayo-web-prueba:1)"
+manifiesto_web() { # manifiesto_web <fichero> <ruta de comprobación>
+  jq -n --arg s "$1" --arg r "$2" '{elementos: [{tipo: "imagen", estado: "ok", servicio: "svc_w", imagen: "ensayo-web-prueba:1", snapshot: $s, ruta: "/imagen.tar", bytes: 1000}],
+    skyway: {inventario: {proyectos: [{servicios: [{id: "svc_w", puerto: 8123, salud: $r}]}]}}}' > "$MANIFIESTO"
+}
+manifiesto_web imagen-web.tar /salud; empezar
+comprobar "La web arranca y responde" ensayar_web svc_w
+comprobar "con su ruta y su código" bash -c '[[ "$1" == "Web svc_w arrancada desde la copia: /salud responde con HTTP 200 "* ]]' _ "$(ultimo)"
+comprobar "La imagen en uso sigue siendo la misma" test "$(docker image inspect -f '{{.Id}}' ensayo-web-prueba:1)" = "$en_uso"
+manifiesto_web imagen-web.tar /no-existe; empezar
+comprobar "Una web que no encuentra su página falla" falla_con "HTTP 404" ensayar_web svc_w
+manifiesto_web imagen-que-no-arranca.tar /salud; empezar
+comprobar "Una web que se cierra al arrancar falla" falla_con "código 1" ensayar_web svc_w
+manifiesto_web imagen-cortada.tar /salud; empezar
+comprobar "Una imagen cortada falla" falla_con "no se ha podido cargar" ensayar_web svc_w
+empezar; comprobar "Una web que no está en la copia se dice" falla_con "no tiene la imagen" ensayar_web svc_x
+limpiar_ensayo
+comprobar "No queda la imagen del ensayo" bash -c '! docker image inspect "$1" >/dev/null 2>&1' _ "$IMAGEN_WEB_ENSAYO"
+docker image rm ensayo-web-prueba:1 >/dev/null
+
+echo "== Código de una web =="
+# Dos commits: el publicado es el primero; lo que se recupera los lleva todos.
+git init -q -b main "$TMP/codigo"
+git_de_prueba() { git -C "$TMP/codigo" -c user.email=p@p -c user.name=p "$@"; }
+git_de_prueba commit -q --allow-empty -m uno; publicado="$(git_de_prueba rev-parse HEAD)"; git_de_prueba commit -q --allow-empty -m dos
+mkdir -p "$TMP/web-codigo/repositorios/Prueba" "$TMP/web-cortada/repositorios/Prueba"
+git_de_prueba bundle create --quiet "$TMP/web-codigo/repositorios/Prueba/web.bundle" --all
+head -c 150 "$TMP/web-codigo/repositorios/Prueba/web.bundle" > "$TMP/web-cortada/repositorios/Prueba/web.bundle"
+manifiesto_codigo() { # manifiesto_codigo <carpeta> <commit publicado>
+  jq -n --arg s "$1" --arg c "$2" '{elementos: [{tipo: "repositorio", estado: "ok", proyecto: "prj_w", servicio: "svc_otro", repositorio: "Prueba/web", snapshot: $s, ruta: "/repositorios/Prueba/web.bundle"}],
+    skyway: {inventario: {proyectos: [{id: "prj_w", servicios: [{id: "svc_w", repositorio: "prueba/Web", despliegue: {commit: $c}}, {id: "svc_sin", repositorio: null}]}]}}}' > "$MANIFIESTO"
+}
+manifiesto_codigo web-codigo "$publicado"; empezar
+comprobar "El código se recupera, también si lo comparte con otro servicio del proyecto" ensayar_codigo svc_w
+comprobar "con todos sus commits y el publicado" test "$(ultimo)" = "Código de prueba/Web recuperado: 2 commits, con el publicado (${publicado:0:7})."
+manifiesto_codigo web-codigo 1111111111111111111111111111111111111111; empezar
+comprobar "Si le falta el commit publicado, falla" falla_con "le falta el commit publicado (1111111)" ensayar_codigo svc_w
+manifiesto_codigo web-cortada "$publicado"; empezar
+comprobar "Un paquete cortado falla" falla_con "no se ha podido recuperar" ensayar_codigo svc_w
+empezar; comprobar "Una web cuyo código no va en la copia no falla" ensayar_codigo svc_sin
+comprobar "y se dice" test "$(ultimo)" = "La copia no lleva el código de la web svc_sin."
+manifiesto_codigo web-codigo "$publicado"; empezar
+comprobar "Una web que no arranca da el ensayo por fallido" falla_con "con el publicado" ensayar_la_web svc_w
+comprobar "y aun así se comprueba su código" test "${#ENSAYO_DETALLE[@]}" = 2
 
 echo "== Documentos =="
 # Hace de Skyway: comprueba con qué ficheros se le llama. Leer un documento de

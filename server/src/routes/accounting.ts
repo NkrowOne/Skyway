@@ -2,12 +2,17 @@ import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAdmin, requireAuth } from '../auth';
+import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
-import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
+import { retiradosPorSesion } from '../cobroretirado';
+import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
+import { finDeTrimestre, inicioDiaMadrid, inicioMesMadrid, Trimestre } from '../fechamadrid';
+import { getActividad, librosRegistro, libroXlsx, nombreDelLibro, setActividad, sumasDelLibro } from '../librosregistro';
+import { fechaValida } from '../gastos';
+import { cambiarPlazo, getRegimenIva, listarPlazos, marcarPresentado, setRegimenIva } from '../plazosfiscales';
 import { facturasDelLibro, libroRegistroCsv } from '../libroregistro';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
@@ -17,8 +22,10 @@ import {
   getStripePublishableKey,
   getStripeKeyMode,
   getStripeSecretKey,
+  getStripeTestAccounts,
   getStripeWebhookSecret,
   setBillingProfile,
+  setStripeTestAccounts,
   setSmtpSettings,
 } from '../company';
 import { mailReady } from '../correo';
@@ -57,6 +64,8 @@ const profileSchema = z.object({
   stripeSecretKey: z.string().trim().optional(),
   stripeWebhookSecret: z.string().trim().optional(),
   stripePublishableKey: z.string().trim().optional(),
+  // Con la clave de pruebas, las únicas cuentas que pueden pagar con tarjeta.
+  stripeTestAccounts: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
   // Correo saliente para enviar la factura al cliente. La contraseña se guarda
   // pero nunca se devuelve (igual que las claves de Stripe).
   smtpHost: z.string().trim().max(200).optional(),
@@ -67,6 +76,33 @@ const profileSchema = z.object({
   smtpFrom: z.union([z.string().trim().email(), z.literal('')]).optional(),
   smtpFromName: z.string().trim().max(120).optional(),
 });
+
+/** Actividad de cada asiento (val. 16 del diseño oficial). Vacía, se quita. */
+const actividadSchema = z
+  .object({
+    codigo: z.enum(['', 'A', 'B', 'C', 'D'], { errorMap: () => ({ message: 'El código de actividad es A, B, C o D.' }) }),
+    tipo: z.string().trim().regex(/^(0[1-6])?$/, 'El tipo de actividad va de 01 a 06.').default(''),
+    epigrafe: z.string().trim().regex(/^[0-9A-Z]{0,4}$/, 'El epígrafe tiene cuatro cifras como mucho, sin puntos.').default(''),
+  })
+  .strict()
+  .refine((a) => !['A', 'B'].includes(a.codigo) || a.tipo !== '', { message: 'Con el código A o B, indica también el tipo.' })
+  .refine((a) => a.codigo !== 'A' || a.tipo !== '06', { message: 'Con el código A, el tipo va de 01 a 05.' })
+  .refine((a) => a.codigo !== '' || (!a.tipo && !a.epigrafe), { message: 'Indica el código de actividad.' });
+
+const diaSchema = z.string().refine(fechaValida, 'La fecha no es válida.');
+const plazoSchema = z
+  .object({
+    desde: diaSchema.optional(),
+    hasta: diaSchema.optional(),
+    domiciliarHasta: diaSchema.nullable().optional(),
+    estadoFecha: z.enum(['oficial', 'provisional']).optional(),
+    nota: z.string().trim().max(500, 'La nota tiene 500 caracteres como mucho.').optional(),
+  })
+  .strict();
+
+/** Descarga con el nombre exacto, también con eñes y tildes. */
+const disposicion = (nombre: string): string =>
+  `attachment; filename="${nombre.normalize('NFD').replace(/[^A-Za-z0-9._ -]/g, '')}"; filename*=UTF-8''${encodeURIComponent(nombre).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
 /** Compara dos secretos sin que el tiempo de la respuesta diga cuánto coinciden. */
 function mismoSecreto(a: string, b: string): boolean {
@@ -88,6 +124,7 @@ function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: Billin
   if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
   if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
   if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
+  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) return true;
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
   if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
@@ -131,7 +168,7 @@ const DAY = 86_400_000;
  * la misma regla que aplica el corte por impago (`billingauto.ts`). Un borrador
  * no vence: todavía no se ha expedido.
  */
-function effectiveDueAt(inv: Pick<InvoiceRow, 'status' | 'issued_at' | 'due_at'>, termsDays: number): number | null {
+export function effectiveDueAt(inv: Pick<InvoiceRow, 'status' | 'issued_at' | 'due_at'>, termsDays: number): number | null {
   if (inv.status === 'draft' || inv.issued_at == null) return null;
   return inv.due_at ?? inv.issued_at + termsDays * DAY;
 }
@@ -158,6 +195,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       secretKeyMode: getStripeKeyMode(),
       hasWebhookSecret: !!getStripeWebhookSecret(),
       publishableKey: getStripePublishableKey() ?? '',
+      testAccounts: getStripeTestAccounts(),
       // La transferencia por Stripe está retirada (ver `stripe.ts`): siempre false.
       bankTransfer: false,
     },
@@ -165,7 +203,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     smtp: (() => {
       const cfg = getSmtpGuardado();
       return {
-        configured: !!getSmtpSettings(),
+        // Si se puede enviar correo, también por Mailway: es lo que miran las pantallas antes de ofrecer un envío.
+        configured: mailReady(),
         host: cfg?.host ?? '',
         port: cfg?.port ?? 587,
         secure: cfg?.secure ?? false,
@@ -190,6 +229,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
+    const sinCuenta = body.stripeTestAccounts?.find((id) => !getWorkspace(id));
+    if (sinCuenta) return reply.code(400).send({ error: `La cuenta de prueba «${sinCuenta}» no existe.` });
     const next: BillingProfile = {
       tradeName: body.tradeName ?? current.tradeName,
       companyName: body.companyName ?? current.companyName,
@@ -215,6 +256,10 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.stripeSecretKey !== undefined) guardarSecreto('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) guardarSecreto('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
+    if (body.stripeTestAccounts !== undefined) {
+      setStripeTestAccounts(body.stripeTestAccounts);
+      audit(req, 'stripe_test_accounts', { type: 'system', id: 'billing', detail: body.stripeTestAccounts.join(', ') || 'ninguna' });
+    }
     setSmtpSettings({
       host: body.smtpHost,
       port: body.smtpPort,
@@ -229,8 +274,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -252,6 +297,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnIssue: z.boolean().optional(),
         emailOnOverdue: z.boolean().optional(),
         emailOnRenewal: z.boolean().optional(),
+        emailOnPaid: z.boolean().optional(),
+        emailOnMailboxFull: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -271,6 +318,12 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     }
     if (body.emailOnRenewal === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder recordar las renovaciones a los clientes.' });
+    }
+    if (body.emailOnPaid === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder confirmar los pagos a los clientes.' });
+    }
+    if (body.emailOnMailboxFull === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
     }
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
@@ -325,7 +378,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
     const now = new Date();
     const nowMs = now.getTime();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const monthStart = inicioMesMadrid(nowMs);
     const emptyTotals = () => ({
       invoiced: 0,
       paid: 0,
@@ -471,16 +524,19 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       .safeParse(req.query ?? {});
     if (!q.success) return reply.code(400).send({ error: 'Indica el año y, si quieres, el mes.', code: 'validation' });
     const { year, month } = q.data;
-    // Mes natural en la hora del servidor, como el resto de la contabilidad.
-    const desde = new Date(year, (month ?? 1) - 1, 1).getTime();
-    const hasta = month ? new Date(year, month, 1).getTime() : new Date(year + 1, 0, 1).getTime();
+    // Mes natural en Madrid, como el libro registro.
+    const desde = inicioDiaMadrid(year, month ?? 1, 1);
+    const hasta = month && month < 12 ? inicioDiaMadrid(year, month + 1, 1) : inicioDiaMadrid(year + 1, 1, 1);
     const cobros = listStripeCobros(desde, hasta);
     const facturas = new Map(cobros.map((c) => [c.invoice_id, getInvoice(c.invoice_id)]));
-    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number }>();
+    const retirados = retiradosPorSesion(cobros.map((c) => c.session_id));
+    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number; retirado: number }>();
     for (const c of cobros) {
       const moneda = (c.currency ?? facturas.get(c.invoice_id)?.currency ?? 'EUR').toUpperCase();
-      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0 };
+      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0, retirado: 0 };
       totales.set(moneda, t);
+      // El cobro existió, y con él su comisión: lo que el banco devolvió va aparte.
+      t.retirado += retirados.get(c.session_id)?.importe_cents ?? 0;
       if (c.fee_cents === null) {
         t.sinCuadrar += 1;
         continue;
@@ -510,10 +566,101 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
           payoutArrivalAt: c.payout_arrival_at,
           payoutStatus: c.payout_status,
           cuadrado: c.fee_cents !== null,
+          // Cuándo se lo devolvió el banco al cliente (null: no lo ha hecho).
+          withdrawnAt: retirados.get(c.session_id)?.retirado_at ?? null,
         };
       }),
       totales: [...totales.values()],
     };
+  });
+
+  // Libros registro en el Excel oficial de la Agencia Tributaria: sumas y lo que
+  // conviene revisar, y la descarga. Solo lectura.
+  const periodoSchema = z.object({ year: z.coerce.number().int().min(2020).max(2100), q: z.coerce.number().int().min(1).max(4) });
+  const periodoDe = (query: unknown): { anio: number; trimestre: Trimestre } | null => {
+    const r = periodoSchema.safeParse(query ?? {});
+    return r.success ? { anio: r.data.year, trimestre: r.data.q as Trimestre } : null;
+  };
+  const SIN_PERIODO = { error: 'Indica el año y el trimestre.', code: 'validation' };
+
+  app.get('/api/accounting/libros', async (req, reply) => {
+    const p = periodoDe(req.query);
+    if (!p) return reply.code(400).send(SIN_PERIODO);
+    const l = librosRegistro(p.anio, p.trimestre);
+    return {
+      year: p.anio,
+      q: p.trimestre,
+      hasta: finDeTrimestre(p.anio, p.trimestre),
+      actividad: getActividad(),
+      emitidas: sumasDelLibro(l.emitidas, p.trimestre),
+      recibidas: sumasDelLibro(l.recibidas, p.trimestre),
+      comprobaciones: l.comprobaciones,
+    };
+  });
+
+  app.get('/api/accounting/libros.xlsx', async (req, reply) => {
+    const p = periodoDe(req.query);
+    if (!p) return reply.code(400).send(SIN_PERIODO);
+    const l = librosRegistro(p.anio, p.trimestre);
+    const fichero = await libroXlsx(l);
+    // El nombre lleva el NIF y el nombre del titular: solo va en la descarga, no en la auditoría.
+    audit(req, 'accounting_books_exported', {
+      type: 'system',
+      id: 'accounting',
+      detail: `${p.anio}, hasta el ${p.trimestre}T: ${l.emitidas.length} filas de emitidas y ${l.recibidas.length} de recibidas`,
+    });
+    reply.header('Content-Disposition', disposicion(nombreDelLibro(p.anio)));
+    reply.header('Cache-Control', 'no-store');
+    reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return fichero;
+  });
+
+  // Actividad del libro (código, tipo y epígrafe). Fuera de `RUTAS_GESTION`: se
+  // cambia con la sesión de Skyway.
+  app.get('/api/accounting/actividad', async () => ({ actividad: getActividad() }));
+  app.put('/api/accounting/actividad', { preHandler: requireSession }, async (req, reply) => {
+    const r = actividadSchema.safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa la actividad.', code: 'validation' });
+    setActividad(r.data);
+    audit(req, 'accounting_activity_updated', { type: 'system', id: 'accounting', detail: r.data.codigo ? `${r.data.codigo}${r.data.tipo} ${r.data.epigrafe}`.trim() : 'sin actividad' });
+    return { actividad: getActividad() };
+  });
+
+  // Calendario fiscal (`plazosfiscales.ts`): Skyway avisa, no presenta ni paga nada.
+  app.get('/api/accounting/plazos', async (req, reply) => {
+    const r = z.object({ year: z.coerce.number().int().min(2020).max(2100) }).safeParse(req.query ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'Indica el año.', code: 'validation' });
+    return { year: r.data.year, regimenIva: getRegimenIva(), plazos: listarPlazos(r.data.year) };
+  });
+
+  app.post('/api/accounting/plazos/:id/presentado', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const r = z.object({ presentado: z.boolean() }).strict().safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'Indica si está presentado.', code: 'validation' });
+    const plazo = marcarPresentado(id, r.data.presentado, currentUser(req)!.email);
+    if (!plazo) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
+    audit(req, r.data.presentado ? 'tax_deadline_filed' : 'tax_deadline_unfiled', { type: 'system', id: 'accounting', detail: id });
+    return { plazo };
+  });
+
+  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: solo con la sesión de Skyway.
+  app.put('/api/accounting/plazos/:id', { preHandler: requireSession }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const r = plazoSchema.safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa las fechas.', code: 'validation' });
+    const cambio = cambiarPlazo(id, r.data);
+    if (cambio === null) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
+    if (typeof cambio === 'string') return reply.code(400).send({ error: cambio, code: 'validation' });
+    audit(req, 'tax_deadline_updated', { type: 'system', id: 'accounting', detail: `${id}: ${cambio.desde} a ${cambio.hasta}` });
+    return { plazo: cambio };
+  });
+
+  app.put('/api/accounting/regimen-iva', { preHandler: requireSession }, async (req, reply) => {
+    const r = z.object({ regimen: z.enum(['trimestral', 'anual']) }).strict().safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'El régimen de IVA es trimestral o anual.', code: 'validation' });
+    setRegimenIva(r.data.regimen);
+    audit(req, 'tax_vat_period_updated', { type: 'system', id: 'accounting', detail: r.data.regimen });
+    return { regimenIva: getRegimenIva() };
   });
 
   // Exportación CSV para la contabilidad de la empresa.

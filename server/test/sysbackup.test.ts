@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { config } from '../src/config';
 import { closeDb, initDb } from '../src/db';
 import { comprobarIntegridad, ejecutarEnHilo, PlazoAgotado } from '../src/hilobase';
+import { systemBackupTick } from '../src/scheduler';
 import { createSystemBackup, limpiarCopiasAMedias, listSystemBackups, pruneSystemBackups, systemBackupDir } from '../src/sysbackup';
 
 const AHORA = new Date(2026, 11, 22, 18, 0);
@@ -52,6 +53,20 @@ it('si hace días que no hay copias, las 7 últimas se conservan aunque sean ant
   for (let d = 1; d <= 9; d++) copia(d, 4);
   pruneSystemBackups(7, 7, AHORA);
   expect(quedan()).toEqual([9, 8, 7, 6, 5, 4, 3].map((d) => `skyway-${d}-4.db`));
+});
+
+it('la retención se aplica también los días en que la copia la ha dejado una actualización', async () => {
+  for (let d = 19; d <= 21; d++) {
+    copia(d, 9);
+    copia(d, 20);
+  }
+  for (let h = 6; h <= 17; h++) copia(22, h);
+  await systemBackupTick(AHORA);
+  // Con la de las 17:00 no toca la diaria: no se añade ninguna y sobran las que no son de hoy ni la última de su día.
+  expect(quedan()).toEqual([
+    ...[17, 16, 15, 14, 13, 12, 11].map((h) => `skyway-22-${h}.db`),
+    ...[21, 20, 19].map((d) => `skyway-${d}-20.db`),
+  ]);
 });
 
 const conTmp = (): string[] => fs.readdirSync(systemBackupDir()).filter((f) => f.endsWith('.tmp'));

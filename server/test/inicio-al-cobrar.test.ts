@@ -33,6 +33,8 @@ import { issueInvoice } from '../src/routes/billing';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import type { PlanRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
+import { sincronizarQonto } from '../src/transferencias';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -569,6 +571,20 @@ describe('pedidos aceptados sin pagar', () => {
     expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
   });
 
+  it('un pedido a medida (inicio manual) sin entregar no avisa ni corta; entregado, sí', async () => {
+    const q = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(q);
+    const inv = issueInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    const wsId = getQuote(q.id)!.workspace_id!;
+    updateInvoice(inv.id, { due_at: Date.now() - 20 * DIA });
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(0);
+    const a = await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {});
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
+  });
+
   it('el abono de un pedido sin empezar no tapa otra deuda vencida de la cuenta', async () => {
     const q = await presupuesto();
     await aceptarPorEnlace(q);
@@ -605,12 +621,21 @@ describe('pedidos aceptados sin pagar', () => {
       pedidosImpagadosTick(ahora);
       expect(getQuote(q.id)!.status).toBe('accepted');
       expect(retenidos()).toHaveLength(1);
+      // Leído hace poco, pero antes de arrancar: pudo pagar con el servidor parado.
       setSetting('qontoUltimaLectura', String(ahora - 600_000));
       pedidosImpagadosTick(ahora);
-      expect(getQuote(q.id)!.status).toBe('cancelled');
+      expect(getQuote(q.id)!.status).toBe('accepted');
       expect(retenidos()).toHaveLength(0);
+      guardarClaveQonto('clave-secreta-qonto');
+      fijarFetchQontoParaPruebas(async () => new Response(JSON.stringify({ transactions: [], meta: { next_page: null } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      vi.useFakeTimers({ toFake: ['Date'], now: ahora });
+      expect((await sincronizarQonto()).error).toBeNull();
+      pedidosImpagadosTick(ahora);
+      expect(getQuote(q.id)!.status).toBe('cancelled');
     } finally {
-      for (const k of ['qontoLogin', 'qontoBankAccountId', 'qontoUltimaLectura']) setSetting(k, null);
+      vi.useRealTimers();
+      fijarFetchQontoParaPruebas(null);
+      for (const k of ['qontoLogin', 'qontoSecretKey', 'qontoBankAccountId', 'qontoUltimaLectura']) setSetting(k, null);
     }
   });
 
@@ -687,7 +712,125 @@ describe('si el inicio falla tras el cobro', () => {
   });
 });
 
+describe('recuperación automática de un inicio fallido', () => {
+  it('guarda el cobro y reintenta tras la espera sin duplicar cuotas ni trabajos', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    // Falla la segunda escritura, no la primera: la transacción de inicio
+    // tiene que devolver también la primera cuota y el producto provisional.
+    negocioRun(`CREATE TRIGGER prueba_fallo_inicio BEFORE INSERT ON workspace_subscriptions
+      WHEN NEW.workspace_id = '${wsId}' AND EXISTS (SELECT 1 FROM workspace_subscriptions WHERE workspace_id = NEW.workspace_id)
+      BEGIN SELECT RAISE(ABORT, 'fallo temporal de prueba'); END`);
+    let siguiente = 0;
+    try {
+      const r = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      const guardado = getQuote(q.id)!;
+      expect(guardado.paid_at).toBeTruthy();
+      expect(guardado.start_attempts).toBe(1);
+      expect(guardado.start_blocked).toBe(0);
+      siguiente = guardado.start_retry_at!;
+      expect(siguiente).toBeGreaterThan(Date.now());
+      expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+      // Repetir el cobro o ejecutar una pasada antes de tiempo no adelanta el trabajo.
+      await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      await quotesTick(siguiente - 1);
+      expect(getQuote(q.id)!.start_attempts).toBe(1);
+    } finally {
+      negocioRun('DROP TRIGGER prueba_fallo_inicio');
+    }
+    await quotesTick(siguiente);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(getQuote(q.id)).toMatchObject({ start_attempts: 0, start_retry_at: null, start_blocked: 0 });
+    expect(eventos(q.id, 'start_failed')).toHaveLength(1);
+    await quotesTick(siguiente + DIA);
+    await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'recurring_activated')).toHaveLength(1);
+    expect(listWorkspaceAlerts(wsId).filter((a) => a.type === 'quote_start_failed' && a.resolved_at == null)).toHaveLength(0);
+  });
+
+  it('pone un límite al fallo persistente y permite resolverlo manualmente', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    negocioRun(`CREATE TRIGGER prueba_fallo_inicio BEFORE INSERT ON workspace_subscriptions
+      WHEN NEW.workspace_id = '${wsId}' BEGIN SELECT RAISE(ABORT, 'fallo persistente de prueba'); END`);
+    try {
+      expect((await call('POST', `/api/quotes/${q.id}/paid`, admin)).status).toBe(200);
+      for (let intento = 1; intento <= 5; intento++) {
+        const actual = getQuote(q.id)!;
+        expect(actual.start_attempts).toBe(intento);
+        expect(actual.start_retry_at).not.toBeNull();
+        await quotesTick(actual.start_retry_at!);
+      }
+      expect(getQuote(q.id)).toMatchObject({ start_attempts: 6, start_retry_at: null, start_blocked: 1 });
+      expect(eventos(q.id, 'start_blocked')).toHaveLength(1);
+      expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+    } finally {
+      negocioRun('DROP TRIGGER prueba_fallo_inicio');
+    }
+    await quotesTick(Date.now() + DIA);
+    expect(iniciado(q.id).subs).toBe(0);
+    expect((await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {})).json.activated).toBe(true);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+});
+
 describe('reconciliación', () => {
+  it('respeta la versión aceptada incluso si la fila de borrador dice otro modo de inicio', async () => {
+    const automatico = await presupuesto();
+    const manual = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(automatico);
+    await aceptarPorEnlace(manual);
+    negocioRun("UPDATE quotes SET paid_at = ?, recurring_start = 'manual' WHERE id = ?", Date.now(), automatico.id);
+    negocioRun("UPDATE quotes SET paid_at = ?, recurring_start = 'on_payment' WHERE id = ?", Date.now(), manual.id);
+    await quotesTick();
+    expect(iniciado(automatico.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(iniciado(manual.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+    // Restaurar la fila artificial para las demás pruebas.
+    negocioRun("UPDATE quotes SET recurring_start = 'manual' WHERE id = ?", manual.id);
+  });
+
+  it('recupera un cobro de factura de inicio manual sin activar cuotas', async () => {
+    const q = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(q);
+    const factura = getQuote(q.id)!.deposit_invoice_id!;
+    // Simula un corte entre persistir el cobro y notificar al presupuesto.
+    updateInvoice(factura, { status: 'paid', paid_at: Date.now() });
+    expect(getQuote(q.id)!.paid_at).toBeNull();
+    await quotesTick();
+    expect(getQuote(q.id)!.paid_at).toBeTruthy();
+    expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+  });
+
+  it('un lote grande de presupuestos no elegibles no bloquea la recuperación de uno cobrado', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const actual = getQuote(q.id)!;
+    const viejo = (actual.accepted_at ?? Date.now()) - DIA;
+    // Simula pedidos históricos. Los impagados tienen una factura, los
+    // manuales ya están cobrados y los de solo pago único no activan nada.
+    // Los tres grupos deben quedar fuera del límite de 200.
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 240)
+      INSERT INTO quotes (id, number, status, workspace_id, customer_name, title, recurring_start, lines, accepted_at, paid_at, deposit_invoice_id, created_at, updated_at)
+      SELECT 'prueba_lote_' || i, 'PRUEBA-LOTE-' || i, 'accepted', ?, 'Cliente ficticio', 'Prueba',
+        CASE WHEN i % 3 = 0 THEN 'manual' ELSE 'on_payment' END,
+        CASE WHEN i % 3 = 1 THEN '[]' ELSE ? END,
+        ?, CASE WHEN i % 3 = 2 THEN NULL ELSE ? END,
+        CASE WHEN i % 3 = 2 THEN ? ELSE NULL END, ?, ? FROM n`,
+      actual.workspace_id, actual.lines, viejo, viejo, actual.deposit_invoice_id, viejo, viejo);
+    try {
+      negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), q.id);
+      await quotesTick();
+      expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+      expect(negocioAll("SELECT id FROM quotes WHERE id LIKE 'prueba_lote_%' AND recurring_activated_at IS NOT NULL")).toHaveLength(0);
+    } finally {
+      negocioRun("DELETE FROM quotes WHERE id LIKE 'prueba_lote_%'");
+    }
+  });
+
   it('cobrado sin iniciar (reinicio entre el cobro y el inicio): el tick lo inicia', async () => {
     const q = await presupuesto();
     await aceptarPorEnlace(q);
@@ -697,5 +840,62 @@ describe('reconciliación', () => {
     await quotesTick();
     expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
     expect((await detalle(q.id)).recurringActivatedAt).toBeTruthy();
+  });
+});
+
+describe('Integración: moneda incompatible no bloquea la recuperación de cobros válidos',()=>{
+  it('más de 200 discrepancias no ocupan la cola; se anotan sin atribuir cobro',async()=>{
+    const q=await presupuesto();await aceptarPorEnlace(q);
+    const actual=getQuote(q.id)!;
+    const viejo=(actual.accepted_at??Date.now())-DIA;
+    updateInvoice(actual.deposit_invoice_id!,{status:'paid',paid_at:Date.now()});
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+      INSERT INTO workspace_invoices (id,workspace_id,period_start,period_end,status,currency,subtotal_cents,total_cents,paid_at,created_at)
+      SELECT 'int_moneda_inv_'||i,?,i,i,'paid','USD',10,10,?,? FROM n`,actual.workspace_id,viejo,viejo);
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+      INSERT INTO quotes (id,number,status,workspace_id,customer_name,title,currency,recurring_start,lines,accepted_at,deposit_invoice_id,created_at,updated_at)
+      SELECT 'int_moneda_quote_'||i,'PRUEBA-MONEDA-'||i,'accepted',?,'Ficticio','Prueba','EUR','on_payment',?,?,'int_moneda_inv_'||i,?,? FROM n`,actual.workspace_id,actual.lines,viejo,viejo,viejo);
+    try{
+      await quotesTick();
+      expect(getQuote(q.id)?.paid_at).not.toBeNull();
+      expect(iniciado(q.id)).toEqual({subs:2,jobs:1,planId:plan.id});
+      expect(negocioAll("SELECT id FROM quotes WHERE id LIKE 'int_moneda_quote_%' AND (paid_at IS NOT NULL OR recurring_activated_at IS NOT NULL)")).toHaveLength(0);
+      await quotesTick();
+      const avisos=negocioAll("SELECT id FROM alerts WHERE type='quote_paid_invoice_mismatch' AND message LIKE '%PRUEBA-MONEDA-%' AND resolved_at IS NULL");
+      expect(avisos).toHaveLength(205);
+      await quotesTick();
+      expect(negocioAll("SELECT id FROM alerts WHERE type='quote_paid_invoice_mismatch' AND message LIKE '%PRUEBA-MONEDA-%' AND resolved_at IS NULL")).toHaveLength(205);
+    }finally{
+      negocioRun("DELETE FROM quotes WHERE id LIKE 'int_moneda_quote_%'");
+      negocioRun("DELETE FROM workspace_invoices WHERE id LIKE 'int_moneda_inv_%'");
+    }
+  });
+});
+
+
+describe('con el borrador de la factura del pago eliminado', () => {
+  const eliminarBorrador = async (q: Json) => {
+    const { depositInvoiceId } = await detalle(q.id);
+    const r = await app.inject({ method: 'DELETE', url: `/api/invoices/${depositInvoiceId}`, headers: admin });
+    expect(r.statusCode, r.body).toBe(200);
+  };
+
+  it('registrar el cobro inicia las cuotas y los servicios', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await eliminarBorrador(q);
+    const r = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.recurringActivatedAt).toBeTruthy();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+
+  it('cobrado sin iniciar y sin factura: el tick lo inicia', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await eliminarBorrador(q);
+    negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), q.id);
+    await quotesTick();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
   });
 });

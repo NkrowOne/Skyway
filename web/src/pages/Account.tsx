@@ -8,6 +8,7 @@ import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, useToast } 
 import { ApiToken, Me, Passkey } from '../types';
 import { fmtDate, timeAgo } from '../utils';
 import { passkeysSupported, registerPasskey } from '../webauthn';
+import { EnLinea } from '../components/listas';
 
 export default function AccountPage() {
   const toast = useToast();
@@ -145,8 +146,15 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{p.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    dominio <span className="font-mono">{p.rp_id}</span> · creada {timeAgo(p.created_at)}
-                    {p.last_used_at ? ` · último uso ${timeAgo(p.last_used_at)}` : ' · sin usar'}
+                    <EnLinea
+                      datos={[
+                        <>
+                          dominio <span className="font-mono">{p.rp_id}</span>
+                        </>,
+                        `creada ${timeAgo(p.created_at)}`,
+                        p.last_used_at ? `último uso: ${timeAgo(p.last_used_at)}` : 'sin uso',
+                      ]}
+                    />
                   </p>
                 </div>
                 <button
@@ -162,8 +170,7 @@ export default function AccountPage() {
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Cada passkey queda vinculada al dominio en el que se creó (por ejemplo, <span className="font-mono">localhost</span> mediante túnel SSH,
-          o el dominio público). Si cambias de dominio, registra una nueva desde él.
+          Cada passkey solo sirve en el dominio donde se creó. Si cambias de dominio, registra una nueva desde él.
         </p>
       </Section>
 
@@ -200,9 +207,14 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{t.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    <span className="font-mono">{t.prefix}…</span> · creado {timeAgo(t.created_at)}
-                    {t.last_used_at ? ` · último uso ${timeAgo(t.last_used_at)}` : ' · sin usar'}
-                    {t.expires_at ? ` · caduca el ${fmtDate(t.expires_at)}` : ''}
+                    <EnLinea
+                      datos={[
+                        <span className="font-mono">{t.prefix}…</span>,
+                        `creado ${timeAgo(t.created_at)}`,
+                        t.last_used_at ? `último uso: ${timeAgo(t.last_used_at)}` : 'sin uso',
+                        t.expires_at && `caduca el ${fmtDate(t.expires_at)}`,
+                      ]}
+                    />
                   </p>
                 </div>
                 <button
@@ -313,7 +325,7 @@ export default function AccountPage() {
             }}
           >
             <div className="flex flex-col gap-3">
-              <Field label="Nombre" hint="Quién lo utiliza: «Agente», «CI de GitHub»">
+              <Field label="Nombre" hint="Persona o herramienta que lo utiliza: «Agente», «CI de GitHub»">
                 <input className="input" value={tokName} onChange={(e) => setTokName(e.target.value)} maxLength={60} autoFocus />
               </Field>
               <Field label="Caducidad en días" hint="Si se deja vacío, el token no caduca">

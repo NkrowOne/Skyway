@@ -18,6 +18,8 @@ import { triggerDeploy } from './deploy/deployer';
 import { apiHeadSha, parseGithubSlug } from './github/client';
 import { resolveGitToken } from './github/resolve';
 import { dockerAvailable } from './docker/client';
+import { enOtroServidor } from './enotroservidor';
+import { siActivo } from './esperavigia';
 import { markManualAction } from './monitor';
 import { GitConfig, ProjectRow } from './types';
 import { pooled } from './util';
@@ -107,7 +109,7 @@ export interface AutoDeployStatus {
   lastSeenSha: string | null;
 }
 
-/** Estado del sondeo de un servicio, para Ajustes → Despliegue automático. */
+/** Estado del sondeo de un servicio, para Ajustes del servicio → Despliegue automático. */
 export function autoDeployStatus(serviceId: string): AutoDeployStatus {
   const row = getAutoDeployState(serviceId);
   return {
@@ -157,10 +159,9 @@ function noteFailure(t: PollTarget, reason: string): void {
     type: AUTODEPLOY_ALERT_TYPE,
     serviceId: t.id,
     title: `Despliegue automático sin funcionar: ${t.name}`,
-    message: `Hace ${minutos} minutos que Skyway no puede consultar la rama «${t.branch}» de ${t.repoUrl}: los push no se despliegan. Último error: ${reason}`,
+    message: `Hace ${minutos} minutos que Skyway no puede leer la rama «${t.branch}» de ${t.repoUrl}: los cambios nuevos no se publican. Último error: ${reason}`,
     explanation:
-      'Causas habituales: el token de GitHub ha caducado o se ha revocado, la GitHub App ya no tiene acceso al repositorio ' +
-      '(revisa los repositorios de la instalación en GitHub), o la rama se ha renombrado o eliminado (corrígela en Ajustes del servicio).',
+      'Comprueba que la cuenta de GitHub del proyecto sigue conectada y tiene acceso al repositorio. Si la rama ha cambiado de nombre, corrígela en Ajustes del servicio.',
     dedupe: true,
   });
 }
@@ -177,11 +178,15 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const projects = listProjects();
   const servicesByProject = listServicesForProjects(projects.map((p) => p.id));
   for (const project of projects) {
+    const fuera = enOtroServidor(project.id) !== null;
     for (const service of servicesByProject.get(project.id) ?? []) {
       if (service.type !== 'git') continue;
       const cfg = service.config as GitConfig;
       if (cfg.autoDeploy === false) continue;
       active.add(service.id);
+      // Lo atiende otro servidor: no se consulta, pero se conserva su último
+      // commit. Si vuelve, se despliega lo que haya cambiado entretanto.
+      if (fuera) continue;
       targets.push({
         id: service.id,
         name: service.name,
@@ -296,7 +301,7 @@ export function startAutoDeploy(log: { warn: (msg: string) => void }): void {
       if (!running) {
         running = true;
         try {
-          await tick(log);
+          await siActivo(() => tick(log));
         } catch (err: any) {
           log.warn(`autodeploy: ${err?.message || err}`);
         } finally {

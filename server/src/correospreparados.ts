@@ -6,13 +6,14 @@
  *   remitente, destinatario, contenido y PDF): sale exactamente lo revisado.
  * - Un solo uso. El estado cambia en la base antes de llamar a Mailway, y ni un
  *   fallo ni un resultado dudoso permiten repetir: se prepara otro.
- * - El remitente es siempre el buzón conectado en Ajustes → «Correo a clientes»;
+ * - El remitente es siempre el buzón conectado en Ajustes → «Correo saliente»;
  *   sin respaldo por SMTP, que cambiaría el remitente.
  * - El texto y el PDF van cifrados (`correos.key`) y se borran a los 30 días.
  */
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
-import { BrandMail, EMAIL_RE, MensajeDeMarca, montarBrandMail, sendBrandMail } from './brandmail';
+import { BrandMail, EMAIL_RE, montarBrandMail, sendBrandMail } from './brandmail';
+import { htmlDeVista } from './respuestamarca';
 import { getMailTransport, getMailwaySender } from './correo';
 import { negocioAll, negocioGet, negocioRun, transaction } from './db';
 
@@ -85,7 +86,7 @@ const contexto = (id: string, parte: 'contenido' | 'pdf'): string => `correo:${i
 function remitente(): string {
   const m = getMailwaySender();
   if (getMailTransport() !== 'mailway' || !m.connected || !m.senderEmail) {
-    throw new CorreoPreparadoError(409, 'mailway_not_connected', 'Conecta antes un buzón de Mailway en Ajustes → «Correo a clientes».');
+    throw new CorreoPreparadoError(409, 'mailway_not_connected', 'Conecta antes un buzón de Mailway en Ajustes → «Correo saliente».');
   }
   return m.senderEmail;
 }
@@ -149,6 +150,9 @@ export async function prepararCorreo(
   return vista(fila(id));
 }
 
+/** Cómo va uno, sin abrir su contenido. */
+export const estadoCorreoPreparado = (id: string): CorreoPreparadoVista => vista(fila(id));
+
 /** Lee y descifra el correo, y comprueba que sigue siendo el que se aprobó. */
 async function abrir(f: Fila): Promise<{ de: string; mensaje: BrandMail; pdf: Buffer | null }> {
   if (f.vaciado_at !== null) throw new CorreoPreparadoError(410, 'expired', 'El contenido de este correo ya se ha eliminado.');
@@ -181,15 +185,11 @@ async function abrir(f: Fila): Promise<{ de: string; mensaje: BrandMail; pdf: Bu
   };
 }
 
-/** Las imágenes de la marca, dentro del propio HTML: la vista previa no pide nada a la red. */
-const conImagenes = (m: MensajeDeMarca): string =>
-  m.imagenes.reduce((html, i) => html.replaceAll(`cid:${i.cid}`, `data:image/png;base64,${i.content.toString('base64')}`), m.html);
-
 export async function verCorreoPreparado(id: string): Promise<CorreoPreparadoVista & { de: string; asunto: string; html: string; texto: string }> {
   const f = fila(id);
   const { de, mensaje } = await abrir(f);
   const m = montarBrandMail(mensaje);
-  return { ...vista(f), de, asunto: m.asunto, html: conImagenes(m), texto: m.text };
+  return { ...vista(f), de, asunto: m.asunto, html: htmlDeVista(m), texto: m.text };
 }
 
 export async function pdfDeCorreoPreparado(id: string): Promise<{ nombre: string; datos: Buffer }> {

@@ -15,7 +15,10 @@
 import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
+import { enOtroServidor } from './enotroservidor';
+import { FICHA_SIN_WEB, tituloDe } from './paginaerror';
 import { ProjectRow, ServiceRow } from './types';
+import { recortarTexto } from './util';
 
 /** Claves de Ajustes. El token y el de Traefik son secretos: solo se leen aquí. */
 export const MAILWAY_SETTING = {
@@ -37,6 +40,8 @@ export const MAILWAY_SETTING = {
   previousHosts: 'mailway.previousHosts',
   /** Nombres de marca blanca de todos los clientes, en cualquier estado (última lista buena, JSON). */
   whitelabelHosts: 'mailway.whitelabelHosts',
+  /** `no`: la cuenta Nubimio de ese Mailway la lleva otro Skyway (ver `cuentanubimio.ts`). */
+  cuenta: 'mailway.cuenta',
 } as const;
 
 /**
@@ -84,7 +89,7 @@ export function acceptedClientRefs(project: Pick<ProjectRow, 'id' | 'workspace_i
  */
 export function mailwayClientName(name: string, prefijo: 'Cuenta' | 'Proyecto'): string {
   const n = name.trim();
-  return (n.length >= 2 ? n : `${prefijo} ${n}`.trim()).slice(0, 80).trim();
+  return recortarTexto(n.length >= 2 ? n : `${prefijo} ${n}`.trim(), 80).trim();
 }
 
 /**
@@ -115,9 +120,10 @@ export class MailwayError extends Error {
 }
 
 /**
- * «No existe», dicho por Mailway. Con Mailway parado se prueba la dirección
- * pública y Traefik también contesta 404, pero en texto y sin `code`: eso no
- * dice nada del cliente ni del dominio y nunca puede darse por borrado.
+ * «No existe», dicho por Mailway, que siempre envía `code`. Con Mailway
+ * detenido, en su dirección pública contesta Traefik con otro 404
+ * (`parseResponse`): eso no dice nada del cliente ni del dominio y nunca puede
+ * darse por borrado.
  */
 export function noExisteEnMailway(err: unknown): boolean {
   return err instanceof MailwayError && err.status === 404 && err.code !== null;
@@ -172,6 +178,13 @@ export interface MailwayInfo {
     webmailAutomatico?: boolean;
     /** Admite los enlaces de bienvenida del cliente (`/api/clients/:id/invites`). */
     invites?: boolean;
+    /** Da la prueba de propiedad de un dominio antes de crearlo (`propiedadPrevia`). */
+    propiedadPrevia?: boolean;
+    /**
+     * Esa prueba, con el cliente, da un TXT que solo vale para él. Skyway lo pide
+     * siempre: un Mailway anterior ignora los dos campos y da el del dominio.
+     */
+    propiedadPorCliente?: boolean;
     appPasswordInvalidation?: boolean;
     /** Cambio de dominio de un cliente (`/api/domain-migrations`) y usuario del motor en los buzones. */
     domainMigrations?: boolean;
@@ -185,13 +198,29 @@ export interface MailwayInfo {
      * en texto en lugar del logotipo (`correo.ts`).
      */
     inlineImages?: boolean;
+    /** `PATCH /api/clients/:id` admite `receptionClosed`: ver `setClientReceptionClosed`. */
+    receptionClosed?: boolean;
     /**
      * Quien administra un cliente enlazado a Skyway accede a Mailway solo con
      * su cuenta Nubimio: los enlaces de bienvenida ya no hacen falta y Mailway
      * los rechaza con `nubimio_account_required`.
      */
     cuentaNubimioObligatoria?: boolean;
+    /** Informa de cuándo deja de estar en sus ficheros lo eliminado (Mailway 1.17+): ver `borradoreal.ts`. */
+    borradoReal?: boolean;
+    /** `PATCH /api/clients/:id` admite `buzonesContratados`: ver `buzonescontratados.ts`. */
+    buzonesContratados?: boolean;
+    /** El alta idempotente del cliente admite el límite de buzones en la creación. */
+    buzonesContratadosEnAlta?: boolean;
+    /** Mailway informa de la aplicación pendiente del estado en el motor. */
+    suspensionPending?: boolean;
   };
+  /** Solo para la administración y desde Mailway 1.17; fechas en milisegundos. */
+  borradoReal?: {
+    correo?: { pendiente: boolean; inicioAt: number | null; terminadoAt: number | null; motoresAnteriores: number | null };
+    webmail?: { pendiente: boolean; limpioAt: number | null };
+    bases?: { limpiasAt: number | null };
+  } | null;
   /** API del motor de correo con la que trabaja Mailway; ausente en versiones anteriores. */
   engine?: { api?: 'rest015' | 'jmap016' | 'demo' | null } | null;
   traefik?: { configPath: string; token: string } | null;
@@ -215,8 +244,11 @@ export interface MailwayClient {
   contactEmail?: string;
   planId?: string;
   suspended: boolean;
+  suspensionPending?: boolean;
   externalRef?: string | null;
   createdAt?: number;
+  /** Buzones que paga, si los contrata por unidades; null = manda el plan. Ausente en un Mailway que no lo tiene. */
+  buzonesContratados?: number | null;
 }
 
 export interface MailwayDnsCheck {
@@ -296,6 +328,8 @@ export interface MailwayMailbox {
   status: 'active' | 'suspended';
   createdAt?: number;
   usedBytes?: number | null;
+  /** Cuándo lo configuró su titular; solo en `listClientMailboxes` (el resumen no lo lleva). */
+  configuredAt?: number | null;
   /**
    * Usuario con el que se entra (Mailway 1.3+). Tras pasar a un dominio nuevo
    * sigue siendo la dirección anterior hasta «Actualizar mis dispositivos»
@@ -509,7 +543,8 @@ export function hostOf(url: string | null | undefined): string | null {
  * dentro evita salir a internet y volver a entrar por Traefik en cada petición.
  * El proyecto de Mailway es de la plataforma: sus servicios siguen en
  * `skyway-edge` aunque los demás proyectos tengan su propia red de borde
- * (`redDeBordeDeseada` en redesborde.ts).
+ * (`redDeBordeDeseada` en redesborde.ts). Con el correo en otro servidor no hay
+ * dirección interna: lo que quede aquí es la copia parada.
  */
 export function internalPanelUrl(serviceId: string | null): string | null {
   if (!serviceId) return null;
@@ -520,8 +555,14 @@ export function internalPanelUrl(serviceId: string | null): string | null {
   const port = Number(cfg.port);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
   const project = getProject(service.project_id);
-  if (!project) return null;
+  if (!project || enOtroServidor(project.id)) return null;
   return `http://${containerName(project, service)}:${port}`;
+}
+
+/** El correo se ha trasladado a otro servidor (`docs/MUDANZA.md`): este lo sigue gobernando por su URL pública. */
+export function correoEnOtroServidor(): boolean {
+  const project = mailwayProject();
+  return !!project && enOtroServidor(project.id) !== null;
 }
 
 /**
@@ -649,6 +690,17 @@ export function mailwayCurrentHosts(cfg: MailwayConfig = readMailwayConfig()): s
 }
 
 /**
+ * Los nombres en los que Mailway sirve una web en este servidor: el de la URL
+ * configurada y los de las reglas de Traefik de sus contenedores. Sin el
+ * servidor de correo cuando no tiene web: quien lo abra en un navegador no
+ * espera ninguna.
+ */
+export function mailwayWebHosts(cfg: MailwayConfig = readMailwayConfig()): string[] {
+  const base = hostOf(cfg.baseUrl);
+  return [...new Set([...(base ? [base] : []), ...hostsGuardados(MAILWAY_SETTING.containerHosts)])];
+}
+
+/**
  * Hosts públicos de la instancia de Mailway: el de la URL configurada, los que
  * anunció Mailway (panel, webmail y servidor de correo), los de las reglas de
  * Traefik de sus contenedores y los que fueron suyos y el administrador aún no
@@ -660,7 +712,7 @@ export function mailwayReservedHosts(cfg: MailwayConfig = readMailwayConfig()): 
   return [...new Set([...mailwayCurrentHosts(cfg), ...anterioresGuardados().map((x) => x.host)])];
 }
 
-/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo. */
+/** Nombres anteriores aún reservados (sin los que vuelven a ser actuales), para Ajustes → Correo (Mailway). */
 export function mailwayPreviousHosts(): MailwayPreviousHost[] {
   const actuales = new Set(mailwayCurrentHosts());
   return anterioresGuardados().filter((x) => !actuales.has(x.host));
@@ -840,6 +892,15 @@ async function parseResponse<T>(res: Response, credencial: string, texto = false
   const obj = (body && typeof body === 'object' ? body : {}) as { error?: unknown; code?: unknown };
   const mensaje = typeof obj.error === 'string' && obj.error.trim() ? obj.error.trim() : null;
   const code = typeof obj.code === 'string' ? obj.code : null;
+  if (res.status === 404 && code === null && (body === undefined || mensaje === tituloDe(FICHA_SIN_WEB))) {
+    // Con Mailway detenido, en su dirección pública contesta Traefik: su texto
+    // o la página de error de Skyway, que aquí llega en JSON. No es Mailway
+    // diciendo que algo no existe: no ha llegado a contestar.
+    throw new MailwayError(
+      'network',
+      'Mailway no responde en este momento. Inténtalo de nuevo en unos segundos. Si el error continúa, comprueba la dirección en Ajustes → Correo (Mailway).',
+    );
+  }
   if (res.status >= 300 && res.status < 400) {
     const destino = res.headers.get('location');
     throw new MailwayError(
@@ -956,6 +1017,7 @@ export async function ensureClient(input: {
   name: string;
   contactEmail?: string;
   planId?: string;
+  buzonesContratados?: number | null;
 }): Promise<{ client: MailwayClient; created: boolean }> {
   return mailwayFetch('/api/integrations/clients/ensure', { method: 'POST', body: input });
 }
@@ -1047,16 +1109,39 @@ export async function renameClient(clientId: string, name: string): Promise<void
  * para que quien llama lo vuelva a intentar más tarde.
  */
 export async function setClientSuspended(clientId: string, suspended: boolean): Promise<void> {
-  const res = await mailwayFetch<{ client?: { id?: unknown; suspended?: unknown }; suspension?: { failed?: { email?: string }[] } }>(
+  const res = await mailwayFetch<{ client?: { id?: unknown; suspended?: unknown; suspensionPending?: unknown }; suspension?: { failed?: { email?: string }[] } }>(
     `/api/clients/${enc(clientId)}`,
     { method: 'PATCH', body: { suspended } },
   );
   if (!res.client || res.client.id !== clientId) {
     throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente que se ha suspendido o reactivado.', 502);
   }
+  if (res.client.suspended !== suspended || res.client.suspensionPending === true) {
+    throw new MailwayError('http', 'Mailway todavía no ha confirmado el cambio de suspensión en el motor.', 502);
+  }
   const fallidos = Array.isArray(res.suspension?.failed) ? res.suspension!.failed : [];
   if (fallidos.length > 0) {
     throw new MailwayError('http', `Mailway no ha podido aplicar el cambio a ${fallidos.length === 1 ? '1 buzón' : `${fallidos.length} buzones`} en el motor.`, 502);
+  }
+}
+
+/**
+ * Con el cliente suspendido, sus buzones rechazan el correo que llega y quien
+ * escribe recibe el error, o vuelven a recibirlo. Solo en un Mailway que lo
+ * declare (`features.receptionClosed`): uno anterior respondería bien sin hacer
+ * nada. No se da por hecho hasta confirmar el estado del motor; si falla,
+ * Mailway también lo reintenta, y Skyway conserva su tarea pendiente.
+ */
+export async function setClientReceptionClosed(clientId: string, closed: boolean): Promise<void> {
+  if ((await getInfo()).features?.receptionClosed !== true) {
+    if (!closed) return; // nunca se cerró
+    throw new MailwayError('http', 'Esta versión de Mailway no permite cerrar la recepción de correo. Hay que actualizarla.', 502);
+  }
+  const res = await mailwayFetch<{ client?: { id?: unknown; receptionClosedAt?: unknown }; reception?: { applied?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
+  const at = res.client?.receptionClosedAt;
+  const estadoCorrecto = closed ? typeof at === 'number' && Number.isFinite(at) : at === null;
+  if (res.client?.id !== clientId || !estadoCorrecto || res.reception?.applied !== true) {
+    throw new MailwayError('http', `Mailway no ha confirmado que la recepción de correo esté ${closed ? 'cerrada' : 'abierta'}.`, 502);
   }
 }
 
@@ -1076,6 +1161,20 @@ export async function getSummary(clientId: string, opts: { timeoutMs?: number } 
     connection: res.connection,
     webmailDomains: Array.isArray(res.webmailDomains) ? res.webmailDomains : null,
   };
+}
+
+/** Dominios de un cliente, con lo último que Mailway ha medido de su correo. */
+export async function listClientDomains(clientId: string): Promise<MailwayDomain[]> {
+  const res = await mailwayFetch<{ domains?: MailwayDomain[] }>(`/api/domains?clientId=${enc(clientId)}`);
+  if (!Array.isArray(res.domains)) throw new MailwayError('http', 'La respuesta de Mailway no es válida: faltan los dominios.');
+  return res.domains;
+}
+
+/** Buzones de un cliente, con su fecha de configuración. */
+export async function listClientMailboxes(clientId: string): Promise<MailwayMailbox[]> {
+  const res = await mailwayFetch<{ mailboxes?: MailwayMailbox[] }>(`/api/mailboxes?clientId=${enc(clientId)}`);
+  if (!Array.isArray(res.mailboxes)) throw new MailwayError('http', 'La respuesta de Mailway no es válida: faltan los buzones.');
+  return res.mailboxes;
 }
 
 /** Forma mínima de una dirección de correo (la validación de verdad la hacen el formulario y Mailway). */
@@ -1120,6 +1219,21 @@ export interface MailwayCreatedDomain {
  * con `soloCliente`: el alta nunca escribe en las zonas de Cloudflare del
  * operador, ni aunque Mailway decidiera aplicar el DNS por su cuenta.
  */
+/**
+ * El TXT con el que ese cliente demuestra que un dominio sin dar de alta es suyo,
+ * y si ya está publicado. No crea nada: un dominio creado es local para el motor
+ * de correo aunque nadie haya demostrado que es suyo, y el correo dirigido a él
+ * dejaría de salir. El TXT es propio del cliente: el que dejó publicado quien se
+ * fue no sirve a otro.
+ */
+export async function propiedadPrevia(domain: string, clientId: string): Promise<{ record: { type: string; name: string; content: string }; verified: boolean }> {
+  const r = await mailwayFetch<{ record?: { type: string; name: string; content: string }; verified?: boolean | null }>(
+    `/api/integrations/propiedad?domain=${enc(domain)}&clientId=${enc(clientId)}`,
+  );
+  if (!r?.record?.name || !r.record.content) throw new MailwayError('http', 'La respuesta de Mailway no es válida: falta la prueba de propiedad del dominio.', 502);
+  return { record: r.record, verified: r.verified === true };
+}
+
 export async function createDomain(
   clientId: string,
   domain: string,
@@ -1127,7 +1241,8 @@ export async function createDomain(
 ): Promise<MailwayCreatedDomain> {
   const res = await mailwayFetch<{ domain: MailwayDomain; cloudflare?: Partial<MailwayAutoDnsResult> | null; cloudflareReason?: unknown }>(
     `/api/domains${cloudflareQuery(opts.soloCliente)}`,
-    { method: 'POST', body: { domain, clientId, autoDns: !!opts.autoDns } },
+    // `propiedadPorCliente`: el dominio se queda con el TXT que ya ha dado `propiedadPrevia`.
+    { method: 'POST', body: { domain, clientId, autoDns: !!opts.autoDns, propiedadPorCliente: true } },
   );
   const cf = res.cloudflare && typeof res.cloudflare === 'object' ? res.cloudflare : null;
   return {
@@ -1447,7 +1562,7 @@ export function appendWebRecords(
     if (!ip) {
       lines.push(
         `;  No se incluyen (${hosts.join(', ')}): no hay IP pública del servidor configurada en`,
-        ';  Skyway (Ajustes → IP pública del servidor). Configúrala y vuelve a descargar el fichero.',
+        ';  Skyway (Ajustes → Dominios y TLS). Configúrala y vuelve a descargar el fichero.',
       );
     } else {
       lines.push(

@@ -34,6 +34,7 @@ const DOBLES: Record<string, string[]> = {
     '  "compose version") echo "Docker Compose version v2.29.7"; exit 0;;',
     // Con el panel parado, la copia de la base va con la imagen nueva (compose run).
     '  "compose run") if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then exit 1; fi; echo "skyway-2026-10-09T02-00-00.db"; exit 0;;',
+    '  "version --format") echo "${FALSO_DOCKER:-28.5.1}"; exit 0;;',
     '  "compose build") if [ -n "${FALSO_BUILD_FALLA:-}" ]; then echo "fallo simulado del build" >&2; exit 1; fi; exit 0;;',
     '  "compose up")',
     '    ups=$((ups + 1)); echo "$ups" > "$e/ups"',
@@ -105,8 +106,17 @@ const DOBLES: Record<string, string[]> = {
     'esac',
     'case "${@: -1}" in',
     '  */api/health) printf \'{"ok":true,"version":"%s"}\' "$desplegada";;',
+    // Traefik por su IPv6: contesta 404, porque no se le pide ninguna web.
+    '  "https://["*) if [ -n "${FALSO_IPV6_MUDA:-}" ]; then exit 7; fi; printf 404;;',
     '  *) exit 22;;',
     'esac',
+  ],
+  ip: [
+    'if [ "$2" = route ]; then echo "default via fe80::1 dev eth0 proto ${FALSO_RUTA_IPV6:-static} metric 1024"; exit 0; fi',
+    'if [ -n "${FALSO_IPV6_AUTOMATICA:-}" ]; then echo "2: eth0 inet6 2001:db8::5/64 scope global dynamic mngtmpaddr"; exit 0; fi',
+    'if [ -n "${FALSO_SIN_IPV6:-}" ]; then echo "2: eth0 inet6 fd00::5/64 scope global"; exit 0; fi',
+    'echo "2: eth0    inet6 2001:db8::aa/64 scope global temporary dynamic"',
+    'echo "2: eth0    inet6 2001:db8::5/64 scope global"',
   ],
   systemctl: [
     'printf \'systemctl %s\\n\' "$*" >> "$FALSO_DIR/llamadas"',
@@ -797,12 +807,16 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     PARCHES_INTENTOS: '2',
     PARCHES_PAUSA: '0',
     PARCHES_APAGADO: '0',
+    PARCHES_ESTADO_COPIAS: path.join(raiz, 'estado-copias.json'),
+    PARCHES_MARCA_AVISO: path.join(raiz, 'parches/avisado'),
     ...extra,
   });
-  const reiniciar = (extra: Record<string, string> = {}) => {
-    const r = spawnSync('bash', [REINICIAR], { env: entornoReinicio(extra), encoding: 'utf8', timeout: 30_000 });
+  const lanzar = (modo: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSync('bash', [REINICIAR, ...modo], { env: entornoReinicio(extra), encoding: 'utf8', timeout: 30_000 });
     return { code: r.status, salida: r.stderr };
   };
+  const reiniciar = (extra: Record<string, string> = {}) => lanzar(['ahora'], extra);
+  const haceMinutos = (m: number) => enTiempo(-m).replace(/\.\d{3}Z$/, 'Z');
   const reiniciado = () => llamadas().includes('systemctl reboot');
 
   beforeEach(() => {
@@ -823,12 +837,56 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     );
   });
 
-  it('reinicia y avisa solo si un parche lo exige', () => {
+  // El 23-12-2026 el servidor se reinició de madrugada por un parche y no volvió a arrancar.
+  it('cada noche solo avisa de que un parche exige reiniciar, una vez por semana', () => {
+    const marca = path.join(raiz, 'parches/avisado');
+    for (let i = 0; i < 2; i++) expect(lanzar([]).code).toBe(0);
+    expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('sudo skyway reiniciar servidor') }]);
+    const hace8dias = Date.now() / 1000 - 8 * 86_400;
+    fs.utimesSync(marca, hace8dias, hace8dias);
+    lanzar([]);
+    expect(avisos()).toHaveLength(2);
+    // Tras reiniciar, el próximo parche vuelve a avisar desde el principio.
     fs.rmSync(path.join(raiz, 'reboot-required'));
-    expect(reiniciar().code).toBe(0);
+    expect(lanzar([]).salida).toContain('Ningún parche exige reiniciar');
+    expect(fs.existsSync(marca)).toBe(false);
+    expect(llamadas().filter((l) => /reboot|systemd-run/.test(l))).toEqual([]);
+    expect(lanzar(['otra']).code).toBe(1);
+  });
+
+  it('pedirlo exige una copia completa reciente y lo deja programado, sin apagar nada todavía', () => {
+    const copias = (estadoCopias: unknown) => fs.writeFileSync(path.join(raiz, 'estado-copias.json'), JSON.stringify(estadoCopias));
+    const programados = () => llamadas().filter((l) => l.startsWith('systemd-run'));
+    fs.writeFileSync(path.join(raiz, 'bin/systemd-run'), '#!/usr/bin/env bash\nprintf \'systemd-run %s\\n\' "$*" >> "$FALSO_DIR/llamadas"\nexit "${FALSO_PROGRAMAR:-0}"\n', { mode: 0o755 });
+    const completa = { alcance: 'todo', resultado: 'correcta', fin: haceMinutos(40) };
+    const reciente = { resultado: 'correcta', fin: haceMinutos(5) };
+    for (const mala of [
+      { ultima: { ...completa, fin: haceMinutos(130) } },
+      { ultima: { ...completa, resultado: 'fallida' } },
+      // Las de cada hora no llevan las bases de las webs, y la del correo puede fallar aparte.
+      { ultima: { ...completa, fin: haceMinutos(300) }, ultimaHoraria: reciente, ultimaHorariaCorreo: { ...reciente, resultado: 'fallida' } },
+      { ultima: { ...completa, fin: haceMinutos(300) }, ultimaHoraria: reciente, ultimaHorariaCorreo: reciente },
+      // La de antes de actualizar es solo del panel.
+      { ultima: { ...completa, alcance: 'skyway' }, ultimaCorrecta: { fin: haceMinutos(5) } },
+      {},
+      'ilegible',
+    ]) {
+      copias(mala);
+      expect(lanzar(['pedir']), JSON.stringify(mala)).toMatchObject({ code: 1, salida: expect.stringContaining('copia externa completa') });
+    }
+    expect(programados()).toEqual([]);
+    copias({ ultima: completa });
+    expect(lanzar(['pedir'])).toMatchObject({ code: 0, salida: expect.stringContaining('menos de un minuto') });
+    expect(programados()).toEqual([expect.stringMatching(/--unit=skyway-reinicio-servidor --on-active=20 \/bin\/bash .*reiniciar\.sh ahora$/)]);
     expect(reiniciado()).toBe(false);
-    expect(avisos()).toEqual([]);
-    fs.writeFileSync(path.join(raiz, 'reboot-required'), '');
+    expect(lanzar(['pedir'], { FALSO_PROGRAMAR: '1' })).toMatchObject({ code: 1, salida: expect.stringContaining('Puede que ya haya uno pedido') });
+    // Sin copias externas en este servidor no hay nada que exigir.
+    fs.rmSync(path.join(raiz, 'estado-copias.json'));
+    expect(lanzar(['pedir']).code).toBe(0);
+  });
+
+  it('al llegar el momento reinicia y avisa, lo exija un parche o no', () => {
+    fs.rmSync(path.join(raiz, 'reboot-required'));
     expect(reiniciar().code).toBe(0);
     expect(reiniciado()).toBe(true);
     expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('El servidor se reinicia') }]);
@@ -852,12 +910,12 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     expect(reiniciado()).toBe(true);
   });
 
-  it.each(['copias', 'ordenes', 'actualizacion'])('espera con el cerrojo de «%s» tomado y lo deja para la noche siguiente', (nombre) => {
-    const r = spawnSync('flock', [cerrojo(nombre), 'bash', REINICIAR], { env: entornoReinicio(), encoding: 'utf8', timeout: 30_000 });
+  it.each(['copias', 'ordenes', 'actualizacion'])('espera con el cerrojo de «%s» tomado y avisa si no ha podido', (nombre) => {
+    const r = spawnSync('flock', [cerrojo(nombre), 'bash', REINICIAR, 'ahora'], { env: entornoReinicio(), encoding: 'utf8', timeout: 30_000 });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr.match(/Reinicio en espera/g)).toHaveLength(2);
     expect(reiniciado()).toBe(false);
-    expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('la noche siguiente') }]);
+    expect(avisos()).toEqual([{ nivel: 'error', mensaje: expect.stringContaining('no se ha reiniciado') }]);
   });
 
   it('espera con una tarea programada en marcha o con la copia a punto de empezar', () => {
@@ -881,6 +939,21 @@ describe('skyway reiniciar', () => {
     expect(avisos()).toEqual([{ nivel: 'info', mensaje: 'Se ha reiniciado el panel de Skyway y responde.' }]);
   });
 
+  it('el servidor entero: exige root y lo programa parches/reiniciar.sh', () => {
+    const script = path.join(servidor, 'scripts/parches/reiniciar.sh');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(path.join(raiz, 'bin/systemd-run'), '#!/usr/bin/env bash\n', { mode: 0o755 });
+    fs.writeFileSync(script, 'echo "reiniciar.sh $*" >> "$FALSO_DIR/llamadas"\n');
+    expect(skyway(['reiniciar', 'servidor', '--auto'], { FALSO_UID: '1000' }).salida).toContain('sudo skyway reiniciar servidor');
+    expect(llamadas()).toEqual([]);
+    const r = skyway(['reiniciar', 'servidor', '--auto']);
+    expect(r.code, r.salida).toBe(0);
+    expect(llamadas()).toEqual(['reiniciar.sh pedir']);
+    fs.writeFileSync(script, 'exit 1\n');
+    expect(skyway(['reiniciar', 'servidor', '--auto']).code).toBe(1);
+    expect(reinicios()).toEqual([]);
+  });
+
   it('exige que Traefik quede en marcha aunque antes no lo estuviera', () => {
     const r = skyway(['reiniciar', 'traefik', '--auto'], { FALSO_TRAEFIK: 'parado' });
     expect(r.code, r.salida).toBe(1);
@@ -899,5 +972,65 @@ describe('skyway reiniciar', () => {
     expect(r.stderr).toMatch(/actualización de Skyway en curso/);
     expect(skyway(['reiniciar', 'otra', '--auto']).code).toBe(1);
     expect(reinicios()).toEqual([]);
+  });
+});
+
+describe('skyway ipv6', () => {
+  const extra = () => path.join(servidor, 'docker-compose.override.yml');
+  const recreaciones = () => llamadas().filter((l) => l === 'docker compose up -d --no-deps traefik').length;
+  beforeEach(() => {
+    fs.copyFileSync(path.resolve(__dirname, '../../docker-compose.ipv6.yml'), path.join(servidor, 'docker-compose.ipv6.yml'));
+  });
+
+  it('la activa con la dirección fija del servidor, la conserva y la quita', () => {
+    const r = skyway(['ipv6', 'on', '--yes']);
+    expect(r.code, r.salida).toBe(0);
+    expect(r.salida).toContain('activada en 2001:db8::5');
+    expect(leer(extra())).toContain('skyway-ipv6');
+    expect(recreaciones()).toBe(1);
+    expect(skyway(['ipv6', 'estado']).salida).toContain('Entrada por IPv6: activada.');
+    expect(skyway(['ipv6', 'off', '--yes']).code).toBe(0);
+    expect(fs.existsSync(extra())).toBe(false);
+    expect(recreaciones()).toBe(2);
+    expect(skyway(['ipv6', 'estado']).salida).toContain('Entrada por IPv6: desactivada.');
+  });
+
+  it('fijar y soltar la dirección van en su propio script, sin tocar Traefik', () => {
+    fs.mkdirSync(path.join(servidor, 'scripts/red'), { recursive: true });
+    fs.writeFileSync(path.join(servidor, 'scripts/red/ipv6-fija.sh'), 'echo "red: $*"; exit 3\n');
+    expect(skyway(['ipv6', 'fijar'])).toEqual({ code: 3, salida: 'red: fijar\n' });
+    expect(skyway(['ipv6', 'soltar']).salida).toBe('red: soltar\n');
+    expect(recreaciones()).toBe(0);
+  });
+
+  it('si no responde por IPv6, vuelve a dejar solo IPv4', () => {
+    const r = skyway(['ipv6', 'on', '--yes'], { FALSO_IPV6_MUDA: '1' });
+    expect(r.code).toBe(1);
+    expect(r.salida).toMatch(/Las webs siguen por IPv4/);
+    expect(fs.existsSync(extra())).toBe(false);
+    expect(recreaciones()).toBe(2);
+  });
+
+  it('no toca nada sin IPv6 pública, con un Docker antiguo, sin root o con otros cambios en el fichero', () => {
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_SIN_IPV6: '1' }).salida).toMatch(/ninguna IPv6 pública y fija/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_IPV6_AUTOMATICA: '1' }).salida).toMatch(/ninguna IPv6 pública y fija/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_RUTA_IPV6: 'ra' }).salida).toMatch(/ruta IPv6 de salida es automática/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_DOCKER: '27.3.1' }).salida).toMatch(/Docker 28/);
+    expect(skyway(['ipv6', 'on', '--yes'], { FALSO_UID: '1000' }).salida).toMatch(/sudo/);
+    fs.writeFileSync(extra(), 'services: {}\n');
+    expect(skyway(['ipv6', 'on', '--yes']).salida).toMatch(/otros cambios/);
+    expect(leer(extra())).toBe('services: {}\n');
+    expect(recreaciones()).toBe(0);
+  });
+
+  it('desactivarla no borra lo que otra persona añadió al fichero', () => {
+    const conMas = `${leer(path.join(servidor, 'docker-compose.ipv6.yml'))}# algo más\n`;
+    fs.writeFileSync(extra(), conMas);
+    const r = skyway(['ipv6', 'off', '--yes']);
+    expect(r.code).toBe(1);
+    expect(r.salida).toMatch(/otros cambios/);
+    expect(leer(extra())).toBe(conMas);
+    expect(recreaciones()).toBe(0);
+    expect(skyway(['ipv6', 'estado']).salida).toMatch(/activada, con otros cambios/);
   });
 });

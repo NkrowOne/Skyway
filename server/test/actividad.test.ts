@@ -282,6 +282,13 @@ describe('línea de tiempo de la cuenta', () => {
     }
   });
 
+  it('el estado de una factura modificada se lee en español', async () => {
+    const ids = ['paid · 108,90 €', 'issued', 'edición'].map((detalle, i) => auditoria(wsT.id, T + 30 + i, 'invoice_updated', 'admin@test.local', detalle, ['invoice', IDS.inv]));
+    const r = await call('GET', `/api/workspaces/${wsT.id}/timeline?limit=100`, adminToken);
+    const detalles = ids.map((id) => r.json.items.find((i: Json) => i.id === id)?.detail);
+    expect(detalles).toEqual(['Cobrada · 108,90 €', 'Emitida', 'edición']);
+  });
+
   it('otra cuenta recibe 403 y un miembro no puede verla', async () => {
     const otro = tokenPara(ownerB);
     expect((await call('GET', `/api/workspaces/${wsT.id}/timeline`, otro)).status).toBe(403);
@@ -320,6 +327,22 @@ describe('actividad en el portal', () => {
     }
     const categorias = new Set(r.json.items.map((i: Json) => i.category));
     for (const c of categorias) expect(['quote', 'billing', 'mail', 'ai', 'service', 'team', 'account', 'request', 'email']).toContain(c);
+  });
+
+  it('una web o un dominio en preparación no salen como servicio activado, ni el correo que los acompaña', async () => {
+    const alta = (id: string, kind: string, quote: string) =>
+      negocioRun("INSERT INTO provision_jobs (id, workspace_id, quote_id, kind, payload, status, created_at, updated_at, done_at) VALUES (?, ?, ?, ?, ?, 'done', 1, 1, 1)", id, wsT.id, quote, kind, JSON.stringify({ label: id }));
+    alta('alta-web', 'web', 'qa');
+    alta('alta-mail', 'mail', 'qa');
+    alta('mail-solo', 'mail', 'qb');
+    try {
+      for (const r of [await call('GET', `${url()}?limit=100`, portal(ownerT)), await call('GET', `/api/workspaces/${wsT.id}/timeline?limit=100`, adminToken)]) {
+        const titulo = (id: string) => r.json.items.find((i: Json) => i.id === `job-ok:${id}`).title;
+        expect(['alta-web', 'alta-mail', 'mail-solo', 'pj1'].map(titulo)).toEqual(['Servicio en preparación', 'Servicio en preparación', 'Servicio activado', 'Servicio activado']);
+      }
+    } finally {
+      negocioRun("DELETE FROM provision_jobs WHERE quote_id IN ('qa', 'qb')");
+    }
   });
 
   it('quien actúa es «Tú» o la marca, nunca un administrador', async () => {

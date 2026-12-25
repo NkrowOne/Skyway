@@ -1,0 +1,36 @@
+# Añadido al docker-compose.yml real para scripts/escudo/prueba-real.sh: una web
+# de prueba y dos redes desde las que llegan los visitantes.
+services:
+  traefik:
+    container_name: !reset null
+    # Sin puertos: la prueba entra por las IP fijas de abajo.
+    ports: !reset []
+    networks:
+      # Direcciones de documentación (RFC 5737): para Traefik, visitantes de
+      # fuera. Las redes privadas no valen, porque el escudo no las bloquea.
+      visitantes: { ipv4_address: 198.51.100.10 }
+      # Dentro de un rango de Cloudflare: Traefik cree su X-Forwarded-For.
+      cloudflare: { ipv4_address: 104.16.250.10 }
+  crowdsec:
+    container_name: !reset null
+    networks:
+      skyway-escudo:
+        aliases: [skyway-crowdsec]
+  web:
+    image: traefik/whoami:v1.11.0
+    networks: [skyway-edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.prueba.rule=PathPrefix(`/`)
+      - traefik.http.routers.prueba.entrypoints=websecure
+      - traefik.http.routers.prueba.tls=true
+      - traefik.http.services.prueba.loadbalancer.server.port=80
+networks:
+  skyway-edge:
+    name: prueba-escudo-edge
+  skyway-escudo:
+    name: prueba-escudo-interna
+  visitantes:
+    ipam: { config: [{ subnet: 198.51.100.0/24 }] }
+  cloudflare:
+    ipam: { config: [{ subnet: 104.16.250.0/24 }] }

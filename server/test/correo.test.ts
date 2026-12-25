@@ -25,7 +25,8 @@ import { buildApp } from '../src/app';
 import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
-import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
+import { MAIL_SETTING, ajustarEsperaReintentoMailway, confirmacionEnvioAutomatico, deliverMail, listMailLog, motivoDeEnvio } from '../src/correo';
+import { construirMime } from '../src/mailer';
 import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
@@ -152,6 +153,8 @@ describe('conexión con Mailway', () => {
     expect(guardado).not.toContain('ClaveApiSecreta');
     expect(fs.existsSync(path.join(config.dataDir, 'mail-secrets.key'))).toBe(true);
     expect(canSendMail()).toBe(true);
+    // Los dos paneles miran aquí si pueden ofrecer un envío: sin SMTP, Mailway basta.
+    expect((await call('GET', '/api/billing/profile', admin())).json.smtp).toMatchObject({ configured: true, host: '' });
   });
 
   it('crear y borrar la clave exige sesión de navegador', async () => {
@@ -209,6 +212,14 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[antes + 1].body).toHaveProperty('replyTo', 'ayuda@nubimio.test');
   });
 
+  it('las cabeceras propias viajan por los dos transportes', async () => {
+    const msg = { to: 'ana@cliente.test', subject: 'Hola', text: 'Texto', headers: { 'X-Skyway-Aviso': 'abc' } };
+    const antes = envio.llamadas.length;
+    await deliverMail(msg, { kind: 'test' });
+    expect(envio.llamadas[antes].body).toHaveProperty('headers', { 'X-Skyway-Aviso': 'abc' });
+    expect(construirMime({ host: 'smtp.test', port: 587, from: 'hola@nubimio.test' } as never, msg)).toContain('\r\nX-Skyway-Aviso: abc\r\n');
+  });
+
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {
     await deliverMail(mensaje, { kind: 'test' });
     await deliverMail(mensaje, { kind: 'test' });
@@ -242,6 +253,13 @@ describe('envío por Mailway', () => {
     expect(JSON.stringify(ultimoLog())).not.toContain('ClaveApiSecreta');
   });
 
+  it('si no se sabe si ha salido, no se repite por SMTP: podría llegar dos veces', async () => {
+    envio.respuesta = () => jsonResp(200, { id: 'msg_4', status: 'failed', code: 'delivery_unknown', error: 'La conexión se ha cortado a mitad del envío.' });
+    expect(await deliverMail(mensaje, { kind: 'quote' })).toMatchObject({ ok: false, error: expect.stringContaining('cortado a mitad') });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+  });
+
   it.each([400, 401, 403, 409, 413, 429])('%i no se reintenta por SMTP', async (status) => {
     envio.respuesta = () => jsonResp(status, { error: 'No', code: 'x' });
     const r = await deliverMail(mensaje, { kind: 'test' });
@@ -258,6 +276,58 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[0].headers.get('idempotency-key')).toBe(envio.llamadas[1].headers.get('idempotency-key'));
     expect(smtp.enviados).toHaveLength(1);
     expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'sent' });
+  });
+
+  it('un aviso durable con error de Mailway repite con la misma clave y sale por SMTP', async () => {
+    const clave = 'aviso-sintetico-motor-caido';
+    envio.respuesta = () => jsonResp(503, { error: 'Motor caído' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: () => undefined })).toEqual({ ok: true, transport: 'smtp' });
+    expect(envio.llamadas).toHaveLength(2);
+    expect(envio.llamadas[0].headers.get('idempotency-key')).toBe(envio.llamadas[1].headers.get('idempotency-key'));
+    expect(smtp.enviados).toHaveLength(1);
+    // Sin respaldo no queda «sin confirmar»: se reintenta más tarde con la misma clave.
+    await call('PUT', '/api/mail/settings', admin(), { fallbackSmtp: false });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave + '-2', antesDeEnviar: () => undefined })).toMatchObject({ ok: false, incierto: false });
+    await call('PUT', '/api/mail/settings', admin(), { fallbackSmtp: true });
+  });
+
+  it('un aviso durable no cambia a SMTP ante respuesta ambigua, ni registra aceptación falsa', async () => {
+    const inicio = vi.fn();
+    const clave = 'aviso-sintetico-incierto';
+    envio.respuesta = () => jsonResp(200, { id: 'm', status: 'failed', code: 'delivery_unknown', error: 'Sin confirmación' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: inicio })).toMatchObject({ ok: false, incierto: true });
+    expect(inicio).toHaveBeenCalledTimes(1);
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+    expect(confirmacionEnvioAutomatico(clave)).toBeNull();
+    expect(JSON.stringify(ultimoLog())).not.toContain(clave);
+  });
+
+  it('conflicto de idempotencia no demuestra ausencia de entrega', async () => {
+    envio.respuesta = () => jsonResp(409, { code: 'idempotency_in_progress', error: 'Otro intento en curso' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: 'en-curso', antesDeEnviar: () => undefined })).toMatchObject({ ok: false, incierto: true });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(0);
+  });
+
+  it('un aviso durable con rechazo inequívoco usa respaldo y registra confirmación de su clave', async () => {
+    const inicio = vi.fn();
+    const clave = 'aviso-sintetico-confirmado';
+    envio.respuesta = () => jsonResp(200, { id: 'm', status: 'failed', error: 'Rechazado antes del envío' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: inicio })).toEqual({ ok: true, transport: 'smtp' });
+    expect(inicio).toHaveBeenCalledTimes(1);
+    expect(smtp.enviados).toHaveLength(1);
+    expect(confirmacionEnvioAutomatico(clave)).toEqual(expect.any(Number));
+    expect(confirmacionEnvioAutomatico('otro')).toBeNull();
+    expect(JSON.stringify(ultimoLog())).not.toContain(clave);
+  });
+
+  it('si no se pudo registrar la reserva durable no se intenta transportar', async () => {
+    const r = await deliverMail(mensaje, { kind: 'test', idempotencyKey: 'reserva-error', antesDeEnviar: () => { throw new Error('reserva perdida'); } });
+    expect(r).toMatchObject({ ok: false, incierto: false });
+    expect(envio.llamadas).toHaveLength(0);
+    expect(smtp.enviados).toHaveLength(0);
+    expect(confirmacionEnvioAutomatico('reserva-error')).toBeNull();
   });
 
   it('error de red: respaldo por SMTP; con el respaldo desactivado, falla', async () => {
@@ -311,6 +381,20 @@ describe('envío por SMTP y registro', () => {
     expect(r.json.items[0]).toMatchObject({ workspaceId: ws.id, workspaceName: 'Cliente Log', kind: 'welcome', status: 'sent' });
     const f = await call('GET', '/api/mail/log?status=failed', admin());
     expect(f.json.items.every((i: Json) => i.status === 'failed')).toBe(true);
+  });
+
+  it('el motivo de un fallo se lee en español y el original se conserva', async () => {
+    const original = "No se ha podido entregar al servidor SMTP: Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.";
+    const ws = createWorkspaceRow('Cliente Sin Buzón');
+    negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES ('mail_motivo', ?, ?, 'invoice', 'no@cliente.test', 'Tu factura', 'mailway', 'failed', ?)", Date.now(), ws.id, original);
+    const r = await call('GET', `/api/mail/log?workspaceId=${ws.id}`, admin());
+    expect(r.json.items).toMatchObject([{ error: 'La dirección de destino no existe.', errorOriginal: original }]);
+
+    expect(motivoDeEnvio('452 4.2.2 Mailbox full')).toBe('El buzón de destino está lleno.');
+    expect(motivoDeEnvio('452 4.2.2 Mailbox full', true)).toBe('el buzón de destino está lleno.');
+    expect(motivoDeEnvio('No se ha podido conectar con Mailway (UND_ERR_CONNECT_TIMEOUT).')).toBe('No se ha podido conectar con Mailway.');
+    // Lo que no se reconoce queda igual: es la única pista.
+    for (const otro of ['Contraseña rechazada', 'Mailway ha rechazado la clave de envío (401).', '451 4.4.5 Rate limit exceeded (IP 192.0.2.5)']) expect(motivoDeEnvio(otro)).toBe(otro);
   });
 
   it('POST /api/mail/test envía por Mailway', async () => {

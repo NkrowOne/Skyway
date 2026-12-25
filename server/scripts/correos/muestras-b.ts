@@ -7,6 +7,7 @@
  */
 import type { BrandMail } from '../../src/brandmail';
 import { correoPrimerosPasos } from '../../src/correobienvenida';
+import { respuestaDeMarca } from '../../src/respuestamarca';
 
 type Antes = {
   heading: string;
@@ -42,23 +43,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Estado anterior', value: 'Registrando el dominio' },
         { label: 'Motivo', value: 'El registrador ha rechazado la compra del dominio.' },
       ],
-    },
-  },
-  {
-    id: 'alta-web-traslado-es',
-    titulo: 'Instrucciones de traslado de un .es (cliente)',
-    msg: {
-      kind: 'alta_web',
-      subject: 'Traslado del dominio clinica-ejemplo.es',
-      label: 'Dominio',
-      preheader: 'Instrucciones para trasladar tu dominio .es a otro proveedor.',
-      heading: 'Traslado de tu dominio',
-      paragraphs: [
-        'Hola, Laura Martín:',
-        'Los dominios .es no utilizan código de traslado. Para llevar tu dominio a otro proveedor, solicita el traslado en el proveedor nuevo.',
-        'Recibirás un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
-      ],
-      details: [{ label: 'Dominio', value: 'clinica-ejemplo.es' }],
     },
   },
   {
@@ -267,6 +251,23 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     },
   },
   {
+    id: 'impago-servicio-reactivado',
+    titulo: 'Servicio reactivado tras el pago (cliente)',
+    msg: {
+      kind: 'services_active',
+      subject: 'Servicio reactivado · Nubimio',
+      label: 'Servicios',
+      preheader: 'Los servicios de tu cuenta vuelven a estar activos.',
+      heading: 'Servicio reactivado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'Hemos reactivado la web, el acceso al correo y los demás servicios de tu cuenta.',
+        'Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te pide la contraseña, introduce la misma que utilizabas antes.',
+      ],
+      action: { label: 'Acceder al Área de clientes', url: 'https://nubimio.com/clientes' },
+    },
+  },
+  {
     id: 'impago-contrato-terminado',
     titulo: 'Contrato terminado por impago, con cuotas mensuales pendientes (cliente, etapa 3)',
     msg: {
@@ -372,22 +373,25 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       kind: 'renewal_reminder',
       subject: 'Próxima renovación anual · Nubimio',
       label: 'Renovación',
-      preheader: 'Tu servicio se renueva el 20 de enero de 2027.',
+      preheader: 'Tus servicios se renuevan el 20 de enero de 2027.',
       heading: 'Próxima renovación anual de tus servicios',
       paragraphs: [
         'Hola, Laura Martín:',
-        'El servicio indicado en el resumen se renueva por un año en la fecha de renovación.',
+        'Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.',
         'Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.',
-        'Con esta renovación se renueva también tu dominio. **El dominio se renueva una vez cobrada la factura**: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
+        '**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.',
         'Si quieres modificar o dar de baja algún servicio antes de la renovación, responde a este correo.',
       ],
       details: [
-        { label: 'Servicio', value: 'Web y correo profesional' },
+        { label: 'Servicios', value: 'Renovación de la web de una página y Dominio .es' },
         { label: 'Fecha de renovación', value: '20 de enero de 2027' },
-        { label: 'Importe', value: '39,00 € + IVA' },
-        { label: 'Importe con IVA', value: '47,19 €' },
+        { label: 'Importe', value: '51,00 € + IVA' },
+        { label: 'Importe con IVA', value: '61,71 €' },
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
         { label: 'Caducidad del dominio', value: '20 de enero de 2027' },
+        { label: 'Web activa', value: 'www.clinica-ejemplo.es' },
+        { label: 'Buzones de correo activos', value: '1' },
+        { label: 'Visitas en los últimos 12 meses', value: '1.284' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
       footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
@@ -428,8 +432,57 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Dominio sin renovar por falta de cobro',
       paragraphs: [
         'La renovación anual del dominio no consta pagada.',
-        'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 30 días siguientes), se renueva automáticamente.',
+        'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 10 días siguientes), se renueva automáticamente. Después, el registro elimina el dominio.',
         'Si prefieres renovarlo igualmente, hazlo en el panel de Dondominio.',
+      ],
+      details: [
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+        { label: 'Cuenta', value: 'Clínica Dental Ejemplo' },
+        { label: 'Registrador', value: 'Dondominio' },
+        { label: 'Caducidad', value: '20 de enero de 2027' },
+      ],
+      action: { label: 'Ver la cuenta', url: 'https://panel.nubimio.com/workspaces/ws_ejemplo?tab=facturacion' },
+    },
+  },
+  {
+    id: 'dominio-caducado-sin-pagar',
+    titulo: 'Dominio caducado sin pagar (cliente)',
+    msg: {
+      kind: 'renewal_reminder',
+      subject: 'Tu dominio clinica-ejemplo.es ha caducado · Nubimio',
+      label: 'Dominio',
+      preheader: 'Todavía puedes recuperar tu dominio si recibimos el pago antes del 29 de enero de 2027.',
+      heading: 'Tu dominio ha caducado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'No hemos recibido el pago de la renovación y tu dominio ha caducado. La web y el correo de ese dominio pueden dejar de funcionar.',
+        '**Todavía puedes recuperar tu dominio** si recibimos el pago antes del **29 de enero de 2027**. Una transferencia puede tardar hasta dos días laborables en llegar.',
+        'Después de esa fecha no podemos garantizar la recuperación y otra persona podrá registrar el dominio. Tus demás servicios no cambian.',
+        'Si no quieres conservar el dominio, no tienes que pagar esta factura. La anularemos cuando termine ese plazo.',
+        'Si ya has realizado el pago, no es necesario que hagas nada.',
+      ],
+      details: [
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+        { label: 'Fecha de caducidad', value: '20 de enero de 2027' },
+        { label: 'Factura', value: 'FAC-2026-0012' },
+        { label: 'Importe con IVA', value: '14,52 €' },
+      ],
+      action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
+    },
+  },
+  {
+    id: 'dominio-caducado-sin-aviso-aviso',
+    titulo: 'Dominio caducado y cliente sin avisar (aviso a la administración)',
+    msg: {
+      internal: true,
+      kind: 'admin_notice',
+      subject: 'Cliente sin avisar de la caducidad de su dominio: clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'clinica-ejemplo.es caducó el 20 de enero de 2027.',
+      heading: 'Cliente sin avisar de la caducidad de su dominio',
+      paragraphs: [
+        'El dominio ha caducado sin pagar. Se puede recuperar si el pago llega antes del 29 de enero de 2027.',
+        'No se ha podido avisar al cliente por correo: la única dirección que consta es de este dominio. Contacta con el cliente por otra vía o indica otro correo de facturación.',
       ],
       details: [
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
@@ -562,5 +615,15 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       ],
       action: { label: 'Pagar con tarjeta', url: 'https://checkout.stripe.com/c/pay/cs_ejemplo' },
     },
+  },
+
+  // ---------------------------------------------- respuestamarca.ts
+  {
+    id: 'respuesta-panel',
+    titulo: 'Respuesta escrita en el panel de Nubimio (negocio o cliente)',
+    msg: respuestaDeMarca(
+      'Re: Una web para Panadería Luna',
+      'Hola, Laura:\n\nGracias por tu respuesta. Aquí tienes el presupuesto de tu nueva web:\nhttps://nubimio.com/presupuesto/ejemplo-57FfvooAo3DP5gXgj2_49ZRe5SEvzaKTFH20DghIqKs\n\nPodrás indicar tus datos de facturación al aceptar el presupuesto. El precio incluye una ronda de ajustes de textos, fotografías y horario.\n\n¡Un saludo!\nEduardo Rubio\nNubimio',
+    ),
   },
 ];

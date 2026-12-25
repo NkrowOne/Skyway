@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { RUTAS_CAPTACION, hashCaptacion, reiniciarLimiteCaptacion } from '../src/captacionauth';
-import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys, negocioGet, negocioRun } from '../src/db';
+import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys, marcarCaptacionRespondio, negocioGet, negocioRun } from '../src/db';
 import { purgarPlazos } from '../src/plazos';
 import { createHash } from 'crypto';
 import { huellaBaja, normalizarDominio, olvidarSecretoBajas } from '../src/captacionbajas';
@@ -163,6 +163,50 @@ describe('oportunidades', () => {
     const dup = await call('PUT', '/api/captacion/oportunidades/beer-66-bis', conClave(), ficha('Beer 66'));
     expect(dup.status).toBe(409);
     expect(dup.json.code).toBe('id_fuente_duplicado');
+  });
+
+  it('una copia antigua no borra lo que otra persona ha guardado después', async () => {
+    const url = '/api/captacion/oportunidades/copia-antigua';
+    const base = { ...ficha('Copia antigua'), idFuente: 'osm:node/copia', estado: 'maqueta' };
+    // Se crea con `null`: si alguien la creó antes, no se pisa.
+    const creada = await call('PUT', url, conClave(), { ...base, version: null });
+    expect(creada.status, JSON.stringify(creada.json)).toBe(201);
+    expect((await call('PUT', url, conClave(), { ...base, version: null })).json.code).toBe('ficha_cambiada');
+
+    const leida = (await call('GET', url, conClave())).json.oportunidad.version;
+    expect(leida).toBe(creada.json.oportunidad.version);
+    // Otra persona apunta que el envío ha empezado, sin cambiar el estado.
+    const nota = { ...base, datos: { ...base.datos, notas: ['Envío iniciado'] } };
+    const otra = await call('PUT', url, conClave(), { ...nota, version: leida });
+    expect(otra.status).toBe(200);
+    const vieja = await call('PUT', url, conClave(), { ...base, version: leida });
+    expect(vieja.status).toBe(409);
+    expect(vieja.json.code).toBe('ficha_cambiada');
+    expect((await call('GET', url, conClave())).json.oportunidad.datos.notas).toEqual(['Envío iniciado']);
+
+    // Apuntar que respondió no cambia la ficha: quien la tenía abierta puede guardar.
+    marcarCaptacionRespondio('copia-antigua', Date.now());
+    expect((await call('PUT', url, conClave(), { ...base, version: otra.json.oportunidad.version })).status).toBe(200);
+    // Una herramienta anterior, sin `version`, sigue funcionando.
+    expect((await call('PUT', url, conClave(), nota)).status).toBe(200);
+  });
+
+  it('un negocio que ya ha recibido su propuesta no vuelve a una fase anterior', async () => {
+    const url = '/api/captacion/oportunidades/ya-escrito';
+    const pasar = (estado: string) => call('PUT', url, conClave(), { ...ficha('Ya escrito'), idFuente: 'osm:node/ya-escrito', estado });
+    for (const estado of ['nueva', 'maqueta', 'nueva', 'maqueta', 'presentada']) expect((await pasar(estado)).status, estado).toBeLessThan(300);
+    for (const estado of ['nueva', 'maqueta']) {
+      const r = await pasar(estado);
+      expect(r.status, estado).toBe(409);
+      expect(r.json.code).toBe('ya_presentada');
+    }
+    // Tampoco pasando antes por un cierre: ya se le ha escrito.
+    expect((await pasar('rechazada')).status).toBe(200);
+    expect((await pasar('maqueta')).json.code).toBe('ya_presentada');
+    expect((await pasar('aceptada')).status).toBe(200);
+    expect((await pasar('presentada')).json.code).toBe('ya_presentada');
+    expect((await call('GET', url, conClave())).json.oportunidad.estado).toBe('aceptada');
+    negocioRun("DELETE FROM captacion_oportunidades WHERE slug IN ('ya-escrito', 'copia-antigua')");
   });
 
   it('un administrador con sesión también las ve', async () => {

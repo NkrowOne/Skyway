@@ -10,7 +10,6 @@ import {
   projectSlugExists,
   setEnv,
   setProjectVars,
-  setSetting,
 } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
 import { completarParejasWww, dominioPrincipal } from '../dominioprincipal';
@@ -19,6 +18,7 @@ import { getTemplate } from '../templates';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, VolumeMount } from '../types';
 import { slugify, randomToken } from '../util';
 import { getRailwayProject, getRailwayVariables, RailwayServiceRaw } from './client';
+import { guardarInformeImportacion } from './report';
 
 // ---------- análisis ----------
 
@@ -222,7 +222,7 @@ async function planService(
   if (raw.healthcheckPath) base.healthcheckPath = raw.healthcheckPath;
   if (raw.numReplicas && raw.numReplicas > 1) {
     base.replicas = Math.min(raw.numReplicas, 10);
-    notes.push(`Railway tenía ${raw.numReplicas} réplicas: se importan (consumen cuota del workspace; revísalo en Ajustes).`);
+    notes.push(`Railway tenía ${raw.numReplicas} réplicas: se importan (cuentan en la cuota de la cuenta; revísalo en Ajustes).`);
   }
   if (raw.cronSchedule) {
     notes.push(`El servicio tenía un cron en Railway («${raw.cronSchedule}»): Skyway aún no ejecuta servicios programados.`);
@@ -799,7 +799,7 @@ export async function runRailwayImport(
   const gitCount = report.created.filter((c) => c.kind === 'repositorio').length;
   const domainCount = plan.services.flatMap((s) => s.domains).length;
   if (gitCount > 0) {
-    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura primero el token de GitHub en Ajustes.`);
+    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura primero la conexión de GitHub en Ajustes → GitHub.`);
   }
   if (report.dataCopy.some((d) => d.automatable)) {
     report.nextSteps.push('Copia los datos de las bases de datos desde el informe («Copiar datos ahora»); el registro se muestra en tiempo real.');
@@ -814,7 +814,9 @@ export async function runRailwayImport(
   );
   report.nextSteps.push('Cuando todo funcione correctamente, pausa o elimina el proyecto en Railway.');
 
-  setSetting(`importReport:${project.id}`, JSON.stringify(report));
+  if (!guardarInformeImportacion(project.id, report)) {
+    report.warnings.push('No se ha podido guardar el informe de importación. Consúltalo ahora y revisa el almacenamiento del servidor.');
+  }
   return { project, report };
 }
 
@@ -893,7 +895,7 @@ function buildDataCopyEntry(
       entry.command = `docker run --rm --network ${network} mysql:${version} sh -c 'mysqldump --single-transaction -h ${u.hostname} -P ${u.port || '3306'} -u ${user} -p"${password}" ${db} | mysql -h ${svcSlug} -u skyway -p"${localEnv.MYSQL_PASSWORD}" skyway'`;
       entry.note = 'Pulsa «Copiar datos ahora» para realizarlo desde el panel, o ejecuta el comando en el servidor.';
     } else {
-      entry.note = `No se pudo interpretar la URL pública (${publicUrl.slice(0, 40)}…): exporta los datos con mysqldump manualmente.`;
+      entry.note = 'No se pudo interpretar la URL pública: exporta los datos con mysqldump manualmente.';
     }
   } else if (templateKey === 'mongo') {
     if (!shellSafe(publicUrl, version, localEnv.MONGO_INITDB_ROOT_PASSWORD)) {

@@ -24,10 +24,12 @@ import {
   sondeo,
   telefonoRegistrador,
   titularDeCuenta,
+  probarDondominio,
   saldoDondominio,
   saldoDondominioTick,
   topeDominioCents,
   vistaAjustesRegistrador,
+  abrirZonaCliente,
 } from '../src/registrador';
 import { registerRegistradorRoutes } from '../src/routes/registrador';
 import type { WorkspaceRow } from '../src/types';
@@ -48,6 +50,8 @@ const cf = {
   registrados: [] as { dominio: string; cuerpo: Json }[],
   zonas: new Map<string, { id: string; ns: string[] }>(),
   zonasCreadas: [] as string[],
+  /** Lo que responde al crear una zona. */
+  alCrearZona: 'ok' as 'ok' | 'rechazo' | 'red',
 };
 const dd = {
   check: new Map<string, { available: boolean; price?: number; currency?: string; premium?: boolean }>(),
@@ -107,6 +111,8 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     }
     if (p === '/zones' && init.method === 'POST') {
       expect(cuerpo).toEqual({ name: cuerpo.name, account: { id: CUENTA }, type: 'full' });
+      if (cf.alCrearZona === 'rechazo') return json(400, { success: false, errors: [{ code: 1061, message: 'ya existe' }] });
+      if (cf.alCrearZona === 'red') throw new TypeError('fetch failed');
       cf.zonasCreadas.push(cuerpo.name);
       const z = { id: `zona-${cuerpo.name}`, ns: ['c.ns.cloudflare.com', 'd.ns.cloudflare.com'] };
       cf.zonas.set(cuerpo.name, z);
@@ -196,6 +202,7 @@ beforeEach(() => {
   dd.authcodes.clear();
   dd.cuerpos = [];
   llamadas = [];
+  cf.alCrearZona = 'ok';
   configurarTodo();
 });
 
@@ -246,6 +253,8 @@ describe('saldo de Dondominio rechazado', () => {
     const v = vistaAjustesRegistrador().dondominio;
     expect(v.saldo).toBeNull();
     expect(v.saldoError).toContain('IP no autorizada');
+    // Lo que pregunta un traslado, sin la clave en el motivo.
+    await expect(probarDondominio()).rejects.toThrow('IP no autorizada ***');
     expect(JSON.stringify(v) + abiertos()[0].message).not.toContain(DD_CLAVE);
     expect(abiertos()).toHaveLength(1);
 
@@ -463,11 +472,14 @@ describe('registrarDominio', () => {
 });
 
 describe('código de traslado y panel', () => {
-  it('.es sin código, .com de Cloudflare a mano, .com de Dondominio por la API', async () => {
+  it('.es por la API o a mano, .com de Cloudflare a mano, .com de Dondominio por la API', async () => {
     expect(await obtenerCodigoTraslado('nada.com')).toEqual({ codigo: null, motivo: 'no_registrado' });
     dd.check.set('tienda.es', { available: true, price: 6.95 });
     await registrarDominio({ dominio: 'tienda.es', titular, maxCents: 1500, altaId: 'a1', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.es')).toEqual({ codigo: null, motivo: 'es_sin_codigo' });
+    // Desde el 19-11-2024 los .es también lo necesitan: si Dondominio lo da, se utiliza.
+    dd.authcodes.set('tienda.es', 'ES12345678');
+    expect(await obtenerCodigoTraslado('tienda.es')).toEqual({ codigo: 'ES12345678', motivo: 'ok' });
     cf.precios.set('tienda.com', { registrable: true, cost: '8.57' });
     await registrarDominio({ dominio: 'tienda.com', titular, maxCents: 1500, altaId: 'a2', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.com')).toEqual({ codigo: null, motivo: 'manual_cloudflare' });
@@ -590,5 +602,28 @@ describe('rutas de ajustes', () => {
     });
     expect(r.statusCode, r.body).toBe(200);
     expect(r.json().resultados[0]).toMatchObject({ dominio: 'ejemplo.com', libre: true, precioCents: 815 });
+  });
+});
+
+describe('la zona del dominio propio de un cliente', () => {
+  it('nunca adopta la de otro: solo la suya, o la que se cortó al crearla y nadie utiliza', async () => {
+    let anotada = false;
+    const abrir = (zonaId: string | null = null, ajena = false) => abrirZonaCliente('suyo.net', { zonaId, pedida: anotada, anotar: (p) => void (anotada = p), ajena: () => ajena });
+    // Rechazada: la que aparezca después la ha creado otro.
+    cf.alCrearZona = 'rechazo';
+    await expect(abrir()).rejects.toMatchObject({ code: 'proveedor' });
+    expect(anotada).toBe(false);
+    cf.zonas.set('suyo.net', { id: 'z1', ns: ['c.ns.cloudflare.com', 'd.ns.cloudflare.com'] });
+    expect(await abrir()).toBeNull();
+    // Sin respuesta puede haberse creado: es la suya, salvo que conste en otra alta.
+    cf.zonas.clear();
+    cf.alCrearZona = 'red';
+    await expect(abrir()).rejects.toMatchObject({ code: 'red' });
+    expect(anotada).toBe(true);
+    cf.zonas.set('suyo.net', { id: 'z1', ns: ['c.ns.cloudflare.com', 'd.ns.cloudflare.com'] });
+    expect(await abrir(null, true)).toBeNull();
+    expect(await abrir()).toMatchObject({ id: 'z1' });
+    anotada = false;
+    expect(await abrir('z1')).toMatchObject({ id: 'z1' });
   });
 });

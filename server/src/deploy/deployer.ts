@@ -13,6 +13,7 @@ import {
   getEnv,
   getProject,
   getService,
+  lastSuccessfulDeployment,
   lastSuccessfulImage,
   reusableBuild,
   reusableStaticBuild,
@@ -27,6 +28,7 @@ import {
   takeInterruptedDeployments,
 } from '../db';
 import { limpiarCacheCompilacion } from '../cachecompilacion';
+import { corteDeServicio, marcarTratados, type MotivoCorte, RETENIDO_POR_CORTE, retenidosDeCuenta, TEXTOS_CORTE } from '../cortado';
 import {
   AUTODEPLOY_ALERT_TYPE,
   ESTRATEGIA_ALERT_TYPE,
@@ -38,6 +40,7 @@ import {
 import { anotarParadaForzada } from './avisoestrategia';
 import { diagnose } from './diagnose';
 import { dominioPrincipal } from '../dominioprincipal';
+import { enOtroServidor, MOTIVO_EN_OTRO_SERVIDOR } from '../enotroservidor';
 import { emitDeploy, emitDeployFeed, toDeployFeedItem } from '../events';
 import { docker, dockerAvailable, dockerQuery } from '../docker/client';
 import {
@@ -286,6 +289,50 @@ export async function cancelServiceDeployments(serviceIds: string[], graceMs = 1
   return vivos();
 }
 
+/**
+ * Deja un despliegue retenido por el corte de la cuenta: no se ejecuta, se ve
+ * en el historial con su motivo y `desplegarRetenidos` lo lanza al levantarlo.
+ */
+function retener(deploymentId: string, motivo: MotivoCorte): void {
+  updateDeployment(deploymentId, { status: 'canceled', error: TEXTOS_CORTE[motivo].retenido, finished_at: now(), interrupted: RETENIDO_POR_CORTE });
+  emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
+  publishFeed(deploymentId);
+}
+
+/**
+ * Corta el despliegue en marcha de un servicio que se va a parar. Devuelve
+ * `false` si sigue vivo al vencer el plazo: pararlo entonces no serviría, porque
+ * volvería a crear el contenedor.
+ */
+async function cortarDespliegueEnMarcha(serviceId: string, motivo: string, graceMs: number): Promise<boolean> {
+  const vivos = () => activeDeploymentIdsForServices([serviceId]).filter((id) => activeJobs.has(id));
+  for (const id of vivos()) abortJob(activeJobs.get(id)!, motivo);
+  const deadline = Date.now() + graceMs;
+  while (vivos().length > 0 && Date.now() < deadline) await sleep(100);
+  return vivos().length === 0;
+}
+
+/**
+ * El corte de la cuenta va a parar un servicio: su despliegue en marcha queda
+ * retenido, como los que lleguen después (los que están en cola se retienen
+ * solos al tocarles el turno).
+ */
+export const retenerDespliegueEnMarcha = (serviceId: string, motivo: MotivoCorte, graceMs = 30_000): Promise<boolean> =>
+  cortarDespliegueEnMarcha(serviceId, TEXTOS_CORTE[motivo].retenido, graceMs);
+
+/**
+ * El proyecto pasa a otro servidor: aquí no puede quedar nada que cree un
+ * contenedor después de la parada. Lo que está en cola se anula y lo que está en
+ * marcha se corta. El plazo cabe en el de la petición de `mudanza.sh`.
+ */
+export async function cortarDesplieguesPorTraslado(serviceId: string, graceMs = 20_000): Promise<boolean> {
+  for (const id of activeDeploymentIdsForServices([serviceId])) {
+    const enCola = activeJobs.has(id) ? undefined : getDeployment(id);
+    if (enCola?.status === 'queued') anularSinEjecutar(enCola, MOTIVO_EN_OTRO_SERVIDOR);
+  }
+  return cortarDespliegueEnMarcha(serviceId, MOTIVO_EN_OTRO_SERVIDOR, graceMs);
+}
+
 interface DeployContext {
   deployment: DeploymentRow;
   log: (line: string) => void;
@@ -368,24 +415,40 @@ function tailChars(text: string, max: number): string {
   return `[… recortado …]\n${text.slice(nl >= 0 ? nl + 1 : cut)}`;
 }
 
+/** Deja el despliegue recién creado sin ejecutar, con su motivo en el historial. */
+function anularSinEjecutar(deployment: DeploymentRow, motivo: string): DeploymentRow {
+  updateDeployment(deployment.id, { status: 'canceled', error: motivo, finished_at: now() });
+  emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
+  publishFeed(deployment.id);
+  return getDeployment(deployment.id) ?? deployment;
+}
+
 /** Crea un despliegue y lo encola. Devuelve la fila inmediatamente. */
 export function triggerDeploy(
   serviceId: string,
   trigger: string,
   opts: { imageTag?: string; forceBuild?: boolean; targetCommit?: string } = {},
 ): DeploymentRow {
+  // Cuenta cortada (impago o fin del contrato): se comprueba antes de crear la fila, para que la parada
+  // del servicio no se borre. Vale para todos los orígenes (el botón, GitHub,
+  // la consulta periódica, la API, una web subida, las variables de correo).
+  const servicio = getService(serviceId);
+  const retenido = servicio ? corteDeServicio(servicio) : null;
+  // Trasladado a otro servidor (o recién llegado y sin activar): igual, venga de donde venga.
+  const fuera = !!servicio && enOtroServidor(servicio.project_id) !== null;
   const deployment = createDeployment(serviceId, trigger, opts.imageTag ?? null, {
     forceBuild: opts.forceBuild,
     targetCommit: opts.targetCommit ?? null,
+    conservarParada: !!retenido || fuera,
   });
-  // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
-  // esperar a que haya un hueco de build libre.
-  if (deletingServices.has(serviceId)) {
-    updateDeployment(deployment.id, { status: 'canceled', error: DELETING_REASON, finished_at: now() });
-    emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
-    publishFeed(deployment.id);
+  if (fuera) return anularSinEjecutar(deployment, MOTIVO_EN_OTRO_SERVIDOR);
+  if (retenido) {
+    retener(deployment.id, retenido);
     return getDeployment(deployment.id) ?? deployment;
   }
+  // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
+  // esperar a que haya un hueco de build libre.
+  if (deletingServices.has(serviceId)) return anularSinEjecutar(deployment, DELETING_REASON);
   publishFeed(deployment.id);
   void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
   return deployment;
@@ -410,16 +473,19 @@ export async function awaitDeployment(
   }
 }
 
+/** Vuelve a crear lo que había porque el contenedor (o su red) ya no está en Docker. */
+const TRIGGER_SIN_CONTENEDOR = 'sin-contenedor';
+
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde']);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
  * que tome otras variables (el usuario o la credencial de correo) u otra red
- * de borde (`aislamientored.ts`): no son una vuelta atrás y el registro no
+ * de borde (`aislamientored.ts`), o porque su contenedor ya no existe: no son una vuelta atrás y el registro no
  * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde']);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -451,6 +517,7 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
     const service = getService(dep.service_id);
     if (!service) continue;
     const project = getProject(service.project_id);
+    const nombre = `«${service.name}»${project ? `, del proyecto «${project.name}»,` : ''}`;
     const reintentoCortado = dep.trigger === RETRY_TRIGGER;
     const rollbackTo = rollbackTargetOf(service, dep.trigger, dep.image_tag);
     fireAlert({
@@ -459,8 +526,8 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
       serviceId: service.id,
       title: `Despliegue interrumpido por un reinicio: ${service.name}`,
       message: reintentoCortado
-        ? `El reintento automático del despliegue de "${service.name}" en ${project?.name ?? '?'} también se interrumpió por un reinicio de Skyway. No se vuelve a intentar de forma automática: el servicio sigue con la versión anterior.`
-        : `El despliegue (${dep.trigger}) de "${service.name}" en ${project?.name ?? '?'} se interrumpió por un reinicio de Skyway. Se ha vuelto a lanzar una vez de forma automática.`,
+        ? `El segundo intento de desplegar ${nombre} también se ha interrumpido por un reinicio de Skyway. No se vuelve a intentar automáticamente: el servicio sigue con la versión anterior.`
+        : `El despliegue de ${nombre} se ha interrumpido por un reinicio de Skyway. Se ha iniciado otra vez automáticamente.`,
       explanation: reintentoCortado
         ? 'Si el reinicio lo provocó el propio despliegue (por ejemplo, por falta de memoria durante la compilación), revisa los recursos del servidor antes de volver a desplegar. ' +
           (rollbackTo
@@ -491,17 +558,71 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
   return { retried, alerted };
 }
 
+/**
+ * Al levantar el corte: lo que llegó mientras duraba se despliega una vez por
+ * servicio. Si algo de lo retenido traía código nuevo, se construye; si todo
+ * era la misma versión con otras variables, se repite el último tal cual.
+ *
+ * `sinContenedor`: servicios que no se han podido arrancar porque su contenedor
+ * o su red ya no existen (alguien limpió Docker durante el corte). Primero se
+ * recrea la versión que había, con su imagen o, si tampoco está, con su commit:
+ * la cabeza de la rama puede traer cambios que nadie ha publicado.
+ */
+export async function desplegarRetenidos(workspaceId: string, sinContenedor: string[] = []): Promise<number> {
+  const recrear: { serviceId: string; opts: { imageTag?: string; targetCommit?: string } }[] = [];
+  for (const serviceId of sinContenedor) {
+    const service = getService(serviceId);
+    const ultimo = lastSuccessfulDeployment(serviceId);
+    if (!service || !ultimo?.image_tag) continue; // nunca se desplegó: no hay nada que recrear
+    const propia = service.type === 'git' || esWebSubida(service);
+    if (propia && (await imageExists(ultimo.image_tag))) recrear.push({ serviceId, opts: { imageTag: ultimo.image_tag } });
+    else recrear.push({ serviceId, opts: { targetCommit: (service.type === 'git' && ultimo.commit_sha) || undefined } });
+  }
+  // Se leen antes de recrear nada: uno retenido solo vale si es el último del servicio.
+  const retenidos = retenidosDeCuenta(workspaceId);
+  let lanzados = 0;
+  for (const { serviceId, opts } of recrear) {
+    markManualAction(serviceId);
+    triggerDeploy(serviceId, TRIGGER_SIN_CONTENEDOR, opts);
+    lanzados += 1;
+  }
+  for (const { serviceId, filas, vigente } of retenidos) {
+    if (vigente) {
+      const conImagen = (f: (typeof filas)[number]) => !!f.image_tag && CON_IMAGEN_AL_REINTENTAR.has(f.trigger);
+      const conCodigo = filas.filter((f) => !conImagen(f));
+      const candidatas = conCodigo.length > 0 ? conCodigo : filas;
+      const manda = candidatas[candidatas.length - 1];
+      markManualAction(serviceId); // el intercambio no es una caída
+      triggerDeploy(serviceId, manda.trigger, {
+        imageTag: conImagen(manda) ? manda.image_tag! : undefined,
+        forceBuild: filas.some((f) => f.force_build === 1),
+        targetCommit: manda.target_commit ?? undefined,
+      });
+      lanzados += 1;
+    }
+    marcarTratados(filas);
+  }
+  return lanzados;
+}
+
 async function runDeployment(deploymentId: string): Promise<void> {
   if (shuttingDown) return;
   const deployment = getDeployment(deploymentId);
   if (!deployment || deployment.status !== 'queued') return;
-  if (deletingServices.has(deployment.service_id)) {
-    updateDeployment(deploymentId, { status: 'canceled', error: DELETING_REASON, finished_at: now() });
-    emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
-    publishFeed(deploymentId);
+  const service = getService(deployment.service_id);
+  /** Lo que puede pasarle al servicio mientras espera en la cola o construye, y deja sin sentido su contenedor. */
+  const yaNoToca = (): string | null => {
+    if (deletingServices.has(deployment.service_id)) return DELETING_REASON;
+    return service && enOtroServidor(service.project_id) ? MOTIVO_EN_OTRO_SERVIDOR : null;
+  };
+  const anulado = yaNoToca();
+  if (anulado) {
+    anularSinEjecutar(deployment, anulado);
     return;
   }
-  const service = getService(deployment.service_id);
+  // El corte llegó mientras esperaba en la cola.
+  const corte = service ? corteDeServicio(service) : null;
+  if (corte) return retener(deploymentId, corte);
   const project = service ? getProject(service.project_id) : undefined;
   const log = makeLogger(deploymentId);
   const job: ActiveJob = { canceled: false, procs: new Set(), onCancel: new Set() };
@@ -514,11 +635,13 @@ async function runDeployment(deploymentId: string): Promise<void> {
   };
 
   const checkCanceled = () => {
-    // También si el servicio ha empezado a eliminarse mientras construía:
-    // crear ahora el contenedor dejaría uno (y su volumen) sin servicio.
-    if (!job.canceled && deletingServices.has(deployment.service_id)) {
+    // También si, mientras construía, el servicio ha empezado a eliminarse (el
+    // contenedor quedaría sin servicio, con su volumen) o el proyecto ha pasado a
+    // otro servidor (quedaría en marcha en los dos).
+    const motivo = job.canceled ? null : yaNoToca();
+    if (motivo) {
       job.canceled = true;
-      job.cancelReason = DELETING_REASON;
+      job.cancelReason = motivo;
     }
     if (job.canceled) throw new CanceledError();
   };
@@ -528,7 +651,7 @@ async function runDeployment(deploymentId: string): Promise<void> {
     // Cuenta suspendida: se detienen los despliegues (los servicios ya en marcha siguen vivos).
     const workspace = workspaceOfProject(project.id);
     if (workspace && !isWorkspaceActive(workspace)) {
-      throw new Error(`El workspace «${workspace.name}» está suspendido: los despliegues están detenidos hasta reactivarlo.`);
+      throw new Error(`La cuenta «${workspace.name}» está suspendida: los despliegues están detenidos hasta reactivarla.`);
     }
     if (!(await dockerAvailable(true))) {
       throw new Error('Docker no está disponible. Comprueba que el daemon está en ejecución y que Skyway tiene acceso a /var/run/docker.sock');
@@ -642,6 +765,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
         finished_at: now(),
         // Cortado por el apagado: el siguiente arranque avisa y lo reintenta.
         ...(reason === SHUTDOWN_REASON ? { interrupted: 1 } : {}),
+        // Cortado con la cuenta: se lanza otra vez al levantar el corte.
+        ...(Object.values(TEXTOS_CORTE).some((t) => t.retenido === reason) ? { interrupted: RETENIDO_POR_CORTE } : {}),
       });
       emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
       publishFeed(deploymentId);
@@ -671,8 +796,9 @@ async function runDeployment(deploymentId: string): Promise<void> {
         type: 'deploy_failed',
         serviceId: service.id,
         title: `Despliegue fallido: ${service.name}`,
-        message: `El despliegue (${deployment.trigger}) de "${service.name}" en ${project.name} falló: ${message.slice(0, 300)}`,
-        explanation: diag ? `${diag.title}. ${diag.fix}` : null,
+        // Un fallo conocido se dice por su nombre. Si no se reconoce, el error tal cual es la única pista.
+        message: `${(diag && diag.id !== 'unknown' ? diag.title : message.slice(0, 300)).replace(/\.?$/, '.')} Proyecto «${project.name}».`,
+        explanation: diag?.fix ?? null,
         // Con dedupe no se apilan reintentos fallidos y un despliegue correcto la cierra.
         dedupe: true,
         // `deployment` es la fila leída al empezar: su imagen es la de la vuelta
@@ -839,7 +965,7 @@ async function assertPostgresVolumeCompatible(
   if (rootMajor === null && nestedMajor === null && newLayoutMajors.length === 0) return;
 
   const migra =
-    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio (su volumen se elimina con él), vuelve a crearlo y restaura la copia. Para empezar de cero es suficiente con eliminar el servicio y volver a crearlo.';
+    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio (su volumen se elimina con él), vuelve a crearlo y restaura la copia. Para partir de una base de datos vacía, es suficiente con eliminar el servicio y volver a crearlo.';
 
   if (rootMajor !== null) {
     if (target >= 18) {
@@ -857,7 +983,7 @@ async function assertPostgresVolumeCompatible(
 
   if (nestedMajor !== null) {
     throw new Error(
-      `El volumen ${volume} contiene los datos de PostgreSQL ${nestedMajor} en el subdirectorio data/ (los escribió un Postgres <18 montado en la ruta de 18+, un estado que esta versión de Skyway ya no produce). Con el servicio detenido, muévelos a la raíz del volumen: docker run --rm -v ${volume}:/v busybox sh -c 'mv /v/data/* /v/ && rmdir /v/data' y utiliza la versión «${nestedMajor}-alpine»; o elimina el servicio con su volumen para empezar de cero.`,
+      `El volumen ${volume} contiene los datos de PostgreSQL ${nestedMajor} en el subdirectorio data/ (los escribió un Postgres <18 montado en la ruta de 18+, un estado que esta versión de Skyway ya no produce). Con el servicio detenido, muévelos a la raíz del volumen: docker run --rm -v ${volume}:/v busybox sh -c 'mv /v/data/* /v/ && rmdir /v/data' y utiliza la versión «${nestedMajor}-alpine»; o elimina el servicio con su volumen para partir de una base de datos vacía.`,
     );
   }
 
@@ -1473,7 +1599,7 @@ export async function resolveGitPort(
   log(
     `⚠ La imagen declara EXPOSE ${expuestos.join(', ')} y el puerto interno del servicio es ${configurado}. Si la ` +
       `aplicación escucha en el puerto que indica la imagen y no en ${configurado}, Traefik enrutará a un puerto sin proceso (502) ` +
-      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes → Puerto interno si es necesario.',
+      'aunque el despliegue se considere correcto. Se respeta el puerto configurado: modifícalo en Ajustes del servicio → Puerto interno si es necesario.',
   );
   return configurado;
 }
@@ -1722,7 +1848,7 @@ async function deployContainer(
   // gestiona en el panel: se avisa en vez de aplicarlo a espaldas de nadie.
   if (repoConfig?.numReplicas && repoConfig.numReplicas !== configuredReplicas(service)) {
     log(
-      `ℹ La configuración del repositorio solicita ${repoConfig.numReplicas} réplicas; en Skyway las réplicas se establecen en Ajustes del servicio (consumen cuota del workspace). Se mantienen ${configuredReplicas(service)}.`,
+      `ℹ La configuración del repositorio solicita ${repoConfig.numReplicas} réplicas; en Skyway las réplicas se establecen en Ajustes del servicio (cuentan en la cuota de la cuenta). Se mantienen ${configuredReplicas(service)}.`,
     );
   }
   if (repoConfig?.watchPatterns.length) {

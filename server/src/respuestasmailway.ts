@@ -39,7 +39,7 @@ function dominiosPropios(): string[] {
  * puede leer los de la empresa (su dominio o un subdominio), nunca los de un
  * cliente. Vale para todo lo que conecta un buzón.
  */
-function esBuzonPropio(direccion: string): boolean {
+export function esBuzonPropio(direccion: string): boolean {
   const dominio = direccion.trim().toLowerCase().split('@').pop() ?? '';
   return dominiosPropios().some((p) => dominio === p || dominio.endsWith(`.${p}`));
 }
@@ -78,7 +78,7 @@ export async function conectarBuzonDeMailway(
   guardar: (b: BuzonConectado) => void,
 ): Promise<{ anteriorRevocada: boolean }> {
   if (!mailwayConfigured()) {
-    throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo.', 'mailway_not_configured', 409);
+    throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo (Mailway).', 'mailway_not_configured', 409);
   }
   if (!esBuzonPropio(direccion)) {
     throw new ConexionRespuestasError(

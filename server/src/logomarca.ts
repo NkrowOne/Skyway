@@ -3,7 +3,7 @@
  * la cabecera en tinta (PNG a 2x, 264×56; se pinta a 132×28). Va en el código
  * y no en un fichero para que llegue igual al binario compilado y a la imagen.
  * Sale de `public/marca/nubimio-blanco.svg` de la web de Nubimio. Se sustituye
- * subiendo otro en Ajustes → Área de clientes → Marca de los correos.
+ * subiendo otro en Área de clientes → Conexión con la web pública.
  */
 export const LOGO_POR_DEFECTO_PNG = Buffer.from(
   [

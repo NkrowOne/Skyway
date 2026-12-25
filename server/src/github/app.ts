@@ -15,6 +15,7 @@
  */
 
 import jwt from 'jsonwebtoken';
+import { leerSecreto } from '../ajustessecretos';
 import { getSetting, setSetting } from '../db';
 import { GhRequest, GithubError, ghFetch, GithubRepo, toGithubRepo } from './client';
 
@@ -40,10 +41,13 @@ const SETTING = {
   htmlUrl: 'githubAppHtmlUrl',
 } as const;
 
+/** Las claves de Ajustes con las credenciales de la App; la primera dice si hay una. */
+export const AJUSTES_GITHUB_APP: string[] = Object.values(SETTING);
+
 /** Credenciales de la App, o null si aún no se ha creado/enlazado ninguna. */
 export function githubAppConfig(): GithubAppConfig | null {
   const appId = getSetting(SETTING.appId);
-  const privateKey = getSetting(SETTING.privateKey);
+  const privateKey = leerSecreto(SETTING.privateKey);
   const slug = getSetting(SETTING.slug);
   if (!appId || !privateKey || !slug) return null;
   return {
@@ -52,8 +56,8 @@ export function githubAppConfig(): GithubAppConfig | null {
     name: getSetting(SETTING.name) || slug,
     privateKey,
     clientId: getSetting(SETTING.clientId) || '',
-    clientSecret: getSetting(SETTING.clientSecret) || '',
-    webhookSecret: getSetting(SETTING.webhookSecret) || '',
+    clientSecret: leerSecreto(SETTING.clientSecret) || '',
+    webhookSecret: leerSecreto(SETTING.webhookSecret) || '',
     htmlUrl: getSetting(SETTING.htmlUrl) || `https://github.com/apps/${slug}`,
   };
 }
@@ -121,6 +125,12 @@ export async function refreshAppInfo(opts: { force?: boolean } = {}): Promise<Gi
   return githubAppConfig();
 }
 
+/** Comprueba que GitHub sigue aceptando la App. Lanza `GithubError` si no. */
+export async function probarGithubApp(): Promise<void> {
+  const cfg = githubAppConfig();
+  if (cfg) await appFetch(cfg, '/app', { timeoutMs: 8_000 });
+}
+
 /**
  * JWT de la App (RS256, ≤10 min de vida). Autentica a la App ante GitHub para
  * las operaciones «de app»: listar instalaciones y emitir tokens de instalación.
@@ -132,7 +142,7 @@ function appJwt(cfg: GithubAppConfig): string {
     return jwt.sign({ iat: nowSec - 60, exp: nowSec + 540, iss: cfg.appId }, cfg.privateKey, { algorithm: 'RS256' });
   } catch (err: any) {
     throw new GithubError(
-      `La clave privada de la GitHub App no es válida (${err?.message || 'error al firmar'}). Vuelve a conectar la App desde Ajustes.`,
+      `La clave privada de la GitHub App no es válida (${err?.message || 'error al firmar'}). Vuelve a conectar la App desde Ajustes → GitHub.`,
     );
   }
 }
@@ -151,7 +161,7 @@ async function appFetch(cfg: GithubAppConfig, path: string, req: Omit<GhRequest,
     if (err instanceof GithubError && err.status === 401) {
       throw new GithubError(
         `GitHub rechazó la firma de la App (${err.message}). Suele deberse a un desfase en el reloj del servidor (comprueba NTP) ` +
-          'o a una clave privada que ya no es válida: en ese caso, vuelve a conectar la App desde Ajustes.',
+          'o a una clave privada que ya no es válida: en ese caso, vuelve a conectar la App desde Ajustes → GitHub.',
         401,
       );
     }
@@ -341,7 +351,7 @@ export async function convertManifestCode(code: string): Promise<GithubAppConfig
     // Es lo que devuelve GitHub cuando el código ya se canjeó (recarga de la
     // página de retorno) o pasó su hora de vida.
     await res.text().catch(() => '');
-    throw new GithubError('El código de creación de la App ya se ha utilizado o ha caducado: vuelve a crearla desde Ajustes.', 404);
+    throw new GithubError('El código de creación de la App ya se ha utilizado o ha caducado: vuelve a crearla desde Ajustes → GitHub.', 404);
   }
   const body: any = await res.json().catch(() => ({}));
   if (!body?.id || !body?.pem || !body?.slug) {

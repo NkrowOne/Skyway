@@ -11,6 +11,7 @@
  * - Una diferencia a favor de la empresa sobre una factura que ya no está
  *   pendiente se cobra aparte, con su propio vencimiento.
  */
+import { getInvoice, listRectificationsOf } from './db';
 import type { InvoiceRow } from './types';
 
 type Factura = Pick<InvoiceRow, 'id' | 'status' | 'invoice_type' | 'rectifies_invoice_id' | 'total_cents'>;
@@ -49,4 +50,16 @@ export function saldosDeFacturas(facturas: readonly Factura[]): SaldosDeFacturas
     if (saldo > 0) porCobrar.set(f.id, saldo);
   }
   return { porCobrar, porDevolver };
+}
+
+/**
+ * Lo que queda por cobrar de UNA factura emitida, en céntimos (0: nada que
+ * pagar). Es lo que se pide al cliente, lo que cobra Stripe y lo que tiene que
+ * sumar una transferencia: nunca `total_cents`, que no cambia al rectificarla.
+ */
+export function pendienteDeFactura(inv: InvoiceRow): number {
+  if (inv.status !== 'issued') return 0;
+  const original = inv.rectifies_invoice_id ? getInvoice(inv.rectifies_invoice_id) : inv;
+  if (!original) return Math.max(0, inv.total_cents);
+  return saldosDeFacturas([original, ...listRectificationsOf(original.id)]).porCobrar.get(inv.id) ?? 0;
 }

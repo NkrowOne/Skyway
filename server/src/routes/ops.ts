@@ -48,10 +48,10 @@ export async function opsRoutes(app: FastifyInstance): Promise<void> {
     const isAdmin = currentUser(req)!.role === 'admin';
     const workspace = workspaceOfProject(found.project.id);
     if (workspace && !isWorkspaceActive(workspace)) {
-      return reply.code(403).send({ error: 'El workspace está suspendido: las operaciones están detenidas hasta reactivarlo.' });
+      return reply.code(403).send({ error: 'La cuenta está suspendida: las operaciones están detenidas hasta reactivarla.' });
     }
     if (!moduleAllowedForProject(found.project.id, 'exec', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Terminal de comandos» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Terminal de comandos» no está activo en esta cuenta.' });
     }
 
     const body = z.object({ command: z.string().trim().min(1, 'Comando requerido').max(2000) }).parse(req.body);

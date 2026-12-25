@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   clearAuthCookie,
@@ -7,11 +7,13 @@ import {
   loginBlocked,
   recordLoginFailure,
   requireSession,
+  revokeCurrentBrowserSession,
   setAuthCookie,
   signToken,
 } from '../auth';
 import { audit } from '../audit';
 import { brandName, canSendMail, saludoCorreo, sendBrandMail } from '../brandmail';
+import { claveIp } from '../claveip';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import {
@@ -53,11 +55,24 @@ function publicUser(user: UserRow) {
   };
 }
 
+/** Quién hace la petición: `GET /api/auth/me` y la página del panel (`sesioninicial.ts`). */
+export function estadoDeSesion(req: FastifyRequest) {
+  const needsSetup = countUsers() === 0;
+  const user = currentUser(req);
+  return {
+    needsSetup,
+    user: user ? publicUser(user) : null,
+    // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
+    // dice nada de ninguna cuenta, solo si hay correo y URL pública.
+    recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
+  };
+}
+
 /**
  * Límite de las rutas públicas de los enlaces de contraseña, por IP: el token
  * tiene 256 bits, pero sin tope un bucle podría tantear sin coste.
  */
-const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => `pwl:${req.ip}`, code: 'rate_limited' });
+const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => `pwl:${claveIp(req.ip)}`, code: 'rate_limited' });
 
 /** Misma respuesta para un enlace que no existe, ya usado, caducado o de un administrador (sin enumeración). */
 const ENLACE_NO_VALIDO = { error: 'El enlace no es válido o ha caducado. Solicita uno nuevo.', code: 'invalid_link' };
@@ -80,7 +95,7 @@ const limiteGenerarCodigos = rateLimit({ max: 10, windowMs: 15 * 60_000, code: '
  * Enlaces pedidos por uno mismo, por IP: además del freno por cuenta de
  * `reservarEnlacePropio`, que nadie pueda recorrer una lista de correos.
  */
-const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${req.ip}`, code: 'rate_limited' });
+const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${claveIp(req.ip)}`, code: 'rate_limited' });
 
 /**
  * Aviso a la persona de que se ha usado un código: si no ha sido ella, es lo
@@ -139,20 +154,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
+    await cerrarSesionesDeCorreo(r.user.email);
     return { ok: true };
   });
 
-  app.get('/api/auth/me', async (req) => {
-    const needsSetup = countUsers() === 0;
-    const user = currentUser(req);
-    return {
-      needsSetup,
-      user: user ? publicUser(user) : null,
-      // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
-      // dice nada de ninguna cuenta, solo si hay correo y URL pública.
-      recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
-    };
-  });
+  app.get('/api/auth/me', async (req) => estadoDeSesion(req));
 
   // Recuperar el acceso con un código de recuperación (cualquier cuenta, también administración).
   app.post('/api/auth/recover', async (req, reply) => {
@@ -266,6 +272,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/logout', async (req, reply) => {
     const user = currentUser(req);
     audit(req, 'logout');
+    revokeCurrentBrowserSession(req);
     clearAuthCookie(reply);
     // Cuenta única: lo que se abrió en el correo con esta cuenta se cierra con
     // ella. Espera como mucho unos segundos y nunca impide salir.

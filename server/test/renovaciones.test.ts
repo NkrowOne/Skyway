@@ -11,12 +11,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { msg: Record<string, unknown> }[] }));
+const smtp = vi.hoisted(() => ({ fallar: false, enviados: [] as { msg: Record<string, unknown> }[] }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (_cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
+      if (smtp.fallar) throw new Error('connect ECONNREFUSED');
       smtp.enviados.push({ msg });
     },
   };
@@ -43,6 +44,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { reactivateWorkspaceIfCurrent, dunningTick } from '../src/billingauto';
+import { setBillingAutomation } from '../src/billingsettings';
 import { cortesImpagoTick } from '../src/corteimpago';
 import {
   closeDb,
@@ -65,11 +67,17 @@ import {
   setServiceStopped,
   setSetting,
   updateInvoice,
+  updateProduct,
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { aniversario } from '../src/cuotaanual';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
+import { fechaCorreo } from '../src/brandmail';
+import * as cuentacorreo from '../src/cuentacorreo';
+import { ID_DOCUMENTOS } from '../src/legal';
+import { resumenDeServicios } from '../src/resumenservicios';
+import { diaDe } from '../src/visitasdatos';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -86,12 +94,17 @@ const dd = {
   ordenes: [] as { orden: string; params: Record<string, string> }[],
   caducidad: new Map<string, string>(),
   alRenovar: 'ok' as 'ok' | 'error' | 'red',
+  /** Dominios que aún no están en plazo de renovación. */
+  fueraDePlazo: new Set<string>(),
+  alPreguntar: 'ok' as 'ok' | 'red',
   ns: new Map<string, string[]>(),
   /** Dondominio no aplica los servidores de nombres que se le mandan. */
   ignorarNs: false,
 };
 /** Servidores de nombres de cada zona en el doble de Cloudflare. */
 const zonasCf = new Map<string, string[]>();
+/** Doble del registrador de Cloudflare: las órdenes de encender o apagar la renovación automática. */
+const cfRegistro = { ordenes: [] as boolean[], rechaza: false };
 
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -107,15 +120,28 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     if (orden === 'domain/getinfo' && params.infoType === 'nameservers') {
       return ok({ name: params.domain, nameservers: (dd.ns.get(params.domain) ?? []).map((name, i) => ({ order: i + 1, name })) });
     }
-    if (orden === 'domain/getinfo') return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '' });
+    if (orden === 'domain/getinfo') {
+      if (dd.alPreguntar === 'red') throw new TypeError('fetch failed');
+      return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '', renewable: !dd.fueraDePlazo.has(params.domain) });
+    }
     if (orden === 'domain/renew') {
       if (dd.alRenovar === 'red') throw new TypeError('fetch failed');
       if (dd.alRenovar === 'error') return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'No renovable' }), { status: 200 });
+      // Como la API real: la caducidad que se manda tiene que ser la vigente.
+      const actual = dd.caducidad.get(params.domain)?.replace(/-/g, '');
+      if (actual && actual !== params.curExpDate) return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'curExpDate' }), { status: 200 });
       const nueva = `${Number(params.curExpDate.slice(0, 4)) + 1}-${params.curExpDate.slice(4, 6)}-${params.curExpDate.slice(6, 8)}`;
       dd.caducidad.set(params.domain, nueva);
       return ok({ domains: [{ name: params.domain, tsExpir: nueva }] });
     }
     return new Response(JSON.stringify({ success: false, errorCode: 9999, errorCodeMsg: 'orden' }), { status: 200 });
+  }
+  if (url.host === 'api.cloudflare.com' && url.pathname.includes('/registrar/registrations/')) {
+    if (init.method === 'PATCH') {
+      if (cfRegistro.rechaza) return new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'Método de pago rechazado' }] }), { status: 400 });
+      cfRegistro.ordenes.push((JSON.parse(String(init.body)) as { auto_renew: boolean }).auto_renew);
+    }
+    return new Response(JSON.stringify({ success: true, errors: [], result: { state: 'succeeded' } }), { status: 200 });
   }
   if (url.host === 'api.cloudflare.com' && url.pathname.endsWith('/zones')) {
     const nombre = url.searchParams.get('name') ?? '';
@@ -221,6 +247,39 @@ describe('recordatorio de la renovación anual', () => {
     expect(negocioAll('SELECT * FROM recordatorios_renovacion WHERE workspace_id = ?', ws.id)).toHaveLength(0);
   });
 
+  it('una reserva sin transporte se retoma; una aceptación anotada se concilia sin reenvío', async () => {
+    setBillingAutomation({ emailOnRenewal: true });
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Recuperable renovacion', ahora + 24 * DAY);
+    const vence = proximasRenovaciones(ahora).find((r) => r.workspaceId === ws.id)!.venceMs;
+    const viejo = ahora - 10 * 60_000;
+    negocioRun("INSERT INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, created_at, updated_at, envio_iniciado_at) VALUES ('rren_recuperable', ?, ?, 30, 'enviando', ?, ?, NULL)", ws.id, vence, viejo, viejo);
+    await Promise.all([recordatoriosRenovacionTick(ahora), recordatoriosRenovacionTick(ahora)]);
+    expect(correosA(ws.billing_email!)).toHaveLength(1);
+    expect(negocioGet("SELECT estado FROM recordatorios_renovacion WHERE id = 'rren_recuperable'")).toMatchObject({ estado: 'enviado' });
+    expect(negocioGet("SELECT length(operacion_hash) AS longitud FROM mail_log WHERE workspace_id = ? AND kind = 'renewal_reminder' AND status = 'sent'", ws.id)).toMatchObject({ longitud: 64 });
+    // Caída justo después del recibo, antes del cambio de estado de la tarea.
+    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviando', envio_iniciado_at = ?, updated_at = ? WHERE id = 'rren_recuperable'", viejo, viejo);
+    await recordatoriosRenovacionTick(ahora);
+    expect(correosA(ws.billing_email!)).toHaveLength(1);
+    expect(negocioGet("SELECT estado FROM recordatorios_renovacion WHERE id = 'rren_recuperable'")).toMatchObject({ estado: 'enviado' });
+  });
+
+  it('reserva de transporte sin confirmación y registro antiguo requieren revisión, no otro envío', async () => {
+    setBillingAutomation({ emailOnRenewal: true });
+    const ahora = Date.now();
+    for (const [id, marca] of [['rren_incierto', ahora - 10 * 60_000], ['rren_legacy', -1]] as const) {
+      const { ws } = cuentaConCuota(id, ahora + 24 * DAY);
+      const vence = proximasRenovaciones(ahora).find((r) => r.workspaceId === ws.id)!.venceMs;
+      negocioRun("INSERT INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, created_at, updated_at, envio_iniciado_at) VALUES (?, ?, ?, 30, 'enviando', ?, ?, ?)", id, ws.id, vence, ahora, ahora - 10 * 60_000, marca);
+      await recordatoriosRenovacionTick(ahora);
+      await recordatoriosRenovacionTick(ahora);
+      expect(correosA(ws.billing_email!)).toHaveLength(0);
+      expect(negocioGet("SELECT estado, ultimo_error FROM recordatorios_renovacion WHERE id = ?", id)).toMatchObject({ estado: 'enviando', ultimo_error: expect.stringContaining('No hay confirmación') });
+      expect(negocioGet("SELECT count(*) AS n FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL", 'recordatorio_renovacion:' + id + ':incierto')).toMatchObject({ n: 1 });
+    }
+  });
+
   it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de tú y con el importe', async () => {
     const r = await call('PUT', '/api/billing/automation', { emailOnRenewal: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -258,6 +317,75 @@ describe('recordatorio de la renovación anual', () => {
     negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_rec'");
   });
 
+  it('el de 30 días lleva lo que está activo y las visitas del año; el de 7, no', async () => {
+    const ahora = Date.now();
+    const vence = ahora + 25 * DAY;
+    const { ws } = cuentaConCuota('Taller Sol', vence);
+    const p = createProject('Web Taller Sol', `web-${ws.id}`, null, ws.id);
+    const web = createService(p.id, 'web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['tallersol.es', 'www.tallersol.es'], visitas: true } as never);
+    // Ni una propuesta ni un servicio parado cuentan como activos.
+    createService(p.id, 'maqueta', 'maqueta-taller-sol', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['taller-sol.propuestas.test'], visitas: 'auto' } as never);
+    const parada = createService(p.id, 'vieja', 'vieja', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['vieja.tallersol.es'] });
+    setServiceStopped(parada.id, true);
+    const visitas = (dias: number, n: number) =>
+      negocioRun('INSERT INTO visitas_dia (service_id, dia, visitas, paginas) VALUES (?, ?, ?, ?)', web.id, diaDe(ahora - dias * DAY), n, n * 2);
+    visitas(500, 9000); // de hace más de un año: no suma
+    visitas(200, 1200);
+    visitas(3, 84);
+
+    // Medida activada a mano, pero sin el contrato de encargo: las visitas no salen.
+    expect((await resumenDeServicios(ws.id, ahora)).map((l) => l.label)).toEqual(['Web activa']);
+    for (const d of ID_DOCUMENTOS) {
+      negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, ?, '1', 'https://n.test', 1, 'portal')", `${ws.id}-${d}`, ws.id, d);
+    }
+
+    await recordatoriosRenovacionTick(ahora);
+    const texto = String(correosA(ws.billing_email!)[0].msg.text);
+    // El importe y la baja, antes que las líneas nuevas.
+    expect(texto.indexOf('Importe con IVA')).toBeLessThan(texto.indexOf('Web activa'));
+    expect(texto.indexOf('dar de baja')).toBeLessThan(texto.indexOf('Web activa'));
+    expect(texto).toMatch(/Web activa: (www\.)?tallersol\.es/);
+    expect(texto).not.toMatch(/propuestas\.test|vieja\./);
+    expect(texto).toContain('Visitas en los últimos 12 meses: 1.284');
+    // Sin correo contratado (o si Mailway no responde), la línea no sale.
+    expect(texto).not.toContain('Buzones');
+
+    await recordatoriosRenovacionTick(vence - 5 * DAY);
+    expect(String(correosA(ws.billing_email!)[1].msg.text)).not.toContain('Visitas');
+
+    // Con menos de un año de recuento se dice desde cuándo, y sin visitas no hay línea.
+    negocioRun('DELETE FROM visitas_dia WHERE visitas = 9000');
+    expect((await resumenDeServicios(ws.id, ahora)).at(-1)).toEqual({ label: `Visitas desde el ${fechaCorreo(ahora - 200 * DAY)}`, value: '1.284' });
+    negocioRun('DELETE FROM visitas_dia WHERE service_id = ?', web.id);
+    expect(await resumenDeServicios(ws.id, ahora)).toHaveLength(1);
+  });
+
+  it('con la web y su dominio .es el mismo día, el importe suma los dos', async () => {
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Con Dominio', ahora + 25 * DAY);
+    const p = createProduct({ name: 'Dominio .es', billing_model: 'subscription', interval: 'yearly', price_cents: 1200, tax_rate: 21, currency: 'EUR' });
+    updateProduct(p.id, { provision: JSON.stringify({ kind: 'domain', extension: 'es' }) });
+    negocioRun('UPDATE workspace_subscriptions SET unit_cents = 3900 WHERE workspace_id = ?', ws.id);
+    const { started_at } = negocioGet<{ started_at: number }>('SELECT started_at FROM workspace_subscriptions WHERE workspace_id = ?', ws.id)!;
+    createSubscription({ workspace_id: ws.id, product_id: p.id, service_id: null, qty: 1, unit_cents: 1200, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at, cancelled_at: null });
+    await recordatoriosRenovacionTick(ahora);
+    const texto = String(correosA(ws.billing_email!)[0].msg.text);
+    expect(texto).toMatch(/Importe: 51,00\s€ \+ IVA/);
+    expect(texto).toMatch(/Importe con IVA: 61,71\s€/);
+    expect(texto).toContain('El dominio se renueva una vez cobrada su factura');
+  });
+
+  it('cuenta los buzones activos de la cuenta en Mailway', async () => {
+    const correo = vi.spyOn(cuentacorreo, 'vistaCorreoCuenta');
+    const buzon = (status: string) => ({ status });
+    correo.mockResolvedValueOnce({ enabled: true, mailboxes: [buzon('active'), buzon('active'), buzon('suspended')] } as never);
+    const ws = createWorkspaceRow('Con correo');
+    expect(await resumenDeServicios(ws.id)).toEqual([{ label: 'Buzones de correo activos', value: '2' }]);
+    correo.mockRejectedValueOnce(new Error('caído'));
+    expect(await resumenDeServicios(ws.id)).toEqual([]);
+    correo.mockRestore();
+  });
+
   it('fuera de la ventana no avisa, y el texto agrupa los servicios del mismo día', async () => {
     const ahora = Date.now();
     const { ws } = cuentaConCuota('Lejana', ahora + 60 * DAY);
@@ -269,7 +397,7 @@ describe('recordatorio de la renovación anual', () => {
       'Nubimio',
       null,
     );
-    expect(t.paragraphs[0]).toBe('Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.');
+    expect(t.paragraphs[0]).toContain('Los servicios del resumen se renuevan por un año el ');
     expect(t.details.slice(0, 2)).toEqual([
       { label: 'Servicios', value: 'Web y Correo' },
       { label: 'Fecha de renovación', value: '15 de enero de 2027' },
@@ -377,6 +505,136 @@ describe('vencimiento por impago: web y correo', () => {
     expect(getService(c.aMano.id)?.stopped_at).toBeTruthy();
     expect(negocioGet('SELECT * FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
     expect(negocioAll('SELECT * FROM cortes_impago_servicios WHERE workspace_id = ?', c.ws.id)).toHaveLength(0);
+  });
+
+  const suspenderYPagar = async (nombre: string, alPagar: () => void) => {
+    const c = cuentaConWeb(nombre);
+    dunningTick(Date.now());
+    await asentarCortes();
+    alPagar();
+    updateInvoice(c.factura.id, { status: 'paid', paid_at: Date.now() });
+    reactivateWorkspaceIfCurrent(c.ws.id);
+    await asentarCortes();
+    return c;
+  };
+  const deVuelta = (c: { ws: { billing_email: string | null } }) => correosA(c.ws.billing_email!).filter((e) => String(e.msg.subject).startsWith('Servicio reactivado'));
+
+  it('el cliente sabe que sus servicios han vuelto cuando ya han vuelto, una sola vez', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Panadería Alba', () => (mw.fallarSuspension = true));
+      // El correo sigue cerrado: todavía no se le dice nada.
+      expect(deVuelta(c)).toHaveLength(0);
+      mw.fallarSuspension = false;
+      await asentarCortes();
+      expect(c.cliente.suspended).toBe(false);
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(deVuelta(c)[0].msg.text).toContain('el acceso al correo');
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+      expect(listAudit({ limit: 50, action: 'reactivated_notice_sent' }).filter((a) => a.target_id === c.ws.id)).toHaveLength(1);
+    } finally {
+      mw.fallarSuspension = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si Mailway guarda la reactivación pero el motor sigue pendiente, no anuncia la entrega', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Tienda Norte', () => (mw.suspensionPendiente = true));
+      expect(deVuelta(c)).toHaveLength(0);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeTruthy();
+      mw.suspensionPendiente = false;
+      await asentarCortes();
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+    } finally {
+      mw.suspensionPendiente = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('la apertura de la recepción pendiente tampoco anuncia una reactivación prematura', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Tienda Recepción', () => (mw.fallarRecepcion = true));
+      expect(deVuelta(c)).toHaveLength(0);
+      expect(negocioGet<{ correo_hecho: number }>('SELECT correo_hecho FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toMatchObject({ correo_hecho: 0 });
+      mw.fallarRecepcion = false;
+      await asentarCortes();
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+    } finally {
+      mw.fallarRecepcion = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si los servicios tardan días en volver, el cliente lo sabe ese día', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    const t0 = Date.now();
+    try {
+      const c = await suspenderYPagar('Vivero Sur', () => (mw.fallarSuspension = true));
+      mw.fallarSuspension = false;
+      vi.spyOn(Date, 'now').mockImplementation(() => t0 + 3 * DAY);
+      await asentarCortes();
+      expect(c.cliente.suspended).toBe(false);
+      expect(deVuelta(c)).toHaveLength(1);
+    } finally {
+      vi.mocked(Date.now).mockRestore?.();
+      mw.fallarSuspension = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si ese correo no sale, se repite cada hora durante un día y la administración lo ve', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    const ahora = vi.spyOn(Date, 'now');
+    try {
+      const c = await suspenderYPagar('Óptica Mar', () => (smtp.fallar = true));
+      const t0 = Date.now();
+      const alerta = () => listWorkspaceAlerts(c.ws.id).filter((a) => a.type === 'portal_mail_failed' && !a.resolved_at);
+      expect(alerta()).toHaveLength(1);
+      smtp.fallar = false;
+      await cortesImpagoTick();
+      expect(deVuelta(c)).toHaveLength(0); // aún no ha pasado una hora
+      ahora.mockImplementation(() => t0 + 3_700_000);
+      await cortesImpagoTick();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(alerta()).toHaveLength(0);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+
+      ahora.mockRestore();
+      const otra = await suspenderYPagar('Óptica Sol', () => (smtp.fallar = true));
+      const t1 = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => t1 + 25 * 3_600_000);
+      smtp.fallar = false;
+      await cortesImpagoTick();
+      expect(deVuelta(otra)).toHaveLength(0); // un día después ya no es noticia
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', otra.ws.id)).toBeUndefined();
+    } finally {
+      vi.mocked(Date.now).mockRestore?.();
+      smtp.fallar = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('sin los avisos de impago activados, o con el contrato terminado, no sale ese correo', async () => {
+    const sinAvisos = await suspenderYPagar('Zapatería Luz', () => undefined);
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Zapatería Rey', () => undefined);
+      expect(deVuelta(c)).toHaveLength(1);
+      const terminada = await suspenderYPagar('Zapatería Sur', () => negocioRun("UPDATE workspaces SET dunning_stage = 3 WHERE name = 'Zapatería Sur'"));
+      expect(terminada.cliente.suspended).toBe(false);
+      expect(deVuelta(terminada)).toHaveLength(0);
+    } finally {
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+    expect(deVuelta(sinAvisos)).toHaveLength(0);
   });
 
   it('un servicio que el operador arranca durante la suspensión no se toca al pagar', async () => {
@@ -509,6 +767,45 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(listAudit({ limit: 500 }).some((a) => a.action === 'domain_renewed' && (a.detail ?? '').includes('cobrado.es'))).toBe(true);
   });
 
+  it('si la caducidad guardada es calculada, renueva con la real del registrador', async () => {
+    const expira = Date.UTC(2027, 1, 10, 9, 30);
+    const { factura } = dominioConCuota('calculada.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('calculada.es', '2027-02-11');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('calculada.es').map((o) => o.params.curExpDate)).toEqual(['20270211']);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'calculada.es'")?.expira_at).toBe(Date.UTC(2028, 1, 11));
+    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'calculada.es'")?.estado).toBe('hecha');
+  });
+
+  it('si ya se renovó a mano en el registrador, no paga otro año', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('amano.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('amano.es', '2028-02-10');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('amano.es')).toHaveLength(0);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'amano.es'")?.expira_at).toBe(Date.UTC(2028, 1, 10));
+  });
+
+  it('fuera de plazo o sin respuesta espera; cerca de caducar lo pide igualmente', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('espera.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('espera.es', '2027-02-10');
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 60 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.fueraDePlazo.delete('espera.es');
+    dd.alPreguntar = 'red';
+    await renovacionesDominioTick(expira - 40 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.alPreguntar = 'ok';
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 14 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(1);
+  });
+
   it('un corte de red al renovar no repite la orden: pregunta al registrador', async () => {
     const ahora = Date.now();
     const expira = Date.UTC(2027, 1, 10);
@@ -589,14 +886,26 @@ describe('renovación del dominio solo tras cobrar', () => {
     negocioRun("DELETE FROM registros_dominio WHERE dominio = 'raro-ns.es'");
   });
 
-  it('Cloudflare: no se apaga ni se renueva por la API; cobrado, el año queda cubierto', async () => {
+  it('Cloudflare: la renovación automática solo se enciende al cobrar, y si no la acepta se avisa', async () => {
     const ahora = Date.now();
     const expira = ahora + 30 * DAY;
-    const { factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const { ws, factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const estado = () => negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado;
+    await renovacionesDominioTick(ahora);
+    expect(cfRegistro.ordenes).toEqual([false]);
     updateInvoice(factura.id, { status: 'paid', paid_at: ahora });
     await renovacionesDominioTick(ahora);
+    await renovacionesDominioTick(ahora + 1);
+    expect(cfRegistro.ordenes).toEqual([false, true]);
+    expect(estado()).toBe('automatica');
     expect(dd.ordenes).toEqual([]);
-    expect(negocioGet<{ renovacion_auto: string }>("SELECT renovacion_auto FROM registros_dominio WHERE dominio = 'nube.com'")?.renovacion_auto).toBe('activa');
-    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado).toBe('automatica');
+    // La caducidad no avanza hasta que Cloudflare la confirma.
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'nube.com'")?.expira_at).toBe(expira);
+
+    negocioRun("DELETE FROM renovaciones_dominio WHERE dominio = 'nube.com'");
+    cfRegistro.rechaza = true;
+    await renovacionesDominioTick(ahora + 2);
+    expect(estado()).toBe('fallida');
+    expect(listWorkspaceAlerts(ws.id).some((a) => a.title.includes('No se ha podido renovar el dominio: nube.com'))).toBe(true);
   });
 });

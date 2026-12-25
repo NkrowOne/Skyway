@@ -25,6 +25,7 @@ import { countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import { ActivacionPresupuesto, jobsQueryKey } from '../components/negocio/ActivacionPresupuesto';
+import { RecomendacionPresupuesto } from '../components/negocio/Recomendaciones';
 import type { LanzamientoNavState } from './Lanzar';
 import {
   ACCEPT_VIA_LABEL,
@@ -292,8 +293,9 @@ export default function PresupuestoPage() {
             {quote.workspaceId && (
               <>
                 {' · '}
-                <Link to={`/workspaces/${quote.workspaceId}`} className="inline-flex items-center gap-1 text-acc-soft hover:underline">
-                  <Building2 size={12} aria-hidden /> {quote.workspaceName ?? 'Ver cuenta'}
+                <Link to={`/workspaces/${quote.workspaceId}`} className="text-acc-soft hover:underline">
+                  <Building2 size={12} aria-hidden className="mb-0.5 mr-1 inline" />
+                  {quote.workspaceName ?? 'Ver cuenta'}
                 </Link>
               </>
             )}
@@ -433,6 +435,9 @@ export default function PresupuestoPage() {
             )}
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
+              {!!quote.descuentoRecomendacionCents && (
+                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+              )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>
             {quote.terms && (
@@ -500,13 +505,15 @@ export default function PresupuestoPage() {
             {!url && quote.sentAt && (
               <p className="mt-4 text-xs leading-5 text-warn">
                 Sin enlace público: configura la URL pública en{' '}
-                <Link to="/client-area" className="underline">
+                <Link to="/client-area#portal" className="underline">
                   Área de clientes
                 </Link>
                 .
               </p>
             )}
           </section>
+
+          <RecomendacionPresupuesto quoteId={quote.id} aceptado={s === 'accepted'} />
 
           <section className="card p-4">
             <h2 className="mb-3 text-base font-semibold">Más acciones</h2>
@@ -565,7 +572,7 @@ export default function PresupuestoPage() {
             ) : (
               <p className="text-xs text-warn">
                 No hay enlace público porque falta la URL pública del Área de clientes.{' '}
-                <Link to="/client-area" className="underline">
+                <Link to="/client-area#portal" className="underline">
                   Configurarla
                 </Link>
               </p>
@@ -668,6 +675,7 @@ function Aceptado({
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>
             <Dato label="Dirección IP">{a.ip ? <span className="font-mono text-xs">{a.ip}</span> : ''}</Dato>
+            <Dato label="Nota sobre recomendaciones">{a.offersNotice ? `Mostrada (versión ${a.offersNotice})` : 'No mostrada'}</Dato>
             {a.ua && (
               <div className="sm:col-span-2">
                 <Dato label="Navegador">
@@ -923,7 +931,7 @@ function EnviarModal({
               {sinCorreo
                 ? 'El presupuesto no tiene correo electrónico del cliente.'
                 : !smtp
-                  ? 'No hay servidor de correo configurado (Contabilidad → Correo saliente). Se marcará como enviado y podrás copiar el enlace.'
+                  ? 'Falta configurar el correo saliente. Se marcará como enviado y podrás copiar el enlace.'
                   : `A ${quote.email}, con el enlace al presupuesto.`}
             </p>
           </div>
@@ -985,8 +993,8 @@ function AceptarModal({ open, quote, onClose, onDone }: { open: boolean; quote: 
     <Modal open={open} onClose={onClose} title="Registrar aceptación" dirty={!!(nombre.trim() || nota.trim())}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-sub">
-          Para cuando el cliente acepta por otra vía (correo, teléfono, firma en papel). El efecto es el mismo que al aceptar desde su enlace: cuenta, factura y
-          cuotas. Después el presupuesto ya no se puede modificar.
+          Para un cliente que acepta por correo, por teléfono o en papel. Crea la cuenta, la factura y las cuotas, como al aceptar desde su enlace. Después,
+          el presupuesto ya no se puede modificar.
         </p>
         <Field label="Persona que acepta" hint="Opcional. Por ejemplo, la persona que confirmó la aceptación.">
           <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={quote.contactName || quote.customerName} />

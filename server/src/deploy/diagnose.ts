@@ -65,9 +65,10 @@ function cleanExitFix(_error: string, logs: string): string {
  * escrito cuál eligió antes de intentarlo.
  */
 function credentialFix(_error: string, logs: string): string {
-  if (has(logs, 'conector de GitHub')) {
+  // «conector de GitHub» es como lo llamaban los registros anteriores, que se siguen diagnosticando.
+  if (has(logs, 'token de la cuenta de GitHub') || has(logs, 'conector de GitHub')) {
     return (
-      'El token de ese conector ya no es válido. Elimínalo y vuelve a crearlo con un token nuevo en Ajustes del servicio → GitHub. ' +
+      'El token de esa cuenta ya no es válido. Elimínala y vuelve a conectarla con un token nuevo en el proyecto → Cuentas de GitHub. ' +
       'Se recomienda conectar la GitHub App al proyecto y seleccionar esa conexión en el servicio: emite un token por despliegue ' +
       'y no caduca, por lo que el problema no se repite.'
     );
@@ -78,7 +79,7 @@ function credentialFix(_error: string, logs: string): string {
       'haya retirado el repositorio. Revísala en Ajustes → GitHub y, si es necesario, vuelve a instalarla en la cuenta.'
     );
   }
-  return 'El token global de GitHub ya no es válido. Actualízalo en Ajustes → GitHub (requiere el permiso `repo` para repositorios privados).';
+  return 'El token global de GitHub ya no es válido. Actualízalo en Ajustes → Token global de GitHub (requiere el permiso `repo` para repositorios privados).';
 }
 
 /**
@@ -111,8 +112,8 @@ const RULES: Rule[] = [
     title: 'El repositorio es privado y no hay credencial',
     cause: 'GitHub solicitó autenticación y Skyway no disponía de ninguna credencial para este servicio.',
     fix:
-      'Conecta la GitHub App al proyecto (Ajustes → GitHub): es la opción que no caduca. Como alternativa, añade un token ' +
-      'personal en el conector del servicio o un token global en Ajustes → GitHub.',
+      'Conecta la cuenta con la GitHub App en el proyecto → Cuentas de GitHub: es la opción que no caduca. Como alternativa, añade ' +
+      'allí un token personal, o un token global en Ajustes → Token global de GitHub.',
   },
   {
     id: 'repo-not-found',
@@ -146,7 +147,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'código de salida: 137', 'exit code 137', 'oom-kill', 'out of memory'),
     title: 'El proceso se finalizó por falta de memoria (OOM)',
     cause: 'El contenedor superó su límite de RAM (o el servidor se quedó sin memoria) y el kernel finalizó el proceso. El código de salida 137 corresponde a SIGKILL.',
-    fix: 'Aumenta el límite de RAM en Ajustes → Recursos del servicio (o elimínalo), reduce el consumo de la aplicación o libera memoria del servidor. Si ocurre durante la compilación, construye una imagen más ligera.',
+    fix: 'Aumenta el límite de RAM en Ajustes del servicio → Recursos (o elimínalo), reduce el consumo de la aplicación o libera memoria del servidor. Si ocurre durante la compilación, construye una imagen más ligera.',
   },
   {
     id: 'port-in-use',
@@ -160,7 +161,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'no space left on device'),
     title: 'Sin espacio en disco',
     cause: 'El disco del servidor está lleno: no es posible escribir capas de imagen ni volúmenes.',
-    fix: 'Libera espacio: `docker system prune -a` elimina imágenes y capas sin usar (comprueba antes qué elimina). Skyway ya purga imágenes antiguas, pero otros contenedores o registros pueden estar ocupando disco.',
+    fix: 'Libera espacio con el botón «Liberar espacio» del Monitor o con `docker builder prune`, que elimina la caché de compilación. No uses `docker system prune`: elimina también los contenedores de los servicios detenidos, sus redes y las imágenes para volver a una versión anterior. Skyway ya purga imágenes antiguas; los registros u otros programas pueden estar ocupando disco.',
   },
   {
     id: 'registry-rate-limit',
@@ -220,7 +221,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e + l, 'unused mount/volume', 'appears to be PostgreSQL data in', 'docker-library/postgres/pull/1259'),
     title: 'Postgres 18+ rechaza el volumen (cambio de formato en la versión 18)',
     cause: 'Desde la versión 18, la imagen oficial almacena los datos en un subdirectorio versionado de /var/lib/postgresql y no se inicia si el volumen está montado en la ruta antigua (/var/lib/postgresql/data), aunque esté vacío, o si encuentra datos con el formato de una versión anterior.',
-    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para empezar de cero, elimina el servicio (su volumen se elimina con él) y vuelve a crearlo.',
+    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para partir de una base de datos vacía, elimina el servicio (su volumen se elimina con él) y vuelve a crearlo.',
   },
   {
     id: 'postgres-version-mismatch',
@@ -233,7 +234,7 @@ const RULES: Rule[] = [
     // Va antes que 'healthcheck-failed': el mensaje contiene ambas señales y
     // salir con 0 tiene una causa muy concreta que merece decirse aparte.
     id: 'exited-clean',
-    test: (e) => has(e, 'terminó enseguida') && has(e, 'código 0'),
+    test: (e) => /(?:terminó enseguida|finalizó durante el arranque|no se inició).*código 0\b/s.test(e),
     title: 'El proceso finalizó por sí mismo, sin error',
     cause:
       'El código de salida 0 indica que el comando de arranque completó su trabajo y finalizó, no que fallara. Skyway ' +
@@ -250,7 +251,7 @@ const RULES: Rule[] = [
   },
   {
     id: 'container-died',
-    test: (e) => has(e, 'El contenedor terminó inesperadamente'),
+    test: (e) => /terminó inesperadamente|terminó enseguida|finalizó durante el arranque|finalizando y reiniciándose|estado (?:restarting|exited|dead), código/i.test(e),
     title: 'La aplicación se inició pero se cerró inmediatamente',
     cause: 'La imagen se construyó correctamente, pero el proceso finalizó inmediatamente después de iniciarse: suele deberse a una variable de entorno que falta (p. ej. DATABASE_URL), un error de conexión con la base de datos o un puerto interno mal configurado.',
     fix: 'Abre la pestaña «Logs» del servicio para ver el error exacto de la aplicación. Comprueba las Variables (posibles credenciales ausentes) y que el «Puerto interno» coincide con el puerto en el que escucha la aplicación.',
@@ -440,26 +441,22 @@ export function diagnose(error: string | null, logs: string): Diagnosis | null {
   return desdeElContenedor(base, colaDelContenedor(logs));
 }
 
-/** Explica códigos de salida comunes de contenedores (para alertas de caída). */
+/** Lo que significa el código con el que se ha cerrado un contenedor, para una alerta de caída. */
 export function explainExitCode(code: number | null): string {
   switch (code) {
     case 137:
-      return 'Código 137 (SIGKILL): normalmente el kernel finalizó el proceso por exceder el límite de memoria (OOM). Aumenta el límite de RAM o reduce el consumo.';
+      return 'Probablemente la aplicación se ha quedado sin memoria (código 137). Aumenta el límite de RAM o reduce el consumo.';
     case 139:
-      return 'Código 139 (SIGSEGV): el proceso realizó un acceso no válido a memoria; suele deberse a un error en la aplicación o a una dependencia nativa incompatible.';
+      return 'La aplicación ha accedido a memoria que no le corresponde (código 139). Suele deberse a un error de la propia aplicación o a una dependencia incompatible.';
     case 143:
-      return 'Código 143 (SIGTERM): el proceso recibió una señal de apagado. Si nadie lo detuvo manualmente, otro componente lo está finalizando (por ejemplo, un reinicio de Docker).';
+      return 'El sistema ha detenido la aplicación (código 143), por ejemplo al reiniciar Docker.';
     case 126:
-      return 'Código 126: el comando de arranque existe pero no es ejecutable (permisos o formato).';
+      return 'El comando de arranque no se puede ejecutar (código 126). Revisa sus permisos y su formato.';
     case 127:
-      return 'Código 127: el comando de arranque no existe dentro del contenedor.';
-    case 1:
-      return 'Código 1: la aplicación finalizó con un error genérico; consulta su registro para ver la excepción exacta.';
+      return 'El comando de arranque no existe en el contenedor (código 127).';
     case 0:
-      return 'Código 0: el proceso finalizó correctamente, pero no debería haber finalizado. Comprueba que el comando de arranque ejecuta un proceso de larga duración.';
+      return 'La aplicación ha terminado sin errores (código 0), pero tendría que seguir en marcha. Revisa el comando de arranque.';
     default:
-      return code === null
-        ? 'Sin código de salida registrado.'
-        : `Código de salida ${code}. Consulta el registro del servicio para ver el error de la aplicación.`;
+      return code === null ? 'No consta el motivo.' : `La aplicación se ha cerrado con un error (código ${code}).`;
   }
 }

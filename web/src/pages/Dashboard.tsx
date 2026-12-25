@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
+import { FilaFiltros } from '../components/listas';
 import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
 import { BloquePendiente } from '../components/pendientes/BloquePendiente';
@@ -267,7 +268,6 @@ export default function Dashboard() {
       <PageHeader
         className="mb-7"
         title="Proyectos"
-        description="Cada proyecto agrupa servicios que comparten una red privada."
         actions={
           isManager && (
             <>
@@ -279,6 +279,7 @@ export default function Dashboard() {
                   <button
                     type="button"
                     onClick={() => setMenuOpen((o) => !o)}
+                    aria-haspopup="menu"
                     aria-expanded={menuOpen}
                     className="press flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3"
                     title="Más acciones"
@@ -350,7 +351,7 @@ export default function Dashboard() {
           </div>
 
           {clients.length > 0 && (
-            <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+            <FilaFiltros etiqueta="Filtrar por cliente" className="gap-1.5 sm:flex-wrap">
               <Chip tone="info" active={filter === null} onClick={() => setFilter(null)}>
                 Todas <span className="tnum opacity-70">{all.length}</span>
               </Chip>
@@ -368,7 +369,7 @@ export default function Dashboard() {
                   </Chip>
                 );
               })}
-            </div>
+            </FilaFiltros>
           )}
         </div>
       )}
@@ -430,10 +431,10 @@ export default function Dashboard() {
           {grouped.map(([clientName, list]) => (
             <section key={clientName || '_none'}>
               <div className="mb-3.5 flex items-center gap-3">
-                <h2 className="eyebrow text-sub">
+                <h2 className="eyebrow min-w-0 text-sub [overflow-wrap:anywhere]">
                   {clientName || 'Sin cuenta'}
                 </h2>
-                <span className="text-xs text-subtle tnum">
+                <span className="shrink-0 whitespace-nowrap text-xs text-subtle tnum">
                   {list.length === 1 ? '1 proyecto' : `${list.length} proyectos`}
                 </span>
                 <div className="h-px flex-1 bg-line" />

@@ -7,7 +7,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { closeDb, createProject, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { closeDb, createProduct, createProject, createSubscription, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, negocioAll, negocioGet, negocioRun } from '../src/db';
 import { finDeContrato, registrarFinContrato } from '../src/legal';
 import { PLAZOS, haceMeses, plazosTick, purgarPlazos } from '../src/plazos';
 import { hashPassword } from '../src/util';
@@ -59,12 +59,20 @@ describe('tabla de plazos', () => {
       actividad: 12,
       correo_enviado: 12,
       captacion: 12,
+      encargos: 12,
+      minutos: 24,
       respuestas: 12,
+      lista_robinson: 37,
+      lista_robinson_sin_envio: 1,
       aceptaciones: 60,
+      declaraciones: 60,
       documentos: 60,
       facturas: 72,
+      visitas: 25,
+      visitas_detalle: 13,
       justificantes: 72,
       gastos: 72,
+      asistente: 73,
     });
   });
 
@@ -194,7 +202,11 @@ describe('purga', () => {
     aceptacion('ac_vuelve_1', ws.id, Date.UTC(2020, 0, 1));
     registrarFinContrato(ws.id, baja);
     expect(finDeContrato(ws.id)).toBe(baja);
+    // Aceptar un documento suelto no es volver (A-43); una cuota nueva, sí.
     aceptacion('ac_vuelve_2', ws.id, Date.UTC(2023, 0, 1), '2');
+    expect(finDeContrato(ws.id)).toBe(baja);
+    const cuota = createSubscription({ workspace_id: ws.id, product_id: createProduct({ name: 'Web' }).id, service_id: null, qty: 1, unit_cents: 2900, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: Date.UTC(2023, 0, 1), cancelled_at: null });
+    negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', Date.UTC(2023, 0, 1), cuota.id);
     expect(finDeContrato(ws.id)).toBeNull();
     const suyas = () => idsDe(`SELECT id FROM aceptaciones_legales WHERE workspace_id = '${ws.id}'`);
 
@@ -206,6 +218,7 @@ describe('purga', () => {
 
     // Se vuelve a ir: los 5 años de todos sus documentos cuentan desde la segunda baja.
     const segunda = Date.UTC(2026, 11, 20);
+    negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", cuota.id);
     registrarFinContrato(ws.id, segunda);
     expect(finDeContrato(ws.id)).toBe(segunda);
     purgarPlazos(Date.UTC(2031, 11, 19));

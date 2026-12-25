@@ -14,14 +14,16 @@ vi.mock('../src/mailer', async (importOriginal) => {
     ...real,
     sendMail: async (_cfg: unknown, msg: { to: string; subject: string; text: string }) => {
       if (correo.falla) throw new real.MailError('servidor caído');
-      correos.push(msg);
+      // Los presupuestos de otras pruebas envían sus correos en segundo plano y pueden llegar aquí tarde.
+      if (msg.subject.includes(ASUNTO)) correos.push(msg);
     },
   };
 });
 
+import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { ACCION_REBAJA, avisoPreciosTick } from '../src/avisoprecios';
+import { ACCION_REBAJA, ASUNTO, avisoPreciosTick } from '../src/avisoprecios';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, getActiveGestionKeyByHash, initDb, insertApiToken, insertGestionKey, listAudit, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion, reiniciarLimiteGestion, RUTAS_GESTION } from '../src/gestionauth';
@@ -71,8 +73,8 @@ async function llamar(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, 
 }
 const producto = async (extra: object = {}) =>
   (await llamar('POST', '/api/products', { name: 'Mantenimiento', category: 'web', billingModel: 'subscription', priceCents: 5900, currency: 'EUR', interval: 'monthly', taxRate: 21, ...extra })).product.id as string;
-/** Lo anotado, sin el orden inverso de la auditoría. */
-const anotado = () => listAudit({ action: ACCION_REBAJA }).map((a) => a.detail).reverse();
+/** Lo anotado, sin el orden inverso de la auditoría y con espacios normales. */
+const anotado = () => listAudit({ action: ACCION_REBAJA }).map((a) => a.detail?.replaceAll('\u00a0', ' ')).reverse();
 const cuenta = (planId: string | null = null) => {
   const ws = createWorkspaceRow('Cliente');
   updateWorkspace(ws.id, { plan_id: planId });
@@ -95,9 +97,9 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/products/${id}`, { active: false });
     await llamar('DELETE', `/api/products/${id}`);
     expect(anotado()).toEqual([
-      'Producto «Mantenimiento»: precio 59,00 EUR al mes → 49,00 EUR al mes',
-      'Producto «Mantenimiento»: precio 49,00 EUR al mes → 0,00 EUR al mes',
-      'Producto «Mantenimiento»: precio 60,00 EUR al mes → 60,00 EUR al año',
+      'Producto «Mantenimiento»: precio 59,00 € al mes → 49,00 € al mes',
+      'Producto «Mantenimiento»: precio 49,00 € al mes → 0,00 € al mes',
+      'Producto «Mantenimiento»: precio 60,00 € al mes → 60,00 € al año',
       'Producto «Mantenimiento»: activo → retirado de la venta',
       'Producto «Mantenimiento»: eliminado',
     ]);
@@ -116,7 +118,7 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/plans/${plan.id}`, { archived: true });
     await llamar('DELETE', `/api/plans/${plan.id}`);
     expect(anotado()).toEqual([
-      'Plan «Escala»: precio 99,00 EUR al mes → 1,00 EUR al mes · descuento 0 % → 50 %',
+      'Plan «Escala»: precio 99,00 € al mes → 1,00 € al mes · descuento 0 % → 50 %',
       'Plan «Escala»: activo → archivado',
       'Plan «Escala»: eliminado',
     ]);
@@ -129,10 +131,10 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/subscriptions/${subscription.id}`, { unitCents: 500 });
     await llamar('PATCH', `/api/subscriptions/${subscription.id}`, { status: 'paused' });
     await llamar('DELETE', `/api/subscriptions/${subscription.id}`);
-    const de = 'Suscripción de «Cliente» a «Mantenimiento»';
+    const de = 'Cuota de «Cliente» a «Mantenimiento»';
     expect(anotado()).toEqual([
-      `${de}: precio 59,00 EUR en catálogo → 10,00 EUR`,
-      `${de}: precio 10,00 EUR al mes → 5,00 EUR al mes`,
+      `${de}: precio 59,00 € en catálogo → 10,00 €`,
+      `${de}: precio 10,00 € al mes → 5,00 € al mes`,
       `${de}: activa → en pausa`,
       `${de}: eliminada`,
     ]);
@@ -143,7 +145,7 @@ describe('qué se anota', () => {
     const { charge } = await llamar('POST', `/api/workspaces/${ws}/charges`, { label: 'Fotos', unitCents: 8000 });
     await llamar('POST', `/api/workspaces/${ws}/charges`, { label: 'Descuento', unitCents: -3000 });
     await llamar('DELETE', `/api/charges/${charge.id}`);
-    expect(anotado()).toEqual(['Cargo «Descuento» de «Cliente»: descuento de 30,00 EUR', 'Cargo «Fotos» de «Cliente»: 80,00 EUR → eliminado']);
+    expect(anotado()).toEqual(['Cargo «Descuento» de «Cliente»: descuento de 30,00 €', 'Cargo «Fotos» de «Cliente»: 80,00 € → eliminado']);
   });
 
   it('cuentas: descuento y cambio a un plan más barato', async () => {
@@ -153,7 +155,7 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/workspaces/${ws}`, { discountPct: 40 });
     await llamar('PATCH', `/api/workspaces/${ws}`, { planId: barato.id });
     await llamar('PATCH', `/api/workspaces/${ws}`, { name: 'Otro nombre' });
-    expect(anotado()).toEqual(['Cuenta «Cliente»: descuento 0 % → 40 %', 'Cuenta «Cliente»: precio 99,00 EUR al mes → 9,00 EUR al mes']);
+    expect(anotado()).toEqual(['Cuenta «Cliente»: descuento 0 % → 40 %', 'Cuenta «Cliente»: precio 99,00 € al mes → 9,00 € al mes']);
   });
 
   it('tarifas de IA: margen, coste, margen predeterminado y eliminar', async () => {
@@ -168,17 +170,23 @@ describe('qué se anota', () => {
     await llamar('PUT', '/api/ai/gateway/prices/config', { defaultMarginPct: 40 });
     await llamar('PUT', '/api/ai/gateway/prices/config', { defaultMarginPct: 10 });
     const [margen, eliminada, predeterminado, ...mas] = anotado();
-    expect(margen).toContain('Tarifa de IA de «gemini-prueba»: entrada 2,00 EUR → 1,00 EUR por millón');
-    expect(margen).toContain('salida 8,00 EUR → 4,00 EUR por millón');
+    expect(margen).toContain('Tarifa de IA de «gemini-prueba»: entrada 2,00 € → 1,00 € por millón');
+    expect(margen).toContain('salida 8,00 € → 4,00 € por millón');
     expect(eliminada).toBe('Tarifa de IA de «gemini-prueba»: tarifa → eliminada');
     expect(predeterminado).toBe('Tarifas de IA: margen predeterminado 40 % → 10 %');
     expect(mas).toEqual([]);
   });
 
+  it('productos: pasar de cuota a pago único, con las palabras del panel', async () => {
+    const id = await producto({ interval: 'yearly', priceCents: 7900 });
+    await llamar('PATCH', `/api/products/${id}`, { billingModel: 'flat_one_off', interval: 'one_off' });
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: cuota anual (79,00 €) → pago único (79,00 €)']);
+  });
+
   it('productos: cambiar el medidor', async () => {
     const id = await producto({ billingModel: 'metered', meter: 'cpu_core_hour', interval: 'metered' });
     await llamar('PATCH', `/api/products/${id}`, { meter: 'mem_gb_hour' });
-    expect(anotado()).toEqual(['Producto «Mantenimiento»: medidor cpu_core_hour → mem_gb_hour']);
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: medidor CPU → RAM']);
   });
 
   it('planes: más cuota u otro modo de consumo; pasar a un plan mayor y más caro no avisa', async () => {
@@ -205,7 +213,7 @@ describe('qué se anota', () => {
     await llamar('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true });
     expect(anotado()).toEqual([
       'Cuenta «Cliente»: cuota 1 → 2 núcleos · cuota 1024 → 2048 MB de RAM',
-      'Cuenta «Cliente»: modo de consumo cerrado → sin_tope',
+      'Cuenta «Cliente»: modo de consumo cerrado → sin tope',
       'Cuenta «Cliente»: exenta de la suspensión por impago',
     ]);
   });
@@ -235,11 +243,11 @@ describe('qué se anota', () => {
 
     expect(emitida.number).toBeTruthy();
     expect(anotado()).toEqual([
-      'Factura sin emitir de «Cliente»: total 242,00 EUR → 60,50 EUR',
-      'Factura sin emitir de «Cliente»: borrador de 60,50 EUR → eliminado',
-      `Factura ${invoice.number} de «Cliente»: 121,00 EUR → marcada como cobrada manualmente`,
-      `Factura ${invoice.number} de «Cliente»: rectificativa de -121,00 EUR`,
-      `Factura ${tercera.number} de «Cliente»: 121,00 EUR → anulada`,
+      'Factura sin emitir de «Cliente»: total 242,00 € → 60,50 €',
+      'Factura sin emitir de «Cliente»: borrador de 60,50 € → eliminado',
+      `Factura ${invoice.number} de «Cliente»: 121,00 € → marcada como cobrada manualmente`,
+      `Factura ${invoice.number} de «Cliente»: rectificativa de -121,00 €`,
+      `Factura ${tercera.number} de «Cliente»: 121,00 € → anulada`,
     ]);
   });
 
@@ -249,7 +257,7 @@ describe('qué se anota', () => {
     await llamar('POST', `/api/quotes/${quote.id}/accept`, { name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES' });
     await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
     await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
-    expect(anotado()).toEqual([`Presupuesto ${quote.number}: 121,00 EUR → marcado como pagado manualmente`]);
+    expect(anotado()).toEqual([`Presupuesto ${quote.number}: 121,00 € → marcado como pagado manualmente`]);
   });
 
   it('facturación automática: apagarla o alargar los plazos de impago', async () => {
@@ -280,12 +288,24 @@ describe('el aviso', () => {
     expect(await avisoPreciosTick(Date.now() + 2 * MINUTO)).toBe(true);
     expect(correos).toHaveLength(1);
     expect(correos[0].to).toBe(admin.email);
-    expect(correos[0].text).toContain('59,00 EUR al mes → 49,00 EUR al mes');
-    expect(correos[0].text).toContain('49,00 EUR al mes → 0,00 EUR al mes');
-    expect(correos[0].text).toContain('admin@precios.test · gestión:panel');
+    // El importe y su «€» no se separan al cambiar de línea.
+    expect(correos[0].text).toContain('59,00\u00a0€ al mes → 49,00\u00a0€ al mes');
+    expect(correos[0].text).toContain('49,00\u00a0€ al mes → 0,00\u00a0€ al mes');
+    expect(correos[0].text).toContain('admin@precios.test, con la clave «panel»');
     expect(negocioAll("SELECT id FROM alerts WHERE type = 'negocio'")).toHaveLength(1);
     expect(await avisoPreciosTick(Date.now() + 5 * MINUTO)).toBe(false);
     expect(correos).toHaveLength(1);
+  });
+
+  it('también avisa si el precio lo baja la clave de los agentes, y dice de dónde viene', async () => {
+    const id = await producto();
+    const { secret } = crearClaveAgentes({ name: 'PRUEBA', projectId: null, dominio: null, createdBy: admin.id });
+    await llamar('PATCH', `/api/agentes/catalogo/${id}`, { priceCents: 1 }, { authorization: `Bearer ${secret}` });
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: precio 59,00 € al mes → 0,01 € al mes']);
+    await avisoPreciosTick(Date.now() + 2 * MINUTO);
+    expect(correos).toHaveLength(1);
+    expect(correos[0].text).toContain('Origen: clave de los agentes');
+    expect(correos[0].text).toContain('clave «PRUEBA» de los agentes');
   });
 
   it('va al administrador aunque la clave cambie la dirección de avisos del negocio', async () => {

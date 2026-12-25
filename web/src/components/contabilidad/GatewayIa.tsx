@@ -24,7 +24,7 @@ const CLAVES: Record<AiProvider, { etiqueta: string; ejemplo: string; campo: str
   openai: { etiqueta: 'Clave de OpenAI (API key)', ejemplo: 'sk-…', campo: 'openaiApiKey' },
 };
 
-/** Gateway de IA: las claves de los proveedores del operador, los modelos que se ofrecen y la explicación de fallos. */
+/** La IA que se vende: las claves de la empresa en cada proveedor, los modelos que se ofrecen y la explicación de fallos. */
 export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -51,12 +51,14 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] }),
         queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] }),
+        queryClient.invalidateQueries({ queryKey: ['ai-interna'] }),
+        queryClient.invalidateQueries({ queryKey: ['conexiones'] }),
       ]);
     },
     onSuccess: () => {
       set({ claves: SIN_CLAVES });
       destello();
-      toast('Gateway de IA guardado', 'ok');
+      toast('IA de los clientes guardada', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -65,11 +67,10 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
   return (
     <Seccion
       id="gateway"
-      titulo="Gateway de IA"
+      titulo="IA de los clientes"
       descripcion={
         <>
-          Las peticiones de los clientes pasan por las claves de la empresa en cada proveedor, que nunca se exponen. Cada cuenta usa su propia clave{' '}
-          <span className="font-mono">skai_…</span>, válida para todos los proveedores con clave, y su consumo se factura por separado.
+          Las claves de la empresa en cada proveedor. Cada cliente usa la suya, <span className="font-mono">skai_…</span>, y paga su consumo.
         </>
       }
       estado={
@@ -100,7 +101,7 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
                   />
                 </Field>
               ))}
-              <Field label="Modelos permitidos" hint="Separados por comas, de cualquier proveedor. Los modelos de imagen quedan excluidos. Los modelos nuevos con tarifa conocida se ofrecen en «Modelos disponibles».">
+              <Field label="Modelos permitidos" hint="Separados por comas, de cualquier proveedor, salvo los de imagen. Los nuevos con tarifa conocida están en «Modelos disponibles».">
                 <textarea
                   className="input min-h-16 font-mono text-xs"
                   value={d.modelos}

@@ -23,15 +23,68 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # En un PR, el commit de prueba y su base: lo que cambia.
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # El número se pone al publicar, en un PR aparte (CLAUDE.md, «Versión»).
+      - name: Número de versión
+        if: github.event_name == 'pull_request'
+        run: node scripts/version.mjs comprobar --base HEAD^1
+      - name: Pruebas del informe de revisión automática
+        run: node --test scripts/seguridad/informes.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      # Las visitas de las webs, con el Traefik del compose: que ni la IP ni un
+      # secreto lleguen al registro de accesos (docs/VISITAS.md).
+      - name: visitas con Traefik
+        run: |
+          imagen="$(sed -n 's/^ *image: *\(traefik:.*\)$/\1/p' docker-compose.yml)"
+          id="$(docker create "$imagen")"
+          docker cp "$id:/usr/local/bin/traefik" "$RUNNER_TEMP/traefik"
+          docker rm "$id"
+          TRAEFIK_BIN="$RUNNER_TEMP/traefik" npm run test -w server -- test/visitas-traefik.test.ts test/medicion-traefik.test.ts
+      - run: npm run build
+
+  escudo:
+    # Todas las webs pasan por el escudo: una versión nueva de Traefik o de
+    # CrowdSec no se fusiona sin probarlo con contenedores reales.
+    name: escudo de las webs con Traefik y CrowdSec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck -S warning scripts/escudo/*.sh scripts/red/*.sh escudo/crowdsec/arranque.sh escudo/*.sh
+      - run: bash scripts/escudo/verificar-complemento.sh
+      - run: bash scripts/escudo/prueba-real.sh
+      - run: sudo bash scripts/escudo/prueba-ipv6.sh
+      - run: sudo apt-get install -y -q radvd > /dev/null && sudo env PRUEBA_RED=si bash scripts/red/prueba-ipv6-fija.sh
+
+  # Cada pantalla del panel en el móvil y en la tableta, con datos largos (scripts/pantallas/).
+  pantallas:
+    name: Pantallas en el móvil
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+      # El panel arranca de verdad, con su base.
+      - run: npm rebuild better-sqlite3
+      - run: npm run build -w web
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run pantallas
 
   # La imagen del panel tal como la construye el servidor (`skyway update`). Las
   # pruebas de arriba usan el Node del runner: sin esto, un parche de la imagen
@@ -61,3 +114,10 @@ jobs:
           docker logs skyway-panel-ci
           echo "El panel no responde en /api/health." >&2
           exit 1
+      # Un reinicio del servidor no puede dejar las webs sin entrada: aquí se
+      # reinicia Docker de verdad, con la imagen que se acaba de construir.
+      - name: Reiniciar Docker y comprobar que vuelve todo
+        run: |
+          docker rm -f skyway-panel-ci
+          shellcheck -S warning scripts/reinicio/*.sh
+          IMAGEN=skyway-panel:ci bash scripts/reinicio/prueba-real.sh

@@ -9,25 +9,26 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null }));
+const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null, incierto: false }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
-      if (smtp.fallar) throw new real.MailError(smtp.fallar);
+      if (smtp.fallar) throw new real.MailError(smtp.fallar, smtp.incierto);
       smtp.enviados.push({ cfg, msg });
     },
   };
 });
 
 import { setGeminiApiKey, setGlobalBillingMode } from '../src/aigateway';
+import { guardarTopeTotal } from '../src/topeia';
 import { buildApp } from '../src/app';
 import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, listAlerts, negocioAll, negocioGet, negocioRun, resolveAlert, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -117,11 +118,13 @@ function factura(o: { status: string; total: number; ws?: string; issuedAt?: num
   return id;
 }
 
-function correo(status: 'sent' | 'failed', ts: number, error: string | null = null): void {
+function correo(status: 'sent' | 'failed', ts: number, error: string | null = null, asunto = 'Tu presupuesto', tipo = 'quote'): void {
   negocioRun(
-    "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES (?, ?, NULL, 'quote', 'cliente@cliente.test', 'Tu presupuesto', 'smtp', ?, ?)",
+    "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES (?, ?, NULL, ?, 'cliente@cliente.test', ?, 'smtp', ?, ?)",
     uid('mail'),
     ts,
+    tipo,
+    asunto,
     status,
     error,
   );
@@ -202,6 +205,7 @@ afterAll(async () => {
 beforeEach(() => {
   smtp.enviados.length = 0;
   smtp.fallar = null;
+  smtp.incierto = false;
   canal.length = 0;
 });
 
@@ -276,6 +280,9 @@ describe('puesta en marcha', () => {
     const cambio = await call('POST', '/api/products', admin, { name: 'Recursos extra', category: 'hosting', billingModel: 'subscription', interval: 'monthly', priceCents: 500, provision: { kind: 'resources', cpuCores: 1 } });
     expect(cambio.status, JSON.stringify(cambio.json)).toBe(201);
     negocioRun("UPDATE catalog_products SET provision = ? WHERE name = 'Alojamiento Pro'", JSON.stringify({ kind: 'resources', memoryMb: 1024 }));
+    // El asistente con IA no tiene nada que activar desde el catálogo: no se pide.
+    const asistente = await call('POST', '/api/products', admin, { name: 'Asistente con IA, cuota', category: 'ia', billingModel: 'subscription', interval: 'monthly', priceCents: 3900 });
+    expect(asistente.status, JSON.stringify(asistente.json)).toBe(201);
     expect(ids(await bandeja())).not.toContain('config:catalogo_activacion');
 
     // Las recomendaciones de automatización siguen la misma regla.
@@ -469,6 +476,34 @@ describe('elementos de la bandeja', () => {
     expect(ids(b).filter((i) => i.includes(q.id))).toEqual([]);
   });
 
+  it('un traslado de dominio pagado se avisa hasta que el dominio está en la cuenta', async () => {
+    const quote = (unitCents: number, ext: string) => createQuote({ customerName: 'Cliente SL', title: 'Traslado', workspaceId: ws.id, lines: [{ label: `Traslado del dominio .${ext}`, qty: 1, unitCents, period: 'once' }] }, 'pruebas');
+    const aceptar = (id: string, pagado: number | null) => negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ?, paid_at = ? WHERE id = ?", Date.now() - DIA, pagado, id);
+    const com = quote(2000, 'com');
+    aceptar(com.id, null);
+    // Sin pagar, solo se reclama el cobro.
+    expect(ids(await bandeja())).not.toContain(`traslado:${com.id}`);
+    aceptar(com.id, Date.now() - HORA);
+    // Un .es no se paga hasta que caduque: basta con que esté aceptado.
+    const es = quote(0, 'es');
+    aceptar(es.id, null);
+    const b = await bandeja();
+    expect(el(b, `traslado:${com.id}`)).toMatchObject({ tipo: 'traslado_dominio', grupo: 'servicios', omitible: true, cuenta: { id: ws.id } });
+    expect(el(b, `traslado:${com.id}`).detalle).toContain('Pagado');
+    expect(el(b, `traslado:${es.id}`).detalle).toContain('Aceptado');
+    // Cada dominio añadido resuelve su traslado, no los demás.
+    const incorporar = (dominio: string) =>
+      negocioRun(
+        "INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, expira_at, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 'EUR', ?, ?, ?)",
+        `reg_${dominio}`, dominio, ws.id, Date.now() + 400 * DIA, Date.now(), Date.now(),
+      );
+    const traslados = async () => ids(await bandeja()).filter((i) => i.startsWith('traslado:'));
+    incorporar('trasladado.com');
+    expect(await traslados()).toEqual([`traslado:${es.id}`]);
+    incorporar('trasladado.es');
+    expect(await traslados()).toEqual([]);
+  });
+
   it('activaciones fallidas y atascadas', async () => {
     const fallida = trabajo('failed', Date.now() - 2 * HORA, 'Mailway ha rechazado el plan de correo.');
     const atascada = trabajo('pending', Date.now() - 2 * HORA, 'Mailway no responde.');
@@ -546,19 +581,52 @@ describe('elementos de la bandeja', () => {
     expect(item.detalle).toContain('1 envío fallido');
     expect(item.detalle).toContain('Authentication failed');
 
-    // Un envío posterior correcto: el correo funciona, pero aquello no llegó.
-    correo('sent', ahora - HORA);
+    // Sale otro: el correo funciona, pero aquel no llegó.
+    correo('sent', ahora - HORA, null, 'Tu factura');
     b = await bandeja();
     item = deTipo(b, 'correo_fallido')[0];
-    expect(item).toMatchObject({ gravedad: 'atencion', titulo: '1 correo sin entregar' });
+    // El número va una vez, en el título.
+    expect(item).toMatchObject({
+      gravedad: 'atencion',
+      titulo: '1 correo sin entregar',
+      detalle: 'En los últimos 7 días. El último, «Tu presupuesto» para cliente@cliente.test: Invalid login: 535 Authentication failed',
+    });
 
     // Revisado: desaparece hasta el siguiente fallo.
     expect((await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true })).status).toBe(200);
     expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+    correo('failed', ahora - 90_000, "Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.");
+    expect(deTipo(await bandeja(), 'correo_fallido')[0].detalle).toMatch(/ para cliente@cliente\.test: la dirección de destino no existe\.$/);
     correo('failed', ahora - 60_000, 'Connection timeout');
     item = deTipo(await bandeja(), 'correo_fallido')[0];
     expect(item).toMatchObject({ gravedad: 'urgente', omitido: false });
+    expect(item.detalle).toContain('3 envíos fallidos');
+
+    // Enviado otra vez, ya lo tienen.
+    correo('sent', ahora - 30_000);
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+  });
+
+  it('los avisos internos que salen después, varios en uno, no son correos sin entregar', async () => {
+    const hace = (minutos: number) => Date.now() - minutos * 60_000;
+    for (const minutos of [60, 50, 40]) correo('failed', hace(minutos), 'Connection timeout', 'No se pueden leer los documentos legales de la web', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')[0]).toMatchObject({ gravedad: 'urgente' });
+    correo('sent', hace(30), null, '3 avisos que no se pudieron enviar', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+
+    // Uno de un cliente que falla no se da por entregado porque salga un aviso interno.
+    correo('failed', hace(20), 'Connection timeout');
+    correo('sent', hace(15), null, 'Resumen diario', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')[0]).toMatchObject({ gravedad: 'atencion', titulo: '1 correo sin entregar' });
+
+    // Dados por revisados los dos, que salga el aviso no devuelve el otro a la lista.
+    correo('failed', hace(10), 'Connection timeout', 'Resumen diario', 'admin_notice');
+    const item = deTipo(await bandeja(), 'correo_fallido')[0];
     expect(item.detalle).toContain('2 envíos fallidos');
+    await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true });
+    correo('sent', hace(5), null, 'Resumen diario', 'admin_notice');
+    expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+    expect(deTipo(await bandeja('?omitidos=1'), 'correo_fallido')).toMatchObject([{ omitido: true, titulo: '1 correo sin entregar' }]);
   });
 
   it('IA: cerca del tope, en el tope, sin tope y modelos sin precio, siempre a precio de venta', async () => {
@@ -590,6 +658,15 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `ia:tope:${ws.id}`).titulo).toContain('90 %');
     expect(el(b, `ia:tope:${ws.id}`).detalle).toContain('90,00');
     expect(JSON.stringify(b)).not.toContain('12,34');
+    expect(deTipo(b, 'ia_tope_total')).toEqual([]);
+
+    // Tope total del operador: primero el aviso y, al alcanzarlo, urgente. Nunca el importe.
+    guardarTopeTotal(1_500);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'atencion', titulo: 'IA al 82 % del tope total' });
+    guardarTopeTotal(1_234);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'urgente' });
+    expect(JSON.stringify(await bandeja())).not.toContain('12,34');
+    guardarTopeTotal(5_000);
 
     // 100 €: el servicio del cliente está parado.
     uso(10_000 * 1e6, 1_234 * 1e6);
@@ -641,6 +718,30 @@ describe('elementos de la bandeja', () => {
     expect(ids(await bandeja())).not.toContain('disco:srv_local');
   });
 
+  it('cada alerta va en su fila, con el enlace al sitio donde se arregla', async () => {
+    limpiar();
+    const proyecto = createProject('Tienda', 'tienda');
+    const servicio = createService(proyecto.id, 'web', 'web', 'image', {} as never);
+    insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'web se ha detenido', message: 'Código de salida 1' });
+    insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
+    insertAlert({ severity: 'warning', type: 'ia_interna', title: 'La IA interna está detenida', message: 'Anthropic ha rechazado la clave.' });
+    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no es válida o no tiene permiso.' });
+    insertAlert({ severity: 'warning', type: 'algo_nuevo', title: 'Aviso sin sitio propio', message: 'Detalle.' });
+
+    const b = await bandeja();
+    const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
+    expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
+    expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
+    expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
+    expect(fila('Aviso sin sitio propio').enlace).toBe('/alerts');
+
+    // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
+    insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    limpiar();
+  });
+
   it('cada elemento trae lo que promete y nada que no deba salir', async () => {
     // Un poco de todo, con secretos configurados alrededor.
     createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
@@ -676,6 +777,7 @@ describe('resumen diario', () => {
     completarPuestaEnMarcha();
     saveAjustesResumen({ activado: true, hora: 8 });
     setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.intento', null);
   });
 
   it('se envía una vez al día, a partir de la hora elegida, con lo más urgente', async () => {
@@ -692,11 +794,11 @@ describe('resumen diario', () => {
     expect(msg.subject).toBe('Resumen diario: 2 asuntos pendientes, 1 urgente');
     const texto = String(msg.text);
     expect(texto).toContain('Hay 2 asuntos pendientes en el panel: 1 urgente y 1 que requiere atención.');
-    expect(texto).toContain('Urgente: Activación fallida: Correo profesional · Cuenta A');
-    expect(texto).toContain('Atención: Solicitud sin contestar: Ruiz Asesores');
+    expect(texto).toContain('Servicios: 1 urgente');
+    expect(texto).toContain('Clientes y ventas: 1 que requiere atención');
     expect(texto).toContain('Abrir el panel: https://panel.nubimio.test');
-    // Lo urgente va antes que lo que solo requiere atención.
-    expect(texto.indexOf('Activación fallida')).toBeLessThan(texto.indexOf('Solicitud sin contestar'));
+    // Ni un nombre ni un asunto escrito por un cliente: solo cifras.
+    for (const ajeno of ['Ruiz Asesores', 'Cuenta A']) expect(texto).not.toContain(ajeno);
     expect(texto).not.toContain(IBAN);
     expect(solicitud.id).toBeTruthy();
 
@@ -743,19 +845,62 @@ describe('resumen diario', () => {
     expect(resumenes()).toHaveLength(1);
   });
 
-  it('el día se marca antes de enviar: un envío que falla no se repite', async () => {
+  it('un envío ambiguo queda sin confirmar y no se repite; el próximo día sí', async () => {
     createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
     smtp.fallar = 'Connection timeout';
+    smtp.incierto = true;
     const r = await enviarResumenDiario(a('2026-03-15', 9));
     expect(r).toMatchObject({ enviado: false, motivo: 'fallo' });
-    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-15');
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    expect(JSON.parse(getSetting('pendientes.resumen.intento')!)).toMatchObject({ dia: '2026-03-15', inicio: expect.any(Number) });
+    expect(negocioGet("SELECT id FROM alerts WHERE dedupe_key = 'resumen-diario:2026-03-15:sin-confirmar' AND resolved_at IS NULL")).toBeTruthy();
     smtp.fallar = null;
-    expect(await enviarResumenDiario(a('2026-03-15', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(await enviarResumenDiario(a('2026-03-15', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
     expect(resumenes()).toHaveLength(0);
     // Dos pasadas a la vez tampoco mandan dos correos.
     const [x, y] = await Promise.all([enviarResumenDiario(a('2026-03-16', 9)), enviarResumenDiario(a('2026-03-16', 9))]);
     expect([x.enviado, y.enviado].filter(Boolean)).toHaveLength(1);
     expect(resumenes()).toHaveLength(1);
+  });
+
+  it('recupera reserva anterior al transporte; si hay recibo no reenvía al reiniciar', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    const viejo = Date.now() - 10 * 60_000;
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: null, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 9))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+    // El transporte confirmó y se anotó; se perdió la actualización de la tarea.
+    setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.ultimoEnvio', null);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: viejo, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(resumenes()).toHaveLength(1);
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-20');
+    expect(getSetting('pendientes.resumen.ultimoEnvio')).not.toBeNull();
+  });
+
+  it('reanuda fallo inequívoco tras backoff, no antes', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    smtp.fallar = 'No se pudo conectar';
+    expect(await enviarResumenDiario(a('2026-03-21', 9))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    const intento = JSON.parse(getSetting('pendientes.resumen.intento')!);
+    expect(intento).toMatchObject({ inicio: null, intentos: 1 });
+    smtp.fallar = null;
+    expect(await enviarResumenDiario(a('2026-03-21', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(resumenes()).toHaveLength(0);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ ...intento, actualizado: Date.now() - 2 * HORA }));
+    expect(await enviarResumenDiario(a('2026-03-21', 11))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+  });
+
+  it('una lectura parcial sin asuntos no gasta el resumen del día', async () => {
+    const parcial = { ...(await listarPendientes()), incompleta: true };
+    expect(parcial.totales.urgente + parcial.totales.atencion).toBe(0);
+    expect(await enviarResumenDiario(a('2026-03-22', 9), { resultado: parcial })).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    expect(await enviarResumenDiario(a('2026-03-22', 10))).toMatchObject({ enviado: true });
   });
 
   it('sin correo o sin destinatario no se marca el día: sale en cuanto se configura', async () => {
@@ -767,12 +912,12 @@ describe('resumen diario', () => {
     expect(await enviarResumenDiario(a('2026-03-17', 9))).toMatchObject({ enviado: true });
   });
 
-  it('lleva como mucho 10 asuntos y dice que hay más', async () => {
+  it('con muchos asuntos da la cifra, sin enumerarlos', async () => {
     for (let i = 0; i < 13; i++) createRequest({ kind: 'quote', source: 'web_form', name: `Cliente ${i}`, email: `c${i}@cliente.test`, message: 'Hola' });
     expect(await enviarResumenDiario(a('2026-03-18', 9))).toEqual({ enviado: true, asuntos: 13 });
     const texto = String(resumenes()[0].msg.text);
-    expect(texto.match(/Atención: Solicitud sin contestar/g)).toHaveLength(10);
-    expect(texto).toContain('Estos son los 10 más urgentes. El resto está en el panel.');
+    expect(texto).toContain('Clientes y ventas: 13 que requieren atención');
+    expect(texto).not.toContain('Cliente 1');
   });
 
   it('«Enviar ahora» lo manda sin gastar el envío del día', async () => {
@@ -835,6 +980,114 @@ describe('alertas que se abren y se cierran solas', () => {
     negocioRun('DELETE FROM provision_jobs');
     expect(await sincronizarAlertas(await listarPendientes())).toEqual({ abiertas: 0, cerradas: 2 });
     expect(abiertas()).toEqual([]);
+  });
+
+  it('el correo falla, sale y vuelve a fallar: es una incidencia y se envía un mensaje', async () => {
+    const mensajes = () => canal.filter((c) => c.url.includes('discord.test')).length;
+    const antes = mensajes();
+    const hace = (minutos: number) => Date.now() - minutos * 60_000;
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+
+    correo('failed', hace(60), 'Connection timeout', 'Tu factura');
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(abiertas()).toMatchObject([{ type: 'pendiente_correo_fallido', severity: 'critical' }]);
+    expect(mensajes() - antes).toBe(1);
+
+    for (const minutos of [50, 30, 10]) {
+      // Uno sale: queda la factura que no se entregó, a la vista y sin otro mensaje.
+      correo('sent', hace(minutos));
+      await pasada();
+      expect(abiertas()).toMatchObject([{ severity: 'warning' }]);
+      correo('failed', hace(minutos - 5), 'Connection timeout');
+      await pasada();
+      expect(abiertas()).toMatchObject([{ severity: 'critical' }]);
+    }
+    expect(mensajes() - antes).toBe(1);
+    expect(negocioAll("SELECT 1 FROM alerts WHERE type = 'pendiente_correo_fallido'")).toHaveLength(2);
+
+    // La que cierra una persona no vuelve a los diez minutos, aunque siga fallando.
+    resolveAlert(listAlerts({ openOnly: true })[0].id);
+    await pasada();
+    expect(abiertas()).toEqual([]);
+    expect(mensajes() - antes).toBe(1);
+
+    // Ha seguido fallando después de cerrarla: pasada una hora es otra incidencia, y se avisa.
+    negocioRun('UPDATE alerts SET resolved_at = resolved_at - ?, dismissed_at = dismissed_at - ?', 2 * HORA, 2 * HORA);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(mensajes() - antes).toBe(2);
+  });
+
+  it('una alerta abierta dice lo mismo que «Pendiente», sin otro mensaje', async () => {
+    const titulos = () => negocioAll<{ title: string }>("SELECT title FROM alerts WHERE resolved_at IS NULL ORDER BY title").map((a) => a.title);
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    disco = { total: 1000, free: 140 };
+    correo('failed', Date.now() - 3 * HORA, 'Connection timeout', 'Tu factura');
+    correo('failed', Date.now() - 2 * HORA, 'Connection timeout', 'Tu acceso');
+    correo('sent', Date.now() - HORA);
+    expect(await pasada()).toEqual({ abiertas: 2, cerradas: 0 });
+    expect(titulos()).toEqual(['2 correos sin entregar', 'Disco al 86 %: este servidor']);
+    const enviados = canal.length;
+
+    // Sale una de las dos y el disco sigue subiendo.
+    correo('sent', Date.now() - HORA / 2, null, 'Tu factura');
+    disco = { total: 1000, free: 110 };
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    expect(titulos()).toEqual(['1 correo sin entregar', 'Disco al 89 %: este servidor']);
+    expect(canal).toHaveLength(enviados);
+  });
+
+  it('la que cierra una persona no vuelve mientras no pase nada nuevo', async () => {
+    const tipos = () => abiertas().map((x) => x.type);
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    const cerrarTodas = () => listAlerts({ openOnly: true }).forEach((a) => resolveAlert(a.id));
+    const pasan = (horas: number) => {
+      const ms = horas * HORA;
+      negocioRun('UPDATE alerts SET ts = ts - ?, resolved_at = resolved_at - ?, dismissed_at = dismissed_at - ?', ms, ms, ms);
+    };
+    disco = { total: 1000, free: 120 };
+    correo('failed', Date.now() - 40 * HORA, 'Connection timeout', 'Tu factura');
+    correo('sent', Date.now() - 39 * HORA);
+    expect(await pasada()).toEqual({ abiertas: 2, cerradas: 0 });
+    const enviados = canal.length;
+
+    // A los diez minutos y a las pocas horas, nada.
+    cerrarTodas();
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    pasan(5);
+    expect(await pasada()).toEqual({ abiertas: 0, cerradas: 0 });
+    expect(tipos()).toEqual([]);
+    expect(canal).toHaveLength(enviados);
+
+    // Al día siguiente, el disco sigue igual y se recuerda. Los correos son los mismos: no.
+    pasan(20);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(tipos()).toEqual(['pendiente_disco']);
+
+    // Se libera espacio y se vuelve a llenar: es otro problema, aunque una persona cerrara el anterior.
+    cerrarTodas();
+    disco = { total: 1000, free: 600 };
+    await pasada();
+    disco = { total: 1000, free: 120 };
+    pasan(2);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+
+    // Falla otro correo: vuelve, con los dos.
+    correo('failed', Date.now() - 2 * 60_000, 'Connection timeout', 'Tu acceso');
+    correo('sent', Date.now() - 60_000);
+    expect(await pasada()).toEqual({ abiertas: 1, cerradas: 0 });
+    expect(listAlerts({ openOnly: true }).map((a) => a.title)).toContain('2 correos sin entregar');
+  });
+
+  it('el disco que sube y baja del límite en menos de una hora es una sola alerta', async () => {
+    const pasada = async () => sincronizarAlertas(await listarPendientes());
+    const antes = canal.length;
+    for (const libre of [140, 160, 140, 160, 140]) {
+      disco = { total: 1000, free: libre };
+      await pasada();
+    }
+    expect(abiertas().map((x) => x.type)).toEqual(['pendiente_disco']);
+    expect(negocioAll("SELECT 1 FROM alerts WHERE type = 'pendiente_disco'")).toHaveLength(1);
+    expect(canal.length - antes).toBe(1);
   });
 
   it('la tarea periódica nunca lanza y hace las dos cosas', async () => {
@@ -908,7 +1161,8 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     r = await call('POST', `/api/quotes/${id}/paid`, admin, {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(await cerrar()).toBe(2);
-    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([]);
+    // Queda el trabajo pagado: lo cierra quien lo entrega.
+    expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([`quote:${id}:trabajo`]);
   });
 
   it('el aviso de «cambios pedidos» se cierra al dejar de estar pendiente el presupuesto', async () => {

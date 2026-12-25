@@ -8,29 +8,35 @@
  *   todo lo que suene a reclamación. En la duda, lo lee una persona.
  * - A la IA van el asunto y el texto. Nunca la dirección de quien escribe.
  * - El texto recibido es un dato: la respuesta solo puede ser una categoría, un
- *   resumen y un borrador, y nada de ello hace nada solo. Enviar es de una persona.
+ *   resumen y un borrador. Enviar es de una persona. Lo único automático es
+ *   dejar de escribir: un «no» registra la baja (`bajaLeidaPorIa`).
+ * - Solo hay borrador si el negocio muestra interés (`CON_INTERES`); ante la
+ *   duda, no se le escribe (Eduardo, 22-12-2026).
  * - El resumen lo ve un hilo: además de pedírselo a la IA, se comprueba aquí que
  *   no lleve nombres, correos ni teléfonos. Si hay duda, se sustituye entero.
  * - Los precios del borrador salen del catálogo.
- * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
+ * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano. Que no
+ *   tenga clave es una elección y no avisa; que deje de funcionar, sí.
  */
 import { z } from 'zod';
-import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
-import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
-import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
+import { getCaptacionOportunidad, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
+import { detenerEnvio } from './enviocomercialparadas';
+import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
+import { pidePresupuesto, prepararPresupuesto, retirarPresupuestosSinUsar } from './presupuestointeresado';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
-import { safeParse } from './util';
 
 export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
+/** Con quien recibió una propuesta solo se sigue si acepta, pregunta o pide verla o cambiarla. */
+export const CON_INTERES: ReadonlySet<Categoria> = new Set(['interesado', 'pregunta', 'cambio', 'incidencia']);
 export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
 
 const POR_PASADA = 10;
 const MAX_INTENTOS = 3;
 const MAX_TEXTO_IA = 8_000;
-const AVISO = 'captacion:respuestas-ia';
 
 const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -38,22 +44,38 @@ const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, 
 
 const SALUD =
   /\b(salud|enferm\w*|diagnostic\w*|pacientes?|historia(l|s)? clinic\w*|tratamientos? medic\w*|medicacion|medicamentos?|medic[oa]s?|cirugia|quirurgic\w*|hospital\w*|embaraz\w*|discapacidad|minusvalia|cancer|tumor|depresion|ansiedad|psicolog\w*|psiquiatr\w*|terapia|alergi\w*|sintomas?|lesion(es)?|baja (medica|laboral)|incapacidad|analitica|vih|covid)\b/;
-const RECLAMACION =
-  /\b(aepd|agencia (espanola )?de proteccion de datos|abogad\w*|letrad\w*|bufete|procurador\w*|denunci\w*|demanda(r|rles|mos|remos)?|juzgado|tribunal\w*|burofax|querella\w*|accion(es)? (legal|judicial)\w*|via judicial)\b/;
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
+
+/** Donde se denuncia un abuso o un fallo de seguridad. Llegan al buzón de soporte. */
+const BUZON_DE_ABUSO = /^(abuse|security|seguridad)@/;
+const MENOR =
+  /\b(?:menor(?:es)? de edad|(?<!\b(?:cambios|detalles|ajustes|obras|arreglos|retoques|correcciones|reparaciones|fallos|errores|gastos|temas) )menores(?! (?:de lo|que (?:el|la|lo|los|las|un|una|est[aeo]s?|es[aeo]s?|\d+)|a \d+(?! anos)|costes|precios)\b)|(?:soy|es) (?:un |una )?menor\b(?! (?:que|de lo|precio|coste|tamano))|tengo (?:[7-9]|1[0-7]|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete) anos(?! (?:de|en|con|trabajando))|(?:1[0-7]|[1-9]) anos de edad|(?:nin[oa]s?|hij[oa]s?|niet[oa]s?|alumn[oa]s?|sobrin[oa]s?) de (?:1[0-7]|[1-9])(?: anos)?|(?:mi|mis|nuestr[oa]s?|su|sus) (?:hij[oa]s?|niet[oa]s?|nin[oa]s?|sobrin[oa]s?)|patria potestad|tutor(?:a|es)? legal(?:es)?)\b/;
+const RECLAMA = /\b(?:reclamacion(?:es)?|omic|facua|asociacion de consumidores|indemnizacion(?:es)?)\b/;
+const SIN_IA =
+  /\b(?:no|sin|ni|nunca|tampoco|dejad|oponer(?:me|nos)|opongo)\b[^.;\n]{0,60}\b(?:inteligencia artificial|ia|chatgpt|chatbots?|robots?|bots?|algoritmos?|sistemas? automatic[oa]s?)\b|\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) (?:una persona|un humano)\b|\b(?:no|without) (?:ai|artificial intelligence)\b/;
+
+/** Una reclamación, un menor o alguien que no quiere que lo lea una IA. Vale al llegar el correo y al abrirlo (`correoagentes.ts`). */
+export function reservaDeTexto(texto: string): 'legal' | 'menor' | 'sin_ia' | null {
+  const t = sinTildes(texto);
+  if (RECLAMA.test(t)) return 'legal';
+  return MENOR.test(t) ? 'menor' : SIN_IA.test(t) ? 'sin_ia' : null;
+}
 
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
 export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
   // Lo primero: tiene plazo legal, también si además reclama.
   if (pideDerechosDeDatos(c)) return 'datos';
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
-  if (RECLAMACION.test(texto)) return 'legal';
+  // Una denuncia de abuso suele enviarla un programa: la IA la daría por automática, y lo automático no se avisa.
+  if (RECLAMACION.test(texto) || c.para.some((d) => BUZON_DE_ABUSO.test(d))) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
-  return null;
+  const r = reservaDeTexto(texto);
+  // El panel de Nubimio no conoce más motivos que los suyos.
+  return r === 'menor' ? 'delicada' : r === 'sin_ia' ? 'ia' : r;
 }
 
 /** Lo que se sabe de quien escribe, para reconocer un despacho aunque use un correo gratuito. */
-function contextoDe(f: FilaRespuesta, c: Correo): string[] {
+export function contextoDe(f: FilaRespuesta, c: Pick<Correo, 'de'>): string[] {
   const o = f.slug ? getCaptacionOportunidad(f.slug) : undefined;
   const ficha = o ? [o.nombre, contactoDe(o).sector, contactoDe(o).web] : [];
   const cuentas = listWorkspaces().filter((w) => (w.billing_email ?? '').trim().toLowerCase() === c.de).map((w) => w.name);
@@ -132,11 +154,11 @@ Categorías:
 - pregunta: pregunta por el precio, el servicio o los plazos.
 - cambio: pide cambiar textos, fotos, horario u otra cosa de su web.
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
-- baja: no le interesa, o no quiere recibir más mensajes.
+- baja: dice que no a la propuesta de cualquier forma («no me interesa», «ya tenemos web», «estamos bien así») o no quiere recibir más mensajes, y no pregunta nada ni muestra interés por otra cosa. Se le deja de escribir para siempre, así que en la duda entre esta y otra, otra. Un cliente que quiere cancelar un servicio no es una baja: es una incidencia.
 - datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
-- queja: expresa malestar con Nubimio.
+- queja: expresa malestar con Nubimio o con haber recibido el correo: se enfada, acusa o amenaza. Va antes que «baja»: quien dice que no y además se queja es una queja.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
-- otro: nada de lo anterior.
+- otro: nada de lo anterior. También quien se lo piensa o lo deja para más adelante sin preguntar nada.
 
 Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»).
 
@@ -146,12 +168,12 @@ Borrador:
 - Contesta solo a lo que se ha preguntado. Usa únicamente los datos y los precios que se dan aquí. Si falta un dato, escribe entre corchetes lo que hay que completar, por ejemplo [fecha].
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
-- interesado: agradece la respuesta y dice que se le prepara el presupuesto; los datos de facturación los escribe al aceptarlo, y los cambios de la propuesta se indican antes del pago.
+- interesado: agradece la respuesta y sigue con «Aquí tienes el presupuesto de tu nueva web:» y, solo en la línea siguiente, exactamente [enlace del presupuesto]. Después dice que los datos de facturación los escribe al aceptarlo y que los cambios de la propuesta se indican antes del pago.
+- pregunta de un negocio que recibió una propuesta: contesta lo que pregunta y sigue con las mismas dos líneas del presupuesto. A un cliente solo se le contesta.
 - cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
-- baja: confirma que no se le volverá a escribir y que se retira la propuesta preparada. Se guarda solo lo imprescindible para recordarlo. Pide disculpas por las molestias.
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
-- datos y automatico: borrador vacío.
+- baja, datos y automatico: borrador vacío.
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
@@ -174,7 +196,7 @@ const respuestaIa = z.object({ categoria: z.enum(CATEGORIAS), resumen: z.string(
 function mensajePara(f: FilaRespuesta, c: Correo): string {
   // Sin etiquetas propias dentro: el correo no puede cerrar el bloque.
   const limpio = (t: string) => t.replace(/<\/?\s*correo[^>]*>/gi, ' ');
-  return `Quien escribe: ${f.uso === 'soporte' ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
+  return `Quien escribe: ${f.uso !== 'captacion' && !f.slug ? 'un cliente, al buzón de soporte' : 'un negocio que recibió una propuesta'}.
 
 Precios vigentes:
 ${tarifa(productos())}
@@ -186,12 +208,10 @@ ${limpio(c.texto)}
 </correo>`;
 }
 
-/** Despedida y datos del aviso legal. La dirección, solo la publicada: nunca la del perfil fiscal. */
-function firma(): string {
-  const direccion = safeParse<{ direccion?: unknown }>(getSetting('remitente'), {}).direccion;
-  return ['Un saludo,', 'El equipo de Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
-}
+/** Solo la despedida: la dirección, el aviso legal y la privacidad van en el pie de la plantilla (`respuestamarca.ts`). */
+const FIRMA = 'Un saludo,\nEl equipo de Nubimio';
 
+/** Solo para quien pide que se le confirme la baja o algo sobre sus datos: a los demás no se les escribe (Legal, 22-12-2026). */
 const CONFIRMAR_BAJA =
   'Hola:\n\nNo volveremos a escribirte y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarte. Disculpa las molestias.';
 
@@ -200,10 +220,10 @@ const ORIGEN_DEL_CORREO =
   'Hola:\n\nLa dirección es la que tu negocio publica como contacto en [su web o su ficha: dirección y fecha]. La hemos usado solo para enviarte esta propuesta, con base en nuestro interés legítimo en presentar nuestros servicios a negocios. Si lo deseas, eliminamos tus datos y no volvemos a escribirte; guardaremos solo lo imprescindible para recordar esa petición. Más información y tus derechos: nubimio.com/privacidad.';
 
 /** El texto con el que se abre la respuesta: el borrador, si lo hay, o el texto fijo que le toque, con la firma. */
-export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
-  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
+export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso' | 'ia_motivo'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
+  const fijo = f.tipo === 'baja' && (f.ia_motivo === 'datos' || (c && pideConfirmacion(c))) ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
   const borrador = descifrarSecreto(f.borrador) ?? fijo;
-  return `${borrador}\n\n${firma()}`;
+  return `${borrador}\n\n${FIRMA}`;
 }
 
 // ---------- la pasada ----------
@@ -232,35 +252,55 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const { categoria, resumen, borrador } = r.data;
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
-  apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: borrador.trim() });
+  // Antes de apuntarla: si el proceso se corta aquí, se lee otra vez. A soporte también escribe quien ya es cliente: lo suyo no detiene nada.
+  if (categoria === 'queja' && (f.uso === 'captacion' || !esCliente(f.slug, c.de))) detenerEnvio({ causa: 'queja', clave: `queja:${f.uso}:${f.jmap_id}` });
+  const deNegocio = f.uso === 'captacion' || f.slug !== null;
+  const seSigue = deNegocio ? CON_INTERES.has(categoria) : categoria !== 'baja';
+  // También antes de apuntarla: quien abra la respuesta ya encuentra el presupuesto.
+  if (f.uso === 'captacion' && f.slug && seSigue && pidePresupuesto(borrador)) prepararPresupuesto(f.slug);
+  apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: seSigue ? borrador.trim() : '' });
+  if (categoria === 'baja') bajaLeidaPorIa(f, c);
 }
 
-function avisar(texto: string): void {
+/** La IA que leía las respuestas se ha detenido y alguien tiene que decidir. */
+function avisar(e: IaInternaError): void {
   insertAlert({
     severity: 'warning',
-    type: 'captacion_respuesta',
-    title: 'Las respuestas de los clientes se leen manualmente',
-    message: `${texto} Mientras tanto, cada mensaje se lee y se contesta en el panel de Nubimio, en Captación → Respuestas.`,
-    dedupe_key: AVISO,
+    type: 'ia_interna',
+    title: 'La IA interna está detenida',
+    message: `${e.message} Las respuestas siguen en el panel de Nubimio, sin resumen ni borrador.`,
+    dedupe_key: AVISO_IA_INTERNA,
   });
 }
 
 let enCurso = false;
 
-/** Lee con IA lo que falta. Nunca lanza ni se solapa. */
+/** Lee con IA lo que falta y avisa a la administración de lo nuevo. Nunca lanza ni se solapa. */
 export async function respuestasIaTick(): Promise<void> {
   if (enCurso) return;
   enCurso = true;
   try {
+    await leerLoQueFalta();
+    retirarPresupuestosSinUsar();
+    // Después de leerlo: el aviso dice qué quiere cada uno, y un «no» ya se ha cerrado sin avisar.
+    await avisarNuevas(Date.now());
+  } catch (err) {
+    console.warn(`[captación] no se han podido leer o avisar las respuestas: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    enCurso = false;
+  }
+}
+
+async function leerLoQueFalta(): Promise<void> {
+  try {
+    const parada = paradaIaInterna();
+    if (parada?.code === 'sin_clave') return void resolveAlertsByDedupe(AVISO_IA_INTERNA);
     const filas = negocioAll<FilaRespuesta>(
       "SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL AND (ia_estado IS NULL OR ia_estado = 'error') ORDER BY recibida_at ASC LIMIT ?",
       POR_PASADA,
     );
     if (filas.length === 0) return;
-    const estado = estadoIaInterna();
-    if (!estado.disponible) {
-      return avisar(estado.configurada ? 'Se ha alcanzado el tope mensual de la IA de uso interno.' : 'Falta la «Clave de Anthropic para uso interno» (Contabilidad → IA).');
-    }
+    if (parada) return avisar(parada);
     for (const uso of USOS_BUZON) {
       const correos = await correosDe(uso, filas).catch(() => null);
       for (const f of correos ? filas : []) {
@@ -269,17 +309,14 @@ export async function respuestasIaTick(): Promise<void> {
         try {
           await leerConIa(f, c);
         } catch (err) {
-          const code = err instanceof IaInternaError ? err.code : null;
-          if (code === 'sin_clave' || code === 'tope' || code === 'clave_rechazada') return avisar((err as Error).message);
+          if (err instanceof IaInternaError && err.detiene) return avisar(err);
           apuntar(f.id, f.ia_intentos + 1 >= MAX_INTENTOS ? { estado: 'a_mano', motivo: 'ia' } : { estado: 'error' });
           continue;
         }
-        resolveAlertsByDedupe(AVISO);
+        resolveAlertsByDedupe(AVISO_IA_INTERNA);
       }
     }
   } catch {
     /* aislado: se repite en la próxima pasada */
-  } finally {
-    enCurso = false;
   }
 }

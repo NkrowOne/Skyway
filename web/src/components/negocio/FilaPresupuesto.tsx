@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom';
-import { Eye } from 'lucide-react';
-import { QUOTE_STATUS_LABEL, QUOTE_STATUS_TONE, QuoteSummary, diasHasta, dinero, fecha } from '../../negocio';
+import { QUOTE_STATUS_LABEL, QUOTE_STATUS_TONE, QuoteStatus, QuoteSummary, diasHasta, dinero, fecha } from '../../negocio';
 import { cx, timeAgo } from '../../utils';
-import { Chip, StatusBadge } from '../ui';
+import { StatusBadge } from '../ui';
 
 /** Importes de un presupuesto: único, al mes y al año, solo los que tiene. */
 export function Importes({ q, className }: { q: Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents' | 'yearlyTotalCents' | 'currency'>; className?: string }) {
@@ -23,61 +22,78 @@ export function Importes({ q, className }: { q: Pick<QuoteSummary, 'onceTotalCen
   );
 }
 
-/** Validez legible: fecha y, si está abierto, cuánto le queda. */
+const ABIERTOS: readonly QuoteStatus[] = ['sent', 'changes_requested'];
+
+/** Hasta cuándo vale y, si espera respuesta, cuánto le queda. Cerrado, ya no dice nada. */
 function Validez({ q }: { q: QuoteSummary }) {
-  if (q.validUntil == null) return <span className="text-subtle">Sin fecha</span>;
-  const abierto = q.status === 'sent' || q.status === 'changes_requested';
+  if (q.validUntil == null || !['draft', 'expired', ...ABIERTOS].includes(q.status)) return null;
   const dias = diasHasta(q.validUntil);
+  const queda = ABIERTOS.includes(q.status) && dias >= 0 ? (dias === 0 ? 'Vence hoy' : dias === 1 ? 'Queda 1 día' : `Quedan ${dias} días`) : null;
   return (
-    <span className={cx(abierto && dias <= 3 ? 'text-warn' : 'text-sub')}>
-      {fecha(q.validUntil)}
-      {abierto && dias >= 0 && <span className="text-subtle"> · {dias === 0 ? 'vence hoy' : dias === 1 ? 'queda 1 día' : `quedan ${dias} días`}</span>}
-    </span>
+    <>
+      <span className="text-subtle lg:sr-only">Válido hasta </span>
+      <span className="tnum text-sub">{fecha(q.validUntil)}</span>
+      {queda && (
+        <span className={cx('lg:block lg:text-xs', dias <= 3 ? 'text-warn' : 'text-subtle')}>
+          <span className="lg:hidden"> · </span>
+          {queda}
+        </span>
+      )}
+    </>
   );
 }
 
+/** Lo que hay que saber además del estado: qué falta por hacer o si el cliente lo ha abierto. */
+function detalleDe(q: QuoteSummary): { texto: string; aviso: boolean } | null {
+  if (q.dirty) return { texto: 'Cambios sin enviar', aviso: true };
+  if (q.status === 'accepted' && !q.paidAt) return { texto: q.awaitingPayment ? 'Servicios en espera del cobro' : 'Pendiente de cobro', aviso: true };
+  if (!ABIERTOS.includes(q.status)) return null;
+  if (q.viewedAt) return { texto: `Visto ${timeAgo(q.viewedAt)}`, aviso: false };
+  return q.sentAt ? { texto: 'Sin abrir', aviso: false } : null;
+}
+
+/** Columnas de la lista en el ordenador; la cabecera y cada fila usan la misma rejilla. */
+export const REJILLA_PRESUPUESTOS = 'lg:grid-cols-[minmax(0,1fr)_128px_196px_124px_132px] lg:gap-x-4';
+
+/**
+ * Un presupuesto en una lista: columnas en el ordenador y, en el móvil, quién y
+ * cuánto primero. En la ficha de una cuenta el cliente sobra y manda el título.
+ */
 export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCustomer?: boolean }) {
+  const detalle = detalleDe(q);
+  const cliente = q.workspaceName && q.workspaceName !== q.customerName ? `${q.customerName} · ${q.workspaceName}` : q.customerName;
+  // En el móvil, el plazo solo sale cuando apremia.
+  const apremia = ABIERTOS.includes(q.status) && q.validUntil != null && diasHasta(q.validUntil) <= 7;
   return (
     <Link
       to={`/quotes/${q.id}`}
-      className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-surface2/60 focus-visible:bg-surface2/60 sm:flex-row sm:items-center sm:gap-4"
+      className={cx(
+        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[60px] lg:items-center lg:py-2',
+        REJILLA_PRESUPUESTOS,
+      )}
     >
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-mono text-xs text-subtle">{q.number}</span>
-          <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
-          {q.dirty && (
-            <Chip size="sm" tone="warn" dot>
-              Cambios sin enviar
-            </Chip>
-          )}
-          {q.status === 'accepted' && !q.paidAt && (
-            <Chip size="sm" tone="warn">
-              {q.awaitingPayment ? 'Pendiente de cobro: servicios en espera' : 'Pendiente de cobro'}
-            </Chip>
-          )}
+      <div className="min-w-0">
+        <p className="truncate text-base font-medium text-txt" title={showCustomer ? cliente : q.title}>
+          {showCustomer ? cliente : q.title}
         </p>
-        <p className="mt-1 truncate text-sm font-medium text-txt">{q.title}</p>
-        {showCustomer && (
-          <p className="truncate text-xs text-sub">
-            {q.customerName}
-            {q.workspaceName && q.workspaceName !== q.customerName ? ` · ${q.workspaceName}` : ''}
-          </p>
-        )}
+        {showCustomer && <p className="truncate text-xs text-subtle">{q.title}</p>}
       </div>
-      <div className="flex items-end justify-between gap-4 text-xs sm:contents">
-        <div className="flex flex-col gap-0.5 sm:w-44">
-          <span className="text-subtle">Válido hasta</span>
-          <Validez q={q} />
-          {q.viewedAt ? (
-            <span className="flex items-center gap-1 text-subtle" title={`Visto ${timeAgo(q.viewedAt)}`}>
-              <Eye size={11} aria-hidden /> Visto {timeAgo(q.viewedAt)}
-            </span>
-          ) : q.sentAt ? (
-            <span className="text-subtle">Sin abrir</span>
-          ) : null}
-        </div>
-        <Importes q={q} className="sm:w-36" />
+      <Importes q={q} className="lg:order-last" />
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle max-lg:col-span-2 lg:hidden">
+        <span className="font-mono">{q.number}</span>
+        <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
+        {detalle && <span className={detalle.aviso ? 'text-warn' : undefined}>{detalle.texto}</span>}
+      </p>
+      <div className="min-w-0 max-lg:hidden">
+        <p className="truncate font-mono text-xs text-sub">{q.number}</p>
+        <p className="tnum text-xs text-subtle">{fecha(q.createdAt)}</p>
+      </div>
+      <div className="flex min-w-0 flex-col items-start max-lg:hidden">
+        <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
+        {detalle && <p className={cx('max-w-full truncate text-xs', detalle.aviso ? 'text-warn' : 'text-subtle')}>{detalle.texto}</p>}
+      </div>
+      <div className={cx('max-lg:col-span-2 max-lg:text-xs', !apremia && 'max-lg:hidden')}>
+        <Validez q={q} />
       </div>
     </Link>
   );

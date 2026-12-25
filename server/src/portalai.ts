@@ -13,6 +13,7 @@ import { aiUsageBreakdown, aiUsageSummary } from './aiusage';
 import { getBillingProfile } from './company';
 import { countLiveWorkspaceApiKeys, createWorkspaceApiKey, getWorkspace, listWorkspaceApiKeys } from './db';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import { WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -136,7 +137,7 @@ export type PortalAiBlock = 'not_enabled' | 'suspended' | 'limit' | 'disabled';
 
 /** Por qué la cuenta no puede crear una clave ahora (o null si puede). Mismo orden que los errores del alta. */
 export function aiKeyBlock(ws: WorkspaceRow, selfService: boolean): PortalAiBlock | null {
-  if (!selfService) return 'disabled';
+  if (!selfService || corteDeCuenta(ws.id) === 'contrato') return 'disabled';
   if (!ws.ai_enabled) return 'not_enabled';
   if (ws.ai_suspended) return 'suspended';
   if (countLiveWorkspaceApiKeys(ws.id) >= getAiAccountDefaults().maxKeys) return 'limit';
@@ -173,6 +174,16 @@ export function portalAiDetail(ws: WorkspaceRow, selfService: boolean) {
     byKey: byKey.map((k) => ({ keyId: k.keyId, name: k.name, requests: k.requests, cents: k.saleCents })),
     byDay: byDay.map((d) => ({ day: d.day, requests: d.requests, cents: d.saleCents })),
   };
+}
+
+/**
+ * ¿Hay ya una clave sin revocar con ese nombre? El Área de clientes no lleva
+ * JavaScript: una doble pulsación o una respuesta que se pierde repiten el alta,
+ * y la primera clave quedaría viva sin que nadie hubiera visto su secreto.
+ */
+export function tieneClaveConNombre(workspaceId: string, name: string): boolean {
+  const igual = (n: string) => n.trim().toLocaleLowerCase('es');
+  return listWorkspaceApiKeys(workspaceId).some((k) => igual(k.name) === igual(name));
 }
 
 /**

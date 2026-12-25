@@ -567,7 +567,7 @@ async function correoDelCambio(project: ProjectRow, row: DomainMigrationRow, isA
   const mid = row.mailway_migration_id;
   if (!mid) throw errorEstado();
   if (!moduleAllowedForProject(project.id, 'mail', isAdmin)) {
-    throw new ErrorCambio(403, 'module_disabled', 'El módulo «Correo» no está activo en este workspace: solo la administración puede continuar este cambio de dominio.');
+    throw new ErrorCambio(403, 'module_disabled', 'El módulo «Correo» no está activo en esta cuenta: solo la administración puede continuar este cambio de dominio.');
   }
   const link = requireLink(project);
   await ownedSummary(project, link);
@@ -1210,7 +1210,7 @@ export async function calcularPlan(req: FastifyRequest, project: ProjectRow, bod
   if (hostsVista.some((h) => h.error)) bloqueos.push('Revisa los nombres marcados en «Web».');
   const activos = hostsActivos(hosts);
   if (activos.length > 0 && !moduleAllowedForProject(project.id, 'domains', isAdmin)) {
-    bloqueos.push('El módulo «Dominios y TLS» no está activo en este workspace.');
+    bloqueos.push('El módulo «Dominios y TLS» no está activo en esta cuenta.');
   }
 
   // El correo: solo si el proyecto lo tiene en Mailway y no se ha elegido «Solo la web».
@@ -1251,7 +1251,7 @@ export async function calcularPlan(req: FastifyRequest, project: ProjectRow, bod
       correo.disponible === 'si' || correo.disponible === 'mailway_antiguo'
         ? `Solo la web: el correo de ${fromDomain} sigue en Mailway sin cambios.`
         : correo.sinModulo
-          ? `Solo la web: el módulo «Correo» no está activo en este workspace, por lo que el correo de ${fromDomain} no se cambia.`
+          ? `Solo la web: el módulo «Correo» no está activo en esta cuenta, por lo que el correo de ${fromDomain} no se cambia.`
           : `Solo la web: el correo de ${fromDomain} no está en Mailway.`,
     );
   }

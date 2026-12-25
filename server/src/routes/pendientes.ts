@@ -14,7 +14,7 @@ import { enviarResumenDiario, getAjustesResumen, saveAjustesResumen, ultimoEnvio
 const MOTIVO_SIN_ENVIO: Record<string, string> = {
   sin_destino: 'No se puede enviar: falta el correo saliente o el correo donde recibir los avisos.',
   nada_pendiente: 'No hay asuntos urgentes ni que requieran atención: no se ha enviado ningún correo.',
-  fallo: 'No se ha podido enviar el correo. Revisa los últimos envíos en Ajustes.',
+  fallo: 'No se ha podido enviar el correo. Revisa los últimos envíos en Ajustes → Correo saliente.',
 };
 
 export async function pendientesRoutes(app: FastifyInstance): Promise<void> {

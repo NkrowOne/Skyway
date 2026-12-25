@@ -44,7 +44,7 @@ export function ActivarCorreoModal({ workspaceId, open, onClose, onDone }: { wor
         ) : !opciones.data?.mail.configured ? (
           <p className="rounded-lg border border-warn/25 bg-warn/[.08] px-3 py-2 text-xs leading-5 text-warn">
             Mailway no está configurado. Conéctalo en{' '}
-            <Link to="/settings" className="font-medium underline">
+            <Link to="/settings#mailway" className="font-medium underline">
               Ajustes → Correo (Mailway)
             </Link>
             .

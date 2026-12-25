@@ -255,12 +255,12 @@ beforeEach(() => {
 describe('autoservicio en los ajustes', () => {
   it('por defecto todo activo; se cambia por partes y sale en ping', async () => {
     const g = await call('GET', '/api/portal-admin/settings', adminS());
-    expect(g.json.selfService).toEqual({ ai: true, mail: true, team: true });
+    expect(g.json.selfService).toEqual({ ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false });
     const p = await ajustes({ team: false });
     expect(p.status, p.raw).toBe(200);
-    expect(p.json.selfService).toEqual({ ai: true, mail: true, team: false });
+    expect(p.json.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false });
     const ping = await call('GET', '/api/portal/ping', { authorization: `Bearer ${portalKey}` });
-    expect(ping.json.features.selfService).toEqual({ ai: true, mail: true, team: false });
+    expect(ping.json.features.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false });
     expect(ping.json.features).toHaveProperty('login');
     await ajustes({ team: true });
   });
@@ -451,6 +451,25 @@ describe('límites y autoservicio', () => {
     expect([r.status, r.json.code]).toEqual([409, 'ai_key_limit']);
     expect((await call('GET', A('/ai'), portal(ownerA))).json).toMatchObject({ canCreate: false, reason: 'limit', maxKeys: vivas + 1 });
     setAiAccountDefaults({ maxKeys: 100 });
+  });
+
+  it('IA: pulsar dos veces «Crear clave» deja una sola clave; revocada, el nombre vuelve a servir', async () => {
+    const altas = () => listAudit({ limit: 500 }).filter((a) => a.action === 'portal_ai_key_created').length;
+    const antes = altas();
+    const dos = await Promise.all([1, 2].map(() => call('POST', A('/ai/keys'), portal(ownerA), { name: 'Doble pulsación' })));
+    expect(dos.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(dos.find((r) => r.status === 409)!.json.code).toBe('ai_key_name');
+    expect(altas()).toBe(antes + 1);
+
+    // La repetida dice lo que pasa también cuando la primera era la última posible.
+    const vivas = (await call('GET', A('/ai'), portal(ownerA))).json.liveKeys;
+    setAiAccountDefaults({ maxKeys: vivas });
+    expect((await call('POST', A('/ai/keys'), portal(ownerA), { name: ' doble PULSACIÓN ' })).json.code).toBe('ai_key_name');
+    setAiAccountDefaults({ maxKeys: 100 });
+
+    const id = dos.find((r) => r.status === 201)!.json.apiKey.id;
+    expect((await call('DELETE', A(`/ai/keys/${id}`), portal(ownerA))).status).toBeLessThan(300);
+    expect((await call('POST', A('/ai/keys'), portal(ownerA), { name: 'Doble pulsación' })).status).toBe(201);
   });
 
   it('equipo: tope de usuarios de la cuenta', async () => {

@@ -482,7 +482,7 @@ export default function LogsTab({
             )}
           >
             {isLiveMode ? (
-              <div className="flex min-w-0 items-center gap-2 truncate">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
                 <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-ok" />
                 <span className="truncate font-semibold">
                   <span className="sm:hidden">En vivo</span>
@@ -500,7 +500,7 @@ export default function LogsTab({
                 )}
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-2 truncate">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
                 <span className={cx('h-2 w-2 shrink-0 rounded-full', selectedDeployment ? getDotClass(selectedDeployment) : 'bg-subtle')} />
                 <span className="truncate font-medium">
                   {selectedDeployment ? getFriendlyTitle(selectedDeployment) : selectedDepId}

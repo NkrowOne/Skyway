@@ -11,12 +11,14 @@
  *   abren. Responden solo metadatos: nunca variables, tokens, cadenas de
  *   conexión ni rutas de ficheros.
  */
+import { inicioMesMadrid } from '../fechamadrid';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { anyProviderConfigured } from '../aigateway';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail } from '../brandmail';
+import { claveIp } from '../claveip';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { cobradoDesde, cuadroDeMando } from '../cuadro';
@@ -165,7 +167,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
     const limiteAcceso = rateLimit({
       max: 30,
       windowMs: 60_000,
-      key: (req) => `gestion-acceso:${req.gestion?.key.id ?? req.ip}`,
+      key: (req) => `gestion-acceso:${req.gestion?.key.id ?? claveIp(req.ip)}`,
       code: 'rate_limited',
     });
 
@@ -215,7 +217,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
       const currency = profile.currency.toUpperCase();
       const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
       const ahora = new Date();
-      const inicioMes = new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
+      const inicioMes = inicioMesMadrid(ahora.getTime());
 
       const cuentas = listWorkspaces();
       const estados = quoteStatusCounts();
@@ -312,7 +314,8 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
             workspaceId: ws.id,
             workspaceName: ws.name,
             status: ws.status,
-            plan: q.plan ? { id: q.plan.id, name: q.plan.name, priceCents: q.plan.price_cents, currency: q.plan.currency, interval: q.plan.interval } : null,
+            // Sin un plan contratado, `q.plan` es el predeterminado, que solo pone los límites.
+            plan: q.plan ? { id: q.plan.id, name: q.plan.name, contracted: !!ws.plan_id, priceCents: q.plan.price_cents, currency: q.plan.currency, interval: q.plan.interval } : null,
             quota: q.quota,
             // Modo de consumo y tope real de la suma de límites (null en «sin tope»).
             consumption: q.consumption,

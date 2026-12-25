@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import type { EstadoOfertas } from '../../types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoStripe, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, accionRecepcion, avisoArchivados, ayudaDeLaFecha, diaMadrid, efectosDeAnular, efectosDeLaRecepcion, efectosDelFin, fechaInicial, hayServicios, pasosDe, pideDireccion, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -20,7 +21,7 @@ const ESTADO_COPIA = {
   caducada: { tone: 'neutral', label: 'Caducada' },
 } as const;
 
-export function DatosTab({ workspaceId, nombre, onChanged }: { workspaceId: string; nombre: string; onChanged: () => void }) {
+export function DatosTab({ workspaceId, nombre, ofertas, onChanged }: { workspaceId: string; nombre: string; ofertas: EstadoOfertas; onChanged: () => void }) {
   const estado = useQuery({
     queryKey: ['supresion', workspaceId],
     queryFn: () => api.get<EstadoDatos>(`/workspaces/${workspaceId}/supresion`),
@@ -36,10 +37,68 @@ export function DatosTab({ workspaceId, nombre, onChanged }: { workspaceId: stri
   const e = estado.data;
   return (
     <div className="flex flex-col gap-5">
+      {!e.supresion && <Ofertas workspaceId={workspaceId} ofertas={ofertas} onChanged={onChanged} />}
       {!e.supresion && <Copias workspaceId={workspaceId} />}
       {!e.supresion && <FinContrato workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />}
       <SupresionDatos workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />
     </div>
+  );
+}
+
+/** «Sin ofertas»: solo cambia a petición del cliente, y queda anotado cómo lo pidió. */
+function Ofertas({ workspaceId, ofertas, onChanged }: { workspaceId: string; ofertas: EstadoOfertas; onChanged: () => void }) {
+  const toast = useToast();
+  const [abierto, setAbierto] = useState(false);
+  const [peticion, setPeticion] = useState('');
+  const bloquear = ofertas.state !== 'sin_ofertas';
+  const cerrar = () => {
+    setAbierto(false);
+    setPeticion('');
+  };
+  const cambiar = useMutation({
+    mutationFn: () => api.put(`/workspaces/${workspaceId}/offers`, { rejected: bloquear, request: peticion.trim() }),
+    onSuccess: () => {
+      cerrar();
+      toast('Petición del cliente guardada', 'ok');
+      onChanged();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const titulo = bloquear ? 'Bloquear ofertas' : 'Permitir ofertas';
+  return (
+    <Section title="Ofertas de otros servicios" description="No afecta a los correos del servicio: facturas, avisos y renovaciones.">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-sub">
+          <StatusBadge tone={ESTADO_OFERTAS[ofertas.state].tone} label={ESTADO_OFERTAS[ofertas.state].label} />
+          <span>{textoOfertas(ofertas)}</span>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setAbierto(true)}>
+          {titulo}
+        </Button>
+      </div>
+      <Modal open={abierto} onClose={cerrar} title={titulo}>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            cambiar.mutate();
+          }}
+        >
+          <p className="text-sm text-sub">Este cambio requiere una petición del cliente.</p>
+          <Field label="Petición del cliente" hint="Fecha y vía, por ejemplo: correo del 5 de enero. Sin datos personales.">
+            <input className="input" value={peticion} onChange={(ev) => setPeticion(ev.target.value)} maxLength={200} required minLength={5} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={cerrar}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={cambiar.isPending} disabled={peticion.trim().length < 5}>
+              Guardar
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </Section>
   );
 }
 
@@ -103,48 +162,132 @@ function Copias({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+type AccionFin = 'terminar' | 'retirar' | 'avisar' | 'anular' | 'cerrar' | 'abrir';
+
+const ACCION_FIN: Record<AccionFin, { boton: string; peligro: boolean }> = {
+  terminar: { boton: 'Terminar el contrato', peligro: true },
+  retirar: { boton: 'Retirar los servicios', peligro: true },
+  avisar: { boton: 'Enviar el aviso', peligro: false },
+  anular: { boton: 'Anular el fin del contrato', peligro: false },
+  cerrar: { boton: 'Cerrar la recepción de correo', peligro: false },
+  abrir: { boton: 'Abrir la recepción de correo', peligro: false },
+};
+
 function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [abierto, setAbierto] = useState(false);
+  const [abierta, setAbierta] = useState<AccionFin | null>(null);
+  const [dia, setDia] = useState('');
+  const [correo, setCorreo] = useState('');
+  const [viaAviso, setViaAviso] = useState('');
+  const [peticion, setPeticion] = useState('');
+  const cerrar = () => setAbierta(null);
+  const abrir = (a: AccionFin) => {
+    setDia(a === 'terminar' ? fechaInicial(estado) : '');
+    setPeticion('');
+    setCorreo(estado.aviso?.elegida ?? (estado.aviso?.buzonPropio ? (estado.aviso.correo ?? '') : ''));
+    setViaAviso('');
+    setAbierta(a);
+  };
+  const hecho = (texto: string) => {
+    cerrar();
+    toast(texto, 'ok');
+    queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
+    onChanged();
+  };
   const terminar = useMutation({
-    mutationFn: (confirm: string) => api.post<{ finAt: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, { confirm }),
-    onSuccess: (r) => {
-      setAbierto(false);
-      toast(r.avisado ? 'Contrato terminado y cliente avisado por correo' : 'Contrato terminado. No se ha enviado ningún aviso nuevo.', 'ok');
-      queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
-      onChanged();
-    },
+    mutationFn: (confirm: string) =>
+      api.post<{ finAt: number; avisado: boolean; previsto: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, {
+        confirm,
+        date: abierta === 'terminar' && dia ? dia : null,
+        ...(conDireccion && correo.trim() ? { noticeEmail: correo.trim() } : conDireccion ? { noticeVia: viaAviso.trim() } : {}),
+      }),
+    onSuccess: (r) => hecho(`${r.previsto ? 'Fecha de fin guardada' : 'Contrato terminado'}${r.avisado ? ' y cliente avisado por correo' : '. No se ha enviado ningún aviso nuevo.'}`),
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  const anular = useMutation({
+    mutationFn: (confirm: string) => api.post<{ cuotas: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato/deshacer`, { confirm }),
+    onSuccess: (r) => hecho(r.avisado ? 'Fin del contrato anulado y cliente avisado por correo' : 'Fin del contrato anulado'),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const cambiarRecepcion = useMutation({
+    mutationFn: (confirm: string) => api.post(`/workspaces/${workspaceId}/fin-contrato/recepcion`, { confirm, closed: abierta === 'cerrar', request: peticion.trim() }),
+    onSuccess: () => hecho(abierta === 'cerrar' ? 'Los buzones dejarán de recibir correo en unos minutos' : 'Los buzones volverán a recibir correo en unos minutos'),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const recepcion = accionRecepcion(estado);
+  const deRecepcion = abierta === 'cerrar' || abierta === 'abrir';
+  const conDireccion = pideDireccion(estado) || !!estado.aviso?.elegida;
   const terminado = estado.finContrato !== null;
+  const conFecha = estado.finPrevisto !== null;
+  /** Con fecha posterior a hoy; sin ella, termina en el momento. */
+  const conFechaElegida = abierta === 'terminar' && dia !== '' && dia !== diaMadrid();
+  const acciones: AccionFin[] = [
+    ...(terminado || conFecha ? (['anular'] as const) : []),
+    ...(recepcion ? [recepcion] : []),
+    ...(terminado && estado.retirados && !estado.avisado ? (['avisar'] as const) : []),
+    ...(!terminado ? (['terminar'] as const) : !estado.retirados && hayServicios(estado) ? (['retirar'] as const) : []),
+  ];
   return (
     <Section title="Fin del contrato">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="min-w-0 text-sm text-sub">{textoFin(estado)}</p>
-        {/* Terminado, repetirlo solo vuelve a enviar el aviso si no salió. */}
-        <Button size="sm" variant={terminado ? 'secondary' : 'danger'} onClick={() => setAbierto(true)}>
-          {terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {acciones.map((a) => (
+            <Button key={a} size="sm" variant={ACCION_FIN[a].peligro && !(a === 'terminar' && conFecha) ? 'danger' : 'secondary'} onClick={() => abrir(a)}>
+              {a === 'terminar' && conFecha ? 'Cambiar la fecha' : ACCION_FIN[a].boton}
+            </Button>
+          ))}
+        </div>
       </div>
-      <Confirmar
-        open={abierto}
-        onClose={() => setAbierto(false)}
-        title={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        nombre={nombre}
-        boton={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
-        loading={terminar.isPending}
-        onConfirm={(confirm) => terminar.mutate(confirm)}
-      >
-        {terminado ? (
-          <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
-        ) : (
-          <>
-            <p>Se cancelan todas sus suscripciones y el cliente recibe un correo: tiene 30 días para descargar sus datos.</p>
-            <p>Si queda consumo por cobrar, emite antes la última factura.</p>
-          </>
-        )}
-      </Confirmar>
+      {abierta && (
+        <Confirmar
+          open
+          onClose={cerrar}
+          title={abierta === 'terminar' && conFecha ? 'Cambiar la fecha de fin' : ACCION_FIN[abierta].boton}
+          nombre={nombre}
+          boton={abierta !== 'terminar' ? ACCION_FIN[abierta].boton : conFechaElegida ? 'Guardar la fecha' : 'Terminar ahora'}
+          // Una fecha se puede cambiar o quitar: en rojo, solo lo que retira los servicios en el momento.
+          peligro={ACCION_FIN[abierta].peligro && !conFechaElegida}
+          loading={terminar.isPending || anular.isPending || cambiarRecepcion.isPending}
+          onConfirm={(confirm) => (deRecepcion ? cambiarRecepcion : abierta === 'anular' ? anular : terminar).mutate(confirm)}
+        >
+          {abierta === 'terminar' && (
+            <Field label="Último día con servicio" hint={ayudaDeLaFecha(estado)}>
+              <input type="date" className="input" value={dia} min={diaMadrid()} max={estado.finMaximo} onChange={(ev) => setDia(ev.target.value)} />
+            </Field>
+          )}
+          {deRecepcion && (
+            <Field label="Petición del cliente" hint="Fecha y vía, por ejemplo: correo del 5 de enero. Sin datos personales.">
+              <input className="input" value={peticion} onChange={(ev) => setPeticion(ev.target.value)} maxLength={200} required minLength={5} />
+            </Field>
+          )}
+          {!deRecepcion && abierta !== 'anular' && conDireccion && (
+            <>
+              <Field
+                label="Correo para avisar al cliente"
+                hint={estado.aviso?.buzonPropio ? 'El de la cuenta es uno de los buzones que se cierran. Desde el fin, también recibirá aquí sus facturas.' : 'La cuenta no tiene ningún correo.'}
+              >
+                <input type="email" className="input" value={correo} onChange={(ev) => setCorreo(ev.target.value)} maxLength={200} required={viaAviso.trim().length < 5} />
+              </Field>
+              {correo.trim() === '' && (
+                <Field label="Otro medio de aviso" hint="Vía y fecha, por ejemplo: teléfono, 5 de enero.">
+                  <input className="input" value={viaAviso} onChange={(ev) => setViaAviso(ev.target.value)} minLength={5} maxLength={200} required />
+                </Field>
+              )}
+            </>
+          )}
+          {abierta === 'avisar' ? (
+            <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
+          ) : (
+            <ul className="list-disc space-y-1 pl-5">
+              {(deRecepcion ? efectosDeLaRecepcion(abierta, estado) : abierta === 'anular' ? efectosDeAnular(estado) : efectosDelFin(estado, conFechaElegida ? dia : null)).map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          )}
+        </Confirmar>
+      )}
     </Section>
   );
 }
@@ -210,6 +353,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
             <p>{queQueda(s)}</p>
           )}
           {textoStripe(s) && <p>{textoStripe(s)}</p>}
+          {textoBorradoReal(s) && <p>{textoBorradoReal(s)}</p>}
         </div>
       </Section>
     );
@@ -217,7 +361,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
 
   const terminado = estado.finContrato !== null;
   return (
-    <Section title="Suprimir los datos" description="Borra el correo, los proyectos y los datos personales de la cuenta. No se puede deshacer.">
+    <Section title="Suprimir los datos" description="Elimina el correo, los proyectos y los datos personales de la cuenta. No se puede deshacer.">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="min-w-0 text-sm text-sub">
           {!terminado
@@ -239,7 +383,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         loading={suprimir.isPending}
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
-        <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
+        <p>Se eliminan los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
         {archivados && <p>{archivados}</p>}
         <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
@@ -267,6 +411,7 @@ function Confirmar({
   title,
   nombre,
   boton,
+  peligro = true,
   loading,
   onConfirm,
   children,
@@ -276,6 +421,7 @@ function Confirmar({
   title: string;
   nombre: string;
   boton: string;
+  peligro?: boolean;
   loading: boolean;
   onConfirm: (confirm: string) => void;
   children: React.ReactNode;
@@ -302,7 +448,7 @@ function Confirmar({
           <Button variant="ghost" onClick={cerrar}>
             Cancelar
           </Button>
-          <Button type="submit" variant="danger" loading={loading} disabled={escrito.trim() !== nombre}>
+          <Button type="submit" variant={peligro ? 'danger' : 'primary'} loading={loading} disabled={escrito.trim() !== nombre}>
             {boton}
           </Button>
         </div>

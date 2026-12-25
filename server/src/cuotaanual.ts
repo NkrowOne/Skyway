@@ -6,7 +6,7 @@
  * segunda marca que pueda contradecirla, y una factura anulada devuelve la
  * anualidad a pendiente sin tocar nada más.
  */
-import { negocioAll } from './db';
+import { negocioAll, negocioGet } from './db';
 import type { InvoiceLine, SubscriptionRow } from './types';
 import { safeParse } from './util';
 
@@ -35,6 +35,27 @@ export function mismaAnualidad(a: number, b: number): boolean {
  */
 export function primeraRenovacion(sub: Pick<SubscriptionRow, 'started_at' | 'created_at'>): 0 | 1 {
   return sub.started_at - sub.created_at >= 30 * DAY ? 0 : 1;
+}
+
+/** Con el fin del contrato, los días de traslado que no se cobran (Legal, 23-12-2026; Reglamento (UE) 2023/2854, art. 25). */
+export const DIAS_TRASLADO = 30;
+
+/**
+ * Baja pedida antes de que venza la anualidad: no se cobra otro año. Los días que
+ * pasen de los de traslado se cobran al terminar (`fincontrato.ts`), y la
+ * renovación de un dominio va aparte (`cuotadominio.ts`).
+ */
+export function sinOtroAnio(sub: Pick<SubscriptionRow, 'workspace_id' | 'created_at'>, venceAt: number): boolean {
+  const fin = negocioGet<{ fin_at: number; pedido_at: number | null; previsto: number }>(
+    `SELECT fin_at, pedido_at, 1 AS previsto FROM contratos_fin_previsto WHERE workspace_id = ?
+     UNION ALL SELECT fin_at, pedido_at, 0 FROM contratos_fin WHERE workspace_id = ? ORDER BY previsto DESC LIMIT 1`,
+    sub.workspace_id,
+    sub.workspace_id,
+  );
+  // Lo contratado después de pedir la baja se cobra como siempre.
+  if (!fin || fin.pedido_at === null || sub.created_at > fin.pedido_at || venceAt <= fin.pedido_at) return false;
+  // El fin de un contrato anterior no dice nada de lo que venció después.
+  return !!fin.previsto || venceAt <= fin.fin_at;
 }
 
 /** Última anualidad que vence antes de `antesDe` (el alta es la primera), o null. */
@@ -73,6 +94,16 @@ function yaFacturada(sub: SubscriptionRow, producto: string, dueAt: number, cycl
   });
 }
 
+/** Unidades cobradas de la anualidad que vence en `dueAt`: 0 si no hay una factura pagada con ella. */
+export function unidadesCobradas(sub: Pick<SubscriptionRow, 'id' | 'workspace_id'>, dueAt: number): number {
+  const pagadas = negocioAll<{ lines: string }>("SELECT lines FROM workspace_invoices WHERE workspace_id = ? AND status = 'paid'", sub.workspace_id);
+  const lineas = pagadas.flatMap((f) => {
+    const l = safeParse<InvoiceLine[]>(f.lines, []);
+    return Array.isArray(l) ? l : [];
+  });
+  return Math.max(0, ...lineas.filter((l) => l.annualFee?.subscriptionId === sub.id && mismaAnualidad(l.annualFee.dueAt, dueAt)).map((l) => l.qty));
+}
+
 /**
  * Vencimiento de la anualidad que hay que cobrar en este ciclo, o null.
  *
@@ -92,5 +123,5 @@ export function anualidadDelCiclo(sub: SubscriptionRow, producto: string, cycle:
     const reanudada = sub.status === 'active' && cambio !== null && cambio >= cycle.start && cambio < cycle.end;
     if (!reanudada) return null;
   }
-  return yaFacturada(sub, producto, dueAt, cycle.start) ? null : dueAt;
+  return sinOtroAnio(sub, dueAt) || yaFacturada(sub, producto, dueAt, cycle.start) ? null : dueAt;
 }

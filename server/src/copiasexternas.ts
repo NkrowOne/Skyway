@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { fireAlert } from './alerts';
 import { config } from './config';
 import { getSetting, resolveAlertsByDedupe, setSetting } from './db';
+import { evaluarCoberturaCopias, RESTAURACION_ATRASADA_MS } from './copiascobertura';
 import {
   campo,
   dejarPeticion,
@@ -47,6 +48,8 @@ export const RE_FICHERO_KIT = /^kit-[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,80}\.zip$/;
 export const RE_PROYECTO = /^prj_[0-9a-f]{16}$/;
 /** Dirección de un buzón propio, en minúsculas (la misma regla que `scripts/copias/ensayo.sh`). */
 export const RE_BUZON = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$/;
+/** Servicio con imagen propia: una web o una aplicación. */
+export const RE_WEB = /^svc_[0-9a-f]{16}$/;
 /** Referencia de un documento guardado (la misma regla que `scripts/copias/ensayo.sh`). */
 export const RE_DOCUMENTO = /^DOC[0-9]{8,12}$/;
 /** Slug de proyecto: va dentro de las órdenes de restaurar que el panel ofrece copiar. */
@@ -95,6 +98,13 @@ const ultimaSchema = z.object({
   duracionS: campo(numero),
 });
 
+const horariaSchema = z.object({
+  id: campo(z.string().regex(RE_EJECUCION)),
+  fin: campo(fecha),
+  resultado: campo(texto(40)),
+  detalle: campo(texto(2000)),
+});
+
 /** `copias/estado.json`. `formato` es lo único obligatorio: distingue el fichero del host de un JSON cualquiera. */
 const estadoSchema = z.object({
   formato: z.number().int().positive(),
@@ -118,8 +128,15 @@ const estadoSchema = z.object({
   ),
   /** Hay un vigilante externo configurado (su URL es secreta y no sale del host). */
   avisoExterno: campo(z.boolean()),
+  /** Tras la copia diaria, Mailway borra los buzones eliminados también de los ficheros del motor. */
+  borradoCorreo: campo(z.boolean()),
   /** El host ya guarda la contraseña de las copias: cambiarla dejaría ilegibles las existentes. */
   contrasenaGuardada: campo(z.boolean()),
+  /**
+   * Las que abren las copias además de la del servidor (`segunda-contrasena.sh`). Ausente con unas
+   * herramientas anteriores, y con «otras» en null hasta que el host lee el repositorio.
+   */
+  segundaContrasena: campo(z.object({ otras: campo(numero), etiqueta: campo(texto(60)), desde: campo(fecha) })),
   programacion: campo(
     z.object({
       activa: campo(z.boolean()),
@@ -135,15 +152,11 @@ const estadoSchema = z.object({
       fin: campo(fecha),
     }),
   ),
-  // La copia de Skyway de cada hora va aparte: no puede ocultar un fallo de la diaria.
-  ultimaHoraria: campo(
-    z.object({
-      id: campo(z.string().regex(RE_EJECUCION)),
-      fin: campo(fecha),
-      resultado: campo(texto(40)),
-      detalle: campo(texto(2000)),
-    }),
-  ),
+  // Las copias de cada hora, de Skyway y del correo, van aparte: no pueden ocultar un fallo de la diaria.
+  ultimaHoraria: campo(horariaSchema),
+  ultimaHorariaCorreo: campo(horariaSchema),
+  // Las programadas se omiten a propósito: el servidor está en espera u otro atiende su panel (`espera.sh`).
+  sinCopias: campo(z.object({ desde: campo(fecha), motivo: campo(texto(300)) })),
   // Sin `pid`: es un detalle del host que el panel no necesita.
   enCurso: campo(
     z.object({
@@ -540,7 +553,7 @@ export type CifradoCopias = Partial<
 export type PeticionCopias =
   | { accion: 'copia' }
   | { accion: 'comprobar' }
-  | { accion: 'ensayo'; proyecto?: string; buzon?: string; documento?: string; ejecucion?: string }
+  | { accion: 'ensayo'; proyecto?: string; buzon?: string; web?: string; documento?: string; ejecucion?: string }
   | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string }
   | {
       accion: 'configurar';
@@ -554,7 +567,9 @@ export type PeticionCopias =
       retencion?: RetencionCopias;
       cifrado: CifradoCopias;
     }
-  | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
+  | { accion: 'segunda-contrasena'; operacion: 'anadir' | 'cambiar'; etiqueta: string; cifrado: Pick<CifradoCopias, 'contrasena'> }
+  | { accion: 'segunda-contrasena'; operacion: 'quitar' }
+  | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; borradoCorreo?: boolean; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
 
 /** Lo que se escribe en `peticiones/<id>.json` (formato del host). */
 export type PeticionEscrita = PeticionDejada<PeticionCopias>;
@@ -593,6 +608,8 @@ export function hayFicheroKit(): boolean {
 
 export const ALERTA_COPIAS_ATRASADAS = 'copias_externas_atrasadas';
 export const ALERTA_COPIAS_FALLIDAS = 'copias_externas_fallidas';
+export const ALERTA_COPIAS_CONTRASENA = 'copias_externas_contrasena';
+export const ALERTA_COPIAS_COBERTURA = 'copias_externas_cobertura';
 
 const DEDUPE_ATRASO = 'system:copias-externas:atrasadas';
 const dedupeFallo = (id: string) => `system:copias-externas:fallida:${id}`;
@@ -613,6 +630,7 @@ const MOTIVO_TEXTO: Record<string, string> = {
   panel: 'desde el panel',
   'antes-de-actualizar': 'antes de actualizar',
   horaria: 'de cada hora',
+  mudanza: 'para una mudanza',
 };
 
 function fechaUtc(ms: number): string {
@@ -650,6 +668,24 @@ function avisarFallo(estado: EstadoCopias): void {
     dedupeKey: dedupeFallo(ultima.id),
   });
   setSetting(MARCA_FALLO, ultima.id);
+}
+
+const TEXTO_CONTRASENA = { anadir: 'añadir', cambiar: 'cambiar', quitar: 'quitar' } as const;
+
+/**
+ * Quién abre las copias cambia: se avisa siempre, y al pedirlo, sin esperar al
+ * host. Con una sesión robada, alguien podría añadir la suya sin que se notara.
+ */
+export function avisarSegundaContrasena(operacion: keyof typeof TEXTO_CONTRASENA, email: string, etiqueta: string | null): void {
+  fireAlert({
+    severity: 'warning',
+    type: ALERTA_COPIAS_CONTRASENA,
+    title: `Copias externas: petición para ${TEXTO_CONTRASENA[operacion]} la segunda contraseña`,
+    message: `${email} ha pedido ${TEXTO_CONTRASENA[operacion]} la segunda contraseña de las copias externas${etiqueta ? ` («${etiqueta}»)` : ''}.`,
+    explanation:
+      'Si no has sido tú, cambia tu contraseña de Skyway, que cierra las demás sesiones, y revisa la segunda contraseña en ' +
+      'Ajustes → Copias externas. Quien la tenga y llegue a las copias puede leerlas.',
+  });
 }
 
 interface Atraso {
@@ -749,18 +785,97 @@ function atrasoHoraria(estado: EstadoCopias | null): Atraso {
   };
 }
 
+
+const MARCA_CORREO_OBSERVADO = 'copiasExternas.correoHorariaObservada';
+const MARCA_RELOJ_COBERTURA = 'copiasExternas.relojCobertura';
+const MARCA_PRUEBA_FALLIDA = 'copiasExternas.pruebaRestauracionFallida';
+
+/** Las marcas de cada recorrido son independientes de la copia correcta diaria. */
+function avisarCobertura(lectura: Lectura<EstadoCopias>, ahora: number): void {
+  const estado = lectura.valor;
+  // Sin fichero no sabemos si la instalación se retiró: no borrar evidencia ni avisos de cobertura.
+  if (!estado) return;
+  const anterior = Number(getSetting(MARCA_CORREO_OBSERVADO));
+  const previo = Number.isFinite(anterior) && anterior > 0 ? anterior : null;
+  const cobertura = evaluarCoberturaCopias(estado, previo, ahora);
+  if (estado?.configuradas === false) setSetting(MARCA_CORREO_OBSERVADO, null);
+  else if (cobertura.observadoCorreo !== null && cobertura.observadoCorreo !== previo) {
+    setSetting(MARCA_CORREO_OBSERVADO, String(cobertura.observadoCorreo));
+  }
+  avisarAtraso({
+    ...cobertura.correo,
+    limiteMs: HORARIA_ATRASADA_MS,
+    marca: 'copiasExternas.avisoAtrasoCorreoHoraria',
+    marcaDesde: 'copiasExternas.correoHorariaDesde',
+    tipo: ALERTA_COPIAS_COBERTURA,
+    dedupe: 'system:copias-externas:correo-horaria-atrasada',
+    titulo: 'No consta una copia horaria reciente del correo',
+    mensaje: (fin) => fin !== null
+      ? `La última marca registrada del correo es del ${fechaUtc(fin)}, hace más de 3 horas. La copia de Skyway no acredita la del correo.`
+      : 'Se observaba una copia horaria del correo, pero ya no hay evidencia reciente verificable de ella.',
+    explicacion: 'Comprueba si Mailway sigue a cargo de este servidor y si su recorrido de copias se ejecuta. Si se trasladó o se retiró deliberadamente, revisa la configuración. No presupone pérdida de datos.',
+  }, lectura, ahora);
+  // Una fecha incoherente no sustituye la señal de atraso: el aviso de reloj explica la incertidumbre.
+  if (!cobertura.restauracion.fechaInvalida) avisarAtraso({
+    ...cobertura.restauracion,
+    limiteMs: RESTAURACION_ATRASADA_MS,
+    marca: 'copiasExternas.avisoAtrasoRestauracion',
+    marcaDesde: 'copiasExternas.restauracionDesde',
+    tipo: ALERTA_COPIAS_COBERTURA,
+    dedupe: 'system:copias-externas:prueba-restauracion-atrasada',
+    titulo: 'Prueba de restauración mensual sin evidencia reciente',
+    mensaje: (fin) => fin !== null
+      ? `La última prueba registrada fue el ${fechaUtc(fin)}, hace más de 35 días. Una copia diaria correcta no demuestra que pueda restaurarse.`
+      : 'No consta una prueba de restauración verificable desde que se observó la copia diaria activa, hace más de 35 días.',
+    explicacion: 'Comprueba la restauración de prueba del host y sus resultados. No se realizará ninguna restauración desde este aviso.',
+  }, lectura, ahora);
+  const dedupeReloj = 'system:copias-externas:reloj-cobertura';
+  if (cobertura.relojInvalido) {
+    if (!getSetting(MARCA_RELOJ_COBERTURA)) {
+      fireAlert({ severity: 'warning', type: ALERTA_COPIAS_COBERTURA, dedupeKey: dedupeReloj,
+        title: 'Reloj o marcas de cobertura de copias no verificables',
+        message: 'Hay una fecha de pausa, de copia horaria del correo o de prueba de restauración incoherente. No se cuenta como evidencia reciente.',
+        explanation: 'Revisa la sincronización de reloj y el estado que escribe el host.' });
+      setSetting(MARCA_RELOJ_COBERTURA, '1');
+    }
+  } else {
+    setSetting(MARCA_RELOJ_COBERTURA, null);
+    resolveAlertsByDedupe(dedupeReloj);
+  }
+  // El host ya avisa del fallo de la prueba; mantener además la señal en el panel
+  // sin duplicar envío por los canales externos.
+  const dedupePrueba = 'system:copias-externas:prueba-restauracion-fallida';
+  const anteriorFallo = getSetting(MARCA_PRUEBA_FALLIDA);
+  if (cobertura.restauracion.fallida) {
+    const episodio = String(cobertura.restauracion.fin);
+    if (anteriorFallo !== episodio) {
+      resolveAlertsByDedupe(dedupePrueba);
+      fireAlert({ severity: 'warning', type: ALERTA_COPIAS_COBERTURA, dedupeKey: dedupePrueba, quiet: true,
+        title: 'Última prueba de restauración fallida',
+        message: 'La última prueba de restauración registrada no terminó correctamente. Aunque la copia diaria esté al día, no consta recuperación comprobada.',
+        explanation: 'Revisa el resultado de la prueba del host y repítela en un entorno aislado con autorización.' });
+      setSetting(MARCA_PRUEBA_FALLIDA, episodio);
+    }
+  } else if (!cobertura.restauracion.programada || (cobertura.restauracion.fin !== null && estado?.ultimaPruebaRestauracion?.resultado === 'correcta')) {
+    setSetting(MARCA_PRUEBA_FALLIDA, null);
+    resolveAlertsByDedupe(dedupePrueba);
+  }
+}
+
 /**
  * Comprobación periódica (planificador): avisa en el panel, y por los canales
  * configurados, si la última copia externa ha fallado o si las copias se
  * atrasan. Sin copias instaladas no hace nada más que retirar el aviso de
  * atraso. Solo lee ficheros del host: no depende de Docker.
  */
-export function comprobarCopiasExternas(ahora: Date = new Date()): void {
+export function comprobarCopiasExternas(ahora: Date = new Date()): 'success' | 'skipped' | 'failed' {
   const lectura = leerEstadoCopias();
   // Un estado que no se puede leer no dice nada: retirar los avisos o volver a
   // contar desde cero por él duplicaría la alerta en cuanto se pudiera leer.
   // Ajustes ya muestra que el estado no se puede leer.
-  if (lectura.ilegible) return;
+  if (lectura.ilegible) return 'failed';
   if (copiasInstaladas(lectura.valor)) avisarFallo(lectura.valor);
   for (const atraso of [atrasoDiaria(lectura.valor), atrasoHoraria(lectura.valor)]) avisarAtraso(atraso, lectura, ahora.getTime());
+  avisarCobertura(lectura, ahora.getTime());
+  return copiasInstaladas(lectura.valor) ? 'success' : 'skipped';
 }

@@ -27,6 +27,7 @@ const WorkspacesPage = lazy(() => import('./pages/Workspaces'));
 const WorkspacePage = lazy(() => import('./pages/Workspace'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
+const ConexionesPage = lazy(() => import('./pages/Conexiones'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
 const AiUsagePage = lazy(() => import('./pages/AiUsage'));
 const HelpPage = lazy(() => import('./pages/Help'));
@@ -36,6 +37,7 @@ const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
 const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsApp'));
+const EncargosPage = lazy(() => import('./pages/Encargos'));
 const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
 // Lanzar un cliente desde un solo sitio (alta o ampliación, con su presupuesto) y la red de servidores.
 const LanzarPage = lazy(() => import('./pages/Lanzar'));
@@ -53,17 +55,48 @@ const HostingEntrar = lazy(() => import('./hosting/Entrar'));
  * encadena tres viajes en serie antes de pedir un solo dato: el marco, luego
  * /auth/me y solo entonces el chunk de la página, que a su vez lanza sus
  * consultas. Pedirlo ya, en paralelo con /auth/me, ahorra un viaje entero;
- * Vite reutiliza este mismo import para el `lazy` de la ruta.
+ * Vite reutiliza este mismo import para el `lazy` de la ruta. Una página nueva
+ * se añade también a PRECARGAS (server/test/precargas.test.ts lo comprueba).
  */
 /** ¿La ruta es del panel sencillo «Skyway Web»? */
 function esRutaDeWebs(pathname: string): boolean {
   return pathname === '/web' || pathname.startsWith('/web/');
 }
 
+const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
+  [/^\/$/, () => import('./pages/Dashboard')],
+  [/^\/projects\//, () => import('./pages/Project')],
+  [/^\/web(\/|$)/, () => import('./hosting/HostingApp')],
+  [/^\/monitor$/, () => import('./pages/Monitor')],
+  [/^\/sites$/, () => import('./pages/Sites')],
+  [/^\/account$/, () => import('./pages/Account')],
+  [/^\/alerts$/, () => import('./pages/Alerts')],
+  [/^\/help$/, () => import('./pages/Help')],
+  [/^\/workspaces$/, () => import('./pages/Workspaces')],
+  [/^\/workspaces\//, () => import('./pages/Workspace')],
+  [/^\/plans$/, () => import('./pages/Plans')],
+  [/^\/catalog$/, () => import('./pages/Catalog')],
+  [/^\/accounting$/, () => import('./pages/Accounting')],
+  [/^\/ai-usage$/, () => import('./pages/AiUsage')],
+  [/^\/settings$/, () => import('./pages/Settings')],
+  [/^\/connections$/, () => import('./pages/Conexiones')],
+  [/^\/security$/, () => import('./pages/Security')],
+  [/^\/users$/, () => import('./pages/Users')],
+  [/^\/quotes$/, () => import('./pages/Presupuestos')],
+  [/^\/quotes\/(new|[^/]+\/edit)$/, () => import('./pages/PresupuestoEditor')],
+  [/^\/quotes\/(?!new$)[^/]+$/, () => import('./pages/Presupuesto')],
+  [/^\/requests$/, () => import('./pages/Solicitudes')],
+  [/^\/whatsapp$/, () => import('./pages/WhatsApp')],
+  [/^\/custom-webs$/, () => import('./pages/Encargos')],
+  [/^\/client-area$/, () => import('./pages/AreaClientes')],
+  [/^\/launch$/, () => import('./pages/Lanzar')],
+  [/^\/network$/, () => import('./pages/Red')],
+];
+
+/** Solo adelanta la descarga: si falla, el `lazy` de la ruta la repite y muestra su error. */
 function precargarRuta(pathname: string) {
-  if (pathname === '/') void import('./pages/Dashboard');
-  else if (/^\/projects\//.test(pathname)) void import('./pages/Project');
-  else if (esRutaDeWebs(pathname)) void import('./hosting/HostingApp');
+  const ruta = pathname.replace(/(.)\/+$/, '$1');
+  PRECARGAS.find(([patron]) => patron.test(ruta))?.[1]().catch(() => undefined);
 }
 precargarRuta(window.location.pathname);
 
@@ -168,6 +201,7 @@ export default function App() {
               <Route path="/accounting" element={<AccountingPage />} />
               <Route path="/ai-usage" element={<AiUsagePage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/connections" element={<ConexionesPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/quotes" element={<PresupuestosPage />} />
@@ -176,6 +210,7 @@ export default function App() {
               <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
               <Route path="/requests" element={<SolicitudesPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
+              <Route path="/custom-webs" element={<EncargosPage />} />
               <Route path="/client-area" element={<AreaClientesPage />} />
               <Route path="/launch" element={<LanzarPage />} />
               <Route path="/network" element={<RedPage />} />

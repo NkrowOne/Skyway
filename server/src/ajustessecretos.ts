@@ -19,14 +19,26 @@ export const NOMBRE_SECRETO = {
   'mailway.token': 'el token de gestión de Mailway',
   'mailway.traefikToken': 'el token de Traefik de Mailway',
   'cloudflare.token': 'el token de Cloudflare',
+  'ai.geminiApiKey': 'la clave de Gemini',
+  'ai.anthropicApiKey': 'la clave de Anthropic',
+  'ai.openaiApiKey': 'la clave de OpenAI',
+  'listaRobinson.claveAcceso': 'la clave de acceso de la Lista Robinson',
+  'listaRobinson.secreto': 'el secreto de la Lista Robinson',
 } as const;
 export type AjusteSecreto = keyof typeof NOMBRE_SECRETO;
 export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];
 
 const CIFRADO = /^v1\./;
 
+/**
+ * Las claves de la aplicación de GitHub siguen guardadas en claro. Esta versión ya las sabe leer
+ * cifradas; la siguiente las pasa a `NOMBRE_SECRETO`, que las cifra al arrancar. En dos pasos, porque
+ * si hubiera que volver a una versión que solo las lee en claro no se desplegaría ninguna web.
+ */
+export type AjustePorCifrar = 'githubAppPrivateKey' | 'githubAppClientSecret' | 'githubAppWebhookSecret';
+
 /** El secreto en claro, solo para usarlo. `null` si no hay o no se puede descifrar. */
-export function leerSecreto(ajuste: AjusteSecreto): string | null {
+export function leerSecreto(ajuste: AjusteSecreto | AjustePorCifrar): string | null {
   const guardado = getSetting(ajuste);
   if (!guardado) return null;
   // Uno anterior al cifrado, si el arranque no pudo convertirlo: sigue valiendo.

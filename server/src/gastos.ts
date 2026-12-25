@@ -18,8 +18,10 @@ import { archivoCifrado, errorPdf } from './archivocifrado';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { parseCsv } from './dbconsole';
 import { sinAcentos } from './documentosesquema';
+import { diaMadrid, inicioDiaMadrid } from './fechamadrid';
 import { csvEscape } from './libroregistro';
 import { errorNifCliente, normalizarNif } from './nif';
+import { Sentido, ordenSql } from './ordenlista';
 import { WorkspaceRow } from './types';
 
 export const CATEGORIAS_GASTO = [
@@ -140,12 +142,8 @@ const contexto = (id: string): string => `gasto:${id}`;
 // Fechas y cierre
 // ---------------------------------------------------------------------------
 
-const dosCifras = (n: number): string => String(n).padStart(2, '0');
-/** El día en la hora del servidor, como el resto de la contabilidad. */
-export const diaDe = (ms: number): string => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${dosCifras(d.getMonth() + 1)}-${dosCifras(d.getDate())}`;
-};
+/** El día en Madrid, como el libro registro. */
+export const diaDe = diaMadrid;
 
 /** ¿Existe ese día? El 30 de febrero, no. */
 export function fechaValida(fecha: string): boolean {
@@ -155,7 +153,7 @@ export function fechaValida(fecha: string): boolean {
 }
 
 /** Cierre de un año: el 1 de febrero del siguiente. Desde ahí se hace su paquete y no admite más gastos. */
-export const cierreDelAnio = (anio: number): number => new Date(anio + 1, 1, 1).getTime();
+export const cierreDelAnio = (anio: number): number => inicioDiaMadrid(anio + 1, 2, 1);
 
 function exigirFecha(fecha: string, ahora: number): void {
   if (!fechaValida(fecha)) throw new GastoError(400, 'validation', 'La fecha no es válida.');
@@ -437,12 +435,28 @@ export interface TotalesGastos {
   sinPdf: number;
 }
 
-export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: number }): {
+/** Las columnas por las que se ordena la lista. El libro y el CSV van siempre por fecha. */
+export const ORDENES_GASTOS = ['fecha', 'proveedor', 'categoria', 'base', 'total'] as const;
+export type OrdenGastos = (typeof ORDENES_GASTOS)[number];
+// La categoría se ordena por su nombre, que es lo que se ve: «autonomos» es «Cuota de autónomos».
+const puestoCategoria = [...CATEGORIAS_GASTO].sort((a, b) => a.titulo.localeCompare(b.titulo, 'es')).map((c, i) => `WHEN '${c.id}' THEN ${i}`);
+const COLUMNA_ORDEN: Record<OrdenGastos, string> = {
+  fecha: 'g.fecha',
+  proveedor: 'sin_acentos(g.proveedor)',
+  categoria: `(CASE g.categoria ${puestoCategoria.join(' ')} END)`,
+  base: 'g.base_cents',
+  total: '(g.base_cents + g.cuota_iva_cents - g.retencion_cents)',
+};
+
+export function buscarGastos(f: FiltroGastos & { orden?: OrdenGastos; sentido?: Sentido; pagina?: number; porPagina?: number }): {
   gastos: GastoVista[];
   totales: TotalesGastos;
   porCategoria: { categoria: CategoriaGasto; baseCents: number; cuotaIvaCents: number }[];
   /** Lo retenido, por clase: con el filtro de un trimestre, lo que se ingresa en cada modelo. */
   porRetencion: { clase: ClaseRetencion; baseCents: number; retencionCents: number }[];
+  /** El orden aplicado: la web solo ofrece ordenar si lo recibe. */
+  orden: OrdenGastos;
+  sentido: Sentido;
   pagina: number;
   paginas: number;
 } {
@@ -456,8 +470,10 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
   const porPagina = Math.min(100, Math.max(1, f.porPagina ?? 50));
   const paginas = Math.max(1, Math.ceil(t.filas / porPagina));
   const pagina = Math.min(paginas, Math.max(1, f.pagina ?? 1));
+  const orden = f.orden ?? 'fecha';
+  const sentido = f.sentido ?? (orden === 'proveedor' || orden === 'categoria' ? 'asc' : 'desc');
   return {
-    gastos: negocioAll<GastoVista>(`${VISTA}${sql} ORDER BY g.fecha DESC, g.apuntado_at DESC, g.id LIMIT ? OFFSET ?`, ...valores, porPagina, (pagina - 1) * porPagina),
+    gastos: negocioAll<GastoVista>(`${VISTA}${sql} ORDER BY ${ordenSql(COLUMNA_ORDEN[orden], sentido)}, g.fecha DESC, g.apuntado_at DESC, g.id LIMIT ? OFFSET ?`, ...valores, porPagina, (pagina - 1) * porPagina),
     totales: { filas: t.filas, baseCents: t.base, cuotaIvaCents: t.cuota, retencionCents: t.retencion, totalCents: t.base + t.cuota - t.retencion, sinPdf: t.sin_pdf },
     porCategoria: negocioAll<{ categoria: CategoriaGasto; base: number; cuota: number }>(
       `SELECT g.categoria, SUM(g.base_cents) AS base, SUM(g.cuota_iva_cents) AS cuota FROM gastos g${sql} GROUP BY g.categoria ORDER BY base DESC`,
@@ -468,6 +484,8 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
         GROUP BY g.retencion_clase ORDER BY g.retencion_clase DESC`,
       ...valores,
     ).map((r) => ({ clase: r.clase, baseCents: r.base, retencionCents: r.retencion })),
+    orden,
+    sentido,
     pagina,
     paginas,
   };
@@ -477,6 +495,11 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
 export function gastosDelLibro(f: FiltroGastos = {}): GastoVista[] {
   const { sql, valores } = condicion(f);
   return negocioAll<GastoVista>(`${VISTA}${sql} ORDER BY g.fecha, g.apuntado_at, g.id`, ...valores);
+}
+
+/** Los apuntados en un intervalo (fin excluido), por orden de apunte: el de su número de recepción. */
+export function gastosApuntados(desdeMs: number, hastaMs: number): GastoVista[] {
+  return negocioAll<GastoVista>(`${VISTA} WHERE g.apuntado_at >= ? AND g.apuntado_at < ? ORDER BY g.apuntado_at, g.rowid`, desdeMs, hastaMs);
 }
 
 // ---------------------------------------------------------------------------

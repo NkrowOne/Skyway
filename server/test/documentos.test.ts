@@ -31,7 +31,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { config } from '../src/config';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
-import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro, suprimirDocumentos } from '../src/documentos';
+import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, conexionDe, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro, suprimirDocumentos } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
 import { plantillaDe, rellenar, mismosSubencargados } from '../src/plantillasdocumentos';
@@ -176,6 +176,12 @@ describe('plantillas', () => {
 });
 
 describe('firma en línea', () => {
+  it('el justificante dice desde dónde firmó el cliente, nunca quien firma por Nubimio', () => {
+    const desde = { ip: '203.0.113.9', ua: 'Navegador' };
+    expect(conexionDe({ parte: 'cliente', ...desde })).toEqual(['- **Dirección IP:** 203.0.113.9', '- **Navegador:** Navegador']);
+    expect(conexionDe({ parte: 'nubimio', ...desde })).toEqual([]);
+  });
+
   it('de principio a fin: código, firma, justificante, copia por correo y contrato aceptado', async () => {
     const g = await generar();
     const id = g.json.documento.id;
@@ -435,6 +441,28 @@ describe('archivo', () => {
     expect(p.pagina).toBe(2);
     expect((await lista(`hasta=${Date.now() - DIA}`)).json.total).toBe(0);
     expect((await lista('estado=inventado')).status).toBe(400);
+  });
+
+  it('ordena la lista entera, no solo la página, y lo vacío va al final', async () => {
+    cuentaAceptaLegal(otra.id);
+    const lista = async (q: string) => (await call('GET', `/api/documentos?${q}`, conSesion())).json;
+    // Sin pedir nada, lo más reciente primero, y la respuesta dice con qué orden sale.
+    const deSiempre = await lista('');
+    expect([deSiempre.orden, deSiempre.sentido]).toEqual(['fecha', 'desc']);
+    const clientes = (l: Json) => l.filas.map((f: Json) => f.cliente);
+    const total = deSiempre.total;
+    const alReves = clientes(await lista('internos=0&orden=cliente&sentido=desc&porPagina=100'));
+    const alDerecho = clientes(await lista('internos=0&orden=cliente&porPagina=100'));
+    expect(new Set(alDerecho).size).toBeGreaterThan(1);
+    expect(alDerecho).toEqual([...alDerecho].sort((a, b) => a.localeCompare(b, 'es')));
+    expect(alReves).toEqual([...alDerecho].reverse());
+    // De dos en dos sale el mismo orden que de una vez.
+    const partes = [];
+    for (let p = 1; p <= Math.ceil(alDerecho.length / 2); p += 1) partes.push(...clientes(await lista(`internos=0&orden=cliente&porPagina=2&pagina=${p}`)));
+    expect(partes).toEqual(alDerecho);
+    expect(total).toBeGreaterThanOrEqual(alDerecho.length);
+    expect((await call('GET', '/api/documentos?orden=titulo;DROP', conSesion())).status).toBe(400);
+    expect((await call('GET', '/api/documentos?orden=fecha&sentido=arriba', conSesion())).status).toBe(400);
   });
 
   it('un contrato de proveedor es de Nubimio, no de un cliente', async () => {
@@ -716,6 +744,33 @@ describe('mensaje para el cliente', () => {
   });
 });
 
+describe('textos del envío en el borrador', () => {
+  const textos = { motivo: 'Usa la cuenta de otro proveedor.', mensaje: 'Hay un proveedor nuevo.' };
+  const guardar = (id: string, envio: Json, quien = conSesion()) => call('PATCH', `/api/documentos/${id}`, quien, { envio });
+
+  it('quien prepara el borrador los deja escritos, y se corrigen sin enviarlo', async () => {
+    correo.enviados.length = 0;
+    const d = (await generar({ envio: textos })).json.documento;
+    expect(d.envio).toEqual(textos);
+    const nuevo = { motivo: textos.motivo, mensaje: 'Otro texto.' };
+    expect((await guardar(d.id, nuevo)).json.documento.envio).toEqual(nuevo);
+    expect(getDocumento(d.id).estado).toBe('borrador');
+    expect(correo.enviados).toHaveLength(0);
+    expect((await guardar(d.id, { mensaje: 'x'.repeat(2001) })).status).toBe(400);
+    expect((await guardar(d.id, textos, { authorization: `Bearer ${skyToken}` } as never)).json.code).toBe('session_required');
+  });
+
+  it('solo sale lo que envía la persona, y al enviarlo dejan de estar en el borrador', async () => {
+    const id = (await generar({ envio: textos })).json.documento.id;
+    const r = await call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.documento.envio).toEqual({ motivo: '', mensaje: '' });
+    expect(r.json.documento.eventos.some((e: Json) => e.tipo === 'mensaje_cliente')).toBe(false);
+    expect((await guardar(id, textos)).json.code).toBe('document_state');
+    expect(JSON.stringify((await call('GET', `${base()}/${id}`, portal())).json)).not.toContain('envio');
+  });
+});
+
 describe('autorización para mostrar la web', () => {
   it('nombra a quien firma según su papel', async () => {
     const texto = (papel: string) =>
@@ -765,6 +820,10 @@ describe('plazo de conservación', () => {
     expect(r.json.documento.finUso).toBeGreaterThan(1);
     expect(r.json.documento.eventos.at(-1).tipo).toBe('fin_uso');
     expect((await retirar('doc_permiso_a')).json.documento.finUso).toBe(r.json.documento.finUso);
+    // La lista también lo dice: el documento sigue «firmado» y se tomaría por vigente.
+    const enLista = (await call('GET', `/api/documentos?workspaceId=${con.id}`, conSesion())).json.filas as { id: string; estado: string; finUso: number | null }[];
+    expect(enLista.find((f) => f.id === 'doc_permiso_a')).toMatchObject({ estado: 'firmado', finUso: r.json.documento.finUso });
+    expect(enLista.find((f) => f.id === 'doc_permiso_b')?.finUso).toBeNull();
     suprimirDocumentos(con.id);
     expect(getDocumento('doc_permiso_a').fin_uso_at).toBe(r.json.documento.finUso);
     expect(getDocumento('doc_permiso_b').fin_uso_at).toBeGreaterThan(1);

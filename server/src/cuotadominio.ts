@@ -14,7 +14,7 @@
  */
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { createInvoice, getPlan, getWorkspace, negocioAll } from './db';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
 import { parseProvision } from './provision';
 import { LineDraft, applyAccountDiscount, computeTotals, legalMention } from './routes/billing';
 import type { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
@@ -77,11 +77,11 @@ interface DominioComprado {
   expira_at: number | null;
 }
 
-/** Dominios comprados para la cuenta, sin los que ya se dieron por caducados. */
+/** Dominios de la cuenta, sin los que se dieron por caducados ni los que se han ido a otro proveedor. */
 function dominiosComprados(workspaceId: string): DominioComprado[] {
   return negocioAll<DominioComprado>(
     `SELECT d.dominio, d.expira_at FROM registros_dominio d
-      WHERE d.workspace_id = ? AND d.estado = 'hecho'
+      WHERE d.workspace_id = ? AND d.estado = 'hecho' AND d.trasladado_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM renovaciones_dominio r WHERE r.dominio = d.dominio AND r.expira_at = d.expira_at AND r.estado = 'caducado')
       ORDER BY d.created_at, d.rowid`,
     workspaceId,
@@ -125,6 +125,42 @@ export function proximaRenovacionDominio(c: Pick<CuotaDominio, 'started_at' | 'c
   return null;
 }
 
+/** Hasta cuántos días antes de su anualidad puede caducar un dominio que ella paga (se compró antes de contratar). */
+const CADUCA_ANTES_DIAS = 31;
+
+/**
+ * Anualidad de la cuota que paga la renovación del dominio que caduca en
+ * `expiraMs`. El dominio se registra el día en que el cliente elige el nombre,
+ * después de contratar, así que su caducidad cae entre un aniversario y el
+ * siguiente: la paga el anterior, aunque ya haya pasado. Buscar solo la próxima
+ * facturaba un año de más a quien tardó en elegir.
+ *
+ * Cada anualidad paga una sola caducidad: si ya renovó el dominio, le toca a la siguiente.
+ */
+export function anualidadDeCaducidad(c: Pick<CuotaDominio, 'id' | 'started_at' | 'created_at'>, dominio: string, expiraMs: number): number | null {
+  const gastadas = negocioAll<{ lines: string }>(
+    // Medio año separa una caducidad de otra; una corrección de horas del registrador es la misma.
+    `SELECT f.lines FROM renovaciones_dominio r JOIN workspace_invoices f ON f.id = r.factura_id WHERE r.dominio = ? AND r.expira_at < ?`,
+    dominio,
+    expiraMs - 180 * DAY,
+  ).flatMap((f) => lineasDe(f).filter((l) => l.annualFee?.subscriptionId === c.id).map((l) => l.annualFee!.dueAt));
+  for (let k: number = primeraRenovacion(c); k < 200; k++) {
+    const a = aniversario(c.started_at, k);
+    // Más atrás que esto, ese aniversario pagó la caducidad del año anterior.
+    if (aniversario(a, 1) <= expiraMs + CADUCA_ANTES_DIAS * DAY || gastadas.some((g) => mismaAnualidad(g, a))) continue;
+    return a;
+  }
+  return null;
+}
+
+/**
+ * ¿Termina el contrato antes de que caduque el dominio? Entonces no se factura
+ * otro año y su titular recibe los avisos de caducidad. Si caduca antes, se
+ * renueva como siempre: la web y el correo lo necesitan hasta el último día.
+ */
+export const terminaAntesDeCaducar = (workspaceId: string, expiraMs: number): boolean =>
+  !!negocioGet('SELECT 1 FROM contratos_fin_previsto WHERE workspace_id = ? AND fin_at < ?', workspaceId, expiraMs);
+
 type LineaConCuota = Pick<InvoiceLine, 'label' | 'kind' | 'annualFee'>;
 
 const lineasDe = (inv: { lines: string }): LineaConCuota[] => {
@@ -137,6 +173,10 @@ export function esFacturaSoloDeDominio(inv: { lines: string }): boolean {
   const lineas = lineasDe(inv).filter((l) => l.kind !== 'discount');
   return lineas.length > 0 && lineas.every((l) => l.annualFee?.domain === true);
 }
+
+/** Factura de un solo dominio: quien no quiere conservarlo no la debe. Con dos que vencen a la vez, el otro sigue en ella. */
+export const esFacturaDeUnDominio = (inv: { lines: string }): boolean =>
+  esFacturaSoloDeDominio(inv) && lineasDe(inv).filter((l) => l.kind !== 'discount').length === 1;
 
 /**
  * ¿Ha tenido ya esa anualidad alguna factura, aunque esté anulada? Una anulada
@@ -159,11 +199,12 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   let moneda = '';
   for (const c of cuotas) {
     if (c.status !== 'active' || estaIncluida(c)) continue;
-    const vence = proximaRenovacionDominio(c, nowMs);
-    if (vence === null) continue;
     const d = dominios.get(c.id);
+    const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
+    const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
+    if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;
     // Manda lo primero que llegue: el aniversario o la caducidad que da el registrador.
-    const limite = d?.expira_at && d.expira_at > nowMs ? Math.min(vence, d.expira_at) : vence;
+    const limite = caduca ? Math.min(vence, caduca) : vence;
     if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;
     moneda ||= c.currency.toUpperCase();
     if (c.currency.toUpperCase() !== moneda) continue;
@@ -188,7 +229,8 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     workspace_id: ws.id,
     period_start: inicio,
     period_end: inicio,
-    operation_date: nowMs,
+    // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
+    operation_date: null,
     status: 'draft',
     currency: moneda,
     subtotal_cents: t.subtotal,

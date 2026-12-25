@@ -84,9 +84,10 @@
       0, 0.183 3.2%, 0.481 7.2%, 0.79 11.7%, 0.964 15.2%, 1.076 19.2%, 1.12 23.2%,
       1.113 27.6%, 1.062 34.4%, 1.014 42.7%, 0.994 51.5%, 0.995 62.4%, 1 100%
     );
+    /* Sin rebote: un diálogo que se pasa de su sitio y vuelve distrae de lo que trae. */
     --ease-spring: linear(
-      0, 0.281 6.5%, 0.56 13.5%, 0.76 20.7%, 0.888 28.1%, 0.96 35.9%, 0.997 44.3%,
-      1.011 53.5%, 1.008 64%, 1.002 76.5%, 1 100%
+      0, 0.281 6.5%, 0.56 13.5%, 0.76 20.7%, 0.88 28.1%, 0.945 35.9%, 0.976 44.3%,
+      0.99 53.5%, 0.997 64%, 1 100%
     );
   }
 }
@@ -99,6 +100,13 @@ body,
 
 body {
   @apply bg-bg font-sans text-txt antialiased;
+  /*
+   * Un nombre de empresa, un correo o un dominio pueden no tener espacios. Sin
+   * esto no se parten, se salen de la tarjeta y la página se desplaza de lado.
+   * `break-word` y no `anywhere`: este último también encoge las columnas y
+   * partiría palabras normales en las filas con flex.
+   */
+  overflow-wrap: break-word;
 }
 
 /*
@@ -860,6 +868,21 @@ details[open] > .details-body {
     border-color: var(--color-cursor);
     outline: 2px solid color-mix(in oklab, var(--color-cursor) 35%, transparent);
     outline-offset: 0;
+  }
+  /*
+   * Con la apariencia del sistema, Safari en iPhone y iPad ignora el ancho de la
+   * página en los campos de fecha y hora (impone `box-sizing: content-box` y un
+   * ancho mínimo) y el campo se monta sobre el de al lado. Sin ella, el selector
+   * se abre igual. Además centra el valor y, vacío, deja su línea sin alto.
+   */
+  .input:is([type='date'], [type='time'], [type='datetime-local'], [type='month'], [type='week']) {
+    min-width: 0;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .input::-webkit-date-and-time-value {
+    min-height: 1.4em;
+    text-align: left;
   }
   /* Estado de error del campo: el borde ya lo dice, sin necesidad de icono. */
   .input[aria-invalid='true'] {

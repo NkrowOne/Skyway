@@ -118,7 +118,7 @@ function usaContenedoresDeMailway(projectId: string): boolean {
 /**
  * Un proyecto de plataforma se queda en `skyway-edge`, con el panel, Traefik y
  * el motor de correo. Solo lo decide la administración: Mailway se conecta en
- * Ajustes → Correo, la lista la guarda un administrador y la detección por las
+ * Ajustes → Correo (Mailway), la lista la guarda un administrador y la detección por las
  * variables solo vale en un proyecto sin cuenta de cliente (un cliente que
  * escribiera `http://mailway-mail` en una variable no saca su proyecto del
  * aislamiento).

@@ -8,7 +8,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { conectarCuentaEnMailway, cuentaAsentada, olvidarCuentaConectada } from '../src/cuentanubimio';
-import { closeDb, createUser, createWorkspaceRow, initDb, listAudit, setSetting } from '../src/db';
+import { hashApiToken } from '../src/auth';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertPasswordLink, listAudit, setSetting } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { resetPortalMailCache } from '../src/routes/portal';
 import { SKYWAY_URL_SETTING } from '../src/sso';
@@ -329,6 +330,16 @@ describe('Skyway se da a conocer a Mailway', () => {
     expect(llamadas).toHaveLength(0);
   });
 
+  it('no se presenta si la cuenta la lleva otro Skyway: el del servidor de correo no le quita el puesto', async () => {
+    olvidarCuentaConectada();
+    setSetting(SKYWAY_URL_SETTING, 'https://servidor-de-correo.test');
+    setSetting('mailway.cuenta', 'no');
+    const antes = llamadas.length;
+    expect(await conectarCuentaEnMailway()).toBe('no-aplica');
+    expect(llamadas.length).toBe(antes);
+    setSetting('mailway.cuenta', null);
+  });
+
   it('guarda su origen y su nombre una vez, y no vuelve a escribir si no cambia', async () => {
     // Sin dirección del panel todavía no hay nada que presentar.
     olvidarCuentaConectada();
@@ -404,6 +415,19 @@ describe('Skyway se da a conocer a Mailway', () => {
 });
 
 describe('salida encadenada', () => {
+  it('el canje de un enlace actualiza también el acceso integrado', async () => {
+    const u = createUser('enlace@correo.test', hashPassword('secreto123'), 'owner', wsCorreo.id);
+    const token = 'd'.repeat(64);
+    const t = Date.now();
+    insertPasswordLink({ user_id: u.id, token_hash: hashApiToken(token), purpose: 'reset', created_by: null, created_at: t, expires_at: t + 60_000 });
+    expect((await call('POST', '/api/auth/password-link/x', SAME_ORIGIN, { password: 'otra-clave-456' })).status).toBe(404);
+    expect(rutas('POST', '/cuenta-nubimio/salida')).toHaveLength(0);
+    const r = await call('POST', `/api/auth/password-link/${token}`, SAME_ORIGIN, { password: 'otra-clave-456' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email)).toEqual([u.email]);
+    expect((await call('POST', `/api/auth/password-link/${token}`, SAME_ORIGIN, { password: 'otra-clave-789' })).status).toBe(404);
+    expect(rutas('POST', '/cuenta-nubimio/salida')).toHaveLength(1);
+  });
   it('al cerrar sesión en Skyway se cierran en Mailway las sesiones de la cuenta', async () => {
     const cookie = await entrar(owner.email);
     const r = await call('POST', '/api/auth/logout', conSesion(cookie), {});
@@ -433,5 +457,31 @@ describe('salida encadenada', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email)).toContain('cambia@correo.test');
+  });
+
+  it('cambiar el rol o la contraseña de un propietario desde su cuenta, o quitarlo, cierra sus sesiones del correo', async () => {
+    const ws = createWorkspaceRow('Cuenta con dos propietarios');
+    const clave = createUser('clave@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const rol = createUser('rol@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const baja = createUser('baja@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const cerradas = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const correos = rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email);
+      reiniciarMailway();
+      return correos;
+    };
+    const ruta = (id: string) => `/api/workspaces/${ws.id}/members/${id}`;
+
+    // Un cambio que no toca ni rol ni contraseña no cierra nada.
+    expect((await call('PATCH', ruta(clave.id), conSesion(adminCookie), { projectIds: [] })).status).toBe(200);
+    expect(await cerradas()).toEqual([]);
+    expect((await call('PATCH', ruta(clave.id), conSesion(adminCookie), { password: 'otra-clave-456' })).status).toBe(200);
+    expect(await cerradas()).toEqual(['clave@correo.test']);
+    expect((await call('PATCH', ruta(rol.id), conSesion(adminCookie), { role: 'member' })).status).toBe(200);
+    expect(await cerradas()).toEqual(['rol@correo.test']);
+    expect((await call('DELETE', ruta(baja.id), conSesion(adminCookie))).status).toBe(200);
+    expect(await cerradas()).toEqual(['baja@correo.test']);
+    expect((await call('DELETE', `/api/workspaces/${ws.id}`, conSesion(adminCookie))).status).toBe(200);
+    expect((await cerradas()).sort()).toEqual(['clave@correo.test', 'rol@correo.test']);
   });
 });

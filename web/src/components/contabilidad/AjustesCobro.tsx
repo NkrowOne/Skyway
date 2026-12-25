@@ -1,5 +1,6 @@
-import { UseQueryResult } from '@tanstack/react-query';
-import { BillingProfileResponse } from '../../types';
+import { UseQueryResult, useQuery } from '@tanstack/react-query';
+import { api } from '../../api';
+import { BillingProfileResponse, Workspace } from '../../types';
 import { CopyButton, Field, useFlash } from '../ui';
 import { formatearIban, ibanValido, limpiarIban } from './contabilidad';
 import { useGuardarPerfil } from './datos';
@@ -80,13 +81,42 @@ interface BorradorStripe {
   secreta: string;
   webhook: string;
   publicable: string;
+  /** Cuentas que pueden pagar mientras la clave es de pruebas. */
+  cuentasPrueba: string[];
+}
+
+/** Cuentas que pueden pagar con la tarjeta de prueba: las demás no ven el pago con tarjeta. */
+function CuentasDePrueba({ elegidas, onChange }: { elegidas: string[]; onChange: (ids: string[]) => void }) {
+  const q = useQuery({ queryKey: ['workspaces'], queryFn: () => api.get<{ workspaces: Workspace[] }>('/workspaces'), staleTime: 30_000 });
+  return (
+    <Field
+      group
+      label="Cuentas de prueba"
+      hint="La clave es de pruebas: el pago con tarjeta solo aparece en las cuentas marcadas. Una factura pagada en ellas activa los servicios sin cobrar dinero."
+    >
+      <div className="max-h-44 overflow-y-auto rounded-lg border border-line px-3 py-1.5">
+        {q.isError && <p className="py-1 text-xs text-sub">No se han podido cargar las cuentas.</p>}
+        {q.data?.workspaces.map((w) => (
+          <label key={w.id} className="flex cursor-pointer items-center gap-2.5 py-1 text-sm text-txt max-sm:min-h-10">
+            <input
+              type="checkbox"
+              className="h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              checked={elegidas.includes(w.id)}
+              onChange={(e) => onChange(e.target.checked ? [...elegidas, w.id] : elegidas.filter((id) => id !== w.id))}
+            />
+            <span className="min-w-0 truncate">{w.name}</span>
+          </label>
+        ))}
+      </div>
+    </Field>
+  );
 }
 
 /** Stripe, para cobrar con tarjeta mediante un enlace de pago. Es opcional. */
 export function AjustesStripe({ q }: { q: Consulta }) {
   const s = q.data?.stripe;
   const { d, set, sucio, descartar } = useBorrador<BorradorStripe>(
-    s ? { secreta: '', webhook: '', publicable: s.publishableKey } : undefined,
+    s ? { secreta: '', webhook: '', publicable: s.publishableKey, cuentasPrueba: s.testAccounts ?? [] } : undefined,
   );
   const guardar = useGuardarPerfil('Claves de Stripe guardadas');
   const [guardado, destello] = useFlash();
@@ -96,7 +126,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
     <Seccion
       id="stripe"
       titulo="Cobro con tarjeta"
-      descripcion="Opcional. Con Stripe conectado, cada factura puede cobrarse con tarjeta mediante un enlace de pago y se marca como pagada al completarse. La transferencia va a la cuenta de «Cobro por transferencia»."
+      descripcion="Opcional. Con Stripe, cada factura se puede pagar con tarjeta desde un enlace y se marca como cobrada al completarse el pago."
       estado={
         s
           ? s.hasSecretKey && s.hasWebhookSecret
@@ -145,6 +175,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
               <Field label="Clave publicable (pk_…)">
                 <input className="input font-mono" value={d.publicable} onChange={(e) => set({ publicable: e.target.value })} placeholder="pk_live_…" spellCheck={false} />
               </Field>
+              {s.secretKeyMode === 'test' && <CuentasDePrueba elegidas={d.cuentasPrueba} onChange={(cuentasPrueba) => set({ cuentasPrueba })} />}
             </Cuerpo>
             <PieGuardar
               sucio={sucio}
@@ -152,6 +183,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
               guardado={guardado}
               onGuardar={() => {
                 const cuerpo: Record<string, unknown> = { stripePublishableKey: d.publicable.trim() };
+                if (s.secretKeyMode === 'test') cuerpo.stripeTestAccounts = d.cuentasPrueba;
                 // Las claves secretas solo viajan si se han escrito: vacías no borran las guardadas.
                 if (d.secreta.trim()) cuerpo.stripeSecretKey = d.secreta.trim();
                 if (d.webhook.trim()) cuerpo.stripeWebhookSecret = d.webhook.trim();

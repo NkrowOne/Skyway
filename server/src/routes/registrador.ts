@@ -1,17 +1,15 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
-import { getBillingProfile } from '../company';
-import { getSetting, setSetting } from '../db';
-import { safeParse } from '../util';
 import { requireAdmin, requireAuth, requireSession } from '../auth';
 import { rateLimit } from '../ratelimit';
 import { comprobarDominios, guardarAjustesRegistrador, vistaAjustesRegistrador } from '../registrador';
+import { getRemitente, guardarRemitente } from '../remitente';
 import { guardarAjustesRespuestas, vistaAjustesRespuestas } from '../respuestascorreo';
 import { ConexionRespuestasError, conectarRespuestasConMailway } from '../respuestasmailway';
 
 /**
- * Ajustes → Registradores: claves de Cloudflare Registrar y Dondominio, tope
+ * Ajustes → Compra de dominios: claves de Cloudflare Registrar y Dondominio, tope
  * por dominio y buzón de respuestas (JMAP) del alta automática de la web.
  *
  * Todo es de administrador; cambiar algo exige además sesión de navegador: con
@@ -83,32 +81,6 @@ const remitenteSchema = z
     whatsapp: linea(30),
   })
   .strict();
-
-export interface Remitente {
-  titular: string;
-  nif: string;
-  direccion: string;
-  correo: string;
-  whatsapp: string;
-}
-
-/** Lo guardado o, si falta un dato, el del perfil fiscal: así no hay que escribirlo dos veces. */
-export function getRemitente(): Remitente {
-  const g = safeParse<Partial<Remitente>>(getSetting('remitente'), {});
-  const p = getBillingProfile();
-  return {
-    titular: g.titular || p.companyName || '',
-    nif: g.nif || p.taxId || '',
-    direccion: g.direccion || p.address || '',
-    correo: g.correo || p.email || '',
-    whatsapp: g.whatsapp || '',
-  };
-}
-
-function guardarRemitente(r: Remitente): Remitente {
-  setSetting('remitente', JSON.stringify(r));
-  return getRemitente();
-}
 
 function vista() {
   return { ...vistaAjustesRegistrador(), respuestas: vistaAjustesRespuestas() };

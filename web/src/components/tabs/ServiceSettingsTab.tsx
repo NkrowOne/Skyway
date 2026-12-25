@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, Star, X } from 'lucide-react';
 import { api } from '../../api';
 import {
   AutoDeployStatus,
@@ -106,6 +106,10 @@ interface FormState {
   alertsMuted: boolean;
   autoDeploy: boolean;
   autoImportEnv: boolean;
+  visitas: boolean;
+  analitica: boolean;
+  pruebaCookies: boolean;
+  resenasGoogle: boolean;
   healthcheckPath: string;
   replicas: string;
   volumePaths: string[];
@@ -142,6 +146,10 @@ function formFromService(service: Service): FormState {
     // Opt-out: ausente = activado (solo `false` lo desactiva).
     autoDeploy: (cfg as any).autoDeploy !== false,
     autoImportEnv: cfg.autoImportEnv !== false,
+    visitas: !!cfg.visitas,
+    analitica: cfg.analitica === 'propia',
+    pruebaCookies: cfg.pruebaCookies === true,
+    resenasGoogle: !!cfg.resenasGoogle,
     healthcheckPath: cfg.healthcheckPath ?? '',
     replicas: String((cfg as any).replicas ?? 1),
     volumePaths: ((cfg as any).volumes ?? []).map((v: { containerPath: string }) => v.containerPath),
@@ -299,6 +307,8 @@ export default function ServiceSettingsTab({
               replicas: Math.max(1, Number(form.replicas) || 1),
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
+              visitas: form.visitas,
+              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null, pruebaCookies: form.pruebaCookies, resenasGoogle: form.resenasGoogle } : {}),
             }
           : {}),
       };
@@ -549,7 +559,7 @@ export default function ServiceSettingsTab({
                   </Field>
                   <Field
                     label="Ruta de healthcheck"
-                    hint="Opcional, por ejemplo /health. Si responde 2xx, la nueva versión se considera correcta: despliegues sin interrupción con reversión automática."
+                    hint="Opcional, por ejemplo /health. La versión nueva solo sustituye a la anterior si responde 2xx."
                   >
                     <input
                       className="input font-mono text-xs"
@@ -611,6 +621,79 @@ export default function ServiceSettingsTab({
           </SectionCard>
         )}
 
+        {!isDb && form.domains.length > 0 && (
+          <SectionCard icon={<BarChart3 size={14} aria-hidden />} iconClass="text-txt" title="Visitas">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={form.visitas}
+                onChange={(e) => set('visitas', e.target.checked)}
+                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Recuento de visitas</span>
+                <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                  Se cuentan en el servidor, sin cookies y sin guardar la IP. El cliente las consulta en su Área de clientes cuando ha
+                  aceptado el contrato de encargo.
+                </span>
+              </span>
+            </label>
+            {isAdmin && form.visitas && (
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={form.analitica}
+                  onChange={(e) => set('analitica', e.target.checked)}
+                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Analítica completa, con aviso de cookies</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                    Visitantes únicos y recorridos, con cookies aceptadas. Solo para webs propias: la web tiene que cargar el
+                    programa de medición y publicar su política de cookies. Se aplica sin desplegar.
+                  </span>
+                </span>
+              </label>
+            )}
+            {isAdmin && (
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={form.pruebaCookies}
+                  onChange={(e) => set('pruebaCookies', e.target.checked)}
+                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Registro del permiso de cookies</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                    Para webs con mapas, vídeos o reseñas de otras empresas. Guarda la fecha y las opciones que acepta cada visitante, sin
+                    la IP. La web tiene que mostrar el aviso de cookies. Se aplica sin desplegar.
+                  </span>
+                </span>
+              </label>
+            )}
+          </SectionCard>
+        )}
+
+        {!isDb && isAdmin && form.domains.length > 0 && (
+          <SectionCard icon={<Star size={14} aria-hidden />} iconClass="text-txt" title="Reseñas de Google">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={form.resenasGoogle}
+                onChange={(e) => set('resenasGoogle', e.target.checked)}
+                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Mostrar las reseñas en la web</span>
+                <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                  El cliente elige su negocio en el Área de clientes. No se activan en salud, abogacía ni notarías.
+                </span>
+              </span>
+            </label>
+          </SectionCard>
+        )}
+
         {isGit && (
           <SectionCard icon={<ModuleLogo kind="github" size={14} />} iconClass="text-txt" title="Despliegue automático">
             <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
@@ -633,8 +716,7 @@ export default function ServiceSettingsTab({
 
             {webhook?.coveredByApp ? (
               <p className="mt-2.5 text-xs leading-relaxed text-subtle">
-                Este repositorio ya recibe los push al instante por la GitHub App: no es necesario configurar un webhook en el
-                repositorio (con los dos, cada push llegaría dos veces).
+                Este repositorio ya recibe los push por la GitHub App. No añadas también un webhook: cada push llegaría dos veces.
               </p>
             ) : (
               <details className="group mt-2.5">
@@ -686,9 +768,8 @@ export default function ServiceSettingsTab({
               <span className="text-sm">
                 <span className="font-medium">Importar las variables del .env del repositorio al desplegar</span>
                 <span className="mt-1 block text-xs leading-relaxed text-subtle">
-                  Lee <span className="font-mono">.env.example</span>, <span className="font-mono">.env</span> y similares al
-                  clonar y crea las variables que falten. No sobrescribe las variables existentes; las que no tienen valor se
-                  indican en la pestaña «Variables».
+                  Crea las que falten, a partir de <span className="font-mono">.env.example</span>, <span className="font-mono">.env</span> y
+                  similares, sin cambiar las existentes. Las que no tienen valor se indican en «Variables».
                 </span>
               </span>
             </label>
@@ -748,8 +829,8 @@ export default function ServiceSettingsTab({
           {!isDb && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
               <span>Desde otro servicio, como referencia:</span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
-                {internalReference}
+              <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
+                <span className="min-w-0 break-all">{internalReference}</span>
                 <CopyButton value={internalReference} />
               </span>
             </div>
@@ -809,16 +890,14 @@ export default function ServiceSettingsTab({
               <AlertTriangle size={12} className="mt-0.5 shrink-0 text-warn" aria-hidden />
               {botSinDominio ? (
                 <span className="leading-relaxed">
-                  El repositorio usa una biblioteca de bots de Telegram o Discord: con {replicasN} réplicas hay {replicasN} copias del bot en
-                  marcha a la vez de forma permanente, y un bot que solicita actualizaciones (polling) o se conecta al gateway de Discord solo
-                  admite una. Vuelve a 1 réplica.
+                  El repositorio usa una biblioteca de bots de Telegram o Discord. Un bot que solicita actualizaciones (polling) o se conecta al
+                  gateway de Discord solo admite una copia en marcha. Vuelve a 1 réplica.
                 </span>
               ) : (
                 <span className="leading-relaxed">
-                  Este servicio no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios): con {replicasN} réplicas hay{' '}
-                  {replicasN} copias en marcha a la vez de forma permanente. Un bot de polling (Telegram, Discord…) solo admite una; un
-                  worker tiene que repartir el trabajo con <span className="font-mono">SKYWAY_REPLICA</span> y{' '}
-                  <span className="font-mono">SKYWAY_REPLICAS</span> o usar una cola.
+                  Este servicio no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios). Un bot de polling (Telegram,
+                  Discord…) solo admite una copia en marcha; un worker tiene que repartir el trabajo con{' '}
+                  <span className="font-mono">SKYWAY_REPLICA</span> y <span className="font-mono">SKYWAY_REPLICAS</span> o usar una cola.
                 </span>
               )}
             </p>
@@ -826,7 +905,7 @@ export default function ServiceSettingsTab({
           {!isDb && replicasN > 1 && (
             <p className="mt-2.5 rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5 text-xs text-sub">
               {efectiva === 'overlap'
-                ? `Con ${replicasN} réplicas el tráfico se distribuye y los despliegues son progresivos: siempre queda una réplica en servicio. `
+                ? `Con ${replicasN} réplicas, el tráfico se reparte y siempre queda una en servicio al desplegar. `
                 : 'Con una sola copia, todas las réplicas se detienen antes de iniciar las nuevas. '}
               Requiere un servicio <strong className="text-txt">sin volúmenes ni puerto público</strong>
               {(form.volumePaths.length > 0 || form.hostPort) && (
@@ -915,8 +994,8 @@ export default function ServiceSettingsTab({
           title="Despliegue y parada"
           description={
             isDb
-              ? 'Cómo se detiene la base de datos al desplegar, detener o reiniciar'
-              : 'Cómo se sustituye la versión en marcha y cómo se detiene cada copia'
+              ? 'Detención de la base de datos al desplegar, detener o reiniciar'
+              : 'Sustitución de la versión en marcha y detención de cada copia'
           }
         >
           <div className="flex flex-col gap-3">

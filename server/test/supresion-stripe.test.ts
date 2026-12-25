@@ -18,7 +18,9 @@ vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<t
 
 import { closeDb, createInvoice, createWorkspaceRow, getWorkspace, initDb, negocioGet, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { eliminarFichaStripe } from '../src/stripeficha';
-import { SupresionRow, activarEnvioCertificados, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, terminarContrato, vistaSupresion } from '../src/supresion';
+import { compactarBaseUnaVez } from '../src/borradoreal';
+import { SupresionRow, activarEnvioCertificados, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, vistaSupresion } from '../src/supresion';
+import { terminarContrato } from '../src/fincontrato';
 import { config } from '../src/config';
 import fs from 'fs';
 import path from 'path';
@@ -94,6 +96,7 @@ const certificado = (email: string) => correo.enviados.filter((m) => m.kind === 
 
 beforeAll(() => {
   initDb();
+  compactarBaseUnaVez();
   vi.stubGlobal('fetch', vi.fn(stripe));
 });
 beforeEach(() => {
@@ -160,7 +163,7 @@ describe('al suprimir', () => {
     const c = await suprimir({});
     await supresionesTick(Date.now() + 25 * HORA);
     expect(certificado(c.email)[0]).toContain('se eliminará cuando');
-    expect(fila(c.ws.id).contacto).toBeNull();
+    expect(fila(c.ws.id).certificado_at).not.toBeNull();
   });
 
   it('una supresión anterior a este paso también elimina su ficha', async () => {

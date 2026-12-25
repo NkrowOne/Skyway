@@ -351,7 +351,8 @@ completo: [MANIFIESTO.md](MANIFIESTO.md).
 ## 9. Desplegar por API
 
 Token: «Mi perfil → Tokens de API» (`sky_…`, se muestra una vez). Hereda los permisos de su usuario
-y no puede crear otros tokens. Más ejemplos en [CONTROL-REMOTO.md](CONTROL-REMOTO.md).
+y no puede crear otros tokens. Más ejemplos en [CONTROL-REMOTO.md](CONTROL-REMOTO.md). Los agentes que
+operan la plataforma de Nubimio usan la clave `ska_` y sus propias rutas: [AGENTES.md](AGENTES.md).
 
 ```bash
 BASE="https://panel.example.com"; TOKEN="sky_..."
@@ -623,7 +624,7 @@ Texto del registro de despliegue (o de la aplicación), causa y solución. El di
 
 | Síntoma en el registro | Causa | Solución |
 | --- | --- | --- |
-| `invalid username or token`, `authentication failed`, `bad credentials` | credencial de GitHub caducada o revocada | reconectar la GitHub App o renovar el token del conector |
+| `invalid username or token`, `authentication failed`, `bad credentials` | credencial de GitHub caducada o revocada | reconectar la GitHub App o conectar otra vez la cuenta con un token nuevo |
 | `could not read username`, `terminal prompts disabled` | repositorio privado sin credencial | conectar la GitHub App (`githubInstallationId`) |
 | `repository not found` | URL incorrecta o la credencial no ve el repo | revisar `repoUrl`; añadir el repo a la instalación |
 | `remote branch … not found`, `couldn't find remote ref` | la rama no existe | corregir `config.branch` (`main` frente a `master`) |

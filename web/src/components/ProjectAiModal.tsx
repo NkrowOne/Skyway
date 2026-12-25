@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { api } from '../api';
+import AsistenteProyecto from './AsistenteProyecto';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from './ui';
 import { PROVIDER_LABEL, ProjectAiView } from '../aitypes';
 import { parseEuros } from '../negocio';
@@ -228,8 +229,7 @@ function Desactivada({
       <div className="flex items-start gap-3">
         <Sparkles size={18} className="mt-0.5 shrink-0 text-acc-soft" aria-hidden />
         <p className="text-sm text-sub">
-          La IA del proyecto crea una clave propia para este proyecto. Skyway la inyecta en sus servicios como variables de entorno, mide su
-          uso por separado y lo factura{d.account ? <> a la cuenta <span className="font-medium text-txt">{d.account.name}</span></> : ' a la cuenta del proyecto'} con las tarifas vigentes.
+          El proyecto tendrá su propia clave de IA. Sus servicios la reciben como variable de entorno y su uso se factura{d.account ? <> a la cuenta <span className="font-medium text-txt">{d.account.name}</span></> : ' a la cuenta del proyecto'} con las tarifas vigentes.
         </p>
       </div>
       <EstadoProveedores d={d} />
@@ -338,13 +338,15 @@ function Activada({
             </div>
             <div>
               <dt className="text-micro uppercase tracking-wide text-subtle">Último uso</dt>
-              <dd>{k.lastUsedAt ? timeAgo(k.lastUsedAt) : 'Todavía sin uso'}</dd>
+              <dd>{k.lastUsedAt ? timeAgo(k.lastUsedAt) : 'Sin uso'}</dd>
             </div>
           </dl>
         </section>
       )}
 
       {k && d.isAdmin && <Cobro key={`${k.id}:${k.included}`} projectId={projectId} clave={k} onCambio={onCambio} />}
+
+      <AsistenteProyecto projectId={projectId} isAdmin={d.isAdmin} />
 
       <section>
         <h3 className="text-sm font-semibold">Variables inyectadas</h3>

@@ -9,9 +9,9 @@
  *   cliente de Docker falla con cualquier uso: con el panel parado se ejecuta
  *   sin el socket), sin red y sin un solo secreto en la salida.
  * - `repuntar`: simulación y aplicación sobre el doble de Cloudflare de
- *   `cloudflarefake.ts`, al que la prueba añade lo único que escribe la
- *   herramienta (un PATCH cuyo cuerpo es solo `content`); sin token de
- *   Cloudflare; fallos de Cloudflare; argumentos no válidos.
+ *   `cloudflarefake.ts`; las IPv6; sin token de Cloudflare; fallos de
+ *   Cloudflare; argumentos no válidos. Los cambios por piezas, en
+ *   `dnsservidor.test.ts`.
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -80,58 +80,10 @@ const SECRETOS = [
   'secreto-de-telegram',
 ];
 
-/** Registros cuyo cambio de destino rechaza Cloudflare. */
-const rechazados = new Set<string>();
-/** Zonas cuyos registros el token no puede leer (las ve en el listado de zonas, pero sin permiso de DNS). */
-const sinPermisoDns = new Set<string>();
-
-function respuesta(status: number, cuerpo: Record<string, unknown>): Response {
-  return new Response(JSON.stringify({ success: status < 400, errors: [], messages: [], result: null, ...cuerpo }), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-const fallo = (status: number, code: number, message: string) => respuesta(status, { errors: [{ code, message }] });
-
-/**
- * Cambio de destino de un registro, con las comprobaciones del doble: token
- * activo, zona visible y registro existente. Lo demás del registro no cambia.
- */
-function cambiarDestino(zoneId: string, recordId: string, content: string, auth: string | null): Response {
-  const token = cf.tokens.get((auth ?? '').replace(/^Bearer /, ''));
-  if (!token || token.status !== 'active') return fallo(403, 9109, 'Invalid access token');
-  if (!token.zoneIds.includes(zoneId)) return fallo(403, 10000, 'Authentication error');
-  const r = cf.records.find((x) => x.zoneId === zoneId && x.id === recordId);
-  if (!r) return fallo(404, 81044, 'Record does not exist.');
-  if (rechazados.has(recordId)) return fallo(400, 1004, 'DNS Validation Error');
-  r.content = content;
-  return respuesta(200, { result: r });
-}
-
-/**
- * `fetch` de la prueba: solo existe el Cloudflare de `cloudflarefake.ts`, que
- * únicamente admite PATCH de `proxied`; aquí se le añade un PATCH cuyo cuerpo
- * es exactamente `{ content }`. Cualquier otro cambio lo rechaza el doble
- * (405). Nada sale a la red.
- */
+/** `fetch` de la prueba: solo existe el Cloudflare de `cloudflarefake.ts`. Nada sale a la red. */
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
   if (url.host !== CF_HOST) throw new TypeError('fetch failed');
-  const method = (init.method ?? 'GET').toUpperCase();
-  const ruta = url.pathname.replace(/^\/client\/v4/, '');
-  const auth = new Headers(init.headers).get('authorization');
-  const cuerpo = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
-  const lista = ruta.match(/^\/zones\/([^/]+)\/dns_records$/);
-  if (method === 'GET' && lista && sinPermisoDns.has(lista[1])) {
-    cf.calls.push({ method, path: ruta, query: Object.fromEntries(url.searchParams.entries()), auth, body: undefined });
-    return fallo(403, 10000, 'Authentication error');
-  }
-  const uno = ruta.match(/^\/zones\/([^/]+)\/dns_records\/([^/]+)$/);
-  if (method === 'PATCH' && uno && cuerpo && Object.keys(cuerpo).join(',') === 'content' && typeof cuerpo.content === 'string') {
-    cf.calls.push({ method, path: ruta, query: {}, auth, body: cuerpo });
-    return cambiarDestino(uno[1], uno[2], cuerpo.content, auth);
-  }
   return cloudflareFetch(url, init);
 }
 
@@ -213,7 +165,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
     const viejo = createDeployment(web.id, 'manual');
     updateDeployment(viejo.id, { status: 'success', image_tag: 'skyway/web-acme-web:aaaa1111', commit_sha: 'a'.repeat(40) });
     const bueno = createDeployment(web.id, 'webhook');
-    updateDeployment(bueno.id, { status: 'success', image_tag: 'skyway/web-acme-web:bbbb2222', commit_sha: 'b'.repeat(40) });
+    updateDeployment(bueno.id, { status: 'success', image_tag: 'skyway/web-acme-web:bbbb2222', commit_sha: 'b'.repeat(40), repo_config: '{"healthcheckPath":"/salud"}' });
     desplegado = bueno.id;
     const fallido = createDeployment(web.id, 'manual');
     updateDeployment(fallido.id, { status: 'failed', image_tag: 'skyway/web-acme-web:cccc3333', commit_sha: 'c'.repeat(40) });
@@ -262,7 +214,7 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
     expect(fetchFalso.mock.calls.length).toBe(llamadas);
 
     const inv = JSON.parse(r.out[0]) as Json;
-    expect(Object.keys(inv)).toEqual(['formato', 'producto', 'version', 'ajustes', 'proyectos']);
+    expect(Object.keys(inv)).toEqual(['formato', 'producto', 'version', 'ajustes', 'proyectos', 'repositorios']);
     expect(inv).toMatchObject({ formato: 1, producto: 'skyway', version: config.version });
     expect(inv.ajustes).toEqual({ serverIp: ANTERIOR, serverIpv6: '2001:db8::7', rootDomain: 'ejemplo.com', cloudflare: true });
 
@@ -298,7 +250,10 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
         extension: 'sql.gz',
       },
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: null,
+      repositorio: null,
     });
     expect(servicio(docs)).toMatchObject({
       plantilla: 'mongo',
@@ -318,7 +273,10 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-cache-data'],
       volcado: null,
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: null,
+      repositorio: null,
     });
     // Repositorio: réplicas, volumen persistente y el despliegue que corre.
     expect(servicio(web)).toEqual({
@@ -333,7 +291,11 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-web-data'],
       volcado: null,
       despliegue: { id: desplegado, imagen: 'skyway/web-acme-web:bbbb2222', commit: 'b'.repeat(40) },
+      puerto: 3000,
+      // La que declara su repositorio, con la que comprueba Skyway al desplegar.
+      salud: '/salud',
       imagen: null,
+      repositorio: 'acme/web',
     });
     expect(servicio(worker)).toMatchObject({ contenedores: ['skyway-web-acme-worker'], volumenes: [], despliegue: null, imagen: null });
     // Imagen: la configurada, detenido adrede, con sus réplicas y volúmenes.
@@ -349,7 +311,10 @@ describe('inventario: lo que hay que copiar, sin Docker ni secretos', () => {
       volumenes: ['skyway-web-acme-ficheros-html', 'skyway-web-acme-ficheros-conf'],
       volcado: null,
       despliegue: null,
+      puerto: null,
+      salud: null,
       imagen: 'nginx:1.27',
+      repositorio: null,
     });
   });
 
@@ -378,6 +343,8 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
   let raiz: CfRegistroFalso;
   let www: CfRegistroFalso;
   let mail: CfRegistroFalso;
+  /** El SPF de ejemplo.com lleva la IP escrita: se avisa, no se toca. */
+  const AVISO_TXT = 'Aviso: La IP anterior aparece escrita en registros TXT, que hay que revisar manualmente: ejemplo.com.';
   /** Estado de los registros antes de cada prueba. */
   let previos: CfRegistroFalso[];
   const aplicar = ['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--aplicar', 'si'];
@@ -385,8 +352,7 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
 
   beforeEach(() => {
     reiniciarCloudflare();
-    rechazados.clear();
-    sinPermisoDns.clear();
+    cf.admiteDestino = true;
     ej = zona('ejemplo.com');
     otra = zona('otra.net');
     const ajena = zona('ajena.org'); // existe en Cloudflare, pero el token no la ve
@@ -425,19 +391,21 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     const auditoria = idsAuditoria();
     const r = await copias(simular);
     expect(r.code, r.err.join('\n')).toBe(0);
-    expect(r.err).toEqual([]);
+    expect(r.err).toEqual([AVISO_TXT]);
     expect(r.out).toHaveLength(1);
     expect(JSON.parse(r.out[0])).toEqual({
       ok: true,
       aplicado: false,
+      aMano: [],
+      cambio: null,
       serverIp: { antes: ANTERIOR, despues: NUEVA, cambia: true },
       cloudflare: {
         configurado: true,
         error: null,
         registros: [
-          { zona: 'ejemplo.com', nombre: 'ejemplo.com', proxied: true, estado: 'pendiente' },
-          { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', proxied: false, estado: 'pendiente' },
-          { zona: 'otra.net', nombre: 'mail.otra.net', proxied: false, estado: 'pendiente' },
+          { zona: 'ejemplo.com', nombre: 'ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: true, estado: 'pendiente' },
+          { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'pendiente' },
+          { zona: 'otra.net', nombre: 'mail.otra.net', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'pendiente' },
         ],
       },
     });
@@ -450,20 +418,23 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
 
   it('con --aplicar si cambia la IP de Ajustes y solo el destino de esos registros, y lo audita', async () => {
     const auditoria = idsAuditoria();
+    setSetting('mailway.cuenta', 'no');
     const r = await copias(aplicar);
     expect(r.code, r.err.join('\n')).toBe(0);
-    expect(r.err).toEqual([]);
+    expect(r.err).toEqual([AVISO_TXT]);
     expect(JSON.parse(r.out[0])).toEqual({
       ok: true,
       aplicado: true,
+      aMano: [],
+      cambio: expect.stringMatching(/^dns_/),
       serverIp: { antes: ANTERIOR, despues: NUEVA, cambia: true },
       cloudflare: {
         configurado: true,
         error: null,
         registros: [
-          { zona: 'ejemplo.com', nombre: 'ejemplo.com', proxied: true, estado: 'cambiado' },
-          { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', proxied: false, estado: 'cambiado' },
-          { zona: 'otra.net', nombre: 'mail.otra.net', proxied: false, estado: 'cambiado' },
+          { zona: 'ejemplo.com', nombre: 'ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: true, estado: 'cambiado' },
+          { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'cambiado' },
+          { zona: 'otra.net', nombre: 'mail.otra.net', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'cambiado' },
         ],
       },
     });
@@ -483,11 +454,15 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     expect(getCloudflareDnsRecord('www.ejemplo.com')?.content).toBe(NUEVA);
     expect(getCloudflareDnsRecord('ajena.org')?.content).toBe(ANTERIOR);
 
+    // La restauración no cambia quién lleva la cuenta Nubimio (tools/mailway.ts, --cuenta no).
+    expect(getSetting('mailway.cuenta')).toBe('no');
+    setSetting('mailway.cuenta', null);
+
     const nuevas = auditoriaNueva(auditoria);
     expect(nuevas).toHaveLength(1);
     expect(nuevas[0]).toMatchObject({ actor: 'sistema', target_type: 'system', target_id: 'server_ip', ip: null });
     expect(nuevas[0].detail).toBe(
-      `${ANTERIOR} → ${NUEVA} · IP del servidor de Ajustes cambiada · 3 registro(s) A cambiado(s) en Cloudflare, desde la terminal del servidor`,
+      `${ANTERIOR} → ${NUEVA} · IP del servidor de Ajustes cambiada · 3 registro(s) cambiado(s) en Cloudflare, desde la terminal del servidor`,
     );
     expect(JSON.stringify([r.out, r.err, nuevas])).not.toContain(TOKEN_CF);
 
@@ -495,10 +470,12 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     cf.calls = [];
     const otraVez = await copias(aplicar);
     expect(otraVez.code).toBe(0);
-    expect(otraVez.err).toEqual([]);
+    expect(otraVez.err).toEqual([AVISO_TXT]);
     expect(JSON.parse(otraVez.out[0])).toEqual({
       ok: true,
       aplicado: true,
+      aMano: [],
+      cambio: null,
       serverIp: { antes: NUEVA, despues: NUEVA, cambia: false },
       cloudflare: { configurado: true, error: null, registros: [] },
     });
@@ -510,7 +487,7 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     setSetting('serverIp', '192.0.2.99');
     let r = await copias(aplicar);
     expect(r.code, r.err.join('\n')).toBe(0);
-    expect(r.err).toEqual(['Aviso: La IP del servidor de Ajustes (192.0.2.99) no es la anterior: se mantiene.']);
+    expect(r.err).toEqual(['Aviso: La IP del servidor de Ajustes (192.0.2.99) no es la anterior: se mantiene.', AVISO_TXT]);
     let res = JSON.parse(r.out[0]) as Json;
     expect(res.serverIp).toEqual({ antes: '192.0.2.99', despues: '192.0.2.99', cambia: false });
     expect(getSetting('serverIp')).toBe('192.0.2.99');
@@ -521,7 +498,7 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     setSetting('serverIp', null);
     r = await copias(simular);
     expect(r.code).toBe(0);
-    expect(r.err).toEqual([]);
+    expect(r.err).toEqual([AVISO_TXT]);
     res = JSON.parse(r.out[0]) as Json;
     expect(res.serverIp).toEqual({ antes: null, despues: null, cambia: false });
     expect(getSetting('serverIp')).toBeNull();
@@ -537,6 +514,8 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
       aplicado: true,
       serverIp: { antes: ANTERIOR, despues: NUEVA, cambia: true },
       cloudflare: { configurado: false, error: null, registros: [] },
+      aMano: expect.any(Array),
+      cambio: null,
     });
     expect(r.err).toEqual([
       'Aviso: No hay ningún token de Cloudflare configurado (Ajustes → Cloudflare): los registros DNS que apuntan a la IP anterior se cambian en su proveedor.',
@@ -549,7 +528,7 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
   });
 
   it('un registro que Cloudflare rechaza: los demás se cambian, código 1 y el motivo en stderr', async () => {
-    rechazados.add(www.id);
+    cf.rechazados.add(www.id);
     const auditoria = idsAuditoria();
     const r = await copias(aplicar);
     expect(r.code).toBe(1);
@@ -557,38 +536,41 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     expect(res.ok).toBe(false);
     expect(res.cloudflare.error).toBeNull();
     expect(res.cloudflare.registros).toEqual([
-      { zona: 'ejemplo.com', nombre: 'ejemplo.com', proxied: true, estado: 'cambiado' },
+      { zona: 'ejemplo.com', nombre: 'ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: true, estado: 'cambiado' },
       {
         zona: 'ejemplo.com',
         nombre: 'www.ejemplo.com',
+        tipo: 'A',
+        accion: 'cambiar',
         proxied: false,
         estado: 'error',
         error: 'Cloudflare ha rechazado el registro DNS (DNS Validation Error).',
       },
-      { zona: 'otra.net', nombre: 'mail.otra.net', proxied: false, estado: 'cambiado' },
+      { zona: 'otra.net', nombre: 'mail.otra.net', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'cambiado' },
     ]);
     expect(r.err).toEqual([
+      AVISO_TXT,
       'Cloudflare: No se ha podido cambiar el registro A de www.ejemplo.com (zona ejemplo.com): Cloudflare ha rechazado el registro DNS (DNS Validation Error).',
     ]);
     soloCambiaElDestinoDe(raiz, mail);
     // El que no ha cambiado sigue anotado con la IP anterior.
     expect(getCloudflareDnsRecord('www.ejemplo.com')?.content).toBe(ANTERIOR);
     expect(auditoriaNueva(auditoria).map((a) => a.detail)).toEqual([
-      `${ANTERIOR} → ${NUEVA} · IP del servidor de Ajustes cambiada · 2 registro(s) A cambiado(s) en Cloudflare, 1 con error, desde la terminal del servidor`,
+      `${ANTERIOR} → ${NUEVA} · IP del servidor de Ajustes cambiada · 2 registro(s) cambiado(s) en Cloudflare, 1 con error, desde la terminal del servidor`,
     ]);
 
     // Al repetirlo, solo queda el que faltaba.
-    rechazados.clear();
+    cf.rechazados.clear();
     const otraVez = await copias(aplicar);
     expect(otraVez.code).toBe(0);
     expect(JSON.parse(otraVez.out[0]).cloudflare.registros).toEqual([
-      { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', proxied: false, estado: 'cambiado' },
+      { zona: 'ejemplo.com', nombre: 'www.ejemplo.com', tipo: 'A', accion: 'cambiar', proxied: false, estado: 'cambiado' },
     ]);
     soloCambiaElDestinoDe(raiz, www, mail);
   });
 
   it('una zona cuyos registros no se pueden leer no impide cambiar las demás, y se indica', async () => {
-    sinPermisoDns.add(otra.id);
+    cf.sinPermisoDns.add(otra.id);
     const r = await copias(aplicar);
     expect(r.code).toBe(1);
     const res = JSON.parse(r.out[0]) as Json;
@@ -600,7 +582,7 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
       ['ejemplo.com', 'cambiado'],
       ['www.ejemplo.com', 'cambiado'],
     ]);
-    expect(r.err).toEqual([`Cloudflare: ${res.cloudflare.error}`]);
+    expect(r.err).toEqual([AVISO_TXT, `Cloudflare: ${res.cloudflare.error}`]);
     soloCambiaElDestinoDe(raiz, www);
   });
 
@@ -618,10 +600,46 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
         error: expect.stringMatching(/^No se han podido consultar las zonas: El token de Cloudflare no es válido\./),
         registros: [],
       },
+      aMano: [],
+      cambio: null,
     });
     expect(r.err).toEqual([`Cloudflare: ${res.cloudflare.error}`]);
     expect(escrituras()).toEqual([]);
     expect(JSON.stringify(r)).not.toContain(TOKEN_CF);
+  });
+
+  it('--ipv6-nueva lleva también los AAAA y la IPv6 de Ajustes; «ninguna» los elimina; sin ella, avisa de los que se quedan', async () => {
+    setSetting('serverIpv6', '2001:db8::7');
+    const ipv6 = () => cf.records.filter((r) => r.type === 'AAAA').map((r) => [r.name, r.content]);
+    let r = await copias(simular);
+    expect(r.err).toContain(
+      'Aviso: Estos nombres conservan una dirección IPv6 del servidor anterior: ejemplo.com. Indica la del servidor nuevo con --ipv6-nueva, o «--ipv6-nueva ninguna» para eliminarlas.',
+    );
+    expect(JSON.parse(r.out[0])).not.toHaveProperty('serverIpv6');
+
+    r = await copias([...aplicar, '--ipv6-nueva', '2001:DB8::20']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(JSON.parse(r.out[0]).serverIpv6).toEqual({ antes: '2001:db8::7', despues: '2001:db8::20', cambia: true });
+    expect(getSetting('serverIpv6')).toBe('2001:db8::20');
+    expect(ipv6()).toEqual([['ejemplo.com', '2001:db8::20']]);
+    // Repetirla no toma la nueva por la anterior.
+    r = await copias([...aplicar, '--ipv6-nueva', '2001:db8::20']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(JSON.parse(r.out[0]).cambio).toBeNull();
+
+    r = await copias(['repuntar', '--ip-anterior', NUEVA, '--ip-nueva', ANTERIOR, '--ipv6-nueva', 'ninguna', '--aplicar', 'si']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(ipv6()).toEqual([]);
+    expect(getSetting('serverIpv6')).toBeNull();
+  });
+
+  it('--nombres ninguno cambia solo Ajustes', async () => {
+    const r = await copias([...aplicar, '--nombres', 'ninguno']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(r.err).toEqual([]);
+    expect(JSON.parse(r.out[0]).cloudflare).toEqual({ configurado: true, error: null, registros: [] });
+    expect(getSetting('serverIp')).toBe(NUEVA);
+    expect(cf.calls).toEqual([]);
   });
 
   it('valida los argumentos antes de tocar nada', async () => {
@@ -644,6 +662,9 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
       [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--aplicar', 'no'], /--aplicar solo admite «si»/],
       [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--aplicar'], /Falta el valor de --aplicar/],
       [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--zona', 'ejemplo.com'], /Opción desconocida: --zona/],
+      [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--nombres', 'mail.ejemplo.com'], /--nombres solo admite «ninguno»/],
+      [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--ipv6-nueva', 'fe80::1'], /--ipv6-nueva no es una IPv6 pública/],
+      [['repuntar', '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA, '--ipv6-anterior', 'ninguna'], /--ipv6-anterior no es una IPv6 pública/],
       [['repuntar', '--ip-anterior', ANTERIOR, '--ip-anterior', ANTERIOR, '--ip-nueva', NUEVA], /--ip-anterior está repetida/],
       [['repuntar', ANTERIOR, NUEVA], /Argumento no reconocido/],
     ];

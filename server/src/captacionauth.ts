@@ -51,6 +51,16 @@ export const RUTAS_CAPTACION: ReadonlySet<string> = new Set([
   'GET /api/captacion/respuestas',
   'POST /api/captacion/respuestas/:id/atendida',
   'POST /api/captacion/oportunidades/:slug/respondio',
+  // Los correos de propuesta devueltos: solo qué negocio y cuándo, sin ese permiso.
+  'GET /api/captacion/rebotes',
+  // Si un dominio se puede registrar ahora, para proponérselo a un negocio sin web. No compra ni dice el precio.
+  'POST /api/captacion/dominios',
+  // Si una dirección está en la Lista Robinson. Solo sí o no y la fecha: la prueba de la consulta se queda en Skyway.
+  'POST /api/captacion/lista-robinson',
+  // El freno del envío: preguntar, pedir permiso para un negocio y detener. Reanudar es de una persona.
+  'GET /api/captacion/envio',
+  'POST /api/captacion/envio/permiso',
+  'POST /api/captacion/envio/detener',
 ]);
 
 export interface RechazoCaptacion {

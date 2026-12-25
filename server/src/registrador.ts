@@ -28,25 +28,40 @@ import {
   CfContacto,
   CfCredenciales,
   CfRegistrarError,
+  RegistroDs,
   asegurarZonaCf,
+  comprobarActivacionCf,
+  eliminarZonaPendienteCf,
   buscarZonaCf,
+  caducidadCf,
+  cambiarDnssecCf,
   comprobarCf,
+  dnssecCf,
+  dominioEnCuentaCf,
   estadoRegistroCf,
   registrarCf,
+  renovacionAutomaticaCf,
 } from './registradores/cloudflare';
 import {
   DdCredenciales,
   DdError,
   DdTitular,
   caducidadDd,
+  vigenciaDd,
   codigoTrasladoDd,
   comprobarDd,
+  dnssecDd,
+  dominioEnCuentaDd,
   estaEnCuentaDd,
   registrarDd,
+  trasladableDd,
+  trasladarDd,
   renovacionManualDd,
   nameserversDd,
   ponerNameserversDd,
+  publicarDsDd,
   renovarDd,
+  retirarDsDd,
   saldoDd,
 } from './registradores/dondominio';
 import { fireAlert } from './alerts';
@@ -84,7 +99,7 @@ export interface Titular {
   pais: string;
 }
 
-export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor';
+export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor' | 'no_en_cuenta' | 'saldo';
 
 export class RegistradorError extends Error {
   constructor(
@@ -201,6 +216,24 @@ function credDondominio(): DdCredenciales | null {
   return usuario && clave ? { usuario, clave } : null;
 }
 
+function cfConfigurado(): CfCredenciales {
+  const cf = credCloudflare();
+  if (!cf) throw new RegistradorError('Cloudflare no está configurado.', 'no_configurado', false);
+  return cf;
+}
+
+function ddConfigurado(): DdCredenciales {
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  return dd;
+}
+
+/** Comprueba el token de registro preguntando por un dominio que no es de nadie. No compra ni cambia nada. */
+export async function probarRegistroCloudflare(): Promise<void> {
+  const cf = credCloudflare();
+  if (cf) await dominioEnCuentaCf(cf, 'example.com');
+}
+
 export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
   const a = ajustes();
   return {
@@ -262,6 +295,9 @@ export function registradorConfigurado(ext: 'es' | 'com'): boolean {
   // zona sigue en Cloudflare: en los dos casos hace falta Cloudflare.
   return !!credCloudflare();
 }
+
+/** Lo que puede tardar una compra en saber a qué registrador va. */
+const RESERVA_SIN_COMPRA_MS = 2 * 60_000;
 
 const DOMINIO_RE = /^(?!-)[a-z0-9-]{1,63}(?<!-)\.(es|com)$/;
 
@@ -490,7 +526,8 @@ function aContactoCf(t: Titular): CfContacto {
 interface FilaRegistro {
   id: string;
   dominio: string;
-  registrador: NombreRegistrador;
+  /** `pendiente`: reservado, sin saber todavía a quién se compra. */
+  registrador: NombreRegistrador | 'pendiente';
   estado: 'en_curso' | 'hecho' | 'fallido';
   precio_cents: number | null;
   referencia: string | null;
@@ -512,7 +549,7 @@ function fila(dominio: string): FilaRegistro | undefined {
 }
 
 function hecha(f: FilaRegistro): CompraHecha {
-  return { registrador: f.registrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
+  return { registrador: f.registrador as NombreRegistrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
 }
 
 function marcar(
@@ -623,7 +660,12 @@ export async function registrarDominio(i: {
     throw new RegistradorError(`${dominio} ya se ha comprado para otro cliente.`, 'no_disponible', false);
   }
   if (previa?.estado === 'hecho') return hecha(previa);
-  if (previa?.estado === 'en_curso') return reconciliar(previa);
+  if (previa?.estado === 'en_curso') {
+    if (previa.registrador !== 'pendiente') return reconciliar(previa);
+    // Se cortó antes de saber a quién comprar: no se ha pagado nada y no hay a quién preguntar.
+    if (Date.now() - previa.updated_at < RESERVA_SIN_COMPRA_MS) throw new RegistradorError('Otra pasada está comprando este dominio.', 'en_curso', true);
+    marcar(previa.id, { estado: 'fallido', ultimo_error: 'La compra no llegó a empezar.' });
+  }
 
   // 1. La reserva, antes de nada. La clave única del dominio y el UPDATE
   //    condicionado (`fallido` → `en_curso`) hacen que solo una pasada compre.
@@ -657,7 +699,25 @@ export async function registrarDominio(i: {
     throw new RegistradorError(msg, code, reintentable);
   };
   if (!disp || disp.motivo === 'error') fallar('No se ha podido comprobar el dominio justo antes de comprarlo.', 'red', true);
-  if (!disp.libre || !disp.registrador) fallar('El dominio ya no está disponible.', 'no_disponible', false);
+  if (!disp.libre || !disp.registrador) {
+    // Puede no estar libre porque una compra anterior de esta misma alta sí se hizo y tardó en constar.
+    if (previa && previa.alta_id === i.altaId) {
+      let nuestro: DominioEnCuenta | null = null;
+      try {
+        nuestro = await buscarEnRegistradores(dominio);
+      } catch (e) {
+        fallar(`No se ha podido comprobar si ${dominio} ya está comprado: ${(e as Error).message}`, 'red', true);
+      }
+      if (nuestro) {
+        const cfPropio = credCloudflare();
+        const zona = cfPropio ? await buscarZonaCf(cfPropio, dominio).catch(() => null) : null;
+        negocioRun('UPDATE registros_dominio SET registrador = ? WHERE id = ?', nuestro.registrador, filaId);
+        marcar(filaId, { estado: 'hecho', referencia: nuestro.referencia, zona_id: zona?.id ?? null, ultimo_error: null, ...(nuestro.expiraMs ? { expira_at: nuestro.expiraMs } : {}) });
+        return hecha(fila(dominio)!);
+      }
+    }
+    fallar('El dominio ya no está disponible.', 'no_disponible', false);
+  }
   if (disp.precioCents === null || disp.precioCents > i.maxCents) {
     fallar(`El dominio cuesta más del máximo autorizado (${disp.precioCents ?? '¿?'} > ${i.maxCents} céntimos).`, 'precio', false);
   }
@@ -689,14 +749,23 @@ export async function registrarDominio(i: {
     const dd = credDondominio()!;
     // Antes de pagar, el saldo: sin él, Dondominio rechaza la compra y el alta se queda esperando.
     const saldo = await saldoDondominio({ antesDeComprarCents: precio });
+    const avisoCompra = `dondominio_compra:${dominio}`;
     if (saldo !== null && saldo < precio) {
+      fireAlert({
+        severity: 'critical',
+        type: 'dondominio_saldo',
+        title: `Compra de ${dominio} detenida por falta de saldo`,
+        message: `El saldo de Dondominio es de ${euros(saldo)} y el dominio cuesta ${euros(precio)}. El cliente ya ha pagado. Recarga el saldo en el panel de Dondominio: la compra se intenta de nuevo cada media hora.`,
+        dedupeKey: avisoCompra,
+      });
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
         texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
       });
-      fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'proveedor', true);
+      fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'saldo', true);
     }
+    resolveAlertsByDedupe(avisoCompra);
     const zona = await asegurarZonaCf(cf, dominio);
     marcar(filaId, { zona_id: zona.id });
     const r = await registrarDd(dd, { dominio, titular: aTitularDd(i.titular), nameServers: zona.nameServers, premium: disp.premium });
@@ -718,8 +787,9 @@ export async function registrarDominio(i: {
 // ---------------------------------------------------------------------------
 
 /**
- * Código de traslado (EPP). El .es no lo usa: el titular confirma el traslado
- * desde su correo. La API de Cloudflare todavía no lo da: se saca en su panel.
+ * Código de traslado (EPP). El .es también lo necesita desde el 19-11-2024: si
+ * Dondominio no lo da por la API, se pide en su panel (`es_sin_codigo`). La API
+ * de Cloudflare todavía no lo da: se obtiene en su panel.
  */
 export async function obtenerCodigoTraslado(
   dominio: string,
@@ -727,14 +797,75 @@ export async function obtenerCodigoTraslado(
   const d = limpiar(dominio);
   const f = fila(d);
   if (!f || f.estado !== 'hecho') return { codigo: null, motivo: 'no_registrado' };
-  if (extensionDe(d) === 'es') return { codigo: null, motivo: 'es_sin_codigo' };
+  const esEs = extensionDe(d) === 'es';
   if (f.registrador === 'cloudflare') return { codigo: null, motivo: 'manual_cloudflare' };
   const dd = credDondominio();
   if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
     const codigo = await codigoTrasladoDd(dd, d);
-    return codigo ? { codigo, motivo: 'ok' } : { codigo: null, motivo: 'no_registrado' };
+    return codigo ? { codigo, motivo: 'ok' } : { codigo: null, motivo: esEs ? 'es_sin_codigo' : 'no_registrado' };
   } catch (e) {
+    if (esEs && e instanceof DdError && e.tipo === 'proveedor') return { codigo: null, motivo: 'es_sin_codigo' };
+    throw errorDeProveedor(e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Traslado a Nubimio: el dominio que ya tenía el cliente
+// ---------------------------------------------------------------------------
+
+export interface DominioEnCuenta {
+  registrador: NombreRegistrador;
+  /** El traslado ha terminado y el dominio está activo. */
+  activo: boolean;
+  estado: string;
+  expiraMs: number | null;
+  referencia: string | null;
+}
+
+/**
+ * Busca en las cuentas de Nubimio un dominio trasladado a mano. Solo lee: ni
+ * traslada, ni renueva, ni gasta. null = no está en ninguna. Si un registrador
+ * no contesta, lanza: «no está» y «no se sabe» no son lo mismo.
+ */
+export async function buscarEnRegistradores(dominio: string): Promise<DominioEnCuenta | null> {
+  const d = limpiar(dominio);
+  const ext = DOMINIO_RE.test(d) ? extensionDe(d) : null;
+  if (!ext) throw new RegistradorError('El dominio no es válido (.es o .com).', 'no_disponible', false);
+  const dd = credDondominio();
+  // Cloudflare no admite los .es.
+  const cf = ext === 'com' ? credCloudflare() : null;
+  if (!dd && !cf) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
+  try {
+    const enCf = cf ? await dominioEnCuentaCf(cf, d) : null;
+    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null };
+    const enDd = dd ? await dominioEnCuentaDd(dd, d) : null;
+    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia } : null;
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Pide a Dondominio el traslado de un .es del cliente, a su nombre y con sus
+ * servidores DNS actuales. No se repite: si no contesta después de pedirlo, lanza
+ * `en_curso`, porque puede estar hecho. El código no se guarda ni sale en un error.
+ */
+export async function trasladarADondominio(i: { dominio: string; codigo: string; titular: Titular }): Promise<{ costeCents: number | null; referencia: string | null }> {
+  const d = limpiar(i.dominio);
+  if (extensionDe(d) !== 'es' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .es.', 'no_disponible', false);
+  const dd = ddConfigurado();
+  let trasladable: boolean;
+  try {
+    trasladable = await trasladableDd(dd, d);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+  if (!trasladable) throw new RegistradorError('El registrador no admite el traslado de este dominio.', 'no_disponible', false);
+  try {
+    return await trasladarDd(dd, { dominio: d, codigo: i.codigo, titular: aTitularDd(i.titular) });
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha pedido.', 'en_curso', false);
     throw errorDeProveedor(e);
   }
 }
@@ -757,22 +888,65 @@ export function panelRegistradorUrl(dominio: string): string | null {
 
 /**
  * Apaga la renovación automática del dominio en su registrador, para que no se
- * renueve a cargo de Nubimio si el cliente no paga. Devuelve cómo queda:
- * - `desactivada`: Dondominio lo deja en renovación manual.
- * - `activa`: Cloudflare. Su API no permite renovar a demanda (solo renueva sola
- *   al caducar), así que apagarla dejaría caducar también los dominios pagados.
- *   Se queda encendida y, si la renovación no se cobra, se avisa a la
- *   administración para que la apague en el panel de Cloudflare.
+ * renueve a cargo de Nubimio si el cliente no paga.
  */
-export async function desactivarRenovacionAutomatica(dominio: string): Promise<'desactivada' | 'activa'> {
+export async function desactivarRenovacionAutomatica(dominio: string): Promise<void> {
   const f = fila(limpiar(dominio));
   if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
-  if (f.registrador === 'cloudflare') return 'activa';
-  const dd = credDondominio();
-  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
-    await renovacionManualDd(dd, f.dominio);
-    return 'desactivada';
+    if (f.registrador === 'cloudflare') await renovacionAutomaticaCf(cfConfigurado(), f.dominio, false);
+    else await renovacionManualDd(ddConfigurado(), f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * La zona del dominio propio de un cliente. null: ya había una que no es suya. `pedida` dice que esta alta ya
+ * empezó a crearla y se cortó sin saber si llegó a existir; `anotar` lo guarda antes de crearla y lo quita si
+ * Cloudflare la rechaza. `ajena` dice si esa zona ya es de otra alta u otro dominio.
+ */
+export async function abrirZonaCliente(
+  dominio: string,
+  i: { zonaId: string | null; pedida: boolean; anotar: (pedida: boolean) => void; ajena: (zonaId: string) => boolean },
+): Promise<{ id: string; nameServers: string[] } | null> {
+  const cf = cfConfigurado();
+  try {
+    const ya = await buscarZonaCf(cf, dominio);
+    // Una activa la utiliza alguien: la que se cortó al crearla todavía no la conoce nadie.
+    if (ya && (i.ajena(ya.id) || (ya.id !== i.zonaId && (!i.pedida || ya.activa)))) return null;
+    i.anotar(true);
+    return await asegurarZonaCf(cf, dominio, true);
+  } catch (e) {
+    const err = errorDeProveedor(e);
+    // Con un corte de red puede haberse creado; con un rechazo, la que aparezca después es de otro.
+    if (err.code !== 'red' && !i.zonaId) i.anotar(false);
+    throw err;
+  }
+}
+
+export const comprobarZonaCliente = (zonaId: string): Promise<void> => comprobarActivacionCf(cfConfigurado(), zonaId);
+export const eliminarZonaPendiente = (dominio: string, zonaId: string): Promise<void> => eliminarZonaPendienteCf(cfConfigurado(), dominio, zonaId);
+
+/** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
+export async function renovacionManualDondominio(dominio: string): Promise<void> {
+  try {
+    await renovacionManualDd(ddConfigurado(), limpiar(dominio));
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Renueva un dominio de Cloudflare ya cobrado: enciende su renovación automática
+ * y Cloudflare lo renueva en los 30 días anteriores a la caducidad. Repetirla no
+ * paga dos veces.
+ */
+export async function activarRenovacionAutomatica(dominio: string): Promise<void> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho' || f.registrador !== 'cloudflare') throw new RegistradorError('El dominio no consta como registrado en Cloudflare.', 'no_disponible', false);
+  try {
+    await renovacionAutomaticaCf(cfConfigurado(), f.dominio, true);
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -809,14 +983,102 @@ export async function asegurarNameservers(dominio: string): Promise<{ estado: 'n
   }
 }
 
-/** Caducidad que tiene ahora el dominio en el registrador (null si no la da o no se puede preguntar). */
+/** Una zona recién activada se deja un rato antes de publicar su DS: todos los servidores tienen que servirla ya firmada. */
+export const ESPERA_FIRMA_MS = 60 * 60_000;
+
+/**
+ * - `activo` / `quitado`: ya está como se pide.
+ * - `activando` / `quitando`: el cambio sigue su curso (el DS tarda uno o dos días).
+ * - `dns_ajeno`: el DNS no está en la zona de Cloudflare, así que no se puede firmar.
+ * - `ds_ajeno`: hay un DS que no es de esta zona. No se toca: lo revisa una persona.
+ */
+export type EstadoDnssec = 'activo' | 'activando' | 'quitando' | 'quitado' | 'dns_ajeno' | 'ds_ajeno';
+
+const mismoDs = (a: RegistroDs, b: RegistroDs): boolean =>
+  a.keytag === b.keytag && a.algorithm === b.algorithm && a.digesttype === b.digesttype && a.digest.toLowerCase() === b.digest.toLowerCase();
+
+/**
+ * Da el siguiente paso para que el dominio tenga DNSSEC o deje de tenerlo. Se
+ * puede repetir. En Cloudflare basta con la zona: publica y retira el DS por su
+ * cuenta. En Dondominio el DS se pone y se quita aquí, y el orden importa: al
+ * activar, la firma va antes que el DS; al quitar, el DS antes que la firma. Al
+ * revés, el dominio dejaría de resolver.
+ */
+export async function ajustarDnssec(dominio: string, activar: boolean, ahora = Date.now()): Promise<EstadoDnssec> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  const cf = cfConfigurado();
+  const dd = f.registrador === 'dondominio' ? ddConfigurado() : null;
+  try {
+    const zona = await buscarZonaCf(cf, f.dominio);
+    if (!zona) return activar ? 'dns_ajeno' : 'quitado';
+    let firma = await dnssecCf(cf, zona.id);
+    if (firma.estado === 'desconocido') throw new RegistradorError('Cloudflare no ha devuelto el estado de DNSSEC.', 'red', true);
+    const publicados = dd ? await dnssecDd(dd, f.dominio) : [];
+    const propio = publicados.find((d) => !!firma.ds && mismoDs(d, firma.ds));
+
+    if (activar && dd) {
+      const esperados = zona.nameServers.map((n) => n.trim().toLowerCase().replace(/\.$/, ''));
+      const actuales = await nameserversDd(dd, f.dominio);
+      const enCloudflare = actuales.length > 0 && actuales.every((n) => esperados.includes(n));
+      if (!enCloudflare) {
+        // Con otro DNS, nuestro DS dejaría el dominio sin resolver.
+        if (propio) await retirarDsDd(dd, f.dominio, propio);
+        return 'dns_ajeno';
+      }
+      if (publicados.some((d) => d !== propio)) return 'ds_ajeno';
+    }
+
+    if (activar) {
+      if (firma.estado !== 'active' && firma.estado !== 'pending') {
+        await cambiarDnssecCf(cf, zona.id, true);
+        return 'activando';
+      }
+      if (dd && !propio) {
+        if (!firma.ds || firma.cambiadoMs === null || ahora - firma.cambiadoMs < ESPERA_FIRMA_MS) return 'activando';
+        await publicarDsDd(dd, f.dominio, firma.ds);
+        return 'activando';
+      }
+      return firma.estado === 'active' ? 'activo' : 'activando';
+    }
+
+    if (dd && propio) await retirarDsDd(dd, f.dominio, propio);
+    if (firma.estado === 'active' || firma.estado === 'pending') firma = await cambiarDnssecCf(cf, zona.id, false);
+    return firma.estado === 'disabled' && !propio ? 'quitado' : 'quitando';
+  } catch (e) {
+    if (e instanceof RegistradorError) throw e;
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Caducidad que da hoy el registrador, o null si no la da. `no_en_cuenta` si el
+ * dominio ya no está allí: se ha trasladado a otro proveedor.
+ */
 export async function caducidadEnRegistrador(dominio: string): Promise<number | null> {
   const f = fila(limpiar(dominio));
-  if (!f || f.estado !== 'hecho' || f.registrador !== 'dondominio') return null;
+  if (!f || f.estado !== 'hecho') return null;
+  try {
+    return f.registrador === 'cloudflare' ? await caducidadCf(cfConfigurado(), f.dominio) : await caducidadDd(ddConfigurado(), f.dominio);
+  } catch (e) {
+    if (e instanceof CfRegistrarError && e.status === 404) throw new RegistradorError(e.message, 'no_en_cuenta', false);
+    if (!(e instanceof DdError && e.tipo === 'proveedor')) throw errorDeProveedor(e);
+    // Dondominio no distingue «no es tuyo» de otro rechazo (igual que `estaEnCuentaDd`): si tampoco da el saldo, lo que falla es el acceso.
+    try {
+      await saldoDd(ddConfigurado());
+    } catch (acceso) {
+      throw errorDeProveedor(acceso);
+    }
+    throw new RegistradorError(e.message, 'no_en_cuenta', false);
+  }
+}
+
+/** Caducidad real y si está en plazo de renovación, justo antes de renovar en Dondominio. */
+export async function vigenciaEnRegistrador(dominio: string): Promise<{ expiraMs: number | null; renovable: boolean }> {
   const dd = credDondominio();
   if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
-    return await caducidadDd(dd, f.dominio);
+    return await vigenciaDd(dd, limpiar(dominio));
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -880,9 +1142,20 @@ function euros(cents: number): string {
   return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)} €`;
 }
 
+/** Pregunta a Dondominio sin guardar nada ni avisar: lanza el motivo si no contesta bien (la IP sin autorizar, la clave…). */
+export async function probarDondominio(): Promise<void> {
+  const dd = credDondominio();
+  if (!dd) return;
+  try {
+    await saldoDd(dd);
+  } catch (e) {
+    throw new Error((e instanceof Error ? e.message : 'Dondominio no ha respondido.').split(dd.clave).join('***'));
+  }
+}
+
 /**
  * Consulta el saldo de Dondominio y avisa a la administración si está por
- * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a
+ * debajo del umbral de «WhatsApp» (una vez, hasta que vuelva a
  * subir). También avisa si Dondominio rechaza la consulta o si lleva un día sin
  * poder leerse. Devuelve el saldo en céntimos, o null si no hay Dondominio o no
  * responde. Nunca lanza.

@@ -28,6 +28,10 @@ export interface BillingAutomation {
    * impago: es un correo a un tercero.
    */
   emailOnRenewal: boolean;
+  /** Confirmar al cliente por correo cada pago recibido, con su factura. Opt-in, como los anteriores. */
+  emailOnPaid: boolean;
+  /** Avisar al cliente por correo cuando un buzón alcanza el 80 % y el 95 % de su espacio. Opt-in, como los anteriores. */
+  emailOnMailboxFull: boolean;
 }
 
 export const DEFAULT_AUTOMATION: BillingAutomation = {
@@ -38,6 +42,8 @@ export const DEFAULT_AUTOMATION: BillingAutomation = {
   emailOnIssue: false,
   emailOnOverdue: false,
   emailOnRenewal: false,
+  emailOnPaid: false,
+  emailOnMailboxFull: false,
 };
 
 /** Lee un booleano de settings admitiendo «1»/«true»; ausente = valor por defecto. */
@@ -62,6 +68,8 @@ export function getBillingAutomation(): BillingAutomation {
     emailOnIssue: boolSetting('billing.emailOnIssue', DEFAULT_AUTOMATION.emailOnIssue),
     emailOnOverdue: boolSetting('billing.emailOnOverdue', DEFAULT_AUTOMATION.emailOnOverdue),
     emailOnRenewal: boolSetting('billing.emailOnRenewal', DEFAULT_AUTOMATION.emailOnRenewal),
+    emailOnPaid: boolSetting('billing.emailOnPaid', DEFAULT_AUTOMATION.emailOnPaid),
+    emailOnMailboxFull: boolSetting('billing.emailOnMailboxFull', DEFAULT_AUTOMATION.emailOnMailboxFull),
   };
 }
 
@@ -73,5 +81,7 @@ export function setBillingAutomation(patch: Partial<BillingAutomation>): Billing
   if (patch.emailOnIssue !== undefined) setSetting('billing.emailOnIssue', patch.emailOnIssue ? '1' : '0');
   if (patch.emailOnOverdue !== undefined) setSetting('billing.emailOnOverdue', patch.emailOnOverdue ? '1' : '0');
   if (patch.emailOnRenewal !== undefined) setSetting('billing.emailOnRenewal', patch.emailOnRenewal ? '1' : '0');
+  if (patch.emailOnPaid !== undefined) setSetting('billing.emailOnPaid', patch.emailOnPaid ? '1' : '0');
+  if (patch.emailOnMailboxFull !== undefined) setSetting('billing.emailOnMailboxFull', patch.emailOnMailboxFull ? '1' : '0');
   return getBillingAutomation();
 }

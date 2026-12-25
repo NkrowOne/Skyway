@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, currentUser, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { rechazarProyectoCortado } from '../cortado';
 import { dnsAutomaticoAdmin } from '../cloudflaredns';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
 import { markManualAction } from '../monitor';
@@ -136,6 +137,8 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(projectId);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
+    // Una pila se despliega por etapas y espera a cada una: con la cuenta cortada no puede empezar.
+    if (rechazarProyectoCortado(reply, projectId)) return reply;
 
     const body = createSchema.parse(req.body);
     const stack = getStack(body.stack);
@@ -146,21 +149,21 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const workspace = workspaceOfProject(projectId);
     if (workspace) {
       if (!isWorkspaceActive(workspace)) {
-        return reply.code(403).send({ error: 'El workspace está suspendido: no se pueden crear servicios.' });
+        return reply.code(403).send({ error: 'La cuenta está suspendida: no se pueden crear servicios.' });
       }
       const quota = effectiveQuota(workspace, workspacePlan(workspace));
       const used = countWorkspaceServices(workspace.id);
       if (used + stack.services.length > quota.maxServices) {
         return reply.code(409).send({
-          error: `La pila «${stack.label}» son ${stack.services.length} servicios y el workspace tiene ${used} de ${quota.maxServices}. Un administrador puede ampliar la cuota.`,
+          error: `La pila «${stack.label}» son ${stack.services.length} servicios y la cuenta tiene ${used} de ${quota.maxServices}. Un administrador puede ampliar la cuota.`,
         });
       }
     }
     if (stack.services.some((s) => s.template) && !moduleAllowedForProject(projectId, 'databases', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Bases de datos» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Bases de datos» no está activo en esta cuenta.' });
     }
     if (body.domain && !moduleAllowedForProject(projectId, 'domains', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en esta cuenta.' });
     }
     if (body.domain) {
       const conflicto = domainClaimError([body.domain], { projectId, serviceId: null, isAdmin });
@@ -293,6 +296,8 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(projectId);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
+    // Una pila se despliega por etapas y espera a cada una: con la cuenta cortada no puede empezar.
+    if (rechazarProyectoCortado(reply, projectId)) return reply;
 
     const body = templateSchema.parse(req.body);
     const code = parseTemplateCode(body.template);
@@ -300,7 +305,7 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
 
     const isAdmin = currentUser(req)!.role === 'admin';
     if (body.domain && !moduleAllowedForProject(projectId, 'domains', isAdmin)) {
-      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en este workspace.' });
+      return reply.code(403).send({ error: 'El módulo «Dominios y TLS» no está activo en esta cuenta.' });
     }
     if (body.domain) {
       const conflicto = domainClaimError([body.domain], { projectId, serviceId: null, isAdmin });
@@ -314,13 +319,13 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
     const workspace = workspaceOfProject(projectId);
     if (workspace) {
       if (!isWorkspaceActive(workspace)) {
-        return reply.code(403).send({ error: 'El workspace está suspendido: no se pueden crear servicios.' });
+        return reply.code(403).send({ error: 'La cuenta está suspendida: no se pueden crear servicios.' });
       }
       const quota = effectiveQuota(workspace, workspacePlan(workspace));
       const used = countWorkspaceServices(workspace.id);
       if (used + plan.services.length > quota.maxServices) {
         return reply.code(409).send({
-          error: `La plantilla «${plan.name}» son ${plan.services.length} servicios y el workspace tiene ${used} de ${quota.maxServices}. Un administrador puede ampliar la cuota.`,
+          error: `La plantilla «${plan.name}» son ${plan.services.length} servicios y la cuenta tiene ${used} de ${quota.maxServices}. Un administrador puede ampliar la cuota.`,
         });
       }
     }

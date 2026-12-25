@@ -29,8 +29,8 @@ const STATUS_META: Record<DomainCheck['status'], { label: string; tone: Tone }> 
   ok: { label: 'Configurado', tone: 'ok' },
   no_record: { label: 'Esperando DNS', tone: 'warn' },
   wrong_ip: { label: 'Apunta a otra IP', tone: 'err' },
-  // Información y no aviso: el proxy de Cloudflare es la forma recomendada de
-  // servir la web. Solo falta saber a dónde lleva el tráfico, que desde fuera
+  // Información y no aviso: la web funciona con el proxy de Cloudflare.
+  // Solo falta saber a dónde lleva el tráfico, que desde fuera
   // no se ve (a un administrador se le comprueba con la API de Cloudflare
   // cuando su token ve la zona, y entonces sale «Configurado»).
   cloudflare_proxy: { label: 'Proxy de Cloudflare', tone: 'info' },
@@ -1168,40 +1168,44 @@ export default function DomainsEditor({
           // Activado en el panel, pero Traefik tiene un correo que Let's Encrypt
           // rechaza: se sirve por HTTP en vez de redirigir a un HTTPS sin
           // certificado válido.
-          <Chip size="sm" tone="err" dot>
-            TLS bloqueado:{' '}
+          <>
+            <Chip size="sm" tone="err" dot>
+              TLS bloqueado
+            </Chip>
             {isAdmin ? (
-              <Link to="/settings" className="text-acc-soft hover:underline">
-                el correo de Let's Encrypt del servidor no es válido
+              <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
+                El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              'el administrador debe corregir el correo de Let\'s Encrypt del servidor'
+              <span>El administrador debe corregir el correo de Let's Encrypt del servidor.</span>
             )}
-          </Chip>
+          </>
         ) : (
-          <Chip size="sm" tone="warn" dot>
-            Sin TLS:{' '}
+          // La explicación va fuera del chip, que no se parte: dentro, a 320 px se salía de la pantalla.
+          <>
+            <Chip size="sm" tone="warn" dot>
+              Sin TLS
+            </Chip>
             {isAdmin ? (
-              <Link to="/settings" className="text-acc-soft hover:underline">
-                Ajustes → Let's Encrypt
+              <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
+                Ajustes → Dominios y TLS
               </Link>
             ) : (
-              'el administrador debe activar Let\'s Encrypt'
+              <span>El administrador debe activar Let's Encrypt.</span>
             )}
-          </Chip>
+          </>
         )}
         <span>Los dominios se aplican al guardar y volver a desplegar.</span>
       </div>
       {isAdmin && cloudflare.data?.configured && (
         <p className="flex items-start gap-1.5 text-xs text-subtle">
           <Cloud size={12} className="mt-0.5 shrink-0" aria-hidden />
-          {/* Misma regla que el servidor: el registro lleva el proxy solo con
-              HTTPS. El de un dominio guardado se cambia en su detalle, y con
-              el DNS correcto ese detalle no se abre por sí mismo: la nota dice
+          {/* El proxy de un dominio guardado se cambia en su detalle, y con el
+              DNS correcto ese detalle no se abre por sí mismo: la nota dice
               dónde está. */}
           <span>
             {tls
-              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A con el proxy activado. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
+              ? 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A directo a este servidor, sin el proxy de Cloudflare. Un registro existente no se modifica: su proxy se activa o desactiva en el detalle de cada dominio y, si apunta a otro servidor, se puede revisar y sustituir con «Reemplazar en Cloudflare».'
               : 'Al guardar, los dominios nuevos de tu Cloudflare reciben su registro A sin proxy: el proxy de Cloudflare requiere HTTPS. Un registro existente no se modifica; si apunta a otro sitio, se puede revisar y sustituir con «Reemplazar en Cloudflare».'}
           </span>
         </p>

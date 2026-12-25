@@ -1,14 +1,19 @@
 import fs from 'fs';
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { rateLimit } from '../ratelimit';
+import { PASSWORD_MAX } from '../passwordlinks';
+import { verifyPasswordAsync } from '../util';
 import { audit } from '../audit';
 import {
   RE_EJECUCION,
   RE_BUZON,
   RE_DOCUMENTO,
   RE_PROYECTO,
+  RE_WEB,
   abrirZipKit,
+  avisarSegundaContrasena,
   cifrarParaHost,
   CifradoCopias,
   eliminarKit,
@@ -21,10 +26,12 @@ import {
   SituacionCopias,
   situacionCopias,
 } from '../copiasexternas';
-import { getProject, listProjects } from '../db';
+import { comprobarAccesoOperador, guardarRepositoriosAdicionales, repositoriosAdicionales, repositoriosSchema } from '../copiasrepositorios';
+import { getProject, getService, getUser, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
 const MENSAJE_BUZON = 'Indica la dirección completa del buzón, en minúsculas.';
+const MENSAJE_WEB = 'Indica el identificador del servicio de la web (svc_…).';
 const MENSAJE_DOCUMENTO = 'Indica la referencia del documento (DOC…).';
 const MENSAJE_EJECUCION = 'La ejecución debe tener el formato AAAAMMDD-HHMMSS.';
 
@@ -49,6 +56,10 @@ const peticionSchema = z.discriminatedUnion(
           .string({ invalid_type_error: MENSAJE_BUZON })
           .regex(RE_BUZON, MENSAJE_BUZON)
           .optional(),
+        web: z
+          .string({ invalid_type_error: MENSAJE_WEB })
+          .regex(RE_WEB, MENSAJE_WEB)
+          .optional(),
         documento: z
           .string({ invalid_type_error: MENSAJE_DOCUMENTO })
           .regex(RE_DOCUMENTO, MENSAJE_DOCUMENTO)
@@ -58,7 +69,7 @@ const peticionSchema = z.discriminatedUnion(
           .regex(RE_EJECUCION, MENSAJE_EJECUCION)
           .optional(),
       })
-      .strict('El ensayo solo admite el proyecto, el buzón, el documento y la ejecución.'),
+      .strict('El ensayo solo admite el proyecto, el buzón, la web, el documento y la ejecución.'),
     z
       .object({
         accion: z.literal('kit'),
@@ -227,13 +238,51 @@ const ajustesSchema = z
     retencion: retencionSchema.optional(),
     avisoUrl: avisoUrlSchema.optional(),
     quitarAviso: z.literal(true, { errorMap: () => ({ message: '«quitarAviso» solo admite el valor true.' }) }).optional(),
+    borradoCorreo: z.boolean({ invalid_type_error: '«borradoCorreo» solo admite true o false.' }).optional(),
   })
-  .strict('Los ajustes solo admiten la hora, la retención y el vigilante externo.')
+  .strict('Los ajustes solo admiten la hora, la retención, el vigilante externo y el borrado del correo eliminado.')
   .refine((d) => !(d.avisoUrl !== undefined && d.quitarAviso), 'Indica una URL del vigilante externo o retíralo, no las dos cosas.')
   .refine(
-    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso,
+    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso || d.borradoCorreo !== undefined,
     'Indica al menos un ajuste que cambiar.',
   );
+
+const actualSchema = z
+  .string({ required_error: 'Indica la contraseña de tu cuenta.', invalid_type_error: 'La contraseña de tu cuenta no es válida.' })
+  .min(1, 'Indica la contraseña de tu cuenta.')
+  .max(PASSWORD_MAX, 'La contraseña de tu cuenta no es válida.');
+
+/** La que añade o sustituye: con su etiqueta, para saber cuál es sin guardar la contraseña. */
+const segundaNueva = {
+  contrasena: z
+    .string({ required_error: 'Indica la segunda contraseña.', invalid_type_error: 'La segunda contraseña no es válida.' })
+    // Quien consiga el fichero de la clave puede probar contraseñas sin límite (Ciberseguridad).
+    .min(20, 'La segunda contraseña debe tener al menos 20 caracteres.')
+    .max(128, 'La segunda contraseña admite como mucho 128 caracteres.')
+    .refine((s) => !RE_CONTROL.test(s), 'La segunda contraseña no puede contener caracteres de control.')
+    // restic quita los espacios de los extremos: no sería la que se ha guardado.
+    .refine((s) => s === s.trim(), 'La segunda contraseña no puede empezar ni terminar con un espacio.'),
+  etiqueta: z
+    .string({ required_error: 'Indica una etiqueta.', invalid_type_error: 'La etiqueta no es válida.' })
+    .trim()
+    .min(1, 'Indica una etiqueta.')
+    .max(60, 'La etiqueta admite como mucho 60 caracteres.')
+    .refine((s) => !RE_CONTROL.test(s), 'La etiqueta no puede contener caracteres de control.'),
+  actual: actualSchema,
+};
+const MENSAJE_SEGUNDA = 'La petición contiene campos que no corresponden a esta operación.';
+const segundaSchema = z.discriminatedUnion(
+  'operacion',
+  [
+    z.object({ operacion: z.literal('anadir'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
+    z.object({ operacion: z.literal('cambiar'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
+    z.object({ operacion: z.literal('quitar'), actual: actualSchema }).strict(MENSAJE_SEGUNDA),
+  ],
+  { errorMap: () => ({ message: 'Indica la operación: «anadir», «cambiar» o «quitar».' }) },
+);
+
+/** Como los códigos de recuperación: pide la contraseña de la cuenta, y nadie la adivina a base de intentos. */
+const limiteSegunda = rateLimit({ max: 10, windowMs: 15 * 60_000, code: 'rate_limited' });
 
 /** Mensajes de validación: los de zod nunca incluyen aquí el valor recibido de un secreto. */
 function mensajeValidacion(error: z.ZodError): string {
@@ -266,6 +315,63 @@ const ACCION_EN_CURSO: Record<string, string> = {
 };
 
 /**
+ * Deja al host una copia, una comprobación, un ensayo o un kit, lo pida un
+ * administrador o la clave de los agentes (`routes/agentes.ts`), que solo pide las
+ * tres primeras. `solicitadoPor` queda en el fichero que lee el host.
+ */
+export function pedirCopias(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  peticion: Extract<PeticionCopias, { accion: 'copia' | 'comprobar' | 'ensayo' | 'kit' }>,
+  solicitadoPor: string,
+) {
+  // De aquí a escribir la petición no hay ningún `await`: dos peticiones
+  // simultáneas no pueden pasar las dos la comprobación de «ocupadas».
+  const situacion = situacionCopias();
+  if (!situacion.instalada) {
+    return reply.code(409).send({
+      error: 'Las copias externas no están configuradas. Configura el destino en Ajustes → Copias externas.',
+      code: 'copias_no_instaladas',
+    });
+  }
+  if (situacion.estado?.programacion?.activa === false) {
+    // Sin activar, el host no atiende las peticiones: se quedarían pendientes sin más.
+    return reply.code(409).send({
+      error:
+        'Las copias externas están desactivadas y el servidor no atiende las peticiones del panel. ' +
+        'Ejecuta «sudo skyway copias activar» en el servidor.',
+      code: 'copias_desactivadas',
+    });
+  }
+  if (situacion.ocupada) {
+    return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
+  }
+
+  let escrita: ReturnType<typeof escribirPeticion>;
+  try {
+    escrita = escribirPeticion(peticion, solicitadoPor);
+  } catch (err) {
+    req.log.error({ err }, 'No se ha podido escribir la petición de copias externas');
+    return reply.code(500).send({
+      error: 'No se ha podido registrar la petición en la carpeta de copias del servidor.',
+      code: 'peticion_no_registrada',
+    });
+  }
+  const detalle = [
+    `${escrita.id}: ${peticion.accion}`,
+    peticion.accion === 'kit' ? peticion.alcance : null,
+    peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
+    peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
+    ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.web, peticion.documento, peticion.ejecucion] : []),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  audit(req, 'copias_externas_peticion', { type: 'system', id: 'copias-externas', detail: detalle });
+  reply.code(202);
+  return { ok: true, peticion: { id: escrita.id, ...escrita.contenido } };
+}
+
+/**
  * Ajustes → Copias externas. El panel lee lo que escribe el host en
  * `<DATA_DIR>/copias/` y le deja peticiones; nunca ejecuta nada en el
  * servidor (ver `copiasexternas.ts`). Todo es del administrador; descargar el
@@ -287,6 +393,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
             ...e,
             proyectos: e.proyectos.map((p) => ({ ...p, enPanel: enPanel.has(p.id) })),
           })) ?? null,
+        repositorios: repositoriosAdicionales(),
       };
     });
 
@@ -302,7 +409,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         return reply.code(400).send({ error, code: 'peticion_no_valida' });
       }
       const body = parsed.data;
-      let peticion: PeticionCopias;
+      let peticion: Parameters<typeof pedirCopias>[2];
       if (body.accion === 'kit') {
         if (body.alcance === 'proyecto' && !body.proyecto) {
           return reply.code(400).send({ error: 'Indica el proyecto del kit.', code: 'peticion_no_valida' });
@@ -317,64 +424,23 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         }
         peticion = { accion: 'kit', alcance: body.alcance, proyecto: body.proyecto, ejecucion: body.ejecucion };
       } else if (body.accion === 'ensayo') {
-        if (!body.proyecto && !body.buzon && !body.documento) {
+        if (!body.proyecto && !body.buzon && !body.web && !body.documento) {
           return reply
             .code(400)
-            .send({ error: 'Indica el proyecto, el buzón o el documento del ensayo.', code: 'peticion_no_valida' });
+            .send({ error: 'Indica el proyecto, el buzón, la web o el documento del ensayo.', code: 'peticion_no_valida' });
         }
         if (body.proyecto && !getProject(body.proyecto)) {
           return reply.code(404).send({ error: 'El proyecto no existe en el panel.', code: 'proyecto_no_encontrado' });
         }
-        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, documento: body.documento, ejecucion: body.ejecucion };
+        if (body.web && getService(body.web)?.type !== 'git') {
+          return reply.code(404).send({ error: 'No hay ninguna web de repositorio con ese identificador en el panel.', code: 'web_no_encontrada' });
+        }
+        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, web: body.web, documento: body.documento, ejecucion: body.ejecucion };
       } else {
         peticion = { accion: body.accion };
       }
 
-      // De aquí a escribir la petición no hay ningún `await`: dos peticiones
-      // simultáneas no pueden pasar las dos la comprobación de «ocupadas».
-      const situacion = situacionCopias();
-      if (!situacion.instalada) {
-        return reply.code(409).send({
-          error: 'Las copias externas no están configuradas. Configura el destino en Ajustes → Copias externas.',
-          code: 'copias_no_instaladas',
-        });
-      }
-      if (situacion.estado?.programacion?.activa === false) {
-        // Sin activar, el host no atiende las peticiones: se quedarían pendientes sin más.
-        return reply.code(409).send({
-          error:
-            'Las copias externas están desactivadas y el servidor no atiende las peticiones del panel. ' +
-            'Ejecuta «sudo skyway copias activar» en el servidor.',
-          code: 'copias_desactivadas',
-        });
-      }
-      if (situacion.ocupada) {
-        return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
-      }
-
-      const user = currentUser(req);
-      let escrita: ReturnType<typeof escribirPeticion>;
-      try {
-        escrita = escribirPeticion(peticion, user?.email ?? 'desconocido');
-      } catch (err) {
-        req.log.error({ err }, 'No se ha podido escribir la petición de copias externas');
-        return reply.code(500).send({
-          error: 'No se ha podido registrar la petición en la carpeta de copias del servidor.',
-          code: 'peticion_no_registrada',
-        });
-      }
-      const detalle = [
-        `${escrita.id}: ${peticion.accion}`,
-        peticion.accion === 'kit' ? peticion.alcance : null,
-        peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
-        peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
-        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.documento, peticion.ejecucion] : []),
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      audit(req, 'copias_externas_peticion', { type: 'system', id: 'copias-externas', detail: detalle });
-      reply.code(202);
-      return { ok: true, peticion: { id: escrita.id, ...escrita.contenido } };
+      return pedirCopias(req, reply, peticion, currentUser(req)?.email ?? 'desconocido');
     });
 
     /**
@@ -514,6 +580,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         hora: body.hora,
         retencion: body.retencion,
         quitarAviso: body.quitarAviso,
+        borradoCorreo: body.borradoCorreo,
         cifrado: body.avisoUrl !== undefined ? { avisoUrl: cifrarParaHost(clave, body.avisoUrl) } : {},
       };
       const user = currentUser(req);
@@ -533,12 +600,125 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         body.retencion ? `retención ${body.retencion.diarias}/${body.retencion.semanales}/${body.retencion.mensuales}` : null,
         body.avisoUrl !== undefined ? 'vigilante externo configurado' : null,
         body.quitarAviso ? 'vigilante externo retirado' : null,
+        body.borradoCorreo === undefined ? null : `borrado completo del correo eliminado ${body.borradoCorreo ? 'activado' : 'desactivado'}`,
       ]
         .filter(Boolean)
         .join(' · ');
       audit(req, 'copias_externas_ajustes', { type: 'system', id: 'copias-externas', detail: detalle });
       reply.code(202);
       return { ok: true, peticion: { id: escrita.id, accion: 'ajustes' } };
+    });
+
+    /**
+     * Añade, cambia o quita la segunda contraseña de las copias. Solo con la
+     * sesión del navegador y la contraseña de la cuenta (condiciones de
+     * Ciberseguridad): quien la añade puede leer todas las copias. Viaja cifrada
+     * para el host, que no la guarda; cada petición se audita y se avisa.
+     */
+    secured.post(
+      '/api/system/copias-externas/segunda-contrasena',
+      { preHandler: [requireAdmin, requireSession, limiteSegunda] },
+      async (req, reply) => {
+        const parsed = segundaSchema.safeParse(req.body ?? {});
+        if (!parsed.success) return reply.code(400).send({ error: mensajeValidacion(parsed.error), code: 'peticion_no_valida' });
+        const body = parsed.data;
+        const user = currentUser(req)!;
+        if (!(await verifyPasswordAsync(body.actual, user.password_hash))) {
+          audit(req, 'copias_externas_segunda_rechazada', { type: 'system', id: 'copias-externas', detail: 'contraseña de la cuenta incorrecta' });
+          // Nunca 401: el panel lo toma por una sesión caducada y la cierra.
+          return reply.code(400).send({ error: 'La contraseña de tu cuenta no es correcta.', code: 'invalid_password' });
+        }
+        // La cuenta pudo cambiar mientras se verificaba la contraseña.
+        const vigente = getUser(user.id);
+        if (!vigente || vigente.session_epoch !== user.session_epoch) return reply.code(401).send({ error: 'No autenticado' });
+
+        // De aquí a escribir la petición no hay ningún `await` (ver /peticiones).
+        const situacion = situacionCopias();
+        if (!situacion.instalada) {
+          return reply.code(409).send({
+            error: 'Las copias externas no están configuradas. Configura primero el destino.',
+            code: 'copias_no_instaladas',
+          });
+        }
+        const segunda = situacion.estado?.segundaContrasena;
+        if (!segunda) {
+          return reply.code(409).send({
+            error: 'El servidor todavía no admite una segunda contraseña. Actualiza Skyway y vuelve a intentarlo.',
+            code: 'copias_no_preparadas',
+          });
+        }
+        if (body.operacion === 'anadir' ? (segunda.otras ?? 0) > 0 : segunda.otras === 0) {
+          return reply.code(409).send({
+            error:
+              body.operacion === 'anadir'
+                ? 'Las copias ya tienen una segunda contraseña. Cámbiala o quítala.'
+                : 'Las copias no tienen una segunda contraseña.',
+            code: 'segunda_contrasena',
+          });
+        }
+        const clave = leerClavePublicaCopias();
+        if (!clave) return reply.code(409).send({ error: MENSAJE_SIN_RECEPTOR, code: 'copias_no_preparadas' });
+        if (situacion.ocupada) {
+          return reply.code(409).send({ error: mensajeOcupada(situacion), code: 'copias_ocupadas' });
+        }
+
+        const etiqueta = body.operacion === 'quitar' ? null : body.etiqueta;
+        const peticion: PeticionCopias =
+          body.operacion === 'quitar'
+            ? { accion: 'segunda-contrasena', operacion: 'quitar' }
+            : {
+                accion: 'segunda-contrasena',
+                operacion: body.operacion,
+                etiqueta: body.etiqueta,
+                cifrado: { contrasena: cifrarParaHost(clave, body.contrasena) },
+              };
+        let escrita: ReturnType<typeof escribirPeticion>;
+        try {
+          escrita = escribirPeticion(peticion, user.email);
+        } catch (err) {
+          req.log.error({ err: (err as Error).message }, 'No se ha podido escribir la petición de la segunda contraseña de las copias');
+          return reply.code(500).send({
+            error: 'No se ha podido registrar el cambio en la carpeta de copias del servidor.',
+            code: 'peticion_no_registrada',
+          });
+        }
+        audit(req, 'copias_externas_segunda_contrasena', {
+          type: 'system',
+          id: 'copias-externas',
+          detail: [`${escrita.id}: ${body.operacion === 'anadir' ? 'añadir' : body.operacion}`, etiqueta && `etiqueta «${etiqueta}»`]
+            .filter(Boolean)
+            .join(' · '),
+        });
+        avisarSegundaContrasena(body.operacion, user.email, etiqueta);
+        reply.code(202);
+        return { ok: true, peticion: { id: escrita.id, accion: 'segunda-contrasena', operacion: body.operacion } };
+      },
+    );
+
+    /**
+     * Repositorios que la copia diaria guarda además de los que se despliegan.
+     * Exige sesión de navegador (condición de Ciberseguridad): decide qué código
+     * de la empresa sale del servidor.
+     */
+    secured.put('/api/system/copias-externas/repositorios', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const parsed = z.object({ repositorios: repositoriosSchema }).strict().safeParse(req.body ?? {});
+      if (!parsed.success) return reply.code(400).send({ error: mensajeValidacion(parsed.error), code: 'repositorios_no_validos' });
+      const { repositorios } = parsed.data;
+      const anteriores = repositoriosAdicionales();
+      const tenia = new Set(anteriores.map((r) => r.toLowerCase()));
+      // Solo los nuevos: con GitHub caído, uno que ya estaba no impide quitar otro.
+      for (const r of repositorios.filter((x) => !tenia.has(x.toLowerCase()))) {
+        const motivo = await comprobarAccesoOperador(r);
+        if (motivo) return reply.code(400).send({ error: `${r}: ${motivo}`, code: 'repositorio_sin_acceso' });
+      }
+      guardarRepositoriosAdicionales(repositorios);
+      const quedan = new Set(repositorios.map((r) => r.toLowerCase()));
+      const detalle = [
+        ...repositorios.filter((r) => !tenia.has(r.toLowerCase())).map((r) => `añadido ${r}`),
+        ...anteriores.filter((r) => !quedan.has(r.toLowerCase())).map((r) => `quitado ${r}`),
+      ].join(' · ');
+      if (detalle) audit(req, 'copias_externas_repositorios', { type: 'system', id: 'copias-externas', detail: detalle });
+      return { ok: true, repositorios };
     });
 
     /**

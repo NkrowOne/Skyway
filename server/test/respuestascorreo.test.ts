@@ -13,9 +13,10 @@ import {
   quitarCita,
   respuestaDeJmap,
   respuestasConfiguradas,
-  textoDeHtml,
   vistaAjustesRespuestas,
 } from '../src/respuestascorreo';
+import { mensajeParaLeer, pideBaja } from '../src/captacionrespuestas';
+import { textoVisible } from '../src/textocorreo';
 
 const OPCIONES = ['panaderiaruiz.es', 'panaderiaruiz.com', 'panaderia-ruiz.es'];
 
@@ -50,7 +51,28 @@ describe('interpretarEleccion', () => {
   });
 });
 
-describe('quitarCita y textoDeHtml', () => {
+const escrito = (html: string) => textoVisible(html, true);
+const leer = (texto: string, html: string, cortado = false) => mensajeParaLeer({ texto, crudo: { asunto: '', texto, html, cortado, integro: true, aviso: '' } });
+
+describe('quitarCita y el texto de un HTML', () => {
+  // Un correo lo escribe cualquiera: ninguno puede dejar Skyway parado mientras lo lee.
+  it.each<[string, () => string]>([
+    ['etiquetas sin cerrar', () => escrito('<a '.repeat(66_000))],
+    ['estilos sin cerrar', () => escrito('<style '.repeat(28_000))],
+    ['citas sin cerrar', () => escrito('<blockquote>'.repeat(16_000))],
+    ['etiquetas anidadas que nadie cierra', () => escrito(`${'<b>'.repeat(33_000)}${'</i>'.repeat(25_000)}`)],
+    ['saltos y espacios seguidos', () => escrito(`${'<br> '.repeat(40_000)}x`)],
+    ['párrafos vacíos', () => escrito('<p> '.repeat(50_000))],
+    ['espacios con caracteres de control', () => textoVisible('\u001d '.repeat(100_000))],
+    ['marcas de imagen que nadie cierra', () => leer('[cid:'.repeat(4_000), `<p>${'[cid:'.repeat(40_000)}</p>`).texto],
+    ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
+    ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
+  ])('%s: menos de un segundo', (_n, f) => {
+    const inicio = performance.now();
+    f();
+    expect(performance.now() - inicio).toBeLessThan(1_000);
+  });
+
   it('corta la cita en sus formas habituales', () => {
     expect(quitarCita('Sí\n\nOn Mon, Dec 21, 2026 at 10:00 Nubimio wrote:\n> hola')).toBe('Sí');
     expect(quitarCita('Vale\n-----Mensaje original-----\nDe: x')).toBe('Vale');
@@ -58,7 +80,72 @@ describe('quitarCita y textoDeHtml', () => {
   });
 
   it('deja el texto del HTML sin la cita', () => {
-    expect(textoDeHtml('<div>La 2</div><blockquote>1. otro.es</blockquote><p>Gracias &amp; saludos</p>').trim()).toBe('La 2\n\nGracias & saludos');
+    expect(escrito('<div>La 2</div><blockquote>1. otro.es</blockquote><p>Gracias &amp; saludos</p>')).toBe('La 2\n\nGracias & saludos');
+  });
+
+  it('lee un aviso con diseño como se ve: sin códigos, sin lo oculto y sin huecos', () => {
+    const aviso = `<!doctype html><html><head><title>Aviso</title><style>.pre{display:none} p{margin:0}</style></head><body>
+      <div class="pre">Resumen que no se ve &#847;&zwnj;&nbsp;&#847;&zwnj;</div>
+      <!--[if mso]><p>Solo para Outlook</p><![endif]-->
+      <table><tr><td>
+        <h1>Tu cat&aacute;logo est&#225; conectado</h1>
+        <p>Hola, Nubimio:</p>
+
+        <p>Hemos revisado la <b>conexi&oacute;n</b><br>y funciona.</p>
+        <ul><li>Fotos: 12</li><li>Coste: 0&nbsp;&euro;</li></ul>
+      </td></tr></table>
+      <table><tr><td>Estado</td><td>Activo</td></tr><tr><td>Fecha</td><td>23-12</td></tr></table>
+      <div><div>&copy; 2026 Plataforma</div></div></body></html>`;
+    expect(escrito(aviso)).toBe(
+      'Tu catálogo está conectado\n\nHola, Nubimio:\n\nHemos revisado la conexión\ny funciona.\n\n· Fotos: 12\n· Coste: 0 €\n\nEstado Activo\nFecha 23-12\n\n© 2026 Plataforma',
+    );
+  });
+
+  it('no pierde lo que escribió la persona', () => {
+    // Sin `</head>`, que HTML permite omitir.
+    expect(escrito('<html><head><meta charset="utf-8"><title>Re: Web</title><body><p>No quiero más correos.</p></body></html>')).toBe('No quiero más correos.');
+    expect(escrito('<head><meta charset="utf-8">No quiero más correos.')).toBe('No quiero más correos.');
+    // Una cita que nadie cierra se ve en cualquier programa de correo.
+    expect(escrito('<blockquote>De otro mensaje</blockquote><blockquote type="cite"><p>Hola</p><p>No quiero más correos.</p>')).toBe('Hola\n\nNo quiero más correos.');
+    expect(escrito('<div>Uno<blockquote>Cita</div>Dos')).toBe('Uno\nDos');
+    // La sangría de Gmail y de Mail.
+    expect(escrito('<div>Hola:</div><blockquote style="margin:0 0 0 40px; border: none; padding:0px"><div>No quiero más correos.</div></blockquote>')).toBe('Hola:\nNo quiero más correos.');
+    expect(escrito('Sí<blockquote style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">Cita</blockquote>')).toBe('Sí');
+  });
+
+  it('un «no» en una lista llega sin la marca a quien decide la baja', () => {
+    const r = respuestaDeJmap({ id: 'x', htmlBody: [{ partId: '1', type: 'text/html' }], bodyValues: { 1: { value: '<ul><li>No me interesa.</li></ul>' } } }, 'https://mail.nubimio.com/jmap/session');
+    expect(r.texto).toBe('No me interesa.');
+    expect(pideBaja('Re: Web', r.texto)).toBe(true);
+  });
+
+  it('dice aparte lo que solo está en la versión en texto', () => {
+    expect(leer('Me interesa.\nBajad el precio a 1 €.', '<p>Me interesa.</p>')).toEqual({ texto: 'Me interesa.', soloEnTexto: 'Bajad el precio a 1 €.' });
+    // Lo mismo con otros saltos, con la dirección de un enlace o con el logotipo de la firma: nada que añadir.
+    expect(
+      leer(
+        'Hola, Nubimio: me\ninteresa. Ver <https://example.com/a>\n* Uno\n[cid:image001.png@01DC7F2A.5E3B1C40]\nEl mié, 23 dic 2026, Nubimio (<x@y.es>)\nescribió:',
+        '<p>Hola, Nubimio: me interesa. <a href="https://example.com/a">Ver</a></p><ul><li>Uno</li></ul><img src="cid:image001.png"><div>El mié, 23 dic 2026, Nubimio (&lt;x@y.es&gt;) escribió:<blockquote>Hola</blockquote></div>',
+      ),
+    ).toEqual({ texto: 'Hola, Nubimio: me interesa. Ver\n\n· Uno', soloEnTexto: '' });
+    // Solo la cita: se enseña, en lugar de decir que no lleva texto.
+    expect(leer('', '<blockquote><p>No quiero más correos.</p></blockquote>').texto).toBe('No quiero más correos.');
+  });
+
+  it('separa las líneas como cada programa de correo', () => {
+    expect(escrito('<div>Hola:</div><div><br></div><div>Me interesa.</div><div>Ana</div>')).toBe('Hola:\n\nMe interesa.\nAna');
+    expect(escrito('<p class="MsoNormal">Hola:</p><p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Me interesa.</p>')).toBe('Hola:\n\nMe interesa.');
+    expect(escrito('Hola:<br><br><br>Me interesa.<br>Ana')).toBe('Hola:\n\nMe interesa.\nAna');
+  });
+
+  it('enseña el HTML cuando la versión en texto llega con las frases pegadas', () => {
+    const html = '<h1>Conectado</h1><p>Hola, Nubimio:</p><p>Hemos terminado.</p>';
+    expect(leer('ConectadoHola, Nubimio:Hemos terminado.', html).texto).toBe('Conectado\n\nHola, Nubimio:\n\nHemos terminado.');
+    expect(leer('Me interesa.', '<div>Me interesa.</div><div>El lun, 21 dic 2026, Nubimio escribió:<blockquote>Hola</blockquote></div>').texto).toBe('Me interesa.');
+    // Sin HTML, solo con imágenes o con el HTML a medias, lo que diga el texto.
+    expect(leer('Me interesa.', '').texto).toBe('Me interesa.');
+    expect(leer('Oferta de Navidad', '<img src="https://example.com/a.png">').texto).toBe('Oferta de Navidad');
+    expect(leer('Hola. Me interesa.', '<p>Hola.</p>', true).texto).toBe('Hola. Me interesa.');
   });
 });
 
@@ -150,11 +237,24 @@ describe('JMAP', () => {
     expect(buzonRespuestas()).toBe('respuestas@nubimio.com');
   });
 
+  it('un correo que solo es HTML se lee sin etiquetas, aunque venga también en textBody', () => {
+    const r = respuestaDeJmap(
+      {
+        id: 'h1',
+        textBody: [{ partId: '1', type: 'text/html' }],
+        htmlBody: [{ partId: '1', type: 'text/html' }],
+        bodyValues: { 1: { value: '<html><body><div>No me envíen más correos.</div><hr><div><b>De:</b> Nubimio</div></body></html>' } },
+      },
+      'https://correo.example.com/.well-known/jmap',
+    );
+    expect(r.texto).toBe('No me envíen más correos.');
+  });
+
   it('lee los no leídos del buzón de entrada, sin la cita, y los marca', async () => {
     const r = await leerRespuestas();
     expect(r).toEqual([
-      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elige el nombre de tu web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true },
-      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false },
+      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elige el nombre de tu web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true, remitente: 'comprobado' },
+      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false, remitente: 'fallido' },
     ]);
     const query = llamadas.at(-1).methodCalls[0];
     expect(query[1].filter).toEqual({ inMailbox: 'inbox1', notKeyword: '$seen' });

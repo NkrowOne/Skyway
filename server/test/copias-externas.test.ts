@@ -21,19 +21,21 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
-import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
+import { ALERTA_COPIAS_ATRASADAS, ALERTA_COPIAS_COBERTURA, ALERTA_COPIAS_CONTRASENA, ALERTA_COPIAS_FALLIDAS, comprobarCopiasExternas } from '../src/copiasexternas';
 import {
   closeDb,
   createProject,
   createUser,
   createWorkspaceRow,
   getUserByEmail,
+  createService,
   initDb,
   insertApiToken,
   listAlerts,
   listAudit,
   resolveAlert,
   setUserProjects,
+  setSetting,
 } from '../src/db';
 import type { ProjectRow, UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -421,6 +423,20 @@ describe('peticiones al servidor', () => {
     expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain('ensayo · DOC20260004 · 20261222-120000');
   });
 
+  it('pide arrancar una web desde la copia, solo si es un servicio de repositorio del panel', async () => {
+    instalar();
+    const web = createService(proyecto.id, 'Web', 'web', 'git', { repoUrl: 'acme/web', branch: 'main', port: 3000, domains: [], webhookSecret: '' });
+    const base = createService(proyecto.id, 'Base', 'base', 'database', { template: 'postgres', version: '16' });
+    const r = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', web: web.id });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject({ accion: 'ensayo', web: web.id });
+    expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain(`ensayo · ${web.id}`);
+    for (const id of [base.id, 'svc_0123456789abcdef']) {
+      const otra = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', web: id });
+      expect(otra.json.code, id).toBe('web_no_encontrada');
+    }
+  });
+
   it('un ensayo sin nada que ensayar o con un valor que no es válido se rechaza', async () => {
     instalar();
     for (const cuerpo of [
@@ -429,6 +445,7 @@ describe('peticiones al servidor', () => {
       { buzon: 'a@b.es; rm -rf /' },
       { buzon: 'Soporte@acme.es' },
       { proyecto: 'todos' },
+      { web: 'svc_x; rm -rf /' },
       { documento: 'DOC2026' },
       { documento: '../documentos.key' },
       { buzon: 'a@acme.es', alcance: 'todo' },
@@ -681,6 +698,9 @@ describe('kit', () => {
 describe('configuración del destino y ajustes', () => {
   const CONFIG = `${RUTA}/configuracion`;
   const AJUSTES = `${RUTA}/ajustes`;
+  const SEGUNDA = `${RUTA}/segunda-contrasena`;
+  /** La contraseña de la cuenta de la administración. */
+  const CUENTA = 'contraseña1';
   let privada: crypto.KeyObject;
   let publicaPem = '';
 
@@ -1026,6 +1046,108 @@ describe('configuración del destino y ajustes', () => {
     r = await call('POST', AJUSTES, admin(), { quitarAviso: true });
     expect(r.status, r.raw.toString()).toBe(202);
     expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', quitarAviso: true, cifrado: {} });
+
+    fs.rmSync(carpeta('peticiones'), { recursive: true });
+    expect((await call('POST', AJUSTES, admin(), { borradoCorreo: 'true' })).status).toBe(400);
+    r = await call('POST', AJUSTES, admin(), { borradoCorreo: false });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', borradoCorreo: false, cifrado: {} });
+    expect(listAudit({ action: 'copias_externas_ajustes' })[0].detail).toContain('borrado completo del correo eliminado desactivado');
+  });
+
+  it('segunda contraseña: la añade una sesión con la contraseña de la cuenta, cifrada, auditada y con aviso', async () => {
+    const nueva = 'segunda-contraseña-ñ-€-2026-larga';
+    const cuerpo = { operacion: 'anadir', etiqueta: '  Caja fuerte ', contrasena: nueva, actual: CUENTA };
+    const con = (segundaContrasena: unknown) => {
+      fs.rmSync(carpeta('peticiones'), { recursive: true, force: true });
+      preparar(estadoEjemplo({ segundaContrasena }));
+    };
+
+    // Con unas herramientas del servidor anteriores no se puede.
+    preparar(estadoEjemplo());
+    let r = await call('POST', SEGUNDA, admin(), cuerpo);
+    expect([r.status, r.json.code]).toEqual([409, 'copias_no_preparadas']);
+
+    con({ otras: 0, etiqueta: null, desde: null });
+    expect((await call('GET', RUTA, admin())).json.estado.segundaContrasena).toEqual({ otras: 0, etiqueta: null, desde: null });
+    r = await call('POST', SEGUNDA, admin(), { ...cuerpo, actual: 'otra-contraseña' });
+    expect([r.status, r.json.code]).toEqual([400, 'invalid_password']);
+    expect(listAudit({ action: 'copias_externas_segunda_rechazada' })).toHaveLength(1);
+    expect(peticiones()).toEqual([]);
+    expect(listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA)).toEqual([]);
+
+    r = await call('POST', SEGUNDA, admin(), cuerpo);
+    expect(r.status, r.raw.toString()).toBe(202);
+    const id = peticiones()[0].replace(/\.json$/, '');
+    expect(r.json).toEqual({ ok: true, peticion: { id, accion: 'segunda-contrasena', operacion: 'anadir' } });
+    const crudo = fs.readFileSync(carpeta('peticiones', `${id}.json`), 'utf8');
+    const p = JSON.parse(crudo);
+    expect(p).toMatchObject({ formato: 1, accion: 'segunda-contrasena', operacion: 'anadir', etiqueta: 'Caja fuerte', solicitadoPor: 'admin@example.com' });
+    expect(descifrar(p.cifrado.contrasena)).toBe(nueva);
+    expect(listAudit({ action: 'copias_externas_segunda_contrasena' })[0].detail).toBe(`${id}: añadir · etiqueta «Caja fuerte»`);
+    const aviso = listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA);
+    expect(aviso).toHaveLength(1);
+    expect(aviso[0]).toMatchObject({ severity: 'warning', project_id: null });
+    expect(aviso[0].message).toBe('admin@example.com ha pedido añadir la segunda contraseña de las copias externas («Caja fuerte»).');
+    // Ni la segunda ni la de la cuenta quedan en claro en ningún sitio.
+    for (const texto of [crudo, r.raw.toString(), JSON.stringify(listAudit({})), JSON.stringify(aviso)]) sinSecretos(texto, [nueva, CUENTA]);
+
+    // Una a la vez; y con una puesta no se añade otra: se cambia o se quita.
+    expect((await call('POST', SEGUNDA, admin(), cuerpo)).json.code).toBe('copias_ocupadas');
+    con({ otras: 1, etiqueta: 'Caja fuerte', desde: iso(Date.now()) });
+    expect((await call('POST', SEGUNDA, admin(), cuerpo)).json.code).toBe('segunda_contrasena');
+    expect((await call('POST', SEGUNDA, admin(), { ...cuerpo, operacion: 'cambiar' })).status).toBe(202);
+    con({ otras: 1, etiqueta: 'Caja fuerte', desde: iso(Date.now()) });
+    expect((await call('POST', SEGUNDA, admin(), { operacion: 'quitar', actual: CUENTA })).status).toBe(202);
+    const quitar = unicaPeticion();
+    expect(quitar).toMatchObject({ accion: 'segunda-contrasena', operacion: 'quitar' });
+    expect(quitar.cifrado).toBeUndefined();
+    expect(listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA)).toHaveLength(3);
+    con({ otras: 0, etiqueta: null, desde: null });
+    expect((await call('POST', SEGUNDA, admin(), { operacion: 'quitar', actual: CUENTA })).json.code).toBe('segunda_contrasena');
+  });
+
+  it('segunda contraseña: ni un token ni un cuerpo no válido la cambian, y los intentos tienen límite', async () => {
+    preparar(estadoEjemplo({ segundaContrasena: { otras: 0, etiqueta: null, desde: null } }));
+    const cuerpo = { operacion: 'anadir', etiqueta: 'Caja fuerte', contrasena: 'segunda-contrasena-de-prueba', actual: CUENTA };
+    const conToken = await call('POST', SEGUNDA, adminBearer, cuerpo);
+    expect(conToken.status).toBe(403);
+    expect(conToken.json.error).toMatch(/sesión de navegador/);
+    expect((await call('POST', SEGUNDA, ownerA, cuerpo)).status).toBe(403);
+    // El límite es de cada cuenta: con una propia no depende de las demás pruebas.
+    const sesion = async (email: string): Promise<Record<string, string>> => {
+      createUser(email, hashPassword(CUENTA), 'admin', null);
+      const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: SAME_ORIGIN, payload: { email, password: CUENTA } });
+      expect(r.statusCode, r.body).toBe(200);
+      return { cookie: String(r.headers['set-cookie']).split(';')[0], ...SAME_ORIGIN };
+    };
+    let quien = await sesion('admin2@example.com');
+    for (const [cambio, mensaje] of [
+      [{ contrasena: 'diecinueve-letras-x' }, /al menos 20/],
+      [{ contrasena: ' segunda-contrasena-de-prueba' }, /espacio/],
+      [{ contrasena: 'segunda-contrasena\nde-prueba' }, /caracteres de control/],
+      [{ contrasena: 'x'.repeat(129) }, /128/],
+      [{ etiqueta: '  ' }, /etiqueta/],
+      [{ etiqueta: 'x'.repeat(61) }, /60/],
+      [{ actual: undefined }, /contraseña de tu cuenta/],
+      [{ operacion: 'quitar' }, /no corresponden/],
+      [{ operacion: 'otra' }, /«anadir», «cambiar» o «quitar»/],
+    ] as [Record<string, unknown>, RegExp][]) {
+      const r = await call('POST', SEGUNDA, quien, { ...cuerpo, ...cambio });
+      expect(r.status, JSON.stringify(cambio)).toBe(400);
+      expect(r.json.error).toMatch(mensaje);
+      sinSecretos(r.raw.toString(), ['diecinueve-letras-x', 'segunda-contrasena']);
+    }
+    expect(peticiones()).toEqual([]);
+    quien = await sesion('admin3@example.com');
+    let ultimo = 0;
+    let intentos = 0;
+    while (ultimo !== 429 && intentos < 20) {
+      ultimo = (await call('POST', SEGUNDA, quien, { ...cuerpo, actual: `mala-${intentos}` })).status;
+      intentos++;
+    }
+    expect([ultimo, intentos]).toEqual([429, 11]);
+    expect(peticiones()).toEqual([]);
   });
 
   it('el estado nuevo del host se lee: proveedor, región, retención, vigilante y contraseña', async () => {
@@ -1050,6 +1172,22 @@ describe('configuración del destino y ajustes', () => {
     expect(e.destino).toMatchObject({ proveedor: null, bucket: 'b' });
     expect(e.avisoExterno).toBeNull();
     expect(e.contrasenaGuardada).toBeNull();
+  });
+
+  it('las copias de cada hora, de Skyway y del correo, se leen por separado', async () => {
+    const skyway = { id: '20261013-092000', fin: iso(Date.now() - H), resultado: 'correcta', detalle: '1,2 MB nuevos, en 9 s' };
+    const correo = { id: '20261013-092010', fin: iso(Date.now() - H), resultado: 'fallida', detalle: 'No queda espacio' };
+    preparar(estadoEjemplo({ ultimaHoraria: skyway, ultimaHorariaCorreo: { ...correo, fallosSeguidos: 1 } }));
+    const { estado } = (await call('GET', RUTA, admin())).json;
+    expect(estado.ultimaHoraria).toEqual(skyway);
+    expect(estado.ultimaHorariaCorreo).toEqual(correo);
+    expect(estado.sinCopias).toBeNull();
+  });
+
+  it('en un servidor en espera, dice desde cuándo y por qué no hace copias', async () => {
+    const sinCopias = { desde: iso(Date.now() - H), motivo: 'Este servidor está en espera: no se hacen copias.' };
+    preparar(estadoEjemplo({ sinCopias }));
+    expect((await call('GET', RUTA, admin())).json.estado.sinCopias).toEqual(sinCopias);
   });
 });
 
@@ -1206,5 +1344,72 @@ describe('avisos de copias atrasadas o fallidas', () => {
     comprobarCopiasExternas(new Date(t0));
     expect(abiertas(ALERTA_COPIAS_FALLIDAS)).toEqual([]);
     expect(todas(ALERTA_COPIAS_FALLIDAS)).toHaveLength(2);
+  });
+});
+
+describe('cobertura independiente de copias de correo y restauración', () => {
+  const ahora = Date.parse('2026-12-25T10:00:00Z');
+  const abiertasCobertura = () => listAlerts({ openOnly: true, limit: 200 }).filter(a => a.type === ALERTA_COPIAS_COBERTURA);
+  const abiertasTitulo = (titulo: string) => abiertasCobertura().filter(a => a.title === titulo);
+  const correo = 'No consta una copia horaria reciente del correo';
+  const restore = 'Prueba de restauración mensual sin evidencia reciente';
+  const reloj = 'Reloj o marcas de cobertura de copias no verificables';
+  const falla = 'Última prueba de restauración fallida';
+  beforeEach(() => {
+    for (const a of abiertasCobertura()) resolveAlert(a.id);
+    for (const k of ['correoHorariaObservada','avisoAtrasoCorreoHoraria','correoHorariaDesde','avisoAtrasoRestauracion','restauracionDesde','relojCobertura','pruebaRestauracionFallida']) {
+      setSetting('copiasExternas.'+k,null);
+    }
+  });
+  const con = (cambios: Record<string,unknown>, t=ahora) => estadoEjemplo({
+    programacion:{activa:true,horaria:true},
+    ultimaHoraria:{id:'20261225-090000',fin:iso(t-H),resultado:'correcta'},
+    ...cambios,
+  },t);
+  it('Skyway al día no prueba el correo; sin historia no avisa, con marca perdida alerta y se recupera',()=>{
+    escribir('estado.json',con({ultimaHorariaCorreo:null}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+    escribir('estado.json',con({ultimaHorariaCorreo:{id:'20261225-060000',fin:iso(ahora-4*H),resultado:'correcta'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    fs.rmSync(path.join(carpeta(),'estado.json'));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    escribir('estado.json',con({ultimaHorariaCorreo:null}));
+    comprobarCopiasExternas(new Date(ahora+H));
+    expect(abiertasTitulo(correo)).toHaveLength(1);
+    escribir('estado.json',con({ultimaHorariaCorreo:{id:'20261225-100000',fin:iso(ahora),resultado:'correcta'}}));
+    comprobarCopiasExternas(new Date(ahora+H));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+    escribir('estado.json',con({ultimaHorariaCorreo:null,sinCopias:{desde:iso(ahora),motivo:'Pausa deliberada'}},ahora+10*H));
+    comprobarCopiasExternas(new Date(ahora+10*H));
+    expect(abiertasTitulo(correo)).toHaveLength(0);
+  });
+  it('sin prueba al principio no alerta; después de 35 días sí, y una nueva prueba cierra el atraso',()=>{
+    for (const dias of [0,34,36]) {
+      const t=ahora+dias*24*H;
+      escribir('estado.json',con({ultimaPruebaRestauracion:null},t));
+      comprobarCopiasExternas(new Date(t));
+      expect(abiertasTitulo(restore)).toHaveLength(dias>35?1:0);
+    }
+    const t=ahora+36*24*H;
+    escribir('estado.json',con({},t));
+    comprobarCopiasExternas(new Date(t));
+    expect(abiertasTitulo(restore)).toHaveLength(0);
+  });
+  it('el resultado de una prueba fallida es alerta propia y fecha futura no se toma por evidencia sana',()=>{
+    escribir('estado.json',con({ultimaPruebaRestauracion:{fecha:iso(ahora-H),resultado:'fallida',ejecucion:'20261225-090000'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(falla)).toHaveLength(1);
+    escribir('estado.json',con({ultimaPruebaRestauracion:{fecha:iso(ahora+H),resultado:'correcta',ejecucion:'20261225-110000'}}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(reloj)).toHaveLength(1);
+    expect(abiertasTitulo(falla)).toHaveLength(1);
+    escribir('estado.json',con({}));
+    comprobarCopiasExternas(new Date(ahora));
+    expect(abiertasTitulo(reloj)).toHaveLength(0);
+    expect(abiertasTitulo(falla)).toHaveLength(0);
   });
 });

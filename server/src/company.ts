@@ -50,6 +50,43 @@ export function getStripeKeyMode(): 'test' | 'live' | 'unknown' | null {
   return /^(sk|rk)_live_/.test(clave) ? 'live' : 'unknown';
 }
 
+/** Cuentas que pueden pagar con la tarjeta de prueba mientras la clave es de pruebas. Vacía de fábrica. */
+export function getStripeTestAccounts(): string[] {
+  const ids = safeParse<{ ids?: unknown }>(getSetting('stripeTestAccounts'), {}).ids;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+}
+
+export function setStripeTestAccounts(ids: string[]): void {
+  setSetting('stripeTestAccounts', ids.length ? JSON.stringify({ ids: [...new Set(ids)] }) : null);
+}
+
+/**
+ * ¿Vale un cobro de Stripe para esta cuenta? Con la clave de pruebas, cualquiera
+ * puede «pagar» con la tarjeta pública 4242…: solo se admite en las cuentas de
+ * prueba. De lo contrario, un cliente activaría sus servicios sin pagar.
+ */
+export function stripeAdmiteCuenta(workspaceId: string | null): boolean {
+  return getStripeKeyMode() !== 'test' || (!!workspaceId && getStripeTestAccounts().includes(workspaceId));
+}
+
+/**
+ * ¿Se ofrece pagar con tarjeta? Con una cuenta (o `null` si todavía no la hay),
+ * para esa cuenta; sin argumento, si se ofrece a alguna.
+ */
+export function stripeDisponible(workspaceId?: string | null): boolean {
+  if (!getStripeSecretKey()) return false;
+  if (workspaceId === undefined) return getStripeKeyMode() !== 'test' || getStripeTestAccounts().length > 0;
+  return stripeAdmiteCuenta(workspaceId);
+}
+
+/**
+ * ¿El aviso es del mismo modo que la clave guardada? Sin el dato no se puede
+ * saber y no se admite: Stripe lo envía siempre.
+ */
+export function esDelModoDeStripe(livemode: unknown): boolean {
+  return livemode === (getStripeKeyMode() !== 'test');
+}
+
 export function getStripeWebhookSecret(): string | null {
   return leerSecreto('stripeWebhookSecret');
 }

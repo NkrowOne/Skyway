@@ -417,9 +417,10 @@ export default function ServiceDrawer({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 flex min-w-0 gap-x-3 font-mono text-xs text-subtle">
-                {subtitle.map((parte, i) => (
-                  <span key={parte} className={i === 0 ? 'min-w-0 truncate' : 'shrink-0 whitespace-nowrap'}>
+              {/* Si no caben en una línea bajan a la siguiente; una rama o un host muy largos se recortan. */}
+              <p className="mt-0.5 flex min-w-0 flex-wrap gap-x-3 font-mono text-xs text-subtle">
+                {subtitle.map((parte) => (
+                  <span key={parte} title={parte} className="max-w-full truncate">
                     {parte}
                   </span>
                 ))}

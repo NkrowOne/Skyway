@@ -2,8 +2,8 @@
  * Captación: las oportunidades y las bajas de la herramienta de prospección
  * de Nubimio. El modelo de seguridad de su clave está en `captacionauth.ts`.
  *
- * - `/api/captacion/*`: la herramienta, con su clave `skc_`, o un
- *   administrador (sesión o token). Solo crear, cambiar y leer oportunidades,
+ * - `/api/captacion/*`: la herramienta, con su clave `skc_` o la `ska_` de su
+ *   sesión (`agentesauth.ts`), o un administrador (sesión o token). Solo crear, cambiar y leer oportunidades,
  *   registrar una baja y preguntar si algo está de baja.
  * - `/api/captacion/respuestas`: qué han contestado los negocios y los clientes,
  *   sin datos personales. Solo con una clave que tenga ese permiso.
@@ -16,8 +16,10 @@
  *   navegador.
  *
  * Una baja es definitiva: no hay ruta para quitarla ni para listarlas, y una
- * oportunidad de baja solo puede quedar «descartada».
+ * oportunidad de baja solo puede quedar «descartada». Y un negocio que ya ha
+ * recibido su propuesta no vuelve a una fase anterior: recibiría otra.
  */
+import { createHash } from 'node:crypto';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
@@ -30,22 +32,24 @@ import {
   hashCaptacion,
 } from '../captacionauth';
 import { motivosDeBaja, normalizarCorreo, normalizarDominio, registrarBaja } from '../captacionbajas';
+import { rebotesDesde, rebotesTick } from '../captacionrebotes';
 import { MAX_BUZONES, crearPresupuestoDeOportunidad, embudoCaptacion } from '../captacioncircuito';
 import {
-  USOS_BUZON,
+  asignarNegocio,
   atenderRespuesta,
   conectarBuzon,
   correosDe,
   filaRespuesta,
   filasRespuestas,
   marcarRespuestaBaja,
+  mensajeParaLeer,
   quitarBuzon,
   registrarBajaDe,
   respuestasCaptacionTick,
   vistaBuzones,
+  vistaBuzonesConEnvio,
   vistaSegura,
   type SinRevocar,
-  type UsoBuzon,
 } from '../captacionrespuestas';
 import {
   CaptacionKeyRow,
@@ -61,12 +65,17 @@ import {
   revokeCaptacionKey,
   listProducts,
 } from '../db';
+import { LecturaError, exigirNoReservado } from '../correoagentes';
 import { estadoIaInterna } from '../iainterna';
 import { rateLimit } from '../ratelimit';
+import { comprobarDominios } from '../registrador';
 import { RespuestasError } from '../respuestascorreo';
-import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
+import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, vistaDeRespuesta } from '../respuestamarca';
+import { contestarRespuesta } from '../respuestasenvio';
+import { pidePresupuesto, prepararPresupuesto, presupuestoPorAprobar } from '../presupuestointeresado';
 import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
 import { importesDesconocidos, respuestasIaTick, textoInicial } from '../respuestasia';
+import { listaDelPanel, muestraInteres, otrasDelNegocio, propuestaDe, respuestasDelPanel, textoSugerido, vistaDelPanel } from '../respuestaspanel';
 import { ConexionRespuestasError } from '../respuestasmailway';
 import { negocioErrorHandler, parseBody } from './quotes';
 
@@ -79,7 +88,7 @@ const MAX_CLAVES_VIVAS = 3;
 const DIA_MS = 86_400_000;
 
 /** Como el `crearSlug` de la herramienta: a-z, 0-9 y guiones, hasta 40. */
-const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /** Para la actividad: qué credenciales siguen activas en Mailway. */
 function avisoSinRevocar(cuales: SinRevocar[]): string {
@@ -87,11 +96,26 @@ function avisoSinRevocar(cuales: SinRevocar[]): string {
   return nombres.length ? ` · sin revocar en Mailway: ${nombres.join(' y ')}` : '';
 }
 
-const usoSchema = z.enum(USOS_BUZON as [UsoBuzon, ...UsoBuzon[]]);
+const usoLeidoSchema = z.enum(['captacion', 'soporte', 'clientes', 'envio']);
 const correo = z.string().trim().min(3).max(254);
 const dominio = z.string().trim().min(1).max(300);
 const listaCorreos = z.array(correo).max(20).optional();
 const listaDominios = z.array(dominio).max(20).optional();
+
+/**
+ * Identifica el contenido de la ficha. Quien la guarda dice cuál había leído: si otra persona la ha cambiado
+ * entretanto, se le rechaza en lugar de borrar ese cambio (una nota, o que ya se le ha escrito). No sirve
+ * `updated_at`: también cambia al apuntar que respondió, que no toca la ficha.
+ */
+function versionFicha(o: CaptacionOportunidadRow): string {
+  return createHash('sha256').update(JSON.stringify([o.id_fuente, o.nombre, o.estado, o.no_contactar, o.datos])).digest('hex').slice(0, 16);
+}
+
+/** Un negocio recibe un solo correo: la ficha de uno al que ya se ha escrito no vuelve a una fase anterior. */
+function retrocede(o: CaptacionOportunidadRow, estado: string): boolean {
+  if (o.estado === 'aceptada' && estado === 'presentada') return true;
+  return o.presentada_at !== null && (estado === 'nueva' || estado === 'maqueta');
+}
 
 function vista(o: CaptacionOportunidadRow) {
   return {
@@ -105,6 +129,7 @@ function vista(o: CaptacionOportunidadRow) {
     actualizada: new Date(o.updated_at).toISOString(),
     presentada: o.presentada_at ? new Date(o.presentada_at).toISOString() : null,
     respondio: o.respondio_at ? new Date(o.respondio_at).toISOString() : null,
+    version: versionFicha(o),
   };
 }
 
@@ -122,9 +147,9 @@ function vistaClave(k: CaptacionKeyRow) {
   };
 }
 
-/** La clave de la herramienta o un administrador; la clave ya pasó por la lista cerrada en `app.ts`. */
-async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
-  if (req.captacion) return;
+/** La clave de la herramienta, la de los agentes o un administrador; las claves ya pasaron por su lista cerrada en `app.ts`. */
+export async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
+  if (req.captacion || req.agente) return;
   return requireAdmin(req, reply);
 }
 
@@ -136,7 +161,7 @@ async function puedeLeerRespuestas(req: FastifyRequest, reply: FastifyReply) {
 }
 
 /** Una persona con su sesión: del navegador o del panel de Nubimio. Un token de API no vale. */
-async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
+export async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
   await requireAdmin(req, reply);
   if (reply.sent) return;
   if (req.authMethod !== 'cookie' && req.authMethod !== 'gestion') {
@@ -145,7 +170,7 @@ async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
 }
 
 /** Auditoría con quién actuó: la clave de la herramienta o la persona. */
-function anotar(req: FastifyRequest, accion: string, target: { type: string; id: string; detail?: string }) {
+export function anotarCaptacion(req: FastifyRequest, accion: string, target: { type: string; id: string; detail?: string }) {
   const key = req.captacion;
   audit(req, accion, target, key ? actorCaptacion(key) : undefined);
 }
@@ -181,6 +206,8 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           // ya está de baja, la oportunidad nace o queda como «no contactar».
           correos: listaCorreos,
           dominios: listaDominios,
+          // La `version` que se leyó, o `null` si se crea. Sin ella (una herramienta anterior) no se compara.
+          version: z.string().max(64).nullable().optional(),
         })
         .safeParse(req.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
@@ -200,7 +227,14 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (actual?.no_contactar && parsed.data.estado !== 'descartada') {
         return reply.code(409).send({ error: 'Ese negocio ha pedido la baja: solo puede quedar descartado.', code: 'baja' });
       }
+      const { version } = parsed.data;
+      if (version !== undefined && version !== (actual ? versionFicha(actual) : null)) {
+        return reply.code(409).send({ error: 'La ficha de este negocio ha cambiado desde que se abrió. Ábrela de nuevo y repite el cambio.', code: 'ficha_cambiada' });
+      }
       const yaDeBaja = motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? []).size > 0;
+      if (actual && !yaDeBaja && retrocede(actual, parsed.data.estado)) {
+        return reply.code(409).send({ error: `Este negocio ya ha recibido su propuesta: no puede volver a «${parsed.data.estado}».`, code: 'ya_presentada' });
+      }
       const { row, creada } = guardarCaptacionOportunidad({
         slug,
         id_fuente: idFuente,
@@ -210,7 +244,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         no_contactar: yaDeBaja,
       });
       if (creada || actual?.estado !== row.estado) {
-        anotar(req, creada ? 'captacion_oportunidad_creada' : 'captacion_oportunidad_estado', {
+        anotarCaptacion(req, creada ? 'captacion_oportunidad_creada' : 'captacion_oportunidad_estado', {
           type: 'captacion_oportunidad',
           id: slug,
           detail: row.estado,
@@ -241,7 +275,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (slug && !getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const registradas = registrarBaja({ slug, correos: correos as string[], dominios: dominios as string[] });
       // Ni correos ni dominios en la auditoría: solo cuántos y de qué oportunidad.
-      anotar(req, 'captacion_baja', {
+      anotarCaptacion(req, 'captacion_baja', {
         type: 'captacion_baja',
         id: slug ?? '-',
         detail: `${correos.length} correo(s), ${dominios.length} dominio(s)${parsed.data.motivo ? ` · ${parsed.data.motivo}` : ''}`,
@@ -259,6 +293,27 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.data.slug && getCaptacionOportunidad(parsed.data.slug)?.no_contactar) motivos.add('oportunidad');
       for (const m of motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? [])) motivos.add(m);
       return { deBaja: motivos.size > 0, motivos: [...motivos] };
+    });
+
+    // El correo a un negocio sin web dice que un dominio está libre «a día de hoy»: se pregunta al registrador ese día.
+    // `libre: null` es «no se sabe» (sin conexión, sin configurar o mal escrito): quien envía no lo da por libre ni por
+    // ocupado. Un dominio de precio especial no cuenta como libre, porque no cuesta lo que dice la propuesta.
+    api.post('/api/captacion/dominios', { preHandler: rateLimit({ max: 20, windowMs: 60_000 }) }, async (req, reply) => {
+      const parsed = z.object({ dominios: z.array(z.string().trim().toLowerCase().min(4).max(253)).min(1).max(10) }).strict().safeParse(req.body ?? {});
+      if (!parsed.success) return reply.code(400).send({ error: 'Indica de uno a diez dominios.', code: 'validation' });
+      const sinSaber = new Set(['error', 'no_configurado', 'no_valido']);
+      const resultados = await comprobarDominios(parsed.data.dominios);
+      return { resultados: resultados.map((r) => ({ dominio: r.dominio, libre: sinSaber.has(r.motivo ?? '') ? null : r.libre && !r.premium })) };
+    });
+
+    // Lo pregunta la orden de envío antes de cada correo: lee el buzón en ese momento. Sin el permiso de leer
+    // respuestas: solo dice de qué negocio y cuándo, y quien envía no necesita leer lo que contesta la gente.
+    api.get('/api/captacion/rebotes', async (req, reply) => {
+      const q = z.object({ desde: z.coerce.number().int().min(0) }).safeParse(req.query ?? {});
+      if (!q.success) return reply.code(400).send({ error: 'Indica desde cuándo, en milisegundos.', code: 'validation' });
+      reply.header('Cache-Control', 'no-store');
+      await rebotesTick();
+      return rebotesDesde(q.data.desde);
     });
   });
 
@@ -285,9 +340,18 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (!parsed.success) return reply.code(400).send({ error: 'El identificador de la oportunidad no es válido.', code: 'validation' });
       const { slug } = parsed.data;
       if (slug && !getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
-      const f = atenderRespuesta(id, slug);
-      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      const fila = filaRespuesta(id);
+      if (!fila) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      try {
+        await exigirNoReservado(fila);
+      } catch (err) {
+        if (err instanceof LecturaError) return reply.code(err.status).send({ error: err.message, code: err.code, ...err.datos });
+        // Nunca el error original: podría repetir parte del mensaje.
+        if (err instanceof RespuestasError) return reply.code(502).send({ error: 'No se ha podido leer el buzón para comprobar el mensaje.', code: 'buzon' });
+        throw err;
+      }
+      const f = atenderRespuesta(id, slug)!;
+      anotarCaptacion(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
       return { ok: true };
     });
 
@@ -296,7 +360,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const { slug } = req.params as { slug: string };
       if (!getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const nueva = marcarCaptacionRespondio(slug, Date.now());
-      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
+      if (nueva) anotarCaptacion(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
       return { ok: true, nueva };
     });
   });
@@ -306,7 +370,12 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     admin.addHook('preHandler', requireAdmin);
     admin.setErrorHandler(negocioErrorHandler);
 
-    admin.get('/api/captacion-admin/embudo', async () => ({ ...embudoCaptacion(), preciosDominio: preciosDominio(listProducts(false)) }));
+    admin.get('/api/captacion-admin/embudo', async () => ({
+      ...embudoCaptacion(),
+      preciosDominio: preciosDominio(listProducts(false)),
+      // El panel solo ofrece el traslado si este Skyway lo admite.
+      admiteTraslado: true,
+    }));
 
     admin.post('/api/captacion-admin/oportunidades/:slug/presupuesto', async (req, reply) => {
       const { slug } = req.params as { slug: string };
@@ -315,6 +384,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           .object({
             oferta: z.enum(['pack', 'correo']).default('pack'),
             dominioNuevo: z.boolean().default(false),
+            dominioTrasladado: z.boolean().optional(),
             extension: z.enum(EXTENSIONES_DOMINIO).optional(),
             buzones: z.number().int().min(1).max(MAX_BUZONES).default(1),
           })
@@ -338,10 +408,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       await respuestasCaptacionTick();
       void respuestasIaTick();
       return {
-        respuestas: filasRespuestas({ pendientes: q.data.todas !== '1' }).map((f) => ({
-          ...vistaSegura(f),
-          negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null,
-        })),
+        respuestas: await listaDelPanel(q.data.todas === '1' ? respuestasDelPanel() : filasRespuestas({ pendientes: true })),
         buzones: vistaBuzones(),
         ia: estadoIaInterna(),
       };
@@ -358,37 +425,93 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         if (!(err instanceof RespuestasError)) throw err;
         return reply.code(502).send({ error: err.message, code: 'buzon' });
       }
-      const texto = textoInicial(f, c);
+      const texto = textoSugerido(f, c);
       return {
-        respuesta: { ...vistaSegura(f), negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null },
+        respuesta: vistaDelPanel(f),
         // Null si alguien lo ha borrado del buzón.
-        correo: c ? { de: c.de, asunto: c.asunto, texto: c.texto, autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
+        correo: c ? { de: c.de, asunto: c.asunto, ...mensajeParaLeer(c), autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
         borrador: texto,
         importesPorRevisar: importesDesconocidos(texto),
         puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
+        // Sin negocio: entre cuáles elegir. Solo los que ya han recibido su propuesta.
+        negocios:
+          f.uso === 'captacion' && !f.slug
+            ? listCaptacionOportunidades()
+                .filter((o) => o.presentada_at)
+                .map((o) => ({ slug: o.slug, nombre: o.nombre }))
+                .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+            : [],
+        propuesta: propuestaDe(f.slug),
+        // El borrador que lleva el texto: se aprueba con la respuesta (`presupuestointeresado.ts`).
+        presupuesto: presupuestoPorAprobar(texto, f.slug),
+        anteriores: otrasDelNegocio(f).map(vistaDelPanel),
       };
+    });
+
+    persona.post('/api/captacion-admin/respuestas/:id/negocio', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const body = z.object({ slug: z.string().regex(SLUG_RE) }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: 'Elige el negocio.', code: 'validation' });
+      if (!getCaptacionOportunidad(body.data.slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
+      const suya = asignarNegocio(f.id, body.data.slug);
+      if (!suya) return reply.code(409).send({ error: 'Esta respuesta ya tiene negocio o no es de una propuesta.', code: 'ya_asignada' });
+      if (muestraInteres(suya) && pidePresupuesto(textoInicial(suya))) prepararPresupuesto(body.data.slug);
+      anotarCaptacion(req, 'captacion_respuesta_asignada', { type: 'captacion_respuesta', id: f.id, detail: body.data.slug });
+      return { ok: true };
+    });
+
+    // El correo como lo recibirá. Sin `texto`, el de la respuesta sugerida.
+    persona.post('/api/captacion-admin/respuestas/:id/vista', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2).optional() }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: 'La respuesta no es válida.', code: 'validation' });
+      reply.header('Cache-Control', 'no-store');
+      let texto = body.data.texto;
+      if (texto === undefined) {
+        try {
+          texto = textoSugerido(f, (await correosDe(f.uso, [f])).get(f.id));
+        } catch (err) {
+          if (!(err instanceof RespuestasError)) throw err;
+          return reply.code(502).send({ error: err.message, code: 'buzon' });
+        }
+      }
+      return vistaDeRespuesta(texto);
     });
 
     persona.post('/api/captacion-admin/respuestas/:id/enviar', { preHandler: rateLimit({ max: 30, windowMs: 60 * 60_000 }) }, async (req, reply) => {
       const f = filaRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2), remitenteComprobado: z.boolean().default(false) }).strict().safeParse(req.body ?? {});
+      const body = z
+        .object({
+          texto: z.string().max(MAX_TEXTO_RESPUESTA * 2),
+          remitenteComprobado: z.boolean().default(false),
+          excepcionBaja: z.boolean().default(false),
+          presupuesto: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+        })
+        .strict()
+        .safeParse(req.body ?? {});
       if (!body.success) return reply.code(400).send({ error: 'La respuesta no es válida.', code: 'validation' });
       try {
-        await contestarRespuesta(f, body.data.texto, body.data.remitenteComprobado);
+        await contestarRespuesta(f, body.data.texto, {
+          ...body.data,
+          actor: `admin:${currentUser(req)!.email}`,
+          alActivar: (q) => audit(req, 'quote_sent', { type: 'quote', id: q.id, detail: `${q.number} · con la respuesta` }),
+        });
       } catch (err) {
         if (err instanceof EnvioRespuestaError) return reply.code(err.status).send({ error: err.message, code: err.code });
         if (err instanceof RespuestasError) return reply.code(502).send({ error: err.message, code: 'buzon' });
         throw err;
       }
-      anotar(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      anotarCaptacion(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: `${f.slug ?? f.uso}${body.data.excepcionBaja ? ' (de baja: caso legal)' : ''}` });
       return { ok: true };
     });
 
     persona.post('/api/captacion-admin/respuestas/:id/atendida', async (req, reply) => {
       const f = atenderRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      anotarCaptacion(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
       return { ok: true };
     });
 
@@ -396,7 +519,6 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     persona.post('/api/captacion-admin/respuestas/:id/baja', async (req, reply) => {
       const f = filaRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      if (f.uso !== 'captacion') return reply.code(409).send({ error: 'Solo se da de baja a quien recibió una propuesta.', code: 'solo_captacion' });
       let c;
       try {
         c = (await correosDe(f.uso, [f])).get(f.id);
@@ -406,9 +528,15 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       }
       const de = c ? normalizarCorreo(c.de) : null;
       if (!f.slug && !de) return reply.code(409).send({ error: 'El mensaje ya no está en el buzón y no se sabe de qué negocio es.', code: 'sin_correo' });
-      registrarBajaDe(f.slug, de);
-      marcarRespuestaBaja(f.id);
-      anotar(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
+      if (f.uso !== 'captacion') {
+        // Pidió la baja escribiendo a soporte: se registra, y el mensaje sigue ahí por si pide algo más.
+        if (!de) return reply.code(409).send({ error: 'El mensaje ya no está en el buzón.', code: 'sin_correo' });
+        registrarBajaDe(f.slug, de);
+      } else {
+        registrarBajaDe(f.slug, de);
+        marcarRespuestaBaja(f.id);
+      }
+      anotarCaptacion(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
       return { ok: true };
     });
   });
@@ -417,7 +545,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAdmin);
 
-    admin.get('/api/captacion-admin/buzones', async () => ({ buzones: vistaBuzones() }));
+    admin.get('/api/captacion-admin/buzones', async () => ({ buzones: vistaBuzonesConEnvio() }));
 
     // Crea una credencial que lee correo: solo con la sesión del navegador,
     // como el buzón de los dominios (Ciberseguridad, 21-12-2026).
@@ -425,7 +553,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       '/api/captacion-admin/buzones/:uso/conectar',
       { preHandler: [requireSession, rateLimit({ max: 5, windowMs: 60_000 })] },
       async (req, reply) => {
-        const uso = usoSchema.safeParse((req.params as { uso: string }).uso);
+        const uso = usoLeidoSchema.safeParse((req.params as { uso: string }).uso);
         const body = z.object({ buzon: z.string().trim().toLowerCase().email().max(200) }).strict().safeParse(req.body ?? {});
         if (!uso.success || !body.success) return reply.code(400).send({ error: 'Indica la dirección del buzón.', code: 'validation' });
         try {
@@ -435,7 +563,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
             id: `captacion.${uso.data}`,
             detail: `${body.data.buzon}${r.anteriorRevocada ? ' (contraseña anterior revocada)' : ''}${avisoSinRevocar(r.sinRevocar)}`,
           });
-          return { ok: true, sinRevocar: r.sinRevocar, buzones: vistaBuzones() };
+          return { ok: true, sinRevocar: r.sinRevocar, buzones: vistaBuzonesConEnvio() };
         } catch (err) {
           if (err instanceof ConexionRespuestasError) return reply.code(err.status).send({ error: err.message, code: err.code });
           throw err;
@@ -444,7 +572,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     );
 
     admin.delete('/api/captacion-admin/buzones/:uso', { preHandler: requireSession }, async (req, reply) => {
-      const uso = usoSchema.safeParse((req.params as { uso: string }).uso);
+      const uso = usoLeidoSchema.safeParse((req.params as { uso: string }).uso);
       if (!uso.success) return reply.code(404).send({ error: 'No existe ese buzón.', code: 'not_found' });
       const sinRevocar = await quitarBuzon(uso.data);
       audit(req, 'respuestas_desconectadas', {
@@ -452,7 +580,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         id: `captacion.${uso.data}`,
         ...(sinRevocar.length ? { detail: avisoSinRevocar(sinRevocar).trim() } : {}),
       });
-      return { ok: true, sinRevocar, buzones: vistaBuzones() };
+      return { ok: true, sinRevocar, buzones: vistaBuzonesConEnvio() };
     });
 
     admin.get('/api/captacion-admin/keys', async () => ({ keys: listCaptacionKeys().map(vistaClave) }));

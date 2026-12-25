@@ -85,6 +85,12 @@ export interface Plantilla {
   cuerpo: string;
   /** Datos que hay que dar al generar, además de los de las partes. Todos obligatorios, salvo las casillas. */
   campos: readonly CampoPlantilla[];
+  /**
+   * Desde qué versión hace falta que el titular vuelva a autorizar la firma
+   * automática: la que aumente la responsabilidad de Nubimio, cambie precios o
+   * añada un servicio (Legal, 22-12-2026). Sin valor, vale la que ya dio.
+   */
+  autorizarDesde?: string;
   /** Lo que tiene que saber quien lo genera. */
   aviso?: string;
 }
@@ -346,16 +352,18 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'permiso_web',
-    version: '1.0',
+    version: '1.1',
     clase: 'esta autorización',
     entrada: '',
     campos: [
       { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
-      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes de su web', ayuda: 'Siempre con datos de ejemplo.' },
+      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes y vídeos de su web', ayuda: 'Siempre con datos de ejemplo.' },
     ],
-    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
+    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com y en los perfiles de Nubimio en redes sociales (Instagram, TikTok y YouTube) el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
 
 La autorización es gratuita y voluntaria, y no afecta a los servicios contratados ni a su precio. No incluye fotografías de personas, datos de clientes {{del_negocio}}, opiniones ni recomendaciones. Cualquier otro uso requiere un permiso nuevo.
+
+Si prefiere limitarla a nubimio.com, puede indicarlo antes de firmar y le enviaremos otra versión.
 
 Puede retirarla en cualquier momento escribiendo a hola@nubimio.com. Nubimio dejará de mostrar estos contenidos en un plazo máximo de 5 días laborables.`,
   },
@@ -402,4 +410,15 @@ export function rellenar(texto: string, valores: Record<string, string>): string
       if (!v) throw new Error(`Falta el campo «${campo}» de la plantilla.`);
       return v;
     });
+}
+
+/** El texto completo para leerlo sin un cliente delante: cada dato que falta y el principio y el fin de cada parte opcional, entre corchetes. */
+export function textoParaLeer(p: Plantilla): string {
+  const rotulo = (id: string): string => p.campos.find((c) => c.id === id)?.rotulo ?? id.replace(/_/g, ' ');
+  const abrir = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, id: string, dentro: string) => {
+      const [, antes, resto] = /^(\s*(?:(?:## |- ))?)([\s\S]*)$/.exec(abrir(dentro))!;
+      return `${antes}[${modo === '#' ? 'Solo si' : 'Salvo si'}: ${rotulo(id)}] ${resto.trimEnd()} [Fin]${/\s*$/.exec(resto)![0]}`;
+    });
+  return abrir(`${p.entrada}\n\n${p.cuerpo}`).replace(/\{\{([a-z_]+)\}\}/g, (_, id: string) => `[${rotulo(id)}]`);
 }

@@ -5,7 +5,7 @@
  * Mismas reglas que `routes/portal.ts`: clave `skp_`, propietario comprobado en
  * cada petición (`requirePortalOwner`), errores `{ error, code }` y auditoría con
  * `portalAudit`. Además:
- * - Cada área se puede desactivar en Ajustes → Área de clientes
+ * - Cada área se puede desactivar en «Área de clientes»
  *   (`selfService`): la escritura responde `403 self_service_disabled`.
  * - Un id de otra cuenta responde 404 como si no existiera, y no cambia nada.
  * - Secretos (clave de IA, contraseña de buzón) solo en la respuesta que los
@@ -44,7 +44,7 @@ import {
 } from '../db';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { ensureFreshPrices } from '../aiprices';
-import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView } from '../portalai';
+import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView, tieneClaveConNombre } from '../portalai';
 import { disableProjectAi } from '../projectai';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { workspaceQuotaSummary } from '../quota';
@@ -55,7 +55,7 @@ import { hashPasswordAsync, randomToken } from '../util';
 
 // ---------- utilidades ----------
 
-function validationErrors(err: ZodError): Record<string, string> {
+export function validationErrors(err: ZodError): Record<string, string> {
   const out: Record<string, string> = {};
   for (const issue of err.issues) {
     const campo = issue.path.join('.') || '_';
@@ -64,7 +64,7 @@ function validationErrors(err: ZodError): Record<string, string> {
   return out;
 }
 
-function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | null {
+export function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | null {
   const r = schema.safeParse(body ?? {});
   if (r.success) return r.data;
   portalError(reply, 400, 'validation', 'Revisa los datos del formulario.', { errors: validationErrors(r.error) });
@@ -75,10 +75,13 @@ const AREA: Record<keyof PortalSelfService, string> = {
   ai: 'las claves de IA',
   mail: 'el correo',
   team: 'las personas con acceso',
+  hosting: 'el alojamiento',
+  domains: 'tus dominios',
+  transfers: 'los traslados de dominios',
 };
 
 /** El cliente puede gestionar esa área; si no, responde `403 self_service_disabled` y devuelve false. */
-function autoservicio(reply: FastifyReply, area: keyof PortalSelfService): boolean {
+export function autoservicio(reply: FastifyReply, area: keyof PortalSelfService): boolean {
   if (getPortalSettings().selfService[area]) return true;
   portalError(reply, 403, 'self_service_disabled', `La gestión de ${AREA[area]} no está disponible desde el Área de clientes. Escríbenos desde «Ayuda».`);
   return false;
@@ -88,7 +91,7 @@ function sendCorreoError(reply: FastifyReply, err: CuentaCorreoError): FastifyRe
   return portalError(reply, err.status, err.code, err.message);
 }
 
-const owners = (ws: WorkspaceRow) => listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner');
+export const owners = (ws: WorkspaceRow) => listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner');
 
 // ---------- esquemas ----------
 
@@ -215,11 +218,16 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       // Comprobación y alta sin `await` de por medio: dos peticiones simultáneas
       // no pueden pasar las dos del tope de claves.
       const block = aiKeyBlock(ws, true);
+      if (block === 'disabled') return portalError(reply, 409, 'contract_ended', 'El contrato de la cuenta ha terminado. No se pueden crear claves.');
       if (block === 'not_enabled') {
         return portalError(reply, 403, 'ai_not_enabled', 'La IA no está activada para esta cuenta. Solicita su activación desde «Ayuda».');
       }
       if (block === 'suspended') {
         return portalError(reply, 409, 'ai_suspended', 'La IA de la cuenta está suspendida por un pago pendiente. No se pueden crear claves hasta regularizarlo.');
+      }
+      // Antes que el tope: si la primera petición ha creado la última clave posible, la repetida debe decir que ya existe.
+      if (tieneClaveConNombre(ws.id, body.name)) {
+        return portalError(reply, 409, 'ai_key_name', 'La cuenta ya tiene una clave activa con ese nombre. Usa otro nombre o revoca la anterior.');
       }
       if (block === 'limit') {
         return portalError(reply, 409, 'ai_key_limit', 'La cuenta ya tiene el máximo de claves activas. Revoca alguna antes de crear otra.');

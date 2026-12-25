@@ -1,7 +1,12 @@
-import { getGeminiApiKey, getGeminiBaseUrl } from '../aigateway';
-import { getEnv, getSetting, setSetting } from '../db';
-import { maskSecrets } from '../help/runtime';
+import { getGeminiApiKey, getGeminiBaseUrl, tokensFromUsageMetadata } from '../aigateway';
+import { getListUsd, getPricesConfig } from '../aiprices';
+import { CUENTA_USO_INTERNO } from '../aiusage';
+import { getEnv, getSetting, listServices, recordAiUsageEvent, setSetting } from '../db';
+import { maskSecrets, tacharDatosPersonales } from '../help/runtime';
+import { topeTotalAlcanzado } from '../topeia';
 import { DeploymentRow, Diagnosis, GitConfig, ImageConfig, ServiceRow } from '../types';
+import { randomToken } from '../util';
+import { resolveServiceEnv } from '../variables';
 
 /**
  * Explicación de un despliegue fallido redactada por la IA (Gemini).
@@ -13,7 +18,8 @@ import { DeploymentRow, Diagnosis, GitConfig, ImageConfig, ServiceRow } from '..
  *
  * Lo que sale hacia Google va limpio: los valores de las variables del
  * servicio se tachan del registro antes de enviarlo, igual que cualquier cosa
- * con forma de secreto, y de las variables solo viajan los nombres.
+ * con forma de secreto o de dato personal, y de las variables solo viajan los
+ * nombres. La clave de los agentes lee el registro con la misma limpieza.
  */
 
 /** Modelo por defecto: Gemini 4 Hydrogen, el rápido y barato de la familia 4. */
@@ -85,14 +91,26 @@ const ESQUEMA = {
   required: ['resumen', 'causa', 'pasos'],
 };
 
-/** Tacha los valores dados y todo lo que tenga forma de secreto. */
+/**
+ * Los valores que no pueden salir en el registro de un servicio: sus variables,
+ * tal como se guardan y ya resueltas (`${{Postgres.DATABASE_URL}}` lleva la
+ * contraseña de la base), y los argumentos de construcción.
+ */
+export function secretosDelServicio(service: ServiceRow): string[] {
+  const cfg = service.config as Partial<GitConfig>;
+  // El valor de una referencia puede salir a trozos (solo la contraseña de la URL): cuentan las variables de sus hermanos.
+  const hermanos = listServices(service.project_id).flatMap((s) => Object.values(getEnv(s.id)));
+  return [...hermanos, ...Object.values(resolveServiceEnv(service)), ...Object.values(cfg.buildArgs ?? {})];
+}
+
+/** Tacha los valores dados y todo lo que tenga forma de secreto o de dato personal. */
 export function limpiarParaIA(texto: string, secretos: readonly string[]): string {
   let limpio = texto;
   // Los más largos primero: si uno contiene a otro, se tacha entero.
   for (const s of [...new Set(secretos)].filter((v) => v.length >= MIN_LARGO_SECRETO).sort((a, b) => b.length - a.length)) {
     limpio = limpio.split(s).join('•••');
   }
-  return maskSecrets(limpio);
+  return tacharDatosPersonales(maskSecrets(limpio));
 }
 
 /** Principio y final del registro, sin sellos de tiempo (no aportan y gastan tokens). */
@@ -125,8 +143,6 @@ function fichaDelServicio(service: ServiceRow, env: Record<string, string>): str
 
 function entradaParaIA(deployment: DeploymentRow, service: ServiceRow, diag: Diagnosis | null): string {
   const env = getEnv(service.id);
-  const cfg = service.config as Partial<GitConfig>;
-  const secretos = [...Object.values(env), ...Object.values(cfg.buildArgs ?? {})];
   const bloques = [
     `## Servicio\n${fichaDelServicio(service, env)}`,
     `## Error que registró Skyway\n${deployment.error ?? '(sin mensaje)'}`,
@@ -138,7 +154,7 @@ function entradaParaIA(deployment: DeploymentRow, service: ServiceRow, diag: Dia
     );
   }
   bloques.push(`## Registro del despliegue\n${extractoDelRegistro(deployment.logs || '')}`);
-  return limpiarParaIA(bloques.join('\n\n'), secretos);
+  return limpiarParaIA(bloques.join('\n\n'), secretosDelServicio(service));
 }
 
 /** Error con un mensaje listo para enseñar en el panel. */
@@ -152,8 +168,8 @@ export class ErrorExplicacion extends Error {
 }
 
 function mensajeDeEstado(status: number, modelo: string): string {
-  if (status === 401 || status === 403) return `La clave de Gemini no es válida o no tiene acceso al modelo ${modelo}. Revísala en Contabilidad → Gateway de IA.`;
-  if (status === 404) return `El modelo ${modelo} no existe en la API de Gemini. Cámbialo en Contabilidad → Gateway de IA.`;
+  if (status === 401 || status === 403) return `La clave de Gemini no es válida o no tiene acceso al modelo ${modelo}. Revísala en Contabilidad → IA de los clientes.`;
+  if (status === 404) return `El modelo ${modelo} no existe en la API de Gemini. Cámbialo en Contabilidad → IA de los clientes.`;
   if (status === 429) return 'Gemini ha limitado las peticiones de esta clave. Inténtalo de nuevo en unos minutos.';
   return `Gemini no ha respondido correctamente (código ${status}). Inténtalo de nuevo más tarde.`;
 }
@@ -203,11 +219,48 @@ async function llamarGemini(clave: string, modelo: string, entrada: string, conE
   });
 }
 
+/**
+ * Apunta el gasto como uso interno: no se factura a nadie, pero cuenta en el
+ * tope total. Un modelo sin tarifa conocida se cuenta con la más cara de Gemini:
+ * si falla, que sea por exceso.
+ */
+function apuntarGasto(modelo: string, respuesta: any): void {
+  if (!respuesta?.usageMetadata) return;
+  const t = tokensFromUsageMetadata(respuesta.usageMetadata);
+  const tarifas = getListUsd();
+  const usd =
+    tarifas[modelo] ??
+    Object.entries(tarifas).filter(([m]) => m.startsWith('gemini-')).map(([, p]) => p).reduce((a, p) => (p.out > a.out ? p : a));
+  const cfg = getPricesConfig();
+  recordAiUsageEvent({
+    idempotencyKey: `explicacion:${typeof respuesta.responseId === 'string' ? respuesta.responseId : randomToken(12)}`,
+    workspaceId: CUENTA_USO_INTERNO,
+    keyId: null,
+    provider: 'gemini',
+    model: modelo,
+    billing: 'cost_plus',
+    currency: cfg.currency,
+    tokensIn: t.in,
+    tokensCacheRead: t.cacheIn,
+    tokensCacheWrite5m: 0,
+    tokensCacheWrite1h: 0,
+    tokensOut: t.out,
+    costMicros: Math.round(((t.in * usd.in + t.cacheIn * usd.cache + t.out * usd.out) / 1e6) * (cfg.fxRate ?? 1) * 100 * 1e6),
+    saleMicros: 0,
+    incluida: false,
+    estimated: false,
+    ts: Date.now(),
+  });
+}
+
 /** Pide a Gemini la explicación de un despliegue fallido. */
 export async function explicarDespliegue(deployment: DeploymentRow, service: ServiceRow, diag: Diagnosis | null): Promise<ExplicacionIA> {
   const clave = getGeminiApiKey();
   if (!clave || !explicacionActivada()) {
-    throw new ErrorExplicacion('La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → Gateway de IA.', 409);
+    throw new ErrorExplicacion('La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → IA de los clientes.', 409);
+  }
+  if (topeTotalAlcanzado()) {
+    throw new ErrorExplicacion('La explicación con IA no está disponible: se ha alcanzado el tope total de IA de este mes.', 409);
   }
   const modelo = getModeloExplicacion();
   const entrada = entradaParaIA(deployment, service, diag);
@@ -228,5 +281,6 @@ export async function explicarDespliegue(deployment: DeploymentRow, service: Ser
     throw new ErrorExplicacion(mensajeDeEstado(res.status, modelo), 502);
   }
   const json = await res.json().catch(() => null);
+  apuntarGasto(modelo, json);
   return interpretarRespuesta(textoDeLaRespuesta(json), modelo);
 }

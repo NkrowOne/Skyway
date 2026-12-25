@@ -1,10 +1,14 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { claveIp } from './claveip';
 import { config } from './config';
-import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
+import { browserSessionRevoked, getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, revokeBrowserSession, setSetting, touchApiToken, userHasProject } from './db';
+import { claveAgentes } from './agentesauth';
+import { claveAlojamiento } from './alojamientoauth';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
+import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe } from './whatsappauth';
 import { MODULE_LABEL, ModuleKey } from './modules';
 import { moduleEnabled, workspaceOfProject, workspacePlan } from './quota';
@@ -26,6 +30,15 @@ declare module 'fastify' {
 }
 
 export const COOKIE_NAME = 'skyway_token';
+/**
+ * Por HTTPS la cookie lleva el prefijo `__Host-`: el navegador solo la acepta
+ * con `Secure`, `Path=/` y sin `Domain`, así que una aplicación desplegada en
+ * un subdominio del panel no puede escribir una con ese nombre ni colar su
+ * propia sesión. Por eso el nombre sin prefijo no vale en HTTPS: aceptarlo
+ * dejaría abierta esa vía. Por HTTP (túnel SSH, desarrollo) el navegador
+ * rechazaría el prefijo y va sin él.
+ */
+const nombreCookie = (segura: boolean): string => (segura ? `__Host-${COOKIE_NAME}` : COOKIE_NAME);
 export const API_TOKEN_PREFIX = 'sky_';
 const TOKEN_TTL = '30d';
 /**
@@ -65,7 +78,8 @@ const MAX_ATTEMPTS = 8;
 const MAX_TRACKED_IPS = 5000;
 const attempts = new Map<string, { count: number; first: number }>();
 
-export function loginBlocked(ip: string): boolean {
+export function loginBlocked(direccion: string): boolean {
+  const ip = claveIp(direccion);
   const entry = attempts.get(ip);
   if (!entry) return false;
   if (Date.now() - entry.first > WINDOW_MS) {
@@ -75,7 +89,8 @@ export function loginBlocked(ip: string): boolean {
   return entry.count >= MAX_ATTEMPTS;
 }
 
-export function recordLoginFailure(ip: string): void {
+export function recordLoginFailure(direccion: string): void {
+  const ip = claveIp(direccion);
   const entry = attempts.get(ip);
   if (!entry || Date.now() - entry.first > WINDOW_MS) {
     attempts.set(ip, { count: 1, first: Date.now() });
@@ -92,17 +107,17 @@ export function recordLoginFailure(ip: string): void {
   }
 }
 
-export function clearLoginFailures(ip: string): void {
-  attempts.delete(ip);
+export function clearLoginFailures(direccion: string): void {
+  attempts.delete(claveIp(direccion));
 }
 
 export function signToken(userId: string): string {
   const epoch = getUser(userId)?.session_epoch ?? 0;
-  return jwt.sign({ sub: userId, epoch }, jwtSecret(), { expiresIn: TOKEN_TTL, algorithm: 'HS256' });
+  return jwt.sign({ sub: userId, epoch }, jwtSecret(), { expiresIn: TOKEN_TTL, algorithm: 'HS256', jwtid: crypto.randomUUID() });
 }
 
 export function setAuthCookie(reply: FastifyReply, token: string, secure: boolean): void {
-  reply.setCookie(COOKIE_NAME, token, {
+  reply.setCookie(nombreCookie(secure), token, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -112,25 +127,46 @@ export function setAuthCookie(reply: FastifyReply, token: string, secure: boolea
 }
 
 export function clearAuthCookie(reply: FastifyReply): void {
-  reply.clearCookie(COOKIE_NAME, { path: '/' });
+  const secure = reply.request.protocol === 'https';
+  // Sin `Secure` el navegador rechazaría también el borrado de una `__Host-`.
+  reply.clearCookie(nombreCookie(secure), { path: '/', secure });
 }
 
 export function userIdFromRequest(req: FastifyRequest): string | null {
   return verifySession(req)?.userId ?? null;
 }
 
-/** Verifica la cookie de sesión y devuelve el usuario y el epoch firmado. */
-function verifySession(req: FastifyRequest): { userId: string; epoch: number } | null {
-  const token = (req.cookies as Record<string, string | undefined>)?.[COOKIE_NAME];
+interface BrowserSession { userId: string; epoch: number; hash: string; expiresAt: number }
+
+/** Verifica firma, caducidad y revocación antes de aceptar la sesión. */
+function verifySession(req: FastifyRequest): BrowserSession | null {
+  const token = (req.cookies as Record<string, string | undefined>)?.[nombreCookie(req.protocol === 'https')];
   if (!token) return null;
   try {
     // algorithms fijado a HS256: sin esto, jsonwebtoken aceptaría cualquier
     // algoritmo del propio token (incluida confusión de algoritmo).
     const payload = jwt.verify(token, jwtSecret(), { algorithms: ['HS256'] }) as jwt.JwtPayload;
-    if (typeof payload.sub !== 'string') return null;
-    return { userId: payload.sub, epoch: typeof payload.epoch === 'number' ? payload.epoch : 0 };
+    if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return null;
+    const epoch = typeof payload.epoch === 'number' ? payload.epoch : 0;
+    // El identificador de las sesiones nuevas es único. Las anteriores a esta mejora
+    // conservan su validez y se identifican por sus campos firmados originales.
+    const identidad = typeof payload.jti === 'string'
+      ? ['v2', payload.sub, epoch, payload.jti]
+      : ['v1', payload.sub, epoch, payload.iat, payload.exp];
+    const hash = crypto.createHash('sha256').update(JSON.stringify(identidad)).digest('hex');
+    if (browserSessionRevoked(hash)) return null;
+    return { userId: payload.sub, epoch, hash, expiresAt: payload.exp * 1000 };
   } catch {
     return null;
+  }
+}
+
+/** Cierra solamente la sesión del navegador que hace la petición. */
+export function revokeCurrentBrowserSession(req: FastifyRequest): void {
+  if (req.authMethod !== 'cookie' || !req.authUser) return;
+  const session = verifySession(req);
+  if (session?.userId === req.authUser.id && session.epoch === req.authUser.session_epoch) {
+    revokeBrowserSession(session.hash, session.userId, session.expiresAt);
   }
 }
 
@@ -154,6 +190,21 @@ export function currentUser(req: FastifyRequest): UserRow | null {
   // Una clave de captación (`skc_`) no es nadie: ni un usuario ni la cookie
   // que viaje con ella. Sus rutas la aceptan aparte (`routes/captacion.ts`).
   if (claveCaptacionDe(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni una clave de encargos (`ske_`): sus rutas la aceptan aparte (`routes/encargosweb.ts`).
+  if (claveEncargos.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni la clave de los agentes (`ska_`): sus rutas están en `routes/agentes.ts` y, las que comparte, en `routes/captacion.ts` y `routes/encargosweb.ts`.
+  if (claveAgentes.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni la de alojamiento de un cliente (`skl_`): sus dos rutas están en `routes/alojamiento.ts`.
+  if (claveAlojamiento.de(req) !== null) {
     req.authUser = null;
     return null;
   }
@@ -279,7 +330,7 @@ export async function requireManager(req: FastifyRequest, reply: FastifyReply): 
     return;
   }
   if (user.role !== 'admin' && !(user.role === 'owner' && user.workspace_id)) {
-    reply.code(403).send({ error: 'Requiere ser administrador o propietario de un workspace' });
+    reply.code(403).send({ error: 'Requiere ser administrador o propietario de una cuenta' });
   }
 }
 
@@ -334,7 +385,7 @@ export function accessibleProjectRows(user: UserRow, projects: ProjectRow[]): Pr
 export function assertProjectAccess(req: FastifyRequest, reply: FastifyReply, projectId: string): boolean {
   const user = currentUser(req)!;
   if (canAccessProject(user, projectId)) return true;
-  reply.code(403).send({ error: 'No tienes acceso a este workspace' });
+  reply.code(403).send({ error: 'No tienes acceso a esta cuenta' });
   return false;
 }
 
@@ -348,7 +399,7 @@ export function assertProjectManage(req: FastifyRequest, reply: FastifyReply, pr
   const project = getProject(projectId);
   if (project && canManageProject(user, project)) return true;
   if (!project && user.role === 'admin') return true;
-  reply.code(403).send({ error: 'Requiere ser administrador o propietario del workspace' });
+  reply.code(403).send({ error: 'Requiere ser administrador o propietario de la cuenta' });
   return false;
 }
 
@@ -365,7 +416,7 @@ export function canManageProject(user: UserRow, project: ProjectRow): boolean {
 export function assertWorkspaceAccess(req: FastifyRequest, reply: FastifyReply, workspaceId: string): boolean {
   const user = currentUser(req)!;
   if (canManageWorkspace(user, workspaceId)) return true;
-  reply.code(403).send({ error: 'No tienes acceso a este workspace' });
+  reply.code(403).send({ error: 'No tienes acceso a esta cuenta' });
   return false;
 }
 
@@ -386,7 +437,7 @@ export function moduleGate(moduleKey: ModuleKey) {
     const ws = workspaceOfProject(service.project_id);
     if (!ws) return;
     if (!moduleEnabled(ws, workspacePlan(ws), moduleKey)) {
-      reply.code(403).send({ error: `El módulo «${MODULE_LABEL[moduleKey]}» no está activo en este workspace.` });
+      reply.code(403).send({ error: `El módulo «${MODULE_LABEL[moduleKey]}» no está activo en esta cuenta.` });
     }
   };
 }

@@ -23,7 +23,9 @@
  */
 import crypto from 'crypto';
 import { brandName } from './brandmail';
+import { getSetting } from './db';
 import {
+  MAILWAY_SETTING,
   MailwayError,
   cachedInfo,
   createClientSso,
@@ -35,6 +37,7 @@ import {
   safeHttpUrl,
 } from './mailway';
 import { skywayPublicUrl } from './sso';
+import { recortarTexto } from './util';
 
 /** Plazo de las llamadas a Mailway: el navegador espera la respuesta. */
 const PLAZO_MS = 6_000;
@@ -155,7 +158,7 @@ export async function saltoDeAdministracion(email: string): Promise<SaltoCorreo>
 /** Acceso de un solo uso al panel de correo del cliente de una cuenta, para su propietario. */
 export async function saltoDeCliente(clientId: string, email: string, nombre: string): Promise<SaltoCorreo> {
   try {
-    const r = await createClientSso(clientId, { email, name: nombre.slice(0, 80) });
+    const r = await createClientSso(clientId, { email, name: recortarTexto(nombre, 80) });
     return { url: r.url, expiresAt: r.expiresAt };
   } catch (err) {
     if (err instanceof MailwayError && err.status === 409) {
@@ -194,7 +197,10 @@ function huellaActual(url: string, nombre: string): string {
  */
 export async function conectarCuentaEnMailway(): Promise<'conectada' | 'sin-cambios' | 'no-aplica'> {
   const publica = skywayPublicUrl();
-  if (!publica || !mailwayConfigured()) return 'no-aplica';
+  // El Skyway que solo cuida el servidor de correo también está conectado con
+  // Mailway. Si se presentara, los dos se quitarían el puesto cada pocos minutos
+  // y nadie podría acceder con su cuenta.
+  if (!publica || !mailwayConfigured() || getSetting(MAILWAY_SETTING.cuenta) === 'no') return 'no-aplica';
   let url: string;
   try {
     // Solo el origen: es lo que admite Mailway, y el panel vive en la raíz.

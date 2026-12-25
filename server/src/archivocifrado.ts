@@ -49,6 +49,12 @@ export interface ArchivoCifrado {
   /** El contenido, o null si no está, no se puede descifrar o no coincide con su huella. */
   leer(nombre: string, contexto: string, huella: string): Promise<Buffer | null>;
   borrar(nombre: string): void;
+  /**
+   * Borra lo que ningún registro usa: un corte entre `guardar` y anotar la fila
+   * deja el fichero (o su `.tmp`) sin nadie que lo elimine. `antesDe` deja en paz
+   * lo que se está guardando en ese momento. Devuelve cuántos ha borrado.
+   */
+  borrarSueltos(enUso: ReadonlySet<string>, antesDe: number): number;
   /** La clave que ya existe, para lo que la use además de cifrar (`documentos.ts` ata con ella sus códigos). */
   clave(): Buffer;
 }
@@ -108,6 +114,20 @@ export function archivoCifrado(o: OpcionesArchivo): ArchivoCifrado {
     },
     borrar(nombre) {
       fs.rmSync(ruta(nombre), { force: true });
+    },
+    borrarSueltos(enUso, antesDe) {
+      const carpeta = path.join(config.dataDir, o.carpeta);
+      if (!fs.existsSync(carpeta)) return 0;
+      let borrados = 0;
+      for (const f of fs.readdirSync(carpeta)) {
+        const suelto = f.endsWith('.tmp') || (f.endsWith('.enc') && !enUso.has(f.slice(0, -'.enc'.length)));
+        const completa = path.join(carpeta, f);
+        const info = suelto ? fs.statSync(completa, { throwIfNoEntry: false }) : undefined;
+        if (!info || info.mtimeMs >= antesDe) continue;
+        fs.rmSync(completa, { force: true });
+        borrados++;
+      }
+      return borrados;
     },
     clave: () => clave(false),
   };

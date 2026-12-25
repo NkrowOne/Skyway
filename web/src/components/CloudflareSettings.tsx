@@ -1,13 +1,21 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, usePrefetchQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CloudflareConfigView, CloudflareDnsRecord, CloudflareTestResult } from '../types';
 import { cx, safeHref, timeAgo } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
+import { Pasos } from './ajustes/Seccion';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /** Cuántas zonas se enseñan antes de resumir el resto. */
 const ZONAS_VISIBLES = 12;
+
+/** Registros creados por el DNS automático (salen de la base de Skyway, sin consultar a Cloudflare). */
+const consultaRegistros = {
+  queryKey: ['cloudflareRecords'],
+  queryFn: () => api.get<{ records: CloudflareDnsRecord[] }>('/cloudflare/records'),
+};
 
 /**
  * Token de Cloudflare del administrador (Ajustes → Cloudflare). Con él, los
@@ -23,11 +31,14 @@ export default function CloudflareSettings() {
   const [removeOpen, setRemoveOpen] = useState(false);
   const [test, setTest] = useState<{ ok: true; result: CloudflareTestResult } | { ok: false; message: string } | null>(null);
   const [saved, flashSaved] = useFlash();
+  useSinGuardar(!!token.trim());
 
   const config = useQuery({
     queryKey: ['cloudflareConfig'],
     queryFn: () => api.get<CloudflareConfigView>('/cloudflare/config'),
   });
+  // A la vez que la configuración: la lista de abajo no espera a saber si hay token.
+  usePrefetchQuery(consultaRegistros);
 
   const save = useMutation({
     mutationFn: () => api.put<{ ok: boolean; config: CloudflareConfigView }>('/cloudflare/config', { token: token.trim() }),
@@ -96,7 +107,7 @@ export default function CloudflareSettings() {
         message="Los dominios que des de alta a partir de ahora ya no se configurarán automáticamente en Cloudflare. Los registros que ya se crearon se conservan."
         confirmLabel="Eliminar token"
       />
-      <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
+      <Pasos puesta={cfg.configured} clave="el token">
         <li>
           Crea en Cloudflare un token de API con los permisos{' '}
           <span className="font-medium text-txt">Zone → Zone → Read</span> y{' '}
@@ -104,22 +115,19 @@ export default function CloudflareSettings() {
           {createHref && (
             <>
               {' '}
-              (
-              <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
-                crear el token <ExternalLink size={11} />
-              </a>
-              )
+              <span className="whitespace-nowrap">
+                (
+                <a href={createHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-acc-soft hover:underline">
+                  crear el token <ExternalLink size={11} />
+                </a>
+                )
+              </span>
             </>
           )}
           .
         </li>
         <li>Pégalo aquí, pulsa «Probar» y guarda.</li>
-        <li>
-          Cuando un administrador dé de alta un dominio en un servicio, se creará su registro A hacia este servidor (con el
-          proxy de Cloudflare si HTTPS está configurado); en la importación de Railway, solo el de los dominios que marques. Nunca se modifica un registro que ya exista: los
-          conflictos se informan. Las acciones de los clientes no usan nunca este token.
-        </li>
-      </ol>
+      </Pasos>
 
       <Field
         label={
@@ -132,7 +140,7 @@ export default function CloudflareSettings() {
             )}
           </span>
         }
-        hint="Solo se almacena en el servidor; no se vuelve a mostrar. También lo puede configurar el instalador de Mailway."
+        hint="Solo se guarda en el servidor y no se vuelve a mostrar. También lo puede configurar el instalador de Mailway."
       >
         <input
           className="input font-mono text-xs"
@@ -231,10 +239,7 @@ function RegistrosCreados() {
   const [borrar, setBorrar] = useState<CloudflareDnsRecord | null>(null);
   const [restaurar, setRestaurar] = useState<CloudflareDnsRecord | null>(null);
 
-  const records = useQuery({
-    queryKey: ['cloudflareRecords'],
-    queryFn: () => api.get<{ records: CloudflareDnsRecord[] }>('/cloudflare/records'),
-  });
+  const records = useQuery(consultaRegistros);
 
   const remove = useMutation({
     mutationFn: (domain: string) =>
@@ -337,8 +342,7 @@ function RegistrosCreados() {
         confirmLabel="Restaurar"
       />
       <p className="mb-1.5 text-subtle">
-        Registros creados automáticamente ({lista.length}). Cada nombre queda reservado al proyecto para el que se creó, aunque deje de
-        usarse, hasta que elimines aquí su registro.
+        Registros creados automáticamente ({lista.length}). Cada nombre queda reservado a su proyecto hasta que elimines aquí el registro.
       </p>
       {lista.length === 0 ? (
         <p className="text-subtle">Todavía no se ha creado ningún registro.</p>

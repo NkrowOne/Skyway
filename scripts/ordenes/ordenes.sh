@@ -39,6 +39,8 @@ PROGRAMADAS=(skyway-auto-update.service mailway-auto-update.service skyway-copia
 ESTADO_DIR="${ORDENES_ESTADO_DIR:-/var/lib/skyway-ordenes}"
 SYSTEMD_DIR="${ORDENES_SYSTEMD_DIR:-/etc/systemd/system}"
 CERROJO_COPIAS="${ORDENES_CERROJO_COPIAS:-/var/lib/skyway-copias/cerrojo}"
+# Con este fichero, el correo está en otro servidor (scripts/copias/mudanza-correo.sh).
+CORREO_FUERA="$(dirname "$CERROJO_COPIAS")/mudanza-correo.json"
 SKYWAY="${ORDENES_SKYWAY:-$RAIZ/scripts/skyway}"
 MAILWAY="${ORDENES_MAILWAY:-/usr/local/bin/mailway}"
 MARCA_ON="$ESTADO_DIR/activadas"
@@ -74,11 +76,15 @@ orden_de() {
     reiniciar:mailway) ORDEN=("$MAILWAY" reiniciar --auto);;
     # Solo activar: desactivar los parches se hace en el servidor.
     activar:parches) ORDEN=(bash "$SKYWAY" parches on);;
+    # «status» detrás: el instalador de Mailway solo avisa si un contenedor no
+    # queda sano o si el panel conserva el secreto, y la orden tiene que decirlo.
+    activar:traslado) ORDEN=(bash -c '"$1" traslado on && "$1" traslado status' traslado "$MAILWAY");;
+    desactivar:traslado) ORDEN=(bash -c '"$1" traslado off && "$1" traslado status' traslado "$MAILWAY");;
     *) return 1;;
   esac
 }
 
-# Aviso por los canales de Ajustes → Alertas. Sin canales no envía nada, y un
+# Aviso por los canales de Ajustes → Canal de avisos. Sin canales no envía nada, y un
 # fallo al avisar no cambia el resultado.
 avisar() {
   timeout 60 docker exec skyway node server/dist/tools/aviso.js --nivel error --titulo 'Órdenes del servidor' --mensaje "$1" >/dev/null 2>&1 \
@@ -185,8 +191,9 @@ ejecutadas_ultima_hora() {
 # tienen contenedores parados a propósito. Al revés lo garantiza systemd: las
 # programadas esperan a esta unidad (Before= en su .service).
 #
-# Un reinicio conserva el cerrojo de las copias (descriptor 8) hasta terminar;
-# una actualización lo suelta, porque hace su propia copia previa.
+# Un reinicio conserva el cerrojo de las copias (descriptor 8) hasta terminar,
+# y también el traslado, que recrea contenedores del correo; una actualización
+# lo suelta, porque hace su propia copia previa.
 OCUPADO=''
 comprobar_ocupado() {
   local u
@@ -203,7 +210,7 @@ comprobar_ocupado() {
   if ! flock -n 8; then
     exec 8>&-
     OCUPADO="Hay una copia o una restauración en curso. Repite la orden cuando termine."
-  elif [[ "$1" != reiniciar ]]; then
+  elif [[ "$1" != reiniciar:* && "$1" != *:traslado ]]; then
     exec 8>&-
   fi
 }
@@ -232,11 +239,15 @@ comprobar_main() {
   [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { NO_APTO="No se ha podido consultar «main» en GitHub: no se actualiza."; return 0; }
   ci="$(curl -fsS --max-time 30 -H 'Accept: application/vnd.github+json' \
     "$API_GITHUB/repos/$repo/commits/$COMMIT/check-runs?per_page=100" 2>/dev/null \
-    | jq -r 'if (.total_count > (.check_runs | length)) then "desconocida"
-        elif any(.check_runs[]; .status != "completed") then "en curso"
+    | jq -r 'if (.total_count > (.check_runs | length)) then "desconocida" else
+        # La revisión de seguridad programada (seguridad.yml) informa en Security: si su escaneo
+        # falla, no debe dejar sin actualizar el servidor.
+        .check_runs |= map(select((.app.slug // "") != "github-advanced-security"
+          and ((.name // "") | IN("Dependencias npm", "Imágenes de la plataforma", "Análisis estático JavaScript y TypeScript") | not)))
+        | if any(.check_runs[]; .status != "completed") then "en curso"
         elif any(.check_runs[]; .conclusion | IN("success", "skipped", "neutral") | not) then "con fallos"
         elif any(.check_runs[]; .conclusion == "success") then "verde"
-        else "desconocida" end' 2>/dev/null || true)"
+        else "desconocida" end end' 2>/dev/null || true)"
   case "$ci" in
     verde) ;;
     'en curso') NO_APTO="La CI de «main» (${COMMIT:0:7}) no ha terminado: repite la orden cuando esté en verde.";;
@@ -275,8 +286,11 @@ atender_una() {
     rechazo="Se ha alcanzado el máximo de $MAX_POR_HORA órdenes por hora."
   elif (( $(segundos_desde_la_ultima) < PAUSA_S )); then
     rechazo="Tienen que pasar $((PAUSA_S / 60)) minutos desde la orden anterior."
+  elif [[ "$pieza" =~ ^(mailway|traslado)$ && -f "$CORREO_FUERA" ]]; then
+    # Un reinicio arrancaría aquí los buzones de antes del traslado.
+    rechazo="El correo está en otro servidor ($(jq -r '.ip // "sin dirección"' "$CORREO_FUERA" 2>/dev/null)): la orden se da en el panel de aquel."
   else
-    comprobar_ocupado "$accion"
+    comprobar_ocupado "$accion:$pieza"
     rechazo="$OCUPADO"
     if [[ -z "$rechazo" && "$accion" == actualizar ]]; then
       comprobar_main "$pieza"

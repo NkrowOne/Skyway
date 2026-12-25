@@ -7,7 +7,7 @@
  */
 import { promisify } from 'node:util';
 import { deflate, inflate } from 'node:zlib';
-import { n } from './invoicepdf';
+import { n } from './pdfbase';
 
 const deflateAsync = promisify(deflate);
 const inflateAsync = promisify(inflate) as (b: Buffer, o: { maxOutputLength: number }) => Promise<Buffer>;
@@ -87,7 +87,7 @@ async function flujo(contenido: Buffer, diccionario: string): Promise<Buffer> {
   return Buffer.concat([Buffer.from(`<< ${diccionario}/Length ${c.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'), c, Buffer.from('\nendstream', 'latin1')]);
 }
 
-/** Pone la firma en el recuadro de Nubimio. La fecha no va aquí: es la de la cabecera (decisión del titular, 22-12-2026). */
+/** Pone la firma en el recuadro de Nubimio. La fecha no va aquí: la escribe el documento al generarse (`contratopdf.ts`). */
 export async function estamparFirma(pdf: Buffer, firma: ImagenFirma): Promise<Buffer> {
   const t = pdf.toString('latin1');
   const pagina = PAGINA.exec(t);

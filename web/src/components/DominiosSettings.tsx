@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { DisponibilidadDominio, RegistradorAjustesView } from '../types';
 import { cx } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
+import { Pasos } from './ajustes/Seccion';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
 
 /**
- * Ajustes → Dominios: compra automática de dominios tras el cobro (Cloudflare
+ * Ajustes → Compra de dominios: compra automática de dominios tras el cobro (Cloudflare
  * para los .com y la zona DNS, Dondominio para los .es) y el buzón del que se
  * leen las respuestas de los clientes. Cada bloque se guarda con su propio
  * botón: los secretos solo se escriben y nunca vuelven del servidor.
@@ -36,17 +38,14 @@ export default function DominiosSettings() {
   return (
     <div className="flex flex-col gap-5">
       <Limites ajustes={a} />
-      <Bloque titulo="Cloudflare (.com y zonas DNS)">
+      <Bloque titulo="Cloudflare (compra de dominios)">
         <Cloudflare ajustes={a} />
       </Bloque>
-      <Bloque titulo="Dondominio (.es)">
+      <Bloque titulo="Dondominio (dominios .es)">
         <Dondominio ajustes={a} />
       </Bloque>
-      <Bloque titulo="Buzón de respuestas">
+      <Bloque titulo="Buzón de las altas">
         <Respuestas ajustes={a} />
-      </Bloque>
-      <Bloque titulo="Comprobar disponibilidad">
-        <Comprobar />
       </Bloque>
     </div>
   );
@@ -101,13 +100,15 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const guardar = useGuardar('Límites guardados.', flash);
   const topeCents = eurosACents(tope);
   const cambioCents = eurosACents(cambio);
+  const sinCambios = topeCents === ajustes.topeCents && cambioCents === ajustes.usdEurCents;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field
           label="Tope por dominio (€, sin IVA)"
-          hint="Se compra solo un dominio que cueste esto o menos. Uno más caro se ofrece al cliente con el sobrecoste."
+          hint="Precio máximo de un dominio incluido. Un dominio más caro se ofrece al cliente con el sobrecoste."
           error={tope && !topeCents ? 'Escribe un importe mayor que cero.' : null}
         >
           <input className="input tabular-nums" inputMode="decimal" value={tope} onChange={(e) => setTope(e.target.value)} />
@@ -125,7 +126,7 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ topeCents, usdEurCents: cambioCents })}
           loading={guardar.isPending}
-          disabled={!topeCents || !cambioCents}
+          disabled={!topeCents || !cambioCents || sinCambios}
           success={hecho}
         >
           Guardar límites
@@ -137,7 +138,9 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
 
 function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const cf = ajustes.cloudflare;
-  const [accountId, setAccountId] = useState(cf.accountId ?? '');
+  const guardado = cf.accountId ?? '';
+  const [accountId, setAccountId] = useState(guardado);
+  useEffect(() => setAccountId(guardado), [guardado]);
   const [token, setToken] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
@@ -147,6 +150,8 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
     flash();
   });
   const faltaToken = !cf.configurado && !token.trim();
+  const sinCambios = !token.trim() && accountId.trim() === guardado;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -155,11 +160,11 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ cloudflare: null })}
         loading={guardar.isPending}
-        title="Quitar Cloudflare"
+        title="Desconectar Cloudflare"
         message="Dejarán de comprarse dominios .com y de crearse las zonas de los .es. Los dominios ya comprados no cambian."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
-      <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
+      <Pasos puesta={cf.configurado} clave="el token">
         <li>
           En Cloudflare, crea un token propio (no el del DNS automático) con los permisos{' '}
           <span className="font-medium text-txt">Account · Registrar Domains · Admin</span>,{' '}
@@ -168,7 +173,7 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
         </li>
         <li>Copia el Account ID de la página de inicio de tu cuenta.</li>
         <li>Pégalos aquí y guarda. Las compras se cargan al método de pago de esa cuenta.</li>
-      </ol>
+      </Pasos>
       <Field label="Account ID">
         <input
           className="input font-mono text-xs"
@@ -201,14 +206,14 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ cloudflare: { accountId: accountId.trim(), ...(token.trim() ? { token: token.trim() } : {}) } })}
           loading={guardar.isPending && !quitar}
-          disabled={!accountId.trim() || faltaToken}
+          disabled={!accountId.trim() || faltaToken || sinCambios}
           success={hecho}
         >
           Guardar
         </Button>
         {cf.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+            <Trash2 size={13} /> Desconectar
           </Button>
         )}
       </div>
@@ -218,7 +223,9 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
 
 function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const dd = ajustes.dondominio;
-  const [usuario, setUsuario] = useState(dd.usuario ?? '');
+  const guardado = dd.usuario ?? '';
+  const [usuario, setUsuario] = useState(guardado);
+  useEffect(() => setUsuario(guardado), [guardado]);
   const [clave, setClave] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
@@ -228,6 +235,8 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
     flash();
   });
   const faltaClave = !dd.configurado && !clave.trim();
+  const sinCambios = !clave.trim() && usuario.trim() === guardado;
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -236,17 +245,16 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ dondominio: null })}
         loading={guardar.isPending}
-        title="Quitar Dondominio"
+        title="Desconectar Dondominio"
         message="Dejarán de comprarse dominios .es. Los dominios ya comprados no cambian."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
-      <p className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn/[.06] px-3 py-2 text-xs leading-5 text-warn">
-        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-        <span>Dondominio solo acepta peticiones desde las IP autorizadas: da de alta la IP de este servidor en su panel de la API.</span>
-      </p>
-      <p className="text-xs leading-5 text-sub">
-        Para el .es también es necesario Cloudflare: allí se crea su zona DNS antes de comprarlo. La cuenta necesita saldo.
-      </p>
+      <Pasos puesta={dd.configurado} clave="la clave">
+        <li>En el panel de la API de Dondominio, crea la clave y autoriza la IP de este servidor. Dondominio rechaza las peticiones de cualquier otra IP.</li>
+        <li>Pega aquí el usuario y la clave, y guarda los cambios.</li>
+        <li>Añade saldo a la cuenta. Los dominios .es se pagan con ese saldo.</li>
+        <li>Conecta también Cloudflare. La zona DNS de cada dominio .es se crea allí antes de la compra.</li>
+      </Pasos>
       {dd.configurado && dd.saldo && (
         <p className="text-xs leading-5 text-sub">
           Saldo: {(dd.saldo.cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })} ({new Date(dd.saldo.leidoAt).toLocaleString('es-ES')}).
@@ -278,14 +286,14 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
           size="sm"
           onClick={() => guardar.mutate({ dondominio: { usuario: usuario.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) } })}
           loading={guardar.isPending && !quitar}
-          disabled={!usuario.trim() || faltaClave}
+          disabled={!usuario.trim() || faltaClave || sinCambios}
           success={hecho}
         >
           Guardar
         </Button>
         {dd.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+            <Trash2 size={13} /> Desconectar
           </Button>
         )}
       </div>
@@ -294,34 +302,40 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
 }
 
 /**
- * Buzón de respuestas en un paso: Skyway busca el buzón en Mailway, crea la
+ * Buzón de las altas en un paso: Skyway busca el buzón en Mailway, crea la
  * contraseña de aplicación y la guarda sin enseñarla. Solo con la sesión.
  */
-function ConectarRespuestas({ actual }: { actual: string | null }) {
+function ConectarRespuestas({ actual, children }: { actual: string | null; children?: React.ReactNode }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(actual ?? '');
+  useEffect(() => setBuzon(actual ?? ''), [actual]);
   const conectar = useMutation({
     mutationFn: () => api.post<{ ok: boolean; ajustes: RegistradorAjustesView }>('/registrador/respuestas/conectar', { buzon: buzon.trim() }),
     onSuccess: (res) => {
       queryClient.setQueryData(['registradorAjustes'], res.ajustes);
-      toast('Buzón de respuestas conectado con Mailway.', 'ok');
+      toast('Buzón conectado.', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  useSinGuardar(buzon.trim().toLowerCase() !== (actual ?? ''));
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
-      <p className="text-xs leading-5 text-sub">
-        Con Mailway conectado, escribe la dirección del buzón: Skyway crea la contraseña de aplicación y la guarda sin mostrarla.
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Buzón en Mailway">
+    <div className="flex flex-wrap items-end gap-2">
+      <div className="w-full sm:w-72">
+        <Field
+          label={
+            <span className="flex flex-wrap items-center gap-1.5">
+              Buzón en Mailway <Configurado si={actual !== null} />
+            </span>
+          }
+        >
           <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
         </Field>
-        <Button size="sm" onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim()}>
-          Conectar con Mailway
-        </Button>
       </div>
+      <Button onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim() || buzon.trim() === actual}>
+        {actual ? 'Cambiar' : 'Conectar'}
+      </Button>
+      {children}
     </div>
   );
 }
@@ -331,16 +345,24 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const [sessionUrl, setSessionUrl] = useState(r.sessionUrl ?? '');
   const [usuario, setUsuario] = useState(r.usuario ?? '');
   const [buzon, setBuzon] = useState(r.buzon ?? '');
+  // Conectar el buzón de Mailway, o desconectarlo, cambia también estos datos.
+  useEffect(() => {
+    setSessionUrl(r.sessionUrl ?? '');
+    setUsuario(r.usuario ?? '');
+    setBuzon(r.buzon ?? '');
+  }, [r.sessionUrl, r.usuario, r.buzon]);
   const [clave, setClave] = useState('');
   const [quitar, setQuitar] = useState(false);
   const [hecho, flash] = useFlash();
-  const guardar = useGuardar('Buzón de respuestas guardado.', () => {
+  const guardar = useGuardar('Buzón guardado.', () => {
     setClave('');
     setQuitar(false);
     flash();
   });
   const faltaClave = !r.configurado && !clave.trim();
   const completo = sessionUrl.trim() && usuario.trim() && buzon.trim() && !faltaClave;
+  const sinCambios = !clave.trim() && sessionUrl.trim() === (r.sessionUrl ?? '') && usuario.trim() === (r.usuario ?? '') && buzon.trim() === (r.buzon ?? '');
+  useSinGuardar(!sinCambios);
 
   return (
     <div className="flex flex-col gap-3">
@@ -349,69 +371,73 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ respuestas: null })}
         loading={guardar.isPending}
-        title="Quitar el buzón de respuestas"
+        title="Desconectar el buzón de las altas"
         message="Las respuestas de los clientes por correo dejarán de leerse. Podrán elegir su dominio desde el enlace."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
-      <p className="text-xs leading-5 text-sub">
-        Los correos de elección de dominio piden responder a este buzón. Se lee por JMAP con una contraseña de aplicación de Mailway.
-      </p>
-      <ConectarRespuestas actual={r.buzon} />
-      <p className="text-xs leading-5 text-sub">Configuración manual, con otro servidor JMAP:</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
-          <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />
-        </Field>
-        <Field label="Dirección del buzón">
-          <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
-        </Field>
-        <Field label="Usuario">
-          <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />
-        </Field>
-        <Field
-          label={
-            <span className="flex flex-wrap items-center gap-1.5">
-              Contraseña de aplicación <Configurado si={r.configurado} />
-            </span>
-          }
-        >
-          <input
-            className="input font-mono text-xs"
-            type="password"
-            autoComplete="off"
-            placeholder={r.configurado ? '•••• (escribe para reemplazar)' : 'Contraseña de aplicación'}
-            value={clave}
-            onChange={(e) => setClave(e.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            guardar.mutate({
-              respuestas: { sessionUrl: sessionUrl.trim(), usuario: usuario.trim(), buzon: buzon.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) },
-            })
-          }
-          loading={guardar.isPending && !quitar}
-          disabled={!completo}
-          success={hecho}
-        >
-          Guardar
-        </Button>
+      <p className="text-xs leading-5 text-sub">Recibe el dominio que elige cada cliente al responder al correo del alta.</p>
+      <ConectarRespuestas actual={r.configurado ? r.buzon : null}>
         {r.configurado && (
-          <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+          <Button variant="ghost" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
+            <Trash2 size={14} /> Desconectar
           </Button>
         )}
-      </div>
+      </ConectarRespuestas>
+      <details className="group text-sm">
+        <summary className="w-fit cursor-pointer text-xs font-medium text-acc-soft hover:underline">Usar otro servidor de correo</summary>
+        <div className="mt-3 flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
+              <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />
+            </Field>
+            <Field label="Dirección del buzón">
+              <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+            </Field>
+            <Field label="Usuario">
+              <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />
+            </Field>
+            <Field
+              label={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  Contraseña de aplicación <Configurado si={r.configurado} />
+                </span>
+              }
+            >
+              <input
+                className="input font-mono text-xs"
+                type="password"
+                autoComplete="off"
+                placeholder={r.configurado ? '•••• (escribe para reemplazar)' : 'Contraseña de aplicación'}
+                value={clave}
+                onChange={(e) => setClave(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div>
+            <Button
+              size="sm"
+              onClick={() =>
+                guardar.mutate({
+                  respuestas: { sessionUrl: sessionUrl.trim(), usuario: usuario.trim(), buzon: buzon.trim(), ...(clave.trim() ? { clave: clave.trim() } : {}) },
+                })
+              }
+              loading={guardar.isPending && !quitar}
+              disabled={!completo || sinCambios}
+              success={hecho}
+            >
+              Guardar
+            </Button>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }
 
 const fmtEur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
-function Comprobar() {
+/** Consulta suelta: no necesita la compra de dominios configurada para escribir el nombre. */
+export function ComprobarDominio() {
   const [dominio, setDominio] = useState('');
   const comprobar = useMutation({
     mutationFn: () => api.post<{ resultados: DisponibilidadDominio[] }>('/registrador/comprobar', { dominios: [dominio.trim().toLowerCase()] }),
@@ -426,17 +452,19 @@ function Comprobar() {
           if (dominio.trim()) comprobar.mutate();
         }}
       >
-        <Field label="Dominio">
-          <input
-            className="input font-mono text-xs"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="negocio.es"
-            value={dominio}
-            onChange={(e) => setDominio(e.target.value)}
-          />
-        </Field>
-        <Button type="submit" variant="secondary" size="sm" loading={comprobar.isPending} disabled={!dominio.trim()}>
+        <div className="w-full sm:w-72">
+          <Field label="Dominio">
+            <input
+              className="input font-mono text-xs"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="negocio.es"
+              value={dominio}
+              onChange={(e) => setDominio(e.target.value)}
+            />
+          </Field>
+        </div>
+        <Button type="submit" variant="secondary" loading={comprobar.isPending} disabled={!dominio.trim()}>
           Comprobar
         </Button>
       </form>

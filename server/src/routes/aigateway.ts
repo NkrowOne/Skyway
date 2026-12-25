@@ -76,12 +76,15 @@ import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { estadoCicloIa, resumenCicloIa } from '../aiciclo';
+import { estadoTopeIa, guardarTopeTotal, topeTotalAlcanzado } from '../topeia';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
 import {
   allowAvailableModels, catalogDates, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getListUsd, getPricesConfig, getSyncState, loadAnthropicTariff,
   setPricesConfig, syncAiModelPrices, syncPricesInBackground,
 } from '../aiprices';
+import { corteDeCuenta } from '../cortado';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
 import { randomToken, safeParse } from '../util';
 
@@ -165,7 +168,7 @@ function gwError(req: FastifyRequest, reply: FastifyReply, status: number, messa
  * contra `workspace_api_keys` en cada petición (sin caché → suspender surte efecto
  * al instante). Una clave que no empiece por `skai_` se rechaza (jamás toca el panel).
  */
-function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
+export function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
   const raw = readProxyKey(req);
   if (!raw || !raw.startsWith(PROXY_KEY_PREFIX)) {
     gwError(req, reply, 401, 'Clave de API no válida.');
@@ -193,6 +196,11 @@ function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: Works
   // con emitir una clave nueva (nace 'active') para seguir consumiendo sin pagar.
   if (ws.ai_suspended) {
     gwError(req, reply, 403, 'Cuenta suspendida por impago. Regulariza el pago para reanudar el servicio.');
+    return null;
+  }
+  // Terminado el contrato, lo que gastara la clave se facturaría a quien ya no es cliente.
+  if (corteDeCuenta(ws.id) === 'contrato') {
+    gwError(req, reply, 403, 'El contrato de la cuenta ha terminado.');
     return null;
   }
   touchWorkspaceApiKey(key.id, key.last_used_at);
@@ -271,6 +279,11 @@ function preflight(
       gwError(req, reply, 402, 'Presupuesto mensual de IA de la cuenta agotado.');
       return null;
     }
+  }
+  // Tope total del operador: también para lo incluido, que se paga igual.
+  if (opts.billable && topeTotalAlcanzado()) {
+    gwError(req, reply, 402, 'La IA no está disponible: se ha alcanzado el límite de uso mensual del servicio.');
+    return null;
   }
   const apiKey = getProviderApiKey(provider);
   if (!apiKey) {
@@ -983,7 +996,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/keys', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return {
         keys: listWorkspaceApiKeys(id).map((k) => publicKey(k, currentUser(req)?.role === 'admin')),
@@ -996,15 +1009,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     // Crear exige sesión de navegador: una clave robada no puede emitir más claves.
     mgmt.post('/api/workspaces/:id/keys', { preHandler: requireSession }, async (req, reply) => {
       const { id } = req.params as { id: string };
-      if (!getWorkspace(id)) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!getWorkspace(id)) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       // Quien recibe una clave paga la tarifa vigente: se refresca antes de emitirla.
       // Es la única espera de la ruta; la cuenta se lee después, para que ninguna
       // comprobación (suspensión, tope de claves) se haga con datos de antes.
       await ensureFreshPrices();
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
-      // El autoservicio de la IA (Ajustes → Área de clientes) rige también el panel
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
+      // El autoservicio de la IA («Área de clientes») rige también el panel
       // para quien no es administrador. Solo para CREAR: revocar sigue abierto
       // (es lo que corta una clave filtrada) y leer también.
       if (currentUser(req)?.role !== 'admin' && !getPortalSettings().selfService.ai) {
@@ -1014,6 +1027,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // mientras la cuenta esté suspendida (el proxy también lo comprueba).
       if (ws.ai_suspended) {
         return reply.code(409).send({ error: 'La cuenta está suspendida por impago: no se pueden emitir claves nuevas hasta regularizar el pago.' });
+      }
+      if (corteDeCuenta(ws.id) === 'contrato') {
+        return reply.code(409).send({ error: 'El contrato de la cuenta ha terminado: no se pueden emitir claves nuevas.', code: 'contract_ended' });
       }
       const body = z
         .object({
@@ -1105,7 +1121,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.delete('/api/workspaces/:id/keys/:keyId', async (req, reply) => {
       const { id, keyId } = req.params as { id: string; keyId: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const key = getWorkspaceApiKey(keyId);
       if (!key || key.workspace_id !== id) return reply.code(404).send({ error: 'Clave no encontrada' });
@@ -1133,6 +1149,16 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       anthropicBetas: getAnthropicBetas(),
       billingMode: getGlobalBillingMode(),
       accountDefaults: getAiAccountDefaults(),
+      topeTotal: estadoTopeIa(),
+    });
+
+    mgmt.get('/api/ai/gateway/lifecycle/summary', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: resumenCicloIa(), alcance: 'gateway y modelos declarados; no cubre tráfico directo no declarado' };
+    });
+    mgmt.get('/api/ai/gateway/lifecycle', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: estadoCicloIa(), alcance: 'gateway de IA y modelos declarados en servicios; el tráfico directo no declarado queda fuera' };
     });
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
@@ -1156,6 +1182,8 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .optional(),
           anthropicBetas: z.array(z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/)).max(20).nullable().optional(),
           billingMode: z.enum(['catalog', 'cost_plus']).optional(),
+          // Tope de gasto de todas las cuentas al mes; no se puede quitar, solo cambiar.
+          topeTotalCents: z.coerce.number().int().min(0).max(100_000_00).optional(),
           accountDefaults: z
             .object({
               maxKeys: z.coerce.number().int().min(1).max(1000).optional(),
@@ -1172,6 +1200,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.anthropicBetas !== undefined) setAnthropicBetas(body.anthropicBetas);
       if (body.billingMode !== undefined) setGlobalBillingMode(body.billingMode);
       if (body.accountDefaults !== undefined) setAiAccountDefaults(body.accountDefaults);
+      if (body.topeTotalCents !== undefined) guardarTopeTotal(body.topeTotalCents);
       if (body.baseUrl !== undefined) setGeminiBaseUrl(body.baseUrl || null);
       if (body.allowedModels !== undefined) setAllowedModels(body.allowedModels);
       if (body.explainEnabled !== undefined) setExplicacionActivada(body.explainEnabled);
@@ -1183,19 +1212,36 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return configActual();
     });
 
-    // IA de uso interno: su clave es otra y solo se cambia con la sesión del
-    // navegador. Se comprueba al guardarla y nunca se devuelve.
+    // IA interna: su clave, o la de los clientes si un administrador lo
+    // elige, y su tope. Solo con la sesión del navegador, y la clave nunca se devuelve.
     mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
     mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
       const body = z
-        .object({ clave: z.string().trim().max(500).optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
+        .object({ clave: z.string().trim().max(500).optional(), compartida: z.boolean().optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
         .strict()
+        .refine((b) => !(b.clave && b.compartida), 'Indica una clave propia o elige la de los clientes, no las dos.')
         .parse(req.body ?? {});
       if (body.clave && (await claveValida(body.clave)) === false) {
         return reply.code(400).send({ error: 'Anthropic no reconoce esa clave. Comprueba que esté completa y activa.', code: 'clave_no_valida' });
       }
+      if (body.compartida) {
+        const antes = estadoIaInterna();
+        if (antes.origen === 'propia' && body.clave === undefined) {
+          return reply.code(409).send({ error: 'La IA interna tiene su propia clave. Elimínala antes de elegir la de los clientes.', code: 'clave_propia' });
+        }
+        const deClientes = getProviderApiKey('anthropic');
+        if (!deClientes) return reply.code(409).send({ error: 'La IA de los clientes no tiene clave de Anthropic.', code: 'sin_clave_clientes' });
+        if ((await claveValida(deClientes)) === false) {
+          return reply.code(400).send({ error: 'Anthropic no reconoce la clave de la IA de los clientes.', code: 'clave_no_valida' });
+        }
+      }
       const estado = guardarIaInterna(body);
-      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: [body.clave !== undefined ? (body.clave ? 'clave nueva' : 'clave eliminada') : '', body.topeCents !== undefined ? 'tope' : ''].filter(Boolean).join(', ') });
+      const cambios = [
+        body.clave !== undefined && (body.clave ? 'clave propia' : 'clave propia eliminada'),
+        body.compartida !== undefined && (body.compartida ? 'usa la clave de los clientes' : 'deja de usar la clave de los clientes'),
+        body.topeCents !== undefined && 'tope',
+      ];
+      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: cambios.filter(Boolean).join(', ') });
       return estado;
     });
 
@@ -1445,7 +1491,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/ai/settings', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return wsAiView(ws);
     });
@@ -1453,7 +1499,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.put('/api/workspaces/:id/ai/settings', { preHandler: requireAdmin }, async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       const body = z
         .object({
           enabled: z.boolean().optional(),
@@ -1485,7 +1531,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.get('/api/workspaces/:id/ai/usage', async (req, reply) => {
       const { id } = req.params as { id: string };
       const ws = getWorkspace(id);
-      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!ws) return reply.code(404).send({ error: 'Cuenta no encontrada' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const { from, to } = rango(req.query);
       const summary = aiUsageSummary(id, from, to);

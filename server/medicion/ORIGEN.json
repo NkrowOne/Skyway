@@ -1,0 +1,13 @@
+{
+  "medir.js": {
+    "repositorio": "NkrowOne/skyway-tools",
+    "ruta": "medicion/medir.js",
+    "commit": "d6b22d0fe2fc27a3fc5ca85e4fa0c1f5c9820e3e",
+    "sha256": "8ed33a902eb95bc83f355ee749313d0d587666c7843d62e3875071a85838ca24"
+  },
+  "municipios.bin": {
+    "origen": "GeoNames, https://download.geonames.org/export/dump/ES.zip (CC BY 4.0), 22-12-2026",
+    "formato": "Por municipio: latitud x1000 (u16), longitud x1000 (i16) y posición de su provincia en PROVINCIAS (u8)",
+    "sha256": "5dc1a10dfa4812e74d0eedc934b3e06dd8ff7947224baf58941dd81381399197"
+  }
+}

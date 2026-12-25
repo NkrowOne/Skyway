@@ -5,7 +5,7 @@
  * dos paneles al terminar; quien puede ejecutarlo ya administra la máquina.
  *
  *   printf '%s' "$TOKEN_MWT" | docker exec -i skyway node server/dist/tools/mailway.js \
- *     conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL pública del panel>]
+ *     conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL pública del panel>] [--cuenta no|si]
  *     → stdout: {"ok":true,"version":"…","brandName":"…"}
  *
  * El token de gestión (`mwt_…`) se lee SOLO de la entrada estándar: como
@@ -16,11 +16,15 @@
  * auditoría, con el actor «sistema» y sin valores. Si la prueba falla no se
  * guarda nada. Los avisos de la prueba (token que no es de administrador…)
  * van a stderr; código 1 y el motivo en stderr si algo falla.
+ *
+ * `--cuenta no` es para el Skyway que solo cuida el servidor de correo: la cuenta
+ * Nubimio la lleva otro. Se conserva hasta que se diga `--cuenta si`: volver a
+ * emparejar o cambiar el token en el panel no puede devolvérsela sin querer.
  */
 import { z } from 'zod';
 import { auditSystem } from '../audit';
-import { getProject, getService, initDb, listProjects, listServices } from '../db';
-import { MailwayError } from '../mailway';
+import { getProject, getService, initDb, listProjects, listServices, setSetting } from '../db';
+import { MAILWAY_SETTING, MailwayError } from '../mailway';
 import { MAILWAY_TOKEN_RE, checkService, guardarConfigMailway, parsePanelUrl, probarConexionMailway } from '../mailwayconfig';
 import { ProjectRow, ServiceRow } from '../types';
 import {
@@ -33,7 +37,7 @@ import {
 } from './argumentos';
 
 const USO =
-  'Uso: printf \'%s\' "$TOKEN_MWT" | mailway conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL pública del panel>]';
+  'Uso: printf \'%s\' "$TOKEN_MWT" | mailway conectar --servicio <id|slug> [--proyecto <id|slug>] [--url <URL pública del panel>] [--cuenta no|si]';
 
 const SOLO_ENTRADA =
   'El token de gestión se lee solo de la entrada estándar, nunca de los argumentos (quedaría en el historial y en «ps»). ' +
@@ -52,6 +56,7 @@ const conectarSchema = z.object({
   servicio: z.string({ required_error: 'Indica el servicio del panel de Mailway con --servicio (id o slug).' }).pipe(referencia('El servicio', 'servicio')),
   proyecto: referencia('El proyecto', 'proyecto').optional(),
   url: z.string().trim().min(1, 'La URL del panel (--url) no puede estar vacía.').max(500).optional(),
+  cuenta: z.enum(['no', 'si'], { errorMap: () => ({ message: 'La opción --cuenta admite «no» (la cuenta Nubimio de ese Mailway la lleva otro Skyway) o «si».' }) }).optional(),
 });
 
 export interface EntradaSalidaMailway extends EntradaSalida {
@@ -97,7 +102,7 @@ export function tokenDeEntrada(texto: string): string {
 }
 
 async function conectar(argv: readonly string[], io: EntradaSalidaMailway): Promise<void> {
-  const opts = conectarSchema.parse(leerOpciones(argv, ['servicio', 'proyecto', 'url']));
+  const opts = conectarSchema.parse(leerOpciones(argv, ['servicio', 'proyecto', 'url', 'cuenta']));
   const service = resolverServicio(opts.servicio, opts.proyecto);
   checkService(service.id);
   // Todo lo que no depende del token se valida antes de leerlo.
@@ -110,6 +115,8 @@ async function conectar(argv: readonly string[], io: EntradaSalidaMailway): Prom
   const valores = { token, serviceId: service.id, ...(opts.url ? { baseUrl: opts.url } : {}) };
   // Sesión de navegador «no»: es lo más restrictivo, y el token llega siempre.
   const prueba = await probarConexionMailway(valores, { sesionNavegador: false });
+  // Antes de guardar la conexión: entre una cosa y otra no puede llegar a presentarse.
+  if (opts.cuenta) setSetting(MAILWAY_SETTING.cuenta, opts.cuenta === 'no' ? 'no' : null);
   guardarConfigMailway(valores, (action, target) => auditSystem(action, target.detail, target));
   for (const aviso of prueba.warnings) io.err(`Aviso: ${aviso}`);
   io.out(JSON.stringify({ ok: true, version: prueba.info.version, brandName: prueba.info.brandName }));

@@ -16,6 +16,10 @@ import { colaDelContenedor, diagnose } from '../src/deploy/diagnose';
 import { interpretarRespuesta, limpiarParaIA } from '../src/deploy/explicacionia';
 import { detectRuntimeIssues } from '../src/help/runtime';
 import { GitConfig } from '../src/types';
+import { setGeminiApiKey } from '../src/aigateway';
+import { CUENTA_USO_INTERNO } from '../src/aiusage';
+import { aiUsageAggregate } from '../src/db';
+import { TOPE_TOTAL_DEFECTO_CENTS, estadoTopeIa, guardarTopeTotal } from '../src/topeia';
 
 const m = vi.hoisted(() => ({ despliegues: [] as string[] }));
 
@@ -52,6 +56,14 @@ const LOG_PGVECTOR = registro([
 ]);
 
 describe('diagnose: el error real del contenedor', () => {
+  it('un primer despliegue que se cierra al arrancar tiene su diagnóstico', () => {
+    const id = (motivo: string) => diagnose(`La réplica 1/1 no se inició (${motivo}).`, '')!.id;
+    expect(id('estado restarting, código 1')).toBe('container-died');
+    expect(id('el proceso finalizó durante el arranque (código 1)')).toBe('container-died');
+    expect(id('estado exited, código 0')).toBe('exited-clean');
+    expect(id('no respondió 2xx en /health')).toBe('healthcheck-failed');
+  });
+
   it('rescata solo las líneas copiadas del contenedor', () => {
     const cola = colaDelContenedor(LOG_PGVECTOR);
     expect(cola[0]).toBe('Error: Database is uninitialized and superuser password is not specified.');
@@ -105,6 +117,16 @@ describe('diagnose: el error real del contenedor', () => {
     const d = diagnose('docker terminó con código 1', log)!;
     expect(d.id).toBe('build-npm');
     expect(d.evidence).toBeUndefined();
+  });
+
+  it('si GitHub rechaza la cuenta del proyecto, envía a renovarla; también en los registros anteriores', () => {
+    const rechazo = "fatal: Authentication failed for 'https://github.com/bar/web.git/'";
+    for (const linea of ['el token de la cuenta de GitHub', 'el conector de GitHub']) {
+      const d = diagnose('No se pudo clonar', registro([`Clonando con ${linea} «Repositorios» (@bar)`, rechazo]))!;
+      expect(d.id).toBe('git-auth-rejected');
+      expect(d.fix).toContain('en el proyecto → Cuentas de GitHub');
+    }
+    expect(diagnose('No se pudo clonar', registro([rechazo]))!.fix).toContain('Ajustes → Token global de GitHub');
   });
 
   it('el detector de logs entiende «You must specify X»', () => {
@@ -229,10 +251,12 @@ describe('rutas de diagnóstico, arreglos e IA', () => {
   });
 
   it('con clave, explica con gemini-4-hydrogen sin enviar secretos y guarda la respuesta', async () => {
-    setSetting('ai.geminiApiKey', 'clave-del-operador');
+    setGeminiApiKey('clave-del-operador');
     const fetchFalso = vi.fn(async (_url: string, _init: RequestInit) =>
       new Response(
         JSON.stringify({
+          responseId: 'explicacion-1',
+          usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 100 },
           candidates: [
             {
               content: {
@@ -263,6 +287,12 @@ describe('rutas de diagnóstico, arreglos e IA', () => {
     expect(enviado).not.toContain('clave-del-operador');
     expect(enviado).toContain('POSTGRES_PASSWORD');
 
+    // El gasto queda apuntado como uso interno y cuenta en el tope total.
+    expect(aiUsageAggregate(CUENTA_USO_INTERNO, 0, Number.MAX_SAFE_INTEGER)).toMatchObject([
+      { provider: 'gemini', model: 'gemini-4-hydrogen', tokens_in: 1000, tokens_out: 200, sale_micros: 0 },
+    ]);
+    expect(estadoTopeIa().gastoCents).toBe(1);
+
     // La segunda vez sale de lo guardado, sin pagar otra llamada.
     const otra = await pedir('POST', `/api/deployments/${deploymentId}/explicacion-ia`, {});
     expect(otra.statusCode).toBe(200);
@@ -270,6 +300,17 @@ describe('rutas de diagnóstico, arreglos e IA', () => {
     const vivo = await pedir('GET', `/api/deployments/${deploymentId}/diagnostico`);
     expect(vivo.json().ia).toMatchObject({ disponible: true, modelo: 'gemini-4-hydrogen' });
     expect(vivo.json().ia.explicacion.resumen).toBe('Falta la contraseña.');
+  });
+
+  it('con el tope total alcanzado no se llama a Gemini', async () => {
+    const fetchFalso = vi.fn();
+    vi.stubGlobal('fetch', fetchFalso);
+    guardarTopeTotal(0);
+    const res = await pedir('POST', `/api/deployments/${deploymentId}/explicacion-ia`, { rehacer: true });
+    guardarTopeTotal(TOPE_TOTAL_DEFECTO_CENTS);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toContain('tope total');
+    expect(fetchFalso).not.toHaveBeenCalled();
   });
 
   it('traduce los errores de Gemini a un mensaje claro', async () => {

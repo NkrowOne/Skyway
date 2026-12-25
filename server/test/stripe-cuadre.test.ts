@@ -28,7 +28,7 @@ async function asentar(): Promise<void> {
 }
 
 async function webhook(type: string, object: Record<string, unknown>): Promise<number> {
-  const raw = JSON.stringify({ id: `evt_${randomToken(4)}`, type, data: { object } });
+  const raw = JSON.stringify({ id: `evt_${randomToken(4)}`, type, livemode: true, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -60,7 +60,7 @@ function factura(cents: number) {
 beforeAll(async () => {
   initDb();
   setSetting('stripeWebhookSecret', WHSEC);
-  setSetting('stripeSecretKey', 'sk_test_cuadre');
+  setSetting('stripeSecretKey', 'sk_live_cuadre');
   const u = createUser('admin@cuadre.test', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: u.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
@@ -154,7 +154,7 @@ describe('informe del mes', () => {
     expect(r.statusCode).toBe(200);
     const j: Json = r.json();
     expect(j.cobros).toHaveLength(2);
-    expect(j.totales).toEqual([{ currency: 'EUR', bruto: 17100, comision: 294, neto: 16806, ingresado: 16806, sinCuadrar: 0 }]);
+    expect(j.totales).toEqual([{ currency: 'EUR', bruto: 17100, comision: 294, neto: 16806, ingresado: 16806, sinCuadrar: 0, retirado: 0 }]);
     expect((await app.inject({ method: 'GET', url: '/api/accounting/stripe?year=1999', headers: admin })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: '/api/accounting/stripe?year=2026' })).statusCode).toBe(401);
   });

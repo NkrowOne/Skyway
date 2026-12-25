@@ -37,22 +37,41 @@ const MAX_FINDINGS = 5;
  * `password=…`, `token: …`, cabeceras Bearer, URLs con credenciales
  * (`://user:pass@host`) y claves con prefijos reconocibles (`sk-…`, `ghp_…`).
  * La línea sigue siendo legible —se conserva la clave— pero el valor no viaja.
+ * Las repeticiones van acotadas: un registro puede traer una línea de un megabyte.
  */
 export function maskSecrets(text: string): string {
   return (
     text
       // usuario:contraseña dentro de una URL
-      .replace(/(\w+:\/\/)([^\s/:@]+):([^\s@]+)@/g, '$1$2:•••@')
+      .replace(/(\w{1,20}:\/\/)([^\s/:@]{1,200}):([^\s@]{1,500})@/g, '$1$2:•••@')
       // clave=valor / clave: valor / "clave": "valor" con nombres sensibles
       .replace(
-        /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|auth|credential|contrase[ñn]a|clave)[\w-]*["']?\s*[:=]\s*["']?(?:Bearer\s+)?)([^\s"',;&]+)/gi,
+        /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|auth|credential|contrase[ñn]a|clave)[\w-]{0,60}["']?\s{0,20}[:=]\s{0,20}["']?(?:Bearer\s{1,20})?)([^\s"',;&]+)/gi,
         '$1•••',
       )
       // cabeceras/tokens Bearer sueltos
       .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1•••')
-      // prefijos de claves conocidas
-      .replace(/\b(sk|ghp|gho|ghu|ghs|github_pat|xox[abp]|AKIA|skai|sky)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
+      // prefijos de claves conocidas; las de Skyway y Mailway, en la segunda línea
+      .replace(/\b(sk|rk|whsec|ghp|gho|ghu|ghs|github_pat|xox[abp]|AKIA)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
+      .replace(/\b(skai|sky|ska|skl|skg|sgs|skp|skc|ske|skw|mwt|mw)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
+      // claves de Google y testigos de sesión (JWT)
+      .replace(/(?<![\w-])AIza[\w-]{20,}/g, 'AIza•••')
+      .replace(/(?<![\w-])eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?/g, 'eyJ•••')
   );
+}
+
+/** Direcciones que solo existen dentro del servidor: no identifican a nadie y ayudan a entender un fallo de red. */
+const IP_INTERNA = /^(?:0|10|127)\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\.|^169\.254\./;
+
+/** Tacha correos, NIF, teléfonos e IP públicas de un registro que va a leer alguien que no debe verlos. */
+export function tacharDatosPersonales(text: string): string {
+  return text
+    .replace(/[\p{L}\d._%+'-]{1,64}@(?:[\p{L}\d-]{1,63}\.){1,8}\p{L}{2,24}/gu, '[correo]')
+    .replace(/(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/g, (ip) => (IP_INTERNA.test(ip) ? ip : '[IP]'))
+    .replace(/(?<![\w:.])(?:(?:[\da-f]{1,4}:){7}[\da-f]{1,4}|(?:[\da-f]{1,4}:){1,6}(?::[\da-f]{1,4}){1,6})(?![\w:])/gi, '[IP]')
+    .replace(/(?<![\w-])(?:\d{8}|[XYZ]\d{7})-?[A-HJ-NP-TV-Z](?!\w)/g, '[NIF]')
+    .replace(/(?<![\w.])\+\d{1,3}(?:[ .-]?\d){7,12}(?!\d)/g, '[teléfono]')
+    .replace(/(?<![\w.-])(?:0034[ .-]?)?[6-9](?:[ .-]?\d){8}(?![\w:-]|\.\d)/g, '[teléfono]');
 }
 
 /** Evidencia lista para enseñar: sin sello de tiempo ni prefijo de réplica, tapada y recortada. */
@@ -197,7 +216,7 @@ const RULES: RuntimeRule[] = [
     cause:
       'La aplicación superó la RAM asignada al servicio y el sistema finalizó el proceso (código de salida 137), o el entorno de ejecución se detuvo por falta de heap.',
     fix:
-      'Aumenta la RAM en Ajustes → Recursos (se aplica en caliente) o reduce el consumo: en Node, ajusta `NODE_OPTIONS=--max-old-space-size=…` al límite; en Python, revisa las cargas en memoria de archivos grandes. Si ocurre durante la compilación, construye una imagen más ligera.',
+      'Aumenta la RAM en Ajustes del servicio → Recursos (se aplica en caliente) o reduce el consumo: en Node, ajusta `NODE_OPTIONS=--max-old-space-size=…` al límite; en Python, revisa las cargas en memoria de archivos grandes. Si ocurre durante la compilación, construye una imagen más ligera.',
   },
   {
     id: 'listen-localhost',

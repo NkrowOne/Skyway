@@ -2,7 +2,10 @@ import dns from 'dns';
 import net from 'net';
 import { parse as parseDomain } from 'tldts';
 import { getSetting } from './db';
+import { CLOUDFLARE_IPV4 } from './cloudflarerangos';
 import { tlsEnabled } from './tls';
+
+export { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from './cloudflarerangos';
 
 const IPV4_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
@@ -174,46 +177,6 @@ export interface OpcionesComprobacion {
   sinCache?: boolean;
 }
 
-/**
- * Rangos IPv4 publicados por Cloudflare para su proxy
- * (https://www.cloudflare.com/ips-v4). Lista fija a propósito: consultarla en
- * cada comprobación añadiría una salida a internet y un punto de fallo, y
- * cambia muy de tarde en tarde.
- */
-export const CLOUDFLARE_IPV4 = [
-  '173.245.48.0/20',
-  '103.21.244.0/22',
-  '103.22.200.0/22',
-  '103.31.4.0/22',
-  '141.101.64.0/18',
-  '108.162.192.0/18',
-  '190.93.240.0/20',
-  '188.114.96.0/20',
-  '197.234.240.0/22',
-  '198.41.128.0/17',
-  '162.158.0.0/15',
-  '104.16.0.0/13',
-  '104.24.0.0/14',
-  '172.64.0.0/13',
-  '131.0.72.0/22',
-] as const;
-
-/**
- * Rangos IPv6 publicados por Cloudflare (https://www.cloudflare.com/ips-v6).
- * La comprobación del DNS solo mira IPv4; estos, junto a los IPv4, son los
- * que Traefik considera de Cloudflare en el 443 para respetar su
- * X-Forwarded-For (docker-compose.yml; una prueba comprueba que coinciden).
- */
-export const CLOUDFLARE_IPV6 = [
-  '2400:cb00::/32',
-  '2606:4700::/32',
-  '2803:f800::/32',
-  '2405:b500::/32',
-  '2405:8100::/32',
-  '2a06:98c0::/29',
-  '2c0f:f248::/32',
-] as const;
-
 /** Una IPv4 como entero sin signo, o null si no es una IPv4 válida. */
 function ipv4ANumero(ip: string): number | null {
   if (!IPV4_RE.test(ip)) return null;
@@ -242,8 +205,8 @@ export function esIpDeCloudflare(ip: string): boolean {
 /*
  * Una frase por estado: el panel ya muestra la etiqueta y el registro que hay
  * que crear, y los detalles del modo SSL/TLS los explica aparte (y la FAQ).
- * El proxy de Cloudflare es la forma recomendada de servir una web: con él,
- * lo único que no se puede hacer desde fuera es ver a dónde lleva.
+ * Un dominio con el proxy de Cloudflare está bien configurado: lo único que
+ * no se puede hacer desde fuera es ver a dónde lleva.
  */
 const MENSAJE_PROXY_CLOUDFLARE =
   'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar el destino del tráfico. Si la web se carga, está bien configurado.';
@@ -301,7 +264,7 @@ export function clasificarDns(domain: string, resolvedIps: string[], expectedIp:
         message:
           `El registro A apunta a este servidor, pero el dominio tiene también una dirección IPv6 (${ajenas.join(', ')}) que no es de este servidor: ` +
           'elimina ese registro AAAA o los visitantes con IPv6 y Let\'s Encrypt seguirán llegando allí' +
-          (ipv6 ? '.' : ' (si es la IPv6 de este servidor, indícala en Ajustes → Dominios).'),
+          (ipv6 ? '.' : ' (si es la IPv6 de este servidor, indícala en Ajustes → Dominios y TLS).'),
       };
     }
     return {
@@ -328,7 +291,7 @@ export function clasificarDns(domain: string, resolvedIps: string[], expectedIp:
       resolvedIps,
       ...conV6,
       expectedIp,
-      message: `No se conoce la IP de este servidor para compararla con ${resolvedIps.join(', ')}: configúrala en Ajustes → Dominios.`,
+      message: `No se conoce la IP de este servidor para compararla con ${resolvedIps.join(', ')}: configúrala en Ajustes → Dominios y TLS.`,
     };
   }
 
@@ -430,7 +393,7 @@ const MAX_SALTOS_CNAME = 8;
 const MAX_SERVIDORES_DNS = 4;
 
 /** IPv4 de los servidores DNS de la zona de un nombre (sus NS). */
-async function servidoresDelDominio(nombre: string): Promise<string[]> {
+export async function servidoresDelDominio(nombre: string): Promise<string[]> {
   const zona = zonaDns(nombre)?.zone;
   if (!zona) throw new Error(`No se conoce la zona DNS de ${nombre}`);
   // Los NS vienen de la caché, pero cambian muy de tarde en tarde (al mudar el

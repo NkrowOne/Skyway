@@ -194,11 +194,9 @@ export default function BienvenidaDialog({
         <div className="flex flex-col gap-4">
           {!cuentaNubimio && (
             <p className="text-sm leading-relaxed text-sub">
-              Envía a la persona de contacto del cliente un enlace para que cree su propio acceso al panel de Mailway. Al acceder, un
-              asistente le guía para añadir el dominio de la empresa y crear los buzones que necesite.
-              {shared && workspaceName
-                ? ` El acceso es al cliente de correo de la cuenta «${workspaceName}», que comparten todos sus proyectos.`
-                : ''}
+              La persona de contacto recibirá un enlace para crear su acceso a Mailway, donde un asistente le guía para añadir el dominio y crear los
+              buzones.
+              {shared && workspaceName ? ` Es el correo de todos los proyectos de la cuenta «${workspaceName}».` : ''}
             </p>
           )}
 
@@ -260,7 +258,7 @@ export default function BienvenidaDialog({
           <section className="border-t border-line pt-3.5">
             <h3 className="text-sm font-semibold text-txt">Enlaces enviados</h3>
             <p className="mt-0.5 text-xs text-subtle">
-              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar al instante.
+              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar de inmediato.
             </p>
             <div className="mt-2">
               {list.isLoading ? (

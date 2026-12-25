@@ -1,5 +1,7 @@
 import { leerSecreto } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
+import { enEspera } from './espera';
+import { probarClave } from './probarclave';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { AlertSeverity } from './types';
 
@@ -15,12 +17,23 @@ export interface OutgoingAlert {
    * por ella: solo comprueba que la clave puede leer las incidencias del repo.
    */
   prueba?: boolean;
+  /** Sale también con el servidor en espera: el aviso de que ha pasado a ese estado. */
+  aunEnEspera?: boolean;
 }
 
 /** Canal que falló y el motivo (sin URLs ni tokens: solo estado HTTP o código de red). */
 export interface ChannelFailure {
   channel: string;
   error: string;
+  /** El canal ha dicho que no (clave o dirección mal): repetirlo daría lo mismo. */
+  definitivo?: boolean;
+}
+
+/** El canal ha contestado con un error. Uno 4xx es suyo; 408, 429 y 5xx se pasan con el tiempo. */
+class ErrorDeCanal extends Error {
+  constructor(message: string, readonly definitivo: boolean) {
+    super(message);
+  }
 }
 
 const SEVERITY_EMOJI: Record<AlertSeverity, string> = {
@@ -50,7 +63,8 @@ async function post(url: string, body: unknown): Promise<void> {
   });
   if (!res.ok) {
     const resumen = detalle.replace(/\s+/g, ' ').trim().slice(0, 160);
-    throw new Error(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`);
+    const definitivo = res.status < 500 && res.status !== 408 && res.status !== 429;
+    throw new ErrorDeCanal(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`, definitivo);
   }
 }
 
@@ -126,11 +140,14 @@ export function cuerpoIncidencia(alert: OutgoingAlert, repo: string): string {
  * recuperación) no abren nada.
  */
 async function enviarAGithub(token: string, repo: string, alert: OutgoingAlert): Promise<void> {
+  if (alert.severity === 'info' && !alert.prueba) return;
+  // Un aviso puede nombrar a un cliente o su dominio. Se mira en cada envío: un repositorio privado puede hacerse público.
+  const { private: privado } = (await github(token, 'GET', `/repos/${repo}`)) as { private?: unknown };
+  if (privado !== true) throw new Error('el repositorio no es privado y los avisos pueden incluir nombres de clientes');
   if (alert.prueba) {
     await github(token, 'GET', `/repos/${repo}/issues?per_page=1`);
     return;
   }
-  if (alert.severity === 'info') return;
   const titulo = tituloIncidencia(alert);
   const abiertas = (await github(token, 'GET', `/repos/${repo}/issues?state=open&labels=${ETIQUETAS_GITHUB[0]}&per_page=100`)) as {
     number: number;
@@ -163,17 +180,20 @@ function describeError(err: unknown): string {
 /**
  * Envía la alerta a todos los canales configurados (best-effort) y devuelve los
  * que fallaron con su motivo. Los envíos van EN PARALELO: en serie, tres canales
- * con 6 s de timeout cada uno retenían al llamante hasta 18 s.
+ * con 6 s de timeout cada uno retenían al llamante hasta 18 s. Con `solo`, no
+ * repite los canales a los que ya ha llegado.
  */
-export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<ChannelFailure[]> {
+export async function dispatchToChannelsDetailed(alert: OutgoingAlert, solo?: readonly string[]): Promise<ChannelFailure[]> {
+  // En espera, los canales son los del servidor que trabaja: aquí quedan solo en el panel.
+  if (enEspera() && !alert.aunEnEspera) return [];
   const context = [alert.project, alert.service].filter(Boolean).join(' / ');
   const text = `${SEVERITY_EMOJI[alert.severity]} [Skyway] ${alert.title}${context ? ` — ${context}` : ''}\n${alert.message}${alert.explanation ? `\n\n${alert.explanation}` : ''}`;
 
-  const envios: { channel: string; run: () => Promise<void> }[] = [];
+  const todos: { channel: string; run: () => Promise<void> }[] = [];
 
   const generic = getSetting('alertWebhookUrl');
   if (generic) {
-    envios.push({
+    todos.push({
       channel: 'webhook',
       run: () =>
         post(generic, {
@@ -191,13 +211,13 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
 
   const discord = getSetting('alertDiscordUrl');
   if (discord) {
-    envios.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
+    todos.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
   }
 
   const tgToken = leerSecreto('alertTelegramToken');
   const tgChat = getSetting('alertTelegramChat');
   if (tgToken && tgChat) {
-    envios.push({
+    todos.push({
       channel: 'telegram',
       run: () => post(`https://api.telegram.org/bot${tgToken}/sendMessage`, { chat_id: tgChat, text: text.slice(0, 4000) }),
     });
@@ -206,13 +226,16 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
   const ghRepo = getSetting('alertGithubRepo');
   const ghToken = claveIncidenciasGithub();
   if (ghRepo && ghToken) {
-    envios.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
+    todos.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
   }
 
+  const envios = solo ? todos.filter((e) => solo.includes(e.channel)) : todos;
   const resultados = await Promise.allSettled(envios.map((e) => e.run()));
   const failures: ChannelFailure[] = [];
   resultados.forEach((r, i) => {
-    if (r.status === 'rejected') failures.push({ channel: envios[i].channel, error: describeError(r.reason) });
+    if (r.status !== 'rejected') return;
+    const definitivo = r.reason instanceof ErrorDeCanal && r.reason.definitivo;
+    failures.push({ channel: envios[i].channel, error: describeError(r.reason), ...(definitivo ? { definitivo } : {}) });
   });
   return failures;
 }
@@ -223,6 +246,21 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
  */
 export async function dispatchToChannels(alert: OutgoingAlert): Promise<string[]> {
   return (await dispatchToChannelsDetailed(alert)).map((f) => f.channel);
+}
+
+/** Comprueba cada canal sin enviar nada. Un webhook propio no tiene cómo comprobarse. */
+export async function probarCanales(): Promise<void> {
+  const tgToken = leerSecreto('alertTelegramToken');
+  const tgChat = getSetting('alertTelegramChat');
+  const discord = getSetting('alertDiscordUrl');
+  const ghRepo = getSetting('alertGithubRepo');
+  const ghToken = claveIncidenciasGithub();
+  await Promise.all([
+    tgToken && tgChat ? probarClave('Telegram', `https://api.telegram.org/bot${tgToken}/getChat?chat_id=${encodeURIComponent(tgChat)}`, { rechazo: [400, 401, 403, 404] }) : null,
+    discord ? probarClave('Discord', discord, { rechazo: [401, 403, 404] }) : null,
+    // 301: el repositorio ha cambiado de nombre y sigue recibiendo los avisos.
+    ghRepo && ghToken ? probarClave('GitHub', `https://api.github.com/repos/${ghRepo}`, { headers: { authorization: `Bearer ${ghToken}`, 'user-agent': 'skyway' }, rechazo: [401, 403, 404], admite: [301] }) : null,
+  ]);
 }
 
 export function channelsConfigured(): string[] {

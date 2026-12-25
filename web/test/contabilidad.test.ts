@@ -11,6 +11,7 @@ import {
   formatearIban,
   hitosImpago,
   ibanValido,
+  importesDeCobro,
   ordenarCobros,
   paraHacer,
   pestanaDe,
@@ -296,5 +297,22 @@ describe('ajustes', () => {
     const hitos = hitosImpago(30, 7, 30);
     expect(hitos.map((h) => h.dia)).toEqual([0, 30, 37, 60]);
     expect(hitos.map((h) => h.tone)).toEqual(['neutral', 'warn', 'warn', 'err']);
+  });
+});
+
+describe('importes que se pueden dar por cobrados', () => {
+  it('sin rectificar, solo el total', () => {
+    expect(importesDeCobro(factura({ pending_cents: 12100 }))).toEqual([12100]);
+    expect(importesDeCobro(factura({}))).toEqual([12100]);
+  });
+  it('rectificada: primero lo pendiente, y el total por si pagó antes', () => {
+    expect(importesDeCobro(factura({ pending_cents: 6050 }))).toEqual([6050, 12100]);
+    expect(importesDeCobro(factura({ pending_cents: 15000 }))).toEqual([15000, 12100]);
+  });
+  it('sin nada pendiente, solo cabe el total', () => {
+    expect(importesDeCobro(factura({ pending_cents: 0 }))).toEqual([12100]);
+  });
+  it('un abono se marca por su importe', () => {
+    expect(importesDeCobro(factura({ invoice_type: 'rectificativa', total_cents: -6050, pending_cents: 0 }))).toEqual([-6050]);
   });
 });

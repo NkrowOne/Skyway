@@ -24,6 +24,7 @@ import {
 import type { AiBillingMode, AiProvider } from './aigateway';
 import { ensureFreshPrices, getSyncState } from './aiprices';
 import { repartirCentimos } from './aiusage';
+import { tieneAsistenteActivo } from './asistente';
 import { auditSystem } from './audit';
 import { canManageProject, hashApiToken } from './auth';
 import { getPortalSettings } from './brandmail';
@@ -35,6 +36,7 @@ import {
 } from './db';
 import { aiEndpoints, cycleEndFrom } from './portalai';
 import { skywayPublicUrl } from './sso';
+import { corteDeCuenta } from './cortado';
 import type { ProjectRow, UserRow, WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -169,15 +171,15 @@ export type ProjectAiReason =
   | 'not_billable';
 
 const REASON_TEXT: Record<ProjectAiReason, string> = {
-  no_gateway: 'El gateway de IA no está configurado. Añade la clave de un proveedor en Ajustes → IA.',
-  no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Ajustes → Área de clientes.',
+  no_gateway: 'Falta la clave de un proveedor de IA. Añádela en Contabilidad → IA de los clientes.',
+  no_panel_url: 'Falta la dirección pública del panel: sin ella los servicios no pueden llegar al gateway de IA. Indícala en Área de clientes → Conexión con la web pública.',
   no_workspace: 'El proyecto no pertenece a ninguna cuenta de cliente: el consumo de IA no se podría facturar. Asígnalo a una cuenta para activar la IA.',
   forbidden: 'Solo la administración o el propietario de la cuenta pueden gestionar la IA del proyecto.',
   account_inactive: 'La cuenta está suspendida: no se puede activar la IA.',
   suspended: 'La cuenta está suspendida por impago: no se pueden emitir claves de IA hasta regularizar el pago.',
   self_service_disabled: 'La gestión de las claves de IA está desactivada. Solicítala a la administración.',
   not_enabled: 'La IA no está activada para esta cuenta. Solicita su activación a la administración.',
-  not_billable: 'Ningún modelo de IA tiene precio con el que cobrar a esta cuenta. Revisa los precios por modelo en Ajustes → IA.',
+  not_billable: 'Ningún modelo de IA tiene precio con el que cobrar a esta cuenta. Revisa los precios por modelo en Contabilidad → IA → Beneficio por modelo.',
 };
 
 export const reasonText = (reason: ProjectAiReason): string => REASON_TEXT[reason];
@@ -203,7 +205,7 @@ export function projectAiBlock(user: UserRow, ws: WorkspaceRow | undefined, canM
   if (!skywayPublicUrl()) return 'no_panel_url';
   if (!ws) return 'no_workspace';
   if (!canManage) return 'forbidden';
-  if (ws.status !== 'active') return 'account_inactive';
+  if (ws.status !== 'active' || corteDeCuenta(ws.id) === 'contrato') return 'account_inactive';
   if (ws.ai_suspended) return 'suspended';
   if (user.role !== 'admin') {
     if (!getPortalSettings().selfService.ai) return 'self_service_disabled';
@@ -317,6 +319,8 @@ function tarifasDeLaCuenta(ws: WorkspaceRow, mode?: AiBillingMode): { providers:
 /** Lo incluido no lo paga el cliente: sin un tope, un fallo de su web lo pagaría entero el operador. */
 export const SIN_PRESUPUESTO = 'Una IA incluida en el servicio necesita un presupuesto mensual: ese consumo no se factura al cliente.';
 
+const ASISTENTE_ACTIVO = 'El proyecto tiene un asistente con IA que ya se cobra por conversaciones: su uso no se puede facturar aparte. Desactiva antes el asistente.';
+
 export interface ProjectAiLimits {
   /** Su consumo va incluido en el servicio contratado: no se factura. */
   included?: boolean;
@@ -380,6 +384,7 @@ export async function enableProjectAi(
   const anterior = getLastProjectAiKey(project.id, ws.id);
   const heredada = anterior?.incluida ? anterior : undefined;
   const incluida = isAdmin && limits.included !== undefined ? limits.included : !!heredada;
+  if (!incluida && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
   const presupuesto =
     isAdmin && limits.budgetCentsMonth !== undefined ? limits.budgetCentsMonth : incluida && heredada ? heredada.budget_cents_month : defaults.keyBudgetCents;
   if (incluida && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
@@ -452,6 +457,7 @@ export function setProjectAiIncluded(project: ProjectRow, included: boolean, bud
   if (!key || !ws) throw new ProjectAiError(409, 'not_enabled_in_project', 'La IA no está activada en este proyecto.');
   const presupuesto = budgetCentsMonth !== undefined ? budgetCentsMonth : key.budget_cents_month;
   if (included && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
+  if (!included && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
   // Sin precio no se puede medir el coste, y el gateway rechazaría todas las peticiones.
   if (included && !tarifasDeLaCuenta(ws, 'cost_plus').providers.some((p) => p.billable)) throw new ProjectAiError(409, 'not_billable', REASON_TEXT.not_billable);
   updateWorkspaceApiKey(key.id, { incluida: included ? 1 : 0, budget_cents_month: presupuesto });

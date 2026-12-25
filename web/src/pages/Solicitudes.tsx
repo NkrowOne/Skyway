@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Mail, Package, Phone, Trash2 } from 'lucide-react';
+import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Package, Phone, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { coincide } from '../busqueda';
+import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorFiltro, SelectorOrden, useBusqueda, useOrden } from '../components/listas';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import {
   QuoteAdmin,
   REQUEST_KIND_LABEL,
   REQUEST_SOURCE_LABEL,
   REQUEST_STATUS_LABEL,
+  REQUEST_STATUS_PLURAL,
   REQUEST_STATUS_TONE,
   RequestKind,
   RequestListResponse,
@@ -20,10 +23,59 @@ import {
 } from '../negocio';
 import { useMediaQuery } from '../hooks';
 import { productosDeSolicitud } from '../lanzamiento';
+import { Columna, ordenarPor } from '../orden';
 import { cx, timeAgo } from '../utils';
 
 const ESTADOS: RequestStatus[] = ['new', 'in_progress', 'done', 'archived'];
 const TIPOS: RequestKind[] = ['quote', 'change', 'support', 'other'];
+
+const quien = (r: RequestRow) => r.company || r.name || r.email;
+const COLUMNAS: readonly Columna<RequestRow>[] = [
+  { clave: 'fecha', texto: 'Recibida', tipo: 'fecha', valor: (r) => r.createdAt },
+  { clave: 'negocio', texto: 'Negocio', tipo: 'texto', valor: quien },
+  { clave: 'tipo', texto: 'Tipo', tipo: 'texto', valor: (r) => REQUEST_KIND_LABEL[r.kind] },
+];
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_150px_170px_104px] lg:gap-x-4';
+
+/**
+ * Una solicitud: columnas en el ordenador y tres datos en el móvil. Con una
+ * abierta (`estrecha`), la lista se queda a un lado y vuelve a la forma del móvil.
+ */
+function FilaSolicitud({ r, estrecha, elegida, onAbrir }: { r: RequestRow; estrecha: boolean; elegida: boolean; onAbrir: () => void }) {
+  const ancha = (clases: string) => !estrecha && clases;
+  const estado = <StatusBadge tone={REQUEST_STATUS_TONE[r.status]} label={REQUEST_STATUS_LABEL[r.status]} />;
+  return (
+    <button
+      type="button"
+      onClick={onAbrir}
+      aria-current={elegida}
+      className={cx(
+        'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-left text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px]',
+        ancha(`lg:min-h-[60px] lg:items-center lg:py-2 ${REJILLA}`),
+        elegida && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-cursor)]',
+      )}
+    >
+      <span className="min-w-0">
+        <span className={cx('block truncate text-base text-txt', r.status === 'new' ? 'font-semibold' : 'font-medium')}>{quien(r)}</span>
+        <span className="block truncate text-xs text-subtle">{r.subject || r.message}</span>
+      </span>
+      <span className={cx('tnum whitespace-nowrap text-xs text-subtle', ancha('lg:order-last lg:text-sm lg:text-sub'))}>{timeAgo(r.createdAt)}</span>
+      <span className={cx('col-span-2 flex flex-wrap items-center gap-x-2 text-xs text-subtle', ancha('lg:hidden'))}>
+        {estado}
+        <span>{[REQUEST_KIND_LABEL[r.kind], r.quoteId && 'Con presupuesto'].filter(Boolean).join(' · ')}</span>
+      </span>
+      {!estrecha && (
+        <>
+          <span className="text-sub max-lg:hidden">{REQUEST_KIND_LABEL[r.kind]}</span>
+          <span className="flex flex-col items-start max-lg:hidden">
+            {estado}
+            {r.quoteId && <span className="block text-xs text-subtle">Con presupuesto</span>}
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
 
 export default function SolicitudesPage() {
   const [params, setParams] = useSearchParams();
@@ -48,47 +100,53 @@ export default function SolicitudesPage() {
     setParams(p, { replace: k !== 'id' });
   };
 
-  const requests = lista.data?.requests ?? [];
+  const [texto, setTexto] = useBusqueda();
+  const [orden, setOrden] = useOrden(COLUMNAS, 'fecha');
+  const requests = useMemo(
+    () => ordenarPor((lista.data?.requests ?? []).filter((r) => coincide([r.company, r.name, r.email, r.phone, r.subject, r.message], texto)), orden),
+    [lista.data, texto, orden],
+  );
+  const filtrada = !!(estado || tipo || texto.trim());
   const nuevas = lista.data?.counts.new ?? 0;
+  const restablecer = () => {
+    setTexto('');
+    const p = new URLSearchParams(params);
+    for (const k of ['estado', 'tipo', 'q']) p.delete(k);
+    setParams(p, { replace: true });
+  };
 
   const listaVisible = ancho || !seleccion;
   const detalleVisible = !!seleccion;
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        eyebrow="Negocio"
-        title="Solicitudes"
-        description="Solicitudes de presupuesto recibidas desde la web y solicitudes de cambio o ayuda del Área de clientes."
-        className="mb-6"
-      />
+      <PageHeader title="Solicitudes" className="mb-6" />
 
       <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]')}>
         {listaVisible && (
           <section className="card min-w-0 self-start overflow-hidden">
-            <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
-              <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Filtrar por estado">
-                <Chip active={estado === ''} onClick={() => setParam('estado', '')}>
-                  Todas
-                </Chip>
-                {ESTADOS.map((s) => (
-                  <Chip key={s} active={estado === s} onClick={() => setParam('estado', s)}>
-                    {REQUEST_STATUS_LABEL[s]}
-                    {s === 'new' && nuevas > 0 && <span className="tnum text-acc-soft">{nuevas}</span>}
-                  </Chip>
-                ))}
-              </div>
-              <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Filtrar por tipo">
-                <Chip active={tipo === ''} onClick={() => setParam('tipo', '')}>
-                  Todos los tipos
-                </Chip>
-                {TIPOS.map((k) => (
-                  <Chip key={k} active={tipo === k} onClick={() => setParam('tipo', k)}>
-                    {REQUEST_KIND_LABEL[k]}
-                  </Chip>
-                ))}
-              </div>
-            </div>
+            <BarraLista
+              // Con una solicitud abierta la lista se estrecha: la barra vuelve a sus dos líneas.
+              className={cx('border-b border-line px-4 py-3', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
+              filtros={
+                <FiltroUnico
+                  etiqueta="Filtrar por estado"
+                  valor={estado}
+                  onChange={(v) => setParam('estado', v)}
+                  opciones={[{ key: '', label: 'Todas' }, ...ESTADOS.map((x) => ({ key: x, label: REQUEST_STATUS_PLURAL[x], cuenta: x === 'new' && nuevas > 0 ? nuevas : undefined }))]}
+                />
+              }
+            >
+              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o asunto" />
+              <SelectorFiltro
+                nombre="Tipo"
+                todos="Todos los tipos"
+                valor={tipo}
+                opciones={TIPOS.map((k) => ({ valor: k, texto: REQUEST_KIND_LABEL[k] }))}
+                onChange={(v) => setParam('tipo', v)}
+              />
+              <SelectorOrden orden={orden} onChange={setOrden} conCabecera soloIcono />
+            </BarraLista>
             {lista.isError ? (
               <ErrorState compact title="No se han podido cargar las solicitudes" error={lista.error} onRetry={() => lista.refetch()} retrying={lista.isFetching} />
             ) : lista.isLoading ? (
@@ -101,42 +159,34 @@ export default function SolicitudesPage() {
               <EmptyState
                 compact
                 icon={<Inbox />}
-                title={estado || tipo ? 'Ninguna solicitud con esos filtros' : 'No hay solicitudes'}
-                description={estado || tipo ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                title={filtrada ? 'Ninguna solicitud coincide' : 'No hay solicitudes'}
+                description={filtrada ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                action={
+                  filtrada && (
+                    <Button variant="secondary" size="sm" onClick={restablecer}>
+                      Restablecer filtros
+                    </Button>
+                  )
+                }
               />
             ) : (
-              <ul className={cx('divide-y divide-line', lista.isFetching && 'opacity-70')}>
-                {requests.map((r) => (
-                  <li key={r.id}>
-                    <button
-                      type="button"
-                      onClick={() => setParam('id', r.id)}
-                      aria-current={seleccion === r.id}
-                      className={cx(
-                        'flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface2/60',
-                        seleccion === r.id && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-cursor)]',
-                      )}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className={cx('min-w-0 truncate text-sm', r.status === 'new' ? 'font-semibold text-txt' : 'text-txt')}>
-                          {r.company || r.name || r.email}
-                        </span>
-                        <span className="shrink-0 text-xs text-subtle">{timeAgo(r.createdAt)}</span>
-                      </span>
-                      <span className="truncate text-xs text-sub">{r.subject || r.message}</span>
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge tone={REQUEST_STATUS_TONE[r.status]} label={REQUEST_STATUS_LABEL[r.status]} />
-                        <Chip size="sm">{REQUEST_KIND_LABEL[r.kind]}</Chip>
-                        {r.quoteId && (
-                          <Chip size="sm" icon={<FileText size={10} />}>
-                            Con presupuesto
-                          </Chip>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                {!seleccion && (
+                  <CabeceraLista rejilla={REJILLA}>
+                    <ColumnaOrden orden={orden} clave="negocio" onChange={setOrden} className="justify-self-start" />
+                    <ColumnaOrden orden={orden} clave="tipo" onChange={setOrden} className="justify-self-start" />
+                    <span>Estado</span>
+                    <ColumnaOrden orden={orden} clave="fecha" onChange={setOrden} className="justify-self-start" />
+                  </CabeceraLista>
+                )}
+                <ul className={cx('divide-y divide-line', lista.isFetching && 'opacity-70')}>
+                  {requests.map((r) => (
+                    <li key={r.id}>
+                      <FilaSolicitud r={r} estrecha={!!seleccion} elegida={seleccion === r.id} onAbrir={() => setParam('id', r.id)} />
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </section>
         )}
@@ -145,7 +195,7 @@ export default function SolicitudesPage() {
           <Detalle
             key={seleccion}
             id={seleccion}
-            fila={requests.find((r) => r.id === seleccion) ?? null}
+            fila={lista.data?.requests.find((r) => r.id === seleccion) ?? null}
             onVolver={() => setParam('id', '')}
             mostrarVolver={!ancho}
           />
@@ -274,6 +324,12 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
       </div>
 
       <div className="grid gap-5 px-5 py-4">
+        {r.presupuestoCorreoAuto && (
+          <div className="rounded-lg border border-line p-3 text-sm">
+            <p className="font-medium">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Borrador automático, sin enviar' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'Comprobando catálogo y capacidad' : 'Preparar presupuesto personalizado'}</p>
+            <p className="mt-1 text-subtle">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Revisa la identidad y las condiciones; puedes editar conceptos, cantidades, precios e IVA antes de enviar.' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'También puedes empezar un presupuesto manual; no se duplicará.' : 'La solicitud conserva todas las preferencias. Comprueba los datos y prepara o revisa el presupuesto libremente.'}</p>
+          </div>
+        )}
         <dl className="grid gap-3 sm:grid-cols-2">
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Nombre</dt>
@@ -286,9 +342,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Correo electrónico</dt>
             <dd className="mt-0.5 break-all text-sm">
-              <a href={`mailto:${r.email}`} className="inline-flex items-center gap-1 text-acc-soft hover:underline">
-                <Mail size={12} aria-hidden /> {r.email}
-              </a>
+              {r.email}
             </dd>
           </div>
           <div className="min-w-0">
@@ -372,7 +426,6 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
             value={r.status}
             onChange={(s) => s !== r.status && patch.mutate({ status: s })}
             options={ESTADOS.map((s) => ({ key: s, label: REQUEST_STATUS_LABEL[s] }))}
-            className="max-w-full overflow-x-auto"
           />
         </Field>
 

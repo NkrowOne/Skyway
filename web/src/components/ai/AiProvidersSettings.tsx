@@ -6,7 +6,7 @@ import { Button, Chip, ErrorState, Field, Modal, Segmented, Skeleton, useToast }
 import {
   AI_PROVIDERS, AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, CACHE_WRITE_FALLBACK, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR,
 } from '../../aitypes';
-import { cx, fmtDate } from '../../utils';
+import { cx, fmtDate, fmtMoney } from '../../utils';
 
 /** Céntimos por millón de tokens → unidades de moneda por millón, como texto editable. */
 const perM = (cents: number | null | undefined) => (cents == null ? '' : String(Math.round(cents * 1e4) / 1e6));
@@ -34,7 +34,7 @@ const intOrNull = (v: string) => {
  * Ajustes de IA de Contabilidad del cobro por modelo: modo de cobro general,
  * valores por defecto de las cuentas, betas permitidas y la tabla de precios
  * por modelo de todos los proveedores. Las claves de los proveedores están en
- * «Gateway de IA» y los modelos nuevos se permiten en «Modelos disponibles».
+ * «IA de los clientes» y los modelos nuevos se permiten en «Modelos disponibles».
  */
 export function AiProvidersSettings() {
   return (
@@ -58,6 +58,7 @@ function ProvidersCard() {
   const [accRpm, setAccRpm] = useState('');
   const [keyBudget, setKeyBudget] = useState('');
   const [keyRpm, setKeyRpm] = useState('');
+  const [total, setTotal] = useState('');
   useEffect(() => {
     const d = q.data;
     if (!d) return;
@@ -68,8 +69,10 @@ function ProvidersCard() {
     setAccRpm(d.accountDefaults.accountRateRpm != null ? String(d.accountDefaults.accountRateRpm) : '');
     setKeyBudget(d.accountDefaults.keyBudgetCents != null ? String(d.accountDefaults.keyBudgetCents / 100) : '');
     setKeyRpm(d.accountDefaults.keyRateRpm != null ? String(d.accountDefaults.keyRateRpm) : '');
+    setTotal(String(d.topeTotal.topeCents / 100));
   }, [q.data]);
 
+  const totalCents = centsOrNull(total);
   const save = useMutation({
     mutationFn: () => {
       const payload: Record<string, unknown> = {
@@ -82,6 +85,7 @@ function ProvidersCard() {
           keyBudgetCents: centsOrNull(keyBudget),
           keyRateRpm: intOrNull(keyRpm),
         },
+        ...(totalCents != null ? { topeTotalCents: totalCents } : {}),
       };
       return api.put('/ai/gateway/config', payload);
     },
@@ -98,10 +102,10 @@ function ProvidersCard() {
     <section className="card p-5">
       <h2 className="text-base font-semibold">Modo de cobro y límites</h2>
       <p className="mt-1 max-w-2xl text-xs text-subtle">
-        La misma clave <span className="font-mono">skai_…</span> de cada cuenta sirve para todos los proveedores: Gemini (<span className="font-mono">/gw</span>), Anthropic (<span className="font-mono">/gw/anthropic</span>) y OpenAI (<span className="font-mono">/gw/openai/v1</span>). Anthropic y OpenAI se cobran siempre por coste del proveedor más el margen de cada modelo; en Gemini se puede elegir.
+        Cada cuenta utiliza la misma clave <span className="font-mono">skai_…</span> con los tres proveedores. Anthropic y OpenAI se cobran siempre por coste más margen; en Gemini se puede elegir.
       </p>
       <div className="mt-4 grid gap-3">
-        <Field label="Modo de cobro de Gemini" group hint="Catálogo: medidores de tokens y productos del catálogo. Coste + margen: coste del proveedor por modelo más su margen, con una línea por modelo en la factura. Cada cuenta puede tener el suyo.">
+        <Field label="Modo de cobro de Gemini" group hint="Catálogo: los productos de IA del catálogo. Coste + margen: el coste de cada modelo más su margen. Cada cuenta puede tener el suyo.">
           <Segmented<AiBillingMode>
             value={mode}
             onChange={setMode}
@@ -130,12 +134,19 @@ function ProvidersCard() {
             <input className="input tnum" inputMode="numeric" value={keyRpm} onChange={(e) => setKeyRpm(e.target.value)} placeholder="Sin límite" />
           </Field>
         </div>
+        <Field
+          label="Tope total de IA al mes"
+          hint={`Coste máximo del mes natural, sumando todas las cuentas. Gastado este mes: ${fmtMoney(q.data.topeTotal.gastoCents)}. Al alcanzarlo, las peticiones de todas las cuentas se rechazan.`}
+          error={totalCents == null ? 'Indica un importe. El tope total es obligatorio.' : undefined}
+        >
+          <input className="input tnum sm:max-w-xs" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
+        </Field>
         <Field label="Betas de Anthropic permitidas" hint="Separadas por comas. Cualquier otra beta se rechaza, porque puede cambiar el precio sin que el uso lo refleje.">
           <input className="input font-mono text-xs" value={betas} onChange={(e) => setBetas(e.target.value)} spellCheck={false} autoCapitalize="none" />
         </Field>
       </div>
       <div className="mt-3 flex justify-end">
-        <Button size="sm" onClick={() => save.mutate()} loading={save.isPending}>Guardar</Button>
+        <Button size="sm" onClick={() => save.mutate()} loading={save.isPending} disabled={totalCents == null}>Guardar</Button>
       </div>
     </section>
   );
@@ -171,10 +182,10 @@ function ModelPricesTable() {
       <div className="border-b border-line p-5">
         <h2 className="text-base font-semibold">Precios por modelo</h2>
         <p className="mt-1 max-w-2xl text-xs text-subtle">
-          Coste del proveedor por millón de tokens en la moneda de facturación ({d.billing_currency}). Con coste + margen, el precio de venta es coste / (1 − margen), el mismo margen sobre la venta que en «Beneficio por modelo». Un modelo sin precio no se sirve.
+          Coste por millón de tokens, en {d.billing_currency}. Con coste + margen, el precio de venta es coste / (1 − margen). Un modelo sin precio no está disponible.
         </p>
         <p className="mt-2 max-w-2xl text-xs text-subtle">
-          El coste de cada modelo sale de la tarifa oficial de su proveedor y se actualiza cada día (ver «Beneficio por modelo»). Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
+          El coste procede de la tarifa oficial de cada proveedor y se actualiza cada día. Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
         </p>
       </div>
 

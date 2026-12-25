@@ -523,7 +523,7 @@ export async function buildImage(
   if (!aMano && !forced && !hayDockerfile && opts.nuncaDesplegado && pareceWebEstatica(context)) {
     log(
       'El repositorio solo contiene páginas y recursos (index.html, sin Dockerfile ni dependencias): se publica como web ' +
-        'estática, sin compilar. Se guarda en Ajustes → Constructor; cámbialo allí si la aplicación necesita compilarse.',
+        'estática, sin compilar. Se guarda en Ajustes del servicio → Constructor; cámbialo allí si la aplicación necesita compilarse.',
     );
     return publicarEstatica();
   }
@@ -535,7 +535,7 @@ export async function buildImage(
   if (aMano && forceNixpacks && !hayNixpacks) {
     throw new Error(
       'Está seleccionado el constructor Nixpacks, pero nixpacks no está instalado en el servidor. Selecciona «Dockerfile del ' +
-        'repositorio» en Ajustes → Constructor, o instala nixpacks (https://nixpacks.com).',
+        'repositorio» en Ajustes del servicio → Constructor, o instala nixpacks (https://nixpacks.com).',
     );
   }
   // Un servicio que ya despliega bien no cambia de constructor por su cuenta.
@@ -553,7 +553,7 @@ export async function buildImage(
     log(
       `⚠ La configuración solicita ${forced}, pero el último despliegue correcto se construyó con el Dockerfile del ` +
         'repositorio: se mantiene este para no modificar el arranque de un servicio que funciona. Si quieres utilizar ' +
-        'Nixpacks, selecciónalo en Ajustes → Constructor.',
+        'Nixpacks, selecciónalo en Ajustes del servicio → Constructor.',
     );
   } else if (forceNixpacks && hayDockerfile && !aMano && !hayNixpacks) {
     // Nixpacks es opcional en la imagen de Skyway (su instalación es

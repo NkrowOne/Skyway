@@ -37,6 +37,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior y su página en esta, con código 301 (`redireccionesweb.ts`). */
+  redirecciones?: { desde: string; hacia: string }[];
   /**
    * Protección por contraseña (autenticación básica de nginx). Se guarda el
    * hash `$6$` de crypt, nunca la contraseña; la API tampoco devuelve el hash.
@@ -139,6 +141,23 @@ export interface GitConfig {
    * pareja (`limpiarSinPareja`); ausente = ninguno.
    */
   dominiosSinPareja?: string[];
+  /**
+   * Contar las visitas de la web (`visitasregla.ts`). `createService` pone
+   * 'auto' en los servicios nuevos; ausente (los anteriores) = no se cuentan.
+   */
+  visitas?: boolean | 'auto';
+  /**
+   * Medir solo estas rutas («/» es la portada; las demás, lo que empieza así).
+   * Para webs con enlaces secretos en la dirección: lo que no esté en la lista
+   * no llega al registro de accesos. Ausente = toda la web.
+   */
+  visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
+  analitica?: 'propia';
+  /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
+  pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -259,6 +278,23 @@ export interface ImageConfig {
    * pareja (`limpiarSinPareja`); ausente = ninguno.
    */
   dominiosSinPareja?: string[];
+  /**
+   * Contar las visitas de la web (`visitasregla.ts`). `createService` pone
+   * 'auto' en los servicios nuevos; ausente (los anteriores) = no se cuentan.
+   */
+  visitas?: boolean | 'auto';
+  /**
+   * Medir solo estas rutas («/» es la portada; las demás, lo que empieza así).
+   * Para webs con enlaces secretos en la dirección: lo que no esté en la lista
+   * no llega al registro de accesos. Ausente = toda la web.
+   */
+  visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
+  analitica?: 'propia';
+  /** Guardar la prueba del permiso de cookies (`visitasregla.ts`). Solo un administrador. */
+  pruebaCookies?: boolean;
+  /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
+  resenasGoogle?: boolean;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -399,7 +435,7 @@ export interface DeploymentRow {
   build_vars?: string | null;
   /** 1 = reconstruir sin reutilizar imagen, aunque el commit ya esté construido. */
   force_build: number;
-  /** 1 = cortado por un reinicio de Skyway y pendiente de tratar; 2 = ya tratado. */
+  /** 1 = cortado por un reinicio de Skyway y pendiente de tratar; 2 = ya tratado; 3 = retenido por el impago de la cuenta (`cortado.ts`). */
   interrupted?: number;
   /** Revisión de la configuración del servicio que aplicó este despliegue. */
   config_rev?: number | null;
@@ -426,6 +462,8 @@ export interface AlertRow {
   read_at: number | null;
   /** Despliegue correcto al que volvía el despliegue de la alerta (vuelta atrás), si lo era. */
   rollback_to?: string | null;
+  /** Cuándo la cerró una persona; vacío si se cerró al desaparecer la causa. */
+  dismissed_at?: number | null;
 }
 
 export interface AuditRow {
@@ -694,6 +732,10 @@ export interface WorkspaceRow {
   client_code?: string | null;
   /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
   tags?: string;
+  /** Desde cuándo pide el cliente no recibir ofertas (`ofertas.ts`); null = no lo ha pedido. */
+  offers_rejected_at?: number | null;
+  /** Cuándo leyó la nota sobre recomendaciones al aceptar un presupuesto; null = no consta. */
+  offers_informed_at?: number | null;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
   server_id?: string | null;
 }
@@ -730,6 +772,13 @@ export type InvoiceType = 'normal' | 'simplificada' | 'rectificativa';
  * Régimen de IVA de la operación. Determina si se repercute IVA o va exento/con
  * inversión del sujeto pasivo, y qué mención legal debe constar en la factura.
  */
+/**
+ * Causa de una rectificativa, con el código del libro registro: devolución, baja
+ * o descuento (R1), factura impagada (R3, art. 80.cuatro LIVA) o error en los
+ * datos (R4). R5 no se elige: es la que rectifica una simplificada.
+ */
+export type RectifyCause = 'R1' | 'R3' | 'R4';
+
 export type VatRegime =
   | 'general'
   | 'exento_intracom_art25'
@@ -769,6 +818,8 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */
@@ -798,6 +849,8 @@ export interface InvoiceRow {
   rectifies_invoice_id: string | null;
   /** Motivo de la rectificación. */
   rectify_reason: string | null;
+  /** Causa para el libro registro. Null en las anteriores a la columna: cuentan como R1. */
+  rectify_cause: RectifyCause | null;
   period_start: number;
   period_end: number;
   /** Fecha de la operación si difiere de la de expedición (issued_at). */
@@ -937,7 +990,7 @@ export interface BillingProfile {
 // ---------- facturación multimodular: catálogo, suscripciones y uso ----------
 
 /** Categoría de un producto/servicio facturable. */
-export type ProductCategory = 'web' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
+export type ProductCategory = 'web' | 'correo' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
 
 /** Modelo de precio de un producto del catálogo. */
 export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered';
@@ -1000,6 +1053,19 @@ export interface ProductRow {
    * esa fecha, así que el ciclo no la cobra antes.
    */
   first_charge_months?: number;
+  /**
+   * Servicio al que pertenece («Solo correo Negocio»). Un producto tiene una sola
+   * forma de cobro, así que un servicio con pago único y cuota son varios
+   * productos: este nombre los une en el catálogo, los presupuestos y la ficha
+   * del cliente. Null = el producto es un servicio por sí mismo.
+   */
+  service_group?: string | null;
+  /** Buzones que da cada unidad mientras se paga su cuota (`buzonescontratados.ts`). 0 = ninguno. */
+  mailboxes?: number;
+  /** Producto con el que quien tiene este contrata un buzón más. Null = no se ofrece. */
+  extra_mailbox_product_id?: string | null;
+  /** Cuota: minutos de cambios incluidos al mes. Pago único: minutos que cubre (60 = tarifa de la hora de cambios). */
+  change_minutes?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */
@@ -1038,6 +1104,11 @@ export interface SubscriptionRow {
   /** Quién la pausó/canceló: 'dunning' (impago) o 'manual' (el operador). */
   paused_by: 'dunning' | 'manual' | null;
   created_at: number;
+  /** Buzones que da cada unidad, copiados del producto al contratar. */
+  mailboxes: number;
+  /** Buzones que ya no se renuevan, porque se ha bajado la cantidad, y están pagados hasta `mailboxes_extra_until`. */
+  mailboxes_extra: number;
+  mailboxes_extra_until: number | null;
 }
 
 /** Cargo puntual pendiente de incluir en la próxima factura del ciclo. */

@@ -1,6 +1,27 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/api';
 import { mensajeError, tipoCorreo } from '../src/components/CorreoSaliente';
+
+/** Los tipos de correo que envía el servidor: cada `kind: '…'` que tiene cerca un asunto. */
+function tiposEnviados(): string[] {
+  const raiz = fileURLToPath(new URL('../../server/src', import.meta.url));
+  const vistos = new Set<string>();
+  for (const f of readdirSync(raiz, { recursive: true, encoding: 'utf8' })) {
+    if (!f.endsWith('.ts')) continue;
+    const lineas = readFileSync(join(raiz, f), 'utf8').split('\n');
+    lineas.forEach((linea, i) => {
+      // Fuera los validadores de zod: enumeran lo que llega en una petición, no lo que se crea.
+      const valores = /^\s*kind: (?!z\.)(.*)/.exec(linea)?.[1].match(/(?<!\[|=== )'[a-z_]+'/g) ?? [];
+      if (valores.length && /\bsubject\b/.test(lineas.slice(Math.max(0, i - 14), i + 14).join('\n'))) for (const v of valores) vistos.add(v.slice(1, -1));
+    });
+  }
+  return [...vistos].sort();
+}
+/** El texto que sale cuando un tipo de correo no tiene el suyo. */
+const respaldo = (k: string) => (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, ' ');
 
 describe('tipoCorreo', () => {
   it('traduce los tipos conocidos', () => {
@@ -9,21 +30,10 @@ describe('tipoCorreo', () => {
   });
   it('cada tipo que envía el servidor tiene su texto en español', () => {
     // Los `kind` de `sendBrandMail` y `deliverMail`: ninguno debe caer en el texto de respaldo.
-    const esperado: Record<string, string> = {
-      quote: 'Presupuesto',
-      quote_accepted: 'Presupuesto aceptado',
-      quote_payment_reminder: 'Recordatorio de pago',
-      invoice: 'Factura',
-      welcome: 'Bienvenida',
-      services_active: 'Servicios activos',
-      ai_key: 'Clave de IA',
-      invite: 'Invitación',
-      password: 'Restablecer contraseña',
-      brand: 'Aviso',
-      admin_notice: 'Aviso interno',
-      test: 'Prueba',
-    };
-    for (const [kind, texto] of Object.entries(esperado)) expect(tipoCorreo(kind)).toBe(texto);
+    // `change` es el tipo de una solicitud del cliente, no el de un correo.
+    const tipos = tiposEnviados().filter((k) => k !== 'change');
+    expect(tipos).toContain('legal_sign');
+    expect(tipos.filter((k) => tipoCorreo(k) === respaldo(k))).toEqual([]);
   });
   it('deja legible un tipo desconocido', () => {
     expect(tipoCorreo('nuevo_tipo')).toBe('Nuevo tipo');

@@ -23,6 +23,7 @@ vi.mock('../src/brandmail', async (importOriginal) => {
     notifyAdmin: async () => undefined,
   };
 });
+vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/correo')>()), mailReady: () => true }));
 // Sin Docker: el despliegue del bot solo se anota.
 const despliegues = vi.hoisted(() => ({ ids: [] as string[] }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => {
@@ -39,12 +40,15 @@ vi.mock('../src/deploy/deployer', async (importOriginal) => {
 import { anthropicRequestProblem } from '../src/aigateway';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { savePortalSettings } from '../src/brandmail';
 import { setBillingProfile, getBillingProfile } from '../src/company';
 import { olvidarCorreoCuenta } from '../src/cuentacorreo';
+import { DECLARACION_CAMBIO } from '../src/declaracioncambio';
 import {
   CODIGO_CLIENTE_RE,
   closeDb,
   createInvoice,
+  createProduct,
   createProject,
   createService,
   createUser,
@@ -64,11 +68,14 @@ import {
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
+import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { confirmarAccion, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS } from '../src/whatsapp';
+import { confirmarAccion, marcarSalida, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
 import { RUTAS_WHATSAPP, hashWhatsapp, reiniciarLimiteWhatsapp } from '../src/whatsappauth';
-import { finDelSilencio, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
+import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsappprivacidad';
+import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
+import { encolarSalida, finDelSilencio, guardarAjustesWhatsapp, leerAjustesWhatsapp, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -226,6 +233,11 @@ function mensaje(waId: string, m: MsgPrueba = {}, wamidDado?: string, secreto = 
   return { waId, wamid: id, prueba: { cuerpo: Buffer.from(cuerpo).toString('base64'), firma: firmar(cuerpo, secreto) } };
 }
 
+/** El contrato de encargo aceptado por la cuenta, en esa versión. */
+function aceptarContrato(ws: WorkspaceRow, version: string): void {
+  negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', ?, 'https://nubimio.test/c', ?, 'client_link')", `ac_${version}_${ws.id}`, ws.id, version, Date.now());
+}
+
 const salidaPara = (waId: string) => negocioAll<{ id: string; texto: string; tipo: string; estado: string }>('SELECT * FROM whatsapp_salida WHERE wa_id = ? ORDER BY created_at', waId);
 
 beforeAll(async () => {
@@ -367,7 +379,7 @@ describe('clave skw_ y variables del bot', () => {
     expect((await call('GET', '/api/whatsapp/bot/config', { authorization: `Bearer ${skyToken}` })).status).toBe(401);
     const r = await call('GET', '/api/whatsapp/bot/config', bot());
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ activo: true, adminNumber: ADMIN_WA, silencio: { desde: '00:00', hasta: '00:00' }, topeIaDiario: 500, topeIaPorNumero: 30, topeAccionesDiario: 200 });
+    expect(r.json).toMatchObject({ activo: true, adminNumber: ADMIN_WA, silencio: { desde: '00:00', hasta: '00:00' }, topeIaDiario: 500, topeIaPorNumero: 30, topeAccionesDiario: 200 });
   });
 
   it('se emite solo con la sesión del navegador, va al servicio del bot y nunca sale de Skyway', async () => {
@@ -377,9 +389,9 @@ describe('clave skw_ y variables del bot', () => {
     const p = createProject('WhatsApp', 'whatsapp');
     const s = createService(p.id, 'bot', 'bot', 'git', { repoUrl: 'https://github.com/acme/bot', branch: 'main', port: 3000, domains: ['wa.nubimio.test'], webhookSecret: 'x' } as never);
     setEnv(s.id, { WHATSAPP_GRAPH_VERSION: 'v99.0' });
-    const aj = await call('PUT', '/api/whatsapp/ajustes', sesion(), { serviceId: s.id, token: 'EAAG-token-de-meta', appSecret: 'secreto-app', phoneNumberId: '1234567890' });
+    const aj = await call('PUT', '/api/whatsapp/ajustes', sesion(), { serviceId: s.id, token: 'EAAG-token-de-meta', appSecret: 'secreto-app', phoneNumberId: '1234567890', wabaId: '9876543210' });
     expect(aj.status, aj.raw).toBe(200);
-    expect(aj.json.variables.escritas).toEqual(['WHATSAPP_APP_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN', 'WHATSAPP_VERIFY_TOKEN']);
+    expect(aj.json.variables.escritas).toEqual(['WHATSAPP_APP_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_WABA_ID']);
     // La puesta a mano no se pisa.
     expect(aj.json.variables.manuales).toEqual(['WHATSAPP_GRAPH_VERSION']);
     expect(despliegues.ids).toEqual([s.id]);
@@ -409,7 +421,7 @@ describe('verificación del número', () => {
     const f = await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje('34611000001'));
     expect(f.status).toBe(404);
     expect(f.json.code).toBe('no_verificado');
-    const a = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34611000001'), tipo: 'transferencia', params: { facturaId: 'x' } });
+    const a = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34611000001'), tipo: 'enlace_pago', params: { facturaId: 'x' } });
     expect(a.status).toBe(404);
   });
 
@@ -480,8 +492,18 @@ describe('ficha común y acciones', () => {
     factura(wsA, 'FAC-2027-0012');
     factura(wsA, 'BORRADOR-1', 'draft');
     updateWorkspace(wsA.id, { notes: 'nota interna secreta' });
+    // Sin el contrato 1.3, ni buzones ni alias: se gestionan en el Área de clientes.
+    aceptarContrato(wsA, '1.2');
+    const sin = await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje('34600112233'));
+    expect(sin.json).toMatchObject({ correo: null, correoEnArea: true });
+    expect(sin.raw).not.toContain('tienda@ruiz.test');
+    const buzon = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'reenviar_configuracion', params: { buzonId: 'mbx_a1' } });
+    expect(buzon.status).toBe(409);
+    expect(buzon.json.code).toBe('correo_en_area');
+    aceptarContrato(wsA, '1.3');
     const r = await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje('34600112233'));
     expect(r.status, r.raw).toBe(200);
+    expect(r.json.correoEnArea).toBeUndefined();
     expect(r.json.codigo).toBe(wsA.client_code);
     expect(r.json.facturas.map((f: Json) => f.numero)).toEqual(['FAC-2027-0012']);
     expect(r.json.facturas[0]).toMatchObject({ estado: 'issued', totalCents: 14520, pagable: true });
@@ -498,14 +520,14 @@ describe('ficha común y acciones', () => {
     expect(r.json).toEqual({ error: 'No se ha encontrado.', code: 'no_encontrado' });
     // El cuerpo no admite un id de cuenta ni nada fuera del contrato.
     const mio = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!;
-    const conCuenta = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'transferencia', params: { facturaId: mio.id, workspaceId: wsB.id } });
+    const conCuenta = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'enlace_pago', params: { facturaId: mio.id, workspaceId: wsB.id } });
     expect(conCuenta.status).toBe(400);
   });
 
-  it('transferencia: un id de un solo uso, solo para el mismo número, con el importe de la factura', async () => {
+  it('pago: un id de un solo uso, solo para el mismo número, con el importe de la factura; y sin datos bancarios por el chat', async () => {
     setBillingProfile({ ...getBillingProfile(), iban: 'ES9121000418450200051332', companyName: 'Nubimio SL' });
     const inv = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!;
-    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'transferencia', params: { facturaId: inv.id } });
+    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'enlace_pago', params: { facturaId: inv.id } });
     expect(p.status, p.raw).toBe(200);
     expect(p.json.resumen).toContain('FAC-2027-0012, de 145,20');
     expect(p.json.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
@@ -514,18 +536,17 @@ describe('ficha común y acciones', () => {
     expect(otro.status).toBe(404);
     const ok = await call('POST', `/api/whatsapp/bot/acciones/${p.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${p.json.id}` }));
     expect(ok.status, ok.raw).toBe(200);
-    expect(ok.json.resultado).toBe('hecho');
-    expect(ok.json.texto).toContain('IBAN: ES9121000418450200051332');
-    expect(ok.json.texto).toContain('Importe: 145,20');
-    expect(ok.json.texto).toContain('Concepto: FAC20270012');
+    expect(ok.raw).not.toContain('ES9121');
     const otraVez = await call('POST', `/api/whatsapp/bot/acciones/${p.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${p.json.id}` }));
     expect(otraVez.status).toBe(410);
-    expect(listAudit({ limit: 50 }).some((a) => a.action === 'whatsapp_accion_transferencia')).toBe(true);
+    expect(listAudit({ limit: 50 }).some((a) => a.action === 'whatsapp_accion_enlace_pago')).toBe(true);
+    const transferencia = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'transferencia', params: { facturaId: inv.id } });
+    expect(transferencia.status).toBe(400);
   });
 
   it('caduca a los 10 minutos', async () => {
     const inv = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!;
-    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'transferencia', params: { facturaId: inv.id } });
+    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'enlace_pago', params: { facturaId: inv.id } });
     await expect(confirmarAccion(p.json.id, '34600112233', Date.now() + 11 * 60_000)).rejects.toMatchObject({ code: 'accion_caducada' });
   });
 
@@ -560,7 +581,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('Se ha creado el alias pedidos@ruiz.test, que entrega el correo en tienda@ruiz.test.');
+    expect(hecho.json.texto).toBe('¡Hecho! El alias pedidos@ruiz.test ya está creado y sus mensajes llegarán a tienda@ruiz.test.');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -568,7 +589,7 @@ describe('ficha común y acciones', () => {
     const aj = await call('PUT', '/api/whatsapp/ajustes', sesion(), { topeAccionesDiario: 1 });
     expect(aj.status).toBe(200);
     const inv = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!;
-    const r = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'transferencia', params: { facturaId: inv.id } });
+    const r = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'enlace_pago', params: { facturaId: inv.id } });
     expect(r.status).toBe(429);
     expect(r.json.code).toBe('tope_acciones');
     await call('PUT', '/api/whatsapp/ajustes', sesion(), { topeAccionesDiario: 200 });
@@ -651,11 +672,11 @@ describe('derivación, cola de salida y PIN', () => {
     expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('Se ha bloqueado una hora el PIN'))).toBe(true);
   });
 
-  it('un fallo de envío se reintenta y a los tres queda fallido', async () => {
+  it('un fallo ambiguo de un bot anterior no vuelve a entregar el mensaje', async () => {
     const s = await call('GET', '/api/whatsapp/bot/salida', bot());
     const m = s.json.mensajes[0];
     for (let i = 0; i < 3; i++) await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'fallido', error: 'Meta 131047' });
-    expect(negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_salida WHERE id = ?', m.id)!.estado).toBe('fallido');
+    expect(negocioGet('SELECT estado, error FROM whatsapp_salida WHERE id = ?', m.id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
   });
 });
 
@@ -668,6 +689,14 @@ describe('panel, Área de clientes y gestión', () => {
     expect(d.json.mensajes.some((m: Json) => m.texto === 'Hola' && m.autor === 'cliente')).toBe(true);
     const r = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto: 'Ya está hecho.' });
     expect(r.json.conversacion.estado).toBe('persona');
+    // Un dato que no puede pasar por Meta no se envía, tampoco si lo escribe una persona.
+    const antes = salidaPara('34600112233').length;
+    for (const texto of ['Haz la transferencia a ES91 2100 0418 4502 0005 1332.', 'Tu DNI es 12345678Z, ¿verdad?']) {
+      const no = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/responder`, sesion(), { texto });
+      expect(no.status).toBe(400);
+      expect(no.json).toEqual({ error: 'El mensaje contiene un dato que no se puede enviar por WhatsApp. Envíalo por correo o desde el Área de clientes.', code: 'dato_reservado' });
+    }
+    expect(salidaPara('34600112233')).toHaveLength(antes);
     const c = await call('POST', `/api/whatsapp/conversaciones/${conv.id}/cerrar`, sesion());
     expect(c.json.conversacion.estado).toBe('cerrada');
   });
@@ -719,7 +748,7 @@ describe('prueba firmada de Meta', () => {
   const CLIENTE = '34600112233';
   const facturaA = () => negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!.id;
   const proponer = async () => {
-    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje(CLIENTE), tipo: 'transferencia', params: { facturaId: facturaA() } });
+    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje(CLIENTE), tipo: 'enlace_pago', params: { facturaId: facturaA() } });
     expect(p.status, p.raw).toBe(200);
     return p.json.id as string;
   };
@@ -858,8 +887,8 @@ describe('topes de IA en Skyway', () => {
     negocioRun('DELETE FROM whatsapp_ia_usos');
     expect((await call('PUT', '/api/whatsapp/ajustes', sesion(), { topeIaPorNumero: 2, topeIaDiario: 3 })).status).toBe(200);
     try {
-      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: true });
-      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: true });
+      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: true, texto: 'Hola' });
+      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: true, texto: 'Hola' });
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: false, motivo: 'numero' });
       // Un botón no gasta IA.
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE, { boton: 'menu:facturas' }))).json.code).toBe('prueba_no_corresponde');
@@ -868,7 +897,7 @@ describe('topes de IA en Skyway', () => {
       // Global: otro número verificado agota el resto del día.
       negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_ia', ?, '34611222333', 'telefono', 1, 1)", wsB.id);
       const m = mensaje('34611222333');
-      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json).toEqual({ permitido: true });
+      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json).toEqual({ permitido: true, texto: 'Hola' });
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34611222333'))).json).toEqual({ permitido: false, motivo: 'global' });
       expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('tope diario de 3 respuestas con IA'))).toBe(true);
       // El mismo mensaje no cuenta dos veces.
@@ -881,6 +910,64 @@ describe('topes de IA en Skyway', () => {
       negocioRun("DELETE FROM whatsapp_numbers WHERE id = 'wan_ia'");
       await call('PUT', '/api/whatsapp/ajustes', sesion(), { topeIaPorNumero: 30, topeIaDiario: 500 });
     }
+  });
+});
+
+describe('lo que no va a Meta ni a la IA', () => {
+  const CLIENTE = '34600112233';
+  const escribir = async (texto: string, waId = CLIENTE) => {
+    const m = mensaje(waId, { texto });
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...m, tipo: 'texto', texto });
+    return m;
+  };
+  const ia = (m: ReturnType<typeof mensaje>) => call('POST', '/api/whatsapp/bot/ia', bot(), m);
+
+  it('retira cuentas, tarjetas, DNI y NIE, y nada más', () => {
+    for (const dato of ['ES91 2100 0418 4502 0005 1332', 'ES9121000418450200051332', 'es91-2100-0418-4502-0005-1333', 'DE89 3704 0044 0532 0130 00', '2100 0418 45 0200051332', '4111 1111 1111 1111', '4111111111111112', '378282246310005', '12345678Z', '12.345.678-Z', '12345678 z', 'X1234567L', 'y-1234567-x']) {
+      expect(retirarDatos(`Es ${dato}, gracias`), dato).toBe(`Es ${DATO_RETIRADO}, gracias`);
+    }
+    expect(retirarDatos('Mi DNI es el 12345678')).toBe(`Mi DNI es el ${DATO_RETIRADO}`);
+    for (const texto of ['Llámame al 600 112 233 o al 911 223 344', '+34 600112233', 'La factura FAC-2027-0012, de 145,20 €', 'NB-7K4Q', 'Los sábados, de 9:00 a 14:00', '123 456', 'Tengo 12345678 a la vista', 'CAMBIO-7K4Q del 23/12/2026', 'B12345678']) {
+      expect(retirarDatos(texto)).toBe(texto);
+    }
+  });
+
+  it('se retiran antes de guardar el mensaje, el cambio y el motivo, y antes de la IA', async () => {
+    const m = await escribir('Mi cuenta es ES9121000418450200051332');
+    expect(negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', m.wamid)!.texto).toBe(`Mi cuenta es ${DATO_RETIRADO}`);
+    expect((await ia(m)).json).toEqual({ permitido: true, texto: `Mi cuenta es ${DATO_RETIRADO}` });
+    const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje(CLIENTE), tipo: 'cambio_web', params: { texto: 'Poned mi DNI, 12345678Z, en la web' } });
+    expect(p.json.resumen).toContain(`Poned mi DNI, ${DATO_RETIRADO}, en la web`);
+    expect(p.json.resumen).toContain('Por seguridad, he retirado');
+    await call('POST', '/api/whatsapp/bot/derivar', bot(), { ...mensaje('34688000055'), motivo: 'Pide ayuda con 4111 1111 1111 1111' });
+    expect(JSON.stringify([negocioAll('SELECT * FROM whatsapp_acciones'), negocioAll('SELECT * FROM whatsapp_messages'), negocioAll('SELECT * FROM whatsapp_conversations'), negocioAll('SELECT * FROM whatsapp_salida')])).not.toMatch(/12345678Z|4111 1111|ES9121/);
+  });
+
+  it('salud, reclamaciones, derechos o quien no quiere una IA: una persona, sin gastar un uso; también si está en el historial', async () => {
+    const usos = () => negocioGet<{ n: number | null }>('SELECT SUM(n) AS n FROM whatsapp_ia_usos')!.n;
+    const antes = usos();
+    for (const texto of ['Estoy de baja médica', 'Voy a poner una reclamación', 'No quiero hablar con una IA', 'Quiero suprimir mis datos personales']) {
+      expect((await ia(mensaje(CLIENTE, { texto }))).json, texto).toEqual({ permitido: false, motivo: 'persona' });
+    }
+    expect((await ia(await escribir('¿Cuándo vence mi factura?'))).json.permitido).toBe(true);
+    const reservado = await escribir('Tengo cita en el hospital');
+    expect((await ia(await escribir('¿Y la factura?'))).json).toEqual({ permitido: false, motivo: 'persona' });
+    negocioRun('DELETE FROM whatsapp_messages WHERE wamid = ?', reservado.wamid);
+    // El formulario de cambios llega como «otro», con el texto que ha escrito el cliente.
+    const formulario = mensaje(CLIENTE);
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...formulario, tipo: 'otro', texto: 'Otro cambio: estoy de baja médica' });
+    expect((await ia(await escribir('¿Y la factura?'))).json).toEqual({ permitido: false, motivo: 'persona' });
+    negocioRun('DELETE FROM whatsapp_messages WHERE wamid = ?', formulario.wamid);
+    // El botón para hablar con una persona no es un mensaje escrito.
+    const b = mensaje(CLIENTE, { boton: 'persona', lista: true });
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...b, tipo: 'lista', botonId: 'persona', texto: 'Hablar con una persona' });
+    expect((await ia(await escribir('¿Y mi web?'))).json.permitido).toBe(true);
+    expect(usos()).toBe((antes ?? 0) + 2);
+  });
+
+  it('un despacho se reconoce por el nombre de la cuenta', () => {
+    expect(motivoReservado('¿Cuándo vence mi factura?', { ...wsA, name: 'Bufete Ruiz' })).toBe('delicada');
+    expect(motivoReservado('¿Cuándo vence mi factura?', wsA)).toBeNull();
   });
 });
 
@@ -933,7 +1020,7 @@ describe('acciones: sin contraseñas y con parámetros estrictos', () => {
       ['crear_buzon', { dominio: 'ruiz.test', usuario: 'ana', extra: 1 }],
       ['crear_alias', { dominio: 'ruiz.test', alias: 'ventas', destino: 'tienda@ruiz.test,otro@x.test' }],
       ['crear_alias', { dominio: '-ruiz.test', alias: 'ventas', destino: 'tienda@ruiz.test' }],
-      ['transferencia', { facturaId: 'inv 1; DROP' }],
+      ['enlace_pago', { facturaId: 'inv 1; DROP' }],
       ['reenviar_configuracion', { buzonId: '../mbx_a1' }],
       ['dominio_propio', { altaId: 'x', dominio: 'a'.repeat(64) + '.es' }],
     ] as [string, Record<string, unknown>][]) {
@@ -945,6 +1032,192 @@ describe('acciones: sin contraseñas y con parámetros estrictos', () => {
 });
 
 // ======================= pasarela de IA =======================
+
+describe('servicios, documentos y solicitudes', () => {
+  const WA = '34600112233';
+  const pedir = (ruta: string, extra: Record<string, unknown> = {}, waId = WA) => call('POST', `/api/whatsapp/bot/${ruta}`, bot(), { ...mensaje(waId), ...extra });
+  const proponer = (tipo: string, params: Record<string, unknown>) => pedir('acciones', { tipo, params });
+  const confirmar = (id: string, waId = WA) => call('POST', `/api/whatsapp/bot/acciones/${id}/confirmar`, bot(), mensaje(waId, { boton: `acc:${id}` }));
+  const solicitudes = (ws: WorkspaceRow) =>
+    negocioAll<{ subject: string; message: string; meta: string; email: string; quote_id: string | null }>('SELECT * FROM requests WHERE workspace_id = ? ORDER BY created_at, rowid', ws.id);
+  let alta: { id: string };
+
+  beforeAll(() => {
+    alta = createProduct({ name: 'Reserva de citas, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
+    createProduct({ name: 'Reserva de citas, cuota', price_cents: 1050, billing_model: 'subscription', interval: 'monthly' });
+    // Sin su cuota en el catálogo, este no tiene precio completo: no se ofrece.
+    createProduct({ name: 'Asistente con IA, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
+    createProduct({ name: 'Pack Arranque', price_cents: 20000, billing_model: 'flat_one_off', interval: 'one_off' });
+    createProduct({ name: 'Renovación Pack Arranque', price_cents: 3900, billing_model: 'subscription', interval: 'yearly' });
+  });
+
+  it('las filas caben en una lista de WhatsApp', () => {
+    for (const s of SERVICIOS_CHAT) {
+      expect(s.titulo.length, s.clave).toBeLessThanOrEqual(24);
+      expect(s.descripcion.length, s.clave).toBeLessThanOrEqual(72);
+    }
+    // Con el buzón adicional y «Hablar con una persona», diez filas como mucho.
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'nuevo').length).toBeLessThanOrEqual(8);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'cliente').length).toBeLessThanOrEqual(8);
+  });
+
+  it('los servicios salen con el precio del catálogo; un producto inactivo o que falta no se ofrece', async () => {
+    const r = await pedir('servicios');
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json.servicios).toEqual([{ clave: 'reservas', titulo: 'Reserva de citas', descripcion: expect.any(String), precio: '190\u00a0€ de alta y 10,50\u00a0€ al mes, más IVA' }]);
+    expect(r.raw).not.toContain('prd_');
+    // Quien no es cliente ve los servicios para empezar.
+    const nuevo = await pedir('servicios', {}, '34655000111');
+    expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'reservas']);
+    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ y 39\u00a0€ al año a partir del segundo año, más IVA. El dominio se paga aparte');
+  });
+
+  it('contratar: al confirmar queda la solicitud con sus productos, sin presupuesto ni cobro, una sola vez', async () => {
+    const antes = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM workspace_invoices')!.n;
+    const p = await proponer('contratar', { servicio: 'reservas' });
+    expect(p.status, p.raw).toBe(200);
+    expect(p.json.resumen).toContain('190\u00a0€ de alta');
+    expect(solicitudes(wsA)).toHaveLength(0);
+    const ok = await confirmar(p.json.id);
+    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Ya tenemos tu solicitud') });
+    const [s] = solicitudes(wsA);
+    expect(s.message).toContain('1 × Reserva de citas, alta');
+    expect(s.meta).toContain('WhatsApp');
+    expect(s.meta).toContain(alta.id);
+    expect(s.quote_id).toBeNull();
+    expect((await confirmar(p.json.id)).status).toBe(410);
+    expect(solicitudes(wsA)).toHaveLength(1);
+    expect(negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM workspace_invoices')!.n).toBe(antes);
+  });
+
+  it('contratar: con los presupuestos automáticos activos, uno que no se ofrece en el Área pasa igualmente a revisión', async () => {
+    const aj = await call('GET', '/api/quotes/settings', sesion());
+    const on = await call('PUT', '/api/quotes/settings', sesion(), { ...aj.json, autoQuoteUpgrades: true });
+    expect(on.status, on.raw).toBe(200);
+    const p = await proponer('contratar', { servicio: 'reservas' });
+    const ok = await confirmar(p.json.id);
+    expect(ok.json.resultado).toBe('hecho');
+    const s = solicitudes(wsA).at(-1)!;
+    expect(s.quote_id).toBeNull();
+    expect(s.meta).toContain('requiere revisión');
+    await call('PUT', '/api/quotes/settings', sesion(), { ...aj.json, autoQuoteUpgrades: false });
+  });
+
+  it('un servicio que no se ofrece a la cuenta no se puede pedir', async () => {
+    for (const servicio of ['web-una-pagina', 'asistente', 'inventado', alta.id]) expect((await proponer('contratar', { servicio })).status, servicio).toBe(404);
+    expect((await proponer('contratar', { servicio: 'reservas', precio: 1 })).status).toBe(400);
+  });
+
+  it('cambio en la web: la solicitud lleva el texto del cliente; y hay un tope diario por cuenta', async () => {
+    savePortalSettings({ supportEmail: 'hola@nubimio.test' });
+    const p = await proponer('cambio_web', { texto: 'Cambiad el horario:\nlos sábados, de 9 a 14.' });
+    expect(p.status, p.raw).toBe(200);
+    // El código solo lo recibe quien ya ha aceptado la declaración.
+    expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
+    expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
+    const ok = await confirmar(p.json.id);
+    expect(ok.json.texto).toContain('Ya tenemos tu petición de cambio');
+    const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
+    expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
+    const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
+    expect(cambio.referencia).toMatch(/^CAMBIO-[A-HJ-NP-Z2-9]{4}$/);
+    expect(solicitudes(wsA).at(-1)).toMatchObject({ subject: `Cambio en la página web (${cambio.referencia})`, message: 'Cambiad el horario:\nlos sábados, de 9 a 14.', email: 'maria@ruiz.test' });
+    expect(cambio.referencia).toBe(codigo);
+    expect(negocioGet('SELECT workspace_id, version, texto, ficheros, canal, numero FROM declaraciones_contenidos WHERE solicitud_id = ?', cambio.id)).toEqual({ workspace_id: wsA.id, version: DECLARACION_CAMBIO.version, texto: DECLARACION_CAMBIO.texto, ficheros: 0, canal: 'whatsapp', numero: WA });
+    // Un texto largo se recorta; la declaración, nunca. Y el código lo pone Skyway.
+    const largo = await proponer('cambio_web', { texto: `Queremos ${'otro texto '.repeat(150)}` });
+    expect(largo.json.resumen.length).toBe(1024);
+    expect(largo.json.resumen).toContain('…»');
+    expect(largo.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
+    expect((await proponer('cambio_web', { texto: 'Otro texto cualquiera', referencia: codigo })).status).toBe(400);
+    expect((await proponer('cambio_web', { texto: 'x\u0000yyyyyy' })).status).toBe(400);
+    for (let i = 0; i < 2; i++) await confirmar((await proponer('cambio_web', { texto: `Otro cambio número ${i}` })).json.id);
+    const tope = await proponer('cambio_web', { texto: 'Uno más de la cuenta' });
+    expect(tope.status).toBe(409);
+    expect(tope.json.code).toBe('tope_solicitudes');
+  });
+
+  it('aviso de transferencia: se anota una vez y la factura sigue sin cobrar', async () => {
+    const inv = factura(wsA, 'FAC-2027-0099');
+    const p = await proponer('aviso_transferencia', { facturaId: inv.id });
+    expect(p.status, p.raw).toBe(200);
+    expect((await confirmar(p.json.id)).json.resultado).toBe('hecho');
+    const fila = negocioGet<{ status: string; transfer_notified_at: number | null }>('SELECT * FROM workspace_invoices WHERE id = ?', inv.id)!;
+    expect(fila.status).toBe('issued');
+    expect(fila.transfer_notified_at).not.toBeNull();
+    expect((await proponer('aviso_transferencia', { facturaId: inv.id })).status).toBe(409);
+    const ajena = factura(wsB, 'FAC-B-9');
+    expect((await proponer('aviso_transferencia', { facturaId: ajena.id })).status).toBe(404);
+  });
+
+  it('documento: por correo a la cuenta o con un enlace, nunca el PDF en el chat; uno por mensaje', async () => {
+    const mia = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0099'")!;
+    correo.enviados = [];
+    const cuerpo = { ...mensaje(WA), tipo: 'factura', como: 'correo', id: mia.id };
+    const r = await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo);
+    expect(r.status, r.raw.slice(0, 200)).toBe(200);
+    expect(r.json).toEqual({ texto: '¡Hecho! Te he enviado la factura FAC-2027-0099 en PDF a ma···@ruiz.test.' });
+    expect(correo.enviados).toHaveLength(1);
+    expect(correo.enviados[0]).toMatchObject({ to: 'maria@ruiz.test' });
+    expect((await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo)).status).toBe(409);
+    savePortalSettings({ publicUrl: 'https://nubimio.test' });
+    const enlace = await pedir('documento', { tipo: 'factura', como: 'enlace', id: mia.id });
+    expect(enlace.json, enlace.raw).toMatchObject({ boton: 'Ver factura', url: expect.stringMatching(/\/clientes\/facturas$/) });
+    const ajena = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-B-9'")!;
+    const borrador = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'BORRADOR-1'")!;
+    for (const como of ['correo', 'enlace']) {
+      for (const id of [ajena.id, borrador.id, 'inv_nada']) expect((await pedir('documento', { tipo: 'factura', como, id })).status, id).toBe(404);
+      expect((await pedir('documento', { tipo: 'presupuesto', como, id: mia.id })).status).toBe(404);
+      expect((await pedir('documento', { tipo: 'factura', como, id: mia.id }, '34655000111')).status).toBe(404);
+    }
+    expect((await pedir('documento', { tipo: 'factura', id: mia.id })).status).toBe(400);
+    const datos = { customerName: 'Panadería Ruiz', email: 'maria@ruiz.test', title: 'Reservas', workspaceId: wsA.id, lines: [{ label: 'Alta', qty: 1, unitCents: 19000, taxRate: 21, period: 'once' as const }] };
+    const q = (await sendQuote(createQuote(datos, 'admin'), { sendEmail: false }, 'admin')).quote;
+    const sinEnviar = createQuote(datos, 'admin');
+    const ver = await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: q.id });
+    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `Aquí puedes revisar el presupuesto ${q.number} con calma y aceptarlo:` });
+    expect((await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: sinEnviar.id })).status).toBe(404);
+    const porCorreo = await pedir('documento', { tipo: 'presupuesto', como: 'correo', id: q.id });
+    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `¡Hecho! Te he enviado el presupuesto ${q.number} en PDF a ma···@ruiz.test.` });
+    expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: q.version });
+    // Un tope al día por cuenta: el correo no se puede usar para llenar un buzón.
+    for (let i = 2; i < 10; i++) expect((await pedir('documento', { tipo: 'factura', como: 'correo', id: mia.id })).status, String(i)).toBe(200);
+    const tope = await pedir('documento', { tipo: 'factura', como: 'correo', id: mia.id });
+    expect(tope.status).toBe(409);
+    expect(tope.json.code).toBe('tope_documentos');
+    expect(correo.enviados).toHaveLength(10);
+  });
+
+  it('historial: solo lo de este número desde que se vinculó, sin el mensaje actual ni códigos', async () => {
+    const wa = '34622000077';
+    const escribir = (texto: string) => {
+      const m = mensaje(wa, { texto });
+      return call('POST', '/api/whatsapp/bot/entrada', bot(), { ...m, tipo: 'texto', texto }).then(() => m);
+    };
+    await escribir('antes de vincular');
+    expect(historialDe(wa, 'x')).toEqual([]);
+    expect((await pedir('historial', {}, wa)).status).toBe(404);
+    negocioRun('INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)', 'wan_h', wsB.id, wa, 'correo', Date.now() + 1, Date.now());
+    await new Promise((r) => setTimeout(r, 5));
+    await escribir('¿Tengo facturas pendientes?');
+    await escribir('123 456');
+    await call('POST', '/api/whatsapp/bot/salida-registro', bot(), { waId: wa, autor: 'bot', tipo: 'texto', texto: 'Tienes una.' });
+    const actual = await escribir('envíamela');
+    const r = await call('POST', '/api/whatsapp/bot/historial', bot(), actual);
+    expect(r.json.mensajes).toEqual([
+      { autor: 'cliente', texto: '¿Tengo facturas pendientes?' },
+      { autor: 'bot', texto: 'Tienes una.' },
+    ]);
+  });
+
+  it('visitas: solo con el número vinculado, y dice si se está midiendo', async () => {
+    const r = await pedir('visitas');
+    expect(r.json).toEqual({ dias: 30, midiendo: expect.any(Boolean), webs: [] });
+    expect((await pedir('visitas', {}, '34655000111')).status).toBe(404);
+  });
+});
+
+// ======================= IA =======================
 
 describe('pasarela de IA con las herramientas del bot', () => {
   it('admite herramientas del cliente con caché y esfuerzo, y rechaza las del proveedor', () => {
@@ -986,5 +1259,191 @@ describe('purga y migración', () => {
     initDb();
     expect(getWorkspace(wsA.id)!.client_code).toBe(antes);
     expect(getWorkspace(wsB.id)!.client_code).toMatch(CODIGO_CLIENTE_RE);
+  });
+});
+
+describe('consentimiento por número y destino de la cola', () => {
+  const uno = '34677710101';
+  const dos = '34677710102';
+  let cuenta: WorkspaceRow;
+  const activar = (waId: string) => call('POST', '/api/whatsapp/bot/avisos', bot(), { ...mensaje(waId, { boton: 'avisos:si' }), activar: true });
+  const entrada = (waId: string, texto: string, firmado = texto) =>
+    call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(waId, { texto: firmado }), tipo: 'texto', texto });
+  const ficha = async (waId: string) => (await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje(waId))).json;
+  const verificar = async (waId: string, ws: WorkspaceRow) => {
+    updateWorkspace(ws.id, { contact_phone: '+' + waId });
+    const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje(waId, { texto: ws.client_code! }), codigoCliente: ws.client_code! });
+    expect(r.json.resultado).toBe('vinculado');
+  };
+  const encolar = (waId: string, tipo: 'aviso_cliente' | 'respuesta' | 'aviso_admin') => encolarSalida({ waId, tipo, texto: 'Mensaje de prueba', urgente: true })!;
+  const estadoSalida = (id: string) => negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_salida WHERE id = ?', id)?.estado;
+
+  it('el consentimiento es del número; una baja firmada se aplica incluso en manos de una persona', async () => {
+    cuenta = createWorkspaceRow('Cuenta de consentimiento', { billing_email: 'consentimiento@example.test' });
+    await verificar(uno, cuenta);
+    await verificar(dos, cuenta);
+    expect((await activar('34677710109')).status).toBe(403);
+    expect((await activar(uno)).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    expect((await ficha(dos)).avisosWhatsapp).toBe(false);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const mismo = encolar(uno, 'respuesta');
+    // La declaración del bot no sustituye al contenido firmado.
+    await entrada(uno, 'BAJA', 'Hola');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    negocioRun("UPDATE whatsapp_conversations SET estado = 'persona' WHERE wa_id = ?", uno);
+    const msg = mensaje(uno, { texto: ' BAJA! ' });
+    const e = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(e.json.conversacion.estado).toBe('persona');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(mismo)).toBe('pendiente');
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await activar(uno)).status).toBe(200);
+    const repetida = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(repetida.json.duplicado).toBe(true);
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    // Sin cuenta o bloqueado, la baja tampoco depende de la respuesta del bot.
+    expect((await entrada('34677710109', 'BAJA')).status).toBe(200);
+    negocioRun("INSERT INTO whatsapp_bloqueos (tipo, clave, hasta, created_at) VALUES ('verificacion', ?, ?, ?)", uno, Date.now() + 60_000, Date.now());
+    await entrada(uno, 'BAJA');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'verificacion' AND clave = ?", uno);
+  });
+
+  it('el cambio de vinculación invalida el consentimiento y las respuestas pendientes de la cuenta anterior', async () => {
+    await activar(uno);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nueva = createWorkspaceRow('Otra cuenta de consentimiento', { billing_email: 'otro@example.test' });
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(respuesta)).toBe('fallido');
+    const anterior = await call('POST', '/api/whatsapp/bot/avisos', bot(), {
+      ...mensaje(uno, { boton: 'avisos:si', ts: Date.now() - 60_000 }), activar: true,
+    });
+    expect(anterior.json.code).toBe('consentimiento_antiguo');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(await marcarSalida(aviso, { estado: 'fallido' })).toBe(true);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    await activar(uno);
+    const numero = negocioGet<{ id: string }>('SELECT id FROM whatsapp_numbers WHERE wa_id = ?', uno)!;
+    const pendiente = encolar(uno, 'aviso_cliente');
+    expect((await call('DELETE', `/api/workspaces/${nueva.id}/whatsapp/numeros/${numero.id}`, sesion())).status).toBe(200);
+    expect(estadoSalida(pendiente)).toBe('fallido');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+  });
+
+  it('la cola se pausa al apagarla y solo entrega avisos a destinos elegibles', async () => {
+    const ajustes = leerAjustesWhatsapp();
+    const anterior = encolar(ADMIN_WA, 'aviso_admin');
+    const sinOptIn = encolar(uno, 'aviso_cliente');
+    await activar(dos);
+    const aceptado = encolar(dos, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nuevoAdmin = '34677710110';
+    const nuevo = encolar(nuevoAdmin, 'aviso_admin');
+    try {
+      guardarAjustesWhatsapp({ ...ajustes, activo: false });
+      expect(tomarSalida(50)).toEqual([]);
+      expect(estadoSalida(aceptado)).toBe('pendiente');
+      guardarAjustesWhatsapp({ ...ajustes, activo: true, adminNumber: nuevoAdmin });
+      const ids = tomarSalida(50).map((m) => m.id);
+      expect(ids).toEqual(expect.arrayContaining([aceptado, respuesta, nuevo]));
+      expect(ids).not.toContain(anterior);
+      expect(ids).not.toContain(sinOptIn);
+      expect(estadoSalida(anterior)).toBe('fallido');
+      expect(estadoSalida(sinOptIn)).toBe('fallido');
+      // Una baja posterior a la reserva impide todo reintento.
+      await entrada(dos, 'BAJA');
+      expect(estadoSalida(aceptado)).toBe('fallido');
+      expect(marcarSalida(aceptado, { estado: 'fallido' })).toBe(true);
+      expect(estadoSalida(aceptado)).toBe('fallido');
+    } finally { guardarAjustesWhatsapp(ajustes); }
+  });
+});
+
+describe('confirmación durable de las reservas de salida v2', () => {
+  const wa = '34677710201';
+  const generar = () => encolarSalida({ waId: wa, tipo: 'respuesta', texto: 'Respuesta simulada', urgente: true })!;
+  const fila = (id: string) => negocioGet<{ estado: string; error: string | null; intentos: number; envio_id: string }>('SELECT estado, error, intentos, envio_id FROM whatsapp_salida WHERE id = ?', id)!;
+  const reservar = (id: string, momento: number) => {
+    const m = tomarSalida(50, momento, true).find((x) => x.id === id);
+    expect(m?.envioId).toBeTruthy();
+    return m!.envioId!;
+  };
+
+  it('tras reinicio y vencimiento, una salida sin confirmación no se reenvía; solo su reserva admite el ACK tardío', async () => {
+    const id = generar();
+    const t = Date.now();
+    const token = reservar(id, t);
+    closeDb();
+    initDb();
+    expect(tomarSalida(50, t + 121_000, true).some((m) => m.id === id)).toBe(false);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente', envio_id: token });
+    expect(marcarSalida(id, { estado: 'enviado', envioId: '00000000-0000-4000-8000-000000000001', wamid: 'wamid.tarde' }, t + 122_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'enviado', wamid: 'wamid.tarde' }, t + 122_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.tarde' }, t + 122_000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.tarde' }, t + 123_000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.distinto' }, t + 123_000)).toBe(false);
+    expect(fila(id)).toMatchObject({ estado: 'enviado', error: null });
+    expect(negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wamid = 'wamid.tarde'")?.n).toBe(1);
+  });
+
+  it('timeout explícitamente incierto queda visible en la bandeja y no se vuelve a ofrecer', async () => {
+    const id = generar();
+    const t = Date.now();
+    const token = reservar(id, t);
+    expect(marcarSalida(id, { estado: 'incierto', envioId: token }, t + 20_000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
+    expect(tomarSalida(50, t + 600_000, true).some((m) => m.id === id)).toBe(false);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: token }, t + 601_000)).toBe(true);
+    expect(fila(id).error).toBe('confirmacion_pendiente');
+    expect((await call('GET', '/api/whatsapp/conversaciones', sesion())).json.salidasSinConfirmar).toBeGreaterThan(0);
+    expect(negocioGet("SELECT 1 FROM alerts WHERE dedupe_key = 'whatsapp:salida_sin_confirmar' AND resolved_at IS NULL")).toBeTruthy();
+  });
+
+  it('la confirmación de una reserva anterior no escribe mensajes en la cuenta a la que se volvió a vincular el número', async () => {
+    const numero = '34677710202';
+    const a = createWorkspaceRow('Cuenta original de prueba', { billing_email: 'original@example.test' });
+    const b = createWorkspaceRow('Cuenta nueva de prueba', { billing_email: 'nueva@example.test' });
+    const vincular = async (ws: WorkspaceRow) => {
+      updateWorkspace(ws.id, { contact_phone: '+' + numero });
+      const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje(numero, { texto: ws.client_code! }), codigoCliente: ws.client_code! });
+      expect(r.json.resultado).toBe('vinculado');
+    };
+    await vincular(a);
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(numero, { texto: 'Hola' }), tipo: 'texto', texto: 'Hola' });
+    const id = encolarSalida({ waId: numero, tipo: 'respuesta', texto: 'Respuesta de la cuenta anterior', urgente: true })!;
+    const lote = await call('GET', '/api/whatsapp/bot/salida?limite=50&confirmacion=2', bot());
+    const token = lote.json.mensajes.find((m: Json) => m.id === id)?.envioId;
+    expect(token).toBeTruthy();
+    await vincular(b);
+    expect(fila(id).estado).toBe('fallido');
+    const ack = { estado: 'enviado', envioId: token, wamid: 'wamid.respuesta.anterior' };
+    expect((await call('POST', `/api/whatsapp/bot/salida/${id}`, bot(), ack)).status).toBe(200);
+    expect(fila(id).estado).toBe('enviado');
+    expect(negocioGet("SELECT 1 FROM whatsapp_messages WHERE wamid = 'wamid.respuesta.anterior'")).toBeUndefined();
+  });
+
+  it('solo un rechazo explícito permite otro intento, y los resultados del anterior no se atribuyen al nuevo', () => {
+    const id = generar();
+    const t = Date.now();
+    const uno = reservar(id, t);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: uno }, t + 1000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: uno }, t + 1000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'pendiente', intentos: 1 });
+    const dos = reservar(id, t + 302_000);
+    expect(dos).not.toBe(uno);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: uno, wamid: 'wamid.desfasado' }, t + 303_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: dos }, t + 303_000)).toBe(true);
+    const tres = reservar(id, t + 905_000);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: tres }, t + 906_000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', intentos: 3, error: 'rechazo_meta' });
+    expect(tomarSalida(50, t + 2_000_000, true).some((m) => m.id === id)).toBe(false);
   });
 });

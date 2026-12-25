@@ -4,11 +4,12 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireAlert } from '../src/alerts';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
 import { aceptacionesDe, documentoLegal, guardarDocumentoLegal } from '../src/legal';
 import { huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
 import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../src/legalweb';
@@ -16,6 +17,7 @@ import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
+import { cuentaAceptaLegal } from './legal-helper';
 
 const RUTAS = { encargo: '/contrato-encargo', dominios: '/condiciones-dominios' } as const;
 type Id = keyof typeof RUTAS;
@@ -93,12 +95,17 @@ beforeEach(() => {
   setSetting('legal_web', '');
   activarLegalWeb(true);
   negocioRun('DELETE FROM textos_legales');
-  negocioRun("DELETE FROM alerts WHERE type = 'legal_version'");
+  negocioRun("DELETE FROM alerts WHERE type LIKE 'legal%'");
   // Guardada sin «www», como en producción.
   for (const id of Object.keys(RUTAS) as Id[]) guardarDocumentoLegal(id, { version: '1.0', url: `https://nubimio.test${RUTAS[id]}` });
 });
 
 const avisos = () => negocioAll<{ title: string }>("SELECT title FROM alerts WHERE type = 'legal_version'").map((a) => a.title);
+/** Las que siguen abiertas, sin el «legal:» del principio ni la huella del final. */
+const abiertas = () =>
+  negocioAll<{ dedupe_key: string }>("SELECT dedupe_key FROM alerts WHERE type LIKE 'legal%' AND resolved_at IS NULL ORDER BY dedupe_key").map((a) =>
+    a.dedupe_key.replace(/^legal:/, '').replace(/[0-9a-f]{16,}$/, '…'),
+  );
 const vigentes = () => [documentoLegal('encargo').version, documentoLegal('dominios').version];
 
 describe('leer la versión de la web', () => {
@@ -160,6 +167,69 @@ describe('leer la versión de la web', () => {
     expect(negocioAll("SELECT 1 FROM textos_legales WHERE documento = 'encargo'")).toHaveLength(2);
     expect(avisos()).toHaveLength(2);
     expect(vigentes()).toEqual(['1.0', '1.0']);
+  });
+
+  it('un aviso se cierra cuando otra versión u otro texto lo dejan atrás', async () => {
+    fireAlert({ severity: 'warning', type: 'legal_emisor', title: 'Han cambiado los datos del titular', message: '', dedupeKey: 'legal:emisor' });
+    web.versiones = { encargo: '1.1', dominios: '1.1' };
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual(['dominios:1.1', 'emisor', 'encargo:1.1']);
+    for (const clausulas of ['Otras cláusulas', 'Y otras más']) {
+      web.clausulas = clausulas;
+      await sincronizarLegalWeb();
+      // Del texto, solo el último.
+      expect(abiertas()).toEqual(['dominios:1.1', 'dominios:1.1:…', 'emisor', 'encargo:1.1', 'encargo:1.1:…']);
+    }
+    web.versiones = { encargo: '1.2', dominios: '1.1' };
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual(['dominios:1.1', 'dominios:1.1:…', 'emisor', 'encargo:1.2']);
+  });
+
+  it('una versión nueva sin clientes que avisar pasa al historial al día siguiente', async () => {
+    const ws = createWorkspaceRow('Clínica PRUEBA');
+    cuentaAceptaLegal(ws.id);
+    web.versiones = { encargo: '1.1', dominios: '1.0' };
+    await sincronizarLegalWeb();
+    negocioRun('UPDATE alerts SET ts = ts - ?', 25 * 3_600_000);
+    await sincronizarLegalWeb();
+    // El cliente tiene la 1.0: falta avisarle.
+    expect(abiertas()).toEqual(['encargo:1.1']);
+    cuentaAceptaLegal(ws.id);
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual([]);
+  });
+
+  it('lo que no cuadraba se cierra al corregirlo, y no antes', async () => {
+    web.versiones = { encargo: '9.0', dominios: '1.0' };
+    await sincronizarLegalWeb();
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual(['incoherencia:…']);
+    web.caida = true;
+    setSetting('legal_web', JSON.stringify({ enlazada: true, leidaAt: Date.now() - 2 * 3_600_000 }));
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual(['incoherencia:…', expect.stringMatching(/^sin-leer:/)]);
+    web.caida = false;
+    web.versiones = { encargo: '1.0', dominios: '1.0' };
+    await sincronizarLegalWeb();
+    expect(abiertas()).toEqual([]);
+  });
+
+  it('al escribir la dirección que faltaba, deja de pedirla sin esperar a la lectura siguiente', async () => {
+    savePortalSettings({ publicUrl: '' });
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toMatch(/^Falta la dirección/);
+    savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+    expect(estadoLegalWeb().error).toBeNull();
+    // Cualquier otro error se queda hasta que una lectura salga bien.
+    web.caida = true;
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toBe('No se ha podido conectar con la web');
+  });
+
+  it('si la web tarda demasiado, lo dice en español', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toBe('La web no ha respondido a tiempo');
   });
 
   it('una lectura a la vez, y el resultado vale un minuto para quien lo pide así', async () => {

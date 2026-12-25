@@ -22,15 +22,17 @@
  * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
  * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
  * caducidad de cada dominio (lo usan sus ejemplos).
- * SIN CONFIRMAR en la documentación: los campos de la respuesta de
- * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
- * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
- * el formato de la caducidad `tsExpir` (se acepta «AAAA-MM-DD» con o sin hora,
- * en `responseData` o en `responseData.domains[0]`; si no se entiende, quien
- * llama la calcula).
+ * Comprobado (22-12-2026) en dondominio.dev: `tsExpir` va como «AAAA-MM-DD» en
+ * `domain/getinfo`, con `renewable` (si está en plazo de renovación); en la
+ * respuesta de `domain/create` llega vacía, así que la caducidad guardada tras
+ * la compra es calculada y hay que preguntar la real antes de renovar.
+ * SIN CONFIRMAR en la documentación: si `domain/check` admite varios dominios a
+ * la vez (se pregunta de uno en uno).
  *
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
+
+import type { RegistroDs } from './cloudflare';
 
 export const DONDOMINIO_API = 'https://simple-api.dondominio.net';
 
@@ -60,8 +62,9 @@ interface Sobre {
 
 /**
  * Errores de acceso (credenciales, IP no autorizada). SIN CONFIRMAR: el rango
- * 1000-1099 se toma por los de sesión y acceso; solo cambia el texto del aviso,
- * nunca si se compra o no.
+ * 1000-1099 se toma por los de sesión y acceso. No decide si se compra, pero un
+ * rechazo de acceso con otro código parecería un dominio que ya no está en la
+ * cuenta: quien concluya eso comprueba antes el acceso (`caducidadEnRegistrador`).
  */
 function esDeAcceso(code: number): boolean {
   return code >= 1000 && code < 1100;
@@ -143,12 +146,22 @@ export async function registrarDd(
   cred: DdCredenciales,
   i: { dominio: string; titular: DdTitular; nameServers: string[]; premium: boolean },
 ): Promise<{ referencia: string | null; expiraMs: number | null }> {
-  const t = i.titular;
   const params: Record<string, string> = {
     domain: i.dominio,
     period: '1',
     premium: i.premium ? 'true' : 'false',
     nameservers: i.nameServers.join(','),
+    ...paramsTitular(i.titular),
+  };
+  const data = await llamar(cred, 'domain/create', params);
+  const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
+  const ref = d?.domainID ?? d?.domainId ?? null;
+  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** Los datos del titular, como los piden el registro y el traslado. */
+function paramsTitular(t: DdTitular): Record<string, string> {
+  return {
     ownerContactType: t.tipo,
     ownerContactFirstName: t.nombre,
     ownerContactLastName: t.apellidos,
@@ -160,12 +173,25 @@ export async function registrarDd(
     ownerContactCity: t.ciudad,
     ownerContactState: t.provincia,
     ownerContactCountry: t.pais,
+    ...(t.tipo === 'organization' && t.organizacion ? { ownerContactOrgName: t.organizacion } : {}),
   };
-  if (t.tipo === 'organization' && t.organizacion) params.ownerContactOrgName = t.organizacion;
-  const data = await llamar(cred, 'domain/create', params);
-  const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
-  const ref = d?.domainID ?? d?.domainId ?? null;
-  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** ¿Admite Dondominio el traslado de este dominio? Solo lee. */
+export async function trasladableDd(cred: DdCredenciales, dominio: string): Promise<boolean> {
+  const data = await llamar(cred, 'domain/checkfortransfer', { domain: dominio });
+  const f = Array.isArray(data.domains) ? (data.domains as Record<string, any>[])[0] : undefined;
+  return String(f?.name ?? '').toLowerCase() === dominio && f?.transferavail === true;
+}
+
+/**
+ * Pide el traslado conservando los servidores DNS que tiene. `costeCents`: lo que
+ * dice haber cobrado, null si no lo dice.
+ */
+export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; codigo: string; titular: DdTitular }): Promise<{ costeCents: number | null; referencia: string | null }> {
+  const data = await llamar(cred, 'domain/transfer', { domain: i.dominio, nameservers: 'keepns', authcode: i.codigo, ...paramsTitular(i.titular) });
+  const ref = (Array.isArray(data.domains) ? data.domains[0] : undefined)?.domainID;
+  return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency), referencia: ref == null ? null : String(ref) };
 }
 
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
@@ -224,8 +250,21 @@ export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, 
 
 /** Caducidad actual del dominio en Dondominio (null si no la da). */
 export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
+  return (await vigenciaDd(cred, dominio)).expiraMs;
+}
+
+export interface DdVigencia {
+  /** Caducidad actual, o null si no la da. */
+  expiraMs: number | null;
+  /** `false` solo si Dondominio dice que aún no está en plazo de renovación. */
+  renovable: boolean;
+}
+
+/** Lo que hay que saber justo antes de renovar (`renewable`: «el dominio está en plazo de renovación»). */
+export async function vigenciaDd(cred: DdCredenciales, dominio: string): Promise<DdVigencia> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
-  return caducidadDe(data) ?? caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined);
+  const fila = Array.isArray(data.domains) ? data.domains[0] : undefined;
+  return { expiraMs: caducidadDe(data) ?? caducidadDe(fila), renovable: (data.renewable ?? fila?.renewable) !== false };
 }
 
 /**
@@ -248,6 +287,48 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
     if (e instanceof DdError && e.tipo === 'proveedor') return { si: false, referencia: null };
     throw e;
   }
+}
+
+/** Estado, caducidad y referencia de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null } | null> {
+  try {
+    const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+    if (String(data.name ?? '').toLowerCase() !== dominio) return null;
+    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID) };
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'proveedor') return null;
+    throw e;
+  }
+}
+
+/** Los DS que Dondominio tiene publicados para el dominio (`domain/getdnssec`; consultado el 23-12-2026). */
+export async function dnssecDd(cred: DdCredenciales, dominio: string): Promise<RegistroDs[]> {
+  const data = await llamar(cred, 'domain/getdnssec', { domain: dominio });
+  const entradas = data.dnssec?.entries;
+  // Una respuesta sin la lista no significa «no hay ninguno»: con eso se podría duplicar o dejar un DS.
+  if (!data.dnssec || (entradas !== undefined && entradas !== null && !Array.isArray(entradas))) throw new DdError('Dondominio no ha devuelto el estado de DNSSEC.', 'red');
+  return (entradas ?? []).map((e: Record<string, unknown>) => ({
+    keytag: Number(e.keytag),
+    algorithm: Number(e.algorithm),
+    digesttype: Number(e.digesttype),
+    digest: String(e.digest ?? ''),
+  }));
+}
+
+const camposDs = (dominio: string, ds: RegistroDs): Record<string, string> => ({
+  domain: dominio,
+  keytag: String(ds.keytag),
+  algorithm: String(ds.algorithm),
+  digesttype: String(ds.digesttype),
+  digest: ds.digest,
+});
+
+export async function publicarDsDd(cred: DdCredenciales, dominio: string, ds: RegistroDs): Promise<void> {
+  await llamar(cred, 'domain/dnsseccreate', camposDs(dominio, ds));
+}
+
+export async function retirarDsDd(cred: DdCredenciales, dominio: string, ds: RegistroDs): Promise<void> {
+  await llamar(cred, 'domain/dnssecdelete', camposDs(dominio, ds));
 }
 
 export async function codigoTrasladoDd(cred: DdCredenciales, dominio: string): Promise<string | null> {

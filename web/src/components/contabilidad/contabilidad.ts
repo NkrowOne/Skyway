@@ -1,5 +1,7 @@
+import { coincide } from '../../busqueda';
+import { Columna } from '../../orden';
 import { CorreoAjustes } from '../../plataforma';
-import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus } from '../../types';
+import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus, InvoiceType } from '../../types';
 import { Tone } from '../../utils';
 
 /*
@@ -23,6 +25,17 @@ export interface FacturaContable extends AccountingInvoice {
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
   created_at?: number;
+}
+
+/**
+ * Lo que puede haber pagado el cliente de una factura emitida. Rectificada, hay dos
+ * importes: lo pendiente, que es lo que se le pide y se propone, y el total, si pagó
+ * antes de la corrección. Sin nada pendiente, solo cabe el total.
+ */
+export function importesDeCobro(inv: { invoice_type: InvoiceType; total_cents: number; pending_cents?: number }): number[] {
+  const { total_cents: total, pending_cents: pendiente } = inv;
+  if (pendiente === undefined || pendiente === total || inv.invoice_type === 'rectificativa') return [total];
+  return pendiente > 0 ? [pendiente, total] : [total];
 }
 
 export interface TotalesContables extends AccountingTotals {
@@ -75,18 +88,20 @@ const ES_PESTANA = new Set<string>(PESTANAS.map((p) => p.key));
 export const SECCIONES_AJUSTES = [
   { id: 'empresa', label: 'Datos de la empresa' },
   { id: 'impuestos', label: 'Numeración e impuestos' },
+  { id: 'actividad', label: 'Actividad' },
+  { id: 'calendario', label: 'Calendario fiscal' },
   { id: 'banco', label: 'Cobro por transferencia' },
   { id: 'qonto', label: 'Transferencias con Qonto' },
   { id: 'stripe', label: 'Cobro con tarjeta' },
   { id: 'automatizacion', label: 'Facturación automática' },
   { id: 'impago', label: 'Vencimiento e impago' },
-  { id: 'correo', label: 'Correo saliente' },
+  { id: 'correo', label: 'Servidor SMTP' },
 ] as const;
 
 /** Secciones de «IA». */
 export const SECCIONES_IA = [
-  { id: 'gateway', label: 'Gateway de IA' },
-  { id: 'ia-interna', label: 'IA de uso interno' },
+  { id: 'gateway', label: 'IA de los clientes' },
+  { id: 'ia-interna', label: 'IA interna' },
   { id: 'margen', label: 'Beneficio por modelo' },
   { id: 'proveedores', label: 'Proveedores y cobro' },
 ] as const;
@@ -94,20 +109,23 @@ export const SECCIONES_IA = [
 /**
  * Ancla → pestaña y sección. Además de los ids reales se aceptan los nombres
  * con los que el resto del panel cita estas secciones («Contabilidad → Correo
- * saliente», «Contabilidad → Gateway de IA»), para que un enlace escrito a mano
- * o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
+ * saliente») y los anteriores («Gateway de IA»), para que un enlace escrito a
+ * mano o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
  */
 const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   empresa: { tab: 'ajustes', id: 'empresa' },
   'datos-empresa': { tab: 'ajustes', id: 'empresa' },
   'datos-de-la-empresa': { tab: 'ajustes', id: 'empresa' },
   impuestos: { tab: 'ajustes', id: 'impuestos' },
+  actividad: { tab: 'ajustes', id: 'actividad' },
+  calendario: { tab: 'ajustes', id: 'calendario' },
   serie: { tab: 'ajustes', id: 'impuestos' },
   iva: { tab: 'ajustes', id: 'impuestos' },
   banco: { tab: 'ajustes', id: 'banco' },
   iban: { tab: 'ajustes', id: 'banco' },
   transferencia: { tab: 'ajustes', id: 'banco' },
   stripe: { tab: 'ajustes', id: 'stripe' },
+  qonto: { tab: 'ajustes', id: 'qonto' },
   automatizacion: { tab: 'ajustes', id: 'automatizacion' },
   impago: { tab: 'ajustes', id: 'impago' },
   vencimiento: { tab: 'ajustes', id: 'impago' },
@@ -117,6 +135,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   gateway: { tab: 'ia', id: 'gateway' },
   'gateway-ia': { tab: 'ia', id: 'gateway' },
   'gateway-de-ia': { tab: 'ia', id: 'gateway' },
+  'ia-interna': { tab: 'ia', id: 'ia-interna' },
   margen: { tab: 'ia', id: 'margen' },
   modelos: { tab: 'ia', id: 'margen' },
   proveedores: { tab: 'ia', id: 'proveedores' },
@@ -160,7 +179,7 @@ export const ESTADO_LABEL: Record<EstadoFactura, string> = {
   draft: 'Borrador',
   issued: 'Emitida',
   overdue: 'Vencida',
-  paid: 'Pagada',
+  paid: 'Cobrada',
   void: 'Anulada',
 };
 
@@ -198,7 +217,7 @@ export const FILTROS_ESTADO: { key: FiltroEstado; label: string }[] = [
   { key: 'draft', label: 'Borradores' },
   { key: 'issued', label: 'Emitidas' },
   { key: 'overdue', label: 'Vencidas' },
-  { key: 'paid', label: 'Pagadas' },
+  { key: 'paid', label: 'Cobradas' },
   { key: 'void', label: 'Anuladas' },
 ];
 
@@ -207,15 +226,6 @@ const ES_FILTRO = new Set<string>(FILTROS_ESTADO.map((f) => f.key));
 /** Filtro de estado de la URL (`?estado=`); cualquier otro valor es «Todas». */
 export function filtroDe(valor: string | null): FiltroEstado {
   return valor && ES_FILTRO.has(valor) ? (valor as FiltroEstado) : '';
-}
-
-/** Minúsculas y sin tildes: «garcia» encuentra «García». */
-export function normalizar(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
 }
 
 function coincideEstado(inv: FacturaContable, estado: FiltroEstado): boolean {
@@ -227,15 +237,23 @@ function coincideEstado(inv: FacturaContable, estado: FiltroEstado): boolean {
 }
 
 function coincideTexto(inv: FacturaContable, texto: string): boolean {
-  const q = normalizar(texto);
-  if (!q) return true;
-  return [inv.number ?? '', clienteDe(inv), inv.client_tax_id ?? ''].some((campo) => normalizar(campo).includes(q));
+  return coincide([inv.number, clienteDe(inv), inv.client_tax_id], texto);
 }
 
 /** Facturas que pasan el filtro de estado y la búsqueda por número, cliente o NIF. */
 export function filtrarFacturas<T extends FacturaContable>(facturas: T[], filtro: { estado?: FiltroEstado; texto?: string }): T[] {
   return facturas.filter((inv) => coincideEstado(inv, filtro.estado ?? '') && coincideTexto(inv, filtro.texto ?? ''));
 }
+
+/** Fecha con la que se lista una factura: la de emisión o, en un borrador, la de creación. */
+export const fechaDe = (inv: FacturaContable): number => inv.issued_at ?? inv.created_at ?? inv.period_start;
+
+/** Columnas por las que se ordena la lista de facturas; la primera, la más reciente arriba, es la inicial. */
+export const COLUMNAS_FACTURAS: readonly Columna<FacturaContable>[] = [
+  { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: fechaDe },
+  { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: clienteDe },
+  { clave: 'importe', texto: 'Importe', tipo: 'numero', valor: (inv) => inv.total_cents },
+];
 
 /** Cuántas facturas hay en cada filtro de estado, para los contadores de los chips. */
 export function contarPorEstado(facturas: FacturaContable[]): Record<FiltroEstado, number> {
@@ -337,7 +355,7 @@ export function paraHacer(datos: {
       key: 'vencidas',
       tone: 'err',
       titulo: `${plural(vencidas, 'factura vencida', 'facturas vencidas')} sin cobrar`,
-      detalle: importe > 0 ? `${dinero(importe)} fuera de plazo. Reclama el pago o márcalas como pagadas si ya se han cobrado.` : 'Reclama el pago o márcalas como pagadas si ya se han cobrado.',
+      detalle: importe > 0 ? `${dinero(importe)} fuera de plazo. Reclama el pago o márcalas como cobradas.` : 'Reclama el pago o márcalas como cobradas.',
       accion: 'Ver cobros',
       to: rutaContabilidad('cobros'),
     });
@@ -384,9 +402,9 @@ export function paraHacer(datos: {
     tareas.push({
       key: 'correo',
       tone: 'warn',
-      titulo: 'El correo saliente no está configurado',
-      detalle: 'Sin él no se pueden enviar a los clientes las facturas, los presupuestos ni los enlaces de acceso.',
-      accion: 'Configurar correo',
+      titulo: 'Falta el correo saliente',
+      detalle: 'Sin él no se envían facturas, presupuestos ni accesos.',
+      accion: 'Configurar',
       to: porMailway ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' }),
     });
   }
@@ -448,13 +466,13 @@ export function hitosImpago(plazo: number, suspender: number, cancelar: number, 
     {
       dia: plazo + suspender,
       titulo: 'Se suspende el servicio',
-      detalle: `${condicion}Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
+      detalle: `${condicion}Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las cuotas. Se reactiva al cobrar.${correo}`,
       tone: 'warn',
     },
     {
       dia: plazo + cancelar,
       titulo: 'Se cancela la cuenta',
-      detalle: `${condicion}Se revocan las claves y se cancelan las suscripciones; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
+      detalle: `${condicion}Se revocan las claves y se cancelan las cuotas; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
       tone: 'err',
     },
   ];

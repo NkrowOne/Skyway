@@ -1,9 +1,9 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, usePrefetchQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError, api, openStream } from '../api';
-import { useLatch, usePresence } from '../hooks';
+import { consultaDominios, useLatch, usePresence } from '../hooks';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, useToast } from '../components/ui';
 import { ModuleLogo } from '../components/ModuleIcon';
 import ServiceCard from '../components/ServiceCard';
@@ -345,6 +345,8 @@ export default function ProjectPage() {
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const isAdmin = me.data?.user?.role === 'admin';
+  // La usan las tarjetas para ordenar los dominios: se pide a la vez que el proyecto, sin esperarlo.
+  usePrefetchQuery(consultaDominios);
   // El botón «Correo» solo aparece con Mailway conectado; el administrador lo
   // ve siempre, porque desde él llega a la configuración.
   const mailStatus = useQuery({
@@ -384,7 +386,7 @@ export default function ProjectPage() {
   const importReport = useQuery({
     queryKey: ['importReport', projectId],
     queryFn: () => api.get<{ report: ImportReport | null }>(`/projects/${projectId}/import-report`),
-    enabled: !!projectId,
+    enabled: !!projectId && isAdmin,
     staleTime: 60_000,
   });
 
@@ -548,11 +550,11 @@ export default function ProjectPage() {
       <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-7">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold">{proj.name}</h1>
+            <h1 className="min-w-0 text-xl font-semibold">{proj.name}</h1>
             <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-sub">
               Red privada{' '}
-              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-px font-mono text-xs text-txt">
-                skyway-{proj.slug}
+              <span className="inline-flex max-w-full items-center gap-1 rounded border border-line bg-surface px-1.5 py-px font-mono text-xs text-txt">
+                <span className="min-w-0 break-all">skyway-{proj.slug}</span>
               </span>
               <CopyButton value={`skyway-${proj.slug}`} className="-ml-0.5 sm:p-0.5" title="Copiar nombre de la red" />
               <span className="hidden sm:inline">Los servicios se resuelven entre sí por su nombre</span>
@@ -641,6 +643,7 @@ export default function ProjectPage() {
               <button
                 type="button"
                 onClick={() => setMenuOpen((o) => !o)}
+                aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className="press flex h-11 min-w-11 items-center justify-center rounded-lg border border-line bg-surface2 text-txt sm:h-8 sm:min-w-8"
                 title="Más acciones del proyecto"
@@ -769,7 +772,7 @@ export default function ProjectPage() {
           </div>
         )}
 
-        {importReport.data?.report && (
+        {isAdmin && importReport.data?.report && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-acc/40 bg-acc/10 px-4 py-2.5 text-sm">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-acc-soft">
               <FileText size={15} className="shrink-0" />
@@ -1017,7 +1020,7 @@ export default function ProjectPage() {
         </Suspense>
       )}
 
-      {importReport.data?.report && (
+      {isAdmin && importReport.data?.report && (
         <Modal open={reportOpen} onClose={() => setReportOpen(false)} title="Informe de importación de Railway" wide>
           <Suspense fallback={<Skeleton className="h-40 w-full" />}>
             <ImportReportView report={importReport.data.report} />

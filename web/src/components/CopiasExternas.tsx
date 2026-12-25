@@ -3,9 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, ChevronDown, CloudUpload, Download, FileArchive, KeyRound, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { cx, fmtBytes, timeAgo, Tone } from '../utils';
+import { useSinGuardar } from './ajustes/PaginaPestanas';
+import { ContrasenaParaGuardar, generarContrasena, SECRETO } from './ContrasenaCopias';
+import { SegundaContrasena, type EstadoSegundaContrasena } from './SegundaContrasena';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
 
 // ---------- lo que devuelve /system/copias-externas ----------
+
+interface UltimaHoraria {
+  id: string | null;
+  fin: string | null;
+  resultado: string | null;
+  detalle: string | null;
+}
 
 interface UltimaCopia {
   id: string | null;
@@ -35,13 +45,20 @@ interface EstadoCopias {
   retencion: { diarias: number | null; semanales: number | null; mensuales: number | null } | null;
   /** Hay un vigilante externo configurado; su URL no sale del servidor. */
   avisoExterno: boolean | null;
+  /** Los buzones eliminados se borran también de los ficheros del motor. Ausente con un servidor anterior. */
+  borradoCorreo?: boolean | null;
   /** El servidor ya guarda la contraseña de las copias: no se puede cambiar desde el panel. */
   contrasenaGuardada: boolean | null;
+  /** Ausente con unas herramientas del servidor anteriores. */
+  segundaContrasena?: EstadoSegundaContrasena | null;
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
-  /** Ausente con un servidor sin la copia de cada hora. */
-  ultimaHoraria?: { id: string | null; fin: string | null; resultado: string | null; detalle: string | null } | null;
+  /** Ausentes con un servidor sin las copias de cada hora. */
+  ultimaHoraria?: UltimaHoraria | null;
+  ultimaHorariaCorreo?: UltimaHoraria | null;
+  /** Las programadas se omiten: está en espera u otro servidor atiende su panel. */
+  sinCopias?: { desde: string | null; motivo: string | null } | null;
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
@@ -112,6 +129,8 @@ interface SituacionCopias {
   receptor: boolean;
   /** Huella de la clave pública del servidor, para compararla con «sudo skyway copias huella». */
   huellaClave: string | null;
+  /** Repositorios que la copia diaria guarda además de los que se despliegan. */
+  repositorios: string[];
 }
 
 type Proveedor = 'drive' | 'backblaze' | 'otro';
@@ -149,17 +168,25 @@ const MOTIVO: Record<string, string> = {
   panel: 'Desde el panel',
   'antes-de-actualizar': 'Antes de actualizar',
   horaria: 'Cada hora',
+  mudanza: 'Para una mudanza',
+};
+
+/** Lo que lleva una copia parcial. La completa no está: su resumen ya dice si va con correo. */
+const ALCANCE: Record<string, string> = {
+  skyway: 'Skyway',
+  correo: 'correo',
 };
 
 const ACCION: Record<string, string> = {
   copia: 'Copia',
-  horaria: 'Copia de Skyway de cada hora',
+  horaria: 'Copia de cada hora',
   comprobar: 'Comprobación',
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
   mantenimiento: 'Mantenimiento',
   configurar: 'Configuración del destino',
   ajustes: 'Cambio de ajustes',
+  'segunda-contrasena': 'Cambio de la segunda contraseña',
   ensayo: 'Ensayo de restauración',
 };
 
@@ -305,6 +332,21 @@ function Dato({ etiqueta, valor, detalle }: { etiqueta: string; valor: React.Rea
   );
 }
 
+function LineaHoraria({ etiqueta, ultima }: { etiqueta: string; ultima?: UltimaHoraria | null }) {
+  if (!ultima?.fin) return null;
+  const correcta = ultima.resultado === 'correcta';
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+      <span>
+        {etiqueta}: {fmtFecha(ultima.fin)}
+        {ultima.detalle && correcta ? `, ${ultima.detalle}` : ''}
+      </span>
+      {ultima.resultado && <ChipResultado resultado={ultima.resultado} />}
+      {ultima.detalle && !correcta && <span className="basis-full break-words text-sub">{ultima.detalle}</span>}
+    </div>
+  );
+}
+
 function ChipResultado({ resultado }: { resultado: string | null }) {
   const r = resultadoDe(resultado);
   return (
@@ -313,23 +355,6 @@ function ChipResultado({ resultado }: { resultado: string | null }) {
     </Chip>
   );
 }
-
-/** Contraseña de las copias generada en el navegador: 32 bytes aleatorios en hexadecimal, en grupos de 8. */
-function generarContrasena(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return hex.match(/.{8}/g)!.join('-');
-}
-
-/** Atributos de un campo secreto: sin autocompletar, sin corrector y sin sugerencias del gestor de contraseñas. */
-const SECRETO = {
-  autoComplete: 'off',
-  autoCorrect: 'off',
-  autoCapitalize: 'off',
-  spellCheck: false,
-  'data-1p-ignore': true,
-  'data-lpignore': 'true',
-} as const;
 
 /** El servidor aún no ha publicado su clave pública: no se le puede enviar la configuración. */
 function SinReceptor() {
@@ -346,12 +371,12 @@ const OPCIONES_DESTINO: { clave: Proveedor; titulo: string; descripcion: string 
   {
     clave: 'drive',
     titulo: 'Google Drive',
-    descripcion: 'Para empezar: económico y con el espacio de tu cuenta. Sin bloqueo contra borrados: protégelo con el archivo de Drive (docs/COPIAS.md §1.6).',
+    descripcion: 'Opción económica, con el espacio de tu cuenta. No bloquea la eliminación de las copias: protégelas con el archivo de Drive (docs/COPIAS.md §1.6).',
   },
   {
     clave: 'backblaze',
     titulo: 'Backblaze B2',
-    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días. Pasado ese plazo, el servidor puede borrar las copias.',
+    descripcion: 'Opción recomendada: almacenamiento S3 que impide eliminar las copias durante 30 días. Pasado ese plazo, el servidor puede eliminarlas.',
   },
   {
     clave: 'otro',
@@ -388,6 +413,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   const [huellaComprobada, setHuellaComprobada] = useState(false);
   const [contrasena] = useState(() => (guardada ? '' : generarContrasena()));
   const [contrasenaAnotada, setContrasenaAnotada] = useState(false);
+  useSinGuardar(!!(claveId || claveSecreta || driveToken || clienteId || clienteSecreto));
 
   const enviar = useMutation({
     mutationFn: (cuerpo: Record<string, unknown>) =>
@@ -554,8 +580,8 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           {proveedor === 'backblaze' ? (
             <p className="text-xs leading-5 text-sub">
               Indica la clave maestra de tu cuenta de Backblaze (en «Application Keys», la «Master Application Key»). Solo se utiliza
-              para preparar el bucket con bloqueo contra borrados y crear una clave limitada para este servidor; la clave maestra no
-              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze para que la que escribes aquí deje de valer.
+              para preparar el bucket con bloqueo contra eliminación y crear una clave limitada para este servidor; la clave maestra no
+              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze: así la que escribes aquí deja de ser válida.
             </p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -602,28 +628,10 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           Se mantiene la contraseña actual de las copias: cambiarla dejaría ilegibles las copias ya guardadas.
         </p>
       ) : (
-        <div className="rounded-lg border border-warn/30 bg-warn/[.06] px-3.5 py-3 text-xs leading-5 text-sub">
-          <p className="flex items-center gap-1.5 font-medium text-txt">
-            <KeyRound size={13} aria-hidden className="text-warn" /> Contraseña de las copias
-          </p>
-          <p className="mt-1">
-            Las copias se cifran con esta contraseña, generada en tu navegador. Sin ella no se pueden leer ni restaurar, y nadie
-            puede recuperarla: guárdala ahora fuera del servidor, por ejemplo en tu gestor de contraseñas.
-          </p>
-          <div className="mt-2 flex items-start gap-1 rounded-md border border-line bg-term py-1 pl-2.5 pr-1">
-            <code className="min-w-0 flex-1 break-all py-0.5 font-mono text-xs leading-5 text-txt">{contrasena}</code>
-            <CopyButton value={contrasena} title="Copiar contraseña" className="shrink-0" />
-          </div>
-          <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sub">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
-              checked={contrasenaAnotada}
-              onChange={(e) => setContrasenaAnotada(e.target.checked)}
-            />
-            He guardado la contraseña fuera del servidor
-          </label>
-        </div>
+        <ContrasenaParaGuardar titulo="Contraseña de las copias" valor={contrasena} guardada={contrasenaAnotada} onGuardada={setContrasenaAnotada}>
+          Las copias se cifran con esta contraseña, generada en tu navegador. Sin ella no se pueden leer ni restaurar, y nadie puede
+          recuperarla: guárdala ahora fuera del servidor, por ejemplo en tu gestor de contraseñas.
+        </ContrasenaParaGuardar>
       )}
 
       {datos.instalada && (
@@ -632,7 +640,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
 
       <div className="rounded-md border border-line p-3 text-xs leading-5 text-sub">
         <p>
-          Las claves viajan cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
+          Las claves se envían cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
           que muestra <code className="font-mono">sudo skyway copias huella</code> en el servidor. Si no coincide, no las envíes.
         </p>
         <code className="mt-2 block break-all rounded-md border border-line bg-term px-2.5 py-1 font-mono text-xs leading-5 text-txt">
@@ -681,7 +689,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
   const [avisoUrl, setAvisoUrl] = useState('');
 
   const enviar = useMutation({
-    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true }) =>
+    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true; borradoCorreo?: boolean }) =>
       api.post<{ ok: boolean }>('/system/copias-externas/ajustes', cuerpo),
     onSuccess: () => {
       setAvisoUrl('');
@@ -701,8 +709,10 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
     retencion.mensuales !== retencionActual.mensuales;
   const url = avisoUrl.trim();
   const sinCambios = !cambiaHora && !cambiaRetencion && !url;
+  useSinGuardar(!sinCambios);
   const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
   const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
+  const cambiandoBorrado = enviar.isPending && enviar.variables?.borradoCorreo !== undefined;
 
   const guardar = (e: React.FormEvent) => {
     e.preventDefault();
@@ -760,7 +770,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
           )}
         </div>
         <p className="text-xs leading-5 text-subtle">
-          Un servicio como healthchecks.io avisa por su cuenta si el servidor deja de enviar la señal de cada copia, también cuando el
+          Un servicio externo, como healthchecks.io, envía un aviso si el servidor deja de enviar la señal de cada copia, también cuando el
           propio servidor no responde. La URL se envía cifrada y no se muestra de nuevo.
         </p>
         <input
@@ -774,12 +784,40 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         />
       </div>
 
+      {typeof estado?.borradoCorreo === 'boolean' && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-sub">Borrado completo del correo eliminado</span>
+            <Chip size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} dot>
+              {estado.borradoCorreo ? 'Activado' : 'Desactivado'}
+            </Chip>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => enviar.mutate({ borradoCorreo: !estado.borradoCorreo })}
+              loading={cambiandoBorrado}
+              disabled={ocupada !== null || enviar.isPending}
+              title={ocupada ?? undefined}
+              aria-label={`${estado.borradoCorreo ? 'Desactivar' : 'Activar'} el borrado completo del correo eliminado`}
+            >
+              {estado.borradoCorreo ? 'Desactivar' : 'Activar'}
+            </Button>
+          </div>
+          <p className="text-xs leading-5 text-subtle">
+            Los buzones eliminados se borran también de los ficheros del servicio de correo. El borrado se hace después de la copia
+            diaria, como máximo una vez por semana, y detiene el correo unos minutos. Los certificados de supresión esperan a que
+            termine este borrado.
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           size="sm"
           variant="secondary"
-          loading={enviar.isPending && !quitando}
+          loading={enviar.isPending && !quitando && !cambiandoBorrado}
           disabled={sinCambios || ocupada !== null || enviar.isPending}
           title={ocupada ?? (sinCambios ? 'No hay cambios que guardar' : undefined)}
         >
@@ -788,6 +826,77 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         {ocupada && <span className="text-xs text-subtle">{ocupada}</span>}
       </div>
     </form>
+  );
+}
+
+/** Código de la empresa que no despliega ningún servicio. Se guarda en Skyway: no pasa por el servidor. */
+function OtrosRepositorios({ repositorios }: { repositorios: string[] }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [nuevo, setNuevo] = useState('');
+  const guardar = useMutation({
+    mutationFn: (lista: string[]) => api.put<{ ok: boolean }>('/system/copias-externas/repositorios', { repositorios: lista }),
+    onSuccess: (_r, lista) => {
+      const anade = lista.length > repositorios.length;
+      if (anade) setNuevo('');
+      toast(anade ? 'Repositorio añadido. Se guardará en la próxima copia diaria.' : 'Repositorio retirado de las próximas copias.', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const escrito = nuevo.trim();
+  useSinGuardar(!!escrito);
+
+  return (
+    <div>
+      <h3 className="mb-1 text-sm font-semibold">Otros repositorios</h3>
+      <p className="mb-2.5 text-xs leading-5 text-subtle">
+        La copia diaria guarda el código de las webs que se despliegan desde GitHub. Añade aquí los repositorios de la empresa que no
+        despliega ningún servicio. Se guardan aunque su proyecto esté excluido de las copias.
+      </p>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-bg px-3.5 py-3.5">
+        {repositorios.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {repositorios.map((r) => (
+              <li key={r} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 break-all font-mono text-xs">{r}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0"
+                  disabled={guardar.isPending}
+                  onClick={() => guardar.mutate(repositorios.filter((x) => x !== r))}
+                  aria-label={`Quitar ${r}`}
+                >
+                  Quitar
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (escrito) guardar.mutate([...repositorios, escrito]);
+          }}
+        >
+          <input
+            className="input min-w-0 flex-1 basis-56 font-mono text-xs"
+            value={nuevo}
+            onChange={(e) => setNuevo(e.target.value)}
+            placeholder="propietario/repositorio"
+            aria-label="Repositorio de GitHub que se añade a las copias"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+          <Button type="submit" size="sm" variant="secondary" loading={guardar.isPending} disabled={!escrito}>
+            Añadir
+          </Button>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -815,6 +924,12 @@ function SinInstalar({ datos }: { datos: SituacionCopias }) {
   );
 }
 
+const APLICADA: Record<string, string> = {
+  configurar: 'Se ha configurado el destino de las copias',
+  ajustes: 'Se han aplicado los ajustes de las copias',
+  'segunda-contrasena': 'Se ha aplicado el cambio de la segunda contraseña',
+};
+
 /** Operación en marcha, peticiones sin recoger y el resultado de la última petición. */
 function Actividad({ datos }: { datos: SituacionCopias }) {
   const estado = datos.estado;
@@ -822,11 +937,12 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
   const ultimaPeticion = estado?.ultimaPeticion ?? null;
   const fallo = ultimaPeticion?.resultado === 'fallida' ? ultimaPeticion : null;
   const fechaPeticion = instante(ultimaPeticion?.fecha);
-  // El resultado de configurar o de cambiar ajustes no se ve en otro sitio: se confirma durante un día.
+  // El resultado de cambiar la configuración no se ve en otro sitio: se confirma durante un día.
   const aplicada =
     !fallo &&
     ultimaPeticion?.resultado &&
-    (ultimaPeticion.accion === 'configurar' || ultimaPeticion.accion === 'ajustes') &&
+    ultimaPeticion.accion !== null &&
+    ultimaPeticion.accion in APLICADA &&
     fechaPeticion !== null &&
     Date.now() - fechaPeticion < RESULTADO_VISIBLE_MS
       ? ultimaPeticion
@@ -878,7 +994,7 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
       {aplicada && datos.peticiones.length === 0 && (
         <Aviso tono="info" icono={<CheckCircle2 size={13} aria-hidden />}>
           <span className="font-medium text-txt">
-            {aplicada.accion === 'configurar' ? 'Se ha configurado el destino de las copias' : 'Se han aplicado los ajustes de las copias'}
+            {APLICADA[aplicada.accion ?? '']}
           </span>
           {fmtFecha(aplicada.fecha) ? ` (${fmtFecha(aplicada.fecha)})` : ''}.
           {aplicada.detalle && <span className="block break-words text-subtle">{aplicada.detalle}</span>}
@@ -951,7 +1067,7 @@ function KitActual({
         <FileArchive size={16} aria-hidden className="shrink-0 text-ok" />
         {/* Con un ancho mínimo, en el móvil los botones pasan debajo en vez de estrujar el texto. */}
         <div className="min-w-[13rem] flex-1">
-          <p className="text-sm font-semibold">Kit listo para descargar</p>
+          <p className="text-sm font-semibold">Kit preparado para descargar</p>
           <p className="mt-0.5 break-words font-mono text-xs text-sub">{kit.fichero}</p>
           <p className="tnum mt-0.5 text-xs text-subtle">
             {[
@@ -1006,12 +1122,15 @@ function FilaEjecucion({
   const completa = !e.alcance || e.alcance === 'todo';
   // La de cada hora no lleva el código ni las imágenes que necesita un kit.
   const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
+  const conCorreo = e.correo === true && !esHoraria(e);
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
+  const parte = ALCANCE[e.alcance ?? ''];
   const resumen = [
-    motivoDe(e.motivo),
+    // Las copias parciales dicen de qué son: hay dos cada hora y solo se distinguen por eso.
+    [motivoDe(e.motivo), parte].filter(Boolean).join(', '),
     e.tamano !== null ? fmtBytes(e.tamano) : null,
     e.proyectos.length > 0 ? plural(e.proyectos.length, 'proyecto', 'proyectos') : null,
-    e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
+    parte ? null : e.correo === true ? 'con correo' : e.correo === false ? 'sin correo' : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1065,7 +1184,7 @@ function FilaEjecucion({
         <div className="flex flex-col gap-3 border-t border-line/60 bg-surface px-3.5 py-3 text-xs">
           <p className="tnum text-subtle">{detalle}</p>
 
-          {(conSkyway || e.correo === true) && (
+          {(conSkyway || conCorreo) && (
             <div>
               <p className="font-medium text-sub">Kit de una parte</p>
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -1081,7 +1200,7 @@ function FilaEjecucion({
                     Preparar kit de Skyway
                   </Button>
                 )}
-                {e.correo === true && (
+                {conCorreo && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1103,6 +1222,7 @@ function FilaEjecucion({
               Ejecuta la orden en la terminal del servidor; pide confirmación antes de sustituir los datos actuales.
             </p>
             {completa && <Orden orden={`sudo skyway copias restaurar todo --ejecucion ${e.id}`} />}
+            {e.alcance === 'skyway' && <Orden orden={`sudo skyway copias restaurar skyway --ejecucion ${e.id}`} />}
             {e.correo === true && <Orden orden={`sudo skyway copias restaurar correo --ejecucion ${e.id}`} />}
             {e.proyectos.length > 0 && (
               <p className="mt-1.5 text-subtle">Para restaurar un solo proyecto, utiliza la orden de su apartado en «Proyectos».</p>
@@ -1293,6 +1413,15 @@ export default function CopiasExternas() {
 
   const ultima = estado.ultima;
   const proxima = programacion?.activa ? fmtFecha(programacion.proxima) : null;
+  const proximaCopia = (() => {
+    if (estado.sinCopias) return { valor: 'En pausa', detalle: 'Consulta el motivo en el aviso de esta página.' };
+    if (desactivada) return { valor: 'Sin programar', detalle: 'Copia diaria desactivada' };
+    if (!programacion?.activa) return { valor: 'Sin datos', detalle: 'El servidor no indica la programación.' };
+    return {
+      valor: proxima ?? 'Programada',
+      detalle: programacion.hora ? `Cada día a las ${programacion.hora}` : 'Copia diaria activada',
+    };
+  })();
   const programada = proxima ? `el ${proxima}` : programacion?.activa && programacion.hora ? `a las ${programacion.hora}` : null;
   const finCorrecta = instante(estado.ultimaCorrecta?.fin);
   const destino = estado.destino;
@@ -1321,7 +1450,6 @@ export default function CopiasExternas() {
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
   const ensayo = estado.ultimoEnsayo;
-  const horaria = estado.ultimaHoraria;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1362,6 +1490,13 @@ export default function CopiasExternas() {
         </Aviso>
       )}
 
+      {estado.sinCopias && (
+        <Aviso tono="warn">
+          {estado.sinCopias.motivo ?? 'Este servidor no hace copias ahora.'}
+          {fmtFecha(estado.sinCopias.desde) ? ` Desde: ${fmtFecha(estado.sinCopias.desde)}.` : ''}
+        </Aviso>
+      )}
+
       <Actividad datos={datos} />
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1375,19 +1510,7 @@ export default function CopiasExternas() {
           valor={fmtFecha(estado.ultimaCorrecta?.fin) ?? 'Ninguna'}
           detalle={finCorrecta !== null ? timeAgo(finCorrecta) : 'Todavía no hay ninguna copia correcta.'}
         />
-        <Dato
-          etiqueta="Próxima copia"
-          valor={programacion?.activa ? (proxima ?? 'Programada') : desactivada ? 'Sin programar' : 'Sin datos'}
-          detalle={
-            programacion?.activa
-              ? programacion.hora
-                ? `Cada día a las ${programacion.hora}`
-                : 'Copia diaria activada'
-              : desactivada
-                ? 'Copia diaria desactivada'
-                : 'El servidor no indica la programación.'
-          }
-        />
+        <Dato etiqueta="Próxima copia" {...proximaCopia} />
         <Dato
           etiqueta="Última comprobación"
           valor={fmtFecha(comprobacion?.fecha) ?? 'Ninguna'}
@@ -1395,16 +1518,8 @@ export default function CopiasExternas() {
         />
       </div>
 
-      {horaria?.fin && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
-          <span>
-            Copia de Skyway de cada hora: {fmtFecha(horaria.fin)}
-            {horaria.detalle && horaria.resultado === 'correcta' ? `, ${horaria.detalle}` : ''}
-          </span>
-          {horaria.resultado && <ChipResultado resultado={horaria.resultado} />}
-          {horaria.detalle && horaria.resultado !== 'correcta' && <span className="basis-full break-words text-sub">{horaria.detalle}</span>}
-        </div>
-      )}
+      <LineaHoraria etiqueta="Copia de Skyway de cada hora" ultima={estado.ultimaHoraria} />
+      <LineaHoraria etiqueta="Copia del correo de cada hora" ultima={estado.ultimaHorariaCorreo} />
 
       {prueba?.fecha && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
@@ -1523,6 +1638,10 @@ export default function CopiasExternas() {
           <FormAjustes key={`${programacion?.hora ?? ''}-${estado.retencion?.diarias ?? ''}-${estado.retencion?.semanales ?? ''}-${estado.retencion?.mensuales ?? ''}`} datos={datos} />
         </div>
       )}
+
+      {datos.receptor && estado.segundaContrasena && <SegundaContrasena estado={estado.segundaContrasena} bloqueo={bloqueo} />}
+
+      <OtrosRepositorios repositorios={datos.repositorios ?? []} />
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Copias disponibles</h3>

@@ -32,6 +32,9 @@ export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
 
+/** La conformidad del cliente con su web a medida (`conformidadweb.ts`): no es de la contratación, y comparte tabla y plazo. */
+export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
+
 export const ID_DOCUMENTOS = DOCUMENTOS_LEGALES.map((d) => d.id) as [DocumentoLegalId, ...DocumentoLegalId[]];
 
 export type ViaAceptacion = 'client_link' | 'client_portal';
@@ -51,7 +54,8 @@ export interface DocumentoLegal {
 export interface AceptacionLegalRow {
   id: string;
   workspace_id: string;
-  documento: DocumentoLegalId;
+  /** Un documento de la contratación o la conformidad con una web a medida. */
+  documento: DocumentoLegalId | typeof DOCUMENTO_CONFORMIDAD;
   version: string;
   url: string;
   at: number;
@@ -63,6 +67,10 @@ export interface AceptacionLegalRow {
   quote_id: string | null;
   /** SHA-256 del texto aceptado (`textos_legales`). Vacía en las anteriores a guardarlo. */
   huella: string;
+  /** El texto de la casilla tal como lo vio el cliente. Vacío si la web no lo envía. */
+  casilla: string;
+  /** JSON del presupuesto aceptado, solo en la conformidad con una web (`conformidadweb.ts`). */
+  presupuesto: string | null;
 }
 
 export class LegalError extends Error {
@@ -182,15 +190,15 @@ export function comprobarVersionesVistas(vistas: unknown, ids: readonly Document
 export function registrarAceptacionesLegales(
   workspaceId: string,
   documentos: Partial<Record<DocumentoLegalId, DocumentoLegal>>,
-  actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null },
+  actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null; casilla?: string },
   at = Date.now(),
 ): Partial<Record<DocumentoLegalId, string>> {
   const versiones: Partial<Record<DocumentoLegalId, string>> = {};
   for (const d of Object.values(documentos)) {
     versiones[d.id] = d.version;
     negocioRun(
-      `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre, user_id, quote_id, huella)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre, user_id, quote_id, casilla, huella)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
          COALESCE((SELECT huella FROM textos_legales WHERE documento = ? AND version = ? ORDER BY at DESC, rowid DESC LIMIT 1), ''))
        ON CONFLICT (workspace_id, documento, version) DO NOTHING`,
       `acl_${crypto.randomBytes(10).toString('hex')}`,
@@ -205,6 +213,7 @@ export function registrarAceptacionesLegales(
       actor.nombre.slice(0, 120),
       actor.userId,
       actor.quoteId,
+      actor.casilla ?? '',
       d.id,
       d.version,
     );
@@ -259,16 +268,43 @@ export function cuentaConContrato(workspaceId: string, documentos: readonly Docu
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
+/**
+ * Es la cuenta de un cliente: ha aceptado algún documento por casilla o tiene
+ * alguno firmado, también si después se anuló o si se archivó ya firmado en
+ * papel. No vale `cuentaConContrato`, que los exige todos.
+ */
+export function esCuentaDeCliente(workspaceId: string): boolean {
+  return !!negocioGet(
+    `SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ?
+     UNION ALL
+     SELECT 1 FROM documentos WHERE workspace_id = ? AND (firmado_at IS NOT NULL OR estado IN ('firmado', 'archivado')) LIMIT 1`,
+    workspaceId,
+    workspaceId,
+  );
+}
+
+/** La cuenta ha aceptado o firmado el contrato de encargo en esa versión o en una posterior («1.2» < «1.10»). */
+export function contratoDesde(workspaceId: string, minima: string): boolean {
+  const partes = (v: string): number[] | null => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
+  const min = partes(minima)!;
+  return negocioAll<{ version: string }>(`SELECT version FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = 'encargo'`, workspaceId).some(({ version }) => {
+    const v = partes(version);
+    if (!v) return false;
+    const i = Array.from({ length: Math.max(v.length, min.length) }, (_, n) => (v[n] ?? 0) - (min[n] ?? 0)).find((d) => d !== 0);
+    return (i ?? 0) >= 0;
+  });
+}
+
 /** La cuenta tiene un servicio en marcha: una suscripción sin cancelar o un proyecto alojado. */
 const CON_SERVICIO = `(EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.status <> 'cancelled')
   OR EXISTS (SELECT 1 FROM projects p WHERE p.workspace_id = f.workspace_id))`;
 /**
- * Desde el fin anotado ha contratado otra cosa. Aceptar otra vez la misma
- * versión de un documento no añade una fila: por eso se mira también el
- * presupuesto aceptado y la suscripción.
+ * Desde el fin anotado ha contratado otra cosa: un presupuesto aceptado o una
+ * cuota. Aceptar un documento suelto no es volver: quien entra a descargar sus
+ * datos y acepta una versión nueva perdería su plazo, y sus datos no se
+ * suprimirían nunca (A-43).
  */
-const HA_VUELTO = `(EXISTS (SELECT 1 FROM aceptaciones_legales a WHERE a.workspace_id = f.workspace_id AND a.at > f.fin_at)
-  OR EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = f.workspace_id AND q.accepted_at > f.fin_at)
+const HA_VUELTO = `(EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = f.workspace_id AND q.accepted_at > f.fin_at)
   OR EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.created_at > f.fin_at AND s.status <> 'cancelled'))`;
 
 /**
@@ -287,6 +323,26 @@ export function finDeContrato(workspaceId: string): number | null {
   return (
     negocioGet<{ fin_at: number }>(`SELECT f.fin_at FROM contratos_fin f WHERE f.workspace_id = ? AND NOT ${HA_VUELTO}`, workspaceId)?.fin_at ?? null
   );
+}
+
+/** Días que tiene el cliente para descargar sus datos tras el fin del contrato (cláusula 13). */
+export const DIAS_DESCARGA = 30;
+
+/**
+ * El plazo de descarga de un fin con fecha, antes de que llegue. El contrato
+ * termina al acabar ese día y el aviso sale cuando empieza el siguiente: los 30
+ * días cuentan desde entonces. Así el cliente ve la misma fecha antes y después.
+ */
+export const descargaPrevista = (finAt: number): number => finAt + 1 + DIAS_DESCARGA * 86_400_000;
+
+/**
+ * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
+ * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
+ */
+export function finDeDescarga(workspaceId: string): number | null {
+  if (finDeContrato(workspaceId) === null) return null;
+  const c = negocioGet<{ fin_at: number; aviso_at: number | null }>('SELECT fin_at, aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
+  return c ? Math.max(c.fin_at, c.aviso_at ?? 0) + DIAS_DESCARGA * 86_400_000 : null;
 }
 
 /**
@@ -343,7 +399,7 @@ export interface EstadoLegalCuenta {
   url: string;
   /** La última versión que aceptó la cuenta, si aceptó alguna. */
   aceptada: { version: string; at: number } | null;
-  /** Hay una versión vigente que la cuenta no ha aceptado. */
+  /** Hay una versión vigente que la cuenta no ha aceptado. Con el contrato terminado no se pide ninguna. */
   pendiente: boolean;
   /** Las condiciones de dominios solo se piden si Nubimio registra o renueva un dominio de la cuenta (Legal, 22-12-2026). */
   aplica: boolean;
@@ -363,6 +419,7 @@ function conDominioGestionado(workspaceId: string): boolean {
 }
 
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
+  const terminado = finDeContrato(workspaceId) !== null;
   return getDocumentosLegales().map((d) => {
     const ultima = negocioGet<{ version: string; at: number }>(
       `SELECT version, at FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1`,
@@ -378,7 +435,7 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
       version: d.version,
       url: d.url,
       aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
-      pendiente: d.version !== '' && !actual,
+      pendiente: !terminado && d.version !== '' && !actual,
       aplica: d.id !== 'dominios' || conDominioGestionado(workspaceId),
     };
   });

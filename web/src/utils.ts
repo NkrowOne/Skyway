@@ -22,6 +22,26 @@ export function timeAgo(ts: number): string {
   return `hace ${d} d`;
 }
 
+const NUM_FMT = new Map<number, Intl.NumberFormat>();
+/**
+ * Una cifra en español: «14,4», «0,58», sin ceros de relleno («1», no «1,0»).
+ * Con `fijos`, los conserva: en una cifra que cambia en vivo, el ancho no baila.
+ */
+export function fmtNum(n: number, decimales = 2, fijos = false): string {
+  const clave = fijos ? -1 - decimales : decimales;
+  let f = NUM_FMT.get(clave);
+  if (!f) {
+    f = new Intl.NumberFormat('es', { maximumFractionDigits: decimales, minimumFractionDigits: fijos ? decimales : 0 });
+    NUM_FMT.set(clave, f);
+  }
+  return f.format(n);
+}
+
+/** Un porcentaje con su espacio, que no se parte entre líneas: «99,9 %». */
+export function fmtPct(pct: number, decimales = 0): string {
+  return `${fmtNum(pct, decimales)}\u00a0%`;
+}
+
 export function fmtBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -29,7 +49,7 @@ export function fmtBytes(bytes: number): string {
   // daban un índice negativo → `units[-1]` = undefined y se pintaba «0,4 undefined».
   const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log2(bytes) / 10)));
   const value = bytes / 2 ** (10 * i);
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;
+  return `${fmtNum(value, value >= 100 ? 0 : 1)} ${units[i]}`;
 }
 
 export function fmtDuration(ms: number): string {
@@ -44,6 +64,9 @@ export function fmtRate(bytesPerSec: number): string {
   return `${fmtBytes(bytesPerSec)}/s`;
 }
 
+/** Núcleos en vivo, sin la unidad: más decimales cuanto menor es la cifra. */
+export const fmtNucleos = (cores: number): string => fmtNum(cores, cores < 1 ? 2 : cores < 10 ? 1 : 0, true);
+
 /**
  * CPU en núcleos, la unidad que sí se entiende: la convención de Docker usa
  * 100 = un núcleo, así que 250 % son 2,5 núcleos. Se muestra con el detalle
@@ -51,8 +74,7 @@ export function fmtRate(bytesPerSec: number): string {
  */
 export function fmtCores(cpuPercent: number): string {
   const cores = cpuPercent / 100;
-  const txt = cores < 1 ? cores.toFixed(2) : cores < 10 ? cores.toFixed(1) : Math.round(cores).toString();
-  return `${txt} ${cores === 1 ? 'núcleo' : 'núcleos'}`;
+  return `${fmtNucleos(cores)} ${cores === 1 ? 'núcleo' : 'núcleos'}`;
 }
 
 /*
@@ -109,7 +131,7 @@ export function fmtMoney(cents: number, currency = 'EUR'): string {
 
 /** Fecha corta (día/mes/año) para periodos de facturación. */
 export function fmtDate(ts: number): string {
-  return dateFmt({ day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(ts));
+  return dateFmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ts));
 }
 
 /** Fecha+hora completa para tooltips del histórico. */
@@ -239,7 +261,9 @@ export const DEPLOY_TRIGGER_LABEL: Record<string, string> = {
   mailway_renovacion: 'renovación del correo',
   reintento: 'reintento tras reinicio',
   'cambio-de-dominio': 'cambio de dominio',
+  cookies: 'aviso de cookies',
   'red-de-borde': 'cambio de red',
+  'sin-contenedor': 'contenedor recreado',
   publicacion: 'publicación',
   credenciales: 'subida con credenciales',
   ia: 'IA del proyecto',
@@ -261,153 +285,6 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
   critical: 'err',
   warning: 'warn',
   info: 'info',
-};
-
-export const ALERT_TYPE_LABEL: Record<string, string> = {
-  service_down: 'Servicio interrumpido',
-  crash_loop: 'Bucle de reinicios',
-  cpu_high: 'CPU alta',
-  mem_high: 'Memoria alta',
-  deploy_failed: 'Despliegue fallido',
-  backup_failed: 'Copia de seguridad fallida',
-  system_backup_failed: 'Copia de seguridad del panel fallida',
-  copias_externas_atrasadas: 'Copias externas atrasadas',
-  copias_externas_fallidas: 'Copia externa fallida',
-  db_integrity: 'Base de datos del panel dañada',
-  secret_unreadable: 'Claves de Ajustes ilegibles',
-  disk_quota: 'Espacio asignado superado',
-  disk_quota_soon: 'Espacio asignado al 90 %',
-  host_disk: 'Disco del servidor casi lleno',
-  mail_password_renewed: 'Contraseña de aplicación renovada',
-  mail_password_renewal_failed: 'Contraseña de aplicación sin renovar',
-  deploy_interrupted: 'Despliegue interrumpido',
-  autodeploy_failing: 'Despliegue automático sin funcionar',
-  mail_login_deploy_failed: 'Servicio sin poder enviar correo',
-};
-
-export const AUDIT_ACTION_LABEL: Record<string, string> = {
-  setup: 'Cuenta creada',
-  login: 'Inicio de sesión',
-  login_failed: 'Inicio de sesión fallido',
-  login_blocked: 'Inicio de sesión bloqueado (límite de intentos)',
-  logout: 'Cierre de sesión',
-  password_changed: 'Contraseña cambiada',
-  sessions_rotated: 'Sesiones invalidadas',
-  project_created: 'Proyecto creado',
-  project_updated: 'Proyecto actualizado',
-  project_deleted: 'Proyecto eliminado',
-  project_vars_updated: 'Variables compartidas actualizadas',
-  service_created: 'Servicio creado',
-  service_updated: 'Servicio actualizado',
-  service_deleted: 'Servicio eliminado',
-  service_deploy: 'Despliegue manual',
-  service_rollback: 'Vuelta a una versión anterior',
-  service_start: 'Servicio iniciado',
-  service_stop: 'Servicio detenido',
-  service_restart: 'Servicio reiniciado',
-  service_stop_command: 'Comando al parar modificado',
-  swap_leftovers_cleaned: 'Restos de despliegues interrumpidos retirados',
-  service_env_updated: 'Variables actualizadas',
-  price_lowered: 'Cobro reducido desde el panel de Nubimio',
-  settings_updated: 'Ajustes globales cambiados',
-  webhook_push: 'Push recibido (webhook)',
-  autodeploy: 'Despliegue automático (commit nuevo)',
-  server_started: 'Servidor iniciado',
-  railway_import: 'Proyecto importado de Railway',
-  data_migration_started: 'Copia de datos iniciada',
-  data_migration_canceled: 'Copia de datos cancelada',
-  github_app_created: 'GitHub App conectada',
-  github_app_disconnected: 'GitHub App desenlazada',
-  github_app_webhook_updated: 'URL del webhook de la GitHub App actualizada',
-  github_installation_connected: 'Cuenta de GitHub conectada',
-  github_installation_removed: 'Cuenta de GitHub desconectada',
-  github_installation_deleted: 'Instalación de GitHub eliminada en GitHub',
-  github_installation_suspended: 'Instalación de GitHub suspendida/reactivada',
-  deployment_canceled: 'Despliegue cancelado',
-  project_deploy_all: 'Despliegue de todo el proyecto',
-  service_exec: 'Comando ejecutado en contenedor',
-  backup_created: 'Copia de seguridad creada',
-  backup_downloaded: 'Copia de seguridad descargada',
-  backup_restored: 'Copia de seguridad restaurada',
-  backup_deleted: 'Copia de seguridad eliminada',
-  system_backup_created: 'Copia de seguridad del panel creada',
-  system_backup_downloaded: 'Copia de seguridad del panel descargada',
-  system_backup_deleted: 'Copia de seguridad del panel eliminada',
-  copias_externas_peticion: 'Petición de copias externas enviada al servidor',
-  orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
-  copias_externas_configuracion: 'Destino de las copias externas configurado',
-  copias_externas_ajustes: 'Ajustes de las copias externas cambiados',
-  copias_externas_kit_descargado: 'Kit de copias externas descargado',
-  copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
-  server_ip_repointed: 'IP del servidor y DNS cambiados tras restaurar',
-  db_integrity_failed: 'Comprobación de integridad de la base de datos del panel fallida',
-  system_prune: 'Espacio liberado (prune)',
-  registros_recortados: 'Registros antiguos borrados',
-  registros_recorte_activado: 'Borrado de registros antiguos activado',
-  registros_recorte_desactivado: 'Borrado de registros antiguos desactivado',
-  orphan_volume_deleted: 'Volumen sin proyecto eliminado',
-  orphan_backup_deleted: 'Copias de seguridad sin proyecto eliminadas',
-  db_query: 'Consulta en base de datos',
-  file_downloaded: 'Archivo descargado del contenedor',
-  file_uploaded: 'Archivo subido al contenedor',
-  file_deleted: 'Archivo/carpeta eliminado del contenedor',
-  site_uploaded: 'Archivo subido a la web',
-  site_zip_uploaded: 'ZIP subido a la web',
-  site_deleted: 'Archivo o carpeta eliminado de la web',
-  site_moved: 'Archivo o carpeta movido en la web',
-  site_downloaded: 'Web descargada en un ZIP',
-  site_published: 'Web publicada',
-  site_access_created: 'Credenciales de la web creadas',
-  site_access_rotated: 'Contraseña de la web renovada',
-  site_access_revoked: 'Credenciales de la web retiradas',
-  file_mkdir: 'Carpeta creada en el contenedor',
-  status_page_updated: 'Página de estado actualizada',
-  status_page_rotated: 'Enlace de página de estado rotado',
-  mailway_config_updated: 'Conexión con Mailway modificada',
-  mailway_linked: 'Correo activado en el proyecto',
-  mailway_link_restored: 'Vínculo de correo recuperado',
-  mailway_unlinked: 'Correo desactivado en el proyecto',
-  mailway_domain_added: 'Dominio de correo añadido',
-  mailway_dns_applied: 'Registros DNS de correo aplicados en Cloudflare',
-  mailway_dns_undone: 'Último cambio DNS de correo deshecho en Cloudflare',
-  mailway_host_released: 'Nombre anterior de Mailway liberado',
-  cloudflare_dns_replaced: 'Registro de la web reemplazado en Cloudflare',
-  cloudflare_dns_restored: 'Registros anteriores de la web restaurados en Cloudflare',
-  mailway_webmail_created: 'Webmail con el dominio del cliente configurado',
-  mailway_webmail_dns_applied: 'Registro DNS del webmail creado en Cloudflare',
-  mailway_webmail_primary: 'Webmail principal del cliente de correo modificado',
-  mailway_webmail_automatico: 'Webmail automático del cliente de correo activado o desactivado',
-  mailway_invite_created: 'Enlace de configuración inicial creado',
-  mailway_invite_viewed: 'Enlace de configuración inicial consultado',
-  mailway_invite_revoked: 'Enlace de configuración inicial revocado',
-  mailway_client_renamed: 'Cliente de correo renombrado como su cuenta',
-  mailway_client_rename_failed: 'No se ha podido renombrar el cliente de correo de la cuenta',
-  mailway_client_shared: 'Cliente de correo del proyecto convertido en el de su cuenta',
-  mailway_client_kept: 'Proyecto con su propio cliente de correo (la cuenta ya tenía otro)',
-  mailway_client_released: 'Cliente de correo de una cuenta eliminada liberado',
-  mailway_client_release_failed: 'No se ha podido liberar el cliente de correo de una cuenta eliminada',
-  mailway_mailbox_created: 'Buzón creado',
-  mailway_mailbox_password_reset: 'Contraseña de buzón restablecida',
-  mailway_mailbox_deleted: 'Buzón eliminado',
-  mailway_setup_link_created: 'Enlace de configuración de buzón creado',
-  mailway_service_connected: 'Correo conectado a un servicio',
-  mailway_disconnected: 'Mailway desconectado',
-  mailway_app_password_revoked: 'Contraseña de aplicación revocada',
-  mailway_app_password_renewed: 'Contraseña de aplicación renovada automáticamente',
-  mailway_api_key_revoked: 'Clave de API de correo revocada',
-  mailway_mailbox_login_updated: 'Usuario de un buzón actualizado (cambio de dominio)',
-  domain_migration_created: 'Cambio de dominio preparado',
-  domain_migration_switched: 'Cambio de dominio: paso al dominio nuevo',
-  domain_migration_rolled_back: 'Cambio de dominio: vuelta al dominio anterior',
-  domain_migration_cancelled: 'Cambio de dominio cancelado',
-  domain_migration_retired: 'Cambio de dominio: dominio anterior dado de baja',
-  domain_migration_finished: 'Cambio de dominio terminado (solo la web)',
-  domain_migration_interrupted: 'Cambio de dominio interrumpido por un reinicio',
-  domain_migration_mx_changed: 'Cambio de dominio: MX del dominio nuevo cambiado en Cloudflare',
-  domain_migration_service_retried: 'Cambio de dominio: despliegue de un servicio reintentado',
-  domain_migration_host_mode: 'Cambio de dominio: nombre anterior servido o redirigido',
-  domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
-  service_env_replaced: 'Variables cambiadas por un cambio de dominio',
 };
 
 /**

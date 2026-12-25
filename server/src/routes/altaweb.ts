@@ -16,6 +16,7 @@ import {
   AltaError,
   AltaRow,
   cancelarAlta,
+  elegirPrimerosPasos,
   completarTitular,
   comprobarNombre,
   confirmarAviso,
@@ -30,10 +31,26 @@ import {
   reintentarAlta,
   vistaAdmin,
   vistaPortal,
+  cambiarServidores,
+  recibirCorreoAqui,
 } from '../altaweb';
 import { audit } from '../audit';
 import { requireAdmin, requireAuth } from '../auth';
-import { portalError } from '../portalauth';
+import {
+  ContenidoError,
+  MAX_ENVIO_BYTES,
+  MAX_FOTOS_ENVIO,
+  MAX_FOTO_BYTES,
+  MAX_TEXTO,
+  contenidosDeAlta,
+  contenidosDeCuenta,
+  descargarContenido,
+  eliminarContenido,
+  subirContenidos,
+  vistaContenido,
+  vistaContenidos,
+} from '../contenidos';
+import { portalAudit, portalClient, portalError, requirePortalOwner } from '../portalauth';
 import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
 
@@ -66,10 +83,21 @@ const avisoSchema = z
 const titularSchema = z
   .object({ telefono: linea(40).optional(), direccion: linea(250).optional(), codigoPostal: linea(10).optional(), ciudad: linea(100).optional() })
   .strict();
+const contenidosSchema = z
+  .object({
+    fotos: z
+      .array(z.object({ nombre: z.string().max(300), datos: z.string().min(1).max(Math.ceil((MAX_FOTO_BYTES * 4) / 3) + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict())
+      .max(MAX_FOTOS_ENVIO),
+    texto: z.string().max(MAX_TEXTO).optional(),
+    declaracion: z.string().min(1).max(40),
+  })
+  .strict();
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
+/** Sin `buzones` (una web anterior), el dominio se queda con el buzón por defecto. */
+const elegirSchema = dominioSchema.extend({ buzones: buzonesSchema.shape.buzones.optional() });
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
-  if (err instanceof AltaError) return portalError(reply, err.status, err.code, err.message);
+  if (err instanceof AltaError || err instanceof ContenidoError) return portalError(reply, err.status, err.code, err.message);
   if (err instanceof RegistradorError) {
     if (err.code === 'no_configurado') return portalError(reply, 503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtalo más tarde.');
     return portalError(reply, 502, 'registrador', 'No se ha podido consultar el registro de dominios. Inténtalo más tarde.');
@@ -87,6 +115,17 @@ function limiteComprobar() {
     key: (req) => `alta:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
     code: 'demasiadas_peticiones',
     message: 'Has hecho demasiadas comprobaciones seguidas. Espera un minuto.',
+  });
+}
+
+/** Un envío lleva hasta 30 MB, un tercio más en base64: menos que las demás acciones. */
+function limiteSubir() {
+  return rateLimit({
+    max: 6,
+    windowMs: 60_000,
+    key: (req) => `alta-subir:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
+    code: 'demasiadas_peticiones',
+    message: 'Has hecho demasiados envíos seguidos. Espera un minuto.',
   });
 }
 
@@ -116,7 +155,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     reply.header('Cache-Control', 'no-store');
-    return { alta: vistaPortal(a) };
+    return { alta: { ...vistaPortal(a), contenidos: vistaContenidos(a) } };
   });
 
   app.post(`${base}/comprobar`, { preHandler: limiteComprobar() }, async (req, reply) => {
@@ -134,10 +173,14 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${base}/elegir`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
-    const body = dominioSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
+    const body = elegirSchema.safeParse(req.body ?? {});
+    if (!body.success) {
+      return body.error.issues.every((i) => i.path[0] === 'buzones')
+        ? portalError(reply, 400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».')
+        : portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
+    }
     try {
-      const r = await elegirDominio(a, body.data.dominio, 'web');
+      const r = await elegirDominio(a, body.data.dominio, 'web', body.data.buzones);
       return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
     } catch (err) {
       return enviarError(reply, err);
@@ -168,6 +211,19 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // Cambiar los servidores DNS en lugar de añadir los registros, y pasar después el correo (`altaservidores.ts`).
+  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui]] as const) {
+    app.post(`${base}/${ruta}`, { preHandler: limiteAcciones() }, async (req, reply) => {
+      const a = cargar((req.params as { token: string }).token, reply);
+      if (!a) return reply;
+      try {
+        return { alta: vistaPortal(await hacer(a)) };
+      } catch (err) {
+        return enviarError(reply, err);
+      }
+    });
+  }
+
   app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
@@ -193,6 +249,53 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // En `onRequest`, el límite: antes de recibir el envío.
+  app.post(`${base}/contenidos`, { bodyLimit: Math.ceil((MAX_ENVIO_BYTES * 4) / 3) + 128 * 1024, onRequest: limiteSubir() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = contenidosSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'contenidos_invalidos', 'Revisa los archivos y marca la casilla para enviarlos.');
+    try {
+      await subirContenidos(a, {
+        fotos: body.data.fotos.map((f) => ({ nombre: f.nombre, datos: Buffer.from(f.datos, 'base64') })),
+        texto: body.data.texto ?? '',
+        declaracion: body.data.declaracion,
+        ...portalClient(req),
+      });
+      return reply.code(201).send({ contenidos: vistaContenidos(a) });
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.delete(`${base}/contenidos/:contenido`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const { token, contenido } = req.params as { token: string; contenido: string };
+    const a = cargar(token, reply);
+    if (!a) return reply;
+    try {
+      eliminarContenido(contenidosDeAlta(a.id), contenido);
+      return { contenidos: vistaContenidos(a) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  // Desde el Área de clientes: el enlace del alta caduca antes que los archivos.
+  app.get('/api/portal/accounts/:ws/contenidos', { preHandler: requirePortalOwner }, async (req) => ({
+    archivos: contenidosDeCuenta(req.portalWorkspace!.id).map(vistaContenido),
+  }));
+
+  app.delete('/api/portal/accounts/:ws/contenidos/:contenido', { preHandler: requirePortalOwner }, async (req, reply) => {
+    const ws = req.portalWorkspace!;
+    try {
+      eliminarContenido(contenidosDeCuenta(ws.id), (req.params as { contenido: string }).contenido);
+      portalAudit(req, 'portal_contenido_eliminado', { type: 'workspace', id: ws.id });
+      return { archivos: contenidosDeCuenta(ws.id).map(vistaContenido) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
   app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
@@ -212,7 +315,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
 const ESTADOS = ['esperando_dominio', 'esperando_pago_extra', 'registrando', 'esperando_dns', 'publicando', 'hecho', 'atencion', 'cancelada'] as const;
 
 function errorAdmin(reply: FastifyReply, err: unknown): FastifyReply {
-  if (err instanceof AltaError) return reply.code(err.status).send({ error: err.message, code: err.code });
+  if (err instanceof AltaError || err instanceof ContenidoError) return reply.code(err.status).send({ error: err.message, code: err.code });
   if (err instanceof RegistradorError) return reply.code(502).send({ error: err.message, code: `registrador_${err.code}` });
   throw err;
 }
@@ -236,7 +339,22 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/altas-web/:id', async (req, reply) => {
     const a = getAlta((req.params as { id: string }).id);
     if (!a) return reply.code(404).send({ error: 'El alta no existe.', code: 'not_found' });
-    return { alta: vistaAdmin(a, true) };
+    return { alta: { ...vistaAdmin(a, true), contenidos: contenidosDeAlta(a.id).map(vistaContenido) } };
+  });
+
+  app.get('/api/altas-web/:id/contenidos/:contenido', async (req, reply) => {
+    const { id, contenido } = req.params as { id: string; contenido: string };
+    try {
+      const { fila, datos } = await descargarContenido(id, contenido);
+      audit(req, 'alta_web_contenido_descargado', { type: 'alta_web', id, detail: fila.id });
+      return reply
+        .header('Content-Disposition', `attachment; filename="${fila.nombre.replace(/[^A-Za-z0-9._-]/g, '-')}"`)
+        .header('Cache-Control', 'no-store')
+        .type(fila.tipo === 'text/plain' ? 'text/plain; charset=utf-8' : fila.tipo)
+        .send(datos);
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
   });
 
   app.post('/api/altas-web/:id/reintentar', async (req, reply) => {
@@ -253,6 +371,18 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     try {
       const a = cancelarAlta((req.params as { id: string }).id);
       audit(req, 'alta_web_cancelar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  app.post('/api/altas-web/:id/primeros-pasos', async (req, reply) => {
+    const body = z.object({ enviar: z.boolean() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'Indica si se envía el correo.', code: 'validation' });
+    try {
+      const a = elegirPrimerosPasos((req.params as { id: string }).id, body.data.enviar);
+      audit(req, 'alta_web_primeros_pasos', { type: 'alta_web', id: a.id, detail: body.data.enviar ? 'se enviará' : 'no se enviará' });
       return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);
