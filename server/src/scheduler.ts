@@ -8,11 +8,11 @@ import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { conexionesTick } from './conexiones';
 import { sincronizarQonto } from './transferencias';
-import { repasarPagosStripe } from './routes/billing';
+import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billing';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
-import { getSetting, listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
+import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
@@ -114,28 +114,19 @@ export async function systemBackupTick(now: Date): Promise<ResultadoScheduler> {
  * Lo cobrado, antes que nada que reclame, cancele o corte: si el servidor ha
  * estado parado, el cliente pudo pagar mientras tanto.
  */
-/** Una lectura completa deja su marca. Una respuesta parcial o no
- * descifrable no se toma por éxito, aunque la rutina no haya lanzado. */
+// El resultado pertenece a la llamada observada. Un marcador global puede
+// avanzar por una pasada concurrente, y no demuestra el éxito de esta lectura.
+function resultadoLectura(estado: 'completa' | 'incompleta' | 'no_configurada'): ResultadoScheduler {
+  if (estado === 'no_configurada') return { estado: 'skipped', motivo: 'not_configured' };
+  return estado === 'completa' ? { estado: 'success' } : { estado: 'failed', error: 'incomplete' };
+}
+
 async function qontoConRegistro(): Promise<ResultadoScheduler> {
-  if (!getSetting('qontoLogin') || !getSetting('qontoBankAccountId')) {
-    return { estado: 'skipped', motivo: 'not_configured' };
-  }
-  const inicio = Date.now();
-  const anterior = Number(getSetting('qontoUltimaLectura') ?? '0');
-  const resultado = await sincronizarQonto();
-  const marca = Number(getSetting('qontoUltimaLectura') ?? '0');
-  return !resultado.error && marca >= inicio && marca > anterior
-    ? { estado: 'success' } : { estado: 'failed', error: 'incomplete' };
+  return resultadoLectura((await sincronizarQonto()).estadoLectura);
 }
 
 async function stripeConRegistro(): Promise<ResultadoScheduler> {
-  if (!getSetting('stripeSecretKey')) return { estado: 'skipped', motivo: 'not_configured' };
-  const inicio = Date.now();
-  const anterior = Number(getSetting('stripeUltimoRepaso') ?? '0');
-  await repasarPagosStripe();
-  const marca = Number(getSetting('stripeUltimoRepaso') ?? '0');
-  return marca >= inicio && marca > anterior
-    ? { estado: 'success' } : { estado: 'failed', error: 'incomplete' };
+  return resultadoLectura((await repasarPagosStripeConEstado()).estadoLectura);
 }
 
 export async function leerCobros(observar = false): Promise<void> {

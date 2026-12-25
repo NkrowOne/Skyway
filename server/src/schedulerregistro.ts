@@ -97,7 +97,7 @@ export class RegistroScheduler {
   }
 
   /** No transforma una ejecución perdida en un fin o éxito inventados. En
-   * cada arranque, las tareas disponen del plazo inicial para volver a pasar. */
+   * cada arranque, solo las tareas sin plazo previo reciben el plazo inicial. */
   inicializar(): void {
     const ahora = this.reloj();
     for (const tarea of claves) {
@@ -111,7 +111,7 @@ export class RegistroScheduler {
           fila.instancia = null;
           fila.turno = null;
         }
-        fila.siguienteComprobacion = ahora + TICK_SCHEDULER_MS;
+        fila.siguienteComprobacion ??= ahora + TICK_SCHEDULER_MS;
         this.guardar(tarea, fila);
       } catch {
         this.avisarRegistro(tarea);
