@@ -128,6 +128,13 @@ export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
 export const PERFILES_AGENTES = ['operacion', 'consulta'] as const;
 export type PerfilAgente = (typeof PERFILES_AGENTES)[number];
 
+// Este resumen agregado pertenece a la integración de consulta. No amplía
+// las rutas de las claves de operación, ni abre el inventario de administración.
+const RUTAS_SOLO_CONSULTA = {
+  'GET /api/ai/gateway/lifecycle/summary': 'nadie',
+} as const satisfies Record<string, ClaseRuta>;
+const mapaConsulta = { ...RUTAS_AGENTES, ...RUTAS_SOLO_CONSULTA };
+
 /** Lista POSITIVA de GET para integraciones que solo observan. Una nueva ruta de
  * operación no se abre automáticamente, aunque sea GET. No hay correos, logs,
  * ficheros, imágenes, URLs de clientes ni listas de captación/encargos con texto.
@@ -159,8 +166,9 @@ export const RUTAS_CONSULTA = [
   'GET /api/agentes/trabajos',
   'GET /api/agentes/actividad',
   'GET /api/agentes/encargos',
-] as const satisfies readonly Extract<keyof typeof RUTAS_AGENTES, `GET ${string}`>[];
-const rutasConsulta: Readonly<Record<string, ClaseRuta>> = Object.fromEntries(RUTAS_CONSULTA.map((r) => [r, RUTAS_AGENTES[r]]));
+  'GET /api/ai/gateway/lifecycle/summary',
+] as const satisfies readonly Extract<keyof typeof mapaConsulta, `GET ${string}`>[];
+const rutasConsulta: Readonly<Record<string, ClaseRuta>> = Object.fromEntries(RUTAS_CONSULTA.map((r) => [r, mapaConsulta[r]]));
 
 /** Lista efectiva: los valores desconocidos no abren ninguna ruta. */
 export function rutasDeAgente(perfil: PerfilAgente): Readonly<Record<string, ClaseRuta>> {
@@ -207,7 +215,7 @@ export const claveAgentes = claveCerrada<AgentesKeyRow>({
   prefijo: PREFIJO,
   codigo: 'agentes',
   nombre: 'de los agentes',
-  rutas: new Set(Object.keys(TODAS_LAS_RUTAS)),
+  rutas: new Set([...Object.keys(TODAS_LAS_RUTAS), ...Object.keys(RUTAS_SOLO_CONSULTA)]),
   permite: (key, ruta) => Object.hasOwn(rutasDeAgente(key.perfil), ruta),
   // Publicar una web sube sus archivos uno a uno: unos cien en ráfaga.
   porMinuto: 1200,

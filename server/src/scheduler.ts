@@ -2,6 +2,7 @@ import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
 import { aiPricesTick } from './aiprices';
+import { cicloIaTick } from './aiciclo';
 import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
@@ -157,6 +158,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* la sincronización de precios es best-effort: sin red, se reintenta en el próximo tick */
   }
+  // Vigilancia de ciclo de vida por proveedor, sin bloquear el resto ni generar contenido.
+  void cicloIaTick(nowDate.getTime());
   try {
     // Presupuestos y solicitudes: caduca los vencidos y manda un único
     // recordatorio unos días antes (no dependen de Docker).

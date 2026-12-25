@@ -76,6 +76,7 @@ import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { estadoCicloIa, resumenCicloIa } from '../aiciclo';
 import { estadoTopeIa, guardarTopeTotal, topeTotalAlcanzado } from '../topeia';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -988,6 +989,16 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  // El resumen agregado tiene su propia guarda, fuera del scope de gestión.
+  // Una clave de consulta no se convierte en usuario ni en administrador.
+  app.get('/api/ai/gateway/lifecycle/summary', { preHandler: async (req, reply) => {
+    if (req.agente?.perfil === 'consulta') return;
+    await requireAdminSinGestion(req, reply);
+  } }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { informe: resumenCicloIa(), alcance: 'gateway y modelos declarados; no cubre tráfico directo no declarado' };
+  });
+
   // ---- Gestión de claves y configuración del gateway (requireAuth) ----
   app.register(async (mgmt) => {
     mgmt.addHook('preHandler', requireAuth);
@@ -1149,6 +1160,11 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       billingMode: getGlobalBillingMode(),
       accountDefaults: getAiAccountDefaults(),
       topeTotal: estadoTopeIa(),
+    });
+
+    mgmt.get('/api/ai/gateway/lifecycle', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: estadoCicloIa(), alcance: 'gateway de IA y modelos declarados en servicios; el tráfico directo no declarado queda fuera' };
     });
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
