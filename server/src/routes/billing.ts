@@ -1223,6 +1223,9 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
       if (original?.status === 'issued') cerrarSesionStripe(original);
     }
     if (target === 'issued' && inv.status === 'draft') {
+      // Se cargará en la tarjeta guardada después del vencimiento habitual: la factura no puede pedir el pago antes.
+      const cargo = cobroPrevisto(emitida);
+      if (cargo?.estado === 'previsto' && cargo.at > (emitida.due_at ?? 0)) updateInvoice(emitida.id, { due_at: cargo.at });
       facturaEmitida(emitida.id);
       // Quien escucha puede haberla marcado como cobrada (el pago llegó antes que la factura).
       return getInvoice(emitida.id)!;

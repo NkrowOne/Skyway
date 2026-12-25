@@ -116,6 +116,13 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  tarjetaguardada.ts    tarjeta que el cliente guarda para las renovaciones: permiso, qué tarjeta es y cómo se quita (§6.11.2)
+  avisorenovacion.ts    correo 30 días antes de cobrar una renovación o de subir su precio (§6.11.2)
+  cuotascobrables.ts    qué cuotas anuales se van a renovar, cuándo y por cuánto
+  cuotavigente.ts       el precio que conoce el cliente: una subida sin avisar a tiempo no se cobra ese año
+  cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
+  cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
+  condicionesrenovacion.ts  cláusulas de cobro automático y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -4937,6 +4944,44 @@ Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_t
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started|recreated`,
 `dunning_cut_failed`.
+
+#### 6.11.2 Renovación con la tarjeta guardada (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`)
+
+Decisión de Eduardo y textos de Legal del 25-12-2026. Sin suscripciones de
+Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
+`billing.cardRenewal`, apagado de fábrica; pide correo saliente y Stripe.
+Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
+
+1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
+   `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
+   persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
+   constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
+   cambiarla y al terminar el contrato.
+2. **Aviso** (`avisos_renovacion`), entre 45 y 30 días antes: importe con IVA,
+   día del cargo, tarjeta y cómo darse de baja. Sale aunque «Recordar las
+   renovaciones anuales» esté apagado, porque es una condición del contrato. Uno
+   por fecha; el dominio, aparte. Un correo sin confirmar cuenta como no
+   enviado. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
+   30, y la factura vence ese día; si haría falta más, ese año se paga con el
+   enlace.
+3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
+   enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
+   anterior y se avisa a la administración. Una rebaja se aplica siempre.
+4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
+   factura. Solo si cada línea es una renovación avisada y el importe no supera
+   el del aviso; si no, se retiene y el cliente recibe cómo pagarla. El intento se
+   guarda antes de pedirlo: tras un reinicio se pregunta a Stripe y solo se repite
+   si no lo tiene. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
+5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
+   con el enlace al Área de clientes y la regla de impago espera 7 días.
+
+Límite: en una cuenta con cuota mensual o plan, la renovación va en la factura
+del mes, y la tarjeta no se puede usar para consumos (Legal). En ellas solo se
+cobra así el dominio, que tiene factura propia.
+
+Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
+`card_removed`, `renewal_notice_sent|failed`, `card_charged`,
+`card_charge_failed`, `card_charge_held`, `card_charge_error`.
 
 **Buzones casi llenos** (`avisosbuzon.ts`, `billing.emailOnMailboxFull`, apagado
 por defecto; Contabilidad → Ajustes → «Avisar de los buzones casi llenos»). Cada

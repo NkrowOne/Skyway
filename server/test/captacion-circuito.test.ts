@@ -267,7 +267,10 @@ describe('presupuesto de una oportunidad', () => {
     const terms = getQuote(c.json.quote.id)!.terms!;
     expect(terms).toContain('Nubimio registra cada dominio que usted elija');
     expect(terms).not.toMatch(/que ya son suyos|ni el registro o la renovación/);
-    expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    // Numeradas y seguidas; la de cambios de precio va detrás de la de renovación, con su número y «bis».
+    const numeros = terms.split('\n\n').map((x) => x.split('.')[0]);
+    expect(numeros.filter((x) => !x.endsWith(' bis'))).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(numeros.filter((x) => x.endsWith(' bis'))).toHaveLength(1);
     expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
     updateProduct(general.id, { active: 1 });

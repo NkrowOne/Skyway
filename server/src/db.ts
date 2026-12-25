@@ -6985,9 +6985,10 @@ export interface StripeCobroRow {
 export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string | null; session_id: string; paid_at: number }): StripeCobroRow {
   const ts = now();
   stmt(
-    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, paid_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
+    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, payment_intent_id, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    // Un cobro con la tarjeta guardada no tiene sesión: su id es ya el del pago, y así una devolución temprana encuentra la factura.
+  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.session_id.startsWith('pi_') ? c.session_id : null, c.paid_at, ts, ts);
   return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
 }
 

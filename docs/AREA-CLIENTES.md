@@ -118,6 +118,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
+| `POST /api/portal/accounts/:ws/tarjeta/enlace` | `{ vuelta?, guardarTarjeta }` → `{ url }`: página de Stripe para guardar una tarjeta, o cambiarla, sin pagar nada (ver «Tarjeta guardada») |
+| `DELETE /api/portal/accounts/:ws/tarjeta` | Quita la tarjeta guardada → `{ ok: true }`. `404 card_not_found` si no hay |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
@@ -449,6 +451,29 @@ Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 `quote_changed`, `quote_expired`, `quote_not_open` (409), `internal` (500), `self_service_disabled` (403), `payload_too_large` (413), y los de cada área
 (arriba).
 
+### Tarjeta guardada para las renovaciones anuales
+
+Voluntaria y apagada de fábrica (Contabilidad → Ajustes → «Cobrar las
+renovaciones con la tarjeta guardada», `cardRenewal`). Cómo se avisa y se cobra,
+en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
+
+- **La casilla.** `payment.autopay` del presupuesto, `autopay` de cada factura y
+  `autopay.consent` del resumen llevan `{ version, title, text, yearlyBaseCents }`,
+  o `null` si no procede: ajuste apagado, sin Stripe, nada que renovar cada año
+  o, al pagar, la cuenta ya tiene tarjeta. `yearlyBaseCents` es lo que se renueva
+  al año al precio de hoy, sin IVA. Los textos son de Legal: la web los enseña
+  tal cual, con la casilla sin marcar, y se puede pagar sin ella.
+- **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
+  `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
+  card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
+- **El resumen** lleva `autopay: { available, card, consent, removeText, next }`.
+  `card` es `{ brand, last4, expMonth, expYear, since }` o `null`, y `next`, el
+  próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `removeText` se
+  enseña antes de quitarla.
+- **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
+  last4 }` y no cuenta como vencida. El cliente puede pagarla antes.
+- El número completo nunca pasa por Skyway ni por la web.
+
 ### Pago con tarjeta
 
 El cliente paga con Stripe sin que la administración cree el enlace. La web
@@ -477,7 +502,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `expired` (o Stripe ya no la conoce): se crea otra.
   - Si Stripe no responde, se devuelve el enlace guardado.
 - Las sesiones que crea el Área de clientes solo admiten tarjeta
-  (`payment_method_types[]=card`): el botón es «Pagar con tarjeta» y así no hay
+  (`allowed_payment_method_types`): el botón es «Pagar con tarjeta» y así no hay
   cobros que tarden días. Las de la administración admiten los métodos que
   tenga activos la cuenta de Stripe.
 - El cliente **nunca emite** una factura: solo se cobra con tarjeta una factura

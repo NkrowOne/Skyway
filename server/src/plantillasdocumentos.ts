@@ -11,6 +11,7 @@
  * Un tipo sin plantilla solo admite subir el PDF. Un tipo nuevo es una línea en
  * `TIPOS_DOCUMENTO`.
  */
+import { TEXTO_CAMBIOS } from './condicionesrenovacion';
 
 export interface TipoDocumento {
   id: string;
@@ -200,7 +201,7 @@ Si Nubimio trata los datos para fines propios o infringe este contrato, será co
   },
   {
     tipo: 'medida',
-    version: '1.0',
+    version: '1.1',
     clase: 'estas condiciones',
     entrada: 'Estas condiciones se aplican al presupuesto {{presupuesto}} y forman parte de él.',
     campos: [{ id: 'presupuesto', rotulo: 'Número del presupuesto', tipo: 'texto' }],
@@ -227,6 +228,10 @@ Durante la revisión puede pedir los ajustes que encajen con lo presupuestado. U
 ## 6. Cuota y cambios
 
 La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el tiempo de cambios al mes de su plan. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+
+## 6 bis. Cambios de precio y de condiciones
+
+${TEXTO_CAMBIOS}
 
 ## 7. Contenidos
 
