@@ -99,6 +99,8 @@ const patchWorkspaceSchema = z.object({
   discountPct: z.coerce.number().min(0).max(100).nullable().optional(),
   // Exime a la cuenta del corte automático por impago (clientes de trato especial).
   dunningExempt: z.boolean().optional(),
+  // Sin facturas automáticas (cuentas propias o personales). No toca límites ni servicios.
+  billingExempt: z.boolean().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   // Presupuestos y solicitudes: persona y teléfono de contacto de la cuenta.
   contactName: z.string().trim().max(120).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
@@ -171,7 +173,7 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean, contratado: Servici
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
   const interno = esAdmin
-    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, overdue_notice_issue: avisoSinRecibir(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
+    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, billing_exempt: ws.billing_exempt ?? 0, overdue_notice_issue: avisoSinRecibir(ws.id, ws.dunning_stage ?? 0), server_id: ws.server_id ?? null }
     : {};
   return {
     id: ws.id,
@@ -369,6 +371,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.discountPct !== undefined) fields.discount_pct = body.discountPct;
     if (body.dunningExempt !== undefined) fields.dunning_exempt = body.dunningExempt ? 1 : 0;
     const finExencion = body.dunningExempt === false && !!ws.dunning_exempt;
+    if (body.billingExempt !== undefined) fields.billing_exempt = body.billingExempt ? 1 : 0;
+    // Al quitar la marca se factura desde hoy: lo anterior no se cobra con carácter retroactivo.
+    if (body.billingExempt === false && ws.billing_exempt) fields.last_billed_period_end = Date.now();
     if (body.notes !== undefined) fields.notes = body.notes;
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
@@ -445,6 +450,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const planDe = (planId: string | null) => (planId ? getPlan(planId) : undefined);
     const cuenta = getWorkspace(id)!;
     const [planAntes, planDespues] = [planDe(ws.plan_id), planDe(cuenta.plan_id)];
+    if (body.billingExempt !== undefined) {
+      const texto = (v: unknown) => ({ sin_facturacion: v ? 'sí' : 'no' });
+      avisarSinSesion(req, `Facturación de «${ws.name}»`, diferencias(texto(ws.billing_exempt), texto(body.billingExempt)));
+      if (!!ws.billing_exempt !== body.billingExempt) {
+        audit(req, 'billing_exempt_changed', { type: 'workspace', id, detail: `${ws.name} · ${body.billingExempt ? 'sin facturación' : 'con facturación'}` });
+      }
+    }
     anotarRebaja(
       req,
       `Cuenta «${ws.name}»`,

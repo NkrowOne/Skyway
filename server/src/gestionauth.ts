@@ -154,6 +154,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/workspaces/:id/invoices',
   'PATCH /api/invoices/:id',
   'DELETE /api/invoices/:id',
+  'DELETE /api/workspaces/:id/skipped-periods/:start',
   'GET /api/invoices/:id/pdf',
   'POST /api/invoices/:id/email',
   'POST /api/invoices/:id/rectify',

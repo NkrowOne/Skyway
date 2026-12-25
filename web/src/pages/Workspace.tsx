@@ -1002,6 +1002,9 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   // Borrar un borrador también se confirma: la papelera está pegada a «Emitir» y
   // un toque de más en móvil se llevaba el trabajo de revisar las líneas.
   const [deleting, setDeleting] = useState<Invoice | null>(null);
+  // Qué pasa con el periodo de un borrador del ciclo al eliminarlo.
+  const [periodo, setPeriodo] = useState<'recalcular' | 'no_facturar'>('recalcular');
+  const [motivo, setMotivo] = useState('');
 
   // Generar, anular o borrar una factura mueve también los CARGOS PUNTUALES (pasan
   // a facturados o vuelven a pendientes), así que hay que refrescar las dos listas:
@@ -1032,8 +1035,13 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api.del(`/invoices/${id}`),
+    mutationFn: (id: string) => api.del(`/invoices/${id}${periodo === 'no_facturar' ? `?periodo=no_facturar&motivo=${motivo}` : ''}`),
     onSuccess: () => { toast('Factura eliminada', 'ok'); setDeleting(null); invalidate(); },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const volverAFacturar = useMutation({
+    mutationFn: (start: number) => api.del<{ warning: string | null }>(`/workspaces/${ws.id}/skipped-periods/${start}`),
+    onSuccess: (r) => { toast(r.warning ?? 'El periodo se vuelve a facturar', r.warning ? 'err' : 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const stripeLink = useMutation({
@@ -1063,6 +1071,11 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
+      {isAdmin && !!ws.billing_exempt && (
+        <p className="rounded-xl border border-line px-4 py-2.5 text-sm">
+          <span className="font-semibold">Sin facturación.</span> <span className="text-sub">No se generan facturas automáticas de esta cuenta.</span>
+        </p>
+      )}
       {dunLabel && (
         <p className={cx('rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
           <span className="font-semibold">{dunLabel}.</span>{' '}
@@ -1203,7 +1216,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                       ...((inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa'
                         ? [{ texto: 'Emitir rectificativa', icono: <Undo2 size={14} />, onClick: () => setRectifying(inv) }]
                         : []),
-                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => setDeleting(inv), peligro: true }] : []),
+                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => { setPeriodo('recalcular'); setMotivo(''); setDeleting(inv); }, peligro: true }] : []),
                     ]}
                   />
                 ) : (
@@ -1222,6 +1235,24 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           ))
         )}
       </section>
+
+      {isAdmin && !!data?.skipped?.length && (
+        <section className="card p-4">
+          <h2 className="mb-2 text-sm font-semibold">Periodos sin facturar</h2>
+          <ul className="space-y-2">
+            {data.skipped.map((p) => (
+              <li key={p.start} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="min-w-0">
+                  {periodoDe({ period_start: p.start, period_end: p.end })} · {fmtMoney(p.base_cents, p.currency)} <span className="text-subtle">· {p.reason_text}</span>
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => volverAFacturar.mutate(p.start)} loading={volverAFacturar.isPending && volverAFacturar.variables === p.start}>
+                  Volver a facturar
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {isAdmin && <SubscriptionsSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} onChanged={invalidate} />}
 
@@ -1258,7 +1289,11 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
       <ConfirmModal
         open={!!deleting}
         onClose={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onConfirm={() => {
+          if (!deleting) return;
+          if (periodo === 'no_facturar' && !motivo) return toast('Elige el motivo', 'err');
+          remove.mutate(deleting.id);
+        }}
         title="Eliminar borrador"
         message={
           deleting
@@ -1266,7 +1301,39 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
             : ''
         }
         loading={remove.isPending}
-      />
+      >
+        {deleting?.cycle_draft && (
+          <div className="mt-3 space-y-3">
+            <Segmented
+              label="Periodo"
+              full
+              size="sm"
+              value={periodo}
+              onChange={setPeriodo}
+              options={[
+                { key: 'recalcular', label: 'Volver a calcular' },
+                { key: 'no_facturar', label: 'No facturar este periodo' },
+              ]}
+            />
+            {periodo === 'recalcular' ? (
+              <p className="text-xs text-subtle">El borrador se crea de nuevo en la pasada siguiente.</p>
+            ) : (
+              <>
+                <Field label="Motivo">
+                  <select className="input" value={motivo} onChange={(e) => setMotivo(e.target.value)}>
+                    <option value="">Elegir</option>
+                    <option value="mes_regalo">Mes de regalo</option>
+                    <option value="no_prestado">Servicio no prestado o suspendido</option>
+                    <option value="error">Error o duplicado</option>
+                    <option value="personal">Cuenta personal, sin precio pactado</option>
+                  </select>
+                </Field>
+                <p className="text-xs text-subtle">No quita el IVA de un servicio prestado y ya exigible.</p>
+              </>
+            )}
+          </div>
+        )}
+      </ConfirmModal>
 
       {viewing && data && <InvoiceView invoice={viewing} issuer={data.issuer} client={data.client} onClose={() => setViewing(null)} />}
       {editing && <InvoiceEditor invoice={editing} workspaceId={ws.id} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); invalidate(); }} />}
@@ -2112,7 +2179,9 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
   const [notes, setNotes] = useState(ws.notes ?? '');
   const [contactName, setContactName] = useState(ws.contact_name ?? '');
   const [contactPhone, setContactPhone] = useState(ws.contact_phone ?? '');
+  const [exempt, setExempt] = useState(!!ws.billing_exempt);
   const dirty =
+    exempt !== !!ws.billing_exempt ||
     contactName !== (ws.contact_name ?? '') ||
     contactPhone !== (ws.contact_phone ?? '') ||
     email !== (ws.billing_email ?? '') ||
@@ -2135,6 +2204,7 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         notes: notes.trim() || null,
         contactName: contactName.trim() || null,
         contactPhone: contactPhone.trim() || null,
+        ...(exempt !== !!ws.billing_exempt && { billingExempt: exempt }),
       }),
     onSuccess: () => { toast('Datos de facturación guardados', 'ok'); onSaved(); },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -2161,6 +2231,16 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         <Field label="Descuento (%)" hint="Si se deja vacío, se hereda el del plan"><input className="input tnum" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Del plan" /></Field>
       </div>
       <Field label="Notas internas"><textarea className="input min-h-16" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Condiciones, contacto, referencia" /></Field>
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-acc" checked={exempt} onChange={(e) => setExempt(e.target.checked)} />
+        <span>
+          Sin facturación
+          <span className="block text-xs text-subtle">
+            Para cuentas propias o personales: sin facturas automáticas ni avisos de renovación, tampoco de periodos pasados. Los límites y servicios no cambian.
+            Al desmarcar, se factura desde ese día.
+          </span>
+        </span>
+      </label>
       <div className="mt-3 flex justify-end">
         <Button size="sm" onClick={() => save.mutate()} loading={save.isPending} disabled={!dirty}>Guardar</Button>
       </div>
