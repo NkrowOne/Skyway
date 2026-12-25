@@ -10,6 +10,7 @@
     "reset-password": "tsx src/tools/reset-password.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "test:contrato-mailway": "node --import tsx scripts/contrato-mailway.mts",
     "test:watch": "vitest",
     "capturas-correos": "tsx scripts/capturas-correos.ts"
   },
