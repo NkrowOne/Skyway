@@ -146,7 +146,7 @@ function RevisarCorreo({ id, onClose }: { id: string; onClose: () => void }) {
               </Button>
             </div>
           ) : (
-            <StatusBadge pill tone={ESTADO[c.estado].tone} label={ESTADO[c.estado].label} />
+            <StatusBadge tone={ESTADO[c.estado].tone} label={ESTADO[c.estado].label} />
           )}
         </div>
       )}

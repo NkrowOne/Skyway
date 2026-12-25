@@ -4,7 +4,7 @@ import { Inbox, KeyRound, Link2, MoreHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { MailMailbox, ProjectMailView } from '../../types';
 import { cx, fmtBytes } from '../../utils';
-import { Button, Chip, CopyButton, EmptyState, Menu, MenuItem, Skeleton, useToast } from '../ui';
+import { Button, CopyButton, EmptyState, Menu, MenuItem, Skeleton, StatusBadge, useToast } from '../ui';
 import { SecretShown } from './comun';
 
 /** Pestaña «Buzones» del correo: alta, contraseñas y enlaces de configuración. */
@@ -239,9 +239,7 @@ function MailboxRow({
           <p className="flex flex-wrap items-center gap-2">
             <span className="break-all font-mono text-sm text-txt">{mailbox.email}</span>
             {mailbox.status === 'suspended' && (
-              <Chip size="sm" tone="err" dot>
-                Suspendido
-              </Chip>
+              <StatusBadge size="sm" tone="err" label="Suspendido" />
             )}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">

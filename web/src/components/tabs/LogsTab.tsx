@@ -19,7 +19,7 @@ import {
 } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
-import { Menu, Segmented, Skeleton, useToast } from '../ui';
+import { Menu, Segmented, Skeleton, StatusBadge, useToast } from '../ui';
 
 /** Línea tal y como la envía el servidor: texto y su cursor (sello de Docker). */
 type WireRow = { line: string; cursor: string | null };
@@ -496,9 +496,7 @@ export default function LogsTab({
                   <span className="max-sm:hidden">Despliegue actual (en vivo)</span>
                 </span>
                 {activeDeploy && (
-                  <span className="shrink-0 rounded bg-warn/15 px-1 py-0.5 text-micro font-semibold text-warn">
-                    {DEPLOY_STATUS_LABEL[activeDeploy.status]}
-                  </span>
+                  <StatusBadge size="sm" tone="info" pulse label={DEPLOY_STATUS_LABEL[activeDeploy.status]} />
                 )}
                 {currentSuccessDeploy && (
                   <span className="hidden font-mono text-xs text-subtle md:inline">

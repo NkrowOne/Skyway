@@ -54,6 +54,7 @@ import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
 import { diaDeImputacion } from '../librosregistro';
 import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
+import { effectiveDueAt, isOverdue } from './accounting';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { plazosDeImpago, reactivateWorkspaceIfCurrent } from '../billingauto';
@@ -2232,10 +2233,21 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const refs = quoteRefsByInvoice();
     const todas = listInvoices(id);
     const { porCobrar } = saldosDeFacturas(todas);
+    const plazo = getBillingProfile().paymentTermsDays;
+    const dias = Number.isFinite(plazo) ? plazo : 30;
+    const ahora = Date.now();
     return {
       invoices: todas
         .filter((inv) => esAdmin || inv.status !== 'draft')
-        .map((inv) => publicInvoice(inv, refs, porCobrar.get(inv.id) ?? 0)),
+        .map((inv) => {
+          const pendiente = porCobrar.get(inv.id) ?? 0;
+          // La lista dice «Vencida» y «Vence pronto» con la misma cuenta que la contabilidad.
+          return {
+            ...publicInvoice(inv, refs, pendiente),
+            effective_due_at: effectiveDueAt(inv, dias),
+            overdue: pendiente > 0 && isOverdue(inv, dias, ahora),
+          };
+        }),
       issuer: getBillingProfile(),
       client: {
         name: ws.name,

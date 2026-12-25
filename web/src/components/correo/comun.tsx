@@ -19,7 +19,7 @@ export const mailKey = (projectId: string) => ['mail', projectId];
 
 export const DOMAIN_STATUS: Record<MailDomain['status'], { tone: Tone; label: string }> = {
   active: { tone: 'ok', label: 'Verificado' },
-  pending_dns: { tone: 'warn', label: 'Pendiente' },
+  pending_dns: { tone: 'warn', label: 'Pendiente de DNS' },
   error: { tone: 'err', label: 'Error' },
 };
 

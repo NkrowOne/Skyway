@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { api } from '../../api';
 import { fecha } from '../../negocio';
-import { Button, ConfirmModal, ErrorState, Field, Modal, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, ErrorState, Field, Modal, Skeleton, StatusBadge, useToast } from '../ui';
 
 interface Estado {
   texto: string;
@@ -88,16 +87,16 @@ export function FirmaAutomatica() {
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <p className="flex min-w-0 items-start gap-2 text-sm">
-            {activa ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-ok" aria-hidden /> : a && <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />}
-            <span>
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+            <StatusBadge tone={activa ? 'ok' : a ? 'warn' : 'neutral'} label={activa ? 'Autorizada' : a ? 'Detenida' : 'Sin autorizar'} />
+            <span className="min-w-0">
               {activa
-                ? `Autorizada por ${a.persona} el ${fecha(a.at)}. Referencia ${a.id}.`
+                ? `Por ${a.persona} el ${fecha(a.at)}. Referencia ${a.id}.`
                 : a
-                  ? `Detenida. ${a.problema}`
+                  ? a.problema
                   : q.data.puedeAutorizar
-                    ? 'Sin autorizar. Solo tienes que hacerlo una vez.'
-                    : 'Sin autorizar. Solo puede hacerlo el titular de la firma guardada.'}
+                    ? 'Solo tienes que hacerlo una vez.'
+                    : 'Solo puede hacerlo el titular de la firma guardada.'}
             </span>
           </p>
           <div className="flex gap-2">

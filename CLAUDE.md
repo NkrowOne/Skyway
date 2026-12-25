@@ -179,8 +179,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
   «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
-  primero, el estado normal en gris, nada repetido), en
-  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  primero, el estado siempre en cápsula, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas» y «Estados». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
   sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace

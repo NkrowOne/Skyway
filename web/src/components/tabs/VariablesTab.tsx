@@ -24,7 +24,7 @@ import { EnvImportReport, EnvImportResponse, EnvSkipReason } from '../../types';
 import { EnvSuggestion } from '../../types';
 import { copyToClipboard, cx, EMPTY_LIST, EMPTY_RECORD, tieneClave } from '../../utils';
 import { IntegrationsPanel } from '../IntegrationPlan';
-import { Button, CopyButton, EditorBar, ErrorState, Modal, Segmented, Skeleton, useToast } from '../ui';
+import { Button, CopyButton, EditorBar, ErrorState, Modal, Segmented, Skeleton, StatusBadge, useToast } from '../ui';
 
 /** Por qué se dejó fuera una clave del .env del repositorio, en palabras. */
 const SKIP_REASON_LABEL: Record<EnvSkipReason, string> = {
@@ -639,8 +639,6 @@ function fitHeight(el: HTMLTextAreaElement) {
   if (parent && parent.scrollTop !== scrollTop) parent.scrollTop = scrollTop;
 }
 
-const BADGE = 'shrink-0 rounded px-1.5 py-0.5 text-micro';
-
 /**
  * Una variable de la tabla. Va en `memo`: cada tecla actualiza una sola fila
  * y las demás reciben exactamente las mismas props, así que no se repintan.
@@ -734,15 +732,13 @@ const VariableRow = memo(function VariableRow({
   const placeholder = isRef ? '${{Servicio.VAR}}' : 'valor';
 
   const badge = isDup ? (
-    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')}>Duplicada</span>
+    <StatusBadge size="sm" tone="err" label="Duplicada" />
   ) : isInvalid ? (
-    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')} title="Usa solo letras, números y guiones bajos, sin empezar por un número">
-      No válido
-    </span>
+    <StatusBadge size="sm" tone="err" label="No válido" title="Usa solo letras, números y guiones bajos, sin empezar por un número" />
   ) : status === 'new' ? (
-    <span className={cx(BADGE, 'bg-acc/20 font-semibold text-acc-soft')}>Nueva</span>
+    <StatusBadge size="sm" tone="warn" label="Nueva" />
   ) : status === 'changed' ? (
-    <span className={cx(BADGE, 'bg-warn/15 font-semibold text-warn')}>Cambiada</span>
+    <StatusBadge size="sm" tone="warn" label="Cambiada" />
   ) : null;
 
   const iconBtn =

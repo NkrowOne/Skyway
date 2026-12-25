@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { cambioDominioApi, ESTADO_CAMBIO_LABEL, ESTADOS_EN_CURSO, ListaCambios, MigracionSkyway } from '../../cambioDominio';
-import { Button, ErrorState, Modal, Skeleton, useToast } from '../ui';
+import { cambioDominioApi, ESTADO_CAMBIO_LABEL, ESTADO_CAMBIO_TONE, ESTADOS_EN_CURSO, ListaCambios, MigracionSkyway } from '../../cambioDominio';
+import { Button, ErrorState, Modal, Skeleton, StatusBadge, useToast } from '../ui';
 import { Aviso, Avisos, Pasos } from './comunes';
 import FasePreparar from './FasePreparar';
 import FaseTerminada from './FaseTerminada';
@@ -159,9 +159,9 @@ function Cabecera({ m }: { m: MigracionSkyway }) {
       <p className="min-w-0 break-all font-mono text-sm text-txt">
         {m.fromDomain} <span className="font-sans text-subtle">→</span> {m.toDomain}
       </p>
-      <span className="text-xs text-subtle">
-        {ESTADO_CAMBIO_LABEL[m.estado]}
-        {m.soloWeb ? ' · Solo la web' : ''}
+      <span className="flex items-center gap-2 text-xs text-subtle">
+        <StatusBadge tone={ESTADO_CAMBIO_TONE[m.estado]} label={ESTADO_CAMBIO_LABEL[m.estado]} pulse={ESTADOS_EN_CURSO.includes(m.estado)} />
+        {m.soloWeb ? 'Solo la web' : ''}
       </span>
     </div>
   );

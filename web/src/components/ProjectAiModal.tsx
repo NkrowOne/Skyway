@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { api } from '../api';
 import AsistenteProyecto from './AsistenteProyecto';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from './ui';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, useToast } from './ui';
 import { PROVIDER_LABEL, ProjectAiView } from '../aitypes';
 import { parseEuros } from '../negocio';
 import { cx, fmtDate, fmtMoney, timeAgo } from '../utils';
@@ -198,8 +198,8 @@ function EstadoProveedores({ d }: { d: ProjectAiView }) {
         {d.providers.map((p) => (
           <li key={p.provider} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
             <span className="font-medium">{PROVIDER_LABEL[p.provider]}</span>
-            <Chip size="sm" tone={p.configured ? 'ok' : 'warn'}>{p.configured ? 'Configurado' : 'Sin configurar'}</Chip>
-            <Chip size="sm" tone={p.billable ? 'ok' : 'warn'}>{p.billable ? 'Con tarifa' : 'Sin tarifa'}</Chip>
+            <StatusBadge size="sm" tone={p.configured ? 'ok' : 'neutral'} label={p.configured ? 'Configurado' : 'Sin configurar'} />
+            <StatusBadge size="sm" tone={p.billable ? 'ok' : 'warn'} label={p.billable ? 'Con tarifa' : 'Sin tarifa'} />
             <span className="text-xs text-subtle">{p.models === 1 ? '1 modelo' : `${p.models} modelos`}</span>
             {p.problem && <span className="basis-full text-xs text-warn">{p.problem}</span>}
           </li>
@@ -316,9 +316,9 @@ function Activada({
         <section className="rounded-lg border border-line p-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm">{k.prefix}…</span>
-            <Chip size="sm" tone={k.status === 'active' ? 'ok' : 'warn'} dot>{k.status === 'active' ? 'Activa' : 'Suspendida'}</Chip>
+            <StatusBadge size="sm" tone={k.status === 'active' ? 'ok' : 'err'} label={k.status === 'active' ? 'Activa' : 'Suspendida'} />
             {d.account && <Chip size="sm">{d.account.name}</Chip>}
-            {k.included && <Chip size="sm" tone="info">Incluida en el servicio</Chip>}
+            {k.included && <Chip size="sm">Incluida en el servicio</Chip>}
           </div>
           {k.status === 'suspended' && (
             <p className="mt-2 text-xs text-warn">La clave está cortada por impago de la cuenta o por una suspensión manual. Mientras tanto, las peticiones de IA se rechazan.</p>
@@ -382,8 +382,8 @@ function Activada({
             {d.services.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
                 <span className="min-w-0 truncate font-medium">{s.name}</span>
-                {s.pending && s.deployed && <Chip size="sm" tone="warn">Pendiente de desplegar</Chip>}
-                {!s.deployed && <Chip size="sm">Sin desplegar</Chip>}
+                {s.pending && s.deployed && <StatusBadge size="sm" tone="warn" label="Pendiente de desplegar" />}
+                {!s.deployed && <StatusBadge tone="neutral" size="sm" label="Sin desplegar" />}
                 {s.pending && s.deployed && <span className="basis-full text-xs text-subtle">Vuelve a desplegarlo para que reciba las variables de IA.</span>}
               </li>
             ))}

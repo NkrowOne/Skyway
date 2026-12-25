@@ -5,7 +5,7 @@ import { api } from '../api';
 import { VALIDEZ_DIAS, fmtCaducidad, mailtoBienvenida } from '../bienvenida';
 import { MailInvite, MailInviteLink, MailInviteStatus, MailInvitesView } from '../types';
 import { fmtDateTime, safeHref, Tone } from '../utils';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from './ui';
+import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, useToast } from './ui';
 
 /**
  * Configuración inicial del correo: el enlace de bienvenida de Mailway para la
@@ -290,9 +290,7 @@ export default function BienvenidaDialog({
                           <div className="min-w-0 flex-1 basis-48">
                             <p className="flex flex-wrap items-center gap-2">
                               <span className="break-all font-mono text-sm text-txt">{invite.email}</span>
-                              <Chip size="sm" tone={st.tone} dot>
-                                {st.label}
-                              </Chip>
+                              <StatusBadge size="sm" tone={st.tone} label={st.label} />
                             </p>
                             <p className="tnum mt-0.5 text-xs text-subtle">{fechas(invite)}</p>
                           </div>

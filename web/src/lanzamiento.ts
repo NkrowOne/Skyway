@@ -368,7 +368,7 @@ export const JOB_ESTADO_LABEL: Record<ProvisionJobStatus, string> = {
 };
 
 export const JOB_ESTADO_TONE: Record<ProvisionJobStatus, Tone> = {
-  pending: 'warn',
+  pending: 'info',
   done: 'ok',
   failed: 'err',
   cancelled: 'neutral',
