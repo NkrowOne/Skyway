@@ -130,6 +130,13 @@ export const getTarjeta = (id: string): TarjetaRow | null => negocioGet<TarjetaR
 export const tarjetaDeSesionPedida = (sessionId: string): TarjetaRow | null =>
   negocioGet<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE session_id = ?', sessionId) ?? null;
 
+/**
+ * El enlace de pago abierto de una factura, para enseñarlo o enviarlo; null si esa sesión guarda la tarjeta. El
+ * permiso es de quien lo dio: si lo abriera otra persona, se guardaría la suya. Al pedirlo de nuevo, se crea otro.
+ */
+export const enlaceSinGuardar = (inv: { stripe_url: string | null; stripe_session_id: string | null }): string | null =>
+  inv.stripe_url && !(inv.stripe_session_id && tarjetaDeSesionPedida(inv.stripe_session_id)) ? inv.stripe_url : null;
+
 /** ¿Se puede ofrecer guardar una tarjeta a esa cuenta? */
 export const guardarDisponible = (workspaceId: string | null): boolean => getBillingAutomation().cardRenewal && stripeDisponible(workspaceId);
 

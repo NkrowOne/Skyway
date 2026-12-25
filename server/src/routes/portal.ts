@@ -99,7 +99,7 @@ import { quitarTarjetaDelCliente } from '../cobrotarjeta';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from '../cuotascobrables';
 import { avisosEnviados, dadaDeBaja } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
-import { Permiso, QuienPermite, TEXTO_QUITAR, TEXTO_QUITAR_CUOTA, apuntarPermiso, casilla, getTarjeta, guardarDisponible, marcaLegible, permisoTarjeta, permisosCuota, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
+import { Permiso, QuienPermite, TEXTO_QUITAR, TEXTO_QUITAR_CUOTA, apuntarPermiso, casilla, enlaceSinGuardar, getTarjeta, guardarDisponible, marcaLegible, permisoTarjeta, permisosCuota, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
 import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
@@ -244,7 +244,7 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
     pendingCents: pendiente,
     currency: inv.currency,
     concept: invoiceConcept(inv),
-    stripeUrl: pendiente > 0 && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
+    stripeUrl: pendiente > 0 && stripeAdmiteCuenta(inv.workspace_id) ? enlaceSinGuardar(inv) : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
     cardPayment,

@@ -32,10 +32,10 @@ import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/comp
 import { clausulaDeCobro, conClausulasDeRenovacion } from '../src/condicionesrenovacion';
 import { baseAnualCobrable } from '../src/cuotascobrables';
 import {
-  closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
+  closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
-import { enlaceStripeFactura } from '../src/routes/billing';
+import { enlaceStripeFactura, sendInvoiceEmail } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
 import { avisoDeStripe } from '../src/stripeavisos';
@@ -962,10 +962,10 @@ describe('Skyway se apaga a mitad', () => {
 
 describe('en el presupuesto', () => {
   /** Acepta un presupuesto con esas líneas y devuelve su ruta en la web. */
-  const aceptar = async (datos: Json) => {
+  const aceptar = async (datos: Json, via: 'client_link' | 'admin' = 'client_link') => {
     const q = createQuote({ title: 'Web', ...datos } as Parameters<typeof createQuote>[0], 'admin@nubimio.test');
     const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@nubimio.test')).quote;
-    acceptQuote(enviado, { version: enviado.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '', ua: '', userId: null });
+    acceptQuote(enviado, { version: enviado.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via, ip: '', ua: '', userId: null });
     const final = getQuote(q.id)!;
     return { q: final, ws: final.workspace_id!, ruta: `/api/portal/quotes/by-token/${quotePublicUrl(final)!.split('/presupuesto/')[1]}` };
   };
@@ -995,10 +995,30 @@ describe('en el presupuesto', () => {
     const c = cliente();
     const mas = await aceptar({ workspaceId: c.ws, customerName: c.nombre, email: c.correo, terms, lines: [web, anual] });
     expect(await permisoAlPagar(mas.ruta)).toMatchObject({ accepted: false });
+    // Lo aceptó la administración por él: no es su permiso.
+    const admin = await aceptar({ ...nuevo('admin@cliente.test'), terms, lines: [web, anual] }, 'admin');
+    expect(await permisoAlPagar(admin.ruta)).toMatchObject({ accepted: false });
     const con = await aceptar({ ...nuevo('con@cliente.test'), terms, lines: [web, anual] });
+    // Una cuota añadida a mano después de aceptar tampoco está en el presupuesto.
+    const p = createProduct({ name: 'Añadida', billing_model: 'subscription', interval: 'yearly', price_cents: 1200, tax_rate: 21, currency: 'EUR' });
+    const mano = createSubscription({ workspace_id: con.ws, product_id: p.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at: Date.now(), cancelled_at: null });
+    expect(await permisoAlPagar(con.ruta)).toMatchObject({ accepted: false });
+    negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", mano.id);
     const aviso = await permisoAlPagar(con.ruta);
     expect(aviso.accepted).toBe(true);
     await api('POST', `${con.ruta}/stripe-link`, undefined, { guardarTarjeta: aviso.version });
+    // Ese enlace guarda la tarjeta de quien lo abra: no sale en el correo, en la web ni en el panel.
+    const factura = getInvoice(con.q.deposit_invoice_id!)!;
+    expect(factura.stripe_url).toBeTruthy();
+    await sendInvoiceEmail(factura);
+    const correo = smtp.enviados.filter((e) => e.to === 'con@cliente.test' && e.subject.startsWith('Factura ')).at(-1)!;
+    expect(correo.text).not.toContain(factura.stripe_url!);
+    expect((await api('GET', con.ruta)).json.quote.payment.stripeUrl).toBeNull();
+    // Si cambia el importe, la sesión abierta no sirve: el permiso guardado sería el de antes.
+    const abierta = factura.stripe_session_id;
+    negocioRun("UPDATE tarjetas_guardadas SET permiso_version = 'P1.4.0.1' WHERE session_id = ?", abierta);
+    await api('POST', `${con.ruta}/stripe-link`, undefined, { guardarTarjeta: aviso.version });
+    expect(getInvoice(factura.id)!.stripe_session_id).not.toBe(abierta);
     retirarTarjeta(con.ws, 'cliente');
     expect(await permisoAlPagar(con.ruta)).toMatchObject({ accepted: false });
   });
