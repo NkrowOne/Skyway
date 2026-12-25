@@ -454,6 +454,7 @@ export interface ResumenLectura {
   leidos: number;
   cobradas: number;
   error: string | null;
+  estadoLectura: 'completa' | 'incompleta' | 'no_configurada';
 }
 
 /**
@@ -481,7 +482,7 @@ export function sincronizarQonto(): Promise<ResumenLectura> {
 async function leerUnaVez(): Promise<ResumenLectura> {
   const cred = credencialesQonto();
   const cuenta = getSetting('qontoBankAccountId');
-  if (!cred || !cuenta) return { leidos: 0, cobradas: 0, error: null };
+  if (!cred || !cuenta) return { leidos: 0, cobradas: 0, error: null, estadoLectura: 'no_configurada' };
   const cursor = Number(getSetting('qontoCursor') ?? '') || Date.now();
   try {
     const movimientos = await leerIngresos(cred, cuenta, cursor - SOLAPE_MS);
@@ -510,7 +511,7 @@ async function leerUnaVez(): Promise<ResumenLectura> {
       leidoDesdeArranque = true;
     }
     setSetting('qontoUltimoError', null);
-    return { leidos: movimientos.length, cobradas, error: null };
+    return { leidos: movimientos.length, cobradas, error: null, estadoLectura: atascado ? 'incompleta' : 'completa' };
   } catch (err) {
     const msg = err instanceof QontoError ? err.message : 'No se han podido leer los movimientos de Qonto.';
     const anterior = getSetting('qontoUltimoError');
@@ -525,7 +526,7 @@ async function leerUnaVez(): Promise<ResumenLectura> {
         dedupeKey: 'qonto:lectura',
       });
     }
-    return { leidos: 0, cobradas: 0, error: msg };
+    return { leidos: 0, cobradas: 0, error: msg, estadoLectura: 'incompleta' };
   }
 }
 

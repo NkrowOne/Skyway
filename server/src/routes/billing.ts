@@ -2056,8 +2056,13 @@ const REPASO_PAGOS_MS = 15 * 60_000;
  * se le podría suspender el servicio. Devuelve cuántas ha cobrado.
  */
 export async function repasarPagosStripe(): Promise<number> {
+  return (await repasarPagosStripeConEstado()).cobradas;
+}
+
+/** Resultado local de esta pasada, no el marcador compartido de otro repaso. */
+export async function repasarPagosStripeConEstado(): Promise<{ cobradas: number; estadoLectura: 'completa' | 'incompleta' | 'no_configurada' }> {
   const secret = getStripeSecretKey();
-  if (!secret) return 0;
+  if (!secret) return { cobradas: 0, estadoLectura: 'no_configurada' };
   // Primero las que hace más que no se preguntan: con muchas abiertas, ninguna se queda sin turno.
   const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC")
     .filter((f) => !sesionCerrada(f.stripe_session_id!) && stripeAdmiteCuenta(f.workspace_id))
@@ -2071,7 +2076,7 @@ export async function repasarPagosStripe(): Promise<number> {
     } catch {
       // Una sesión que falla no deja sin mirar a las demás. Si fallan varias, Stripe no
       // responde: se repite en el próximo repaso.
-      if (++sinRespuesta === 3) return cobradas;
+      if (++sinRespuesta === 3) return { cobradas, estadoLectura: 'incompleta' };
       continue;
     }
     if (sesion.status === 'open') {
@@ -2099,7 +2104,7 @@ export async function repasarPagosStripe(): Promise<number> {
     anotarConsulta(f.stripe_session_id!, cerrada);
   }
   if (!sinRespuesta) anotarRepasoStripe();
-  return cobradas;
+  return { cobradas, estadoLectura: sinRespuesta ? 'incompleta' : 'completa' };
 }
 
 export function iniciarRepasoPagosStripe(): void {

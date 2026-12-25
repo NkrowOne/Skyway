@@ -11,6 +11,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   mem_high: 'Memoria alta',
   deploy_failed: 'Despliegue fallido',
   backup_failed: 'Copia de seguridad fallida',
+  scheduler_task: 'Tarea programada',
   system_backup_failed: 'Copia de seguridad del panel fallida',
   copias_externas_atrasadas: 'Copias externas atrasadas',
   copias_externas_contrasena: 'Segunda contraseña de las copias',

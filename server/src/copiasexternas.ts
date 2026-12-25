@@ -789,12 +789,13 @@ function atrasoHoraria(estado: EstadoCopias | null): Atraso {
  * atrasan. Sin copias instaladas no hace nada más que retirar el aviso de
  * atraso. Solo lee ficheros del host: no depende de Docker.
  */
-export function comprobarCopiasExternas(ahora: Date = new Date()): void {
+export function comprobarCopiasExternas(ahora: Date = new Date()): 'success' | 'skipped' | 'failed' {
   const lectura = leerEstadoCopias();
   // Un estado que no se puede leer no dice nada: retirar los avisos o volver a
   // contar desde cero por él duplicaría la alerta en cuanto se pudiera leer.
   // Ajustes ya muestra que el estado no se puede leer.
-  if (lectura.ilegible) return;
+  if (lectura.ilegible) return 'failed';
   if (copiasInstaladas(lectura.valor)) avisarFallo(lectura.valor);
   for (const atraso of [atrasoDiaria(lectura.valor), atrasoHoraria(lectura.valor)]) avisarAtraso(atraso, lectura, ahora.getTime());
+  return copiasInstaladas(lectura.valor) ? 'success' : 'skipped';
 }
