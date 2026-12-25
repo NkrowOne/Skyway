@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
 import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA, Me } from '../../types';
-import { cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, fmtDuration, isActiveDeploy, ServiceStatusKind, timeAgo } from '../../utils';
+import { AVISO_NO_PUBLICADO, cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, esFalloDelServidor, fmtDuration, isActiveDeploy, leerDiagnostico, ServiceStatusKind, timeAgo } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
 import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
@@ -136,19 +136,6 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
   );
 }
 
-/** Lee el diagnóstico guardado al fallar (vale mientras llega el recalculado). */
-/** Fallos del servidor: el cliente no puede corregirlos, y el detalle es solo para la administración. */
-const FALLOS_DEL_SERVIDOR = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);
-
-function parseDiagnosis(raw: string | null): Diagnosis | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as Diagnosis;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Explicación del fallo: qué pasó, la línea del registro que lo demuestra,
  * cómo arreglarlo y, cuando Skyway sabe hacerlo, el arreglo aplicable con un
@@ -159,7 +146,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
   const toast = useToast();
   const queryClient = useQueryClient();
   // Se parsea una vez por texto, no en cada repintado del acordeón.
-  const stored = useMemo(() => parseDiagnosis(deployment.diagnosis), [deployment.diagnosis]);
+  const stored = useMemo(() => leerDiagnostico(deployment.diagnosis), [deployment.diagnosis]);
   const live = useQuery({
     queryKey: ['deploymentDiagnosis', deployment.id],
     queryFn: () => api.get<DiagnosticoEnVivo>(`/deployments/${deployment.id}/diagnostico`),
@@ -502,7 +489,7 @@ export default function DeploymentsTab({
 }) {
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const isAdmin = me.data?.user?.role === 'admin';
-  const delServidor = (d: Deployment) => !isAdmin && FALLOS_DEL_SERVIDOR.has(parseDiagnosis(d.diagnosis)?.id ?? '');
+  const delServidor = (d: Deployment) => !isAdmin && esFalloDelServidor(d);
   const [openId, setOpenId] = useState<string | null>(null);
   // Volver a una versión anterior es un cambio en producción: como el resto de
   // acciones de ese calado, pasa por una confirmación.
@@ -715,7 +702,7 @@ export default function DeploymentsTab({
                 />
               </button>
               <span className="flex shrink-0 items-center gap-1">
-                {onNavigateToLogs && (
+                {onNavigateToLogs && !delServidor(d) && (
                   <button
                     type="button"
                     onClick={() => onNavigateToLogs(d.id)}
@@ -778,7 +765,7 @@ export default function DeploymentsTab({
                   <DeployProgress deployment={d} />
                   {delServidor(d) ? (
                     <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">
-                      No se ha podido publicar. Lo revisa Nubimio.
+                      {AVISO_NO_PUBLICADO}
                     </p>
                   ) : (
                     <>
@@ -788,7 +775,7 @@ export default function DeploymentsTab({
                       <DiagnosisCard deployment={d} serviceId={serviceId} />
                     </>
                   )}
-                  <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />
+                  {!delServidor(d) && <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />}
                 </div>
               </Collapse>
             )}

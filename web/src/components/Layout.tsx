@@ -1155,7 +1155,9 @@ export default function Layout() {
       {sys && !sys.docker && (
         <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
           <AlertTriangle size={14} />
-          Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.
+          {isAdmin
+            ? 'Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.'
+            : 'No es posible publicar cambios ahora. Lo revisa Nubimio.'}
         </div>
       )}
 

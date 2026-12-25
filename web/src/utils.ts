@@ -1,4 +1,24 @@
-import { ContainerState, DeploymentStatus } from './types';
+import { ContainerState, Deployment, DeploymentStatus, Diagnosis } from './types';
+
+/** Lo que lee un cliente cuando falla algo del servidor: el detalle es solo para la administración. */
+export const AVISO_NO_PUBLICADO = 'No se ha podido publicar. Lo revisa Nubimio.';
+
+/** Los mismos ids que `FALLOS_DEL_SERVIDOR` en el servidor (`diagnose.ts`): solo los corrige quien administra. */
+const FALLOS_DEL_SERVIDOR = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);
+
+/** El diagnóstico guardado al fallar (vale mientras llega el recalculado). */
+export function leerDiagnostico(raw: string | null): Diagnosis | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Diagnosis;
+  } catch {
+    return null;
+  }
+}
+
+export function esFalloDelServidor(d: Deployment | undefined): boolean {
+  return FALLOS_DEL_SERVIDOR.has(leerDiagnostico(d?.diagnosis ?? null)?.id ?? '');
+}
 
 /* Secuencias ANSI CSI (colores de npm/docker build…): se limpian antes de pintar logs. */
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
