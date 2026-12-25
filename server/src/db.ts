@@ -7150,6 +7150,10 @@ function ensureWhatsappSchema(): void {
       revoked_at INTEGER
     );
   `);
+  // Reserva individual de la salida y vínculo de número al reservar. Sin
+  // reescribir filas ni ampliar el CHECK histórico de estado de la cola.
+  ensureColumn('whatsapp_salida', 'envio_id', 'TEXT');
+  ensureColumn('whatsapp_salida', 'numero_id_envio', 'TEXT');
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);

@@ -37,6 +37,7 @@ import {
   getConversacion,
   listarConversaciones,
   marcarSalida,
+  salidasSinConfirmar,
   mensajesDe,
   numerosDeCuenta,
   pinVigente,
@@ -430,13 +431,13 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.get('/api/whatsapp/bot/salida', async (req) => {
-      const q = parse(z.object({ limite: z.coerce.number().int().min(1).max(50).default(20) }).strict(), req.query);
-      return { mensajes: tomarSalida(q.limite) };
+      const q = parse(z.object({ limite: z.coerce.number().int().min(1).max(50).default(20), confirmacion: z.literal('2').optional() }).strict(), req.query);
+      return { mensajes: tomarSalida(q.limite, Date.now(), q.confirmacion === '2') };
     });
 
     bot.post('/api/whatsapp/bot/salida/:id', async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ estado: z.enum(['enviado', 'fallido']), wamid: wamid.optional(), error: z.string().max(500).optional() }).strict(), req.body);
+      const b = parse(z.object({ estado: z.enum(['enviado', 'fallido', 'incierto']), envioId: z.string().uuid().optional(), wamid: wamid.optional(), error: z.string().max(500).optional() }).strict(), req.body);
       if (!marcarSalida(id, b)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
       anotar(req, 'whatsapp_salida', { type: 'whatsapp_salida', id, detail: b.estado });
       return { ok: true };
@@ -586,7 +587,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/whatsapp/conversaciones', async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
       const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
-      return { conversaciones: listarConversaciones(q), pendientes };
+      return { conversaciones: listarConversaciones(q), pendientes, salidasSinConfirmar: salidasSinConfirmar() };
     });
 
     admin.get('/api/whatsapp/conversaciones/:id', async (req) => {

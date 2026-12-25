@@ -25,6 +25,7 @@ interface Conversacion {
   ultimoDelCliente: number | null;
   derivadaEl: number | null;
   enVentana: boolean;
+  salidasSinConfirmar?: number;
 }
 
 interface Mensaje {
@@ -115,7 +116,7 @@ function Bandeja() {
 
   const lista = useQuery({
     queryKey: ['whatsapp', 'conversaciones', estado],
-    queryFn: () => api.get<{ conversaciones: Conversacion[]; pendientes: number }>(`/whatsapp/conversaciones${estado ? `?estado=${estado}` : ''}`),
+    queryFn: () => api.get<{ conversaciones: Conversacion[]; pendientes: number; salidasSinConfirmar?: number }>(`/whatsapp/conversaciones${estado ? `?estado=${estado}` : ''}`),
     refetchInterval: 20_000,
     placeholderData: (prev) => prev,
   });
@@ -147,6 +148,11 @@ function Bandeja() {
             ))}
           </FilaFiltros>
           </div>
+          {(lista.data?.salidasSinConfirmar ?? 0) > 0 && (
+            <p className="border-b border-line bg-warn/[.07] px-5 py-3 text-xs text-warn" role="status">
+              {lista.data?.salidasSinConfirmar} envíos sin confirmación. No sabemos si Meta los aceptó; compruébalo antes de volver a enviarlos.
+            </p>
+          )}
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4">
               <Skeleton className="h-12" />
@@ -278,6 +284,11 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           )}
         </div>
       </div>
+      {(c.salidasSinConfirmar ?? 0) > 0 && (
+        <p className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn" role="status">
+          Hay {c.salidasSinConfirmar} envíos sin confirmación para este número. No se enviarán otra vez automáticamente.
+        </p>
+      )}
       {c.estado === 'persona' && c.motivo && (
         <div className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn">Motivo de la derivación: {c.motivo}</div>
       )}
