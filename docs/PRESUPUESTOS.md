@@ -380,6 +380,18 @@ falla, el presupuesto no se pierde: queda creado y el motivo va en `warnings`.
 
 ## Aprovisionamiento
 
+Para una cuenta con buzones contratados por unidades, Skyway fija el límite
+en la creación idempotente de su cliente de Mailway si este anuncia
+`buzonesContratadosEnAlta`. Si ya existe, se comprueba su límite real y se
+reconcilia con el pago; si la versión admite solo actualizarlo, se usa ese
+camino y no se confirma la entrega mientras no lo confirme Mailway. Las
+cuentas sin cuotas de buzones conservan la configuración de su plan.
+Una cuenta gestionada por unidades no se da por entregada si Mailway no puede
+aplicar el límite o su plan no admite todos los buzones pagados.
+La reactivación de un cliente suspendido tampoco se anuncia como terminada
+mientras Mailway indique `suspensionPending`.
+
+
 Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto):
 
 | Tipo | Al activarse |

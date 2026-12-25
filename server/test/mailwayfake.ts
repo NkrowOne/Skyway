@@ -178,6 +178,8 @@ export const mw = {
   role: 'admin' as 'admin' | 'client',
   /** El motor no aplica la suspensión a los buzones: Mailway responde con buzones fallidos. */
   fallarSuspension: false,
+  /** El nuevo Mailway ha guardado el estado pero el motor aún no lo aplica. */
+  suspensionPendiente: false,
   /** El Mailway conectado declara `features.receptionClosed`. false = uno anterior. */
   recepcionSoportada: true,
   /** Si es true, cerrar o abrir la recepción se guarda, pero el motor no lo aplica (`reception.applied: false`). */
@@ -212,6 +214,7 @@ export const mw = {
   cuentaNubimioObligatoria: false,
   /** Mailway con límite por buzones contratados (`features.buzonesContratados`). false = uno anterior, que ignora el dato. */
   contratadosSoportado: true,
+  contratadosEnAltaSoportado: false,
   /** Si es true, no se puede cambiar lo contratado: Mailway responde 502. */
   fallarContratados: false,
   /**
@@ -549,6 +552,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
         ...(mw.recepcionSoportada ? { receptionClosed: true } : {}),
         ...(mw.contratadosSoportado ? { buzonesContratados: true } : {}),
+        ...(mw.contratadosEnAltaSoportado ? { buzonesContratadosEnAlta: true } : {}),
       },
       ...(mw.invalidacionSoportada ? { engine: { api: mw.motor } } : {}),
       traefik: admin ? { configPath: '/api/traefik/config', token: mw.traefikToken } : null,
@@ -579,6 +583,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       suspended: false,
       planId: typeof b.planId === 'string' ? b.planId : 'pln_1',
       contactEmail: typeof b.contactEmail === 'string' ? b.contactEmail : '',
+      ...(mw.contratadosEnAltaSoportado && b.buzonesContratados !== undefined ? { buzonesContratados: b.buzonesContratados as number | null } : {}),
     };
     mw.clients.push(client);
     return json(200, { client, created: true });
@@ -666,6 +671,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       // Como Mailway: suspender lleva el estado a los buzones del motor y responde cómo ha ido.
       if (b.suspended !== undefined) {
         if (typeof b.suspended !== 'boolean') return badRequest('Indica si el cliente debe quedar suspendido.');
+        if (mw.suspensionPendiente) {
+          client.suspended = b.suspended;
+          return json(200, { client: { ...client, suspensionPending: true }, suspension: { updated: 0, skipped: 0, failed: [] } });
+        }
         if (mw.fallarSuspension) {
           return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '' }, suspension: { updated: 0, skipped: 0, failed: [{ email: 'buzon@example.com', error: 'motor' }] } });
         }
