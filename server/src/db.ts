@@ -1168,6 +1168,9 @@ export function initDb(): void {
   ensureColumn('requests', 'acuse_at', 'INTEGER');
   // La última vez que se contestó desde el panel (`respuestasolicitud.ts`).
   ensureColumn('requests', 'respondida_at', 'INTEGER');
+  ensureColumn('requests', 'auto_quote_estado', 'TEXT');
+  ensureColumn('requests', 'auto_quote_motivo', 'TEXT');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_auto_quote ON requests(created_at) WHERE auto_quote_estado='pendiente'");
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---

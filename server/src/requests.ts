@@ -7,6 +7,7 @@
  * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
 import crypto from 'node:crypto';
+import { intencionCorreo } from './correopresupuestointencion';
 import { pedirAcuse } from './acusesolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin, portalPublicUrl } from './brandmail';
@@ -35,6 +36,7 @@ export interface RequestRow {
   message: string;
   meta: Record<string, string | string[]>;
   quoteId: string | null;
+  presupuestoCorreoAuto?: { estado:string; motivo:string|null };
   /** «CAMBIO-7K4Q»: el código del asunto de los correos de esta solicitud. */
   referencia: string | null;
   notes: string;
@@ -60,6 +62,8 @@ interface RequestDbRow {
   message: string;
   meta: string;
   quote_id: string | null;
+  auto_quote_estado: string | null;
+  auto_quote_motivo: string | null;
   notes: string;
   created_at: number;
   updated_at: number;
@@ -159,6 +163,7 @@ function view(r: RequestDbRow): RequestRow {
     message: r.message,
     meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
     quoteId: r.quote_id,
+    ...(r.auto_quote_estado ? { presupuestoCorreoAuto:{estado:r.auto_quote_estado,motivo:r.auto_quote_motivo} } : {}),
     referencia: r.referencia,
     notes: r.notes,
     respondidaAt: r.respondida_at,
@@ -303,13 +308,14 @@ export function createRequest(input: {
     const previa = previaDe(externalId, workspaceId);
     if (previa) return { id: previa, created: false };
   }
+  const auto=input.kind==='quote'&&input.source==='web_form'&&workspaceId===null&&userEmail===null?intencionCorreo(input.meta):{estado:'no_aplica' as const};
   const id = newId('req');
   const referencia = input.referencia ?? null;
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -326,6 +332,8 @@ export function createRequest(input: {
       t,
       t,
       referencia,
+      auto.estado==='no_aplica'?null:auto.estado,
+      auto.estado==='revision'?auto.motivo:null,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
@@ -560,3 +568,4 @@ export function _resetRequestMailThrottle(): void {
   if (temporizador) clearTimeout(temporizador);
   temporizador = null;
 }
+
