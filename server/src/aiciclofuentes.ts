@@ -6,7 +6,7 @@ export const FUENTES_CICLO: Record<AiProvider, string> = {
   anthropic: 'https://platform.claude.com/docs/en/about-claude/model-deprecations.md',
   openai: 'https://developers.openai.com/api/docs/deprecations.md',
 };
-export type EstadoCiclo = 'retirado' | 'redirigido' | 'anunciado' | 'fecha_minima' | 'heredado';
+export type EstadoCiclo = 'retirado' | 'redirigido' | 'anunciado' | 'fecha_minima' | 'heredado' | 'vigente';
 export interface AvisoCiclo { model: string; estado: EstadoCiclo; fecha: string | null; reemplazos: string[] }
 const ID = /^[a-z][a-z0-9._-]{1,149}$/;
 const idValido = (s: string) => ID.test(s) && /^(?:gemini-|claude-|gpt-|o\d|chatgpt-|codex-|tts-|whisper-|text-|dall-e-|sora-|computer-use-|babbage-|davinci-|veo-|imagen-)/.test(s);
@@ -68,7 +68,7 @@ export function interpretarCiclo(provider: AiProvider, md: string): AvisoCiclo[]
       const model = limpiar(f[0]).replace(/`/g,'');
       const estado = ({Retired:'retirado',Deprecated:'anunciado',Legacy:'heredado'} as const)[limpiar(f[1] ?? '') as 'Retired'|'Deprecated'|'Legacy'];
       if (estado) agregar(model,estado,fecha(f[3] ?? ''),reemplazos.get(model) ?? []);
-      else if (limpiar(f[1] ?? '')==='Active') out.delete(model);
+      else if (limpiar(f[1] ?? '')==='Active') agregar(model,'vigente',null,[]);
     }
   } else {
     // La edición Markdown contiene tablas HTML; solo el primer id de la celda es el modelo.
@@ -89,6 +89,7 @@ export function interpretarCiclo(provider: AiProvider, md: string): AvisoCiclo[]
         if (redirige) agregar(model,'redirigido',dia,ids(f[3]));
         else if (deprecated && dia) agregar(model,'retirado',dia,ids(f[3]));
         else if (dia) agregar(model,'fecha_minima',dia,ids(f[3]));
+        else if (!deprecated && /No shutdown date announced/i.test(f[2])) agregar(model,'vigente',null,[]);
       }
     }
     if (!tablas) return null;

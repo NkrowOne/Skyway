@@ -26,14 +26,14 @@ describe('fuentes de ciclo de vida',()=>{
     expect(r.find(x=>x.model==='gpt-5')?.estado).toBe('retirado');
   });
   it('Anthropic no trata un plazo mínimo de un modelo activo como retirada',()=>{
-    expect(interpretarCiclo('anthropic',anthropic)).toEqual([{model:'claude-opus-4-5-20251101',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']}]);
+    expect(interpretarCiclo('anthropic',anthropic)?.filter(a=>a.estado!=='vigente')).toEqual([{model:'claude-opus-4-5-20251101',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']}]);
   });
   it('Gemini distingue redirección, retirada y un mínimo posible',()=>{
     const r=interpretarCiclo('gemini',gemini)!;
     expect(r).toContainEqual(retirada);
     expect(r.find(x=>x.model==='gemini-2.0-flash')?.estado).toBe('retirado');
     expect(r.find(x=>x.model==='gemini-x-preview')?.estado).toBe('fecha_minima');
-    expect(r.find(x=>x.model==='gemini-2.5-flash-lite')).toBeUndefined();
+    expect(r.find(x=>x.model==='gemini-2.5-flash-lite')?.estado).toBe('vigente');
   });
   it('formato inválido o una fuente incompleta falla explícitamente',()=>{
     for (const p of ['openai','anthropic','gemini'] as const) expect(interpretarCiclo(p,'<html>Error 503</html>')).toBeNull();
@@ -50,6 +50,7 @@ describe('fuentes de ciclo de vida',()=>{
     expect(evaluarCiclo({...a,estado:'fecha_minima'},hoy+30*DIA)).toBe('warning');
     expect(evaluarCiclo(retirada,hoy)).toBe('warning');
     expect(combinarAvisos([retirada],[])).toEqual([retirada]);
+    expect(combinarAvisos([retirada],[{...retirada,estado:'vigente',fecha:null}])).toEqual([]);
   });
 });
 
@@ -94,10 +95,24 @@ describe('watchdog en base de datos real aislada',()=>{
       expect(estadoCicloIa()?.fuentes.gemini).toMatchObject({ok:false,at:hoy,avisos:[retirada]});
       expect(listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle')).toHaveLength(1);
       expect(listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle_source')).toHaveLength(3);
-      await cicloIaTick(hoy+2*DIA,leer);
+      const retry=vi.fn(async(p:string)=>leer(p));
+      await cicloIaTick(hoy+DIA+3_600_000,retry);
+      expect(retry).toHaveBeenCalledTimes(3);
+      await cicloIaTick(hoy+DIA+3_600_001,retry);
+      expect(retry).toHaveBeenCalledTimes(3);
       expect(listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle_source')).toHaveLength(0);
       expect(listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle')).toHaveLength(1);
       expect(JSON.stringify(resumenCicloIa(hoy+2*DIA))).not.toContain('project-1');
+    } finally { process.env.SKYWAY_AI_PRICES_SYNC='off'; setSetting('ai.lifecycle.report.v1',null); }
+  });
+  it('reintenta exclusivamente proveedores sin cobertura al cabo de una hora',async()=>{
+    delete process.env.SKYWAY_AI_PRICES_SYNC;
+    try {
+      const leer=vi.fn(async(p:string)=>p==='openai'?null:[retirada]);
+      await cicloIaTick(hoy,leer); expect(leer).toHaveBeenCalledTimes(3);
+      leer.mockClear(); await cicloIaTick(hoy+100,leer); expect(leer).not.toHaveBeenCalled();
+      leer.mockImplementation(async()=>[retirada]); await cicloIaTick(hoy+3_600_000,leer);
+      expect(leer.mock.calls).toEqual([['openai']]);
     } finally { process.env.SKYWAY_AI_PRICES_SYNC='off'; setSetting('ai.lifecycle.report.v1',null); }
   });
   it('las rutas de informe requieren administración y no cachean datos',async()=>{

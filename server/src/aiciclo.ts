@@ -9,6 +9,7 @@ import { MODELO_INTERNO, estadoIaInterna } from './iainterna';
 import { explicacionActivada, getModeloExplicacion } from './deploy/explicacionia';
 
 const DAY = 86_400_000;
+const RETRY = 3_600_000;
 const KEY = 'ai.lifecycle.report.v1';
 const PREFIX = 'ai:lifecycle:';
 export interface UsoModelo { provider: AiProvider; model: string; projectId: string | null; workspaceId: string | null; requests: number }
@@ -92,6 +93,7 @@ export function inventarioCiclo(now: number): ModeloVigilado[] {
 }
 export function evaluarCiclo(aviso: AvisoCiclo, now: number): 'warning'|'critical'|null {
   const quedan = aviso.fecha ? Math.ceil((Date.parse(`${aviso.fecha}T00:00:00Z`)-now)/DAY) : null;
+  if (aviso.estado==='vigente') return null;
   if (aviso.estado==='retirado') return 'critical';
   if (aviso.estado==='redirigido' || aviso.estado==='heredado') return 'warning';
   if (aviso.estado==='anunciado' && quedan===null) return 'warning';
@@ -101,11 +103,11 @@ export function evaluarCiclo(aviso: AvisoCiclo, now: number): 'warning'|'critica
 /** Conserva evidencia anterior: que una fila desaparezca del documento no acredita que se reactivó el modelo. */
 export function combinarAvisos(prev: AvisoCiclo[], next: AvisoCiclo[]): AvisoCiclo[] {
   const out = new Map(prev.map(a=>[a.model,a]));
-  for (const a of next) out.set(a.model,a);
+  for (const a of next) { if (a.estado==='vigente') out.delete(a.model); else out.set(a.model,a); }
   return [...out.values()];
 }
 function hash(s:string) { return createHash('sha256').update(s).digest('hex').slice(0,24); }
-const estadoTexto: Record<AvisoCiclo['estado'],string> = { retirado:'Retirada publicada',redirigido:'Redirección publicada',anunciado:'Retirada anunciada',fecha_minima:'Fecha mínima posible de retirada',heredado:'Modelo en estado heredado' };
+const estadoTexto: Record<AvisoCiclo['estado'],string> = { retirado:'Retirada publicada',redirigido:'Redirección publicada',anunciado:'Retirada anunciada',fecha_minima:'Fecha mínima posible de retirada',heredado:'Modelo en estado heredado',vigente:'Modelo vigente' };
 /** Informe completo de administración. No hay email, token, prompt, importes ni valores de configuración. */
 export function estadoCicloIa() { return informeAnterior(); }
 /** Una clave de consulta nunca necesita identificadores de clientes/proyectos. */
@@ -124,12 +126,14 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
   running=true;
   try {
     const anterior=informeAnterior();
-    if (anterior && now-anterior.checkedAt<DAY) return;
+    const tieneFallo=AI_PROVIDERS.some(p=>anterior?.fuentes[p]?.ok!==true);
+    if (anterior && now-anterior.checkedAt<(tieneFallo?RETRY:DAY)) return;
     const modelos=inventarioCiclo(now);
     const fuentes:Informe['fuentes']={};
     const keys=new Set<string>();
     await Promise.all(AI_PROVIDERS.map(async provider=>{
       const prev=anterior?.fuentes[provider];
+      if (prev?.ok && prev.at!==null && now-prev.at<DAY) { fuentes[provider]=prev; return; }
       const next=await leer(provider).catch(()=>null);
       fuentes[provider]={at:next ? now:prev?.at ?? null,ok:next!==null,avisos:next ? combinarAvisos(prev?.avisos ?? [],next):prev?.avisos ?? []};
       if (!next) {
