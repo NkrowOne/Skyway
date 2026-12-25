@@ -117,6 +117,7 @@ export async function opsRoutes(app: FastifyInstance): Promise<void> {
     const found = load(id);
     if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
+    if (pideAprobacion(req, reply, 'restaurar_copia')) return reply;
     const body = z.object({ confirm: z.literal(true) }).parse(req.body);
     void body;
     if (!(await dockerAvailable())) return reply.code(503).send({ error: 'Docker no está disponible' });

@@ -1,7 +1,7 @@
 /**
  * Lo que un token `sky_` de administrador ya no borra ni traslada: pide el «sí» de
  * una persona (`aprobaciones.ts`). El borrado de un proyecto, un servicio, una copia
- * o una cuenta no se recupera, y cambiar un proyecto de cuenta sería el rodeo:
+ * o una cuenta no se recupera, restaurar una copia sustituye los datos en uso, y cambiar un proyecto de cuenta sería el rodeo:
  * dejarlo sin cuenta y borrarlo como si fuera de la empresa. Los tokens de un
  * cliente siguen valiendo para lo suyo (condiciones de Ciberseguridad, 25-12-2026).
  *

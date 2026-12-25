@@ -482,6 +482,24 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     };
   }),
 
+  restaurar_copia: accion('restaurar una copia de seguridad', z.object({ serviceId: id, fichero: z.string().min(1).max(255) }).strict(), (d) => {
+    const s = servicioDe(d.serviceId);
+    const copia = s.type === 'database' ? listBackups(s.id).find((c) => c.file === d.fichero) : undefined;
+    if (!copia) throw no(404, 'not_found', 'La copia no existe.');
+    const project = getProject(s.project_id)!;
+    return {
+      ficha: {
+        titulo: `Volver a poner en «${s.name}» los datos del ${fechaCorreo(copia.createdAt)}`,
+        efecto: 'Los datos de la copia sustituyen a los actuales. Lo guardado después de esa fecha se puede perder.',
+        afecta: deQuienEs(project),
+        coste: 'Nada.',
+        deshacer: 'Solo si hay otra copia más reciente que restaurar.',
+        datos: [fila('Proyecto', project.name), fila('Copia', copia.file), fila('Copia más reciente', fechaCorreo(listBackups(s.id)[0].createdAt))],
+      },
+      peticion: { method: 'POST', url: `/api/services/${seg(s.id)}/backups/${seg(copia.file)}/restore`, body: { confirm: true } },
+    };
+  }),
+
   borrar_cuenta: accion('borrar la cuenta de un cliente', z.object({ workspaceId: id }).strict(), (d) => {
     const ws = cuentaDe(d.workspaceId);
     if (workspaceHasInvoices(ws.id, true)) throw no(409, 'has_invoices', 'La cuenta tiene facturas emitidas y no puede eliminarse. Hay que suspenderla.');

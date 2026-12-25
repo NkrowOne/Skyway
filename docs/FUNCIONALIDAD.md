@@ -6020,7 +6020,7 @@ prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonce
   avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
   registros, cambiar la contraseña de un buzón, borrar los restos de servicios eliminados y lo que un
   token de administrador no puede hacer (`borradosintoken.ts`, `403 approval_required` con la acción que
-  hay que pedir): borrar un proyecto, un servicio, una copia o una cuenta, y cambiar un proyecto de
+  hay que pedir): borrar un proyecto, un servicio, una copia o una cuenta, restaurar una copia y cambiar un proyecto de
   cuenta. Las webs de prueba de la empresa sí se borran con el token, con aviso: solo webs subidas, en el
   proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, y sin ningún
   dominio fuera del dominio base. El token de un cliente sigue valiendo para lo suyo.
@@ -6263,7 +6263,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/services/:id/backups` | +access | lista backups |
 | POST | `/services/:id/backups` | +access | crea backup (dump dentro del contenedor) |
 | GET | `/services/:id/backups/:file/download` | +access | descarga un backup |
-| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`) |
+| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`). Con el token de un administrador, 403 `approval_required` |
 | DELETE | `/services/:id/backups/:file` | +access | borra un backup |
 | GET | `/health` | público | `{ok, version, instancia, enEspera}`: `instancia` cambia en cada arranque y dice qué servidor contesta (§9.3) |
 | GET | `/espera` | admin | servidor en espera (§9.3): `{espera: {motivo, desde, copia} \| null, dominio, atiende: {quien: 'este'\|'otro'\|'desconocido'\|'sin_nombre'}, impedimento}` |

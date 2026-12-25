@@ -9,6 +9,11 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../src/docker/client', async (original) => ({ ...((await original()) as object), dockerAvailable: async () => true }));
+const restaurada = vi.hoisted(() => [] as string[]);
+vi.mock('../src/backups', async (original) => ({
+  ...((await original()) as object),
+  restoreBackup: async (_p: unknown, _s: unknown, file: string) => void restaurada.push(file),
+}));
 vi.mock('../src/purge', async (original) => ({
   ...((await original()) as object),
   purgeService: async (_p: unknown, s: { id: string }) => (deleteService(s.id), INFORME),
@@ -103,6 +108,19 @@ it('servicio, proyecto, cuenta y copia: con el token, no; aprobado por una perso
   expect(getProject(p.id)).toBeUndefined();
   await aprobada('borrar_cuenta', { workspaceId: ws.id });
   expect(getWorkspace(ws.id)).toBeUndefined();
+});
+
+it('restaurar una copia sobre los datos en uso también lo aprueba una persona', async () => {
+  const p = pr('Reservas');
+  const s = createService(p.id, 'base', 'base', 'database', { template: 'postgres' } as never);
+  const dir = path.join(config.dataDir, 'backups', s.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'copia-2.dump'), 'x');
+  const url = `/api/services/${s.id}/backups/copia-2.dump/restore`;
+  expect((await pide('POST', url, token, { confirm: true })).json).toMatchObject({ code: 'approval_required', accion: 'restaurar_copia' });
+  expect(restaurada).toEqual([]);
+  await aprobada('restaurar_copia', { serviceId: s.id, fichero: 'copia-2.dump' });
+  expect(restaurada).toEqual(['copia-2.dump']);
 });
 
 it('un token no saca un proyecto de su cuenta, ni por el identificador ni por el nombre', async () => {
