@@ -230,6 +230,11 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
 - Los presupuestos guardados antes de la 0.51 no llevan `firstYearOnAccept`: su
   anualidad sigue venciendo en el ciclo en que se contrata, como se aceptaron.
   Igual una suscripción anual dada de alta a mano en la cuenta.
+- **La web de una página lleva siempre su renovación.** Si el catálogo tiene la
+  renovación activa y aplazada, un presupuesto con la web (su producto, o una
+  línea que empiece igual) no se envía sin una línea anual de renovación con la
+  primera cuota aplazada: `409 falta_renovacion`. Así el cliente ve siempre lo
+  que pagará desde el segundo año.
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).
