@@ -2266,6 +2266,17 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.body);
 
+    if (body.currency !== undefined && inv.status === 'draft') {
+      // Un presupuesto ya firmado conserva la moneda de la versión aceptada.
+      const quote = negocioGet<{currency:string;content:string|null}>(
+        "SELECT q.currency,v.content FROM quotes q LEFT JOIN quote_versions v ON v.quote_id=q.id AND v.version=q.version WHERE q.status='accepted' AND (q.deposit_invoice_id=? OR q.balance_invoice_id=?) LIMIT 1",
+        id,id,
+      );
+      const moneda = quote ? (safeParse<{currency?:string}|null>(quote.content,null)?.currency ?? quote.currency).toUpperCase() : null;
+      if (moneda && body.currency !== moneda) {
+        return reply.code(409).send({error:'La moneda de una factura vinculada debe coincidir con la del presupuesto aceptado.',code:'quote_currency_mismatch'});
+      }
+    }
     const editsContent =
       body.lines !== undefined ||
       body.taxRate !== undefined ||

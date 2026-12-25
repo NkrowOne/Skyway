@@ -6245,6 +6245,18 @@ const QUOTES_START_CHECK_NEW = "CHECK (recurring_start IN ('on_accept','on_payme
 function ensureQuoteStartSchema(): void {
   ensureColumn('quotes', 'payment_reminders', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'payment_reminder_at', 'INTEGER');
+  // Los fallos al iniciar un presupuesto cobrado sobreviven al reinicio.
+  // Los anteriores no distinguían la causa: conservan su revisión manual.
+  db.transaction(() => {
+    ensureColumn('quotes', 'start_attempts', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('quotes', 'start_retry_at', 'INTEGER');
+    if (ensureColumn('quotes', 'start_blocked', 'INTEGER NOT NULL DEFAULT 0')) {
+      db.exec(`UPDATE quotes SET start_blocked = 1
+        WHERE recurring_activated_at IS NULL AND EXISTS (
+          SELECT 1 FROM quote_events e WHERE e.quote_id = quotes.id AND e.type = 'start_failed'
+        )`);
+    }
+  })();
   // Correo de un presupuesto que envía Skyway sin nadie delante y que aún no ha salido
   // (`enviarPresupuestoPendiente`): el intento que toca (0, ninguno) y desde cuándo.
   ensureColumn('quotes', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');

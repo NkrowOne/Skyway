@@ -61,6 +61,7 @@ import { dominiosDeCuenta, elegirDnssec } from '../dnssec';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import { leerGestion } from '../gestioncontrato';
+import { leerCambioWeb } from '../cambiowebportal';
 import {
   QuoteActor,
   QuoteError,
@@ -684,7 +685,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       workspaceId = owner.workspace.id;
     }
     const gestion = leerGestion(body.meta, body.externalId, body.kind);
-    if (gestion && !workspaceId) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
+    const cambioWeb = leerCambioWeb(body.meta,body.externalId,body.kind);
+    if ((gestion || cambioWeb) && !workspaceId) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
     const correoComprobado = gestion?.tipo === 'correo' && workspaceId ? !!(await mailClientFor(workspaceId)) : undefined;
     const r = createRequest({
       externalId: body.externalId,
@@ -699,7 +701,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       meta: body.meta as Record<string, string | string[]> | undefined,
       workspaceId,
       userEmail,
-      ...(gestion ? { gestionOwnerId: body.userId, gestionCorreoComprobado: correoComprobado } : {}),
+      ...(gestion || cambioWeb ? { gestionOwnerId: body.userId, gestionCorreoComprobado: correoComprobado } : {}),
     });
     if (r.created) {
       const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;

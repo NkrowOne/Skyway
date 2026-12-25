@@ -198,6 +198,8 @@ interface FilaAceptado {
   transfer_notified_at: number | null;
   deposit_invoice_id: string | null;
   recurring_activated_at: number | null;
+  start_retry_at: number | null;
+  start_blocked: number;
   inv_status: string | null;
   inv_total: number | null;
   inv_paid: number | null;
@@ -235,7 +237,7 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
   const filas = negocioAll<FilaAceptado>(
     `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct,
             q.recurring_start, q.plan_id, q.currency, q.accepted_at, q.paid_at, q.transfer_notified_at, q.deposit_invoice_id,
-            q.recurring_activated_at,
+            q.recurring_activated_at, q.start_retry_at, q.start_blocked,
             i.status AS inv_status, i.total_cents AS inv_total, i.paid_at AS inv_paid, i.transfer_notified_at AS inv_notified,
             v.content AS v_content
        FROM quotes q
@@ -316,6 +318,7 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     // Con el modo «a mano» los inicia el propietario; en los demás, si ya no
     // queda nada por cobrar y siguen sin iniciar, nadie más lo va a hacer.
     if (sinIniciar && (f.recurring_start === 'manual' || cobrado || debe <= 0)) {
+      const reintenta = cobrado && f.start_retry_at != null && f.start_blocked === 0;
       servicios.push({
         id: `servicios:${f.id}`,
         tipo: 'servicios_sin_iniciar',
@@ -323,11 +326,13 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
         gravedad: 'atencion',
         titulo: `Servicios sin iniciar: ${quien}`,
         detalle: cobrado
-          ? 'El presupuesto está cobrado, pero sus cuotas y servicios todavía no se han iniciado.'
+          ? reintenta
+            ? 'El presupuesto está cobrado. El inicio de sus servicios ha fallado y se volverá a intentar automáticamente.'
+            : 'El presupuesto está cobrado, pero sus cuotas y servicios todavía no se han iniciado.'
           : `Aceptado ${hace(aceptado, ahora)}. Sus cuotas y servicios no empiezan hasta que los inicies.`,
         cuenta,
         enlace: `/quotes/${f.id}`,
-        accion: 'Iniciar los servicios',
+        accion: reintenta ? 'Ver el presupuesto' : 'Iniciar los servicios',
         desde: aceptado,
       });
     }
