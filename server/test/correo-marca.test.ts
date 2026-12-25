@@ -247,3 +247,15 @@ describe('MIME con imagen en línea', () => {
     expect(mime).toContain('Content-Disposition: attachment; filename="f.pdf"');
   });
 });
+
+describe('resumen del correo', () => {
+  it('agrupa el IBAN en la versión visual y abre las direcciones sin «https://»', () => {
+    const r = renderBrandMail(
+      { heading: 'x', paragraphs: ['a'], details: [{ label: 'IBAN', value: 'ES7620770024003102575766' }, { label: 'Condiciones', value: 'Versión 1 · https://nubimio.com/legal/condiciones-dominios.' }] },
+      'Nubimio',
+    );
+    expect(r.html).toContain('ES76 2077 0024 0031 0257 5766');
+    expect(r.html).toContain('>nubimio.com/legal/condiciones-dominios</a>.');
+    expect(r.text).toContain('https://nubimio.com/legal/condiciones-dominios');
+  });
+});

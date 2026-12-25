@@ -61,7 +61,7 @@ import { auditSystem } from './audit';
 import { borrarAvisosQueNombran, SLUGS_DE_LA_CUENTA } from './avisosdecuenta';
 import { quitarAvisosDeCuenta } from './avisosporenviar';
 import { quitarPorConfirmarDeCuenta } from './confirmaciones';
-import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { mailReady } from './correo';
 import {
   deleteUser,
@@ -816,7 +816,10 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
     workspaceId: null,
     subject: 'Certificado de supresión de tus datos',
     heading: 'Certificado de supresión',
+    label: 'Datos',
+    preheader: 'Confirmación de la supresión de los datos de tu cuenta.',
     paragraphs: [
+      saludoCorreo(''),
       `Te confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
       `Se ha suprimido: ${borrado.join(' ')}`,
       `Se conserva solo lo siguiente, bloqueado cuando la ley lo exige: ${conservado.join(' ')}`,
