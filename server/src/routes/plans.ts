@@ -47,6 +47,27 @@ const planSchema = z.object({
   overage_products: z.array(z.string().trim().min(1).max(60)).max(10).default([]),
 });
 
+// Un PATCH no aplica los valores por defecto de un alta a los campos que faltan.
+const planPatchSchema = planSchema.extend({
+  price_cents: planSchema.shape.price_cents.removeDefault(),
+  currency: planSchema.shape.currency.removeDefault(),
+  interval: planSchema.shape.interval.removeDefault(),
+  cpu_cores: planSchema.shape.cpu_cores.removeDefault(),
+  memory_mb: planSchema.shape.memory_mb.removeDefault(),
+  disk_mb: planSchema.shape.disk_mb.removeDefault(),
+  max_projects: planSchema.shape.max_projects.removeDefault(),
+  max_services: planSchema.shape.max_services.removeDefault(),
+  max_members: planSchema.shape.max_members.removeDefault(),
+  modules: planSchema.shape.modules.removeDefault(),
+  is_default: planSchema.shape.is_default.removeDefault(),
+  archived: planSchema.shape.archived.removeDefault(),
+  discount_pct: planSchema.shape.discount_pct.removeDefault(),
+  consumption_mode: planSchema.shape.consumption_mode.removeDefault(),
+  cpu_ceiling: planSchema.shape.cpu_ceiling.removeDefault(),
+  memory_ceiling_mb: planSchema.shape.memory_ceiling_mb.removeDefault(),
+  overage_products: planSchema.shape.overage_products.removeDefault(),
+}).partial();
+
 /**
  * Comprueba el consumo de un plan tal como quedaría. Devuelve el motivo del
  * rechazo o null: los techos no bajan de la cuota, los productos de exceso
@@ -137,7 +158,7 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const plan = getPlan(id);
     if (!plan) return reply.code(404).send({ error: 'Plan no encontrado' });
-    const body = planSchema.partial().parse(req.body);
+    const body = planPatchSchema.parse(req.body);
     // Igual que en el catálogo (#34): la moneda de un plan CONTRATADO no cambia. Las
     // suscripciones de sus cuentas se validaron contra la moneda antigua y el
     // ciclo siguiente abortaría por divisas mezcladas, con el ancla clavada.

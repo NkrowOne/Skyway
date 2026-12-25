@@ -29,7 +29,7 @@ const usageSchema = z.object({
   productId: z.string().trim().nullable().optional(),
   ts: z.coerce.number().int().min(0).optional(),
   metadata: z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .refine((m) => Buffer.byteLength(JSON.stringify(m), 'utf8') <= METADATA_MAX_BYTES, {
       message: `Los metadatos del evento admiten hasta ${METADATA_MAX_BYTES} bytes.`,
     })

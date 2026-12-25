@@ -80,7 +80,7 @@ export class ErrorTraslado extends Error {}
 /* ------------------------------- Formato ------------------------------- */
 
 const textoONulo = z.string().nullable();
-const variables = z.record(z.string());
+const variables = z.record(z.string(), z.string());
 
 const despliegueSchema = z.object({
   id: z.string().regex(/^dep_[a-z0-9]+$/),
@@ -99,7 +99,7 @@ const servicioSchema = z.object({
   nombre: z.string().min(1),
   slug: z.string().regex(/^[a-z0-9-]+$/),
   tipo: z.enum(['git', 'database', 'image']),
-  config: z.record(z.unknown()),
+  config: z.record(z.string(), z.unknown()),
   creado: z.number(),
   /** Detenido por una persona: en el destino tampoco se arranca. */
   detenido: z.boolean(),
@@ -111,7 +111,7 @@ const servicioSchema = z.object({
 });
 
 const paqueteSchema = z.object({
-  formato: z.literal(1, { errorMap: () => ({ message: 'El proyecto viene de una versión de Skyway que este servidor no reconoce. Actualiza Skyway aquí y repite la orden.' }) }),
+  formato: z.literal(1, { error: () => ({ message: 'El proyecto viene de una versión de Skyway que este servidor no reconoce. Actualiza Skyway aquí y repite la orden.' }) }),
   producto: z.literal('skyway-proyecto'),
   version: z.string(),
   proyecto: z.object({
@@ -135,7 +135,7 @@ const paqueteSchema = z.object({
   ),
   redirecciones: z.array(z.object({ host: z.string(), to_host: z.string(), permanent_from: z.number() })),
   /** Ajustes del servidor que el proyecto necesita para desplegar y avisar. */
-  ajustes: z.record(z.string()),
+  ajustes: z.record(z.string(), z.string()),
   /** Lo que no puede funcionar igual en otro servidor. */
   avisos: z.array(z.string()),
 });

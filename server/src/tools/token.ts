@@ -33,7 +33,7 @@ const CADUCIDAD_MAXIMA_MIN = CADUCIDAD_MAXIMA_MS / 60_000;
 const crearSchema = z.object({
   nombre: nombreTokenSchema,
   'caduca-min': z
-    .string({ required_error: 'Indica la caducidad en minutos con --caduca-min.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica la caducidad en minutos con --caduca-min.' : undefined) : undefined })
     .regex(/^\d{1,7}$/, 'La caducidad (--caduca-min) debe ser un número entero de minutos.')
     .transform(Number)
     .refine((n) => n >= 1 && n <= CADUCIDAD_MAXIMA_MIN, `La caducidad debe estar entre 1 y ${CADUCIDAD_MAXIMA_MIN} minutos (3650 días).`),
@@ -42,7 +42,7 @@ const crearSchema = z.object({
 
 const revocarSchema = z.object({
   id: z
-    .string({ required_error: 'Indica el token con --id.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el token con --id.' : undefined) : undefined })
     .regex(/^tok_[A-Za-z0-9]{1,64}$/, 'El identificador del token no es válido (empieza por «tok_»).'),
 });
 

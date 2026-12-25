@@ -28,9 +28,9 @@ function esDireccionDeServidor(ip: string): boolean {
  */
 const ipv4 = (opcion: string, falta: string) =>
   z
-    .string({ required_error: falta })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? falta : undefined) : undefined })
     .trim()
-    .ip({ version: 'v4', message: `La IP de --${opcion} no es una dirección IPv4 válida (por ejemplo, 203.0.113.10).` })
+    .pipe(z.ipv4({ error: `La IP de --${opcion} no es una dirección IPv4 válida (por ejemplo, 203.0.113.10).` }))
     .refine(
       esDireccionDeServidor,
       `La IP de --${opcion} no es la de un servidor: las direcciones 0.x.x.x, 127.x.x.x y a partir de 224.0.0.0 no se publican en el DNS.`,

@@ -80,7 +80,7 @@ const profileSchema = z.object({
 /** Actividad de cada asiento (val. 16 del diseño oficial). Vacía, se quita. */
 const actividadSchema = z
   .object({
-    codigo: z.enum(['', 'A', 'B', 'C', 'D'], { errorMap: () => ({ message: 'El código de actividad es A, B, C o D.' }) }),
+    codigo: z.enum(['', 'A', 'B', 'C', 'D'], { error: () => ({ message: 'El código de actividad es A, B, C o D.' }) }),
     tipo: z.string().trim().regex(/^(0[1-6])?$/, 'El tipo de actividad va de 01 a 06.').default(''),
     epigrafe: z.string().trim().regex(/^[0-9A-Z]{0,4}$/, 'El epígrafe tiene cuatro cifras como mucho, sin puntos.').default(''),
   })

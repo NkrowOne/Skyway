@@ -408,7 +408,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     if (!getProject(id)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, id)) return reply;
-    const body = z.object({ vars: z.record(z.string()) }).parse(req.body);
+    const body = z.object({ vars: z.record(z.string(), z.string()) }).parse(req.body);
     const mala = invalidEnvKey(Object.keys(body.vars));
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
     setProjectVars(id, body.vars);

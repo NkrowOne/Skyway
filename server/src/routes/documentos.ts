@@ -406,7 +406,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, ...envioSchema.shape }), req.body);
+        const b = valida(z.object({ firmo: z.literal(true, { error: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, ...envioSchema.shape }), req.body);
         const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, correo: b.correo, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };
@@ -433,7 +433,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           z.object({
             ...firmanteSchema,
             metodo: z.enum(['certificado', 'papel']),
-            comprobado: z.literal(true, { errorMap: () => ({ message: 'Confirma que has comprobado la firma.' }) }),
+            comprobado: z.literal(true, { error: () => ({ message: 'Confirma que has comprobado la firma.' }) }),
             pdf: pdfSchema,
           }),
           req.body,
@@ -509,7 +509,7 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
           ...firmanteSchema,
           codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
           sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.'),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar.' }) }),
+          acepto: z.literal(true, { error: () => ({ message: 'Marca la casilla para firmar.' }) }),
         }),
         req.body,
       );
@@ -533,8 +533,8 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
       const b = valida(
         z.object({
           ...firmanteSchema,
-          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indica cómo lo has firmado.' }) }).optional(),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepta la declaración para enviarlo.' }) }),
+          metodo: z.enum(['certificado', 'papel'], { error: () => ({ message: 'Indica cómo lo has firmado.' }) }).optional(),
+          acepto: z.literal(true, { error: () => ({ message: 'Acepta la declaración para enviarlo.' }) }),
           pdf: pdfSchema,
         }),
         req.body,

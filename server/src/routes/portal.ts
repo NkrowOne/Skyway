@@ -362,7 +362,7 @@ const profileSchema = z
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 /** El texto que ha visto el cliente (`legaltexto.ts`). Lo exige `comprobarHuellasVistas` si la web lo publica. */
-const huellasVistasSchema = z.record(z.enum(ID_DOCUMENTOS), z.object({ texto: sha256Schema, partes: sha256Schema })).optional();
+const huellasVistasSchema = z.partialRecord(z.enum(ID_DOCUMENTOS), z.object({ texto: sha256Schema, partes: sha256Schema })).optional();
 
 const acceptSchema = z.object({
   version: z.number().int().min(1),
@@ -376,10 +376,10 @@ const acceptSchema = z.object({
     .regex(/^[A-Za-z]{2}$/, 'El país debe ser un código de dos letras.')
     .transform((c) => c.toUpperCase())
     .optional(),
-  acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar las condiciones.' }) }),
+  acceptTerms: z.literal(true, { error: () => ({ message: 'Es necesario aceptar las condiciones.' }) }),
   // Contrato de encargo y condiciones de dominios, con las versiones que se han visto (`legal.ts`).
-  acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
-  legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+  acceptLegal: z.literal(true, { error: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  legalVersions: z.partialRecord(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   legalHashes: huellasVistasSchema,
   // El texto de la casilla. Sin él, el contrato no se genera con la aceptación (`firmaautomatica.ts`).
   legalText: z.string().trim().max(1000).optional(),
@@ -389,9 +389,9 @@ const acceptSchema = z.object({
 
 const legalAcceptSchema = z.object({
   name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
-  accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  accept: z.literal(true, { error: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   // Solo los documentos que acepta: los que faltan en la cuenta.
-  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)).refine((v) => Object.keys(v).length > 0, 'Indica qué documentos se aceptan.'),
+  versions: z.partialRecord(z.enum(ID_DOCUMENTOS), z.string().max(40)).refine((v) => Object.keys(v).length > 0, 'Indica qué documentos se aceptan.'),
   hashes: huellasVistasSchema,
 });
 
