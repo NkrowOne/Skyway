@@ -1262,7 +1262,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'ai_model_replacement_toggled', { type: 'system', id: 'ai-gateway', detail: body.activas ? 'activado' : 'desactivado' });
       return vistaSustituciones();
     });
-    mgmt.post('/api/ai/gateway/sustituciones/deshacer', { preHandler: requireAdminSinGestion }, async (req, reply) => {
+    mgmt.post('/api/ai/gateway/sustituciones/deshacer', { preHandler: [requireAdminSinGestion, requireSession] }, async (req, reply) => {
       const { model } = z.object({ model: z.string().trim().min(1).max(150) }).strict().parse(req.body ?? {});
       if (!deshacerSustitucion(model)) return reply.code(404).send({ error: 'No hay ningún cambio de ese modelo que deshacer.' });
       audit(req, 'ai_model_replacement_undone', { type: 'system', id: 'ai-gateway', detail: model });
