@@ -221,7 +221,7 @@ export function vigilarCorreo(uso: UsoLeido, c: Correo, deNegocio: boolean): voi
   if (tipoDeEntrega(c)) vigilarDevuelto(c);
   const texto = deNegocio && !c.automatico ? loEscrito(c) : '';
   const legal = LEGAL.test(texto);
-  if (legal || MOLESTIA.test(texto) || INFORME_ABUSO.test(sinTildes(`${c.asunto}\n${c.texto}`))) {
+  if (c.informe || legal || MOLESTIA.test(texto) || INFORME_ABUSO.test(sinTildes(`${c.asunto}\n${c.texto}`))) {
     detenerEnvio({ causa: 'queja', clave: `queja:${uso}:${c.id}`, ...(legal ? { conforme: 'legal' as const } : {}) });
   }
 }

@@ -9,7 +9,7 @@ import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { huellaRobinson } from '../src/captacionbajas';
-import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
+import { closeDb, getCaptacionOportunidad, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
 import { envioComercialTick } from '../src/enviocomercial';
 import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
 import { ENTRE_CORREOS_MS, maximoPorProveedor, topesDe } from '../src/enviocomercialtopes';
@@ -45,7 +45,13 @@ interface Falso {
   texto: string;
   at: number;
   auto: string | null;
+  carpeta?: 'inbox' | 'junk';
+  tipo?: string;
+  adjuntos?: { tipo: string; texto: string }[];
 }
+const blobs = new Map<string, string>();
+/** Cuántas descargas fallan antes de responder. */
+let descargasRotas = 0;
 const buzones = new Map<string, Falso[]>();
 const caidos = new Set<string>();
 let n = 0;
@@ -61,13 +67,17 @@ const retrasa = (slug: string, c: Partial<Falso> = {}) => vuelve(slug, { asunto:
 async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
   const [buzon] = Buffer.from(new Headers(init?.headers).get('authorization')?.replace('Basic ', '') ?? '', 'base64').toString().split(':');
   if (caidos.has(buzon)) return new Response('{}', { status: 503 });
-  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', downloadUrl: 'https://mail.example.com/descarga/{accountId}/{blobId}/{name}?type={type}', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  if (url.includes('/descarga/')) {
+    if (descargasRotas > 0 && descargasRotas--) return new Response('', { status: 503 });
+    return new Response(blobs.get(url.split('/descarga/')[1].split('/')[1]) ?? '');
+  }
   let vistos: Falso[] = [];
   return Response.json({
     methodResponses: (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([metodo, args, tag]) => {
-      if (metodo === 'Mailbox/query') return [metodo, { ids: ['inbox'] }, tag];
+      if (metodo === 'Mailbox/query') return [metodo, { ids: [args.filter.role] }, tag];
       if (metodo === 'Email/query') {
-        vistos = (buzones.get(buzon) ?? []).filter((c) => c.at >= Date.parse(args.filter.after)).slice(args.position, args.position + args.limit);
+        vistos = (buzones.get(buzon) ?? []).filter((c) => (c.carpeta ?? 'inbox') === args.filter.inMailbox && c.at >= Date.parse(args.filter.after)).slice(args.position, args.position + args.limit);
         return [metodo, { ids: vistos.map((c) => c.id) }, tag];
       }
       const list = vistos.map((c) => ({
@@ -78,6 +88,11 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
         'header:Auto-Submitted:asText': c.auto,
+        'header:Content-Type:asText': c.tipo,
+        attachments: (c.adjuntos ?? []).map((a, i) => {
+          blobs.set(`${c.id}-${i}`, a.texto);
+          return { blobId: `${c.id}-${i}`, type: a.tipo, size: a.texto.length };
+        }),
       }));
       return [metodo, { list }, tag];
     }),
@@ -623,6 +638,87 @@ describe('correos devueltos y retrasos', () => {
     presentada('bar-1');
     vuelve('bar-1', { texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion', conforme: 'ciberseguridad' })]);
+  });
+});
+
+describe('informes de abuso (ARF)', () => {
+  /** Como los de Microsoft: sin decir quién, con las cabeceras «X-» del original. */
+  const informe = (cabeceras: string, c: Partial<Falso> = {}) =>
+    llega('soporte@nubimio.test', {
+      de: 'staff@hotmail.com',
+      asunto: 'Email Feedback Report',
+      texto: 'This is an email abuse report.',
+      tipo: 'multipart/report; report-type=feedback-report; boundary="x"',
+      adjuntos: [
+        { tipo: 'message/feedback-report', texto: 'Feedback-Type: abuse\r\nUser-Agent: JMRP\r\nVersion: 1\r\n' },
+        { tipo: 'message/rfc822', texto: `From: Nubimio <hola@web.nubimio.test>\r\nTo: Undisclosed Recipients <x>\r\n${cabeceras}\r\nSubject: Una web\r\n\r\nX-Envio-Ref: propuesta-bar-9` },
+      ],
+      ...c,
+    });
+  const deBaja = (slug: string) => !!getCaptacionOportunidad(slug)!.no_contactar;
+  const filas = () => negocioAll<{ slug: string | null; atendida_at: number | null }>("SELECT slug, atendida_at FROM captacion_respuestas WHERE uso = 'soporte'");
+
+  beforeAll(async () => {
+    // Ya los conecta «pedir permiso»; solo si se ejecuta este bloque por separado.
+    for (const [uso, buzon] of [['envio', 'hola'], ['captacion', 'respuestas'], ['soporte', 'soporte']]) {
+      if (getSetting(`captacion.buzon.${uso}`)) continue;
+      expect((await call('POST', `/api/captacion-admin/buzones/${uso}/conectar`, admin(), { buzon: `${buzon}@nubimio.test` })).status).toBe(200);
+    }
+  });
+  beforeEach(() => {
+    descargasRotas = 0;
+  });
+
+  it('detiene el envío y da de baja al negocio, también si llega a no deseados', async () => {
+    presentada('bar-1');
+    informe('X-Envio-Ref: propuesta-bar-1', { carpeta: 'junk' });
+    await estado();
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-1')).toBe(true);
+    expect(filas()).toEqual([{ slug: 'bar-1', atendida_at: null }]);
+  });
+
+  it('el «-2» del segundo intento no confunde el negocio', async () => {
+    presentada('bar-12');
+    informe('X-Envio-Ref: propuesta-bar-12-2');
+    await estado();
+    expect(deBaja('bar-12')).toBe(true);
+    expect(deBaja('bar-1')).toBe(false);
+  });
+
+  it('con la dirección, cuando el proveedor la da', async () => {
+    presentada('bar-4');
+    informe('X-HmXmrOriginalRecipient: info@bar-4.es');
+    await estado();
+    expect(deBaja('bar-4')).toBe(true);
+  });
+
+  it('de un negocio al que no se ha escrito solo detiene, sin leer el cuerpo del original', async () => {
+    presentada('bar-9');
+    informe('X-Envio-Ref: propuesta-bar-2');
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect([deBaja('bar-2'), deBaja('bar-9')]).toEqual([false, false]);
+    expect(filas()).toEqual([{ slug: null, atendida_at: null }]);
+  });
+
+  it('si la descarga falla, detiene igual y la baja se hace en la pasada siguiente', async () => {
+    presentada('bar-3');
+    informe('X-Envio-Ref: propuesta-bar-3');
+    descargasRotas = 1;
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+    await estado();
+    expect(deBaja('bar-3')).toBe(true);
+  });
+
+  it('lo demás que haya en no deseados ni se mira', async () => {
+    llega('soporte@nubimio.test', { carpeta: 'junk', texto: 'Esto es spam. Email feedback report', asunto: 'abuse report' });
+    await estado();
+    expect(causas()).toEqual([]);
+    expect(filas()).toEqual([]);
   });
 });
 
