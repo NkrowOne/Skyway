@@ -38,6 +38,9 @@ import {
   documentoDeCliente,
   documentosDeCliente,
   documentosNecesarios,
+  EnlaceFirma,
+  correoTapado,
+  enlaceDeFirma,
   enviarAFirmar,
   MAX_DETALLE,
   MAX_MOTIVO,
@@ -67,6 +70,7 @@ import {
   subirDocumento,
   subirFirmado,
 } from '../documentos';
+import { sha256 } from '../archivocifrado';
 import { destinatarioDe } from '../clientaccounts';
 import { evidenciaDelPanel } from '../evidencia';
 import { autorizarFirma, estadoFirmaAutomatica, retirarFirma } from '../firmaautomatica';
@@ -473,6 +477,71 @@ const fichaCliente = (d: DocumentoRow) => ({
 const porCuenta = (max: number, windowMs: number) =>
   rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Has hecho demasiados intentos. Espera unos minutos.' });
 
+const firmaEnLineaSchema = z.object({
+  ...firmanteSchema,
+  codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.'),
+  acepto: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar.' }) }),
+});
+
+/**
+ * El enlace del aviso «Documento para firmar» (`/api/portal/documentos/by-token/:token`): leer y
+ * firmar ESE documento sin sesión. No abre nada más de la cuenta, y el documento sale siempre de
+ * la fila del enlace, nunca de un identificador que mande quien pide. Abrirlo (GET) no firma, no
+ * gasta el enlace ni envía el código: los antivirus del correo abren los enlaces.
+ * Va fuera de `requirePortalOwner`; la clave `skp_` de la web se exige igual.
+ */
+export async function portalEnlaceFirmaRoutes(portal: FastifyInstance): Promise<void> {
+  await portal.register(async (app) => {
+    conErrores(app);
+    const BASE = '/api/portal/documentos/by-token/:token';
+    const token = (req: FastifyRequest): string => (req.params as { token: string }).token;
+    const ip = (req: FastifyRequest): string => portalClient(req).ip || req.ip;
+    const porIp = (max: number) =>
+      rateLimit({ max, windowMs: 3_600_000, key: (req) => `enlace-ip:${ip(req)}`, code: 'rate_limited', message: 'Has hecho demasiados intentos. Espera unos minutos.' });
+    const porEnlace = (max: number) =>
+      rateLimit({ max, windowMs: 3_600_000, key: (req) => `enlace:${sha256(Buffer.from(token(req)))}`, code: 'rate_limited', message: 'Has hecho demasiados intentos. Espera unos minutos.' });
+    const actor = (req: FastifyRequest, e: EnlaceFirma): Actor => ({ nombre: e.firmante.email, userId: e.firmante.id, ...portalClient(req) });
+    const apunta = (req: FastifyRequest, accion: string, e: EnlaceFirma, detalle = ''): void =>
+      portalAudit(
+        req,
+        accion,
+        { type: 'workspace', id: e.workspace.id, detail: [e.documento.referencia, e.documento.titulo, `enlace del aviso enviado a ${e.firmante.email}`, detalle].filter(Boolean).join(' · ') },
+        e.firmante,
+      );
+
+    app.get(BASE, { preHandler: porIp(120) }, async (req) => {
+      const e = enlaceDeFirma(token(req));
+      apunta(req, 'portal_document_link', e);
+      return { documento: fichaCliente(e.documento), calidades: CALIDADES, correo: correoTapado(e.firmante.email) };
+    });
+
+    app.get(`${BASE}/original`, { preHandler: porIp(60) }, async (req, reply) => {
+      const e = enlaceDeFirma(token(req));
+      const pdf = await leerFichero(e.documento.id, 'original');
+      registrarDescarga(e.documento.id, 'original', actor(req, e));
+      apunta(req, 'portal_document_downloaded', e, 'original');
+      return enviarPdf(reply, nombreFichero(e.documento, 'original'), pdf);
+    });
+
+    app.post(`${BASE}/codigo`, { preHandler: [porIp(20), porEnlace(10)] }, async (req) => {
+      const e = enlaceDeFirma(token(req));
+      const r = await pedirCodigo(e.documento.id, e.firmante, actor(req, e), true);
+      apunta(req, 'portal_document_code', e);
+      return r;
+    });
+
+    app.post(`${BASE}/firmar`, { preHandler: [porIp(40), porEnlace(30)] }, async (req) => {
+      const b = valida(firmaEnLineaSchema, req.body);
+      const e = enlaceDeFirma(token(req));
+      const d = await firmarEnLinea(e.documento.id, e.firmante, b, actor(req, e), e.enviadoAt);
+      apunta(req, 'portal_document_signed', e);
+      void runProvisionJobs({ workspaceId: e.workspace.id, force: true }).catch(() => undefined);
+      return { documento: fichaCliente(d) };
+    });
+  });
+}
+
 /** Se llama dentro del plugin del portal, tras `requirePortalOwner`. */
 export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<void> {
   await cuenta.register(async (app) => {
@@ -504,15 +573,7 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
     });
 
     app.post(`${BASE}/:doc/firmar`, { preHandler: porCuenta(30, 3_600_000) }, async (req) => {
-      const b = valida(
-        z.object({
-          ...firmanteSchema,
-          codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
-          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.'),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar.' }) }),
-        }),
-        req.body,
-      );
+      const b = valida(firmaEnLineaSchema, req.body);
       const d = await firmarEnLinea(suyo(req).id, req.portalUser!, b, actor(req));
       apunta(req, 'portal_document_signed', d);
       // Lo que esperaba al contrato se pone en marcha ya, sin esperar a la tarea periódica.

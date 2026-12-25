@@ -30,10 +30,11 @@ import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portal
 import { darAcceso, destinatarioDe } from './clientaccounts';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
+import { finPrevisto } from './fincontrato';
 import { admiteFirma, estamparFirma, leerFirmaPng } from './firmapdf';
-import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction, yaAvisado } from './db';
+import { getUser, getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction, yaAvisado } from './db';
 import { sinAcentos } from './documentosesquema';
-import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, documentoLegal } from './legal';
+import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, documentoLegal, finDeContrato } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, subencargadosPublicados, textoVigente } from './legalweb';
 import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { normalizarNif } from './nif';
@@ -106,6 +107,8 @@ export interface FirmaRow {
   at: number;
   /** La autorización o la aceptación en línea en que se apoya. */
   prueba_id: string | null;
+  /** Se firmó por el enlace del aviso: cuándo se envió. Con la sesión iniciada, null. */
+  enlace_at: number | null;
 }
 export interface EventoRow {
   id: number;
@@ -307,12 +310,12 @@ export function registroIntegro(docId: string): boolean {
 
 export const firmasDe = (docId: string): FirmaRow[] => negocioAll<FirmaRow>('SELECT * FROM documento_firmas WHERE documento_id = ? ORDER BY at', docId);
 
-function insertarFirma(f: Omit<FirmaRow, 'id' | 'prueba_id'> & { prueba_id?: string }): void {
+function insertarFirma(f: Omit<FirmaRow, 'id' | 'prueba_id' | 'enlace_at'> & { prueba_id?: string; enlace_at?: number }): void {
   negocioRun(
-    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at, prueba_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at, prueba_id, enlace_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     nuevoId('dfr'), f.documento_id, f.parte, f.metodo, limpio(f.nombre, 120), limpio(f.nif, 40), limpio(f.cargo, 60), f.correo, limpio(f.ip, 64), limpio(f.ua, 300),
-    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at, f.prueba_id ?? null,
+    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at, f.prueba_id ?? null, f.enlace_at ?? null,
   );
 }
 
@@ -774,6 +777,8 @@ function exigirFirmante(f: Firmante): void {
 function pasarA(docId: string, desde: readonly EstadoDocumento[], hasta: EstadoDocumento, at: number): void {
   const n = negocioRun(`UPDATE documentos SET estado = ?, updated_at = ? WHERE id = ? AND estado IN (${desde.map(() => '?').join(', ')})`, hasta, at, docId, ...desde);
   if (n !== 1) throw new DocumentoError(409, 'document_state', 'El documento ha cambiado de estado. Vuelve a cargar la página.');
+  // Firmado, anulado, rechazado o en revisión: el enlace del aviso deja de valer.
+  if (hasta !== 'pendiente') negocioRun('DELETE FROM documento_enlaces WHERE documento_id = ?', docId);
   // Fuera del borrador, lo que se dijo de verdad está en el historial.
   negocioRun("UPDATE documentos SET envio_motivo = '', envio_mensaje = '' WHERE id = ?", docId);
 }
@@ -783,6 +788,58 @@ const ownerDe = (workspaceId: string): UserRow | undefined => listWorkspaceUsers
 export function urlDocumentoCliente(docId: string): string {
   const base = portalPublicUrl();
   return base ? `${base}/clientes/documentos/${docId}` : '';
+}
+
+// ---------------------------------------------------------------------------
+// El enlace del aviso: leer y firmar ese documento sin entrar en el Área (Ciberseguridad y Legal, 25-12-2026)
+// ---------------------------------------------------------------------------
+
+export const DIAS_ENLACE_FIRMA = 30;
+const huellaEnlace = (token: string): string => sha256(Buffer.from(token));
+
+/** Uno por documento: el aviso siguiente deja sin valor el anterior. En la base solo queda la huella. */
+function crearEnlaceFirma(docId: string, user: UserRow): string {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const at = Date.now();
+  negocioRun(
+    `INSERT INTO documento_enlaces (documento_id, user_id, correo, huella, creado_at, expira_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (documento_id) DO UPDATE SET user_id = excluded.user_id, correo = excluded.correo, huella = excluded.huella,
+       creado_at = excluded.creado_at, expira_at = excluded.expira_at`,
+    docId, user.id, user.email, huellaEnlace(token), at, at + DIAS_ENLACE_FIRMA * 86_400_000,
+  );
+  return token;
+}
+
+export interface EnlaceFirma {
+  documento: DocumentoRow;
+  firmante: UserRow;
+  workspace: WorkspaceRow;
+  huella: string;
+  enviadoAt: number;
+}
+
+/**
+ * El documento y la persona de un enlace del aviso. Responde lo mismo si ha
+ * caducado, se ha anulado o no ha existido nunca. Deja de valer si el documento
+ * ya no está pendiente, cambia el correo de quien firma, la cuenta se suspende o
+ * pide la baja.
+ */
+export function enlaceDeFirma(token: string): EnlaceFirma {
+  const huella = huellaEnlace(token);
+  const fila = negocioGet<{ documento_id: string; user_id: string; correo: string; creado_at: number }>(
+    'SELECT documento_id, user_id, correo, creado_at FROM documento_enlaces WHERE huella = ? AND expira_at > ?',
+    huella, Date.now(),
+  );
+  const documento = fila && negocioGet<DocumentoRow>("SELECT * FROM documentos WHERE id = ? AND estado = 'pendiente' AND visible = 1", fila.documento_id);
+  const workspace = documento?.workspace_id ? getWorkspace(documento.workspace_id) : undefined;
+  const firmante = fila ? getUser(fila.user_id) : undefined;
+  if (
+    !fila || !documento || !workspace || !firmante || firmante.role !== 'owner' || firmante.workspace_id !== workspace.id ||
+    firmante.email !== fila.correo || workspace.status !== 'active' || finDeContrato(workspace.id) !== null || finPrevisto(workspace.id)
+  ) {
+    throw new DocumentoError(404, 'link_invalid', 'Este enlace ya no es válido. Puedes ver el documento en tu Área de clientes.');
+  }
+  return { documento, firmante, workspace, huella, enviadoAt: fila.creado_at };
 }
 
 /**
@@ -890,8 +947,7 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente' || !d.workspace_id) throw new DocumentoError(409, 'document_state', 'Solo se avisa de un documento pendiente de firma.');
   exigirDestinatario(d, correo);
-  const url = urlDocumentoCliente(docId);
-  if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
+  if (!portalPublicUrl()) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
   // El acceso solo se da al correo que la persona ha visto y confirmado (`correo`).
@@ -900,6 +956,8 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
   if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes. Revisa el correo de su ficha: falta o ya lo usa otra persona.' };
   // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
   const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
+  // El botón abre el documento; el Área, con su sesión, sigue disponible.
+  const enlace = `${portalPublicUrl()}/firmar?t=${crearEnlaceFirma(docId, owner)}`;
   const r = await sendBrandMail({
     to: owner.email,
     kind: 'legal_sign',
@@ -910,16 +968,16 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
     preheader: `${d.titulo}, referencia ${d.referencia}.`,
     paragraphs: [
       saludoCorreo(ws?.contact_name),
-      `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
+      `El documento **${d.titulo}** está listo para tu firma.`,
       ...(mensaje?.split(/\n\s*\n/) ?? []),
-      `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
-      'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
+      `El botón abre el documento para leerlo y firmarlo. Para firmar en línea, recibirás un código en este correo. El enlace es personal y es válido durante ${DIAS_ENLACE_FIRMA} días.`,
+      `También puedes firmar con tu certificado electrónico o en papel y subir el PDF. Para ello, accede a tu Área de clientes con este correo, ${owner.email}, y abre «Documentos».`,
     ],
     details: [
       { label: 'Documento', value: d.titulo },
       { label: 'Referencia', value: d.referencia },
     ],
-    action: { label: 'Leer y firmar', url },
+    action: { label: 'Leer y firmar', url: enlace },
   });
   if (!r.ok) return { avisado: false, motivo: `No se ha podido enviar el correo: ${r.error}` };
   evento(docId, 'avisado', actor, `Correo a ${owner.email}`);
@@ -1048,7 +1106,7 @@ export function correoTapado(correo: string): string {
  * Envía el código al correo de la persona con la sesión iniciada. Vale para este
  * documento, esta huella y esta persona; uno nuevo deja sin valor el anterior.
  */
-export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): Promise<{ correo: string; expiraEn: number }> {
+export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, porEnlace = false): Promise<{ correo: string; expiraEn: number }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
   if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
@@ -1081,7 +1139,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
     throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
   }
-  evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}`, at);
+  evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}${porEnlace ? ', con entrada por el enlace del aviso' : ''}`, at);
   return { correo: correoTapado(user.email), expiraEn: at + CODIGO_TTL_MS };
 }
 
@@ -1090,6 +1148,8 @@ export async function firmarEnLinea(
   user: UserRow,
   datos: Firmante & { codigo: string; sha256: string },
   actor: Actor,
+  /** Cuándo se envió el aviso por cuyo enlace firma; sin él, con su sesión del Área. */
+  enlaceAt?: number,
 ): Promise<DocumentoRow> {
   exigirFirmante(datos);
   const d = getDocumento(docId);
@@ -1133,8 +1193,9 @@ export async function firmarEnLinea(
       codigo_validado_at: at,
       user_id: user.id,
       at,
+      enlace_at: enlaceAt,
     });
-    evento(docId, 'firmado_cliente', actor, `Firma electrónica simple con código. Huella ${f.sha256}`, at);
+    evento(docId, 'firmado_cliente', actor, `Firma electrónica simple con código${enlaceAt ? ' y entrada por el enlace del aviso' : ''}. Huella ${f.sha256}`, at);
   });
   await cerrarFirma(docId);
   return getDocumento(docId);
@@ -1394,6 +1455,8 @@ const NOMBRE_METODO: Record<FirmaRow['metodo'], string> = {
   aceptacion: 'Aceptación en línea al aceptar el presupuesto',
 };
 
+const FORMA_POR_ENLACE = 'Firma electrónica simple: enlace personal del aviso enviado a su correo y código de un solo uso enviado a ese mismo correo';
+
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
   subencargados_distintos: 'Subencargados distintos de los publicados',
@@ -1446,10 +1509,11 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
       [
         `- **${f.metodo === 'aceptacion' ? 'Aceptado por' : 'Firma'}:** ${f.nombre}, NIF ${f.nif}`,
         `- **En calidad de:** ${f.cargo}`,
-        `- **Forma:** ${NOMBRE_METODO[f.metodo]}`,
+        `- **Forma:** ${f.enlace_at ? FORMA_POR_ENLACE : NOMBRE_METODO[f.metodo]}`,
         // De lo firmado fuera sabemos cuándo llegó; la fecha de la firma la lleva el documento.
         `- **${f.metodo === 'papel' || f.metodo === 'certificado' ? 'Recibida el' : 'Fecha'}:** ${fechaPrueba(f.at)}`,
         f.correo && f.parte === 'cliente' && `- **Correo:** ${f.correo}`,
+        f.enlace_at && `- **Enlace del aviso:** enviado a ${f.correo} el ${fechaPrueba(f.enlace_at)}`,
         f.codigo_enviado_at && f.codigo_validado_at && `- **Código:** enviado el ${fechaPrueba(f.codigo_enviado_at)} y validado el ${fechaPrueba(f.codigo_validado_at)}`,
         ...conexionDe(f),
         f.declaracion && `- **Declaración:** ${f.declaracion}`,
@@ -1679,6 +1743,7 @@ export function suprimirDocumentos(workspaceId: string): number {
     ),
   );
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
+  negocioRun('DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
   negocioRun("UPDATE documentos SET notas = '', envio_motivo = '', envio_mensaje = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
   negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);

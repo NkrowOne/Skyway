@@ -53,7 +53,7 @@ import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
-import { portalDocumentosRoutes } from './documentos';
+import { portalDocumentosRoutes, portalEnlaceFirmaRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, finDeContrato, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
@@ -856,6 +856,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   quoteActionRoutes(app, '/api/portal/quotes/by-token/:token', 'client_link', (req) =>
     quoteByToken((req.params as { token: string }).token),
   );
+
+  // Documento por el enlace del aviso de firma (`/firmar` en la web)
+  await portalEnlaceFirmaRoutes(app);
 
   // 3.4 La cuenta del cliente: siempre con X-Portal-User propietario de :ws.
   await app.register(async (cuenta) => {
