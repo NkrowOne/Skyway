@@ -45,6 +45,7 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
+  transaction,
 } from './db';
 import { documentosDeCliente } from './documentos';
 import { contratoPorFirmar } from './legal';
@@ -212,8 +213,11 @@ export function vistaNumero(n: NumeroRow) {
 export function quitarNumero(workspaceId: string, numeroId: string): NumeroRow | null {
   const n = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE id = ? AND workspace_id = ?', numeroId, workspaceId);
   if (!n) return null;
-  negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
-  negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+  transaction(() => {
+    negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+    cancelarSalidasNumero(n.wa_id, true);
+  });
   return n;
 }
 
@@ -237,17 +241,22 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   const actual = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
   if (actual?.workspace_id === ws.id) return true;
   if (numerosDeCuenta(ws.id).length >= MAX_NUMEROS_POR_CUENTA) return false;
-  if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
-  negocioRun(
-    'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    newId('wan'),
-    ws.id,
-    waId,
-    metodo,
-    ahora,
-    ahora,
-  );
-  negocioRun('UPDATE whatsapp_conversations SET workspace_id = ?, updated_at = ? WHERE wa_id = ?', ws.id, ahora, waId);
+  transaction(() => {
+    if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
+    negocioRun(
+      'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      newId('wan'),
+      ws.id,
+      waId,
+      metodo,
+      ahora,
+      ahora,
+    );
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = ?, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', ws.id, ahora, waId);
+    // Una nueva vinculación necesita su propio consentimiento; las respuestas
+    // pendientes de una cuenta anterior tampoco deben pasar a la nueva.
+    cancelarSalidasNumero(waId, !!actual, ahora);
+  });
   auditSystem('whatsapp_numero_vinculado', `${ws.client_code ?? ws.id} · ${telefonoEnmascarado(waId)} · ${metodo}`, { type: 'workspace', id: ws.id });
   const correo = correoDeCuenta(ws);
   if (correo) {
@@ -500,9 +509,30 @@ export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()
   });
 }
 
-export function cambiarAvisos(waId: string, activar: boolean, ahora = Date.now()): void {
-  const { conv } = asegurarConversacion(waId, ahora);
-  negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, updated_at = ? WHERE id = ?', activar ? 1 : 0, ahora, conv.id);
+export function avisosDelNumero(waId: string): boolean {
+  return !!negocioGet(
+    'SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id WHERE c.wa_id = ? AND c.avisos_whatsapp = 1',
+    waId,
+  );
+}
+
+export function cambiarAvisos(waId: string, activar: boolean, ahora = Date.now(), firmadoAt = ahora): void {
+  if (activar) {
+    const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
+    if (!numero || !cuentaDeNumero(waId) || bloqueadoHasta('verificacion', waId, ahora)) {
+      throw new WhatsappError(403, 'no_verificado', 'Vincula tu número a una cuenta antes de activar los avisos.');
+    }
+    // Meta marca segundos: un botón que precede a la vinculación no concede
+    // consentimiento para el nuevo titular.
+    if (firmadoAt < Math.floor(numero.verified_at / 1000) * 1000) {
+      throw new WhatsappError(403, 'consentimiento_antiguo', 'Vuelve a elegir si quieres recibir avisos.');
+    }
+  }
+  transaction(() => {
+    const { conv } = asegurarConversacion(waId, ahora);
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, updated_at = ? WHERE id = ?', activar ? 1 : 0, ahora, conv.id);
+    if (!activar) cancelarSalidasNumero(waId, false, ahora);
+  });
 }
 
 // ---------- ficha común ----------
@@ -1096,6 +1126,18 @@ interface SalidaRow {
   estado: string;
   intentos: number;
   wamid: string | null;
+  error: string | null;
+}
+
+const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
+
+/** El bot no puede retirar una petición que ya mandó a Meta, pero no se vuelve a ofrecer. */
+function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
+  negocioRun(
+    `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
+      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo = 'aviso_cliente' OR (? = 1 AND tipo = 'respuesta'))`,
+    SALIDA_CANCELADA, ahora, waId, incluirRespuestas ? 1 : 0,
+  );
 }
 
 /** Fuera de la ventana de 24 h, Meta solo admite una plantilla aprobada. */
@@ -1105,6 +1147,20 @@ const MAX_INTENTOS_SALIDA = 3;
 
 /** Mensajes que tocan, reservados unos minutos para que dos lecturas no los envíen dos veces. */
 export function tomarSalida(limite: number, ahora = Date.now()) {
+  const ajustes = leerAjustesWhatsapp();
+  if (!ajustes.activo) return [];
+  // Antes de reservar, no solo al encolar: se protege también cualquier
+  // aviso que espera una ventana horaria o un reintento.
+  negocioRun(
+    `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
+      WHERE (estado = 'pendiente' OR (estado = 'enviando' AND enviando_hasta < ?))
+        AND ((tipo = 'aviso_admin' AND wa_id <> ?)
+          OR (tipo = 'aviso_cliente' AND NOT EXISTS (
+            SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id
+             WHERE c.wa_id = whatsapp_salida.wa_id AND c.avisos_whatsapp = 1
+          )))`,
+    SALIDA_CANCELADA, ahora, ahora, ajustes.adminNumber,
+  );
   const filas = negocioAll<SalidaRow>(
     `SELECT * FROM whatsapp_salida
       WHERE (estado = 'pendiente' AND no_antes_de <= ?) OR (estado = 'enviando' AND enviando_hasta < ?)
@@ -1134,6 +1190,9 @@ export function tomarSalida(limite: number, ahora = Date.now()) {
 export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido'; wamid?: string; error?: string }, ahora = Date.now()): boolean {
   const f = negocioGet<SalidaRow>('SELECT * FROM whatsapp_salida WHERE id = ?', id);
   if (!f || f.estado === 'enviado') return false;
+  // Una confirmación tardía de un envío que realmente salió se registra,
+  // pero un fallo de una reserva cancelada nunca la vuelve a activar.
+  if (f.error === SALIDA_CANCELADA && r.estado === 'fallido') return true;
   if (r.estado === 'enviado') {
     negocioRun("UPDATE whatsapp_salida SET estado = 'enviado', wamid = ?, error = NULL, updated_at = ? WHERE id = ?", r.wamid ?? null, ahora, id);
     const { conv } = asegurarConversacion(f.wa_id, ahora);
