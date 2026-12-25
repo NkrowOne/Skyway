@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createUser, createWorkspaceRow, deleteService, getService, initDb, insertApiToken, listAlerts, listAudit, negocioAll, negocioRun, setSetting } from '../src/db';
-import { placeIdDeEnlace, placeIdDePar, usarFetchDeEnlaces } from '../src/enlacegoogle';
+import { placeIdDeEnlace, placeIdDePar, usarEsperaTotal, usarFetchDeEnlaces } from '../src/enlacegoogle';
 import { mezclarConfiguracion } from '../src/redirecciones';
 import { TOPE_DIARIO, configuracionDeResenas, claveDe, fichaDe, guardarClave, guardarFicha, quitarClave, quitarFicha, resenasParaLaWeb, usosDeHoy } from '../src/resenasgoogle';
 import { setTraefikAcmeStateForTests } from '../src/tls';
@@ -92,6 +92,23 @@ describe('el enlace de Google Maps', () => {
     expect(await placeIdDeEnlace('https://goo.gl/vuelta')).toEqual({ fallo: 'sin_ficha' });
     red({ [`https://www.google.com/maps/dir/A/B/data=!1s${PAR}!1s0x1:0x2`]: 200 });
     expect(await placeIdDeEnlace(`https://www.google.com/maps/dir/A/B/data=!1s${PAR}!1s0x1:0x2`)).toEqual({ fallo: 'sin_ficha' });
+  });
+});
+
+describe('Google sin responder', () => {
+  it('corta por el tiempo total, no solo por salto', async () => {
+    usarEsperaTotal(30);
+    let saltos = 0;
+    // Cada salto tarda menos que su límite, pero juntos pasan del total.
+    usarFetchDeEnlaces(((_u: URL, init: RequestInit) =>
+      new Promise((bien, mal) => {
+        saltos++;
+        const t = setTimeout(() => bien(new Response(null, { status: 302, headers: { location: `https://goo.gl/${saltos}` } })), 20);
+        init.signal!.addEventListener('abort', () => { clearTimeout(t); mal(new Error('plazo')); });
+      })) as never);
+    expect(await placeIdDeEnlace('https://goo.gl/0')).toEqual({ fallo: 'sin_respuesta' });
+    expect(saltos).toBeLessThan(4);
+    usarEsperaTotal();
   });
 });
 
