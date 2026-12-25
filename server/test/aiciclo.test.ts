@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { interpretarCiclo, leerFuenteCiclo } from '../src/aiciclofuentes';
 import { cicloIaTick, combinarAvisos, estadoCicloIa, evaluarCiclo, inventarioCiclo, resumenCicloIa } from '../src/aiciclo';
 import { setAllowedModels, setGeminiApiKey } from '../src/aigateway';
-import { closeDb, createWorkspaceApiKey, createWorkspaceRow, createUser, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
+import { closeDb, createProject, createService, setEnv, setProjectVars, createWorkspaceApiKey, createWorkspaceRow, createUser, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { hashPassword } from '../src/util';
@@ -67,6 +67,20 @@ describe('watchdog en base de datos real aislada',()=>{
     expect(inv.find(m=>m.model==='gemini-2.5-flash')).toMatchObject({permitido:true,configuradoEnClaves:true,peticiones:6,proyectos:['project-1'],cuentas:[]});
     expect(inv.find(m=>m.model==='gemini-old')).toBeUndefined();
     expect(JSON.stringify(inv)).not.toMatch(/testprefix|testhash|test-fake-key|No mostrar nombre/);
+  });
+  it('localiza servicios por declaraciones de modelo, herencia y overrides sin leer claves',()=>{
+    const p=createProject('prueba de declaración','prueba-declaracion');
+    const a=createService(p.id,'Web','web','image',{image:'alpine'} as any);
+    const b=createService(p.id,'Bot','bot','image',{image:'alpine'} as any);
+    setProjectVars(p.id,{GEMINI_MODEL:'gemini-2.5-flash',GEMINI_API_KEY:'secret-should-not-enter-report'});
+    setEnv(b.id,{GEMINI_MODEL:'gemini-4-neon',OPENAI_MODEL:'sk-secret-no-model',SKYWAY_WATCHDOG_MODELS:'["gpt-4.1","claude-sonnet-5-6"]'});
+    const inv=inventarioCiclo(hoy);
+    expect(inv.find(m=>m.model==='gemini-2.5-flash')?.servicios).toEqual([a.id]);
+    expect(inv.find(m=>m.model==='gemini-4-neon')?.servicios).toEqual([b.id]);
+    expect(inv.find(m=>m.model==='gpt-4.1')?.servicios).toEqual([b.id]);
+    expect(JSON.stringify(inv)).not.toMatch(/secret-should-not-enter-report|sk-secret-no-model/);
+    // Evita alterar la segunda prueba de alertas; declara solo modelos sanos después de revisar el inventario.
+    setEnv(b.id,{GEMINI_MODEL:'gemini-4-neon'});
   });
   it('sin solape y sin repetición diaria; un fallo mantiene evidencia y señala cobertura',async()=>{
     delete process.env.SKYWAY_AI_PRICES_SYNC;

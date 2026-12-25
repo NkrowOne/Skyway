@@ -1154,11 +1154,11 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
 
     mgmt.get('/api/ai/gateway/lifecycle/summary', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
-      return { informe: resumenCicloIa(), alcance: 'gateway; no cubre tráfico directo externo' };
+      return { informe: resumenCicloIa(), alcance: 'gateway y modelos declarados; no cubre tráfico directo no declarado' };
     });
     mgmt.get('/api/ai/gateway/lifecycle', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
-      return { informe: estadoCicloIa(), alcance: 'gateway de IA, modelos internos y configuraciones de claves; no detecta tráfico directo fuera del gateway' };
+      return { informe: estadoCicloIa(), alcance: 'gateway de IA y modelos declarados en servicios; el tráfico directo no declarado queda fuera' };
     });
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());

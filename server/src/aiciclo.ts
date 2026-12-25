@@ -12,11 +12,30 @@ const DAY = 86_400_000;
 const KEY = 'ai.lifecycle.report.v1';
 const PREFIX = 'ai:lifecycle:';
 export interface UsoModelo { provider: AiProvider; model: string; projectId: string | null; workspaceId: string | null; requests: number }
-export interface ModeloVigilado { provider: AiProvider; model: string; permitido: boolean; interno: boolean; proyectos: string[]; cuentas: string[]; peticiones: number; configuradoEnClaves: boolean }
+export interface ModeloVigilado { provider: AiProvider; model: string; permitido: boolean; interno: boolean; proyectos: string[]; cuentas: string[]; servicios?: string[]; declaradoEnServicio?: boolean; peticiones: number; configuradoEnClaves: boolean }
 interface EstadoFuente { at: number | null; ok: boolean; avisos: AvisoCiclo[] }
 interface Informe { checkedAt: number; fuentes: Partial<Record<AiProvider,EstadoFuente>>; modelos: ModeloVigilado[]; alertas: string[] }
 const modeloValido = (m: string) => /^[a-z][a-z0-9._-]{1,149}$/.test(m);
 const claveModelo=(p: AiProvider,m:string)=>`${p}:${m}`;
+// Solo nombres de configuración que representan un identificador de modelo; nunca API_KEY, TOKEN o toda la configuración.
+const NOMBRES_MODELO=['OPENAI_MODEL','ANTHROPIC_MODEL','GEMINI_MODEL','GOOGLE_GEMINI_MODEL','AI_MODEL','SKYWAY_AI_MODEL','SKYWAY_WATCHDOG_MODELS'];
+function proveedorDeclarado(model:string): AiProvider|null {
+  if (!modeloValido(model)) return null;
+  if (/^claude-/.test(model)) return 'anthropic';
+  if (/^(?:gemini-|imagen-|veo-)/.test(model)) return 'gemini';
+  if (/^(?:gpt-|o[0-9]|tts-|whisper-|text-embedding-|dall-e-)/.test(model)) return 'openai';
+  return null;
+}
+function modelosDeclarados(key:string,value:string): string[] {
+  // La excepción es una declaración JSON explícita de hasta 20 nombres conocidos.
+  if (value.length>3000) return [];
+  let raw:unknown;
+  if (key==='SKYWAY_WATCHDOG_MODELS') { try { raw=JSON.parse(value); } catch { return []; } }
+  else raw=[value.trim()];
+  if (!Array.isArray(raw) || raw.length>20) return [];
+  const expected=key==='OPENAI_MODEL'?'openai':key==='ANTHROPIC_MODEL'?'anthropic':key==='GEMINI_MODEL'||key==='GOOGLE_GEMINI_MODEL'?'gemini':null;
+  return raw.filter((v):v is string=>typeof v==='string' && proveedorDeclarado(v)!==null && (!expected||proveedorDeclarado(v)===expected));
+}
 function informeAnterior(): Informe | null {
   try { const r = JSON.parse(getSetting(KEY) || 'null'); return r && typeof r.checkedAt === 'number' && r.fuentes && Array.isArray(r.modelos) && Array.isArray(r.alertas) ? r : null; }
   catch { return null; }
@@ -26,7 +45,7 @@ export function inventarioCiclo(now: number): ModeloVigilado[] {
   const out = new Map<string,ModeloVigilado>();
   const get=(provider:AiProvider,model:string)=>{
     const k=claveModelo(provider,model);
-    if (!out.has(k)) out.set(k,{provider,model,permitido:false,interno:false,proyectos:[],cuentas:[],peticiones:0,configuradoEnClaves:false});
+    if (!out.has(k)) out.set(k,{provider,model,permitido:false,interno:false,proyectos:[],cuentas:[],peticiones:0,configuradoEnClaves:false,servicios:[],declaradoEnServicio:false});
     return out.get(k)!;
   };
   const configured = new Set(configuredProviders());
@@ -43,6 +62,18 @@ export function inventarioCiclo(now: number): ModeloVigilado[] {
       if (k.project_id) m.proyectos.push(k.project_id); else m.cuentas.push(k.workspace_id);
     }
   }
+  // Lee únicamente los campos declarativos concretos, en una consulta por conjunto.
+  // La variable del servicio gana sobre la del proyecto, igual que durante despliegue.
+  const placeholders=NOMBRES_MODELO.map(()=>'?').join(',');
+  const vars=negocioAll<{service_id:string;project_id:string;key:string;value:string}>(`SELECT s.id AS service_id,s.project_id,e.key,e.value
+    FROM env_vars e JOIN services s ON s.id=e.service_id WHERE e.key IN (${placeholders}) AND s.type<>'database'
+    UNION ALL SELECT s.id,s.project_id,p.key,p.value FROM project_vars p JOIN services s ON s.project_id=p.project_id
+    WHERE p.key IN (${placeholders}) AND s.type<>'database' AND NOT EXISTS(SELECT 1 FROM env_vars x WHERE x.service_id=s.id AND x.key=p.key)`,
+    ...NOMBRES_MODELO,...NOMBRES_MODELO);
+  for (const v of vars) for (const model of modelosDeclarados(v.key,v.value)) {
+    const m=get(proveedorDeclarado(model)!,model); m.declaradoEnServicio=true;
+    m.proyectos.push(v.project_id); m.servicios!.push(v.service_id);
+  }
   const usados=negocioAll<UsoModelo>(`SELECT u.provider, u.model, k.project_id AS projectId,
       u.workspace_id AS workspaceId, SUM(u.requests) AS requests
       FROM ai_usage_hourly u LEFT JOIN workspace_api_keys k ON k.id=u.key_id AND k.workspace_id=u.workspace_id
@@ -57,7 +88,7 @@ export function inventarioCiclo(now: number): ModeloVigilado[] {
   if (configured.has('gemini') && explicacionActivada()) { const modelo=getModeloExplicacion(); if (modeloValido(modelo)) get('gemini',modelo).interno=true; }
   // El modelo de IA interna se incluye aunque tenga una clave propia y no haya tráfico reciente.
   if (estadoIaInterna().configurada) get('anthropic',MODELO_INTERNO).interno=true;
-  return [...out.values()].map(m=>({...m,proyectos:[...new Set(m.proyectos)].sort(),cuentas:[...new Set(m.cuentas)].sort()})).sort((a,b)=>claveModelo(a.provider,a.model).localeCompare(claveModelo(b.provider,b.model)));
+  return [...out.values()].map(m=>({...m,proyectos:[...new Set(m.proyectos)].sort(),cuentas:[...new Set(m.cuentas)].sort(),servicios:[...new Set(m.servicios)].sort()})).sort((a,b)=>claveModelo(a.provider,a.model).localeCompare(claveModelo(b.provider,b.model)));
 }
 export function evaluarCiclo(aviso: AvisoCiclo, now: number): 'warning'|'critical'|null {
   const quedan = aviso.fecha ? Math.ceil((Date.parse(`${aviso.fecha}T00:00:00Z`)-now)/DAY) : null;
@@ -84,7 +115,7 @@ export function resumenCicloIa(now=Date.now()) {
   return {checkedAt:r.checkedAt,desactualizado: now-r.checkedAt>2*DAY,
     fuentes:AI_PROVIDERS.map(provider=>({provider,ok:r.fuentes[provider]?.ok??false,at:r.fuentes[provider]?.at??null})),
     totalModelos:r.modelos.length,
-    modelos:r.modelos.filter(m=>r.fuentes[m.provider]?.avisos.some(a=>a.model===m.model)).map(m=>({provider:m.provider,model:m.model,permitido:m.permitido,interno:m.interno,configuradoEnClaves:m.configuradoEnClaves,proyectos:m.proyectos.length,cuentas:m.cuentas.length,peticiones:m.peticiones,
+    modelos:r.modelos.filter(m=>r.fuentes[m.provider]?.avisos.some(a=>a.model===m.model)).map(m=>({provider:m.provider,model:m.model,permitido:m.permitido,interno:m.interno,configuradoEnClaves:m.configuradoEnClaves,proyectos:m.proyectos.length,cuentas:m.cuentas.length,servicios:m.servicios?.length??0,declaradoEnServicio:m.declaradoEnServicio??false,peticiones:m.peticiones,
       aviso:r.fuentes[m.provider]?.avisos.find(a=>a.model===m.model)??null}))};
 }
 let running=false;
@@ -115,12 +146,13 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
       const key=PREFIX+hash(JSON.stringify([m.provider,m.model,aviso.estado,aviso.fecha,severity])); keys.add(key);
       const estado=estadoTexto[aviso.estado];
       fireAlert({severity,type:'ai_lifecycle',title:`IA: ${estado} · ${m.model}`,
-        message:`${estado}${aviso.fecha?' ('+aviso.fecha+')':''}. ${m.proyectos.length} proyectos, ${m.cuentas.length} cuentas sin proyecto vinculado, ${m.peticiones} peticiones en 30 días${m.permitido?'; permitido en catálogo':''}${m.interno?'; uso interno configurado/registrado':''}.`,
+        message:`${estado}${aviso.fecha?' ('+aviso.fecha+')':''}. ${m.proyectos.length} proyectos, ${m.servicios?.length??0} servicios con modelo declarado, ${m.cuentas.length} cuentas sin proyecto vinculado, ${m.peticiones} peticiones en 30 días${m.permitido?'; permitido en catálogo':''}${m.interno?'; uso interno configurado/registrado':''}.`,
         explanation:`${aviso.reemplazos.length?'Alternativas publicadas: '+aviso.reemplazos.join(', ')+'. ':''}Comprobar compatibilidad, calidad, coste y autorización antes de migrar. Fuente: ${FUENTES_CICLO[m.provider]}. ${fuente?.ok?'':'Última lectura no actualizada.'}`,
         dedupeKey:key,repetirTrasMs:7*DAY});
     }
     // Solo se cierran las alertas propias cuando desaparece su condición (inventario o evidencia nueva).
-    for (const k of anterior?.alertas ?? []) if (k.startsWith(PREFIX) && !keys.has(k)) resolveAlertsByDedupe(k);
+    const abiertas=negocioAll<{dedupe_key:string}>("SELECT dedupe_key FROM alerts WHERE resolved_at IS NULL AND type IN ('ai_lifecycle','ai_lifecycle_source') AND dedupe_key LIKE ?",PREFIX+'%');
+    for (const {dedupe_key:k} of abiertas) if (!keys.has(k)) resolveAlertsByDedupe(k);
     setSetting(KEY,JSON.stringify({checkedAt:now,fuentes,modelos,alertas:[...keys]} satisfies Informe));
   } catch { console.warn('Watchdog IA: comprobación incompleta; se reintentará.'); }
   finally { running=false; }
