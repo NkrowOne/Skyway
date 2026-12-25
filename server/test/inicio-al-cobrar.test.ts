@@ -872,3 +872,30 @@ describe('Integración: moneda incompatible no bloquea la recuperación de cobro
   });
 });
 
+
+describe('con el borrador de la factura del pago eliminado', () => {
+  const eliminarBorrador = async (q: Json) => {
+    const { depositInvoiceId } = await detalle(q.id);
+    const r = await app.inject({ method: 'DELETE', url: `/api/invoices/${depositInvoiceId}`, headers: admin });
+    expect(r.statusCode, r.body).toBe(200);
+  };
+
+  it('registrar el cobro inicia las cuotas y los servicios', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await eliminarBorrador(q);
+    const r = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.recurringActivatedAt).toBeTruthy();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+
+  it('cobrado sin iniciar y sin factura: el tick lo inicia', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await eliminarBorrador(q);
+    negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), q.id);
+    await quotesTick();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+});
