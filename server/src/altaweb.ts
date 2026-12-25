@@ -1995,7 +1995,7 @@ function puedePedirNuevo(a: AltaRow): boolean {
 /** El cliente no tiene dominio (o prefiere uno nuevo): presupuesto al precio del catálogo de la terminación elegida. */
 export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio | null = null): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
-  if (a.modo === 'nuevo' || a.extra_quote_id) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está pedido.');
+  if (a.modo === 'nuevo' || a.extra_quote_id) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está solicitado.');
   if (!puedePedirNuevo(a)) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   const productos = listProducts(false);
   if (!extension && !productoDominio(productos, null) && preciosDominio(productos).length > 0) {
@@ -2014,7 +2014,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
     Date.now(),
     a.id,
   );
-  if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está pedido.');
+  if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está solicitado.');
   actualizar(a.id, olvidarServidores(a));
   const extra = await conReserva(a, () => presupuestoExtra(getAlta(a.id)!, { label: producto.name, unitCents: producto.price_cents }));
   evento(a.id, 'pago_extra', 'El cliente solicita un dominio nuevo: enviado su presupuesto.');

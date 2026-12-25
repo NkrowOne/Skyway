@@ -21,7 +21,7 @@ import {
 
 const MAX_BASE64 = Math.ceil((MAX_PDF_CORREO_BYTES * 4) / 3) + 4;
 export const MAX_CUERPO_CORREO = MAX_BASE64 + 256 * 1024;
-const linea = (max: number) => z.string().trim().max(max).regex(/^[^\r\n\0]*$/, 'El texto no puede llevar saltos de línea.');
+const linea = (max: number) => z.string().trim().max(max).regex(/^[^\r\n\0]*$/, 'El texto no puede incluir saltos de línea.');
 
 const prepararSchema = z
   .object({
