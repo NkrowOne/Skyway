@@ -27,6 +27,7 @@ import { guardarPruebaDeConformidad, textoConformidad } from './conformidadweb';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { QuienMinutos, minutosDeEncargo, registrarMinutos } from './minutostrabajo';
 import { auditSystem } from './audit';
+import { cuentaEnVigor } from './encargosagentes';
 import { acceptedContent, activateRecurring, createBalanceInvoice, getQuote, QuoteError, segundoPagoPendiente } from './quotes';
 import { id as newId, safeParse } from './util';
 
@@ -381,6 +382,11 @@ export function avanzarEncargo(id: string, a: EtapaEncargo, motivo: string | nul
  * queda en borrador. Si algo no se puede hacer, se avisa y queda para una persona.
  */
 function facturarEntrega(e: EncargoRow): void {
+  const ws = getQuote(e.quote_id)?.workspace_id ?? null;
+  if (!cuentaEnVigor(ws)) {
+    avisarSinFacturar(e, 'la factura del resto ni las cuotas', 'la cuenta está suspendida, con el contrato terminado o en supresión');
+    return;
+  }
   const pasos: [string, () => void][] = [
     ['la factura del resto', () => {
       const q = getQuote(e.quote_id);
@@ -402,16 +408,20 @@ function facturarEntrega(e: EncargoRow): void {
     try {
       paso();
     } catch (err) {
-      fireAlert({
-        severity: 'warning',
-        type: 'encargo_web_factura',
-        title: `Web entregada: revisa ${que}`,
-        message: `El encargo «${e.titulo}» está entregado y no se ha podido preparar ${que}: ${err instanceof Error ? err.message : 'fallo interno'}`,
-        explanation: 'Hazlo desde la ficha del presupuesto.',
-        dedupeKey: `encargo_web:${e.id}:${que}`,
-      });
+      avisarSinFacturar(e, que, err instanceof Error ? err.message : 'fallo interno');
     }
   }
+}
+
+function avisarSinFacturar(e: EncargoRow, que: string, motivo: string): void {
+  fireAlert({
+    severity: 'warning',
+    type: 'encargo_web_factura',
+    title: `Web entregada: revisa ${que}`,
+    message: `El encargo «${e.titulo}» está entregado y no se ha preparado ${que}: ${motivo}.`,
+    explanation: 'Revísalo en la ficha del presupuesto.',
+    dedupeKey: `encargo_web:${e.id}:${que}`,
+  });
 }
 
 export function cancelarEncargo(id: string, motivo: string, actor: Actor): EncargoRow {

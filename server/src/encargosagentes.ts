@@ -11,7 +11,9 @@
  * alguien se acuerde de darlo de alta.
  */
 import { auditSystem } from './audit';
-import { listProducts, negocioAll, transaction } from './db';
+import { getWorkspace, listProducts, negocioAll, transaction } from './db';
+import { cuentaSuprimida } from './cuentasuprimida';
+import { finDeContrato } from './legal';
 import { Actor, crearEncargo, EncargoError, EncargoRow, RasgoEncargo, TIPOS_ENCARGO, TipoEncargo } from './encargosweb';
 import { parseProvision } from './provision';
 import { acceptedContent, getQuote, QuoteRow } from './quotes';
@@ -81,6 +83,20 @@ export function abrirEncargo(input: { quoteId: string; tipo: TipoEncargo; rasgos
   });
 }
 
+/** Desde cuándo se abren solos: los aceptados antes ya se llevan a mano. */
+const APERTURA_DESDE = Date.UTC(2026, 11, 25);
+
+/** Una cuenta que sigue siendo cliente: activa, con contrato y sin supresión pedida. */
+export function cuentaEnVigor(workspaceId: string | null): boolean {
+  return !!workspaceId && getWorkspace(workspaceId)?.status === 'active' && finDeContrato(workspaceId) === null && !cuentaSuprimida(workspaceId);
+}
+
+/** El planificador es más estricto que el alta a mano: solo lo cobrado, reciente y sin entregar. */
+function seAbreSolo(q: QuoteRow): boolean {
+  if (!q.paid_at || (q.accepted_at ?? 0) < APERTURA_DESDE || q.balance_invoice_id || !cuentaEnVigor(q.workspace_id)) return false;
+  return !(q.recurring_activated_at && acceptedContent(q).recurringStart === 'manual');
+}
+
 /** El tipo que más se acerca a lo comprado, cuando nadie lo elige. */
 function tipoPorDefecto(tipos: TipoEncargo[], compradas: ReadonlySet<ProductCategory | undefined>): TipoEncargo {
   const preferido: TipoEncargo = compradas.has('app') ? 'reservas' : compradas.has('ia') ? 'asistente' : 'web';
@@ -96,11 +112,17 @@ export function abrirEncargosPendientes(): number {
   const categorias = categoriasDelCatalogo();
   let abiertos = 0;
   for (const { presupuesto, tipos } of presupuestosSinEncargo()) {
-    const compradas = new Set(acceptedContent(presupuesto).lines.map((l) => categorias.get(l.productId ?? '')));
-    const rasgos: RasgoEncargo[] = ['datos_personales', ...(compradas.has('ia') ? (['ia'] as const) : [])];
-    const e = abrirEncargo({ quoteId: presupuesto.id, tipo: tipoPorDefecto(tipos, compradas), rasgos }, { nombre: 'sistema', admin: false });
-    auditSystem('encargo_web_creado', `${e.id}: ${e.titulo}`);
-    abiertos++;
+    // Uno que no se pueda leer no frena los demás.
+    try {
+      if (!seAbreSolo(presupuesto)) continue;
+      const compradas = new Set(acceptedContent(presupuesto).lines.map((l) => categorias.get(l.productId ?? '')));
+      const rasgos: RasgoEncargo[] = ['datos_personales', ...(compradas.has('ia') ? (['ia'] as const) : [])];
+      const e = abrirEncargo({ quoteId: presupuesto.id, tipo: tipoPorDefecto(tipos, compradas), rasgos }, { nombre: 'sistema', admin: false });
+      auditSystem('encargo_web_creado', `${e.id}: ${e.titulo}`);
+      abiertos++;
+    } catch (err) {
+      console.warn(`Encargo web de ${presupuesto.number}: ${err instanceof Error ? err.message : err}`);
+    }
   }
   return abiertos;
 }

@@ -20,11 +20,11 @@ beforeAll(() => {
 
 afterAll(() => closeDb());
 
-it('al entregar: borrador del resto e inicio de las cuotas, una sola vez', () => {
+function preparado(email: string): { quote: string; encargo: string } {
   const creado = createQuote(
     {
       customerName: 'Cliente SL',
-      email: 'entrega@cliente.test',
+      email: email,
       title: 'Web a medida',
       depositPct: 50,
       recurringStart: 'manual',
@@ -52,16 +52,31 @@ it('al entregar: borrador del resto e inicio de las cuotas, una sola vez', () =>
       e.id, c, Date.now(),
     );
   }
-  const workspace = getQuote(creado.id)!.workspace_id!;
+  return { quote: creado.id, encargo: e.id };
+}
+
+it('al entregar: borrador del resto e inicio de las cuotas, una sola vez', () => {
+  const { quote, encargo } = preparado('entrega@cliente.test');
+  const workspace = getQuote(quote)!.workspace_id!;
   expect(listSubscriptions(workspace)).toHaveLength(0);
 
-  avanzarEncargo(e.id, 'entregado', null, admin);
-  const q = getQuote(creado.id)!;
+  avanzarEncargo(encargo, 'entregado', null, admin);
+  const q = getQuote(quote)!;
   expect(getInvoice(q.balance_invoice_id!)!.status).toBe('draft');
   expect(q.recurring_activated_at).toBeTruthy();
   expect(listSubscriptions(workspace)).toHaveLength(1);
 
-  avanzarEncargo(e.id, 'entregado', null, admin);
-  expect(getQuote(creado.id)!.balance_invoice_id).toBe(q.balance_invoice_id);
+  avanzarEncargo(encargo, 'entregado', null, admin);
+  expect(getQuote(quote)!.balance_invoice_id).toBe(q.balance_invoice_id);
   expect(listSubscriptions(workspace)).toHaveLength(1);
+});
+
+it('con la cuenta suspendida no factura ni inicia cuotas, y avisa', () => {
+  const id = preparado('suspendida@cliente.test');
+  const q = getQuote(id.quote)!;
+  negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", q.workspace_id);
+  avanzarEncargo(id.encargo, 'entregado', null, admin);
+  expect(getQuote(id.quote)!.balance_invoice_id).toBeNull();
+  expect(getQuote(id.quote)!.recurring_activated_at).toBeNull();
+  expect(listSubscriptions(q.workspace_id!)).toHaveLength(0);
 });

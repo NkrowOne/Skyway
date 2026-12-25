@@ -4404,13 +4404,14 @@ El encargo lo abre el planificador, como mucho diez minutos después de aceptars
 un presupuesto que lo espera (`abrirEncargosPendientes`). Toma el tipo según lo
 comprado y lleva siempre `datos_personales`, de modo que Ciberseguridad y Legal
 lo revisan salvo que la administración quite el rasgo. Una web de una página no
-abre encargo, y tampoco una línea sin producto del catálogo o una cuenta
-suprimida.
+abre encargo, y tampoco una línea sin producto del catálogo. El planificador solo
+abre los cobrados, aceptados desde el 25-12-2026, sin entregar (ni resto facturado
+ni cuotas de inicio manual) y de una cuenta activa, con contrato y sin supresión.
 
 Al pasar a `entregado` se crea el borrador de la factura del resto (la factura no
 se emite ni se envía por este paso) y, si el presupuesto tiene inicio manual, se
 inician las cuotas y los servicios (`facturarEntrega`). Solo ocurre en ese cambio
-de etapa. Si algo no se puede preparar, la entrega se mantiene y queda el aviso
+de etapa y con la cuenta activa, con contrato y sin supresión. Si algo no se puede preparar, la entrega se mantiene y queda el aviso
 «Web entregada sin facturación preparada».
 
 | Etapa | Para entrar en ella |
