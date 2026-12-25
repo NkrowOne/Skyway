@@ -130,7 +130,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
-| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, dnssec: { activado, estado } }] }`. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
+| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, dnssec: { activado, estado } }] }`. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
@@ -277,7 +277,9 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   Cloudflare), avisa a la administración. Hasta 3 peticiones al día por dominio. Se
   pregunta al registrador una vez al día: tras tres días sin estar en la cuenta, el dominio
   consta como trasladado y su cuota termina, también con servicios contratados
-  (`renovaciones.ts`). Si reaparece antes de 30 días, la cuota vuelve a estar activa.
+  (`renovaciones.ts`). Si reaparece antes de 30 días y es el mismo (nadie lo ha pedido
+  después y conserva su referencia y su caducidad), la cuota vuelve a estar activa; si puede
+  haberlo traído otra persona, se avisa a la administración y no se toca.
 - **Clave de alojamiento** (`alojamientoauth.ts`, `routes/alojamiento.ts`). Un programa
   del cliente consulta sus servicios y, si la clave lleva el permiso, los reinicia:
   `GET /api/alojamiento/servicios` y `POST /api/alojamiento/servicios/:id/reiniciar`, con
@@ -628,6 +630,21 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre
     (`400 buzones_invalidos`, `demasiados_buzones`). Sin ellos (respuesta por
     correo, WhatsApp o una web anterior) se crea `info@`.
+  - **Dominio propio, dos vías** (desde #498). La vista trae `proveedor` (la empresa que
+    lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
+    `maquetaUrl` (su web antes de publicarla) y `servidores`: `null` si no se ofrece, o
+    `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
+    - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
+      devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
+      copia se repasa cada día hasta que los cambia. Con sus servidores activos,
+      `registros` llega vacío: los pone Skyway (`altaservidores.ts`).
+    - `POST …/correo` (`{}`), con `puedePasarCorreo`: recibir el correo en Nubimio. Quien
+      ya recibe correo en otro sitio lo pide siempre; el MX no se cambia sin ese paso.
+    - Errores: `servidores_no_disponibles`, `servidores_en_curso`, `dominio_con_dnssec`,
+      `dns_sin_respuesta` (no se han podido leer todos sus registros: no se prepara una
+      copia a medias), `servidores_sin_respuesta` y `correo_no_disponible`. No se ofrece con
+      el DNS en Cloudflare: allí se ven direcciones de su proxy. Una zona que ya existía y
+      que no abrió esta alta nunca se toca.
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se

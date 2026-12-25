@@ -17,10 +17,10 @@ import { saludoCorreo, brandName, getPortalSettings, notifyAdmin, sendBrandMail 
 import { lineaTraslado } from './captacioncircuito';
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
-import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace } from './db';
+import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace, yaAvisado } from './db';
 import { direccionDeAviso } from './direccionaviso';
 import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
-import { cuentaConContrato, documentoLegal, finDeContrato } from './legal';
+import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptacionesLegales } from './legal';
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
@@ -68,6 +68,15 @@ export interface PeticionTrasladoEntrada {
   codigo?: string;
   /** La cuota anual que ha visto: si ha cambiado, no vale su «sí». */
   cuotaCents: number;
+}
+
+/** Quien lo pide desde el Área de clientes, para apuntar que ha aceptado las condiciones. */
+export interface QuienPide {
+  id: string;
+  correo: string;
+  nombre: string;
+  ip: string;
+  ua: string;
 }
 
 export interface TrasladoDeCuenta {
@@ -209,16 +218,18 @@ async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): P
   if (!r?.ok) auditSystem('domain_transfer_unconfirmed_mail', f.dominio, { type: 'workspace', id: ws.id });
 }
 
-async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, correo: string, caducaMs: number): Promise<TrasladoDeCuenta> {
+async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, quien: QuienPide, caducaMs: number): Promise<TrasladoDeCuenta> {
   let titular: Titular;
   try {
-    titular = titularDeCuenta(ws, correo);
+    titular = titularDeCuenta(ws, quien.correo);
   } catch (e) {
     if (e instanceof RegistradorError) throw new TrasladoError(409, 'transfer_holder_data', 'Faltan datos del titular: completa el NIF, el teléfono y el domicilio en «Mis datos».');
     throw e;
   }
   // La fila antes de pedir nada: dos pulsaciones no piden dos traslados.
   const fila = apuntar(ws, dominio, 'en_curso', cuotaCents, null);
+  // Sin presupuesto que lo pruebe: la versión de las condiciones que ha aceptado al pedirlo.
+  registrarAceptacionesLegales(ws.id, { dominios: documentoLegal('dominios') }, { via: 'client_portal', ip: quien.ip, ua: quien.ua, nombre: quien.nombre, userId: quien.id, quoteId: null });
   try {
     const { costeCents, referencia } = await trasladarADondominio({ dominio, codigo, titular });
     negocioRun('UPDATE traslados_entrada SET confirmado = 1, referencia = ? WHERE id = ?', referencia, fila.id);
@@ -258,7 +269,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   return vista(fila);
 }
 
-export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada, correo: string): Promise<TrasladoDeCuenta> {
+export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada, quien: QuienPide): Promise<TrasladoDeCuenta> {
   const dominio = p.dominio.trim().toLowerCase().replace(/\.$/, '');
   const ext = DOMINIO_RE.test(dominio) ? extensionDe(dominio) : null;
   if (!ext) throw new TrasladoError(400, 'transfer_domain', 'Solo se pueden traer dominios .es y .com, sin «www».');
@@ -287,7 +298,7 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   if (ext === 'es' && conMargen && automatico(ws)) {
     const codigo = (p.codigo ?? '').trim();
     if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te da tu proveedor.');
-    return automaticamente(ws, dominio, codigo, p.cuotaCents, correo, p.caducaMs);
+    return automaticamente(ws, dominio, codigo, p.cuotaCents, quien, p.caducaMs);
   }
   return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents);
 }
@@ -350,7 +361,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
   const ws = getWorkspace(f.workspace_id);
   if (!ws) return;
   // Puede haberlo añadido una persona desde la ficha del cliente.
-  if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id = ? AND estado = 'hecho'", f.dominio, ws.id)) return marcar(f.id, 'hecho');
+  if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL", f.dominio, ws.id)) return marcar(f.id, 'hecho');
   // Lo añadió una persona a otra cuenta.
   if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id <> ? AND estado = 'hecho' AND trasladado_at IS NULL", f.dominio, ws.id)) return marcar(f.id, 'fallido');
   const vencido = f.estado === 'en_curso' && ahora - f.created_at > PLAZO_DIAS * DIA;
@@ -364,8 +375,9 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
     if (loPideOtraCuenta(f) && (await buscarEnRegistradores(f.dominio))) {
       throw new DominioTrasladadoError(409, 'otra_peticion', 'Otra cuenta también ha pedido este dominio. Comprueba de quién es antes de añadirlo a una de las dos.');
     }
+    // Sin la referencia que dio el registrador al pedirlo (`''`), no se sabe si es el suyo: lo añade una persona.
     // El precio que aceptó en el Área, aunque el catálogo haya cambiado mientras tanto.
-    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia });
+    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '' });
     marcar(f.id, 'hecho');
     auditSystem('domain_transferred_in', `${f.dominio} (${r.registrador satisfies NombreRegistrador})`, { type: 'workspace', id: ws.id });
     await desactivarRenovacionAutomatica(f.dominio).catch(() => undefined);
@@ -383,6 +395,9 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
       marcar(f.id, 'fallido');
       await noHaLlegado(f, ws);
     }
+    // Se mira cada media hora: el mismo motivo se dice una vez.
+    const clave = `traslado-entrada:${f.id}:${vencido ? 'vencido' : e.code}`;
+    if (yaAvisado(clave)) return;
     await notifyAdmin({
       subject: `Traslado de dominio por revisar: ${f.dominio}`,
       label: 'Dominio',
@@ -390,7 +405,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
       paragraphs: [vencido ? `Han pasado ${PLAZO_DIAS} días y el dominio no ha llegado. Suele faltar que el cliente lo confirme en el correo de Dominios.es.` : e.message],
       details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }],
       workspaceId: ws.id,
-      dedupeKey: `traslado-entrada:${f.id}`,
+      dedupeKey: clave,
     });
   }
 }

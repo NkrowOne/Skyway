@@ -39,11 +39,11 @@ import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './dir
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
-import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
+import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
 import { finDeContrato } from './legal';
 import { tieneDeuda } from './supresion';
 import { DIAS_TITULAR } from './titulardominio';
-import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
+import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, buscarEnRegistradores, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import type { InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -459,6 +459,7 @@ interface FilaDominio {
   dominio: string;
   workspace_id: string | null;
   registrador: string;
+  referencia: string | null;
   expira_at: number | null;
   renovacion_auto: string | null;
   ns_comprobado_at?: number | null;
@@ -941,11 +942,14 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
   if (nowMs - d.fuera_desde < TRASLADADO_DIAS * DAY) return;
   // Se mira antes de marcarlo: un dominio que se ha ido ya no se empareja con su cuota.
   const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
-  const termina = cuota?.status === 'active' && !estaIncluida(cuota) ? cuota : null;
+  // También la incluida en un plan (0 €): viva y sin su dominio, el siguiente de la cuenta no cuadraría con su cuota.
+  const termina = cuota?.status === 'active' ? cuota : null;
   const extension = terminacion(d.dominio);
   const sinIdentificar = !cuota && !!d.workspace_id && cuotasDeDominio(d.workspace_id).some((c) => c.status === 'active' && !estaIncluida(c) && (c.extension ?? extension) === extension);
   const facturaId = d.workspace_id && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'issued');
   const factura = facturaId ? getInvoice(facturaId) : undefined;
+  const pagadaId = d.workspace_id && !(cuota && estaIncluida(cuota)) && periodo(d.dominio, expiraMs)?.estado !== 'hecha' && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'paid');
+  const pagada = pagadaId ? getInvoice(pagadaId) : undefined;
   // A la vez: con el dominio fuera y la cuota viva, se facturaría cada año.
   transaction(() => {
     negocioRun('UPDATE registros_dominio SET trasladado_at = ?, cuota_terminada = ?, updated_at = ? WHERE id = ?', nowMs, termina?.id ?? null, nowMs, d.id);
@@ -955,23 +959,57 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
   auditSystem('domain_transferred_out', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
   if (termina) auditSystem('domain_fee_ended', `${d.dominio}: trasladado a otro proveedor`, { type: 'workspace', id: termina.workspace_id });
   await avisarAdministracion(d, expiraMs, 'Dominio trasladado a otro proveedor', [
-    `El dominio ya no está en la cuenta del registrador. No se enviarán más avisos sobre él${termina ? ' y su cuota anual ha terminado: no se volverá a facturar' : ''}.`,
+    `El dominio ya no está en la cuenta del registrador. No se enviarán más avisos sobre él${termina && !estaIncluida(termina) ? ' y su cuota anual ha terminado: no se volverá a facturar' : ''}.`,
     ...(sinIdentificar ? ['La cuenta tiene cuotas de dominio y no se sabe cuál es la suya: termina la que corresponda para que no se vuelva a facturar.'] : []),
     ...(factura ? [`La factura ${factura.number ?? factura.id} de su renovación sigue emitida y sin cobrar: emite su rectificativa.`] : []),
+    ...(pagada ? [`La factura ${pagada.number ?? pagada.id} de su renovación está pagada y el dominio se ha ido sin renovar: devuelve ese importe.`] : []),
     `Si no lo ha trasladado el cliente, compruébalo en el panel del registrador. Durante ${DIAS_TITULAR} días se sigue consultando: si vuelve a aparecer, continúan los avisos.`,
   ], undefined, avisoDeTraslado(d.dominio, expiraMs));
 }
 
 const avisoDeTraslado = (dominio: string, expiraMs: number): string => `dominio-trasladado:${dominio}:${expiraMs}`;
 
-/** Dominio dado por trasladado hace poco: si el registrador vuelve a responder por él, no lo era y siguen los avisos. */
+/** ¿Lo ha pedido alguien después de irse, o lo ha pedido otra cuenta con el alta de su web? */
+const loHanPedido = (d: FilaDominio): boolean =>
+  !!negocioGet(
+    `SELECT 1 FROM traslados_entrada WHERE dominio = ? AND (estado IN ('presupuesto', 'en_curso') OR created_at >= ?)
+     UNION ALL SELECT 1 FROM altas_web WHERE lower(dominio) = ? AND workspace_id IS NOT ? AND estado <> 'cancelada' LIMIT 1`,
+    d.dominio, d.fuera_desde ?? d.trasladado_at, d.dominio, d.workspace_id,
+  );
+
+/**
+ * ¿Es el mismo registro que se dio por trasladado? Quien compra un dominio puede traerlo
+ * antes de 30 días, y devolverlo a la cuenta anterior sería dárselo a otro y cobrárselo.
+ */
+async function esElMismo(d: FilaDominio, expiraMs: number | null): Promise<boolean> {
+  if (loHanPedido(d) || (d.expira_at !== null && expiraMs !== null && Math.abs(expiraMs - d.expira_at) > DAY)) return false;
+  if (!d.referencia) return true;
+  const actual = await buscarEnRegistradores(d.dominio);
+  return !actual?.referencia || actual.referencia === d.referencia;
+}
+
+/**
+ * Dominio dado por trasladado hace poco: si el registrador vuelve a responder por él y es
+ * el mismo, no lo era y siguen los avisos. Si puede ser de otro, lo decide una persona.
+ */
 async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
   if (!tocaPreguntar(d, DAY, nowMs)) return false;
+  let mismo: boolean;
   try {
-    await caducidadEnRegistrador(d.dominio);
+    mismo = await esElMismo(d, await caducidadEnRegistrador(d.dominio));
   } catch (err) {
     if (err instanceof RegistradorError) return false;
     throw err;
+  }
+  if (!mismo) {
+    const clave = `dominio-reaparece:${d.dominio}:${d.id}`;
+    if (!yaAvisado(clave)) {
+      await avisarAdministracion(d, d.expira_at ?? nowMs, 'Dominio trasladado que vuelve a estar en Nubimio', [
+        'El dominio se fue a otro proveedor y vuelve a estar en la cuenta del registrador, pero puede haberlo traído otra persona. No se ha devuelto a la cuenta anterior ni se ha reactivado su cuota.',
+        'Comprueba en el registrador quién es el titular y añádelo a la cuenta que corresponda.',
+      ], undefined, clave);
+    }
+    return false;
   }
   const cuota = d.cuota_terminada;
   d.trasladado_at = null;
@@ -1296,7 +1334,7 @@ export async function renovacionesDominioTick(nowMs: number): Promise<void> {
   let dominios: FilaDominio[] = [];
   try {
     dominios = negocioAll<FilaDominio>(
-      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde, trasladado_at, cuota_terminada FROM registros_dominio WHERE estado = 'hecho' AND (trasladado_at IS NULL OR trasladado_at > ?) ORDER BY dominio",
+      "SELECT id, dominio, workspace_id, registrador, referencia, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde, trasladado_at, cuota_terminada FROM registros_dominio WHERE estado = 'hecho' AND (trasladado_at IS NULL OR trasladado_at > ?) ORDER BY dominio",
       nowMs - DIAS_TITULAR * DAY,
     );
   } catch {

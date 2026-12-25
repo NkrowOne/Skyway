@@ -30,6 +30,8 @@ import {
   CfRegistrarError,
   RegistroDs,
   asegurarZonaCf,
+  comprobarActivacionCf,
+  eliminarZonaPendienteCf,
   buscarZonaCf,
   caducidadCf,
   cambiarDnssecCf,
@@ -898,6 +900,25 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<v
     throw errorDeProveedor(e);
   }
 }
+
+/**
+ * La zona del dominio propio de un cliente. null: ya había una que no es suya. `pedida` dice que esta alta ya
+ * empezó a crearla y se cortó; `anotar` lo guarda antes de crearla.
+ */
+export async function abrirZonaCliente(dominio: string, zonaId: string | null, pedida: boolean, anotar: () => void): Promise<{ id: string; nameServers: string[] } | null> {
+  const cf = cfConfigurado();
+  try {
+    const ya = await buscarZonaCf(cf, dominio);
+    if (ya && ya.id !== zonaId && !pedida) return null;
+    anotar();
+    return await asegurarZonaCf(cf, dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+export const comprobarZonaCliente = (zonaId: string): Promise<void> => comprobarActivacionCf(cfConfigurado(), zonaId);
+export const eliminarZonaPendiente = (dominio: string, zonaId: string): Promise<void> => eliminarZonaPendienteCf(cfConfigurado(), dominio, zonaId);
 
 /** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
 export async function renovacionManualDondominio(dominio: string): Promise<void> {

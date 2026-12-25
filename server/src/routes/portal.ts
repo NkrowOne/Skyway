@@ -57,7 +57,8 @@ import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, finDeContrato, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
-import { dominiosDeCuenta, elegirDnssec } from '../dnssec';
+import { dominiosConDns } from '../altaservidores';
+import { elegirDnssec } from '../dnssec';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import { leerGestion } from '../gestioncontrato';
@@ -910,7 +911,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Dominios registrados con Nubimio y su DNSSEC, que el cliente puede activar o desactivar.
-    cuenta.get('/api/portal/accounts/:ws/dominios', async (req) => ({ dominios: dominiosDeCuenta(req.portalWorkspace!.id) }));
+    cuenta.get('/api/portal/accounts/:ws/dominios', async (req) => ({ dominios: dominiosConDns(req.portalWorkspace!.id) }));
 
     cuenta.put('/api/portal/accounts/:ws/dominios/:id/dnssec', async (req, reply) => {
       const { id } = req.params as { id: string };

@@ -56,10 +56,11 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
   if (product.currency.toUpperCase() !== o.moneda) {
     throw new DominioTrasladadoError(409, 'moneda', `El producto está en ${product.currency.toUpperCase()} y esta cuenta factura en ${o.moneda}.`);
   }
-  const yaConsta = () => negocioGet<{ id: string; estado: string }>('SELECT id, estado FROM registros_dominio WHERE dominio = ?', dominio);
+  const yaConsta = () => negocioGet<{ id: string; estado: string; trasladado_at: number | null }>('SELECT id, estado, trasladado_at FROM registros_dominio WHERE dominio = ?', dominio);
   const existente = () => {
     const f = yaConsta();
-    if (f && f.estado !== 'fallido') throw new DominioTrasladadoError(409, 'dominio_existente', `${dominio} ya consta en Skyway.`);
+    // Uno que se fue a otro proveedor y vuelve, a esta cuenta o a otra, sustituye al que se fue.
+    if (f && f.estado !== 'fallido' && f.trasladado_at === null) throw new DominioTrasladadoError(409, 'dominio_existente', `${dominio} ya consta en Skyway.`);
     return f;
   };
   existente();
@@ -73,7 +74,7 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
   }
   if (!r) throw new DominioTrasladadoError(409, 'no_trasladado', `${dominio} no está en las cuentas de Nubimio en los registradores. Completa antes el traslado.`);
   // Lo ha traído otra petición, no la de esta cuenta.
-  if (o.referencia && r.referencia && o.referencia !== r.referencia) {
+  if (o.referencia !== undefined && o.referencia !== r.referencia) {
     throw new DominioTrasladadoError(409, 'otra_peticion', `${dominio} está en el registrador, pero no por el traslado de esta cuenta. Comprueba de quién es antes de añadirlo.`);
   }
   if (!r.activo || !r.expiraMs) {
@@ -85,16 +86,20 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
     throw new DominioTrasladadoError(409, 'caducidad_proxima', `${dominio} caduca en ${MARGEN_CADUCIDAD_DIAS} días o menos. Cobra y renueva este año antes de añadirlo.`);
   }
 
-  const { registrador, referencia } = r;
+  const { registrador } = r;
   const subscription = transaction(() => {
     // Otra petición puede haberlo añadido mientras contestaba el registrador.
     const previa = existente();
-    if (previa) negocioRun('DELETE FROM registros_dominio WHERE id = ?', previa.id);
+    if (previa) {
+      // Un .es conserva su caducidad al trasladarse: la renovación sin hacer de quien lo tenía pasaría por la suya.
+      negocioRun("DELETE FROM renovaciones_dominio WHERE dominio = ? AND estado <> 'hecha'", dominio);
+      negocioRun('DELETE FROM registros_dominio WHERE id = ?', previa.id);
+    }
     // `ns_comprobado_at` puesto: sus servidores de nombres los eligió el cliente y no se tocan.
     negocioRun(
       `INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, referencia, expira_at, ns_comprobado_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'hecho', 'EUR', ?, ?, ?, ?, ?)`,
-      newId('dom'), dominio, ws.id, registrador, referencia, expiraMs, ahora, ahora, ahora,
+      newId('dom'), dominio, ws.id, registrador, r.referencia, expiraMs, ahora, ahora, ahora,
     );
     const sub = createSubscription({
       workspace_id: ws.id,

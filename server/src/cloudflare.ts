@@ -69,7 +69,9 @@ export interface CfRegistro {
 export interface CfRegistroNuevo {
   type: string;
   name: string;
-  content: string;
+  /** Un SRV no lo lleva: va en `data`. */
+  content?: string;
+  data?: Record<string, string | number>;
   ttl: number;
   proxied: boolean;
   comment?: string;

@@ -14,13 +14,15 @@ vi.mock('../src/brandmail', async (o) => ({
   notifyAdmin: async (n: any) => (falso.avisos.push(n), true),
 }));
 
+import { fireWorkspaceAlert } from '../src/alerts';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateProduct, updateWorkspace } from '../src/db';
-import { getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
+import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { getQuote } from '../src/quotes';
 import { guardarAjustesRegistrador } from '../src/registrador';
+import { renovacionesDominioTick } from '../src/renovaciones';
 import { trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -50,7 +52,7 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
   if (orden === 'domain/transfer') {
     if (dd.fallo === 'red') throw new TypeError('fetch failed');
     if (dd.fallo === 'codigo') return responder({ success: false, errorCode: 2005, errorCodeMsg: `Invalid authcode ${params.authcode}` });
-    return responder({ success: true, errorCode: 0, responseData: { billing: { total: dd.coste, currency: 'EUR' }, domains: [{ name: params.domain, status: 'transfer-init' }] } });
+    return responder({ success: true, errorCode: 0, responseData: { billing: { total: dd.coste, currency: 'EUR' }, domains: [{ name: params.domain, status: 'transfer-init', domainID: 7 }] } });
   }
   const d = dd.enCuenta.get(params.domain);
   return d ? responder({ success: true, errorCode: 0, responseData: { name: params.domain, domainID: 7, renewable: true, ...d } }) : responder({ success: false, errorCode: 2001, errorCodeMsg: 'Domain not found' });
@@ -119,6 +121,7 @@ describe('.es automático', () => {
     expect(pedidos()).toHaveLength(1);
     expect(pedidos()[0].params).toMatchObject({ domain: 'panaderia.es', nameservers: 'keepns', authcode: CODIGO, ownerContactIdentNumber: 'A11111119', ownerContactEmail: c.duena.email });
     expect(falso.avisos).toHaveLength(0);
+    expect(aceptacionesDe(c.ws.id).filter((x) => x.documento === 'dominios')).toMatchObject([{ version: '1.0' }]);
     expect(JSON.stringify([filas('panaderia.es'), listAudit({ limit: 100 }), r.json])).not.toContain(CODIGO);
 
     await trasladosEntradaTick(Date.now(), true);
@@ -286,6 +289,74 @@ describe('aislado', () => {
     await trasladosEntradaTick(Date.now(), true);
     expect(listSubscriptions(c.ws.id)).toHaveLength(0);
     expect(falso.avisos).toHaveLength(1);
+  });
+
+  it('sin la referencia del registrador no se sabe si es el suyo; el aviso sale una vez', async () => {
+    const c = cuenta();
+    await pedir(c, 'sinreferencia.es');
+    negocioRun("UPDATE traslados_entrada SET referencia = NULL WHERE dominio = 'sinreferencia.es'");
+    dd.enCuenta.set('sinreferencia.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(listSubscriptions(c.ws.id)).toHaveLength(0);
+    expect(falso.avisos).toHaveLength(1);
+    fireWorkspaceAlert({ severity: 'info', workspaceId: c.ws.id, type: 'negocio', title: 'x', message: 'x', dedupeKey: falso.avisos[0].dedupeKey, quiet: true });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(falso.avisos).toHaveLength(1);
+  });
+
+  it('uno que se fue y lo trae quien lo compró: entra en su cuenta con su cuota, y no vuelve a la anterior', async () => {
+    const [a, b] = [cuenta(), cuenta()];
+    const suya = async (c: typeof a) => {
+      expect((await pedir(c, 'vendido.es')).status).toBe(201);
+      dd.enCuenta.set('vendido.es', { status: 'active', tsExpir: fecha(200) });
+      await trasladosEntradaTick(Date.now(), true);
+    };
+    await suya(a);
+    const seVa = (dominio: string) => {
+      dd.enCuenta.delete(dominio);
+      const cuota = listSubscriptions(a.ws.id).find((s) => s.status === 'active')!.id;
+      negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", cuota);
+      negocioRun('UPDATE registros_dominio SET trasladado_at = ?, fuera_desde = ?, cuota_terminada = ? WHERE dominio = ?', Date.now() - 1000, Date.now() - 1000, cuota, dominio);
+    };
+    seVa('vendido.es');
+    // Pedido y todavía en camino: que el registrador ya responda no lo devuelve a la primera.
+    expect((await pedir(b, 'vendido.es')).status).toBe(201);
+    dd.enCuenta.set('vendido.es', { status: 'active', tsExpir: fecha(200) });
+    falso.avisos.length = 0;
+    await renovacionesDominioTick(Date.now() + DAY);
+    expect(listSubscriptions(a.ws.id).filter((s) => s.status === 'active')).toHaveLength(0);
+    expect(falso.avisos.map((x) => x.subject)).toEqual(['Dominio trasladado que vuelve a estar en Nubimio: vendido.es']);
+    await trasladosEntradaTick(Date.now(), true);
+    expect(negocioAll<any>("SELECT workspace_id, trasladado_at FROM registros_dominio WHERE dominio = 'vendido.es'")).toEqual([{ workspace_id: b.ws.id, trasladado_at: null }]);
+    expect(listSubscriptions(b.ws.id).map((s) => s.status)).toEqual(['active']);
+    // Y si vuelve a la misma cuenta que lo tuvo, también con cuota nueva y su correo.
+    await pedir(a, 'vuelve.es');
+    dd.enCuenta.set('vuelve.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    seVa('vuelve.es');
+    falso.correos.length = 0;
+    expect((await pedir(a, 'vuelve.es')).status).toBe(201);
+    await trasladosEntradaTick(Date.now(), true);
+    expect(filas('vuelve.es').map((f) => f.estado).sort()).toEqual(['en_curso', 'hecho']);
+    dd.enCuenta.set('vuelve.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(listSubscriptions(a.ws.id).filter((s) => s.status === 'active')).toHaveLength(1);
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_requested', 'domain_transferred_in']);
+  });
+
+  it('si reaparece con otra referencia o con otra caducidad, lo decide una persona', async () => {
+    for (const [dominio, cambio] of [['otraref.es', "referencia = '99'"], ['otrafecha.es', `expira_at = expira_at + ${90 * DAY}`]]) {
+      const c = cuenta();
+      await pedir(c, dominio);
+      dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(200) });
+      await trasladosEntradaTick(Date.now(), true);
+      const ido = Date.now() + 1000;
+      negocioRun(`UPDATE registros_dominio SET trasladado_at = ?, fuera_desde = ?, ${cambio} WHERE dominio = ?`, ido, ido, dominio);
+      falso.avisos.length = 0;
+      await renovacionesDominioTick(Date.now() + DAY);
+      expect(negocioGet<any>('SELECT trasladado_at FROM registros_dominio WHERE dominio = ?', dominio).trasladado_at).toBe(ido);
+      expect(falso.avisos.filter((x) => x.subject.includes(dominio))).toHaveLength(1);
+    }
   });
 
   it('el presupuesto de una cuenta no impide que otra pida el mismo dominio', async () => {

@@ -26,8 +26,9 @@ import { brandName, getPortalSettings, saludoCorreo, sendBrandMail } from '../br
 import { estadoClave } from '../clavecerrada';
 import { pedirCodigoTraslado } from '../codigotraslado';
 import { DnsClienteError, crearRegistroCliente, dnsDeDominio, eliminarRegistroCliente, registroSchema } from '../dnscliente';
-import { DominioDeCuenta, dominioDeCuenta } from '../dnssec';
-import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
+import { dominioConDns } from '../altaservidores';
+import { DominioDeCuenta } from '../dnssec';
+import { portalAudit, portalAuth, portalError, requirePortalOwner, portalClient } from '../portalauth';
 import { TrasladoError, pedirTraslado, trasladosDeCuenta } from '../trasladoentrada';
 import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
@@ -208,7 +209,7 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
   // ---- Dominios ----
 
   function dominioDe(reply: FastifyReply, wsId: string, params: unknown): DominioDeCuenta | null {
-    const d = dominioDeCuenta(wsId, idDe(params));
+    const d = dominioConDns(wsId, idDe(params));
     if (!d) portalError(reply, 404, 'domain_not_found', 'El dominio no existe en esta cuenta.');
     return d ?? null;
   }
@@ -250,7 +251,9 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     const ws = req.portalWorkspace!;
     const body = parseBody(traerSchema, req.body, reply);
     if (!body || !(await dentroDelLimite(req, reply, limiteTraer))) return reply;
-    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaMs: Date.parse(body.caduca), codigo: body.codigo, cuotaCents: body.cuotaCents }, req.portalUser!.email);
+    const { ip, ua } = portalClient(req);
+    const quien = { id: req.portalUser!.id, correo: req.portalUser!.email, nombre: ws.contact_name?.trim() || req.portalUser!.email, ip, ua };
+    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaMs: Date.parse(body.caduca), codigo: body.codigo, cuotaCents: body.cuotaCents }, quien);
     portalAudit(req, 'portal_domain_transfer_in', { type: 'workspace', id: ws.id, detail: `${t.dominio}: ${t.presupuesto ? 'con presupuesto' : 'pedido al registrador'}` });
     reply.code(201);
     return { traslado: t };

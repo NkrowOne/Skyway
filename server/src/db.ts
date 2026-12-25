@@ -6456,6 +6456,13 @@ function ensureAltaWebSchema(): void {
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');
   ensureColumn('altas_web', 'dns_web_at', 'INTEGER');
+  // Dominio propio con el DNS en Nubimio (`altaservidores.ts`): la zona, el dominio con el que se pidió, los
+  // servidores y la copia de sus registros (JSON), desde cuándo los usa y cuándo pidió pasar el correo.
+  ensureColumn('altas_web', 'zona_id', 'TEXT');
+  ensureColumn('altas_web', 'zona_pedida', 'TEXT');
+  ensureColumn('altas_web', 'servidores', 'TEXT');
+  ensureColumn('altas_web', 'servidores_at', 'INTEGER');
+  ensureColumn('altas_web', 'correo_cambio_at', 'INTEGER');
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
