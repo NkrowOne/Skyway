@@ -150,7 +150,7 @@ function Bandeja() {
           </div>
           {(lista.data?.salidasSinConfirmar ?? 0) > 0 && (
             <p className="border-b border-line bg-warn/[.07] px-5 py-3 text-xs text-warn" role="status">
-              {lista.data?.salidasSinConfirmar} envíos sin confirmación. No sabemos si Meta los aceptó; compruébalo antes de volver a enviarlos.
+              Envíos sin confirmar: {lista.data?.salidasSinConfirmar}. {lista.data?.salidasSinConfirmar === 1 ? 'No consta si Meta lo aceptó. Revísalo antes de volver a enviarlo.' : 'No consta si Meta los aceptó. Revísalos antes de volver a enviarlos.'}
             </p>
           )}
           {lista.isLoading ? (
@@ -286,7 +286,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
       </div>
       {(c.salidasSinConfirmar ?? 0) > 0 && (
         <p className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn" role="status">
-          Hay {c.salidasSinConfirmar} envíos sin confirmación para este número. No se enviarán otra vez automáticamente.
+          Envíos sin confirmar para este número: {c.salidasSinConfirmar}. {c.salidasSinConfirmar === 1 ? 'No se enviará otra vez automáticamente.' : 'No se enviarán otra vez automáticamente.'}
         </p>
       )}
       {c.estado === 'persona' && c.motivo && (
