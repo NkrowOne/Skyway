@@ -753,6 +753,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   gastos_exportados: 'Libro de gastos exportado',
   gastos_importados: 'Gastos importados',
   portal_document_code: 'Código de firma enviado al cliente',
+  portal_document_link: 'Documento abierto con el enlace del aviso de firma',
   portal_document_downloaded: 'Documento descargado por el cliente',
   cuenta_casos: 'Casos de una cuenta cambiados',
   legal_version_adoptada: 'Versión de un documento legal leída de la web',
