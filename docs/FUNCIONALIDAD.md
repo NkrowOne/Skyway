@@ -1371,7 +1371,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas`, `captacion_envio` y `envio_comercial_permisos` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
-| `lista_robinson` | `lista_robinson` | 3 años desde la consulta. Sin la dirección: su huella, el resultado y el comprobante cifrado |
+| `lista_robinson` y `lista_robinson_sin_envio` | `lista_robinson` | 37 meses desde la consulta si después se dio permiso para escribir a esa dirección (`usada_at`); si no, un mes. Sin la dirección: su huella, el resultado y el comprobante cifrado |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -4033,7 +4033,7 @@ no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
 | `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
 | `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
 | `POST /api/captacion/dominios` | `{ dominios }`, de uno a diez → `{ resultados: [{ dominio, libre }] }`. Pregunta al registrador si se pueden registrar ahora, para proponer uno a un negocio sin web. No compra nada ni devuelve el precio. `libre: null` si no se ha podido saber; uno de precio especial sale como no libre. |
-| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
+| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `tope_anual`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
 
 Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
 administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
@@ -4055,13 +4055,17 @@ la Lista Robinson de Adigital (Ley Orgánica 3/2018, art. 23.4).
   acepta y `502 sin_respuesta` si no contesta: en los dos casos siguen las anteriores.
 - Al servicio solo le llega una huella SHA-256 de la dirección, normalizada como
   dice su reglamento, en una petición firmada con AWS Signature V4.
-- **Cada dirección consultada se cobra**, y comprobar las claves cuenta como una: por
-  eso no se repite una consulta en treinta días (`DIAS_VALIDEZ`), hay un tope de 200
-  al día (`TOPE_DIARIO`) y «Conexiones» enseña lo último que respondió sin preguntar.
+- **Cada dirección consultada cuenta para la tarifa**, que es la gratuita, y comprobar
+  las claves cuenta como una: por eso no se repite una consulta en 28 días
+  (`DIAS_VALIDEZ`), hay un tope de 200 al día (`TOPE_DIARIO`) y de 30.000 por año
+  natural (`TOPE_ANUAL`), y «Conexiones» enseña lo último que respondió sin preguntar.
+  Cuentan también las que no contesta; no las que rechaza por las claves.
 - Falla cerrado: sin claves, sin respuesta, sin comprobante o con una respuesta que
   no dice sí ni no, `inscrito` es `null` y no se escribe. Nunca se reintenta.
 - `lista_robinson` guarda la huella de la dirección (HMAC, como las bajas), el
-  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta.
+  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta. El permiso
+  de envío anota `usada_at` en la de los correos de esa oportunidad: es la que se
+  conserva como prueba; las demás se eliminan al mes.
 - Auditoría: `lista_robinson_consultada` (solo cuántas), `lista_robinson_conectada` y
   `lista_robinson_quitada`. Pruebas: `server/test/lista-robinson.test.ts`, con los
   ejemplos de la documentación oficial (1.3.1).

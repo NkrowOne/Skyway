@@ -255,7 +255,7 @@ identificador nuevo se apunta en `SEGMENTOS`.
   del envío (`enviocomercial.ts`) falla cerrado: lo que no se puede comprobar es un
   «no», reanudar es de una persona y subir un tope, de un PR con Ciberseguridad. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`. La Lista Robinson
-  (`listarobinson.ts`) cobra cada consulta: no añadas ninguna periódica ni reintentos, y
+  (`listarobinson.ts`) cuenta cada consulta (30.000 al año en la tarifa gratuita): no añadas ninguna periódica ni reintentos, y
   lo que no se sabe es `null`, nunca «no inscrito».
 - **Lectura del correo propio por los agentes** (`correoagentes.ts`,
   `textocorreo.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): solo

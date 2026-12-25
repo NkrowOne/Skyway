@@ -6526,6 +6526,8 @@ function ensureCaptacionSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_captacion_resp_recibida ON captacion_respuestas(recibida_at);
     CREATE INDEX IF NOT EXISTS idx_quotes_propuesta ON quotes(propuesta_slug) WHERE propuesta_slug IS NOT NULL;
   `);
+  // Cuándo se dio permiso para escribir a esa dirección: solo entonces se conserva la consulta (`plazos.ts`).
+  ensureColumn('lista_robinson', 'usada_at', 'INTEGER');
   // El recorrido de cada oportunidad: el estado dice dónde está y estas fechas,
   // por dónde ha pasado (una «rechazada» también llegó a presentarse).
   ensureColumn('captacion_oportunidades', 'maqueta_at', 'INTEGER');
