@@ -125,9 +125,9 @@ describe('watchdog en base de datos real aislada',()=>{
       const avisos=listAlerts({openOnly:true}).filter(a=>a.type==='ai_lifecycle').sort((a,b)=>a.title.localeCompare(b.title));
       expect(avisos.map(a=>[a.title,a.message])).toEqual([
         ['2 modelos de OpenAI que ofreces se retiran el 14-01-2027','gpt-4.1 y gpt-4.1-mini. Nadie los usa.'],
-        ['gemini-2.5-flash se sustituye por otro modelo desde el 01-12-2026','Lo usa 1 servicio. 6 peticiones en los últimos 30 días. Alternativa: gemini-3.5-flash-lite.'],
+        ['Google sustituye gemini-2.5-flash','Lo usa 1 servicio. 6 peticiones en los últimos 30 días. Alternativa: gemini-3.5-flash-lite.'],
       ]);
-      expect(avisos[0].explanation).toContain('Quítalos de «Modelos permitidos», en «IA de los clientes» antes de esa fecha.');
+      expect(avisos[0].explanation).toContain('Quítalos de «Modelos permitidos», en «IA de los clientes», antes de esa fecha.');
       // Quitar el modelo cierra su aviso y el del grupo se actualiza, sin avisar otra vez.
       setAllowedModels(['gemini-2.5-flash','gpt-4.1']);
       await cicloIaTick(hoy+DIA+200,async(p)=>p==='gemini'?[retirada]:p==='openai'?[anuncio('gpt-4.1'),anuncio('gpt-4.1-mini')]:[]);

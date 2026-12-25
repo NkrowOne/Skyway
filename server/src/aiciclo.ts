@@ -114,14 +114,15 @@ const diaEs = (iso: string) => iso.split('-').reverse().join('-');
 const enumerar = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}`);
 const cuantos = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
-/** Lo que publica el proveedor sobre uno o varios modelos, sin afirmar más de lo que dice. */
-function sucede(estado: AvisoCiclo['estado'], fecha: string | null, varios: boolean): string {
+/** El título de un aviso: `que` es el modelo, o «N modelos … que ofreces». No afirma más de lo que publica el proveedor. */
+function titulo(proveedor: string, estado: AvisoCiclo['estado'], fecha: string | null, que: string, varios = false): string {
+  // Si otro modelo responde en su lugar, el sujeto es el proveedor y la fecha no cambia qué hacer.
+  if (estado === 'redirigido') return `${proveedor} sustituye ${que}`;
   const dia = fecha ? diaEs(fecha) : null;
-  if (estado === 'retirado') return `${varios ? 'se han' : 'se ha'} retirado${dia ? ` el ${dia}` : ''}`;
-  if (estado === 'redirigido') return `${varios ? 'se sustituyen' : 'se sustituye'} por otro modelo${dia ? ` desde el ${dia}` : ''}`;
-  if (estado === 'heredado') return `${varios ? 'figuran como antiguos' : 'figura como antiguo'}`;
-  if (estado === 'fecha_minima' && dia) return `${varios ? 'se pueden' : 'se puede'} retirar a partir del ${dia}`;
-  return `${varios ? 'se retiran' : 'se retira'}${dia ? ` el ${dia}` : ' próximamente'}`;
+  if (estado === 'retirado') return `${que} ${varios ? 'se han' : 'se ha'} retirado${dia ? ` el ${dia}` : ''}`;
+  if (estado === 'heredado') return `${que} ${varios ? 'figuran como antiguos' : 'figura como antiguo'}`;
+  if (estado === 'fecha_minima' && dia) return `${que} ${varios ? 'se pueden' : 'se puede'} retirar a partir del ${dia}`;
+  return `${que} ${varios ? 'se retiran' : 'se retira'}${dia ? ` el ${dia}` : ' próximamente'}`;
 }
 
 /** Un modelo que solo está permitido, sin nadie detrás, no pide cambiar ningún programa: basta con dejar de ofrecerlo. */
@@ -193,7 +194,7 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
       const key = PREFIX + hash(JSON.stringify([m.provider, m.model, aviso.estado, aviso.fecha, severity]));
       keys.add(key);
       const alternativa = aviso.reemplazos.length ? ` Alternativa: ${enumerar(aviso.reemplazos)}.` : '';
-      fireAlert({ severity, type: 'ai_lifecycle', title: `${m.model} ${sucede(aviso.estado, aviso.fecha, false)}`,
+      fireAlert({ severity, type: 'ai_lifecycle', title: titulo(providerVendor(m.provider), aviso.estado, aviso.fecha, m.model),
         message: `${quienLoUsa(m)}${alternativa}`,
         explanation: `Antes de cambiarlo, comprueba el resultado y el precio. ${masInformacion(m.provider, !!fuente?.ok)}`,
         dedupeKey: key, repetirTrasMs: 7 * DAY });
@@ -205,11 +206,12 @@ export async function cicloIaTick(now=Date.now(), leer=leerFuenteCiclo): Promise
       const varios = items.length > 1;
       const fechas = new Set(items.map((i) => i.aviso.fecha));
       const cuandoLlegue = aviso.estado === 'anunciado' || aviso.estado === 'fecha_minima';
-      const hecho = sucede(aviso.estado, fechas.size === 1 ? aviso.fecha : null, varios);
+      const proveedor = providerVendor(m.provider);
+      const cuantosOfrecidos = aviso.estado === 'redirigido' ? `${items.length} modelos que ofreces` : `${items.length} modelos de ${proveedor} que ofreces`;
       fireAlert({ severity, type: 'ai_lifecycle',
-        title: varios ? `${items.length} modelos de ${providerVendor(m.provider)} que ofreces ${hecho}` : `${m.model} ${hecho}`,
+        title: titulo(proveedor, aviso.estado, fechas.size === 1 ? aviso.fecha : null, varios ? cuantosOfrecidos : m.model, varios),
         message: `${varios ? `${enumerar(items.map((i) => i.m.model))}. Nadie los usa.` : 'Está permitido y nadie lo usa.'}`,
-        explanation: `${varios ? 'Quítalos' : 'Quítalo'} de «Modelos permitidos», en «IA de los clientes»${cuandoLlegue ? ' antes de esa fecha' : ''}. ${masInformacion(m.provider, !!fuentes[m.provider]?.ok)}`,
+        explanation: `${varios ? 'Quítalos' : 'Quítalo'} de «Modelos permitidos», en «IA de los clientes»${cuandoLlegue ? ', antes de esa fecha' : ''}. ${masInformacion(m.provider, !!fuentes[m.provider]?.ok)}`,
         dedupeKey: key, repetirTrasMs: 7 * DAY });
     }
     // Solo se cierran las alertas propias cuando desaparece su condición (inventario o evidencia nueva).
