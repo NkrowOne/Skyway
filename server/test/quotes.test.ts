@@ -6,15 +6,16 @@
  */
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as brandmail from '../src/brandmail';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, getInvoice, initDb, insertApiToken, listSubscriptions, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { closeDb, createUser, getInvoice, initDb, insertApiToken, listSubscriptions, negocioAll, negocioGet, negocioRun, guardarCaptacionOportunidad, marcarCaptacionNoContactar } from '../src/db';
 import { savePortalSettings } from '../src/brandmail';
 import { generateCycleDraft } from '../src/routes/billing';
 import { getWorkspace } from '../src/db';
-import { QuoteActor, QuoteError, acceptQuote, commentQuote, getQuote, getQuoteByPublicToken, quotesTick, updateQuote } from '../src/quotes';
+import { QuoteActor, QuoteError, acceptQuote, commentQuote, createQuote, getQuote, getQuoteByPublicToken, registrarEnvio, quotesTick, updateQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -366,5 +367,34 @@ describe('enlace público y correo', () => {
   it('exige administrador', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/quotes' });
     expect(r.statusCode).toBe(401);
+  });
+});
+
+
+describe('recordatorios de propuestas', () => {
+  it('las propuestas retiradas no reciben recordatorio mientras que un presupuesto ordinario sigue su flujo', async () => {
+    const slug = 'ciclo-recordatorio';
+    guardarCaptacionOportunidad({ slug, id_fuente: null, nombre: 'Prueba', estado: 'presentada', datos: '{}' });
+    const base = { customerName: 'Prueba', title: 'Prueba', lines: [{ label: 'Prueba', qty: 1, unitCents: 1000, taxRate: 21 }] };
+    const retirada = createQuote({ ...base, email: 'retirada@example.test', propuestaSlug: slug }, 'prueba');
+    const normal = createQuote({ ...base, email: 'normal@example.test' }, 'prueba');
+    for (const q of [retirada, normal]) {
+      registrarEnvio(q, {}, 'prueba');
+      negocioRun('UPDATE quotes SET sent_at = ?, valid_until = ?, reminder_sent_at = NULL WHERE id = ?', Date.now() - 2 * 86_400_000, Date.now() + 60 * 60_000, q.id);
+    }
+    marcarCaptacionNoContactar(slug);
+    const salida = vi.spyOn(brandmail, 'sendBrandMail').mockResolvedValue({ ok: true });
+    const disponible = vi.spyOn(brandmail, 'canSendMail').mockReturnValue(true);
+    try {
+      await quotesTick();
+      const destinatarios = salida.mock.calls.map(([m]) => m.to);
+      expect(destinatarios).not.toContain('retirada@example.test');
+      expect(destinatarios).toContain('normal@example.test');
+      expect(getQuote(retirada.id)!.reminder_sent_at).toBeNull();
+      expect(getQuote(normal.id)!.reminder_sent_at).not.toBeNull();
+    } finally {
+      salida.mockRestore();
+      disponible.mockRestore();
+    }
   });
 });
