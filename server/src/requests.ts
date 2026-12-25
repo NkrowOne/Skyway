@@ -14,6 +14,7 @@ import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
 import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
+import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
 import { id as newId, safeParse } from './util';
 
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
@@ -203,6 +204,8 @@ export function solicitudDelCorreo(c: { asunto: string; de: string; dominioCompr
   // Con dos códigos no se sabe de cuál es. «Cambio hora» no es un código: no hay ninguna solicitud con él.
   if (suyas.length !== 1) return null;
   const r = suyas[0];
+  // Las nuevas solicitudes contextuales requieren revisión humana, no la automatización del correo.
+  if (esMetaCambioWeb(safeParse<unknown>(r.meta, {}))) return null;
   if (r.kind !== 'change' || (r.status !== 'new' && r.status !== 'in_progress') || c.recibidaAt - r.created_at > PLAZO_CORREOS_MS) return null;
   const de = c.de.trim().toLowerCase();
   const deLaCuenta = r.workspace_id ? getWorkspace(r.workspace_id)?.billing_email : null;
@@ -300,12 +303,14 @@ export function createRequest(input: {
   let meta = sanitizeMeta(input.meta, errors);
   const gestion = leerGestion(input.meta, externalId, input.kind);
   if (!gestion) leerGestion(meta, externalId, input.kind); // también tras normalizar nombres de meta
+  const cambioWeb = leerCambioWeb(input.meta, externalId, input.kind);
+  if (!cambioWeb) leerCambioWeb(meta, externalId, input.kind);
   const workspaceId = input.workspaceId ?? null;
   if (workspaceId && !getWorkspace(workspaceId)) errors.workspaceId = 'La cuenta no existe.';
   let userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
 
-  if (gestion) {
+  if (gestion || cambioWeb) {
     if (input.source !== 'portal') throw new QuoteError(403, 'forbidden', 'No tienes acceso a esta cuenta.');
     identidadGestion(workspaceId, input.gestionOwnerId);
   }
@@ -315,6 +320,13 @@ export function createRequest(input: {
       const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message);
       if (previa?.meta.gestionInternaVersion !== '1' || previa.meta.gestionInternaHuella !== huella) {
         throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    if (cambioWeb) {
+      const previa = getRequest(id);
+      const huella = huellaCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+      if (previa?.meta.cambioWebInternaVersion !== '1' || previa.meta.cambioWebInternaHuella !== huella) {
+        throw new QuoteError(409,'conflict','Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
       }
     }
     return id;
@@ -328,8 +340,14 @@ export function createRequest(input: {
     ({ name, company, phone, subject, email, meta } = preparada);
     userEmail = preparada.email;
   }
+  if (cambioWeb) {
+    const preparada = prepararCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+    ({name,company,phone,subject,email,meta}=preparada);
+    userEmail=preparada.email;
+  }
   const id = newId('req');
-  const referencia = input.referencia ?? null;
+  // Este circuito no genera una referencia consumible por el ejecutor del correo.
+  const referencia = cambioWeb ? null : input.referencia ?? null;
   const t = Date.now();
   try {
     negocioRun(
@@ -518,7 +536,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
-            .filter(([k]) => !k.startsWith('gestionInterna'))
+            .filter(([k]) => !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]

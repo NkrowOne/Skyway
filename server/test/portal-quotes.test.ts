@@ -14,6 +14,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, createQuote, getQuote, quoteAdminView, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { solicitudDelCorreo } from '../src/requests';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -298,5 +299,55 @@ describe('gestión contractual estructurada, solo revisión', () => {
     expect(v.status).toBe(200);
     expect(v.json.gestion).toMatchObject({estado:'pendiente_revision',solicitudVerificada:true,objetivo:'vigente',impacto:'sin_calcular',ejecutada:false,requiereConfirmacion:true});
     expect(getWorkspace(wsB.id)).toEqual(antes);
+  });
+});
+
+describe('solicitud contextual de cambio de contenido', () => {
+  const b=(n:number,id:string,tipo='servicio')=>({externalId:'cambio-web-'+n.toString(16).padStart(64,'0'),kind:'change',name:'Nombre enviado',email:'otro@cliente.test',subject:'Asunto enviado',
+    message:'Revisar el contenido.',workspaceId:wsB.id,userId:ownerB.id,meta:{cambioWebPortal:'contenido',objetivoTipo:tipo,objetivoId:id}});
+  const pedir=(body:unknown)=>call('POST','/api/portal/requests',portal(),body);
+  it('solo acepta recurso web propio y esquema cerrado; no abre una solicitud falsa',async()=>{
+    const propio=createProject('Propio cambio','propio-cambio',null,wsB.id);
+    const web=createService(propio.id,'Mi web','mi-web','image',{image:'nginx:1.27.0',port:80,domains:['ejemplo.test']});
+    const noWeb=createService(propio.id,'App interna','app-interna','image',{image:'nginx:1.27.0',port:80,domains:[]});
+    const ajena=createWorkspaceRow('Cuenta ajena cambios');
+    const proyecto=createProject('Ajena','ajena-cambio',null,ajena.id);
+    const ajeno=createService(proyecto.id,'Otra web','otra-web','image',{image:'nginx:1.27.0',port:80,domains:['otra.test']});
+    const base=b(100,web.id);
+    expect((await pedir({...base,workspaceId:undefined,userId:undefined})).status).toBe(403);
+    expect((await pedir({...base,userId:'usr_no'})).status).toBe(403);
+    for(const parcial of [{kind:'support'},{meta:{...base.meta,items:['x']}},{meta:{...base.meta,cambioWebPortal:'publicar'}},{externalId:'web-12345678'},{meta:{' cambioWebPortal ':'contenido',objetivoTipo:'servicio',objetivoId:web.id}}]){
+      expect((await pedir({...base,...parcial})).status).toBe(400);
+    }
+    expect((await pedir(b(101,ajeno.id))).status).toBe(409);
+    expect((await pedir(b(102,noWeb.id))).status).toBe(409);
+    const ok=await pedir(base);
+    expect(ok.status).toBe(200);
+    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
+    expect((await pedir({...base,message:'Otra petición'})).status).toBe(409);
+    expect(negocioGet("SELECT email, subject, referencia FROM requests WHERE id=?",ok.json.id)).toMatchObject({email:ownerB.email,subject:'Contenido web: Mi web · ejemplo.test',referencia:null});
+    // Ni siquiera una referencia añadida después autoriza derivación automática por correo.
+    negocioRun("UPDATE requests SET referencia='CAMBIO-ABCD' WHERE id=?",ok.json.id);
+    expect(solicitudDelCorreo({asunto:'CAMBIO-ABCD',de:ownerB.email,dominioComprobado:true,recibidaAt:Date.now()})).toBeNull();
+    const admin=getUserByEmail('admin@test.local')!;
+    const cred=API_TOKEN_PREFIX+randomToken(24);
+    insertApiToken({user_id:admin.id,name:'cambio test',token_hash:hashApiToken(cred),prefix:cred.slice(0,12),expires_at:null});
+    const v=await call('GET','/api/requests/'+ok.json.id,{authorization:'Bearer '+cred});
+    expect(v.json.cambioWeb).toMatchObject({solicitudVerificada:true,objetivo:'vigente',tipo:'servicio',id:web.id,ejecutada:false,requiereAprobacion:true});
+  });
+  it('encargo propio no cancelado, no uno ajeno/desaparecido; nunca crea presupuesto nuevo ni publicación',async()=>{
+    const ajena=createWorkspaceRow('Cuenta ajena encargos');
+    const q=(ws:WorkspaceRow)=>createQuote({workspaceId:ws.id,customerName:ws.name,email:'fixture@cliente.test',title:'Fixture',lines:[{label:'L',qty:1,unitCents:1,taxRate:21,period:'once'}]},'admin');
+    const propio=q(wsB), otro=q(ajena), ahora=Date.now();
+    negocioRun("INSERT INTO encargos_web(id,quote_id,titulo,tipo,created_at,updated_at) VALUES ('enc_test_propio',?,'Web propia','web',?,?)",propio.id,ahora,ahora);
+    negocioRun("INSERT INTO encargos_web(id,quote_id,titulo,tipo,created_at,updated_at) VALUES ('enc_test_ajeno',?,'Web otra','web',?,?)",otro.id,ahora,ahora);
+    const base=b(103,'enc_test_propio','encargo');
+    expect((await pedir(b(104,'enc_test_ajeno','encargo'))).status).toBe(409);
+    const ok=await pedir(base);expect(ok.status).toBe(200);
+    expect(negocioGet("SELECT subject, quote_id FROM requests WHERE id=?",ok.json.id)).toMatchObject({subject:'Contenido web: Web propia',quote_id:null});
+    expect(negocioGet("SELECT etapa FROM encargos_web WHERE id='enc_test_propio'")).toMatchObject({etapa:'ficha'});
+    negocioRun("UPDATE encargos_web SET etapa='cancelado' WHERE id='enc_test_propio'");
+    expect((await pedir(b(105,'enc_test_propio','encargo'))).status).toBe(409);
+    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
   });
 });
