@@ -18,8 +18,8 @@
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
-import { Permiso, casilla, permisoTarjeta, permisosCuota, tarjetaActiva } from './tarjetaguardada';
-import { conClausulasDeRenovacion } from './condicionesrenovacion';
+import { Permiso, casilla, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
+import { clausulaDeCobro, conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -502,8 +502,8 @@ export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
   const int = (v: unknown, min: number, max: number, def: number): number =>
     typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : def;
-  const { cardRenewal, monthlyAutopay } = getBillingAutomation();
-  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, cardRenewal, monthlyAutopay);
+  const { cardRenewal } = getBillingAutomation();
+  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, cardRenewal);
   return {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
@@ -1169,8 +1169,36 @@ function cuotaTrasPagar(ws: WorkspaceRow, q: QuoteRow | null | undefined, c: Quo
   return { monthlyBaseCents: (base?.monthlyBaseCents ?? 0) + nueva, precios: { ...base?.precios, ...(plan ? { [`plan:${plan.id}`]: plan.price_cents } : {}) } };
 }
 
-/** La casilla para quien paga esa factura; null si ya tiene una tarjeta guardada o no renueva nada cada año. */
+/**
+ * El presupuesto con el que la cuenta ya autorizó guardar la tarjeta al pagar, o null si hace falta la casilla.
+ * El permiso cubre todo lo que se cobra a la cuenta: si algo se contrató sin esa cláusula, o si el cliente
+ * ha quitado una tarjeta después de aceptarla, se le pregunta.
+ */
+function cobroAceptado(ws: WorkspaceRow): { numero: string; clausula: string } | null {
+  const conCuotas = negocioAll<QuoteRow>("SELECT * FROM quotes WHERE workspace_id = ? AND status = 'accepted' ORDER BY accepted_at", ws.id)
+    .map((q) => ({ q, c: acceptedContent(q) }))
+    .filter(({ c }) => !!c.planId || c.lines.some((l) => l.period !== 'once'));
+  if (conCuotas.length === 0) return null;
+  const clausulas = conCuotas.map(({ c }) => clausulaDeCobro(c.terms));
+  if (clausulas.includes(null)) return null;
+  const desde = conCuotas[0].q.accepted_at ?? 0;
+  const ultimo = conCuotas[conCuotas.length - 1].q;
+  if (ws.plan_id && !conCuotas.some(({ c }) => c.planId)) return null;
+  if (negocioGet("SELECT 1 FROM workspace_subscriptions WHERE workspace_id = ? AND status <> 'cancelled' AND created_at < ?", ws.id, desde)) return null;
+  if (quitadaDesde(ws.id, ultimo.accepted_at ?? 0)) return null;
+  return { numero: ultimo.number, clausula: clausulas[clausulas.length - 1]! };
+}
+
+/** Lo que autoriza quien paga esa factura: con la casilla o, si ya lo aceptó con su presupuesto, sin ella. */
 export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
+  const permiso = permisoAlPagar(inv);
+  const ws = permiso && getWorkspace(inv.workspace_id);
+  const aceptado = ws ? cobroAceptado(ws) : null;
+  return permiso && aceptado ? permisoAceptado(permiso, aceptado.numero, aceptado.clausula) : permiso;
+}
+
+/** null si ya tiene una tarjeta guardada o no hay nada que cobrar cada mes o cada año. */
+function permisoAlPagar(inv: InvoiceRow): Permiso | null {
   const ws = getWorkspace(inv.workspace_id);
   if (!ws || tarjetaActiva(ws.id)) return null;
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);

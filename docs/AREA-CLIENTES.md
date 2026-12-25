@@ -507,7 +507,7 @@ Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 
 ### Tarjeta guardada para las renovaciones anuales
 
-Voluntaria y apagada de fábrica (Contabilidad → Ajustes → «Cobrar las
+Apagada de fábrica (Contabilidad → Ajustes → «Cobrar las
 renovaciones con la tarjeta guardada», `cardRenewal`). Cómo se avisa y se cobra,
 en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
 
@@ -518,6 +518,9 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   al año al precio de hoy, sin IVA. Los textos son de Legal: `title` es la
   frase entera de la casilla y `text`, las palabras de esa frase que la web enlaza a
   `/condiciones-cobro`, en otra pestaña. Sin marcar, y se puede pagar sin ella.
+- **Sin casilla** (`accepted: true`): el presupuesto aceptado ya lleva la cláusula del cobro
+  automático. La web enseña `title` junto al botón, como aviso, y envía la misma `version` en un
+  campo oculto. Una web anterior no conoce el campo y enseña una casilla sin marcar.
 - **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
   `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
   card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.

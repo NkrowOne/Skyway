@@ -69,7 +69,7 @@ import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
-import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
+import { Permiso, QuienPermite, apuntarPermiso, guardadaAlPagar, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -756,6 +756,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
           ? textoCobroRetirado(inv, retirado, dinero(pendiente), vencimiento, transferencia ? 'transferencia' : tarjeta ? 'tarjeta' : null)
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
+              opts.pago && guardadaAlPagar(inv.id) ? 'La tarjeta se ha guardado para los próximos cobros. Puedes eliminarla desde el Área de clientes.' : '',
               sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
                 ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No es necesaria ninguna gestión.`

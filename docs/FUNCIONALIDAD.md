@@ -4995,7 +4995,10 @@ Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
 `billing.cardRenewal`, apagado de fábrica; pide correo saliente, Stripe y un buzón de clientes conectado.
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
-1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
+1. **Permiso.** Lo da al aceptar un presupuesto con la cláusula «Cobro automático» y pagarlo con
+   tarjeta (Eduardo, 25-12-2026): junto al botón se le avisa de que se guardará, sin casilla. Si algo de la
+   cuenta se contrató sin esa cláusula, o si ha quitado una tarjeta después de aceptarla, se le pregunta con
+   la casilla (`cobroAceptado`, en `quotes.ts`), como en su Área. La domiciliación lleva siempre su orden SEPA. En
    `tarjetas_guardadas` quedan el texto exacto, su versión y la de las condiciones que enlaza
    (`CONDICIONES_COBRO`; su texto, en la web, `/condiciones-cobro`: tiene que estar publicada
    antes de activar el ajuste, y si cambia se sube la versión en los dos sitios), la fecha, la IP y la
