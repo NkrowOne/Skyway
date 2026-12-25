@@ -44,8 +44,9 @@ async function fetchDoble(entrada: string | URL | Request, init: RequestInit = {
   return json({ success: true, errorCode: 0, responseData: { name: p.domain, contactOwner: { email: 'ana@correo.test', verificationstatus: estado } } });
 }
 
-function dominio(registrador: 'cloudflare' | 'dondominio', campos: { correo?: string | null; antiguedad?: number } = {}): string {
-  const ws = createWorkspaceRow(`Cuenta ${++n}`);
+function dominio(registrador: 'cloudflare' | 'dondominio', campos: { correo?: string | null; antiguedad?: number; ws?: string } = {}): string {
+  n++;
+  const ws = campos.ws ? { id: campos.ws } : createWorkspaceRow(`Cuenta ${n}`);
   updateWorkspace(ws.id, { billing_email: campos.correo === undefined ? 'ana@correo.test' : campos.correo } as never);
   const nombre = `negocio${n}.${registrador === 'cloudflare' ? 'com' : 'es'}`;
   const alta = ahora - (campos.antiguedad ?? 0);
@@ -106,6 +107,19 @@ describe('Dondominio', () => {
     for (let i = 0; i < 6; i++) await pasar(DAY);
     expect(correos()).toHaveLength(3);
     expect(falso.admin).toHaveLength(1);
+  });
+
+  it.each(['dondominio', 'cloudflare'] as const)('varios dominios de una cuenta en %s van en un solo correo; los de otra, aparte', async (registrador) => {
+    const ws = createWorkspaceRow('Cuenta con varios').id;
+    const suyos = [dominio(registrador, { ws }), dominio(registrador, { ws })];
+    const otro = dominio(registrador);
+    await pasar(0);
+    expect(correos()).toHaveLength(2);
+    expect(correos()[0].details![0]).toEqual({ label: 'Dominios', value: suyos.join(', ') });
+    expect(correos()[1].details![0]).toEqual({ label: 'Dominio', value: otro });
+    expect(JSON.stringify(correos()[0])).not.toContain(otro);
+    for (let i = 0; i < 7; i++) await pasar(DAY);
+    expect(correos()).toHaveLength(4);
   });
 
   it('al confirmarlo se deja de escribir y consta', async () => {
@@ -170,7 +184,7 @@ describe('Cloudflare', () => {
     dominio('cloudflare');
     for (let i = 0; i < 20; i++) await pasar(i ? DAY : 0);
     expect(correos()).toHaveLength(2);
-    expect(correos()[1].paragraphs[1]).toContain('Si ya lo has confirmado');
+    expect(correos()[1].paragraphs.join(' ')).toContain('Si ya has confirmado esa dirección');
     expect(correos()[0].paragraphs.join(' ')).toContain('15 días');
     expect(falso.admin).toEqual([]);
   });

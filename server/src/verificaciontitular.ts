@@ -56,73 +56,101 @@ const destino = (f: Fila) => (f.workspace_id ? { type: 'workspace', id: f.worksp
 const claveAviso = (f: Fila): string => `verificacion-dominio:${f.dominio}:titular`;
 const nombreDe = (f: Fila): string => (f.registrador === 'cloudflare' ? 'Cloudflare' : 'Dondominio');
 
-interface AvisoCliente {
+type Tipo = 'primero' | 'recordatorio' | 'suspendido';
+
+/** Lo que hay que decirle al cliente sobre un dominio. Los iguales de una cuenta van en un solo correo. */
+interface Aviso {
+  tipo: Tipo;
+  /** El registrador ha aceptado repetir su mensaje. */
+  reenviado: boolean;
+  /** La dirección que debe confirmar, si se sabe. */
+  correo: string | null;
+}
+
+/** Qué ha resultado de mirar un dominio: su estado, el aviso que toca y lo que pueda necesitar la administración. */
+interface Revision {
+  estado: Estado;
+  aviso?: Aviso;
+  /** Título y párrafos, sabiendo ya si el cliente ha quedado avisado. */
+  administracion?: (avisado: boolean) => [string, string[]] | null;
+}
+
+interface TextoAviso {
   asunto: string;
   titulo: string;
   entradilla: string;
   parrafos: string[];
-  correoTitular?: string | null;
 }
 
-const COMO_RECONOCERLO = (dominio: string): string =>
-  `El mensaje auténtico nombra ${dominio} y solo pide confirmar tu dirección de correo. **Si te pide una contraseña, los datos de tu tarjeta o un pago, no es auténtico:** no pulses nada y contesta a este correo.`;
+const enLista = (d: string[]): string => (d.length < 2 ? (d[0] ?? '') : `${d.slice(0, -1).join(', ')} y ${d[d.length - 1]}`);
 
-function pedirConfirmacion(f: Fila, o: { recordatorio: boolean; reenviado: boolean; correo: string | null }): AvisoCliente {
-  const quien = nombreDe(f);
-  const cf = f.registrador === 'cloudflare';
-  const pide = `${quien}, la empresa donde está registrado ${f.dominio}, te pide que confirmes tu dirección de correo como titular. Lo hace en un mensaje suyo, que puede llegar en inglés.`;
+const comoReconocerlo = (dominios: string[]): string =>
+  `El mensaje auténtico ${dominios.length > 1 ? 'nombra uno de tus dominios' : `nombra ${dominios[0]}`} y solo pide confirmar tu dirección de correo. **Si te pide una contraseña, los datos de tu tarjeta o un pago, no es auténtico:** no pulses nada y contesta a este correo.`;
+
+const SIN_ENCONTRARLO = 'Mira también en la carpeta de correo no deseado. Si no lo encuentras, contesta a este correo.';
+
+function pedirConfirmacion(cloudflare: boolean, quien: string, dominios: string[], a: Aviso): TextoAviso {
+  const varios = dominios.length > 1;
+  const cuales = varios ? 'tus dominios' : dominios[0];
+  const recordatorio = a.tipo === 'recordatorio';
+  const consecuencia = varios ? 'los dominios pueden quedar suspendidos' : 'el dominio puede quedar suspendido';
   return {
-    asunto: o.recordatorio ? `Recordatorio: confirma el correo de ${f.dominio}` : `Confirma el correo de ${f.dominio}`,
-    titulo: 'Confirma el correo de tu dominio',
+    asunto: recordatorio ? `Recordatorio: confirma el correo de ${cuales}` : `Confirma el correo de ${cuales}`,
+    titulo: varios ? 'Confirma el correo de tus dominios' : 'Confirma el correo de tu dominio',
     entradilla: `Busca el mensaje de ${quien} y pulsa su enlace.`,
     parrafos: [
-      // De Cloudflare no se sabe si ya lo ha hecho; de Dondominio, sí.
-      o.recordatorio && cf ? `${pide} Si ya lo has confirmado, no tienes que hacer nada más.` : pide,
-      `**Busca ese mensaje y pulsa su enlace de confirmación.** ${o.reenviado ? `Hemos pedido a ${quien} que te lo envíe de nuevo. ` : ''}Mira también en la carpeta de correo no deseado.`,
-      COMO_RECONOCERLO(f.dominio),
-      o.recordatorio
-        ? 'Si no lo confirmas, el dominio puede quedar suspendido y tu web y tu correo dejarán de funcionar.'
-        : `Confírmalo en un plazo de ${PLAZO_DIAS} días: si no, el dominio puede quedar suspendido y tu web y tu correo dejarán de funcionar.`,
+      `**Busca el mensaje de ${quien} y pulsa su enlace de confirmación.** ${a.reenviado ? `Hemos pedido a ${quien} que te lo envíe de nuevo. ` : ''}${SIN_ENCONTRARLO}`,
+      recordatorio
+        ? `Si no lo confirmas, ${consecuencia} y tu web y tu correo dejarán de funcionar.`
+        : `Confírmalo en un plazo de ${PLAZO_DIAS} días: si no, ${consecuencia} y tu web y tu correo dejarán de funcionar.`,
+      `${quien} es la empresa donde ${varios ? `están registrados ${enLista(dominios)}` : `está registrado ${dominios[0]}`}. Pide al titular que confirme su dirección de correo, y su mensaje puede llegar en inglés.`,
+      // Cloudflare no dice si ya está hecho ni si hacía falta.
+      ...(cloudflare ? ['Si ya has confirmado esa dirección, ahora o con otro dominio, no tienes que hacer nada más.'] : []),
+      comoReconocerlo(dominios),
     ],
-    correoTitular: o.correo,
   };
 }
 
-function avisoSuspendido(f: Fila): AvisoCliente {
+function avisoSuspendido(quien: string, dominios: string[]): TextoAviso {
+  const varios = dominios.length > 1;
   return {
-    asunto: `${f.dominio} puede estar suspendido`,
-    titulo: 'Tu dominio puede estar suspendido',
-    entradilla: 'Confirma tu correo para que vuelva a funcionar.',
+    asunto: varios ? 'Tus dominios pueden estar suspendidos' : `${dominios[0]} puede estar suspendido`,
+    titulo: varios ? 'Tus dominios pueden estar suspendidos' : 'Tu dominio puede estar suspendido',
+    entradilla: 'Confirma tu correo para que tu web vuelva a funcionar.',
     parrafos: [
-      `${f.dominio} ha dejado de usar sus servidores DNS. Suele ocurrir cuando ${nombreDe(f)}, la empresa donde está registrado, no ha recibido la confirmación del correo del titular. Mientras tanto, tu web y tu correo pueden no funcionar.`,
-      `**Busca el mensaje de ${nombreDe(f)} y pulsa su enlace de confirmación.** Puede estar en inglés o en la carpeta de correo no deseado. Al confirmarlo, el dominio se recupera automáticamente.`,
-      COMO_RECONOCERLO(f.dominio),
+      `**Busca el mensaje de ${quien} y pulsa su enlace de confirmación.** Puede estar en inglés o en la carpeta de correo no deseado. Al confirmarlo, ${varios ? 'los dominios se recuperan' : 'el dominio se recupera'} automáticamente.`,
+      `${enLista(dominios)} ${varios ? 'han dejado de usar sus' : 'ha dejado de usar sus'} servidores DNS. Suele ocurrir cuando ${quien}, la empresa donde ${varios ? 'están registrados' : 'está registrado'}, no ha recibido la confirmación del correo del titular. Mientras tanto, tu web y tu correo pueden no funcionar.`,
+      comoReconocerlo(dominios),
       'Si no encuentras el mensaje o ya lo habías confirmado, contesta a este correo. Ya lo estamos revisando.',
     ],
   };
 }
 
 /** `false` si no ha salido: no hay a quién escribir o ha fallado el envío. */
-async function escribirAlCliente(f: Fila, a: AvisoCliente): Promise<boolean> {
+async function escribirAlCliente(filas: Fila[], a: Aviso): Promise<boolean> {
+  const [f] = filas;
   // De una cuenta suprimida solo se guarda el correo para la caducidad: lo gestiona una persona.
   const ws = f.workspace_id && !f.titular_correo ? getWorkspace(f.workspace_id) : undefined;
   if (!ws) return false;
   const { correo } = await direccionDeAviso(ws);
   if (!correo) return false;
+  const dominios = filas.map((x) => x.dominio);
+  const t = a.tipo === 'suspendido' ? avisoSuspendido(nombreDe(f), dominios) : pedirConfirmacion(f.registrador === 'cloudflare', nombreDe(f), dominios, a);
   const r = await sendBrandMail({
     to: correo,
-    subject: a.asunto,
+    subject: t.asunto,
     label: 'Dominio',
-    preheader: a.entradilla,
-    heading: a.titulo,
-    paragraphs: [saludoCorreo(ws.contact_name?.trim() || ws.name), ...a.parrafos],
-    details: [{ label: 'Dominio', value: f.dominio }, ...(a.correoTitular ? [{ label: 'Correo que debes confirmar', value: a.correoTitular }] : [])],
+    preheader: t.entradilla,
+    heading: t.titulo,
+    paragraphs: [saludoCorreo(ws.contact_name?.trim() || ws.name), ...t.parrafos],
+    details: [
+      { label: dominios.length > 1 ? 'Dominios' : 'Dominio', value: dominios.join(', ') },
+      ...(a.correo ? [{ label: 'Correo que debes confirmar', value: a.correo }] : []),
+    ],
     kind: 'domain_verification',
     workspaceId: ws.id,
   });
-  if (!r.ok) return false;
-  auditSystem('domain_verification_notice_sent', f.dominio, destino(f));
-  return true;
+  return r.ok;
 }
 
 async function avisarAdministracion(f: Fila, ahora: number, titulo: string, parrafos: string[]): Promise<void> {
@@ -143,34 +171,30 @@ async function avisarAdministracion(f: Fila, ahora: number, titulo: string, parr
   });
 }
 
-/** Un aviso más al cliente, apuntado solo si ha salido: si no, se repite en la comprobación siguiente. */
-async function avisarCliente(f: Fila, ahora: number, a: AvisoCliente): Promise<boolean> {
-  if (!(await escribirAlCliente(f, a))) return false;
-  negocioRun('UPDATE registros_dominio SET verif_avisos = verif_avisos + 1, verif_aviso_at = ? WHERE id = ?', ahora, f.id);
-  return true;
-}
-
-async function atenderDondominio(f: Fila, ahora: number): Promise<Estado> {
+async function mirarDondominio(f: Fila, ahora: number): Promise<Revision> {
   const { estado, correo } = await verificacionTitular(f.dominio);
-  if (estado === null) return 'sin_dato';
-  if (estado === 'verified') return 'confirmado';
-  if (estado === 'notapplicable') return 'no_aplica';
+  if (estado === null) return { estado: 'sin_dato' };
+  if (estado === 'verified') return { estado: 'confirmado' };
+  if (estado === 'notapplicable') return { estado: 'no_aplica' };
   const fallida = estado === 'failed';
   const toca = f.verif_avisos < MAX_AVISOS && (f.verif_aviso_at === null || ahora - f.verif_aviso_at >= ENTRE_AVISOS_MS);
-  let sinAvisar = false;
-  if (toca) {
-    // El primer mensaje lo acaba de enviar Dondominio: solo se repite si caducó o si es un recordatorio.
-    const reenviado = (fallida || f.verif_avisos > 0) && (await reenviarVerificacionTitular(f.dominio).then(() => true, () => false));
-    sinAvisar = !(await avisarCliente(f, ahora, pedirConfirmacion(f, { recordatorio: f.verif_avisos > 0, reenviado, correo })));
-  }
+  // El primer mensaje lo acaba de enviar Dondominio: solo se repite si caducó o si es un recordatorio.
+  const reenviado = toca && (fallida || f.verif_avisos > 0) && (await reenviarVerificacionTitular(f.dominio).then(() => true, () => false));
   const agotados = !toca && f.verif_avisos >= MAX_AVISOS && ahora - (f.verif_aviso_at ?? 0) >= ENTRE_AVISOS_MS;
-  if (fallida || sinAvisar || agotados) {
-    await avisarAdministracion(f, ahora, 'Correo del titular sin confirmar', [
-      fallida ? 'Dondominio da por caducada la confirmación del correo del titular y puede suspender el dominio.' : 'El titular no ha confirmado su correo y Dondominio puede suspender el dominio.',
-      sinAvisar ? 'No se ha podido avisar al cliente por correo: revisa su dirección y llámale.' : 'El cliente ya está avisado por correo. Llámale para que busque el mensaje de Dondominio y comprueba que su dirección es correcta.',
-    ]);
-  }
-  return fallida ? 'fallida' : 'pendiente';
+  return {
+    estado: fallida ? 'fallida' : 'pendiente',
+    aviso: toca ? { tipo: f.verif_avisos > 0 ? 'recordatorio' : 'primero', reenviado, correo } : undefined,
+    administracion: (avisado) =>
+      !fallida && avisado && !agotados
+        ? null
+        : [
+            'Correo del titular sin confirmar',
+            [
+              fallida ? 'Dondominio da por caducada la confirmación del correo del titular y puede suspender el dominio.' : 'El titular no ha confirmado su correo y Dondominio puede suspender el dominio.',
+              avisado ? 'El cliente ya está avisado por correo. Llámale para que busque el mensaje de Dondominio y comprueba que su dirección es correcta.' : 'No se ha podido avisar al cliente por correo: revisa su dirección y llámale.',
+            ],
+          ],
+  };
 }
 
 /** ¿Ha dejado el dominio de usar los servidores de su zona? `null` si no se puede saber. */
@@ -183,34 +207,53 @@ async function sinSusServidores(dominio: string): Promise<boolean | null> {
   return !usaServidores(actuales, suyos);
 }
 
-async function atenderCloudflare(f: Fila, ahora: number): Promise<Estado> {
+async function mirarCloudflare(f: Fila, ahora: number): Promise<Revision> {
   const edad = ahora - f.created_at;
   // Un dominio recién registrado tarda en propagarse: hasta el segundo día no se mira su DNS.
   const fuera = edad < 2 * DAY ? false : await sinSusServidores(f.dominio);
-  if (fuera === null) return f.verif_estado ?? 'sin_dato';
+  if (fuera === null) return { estado: f.verif_estado ?? 'sin_dato' };
   if (fuera) {
-    if (f.verif_estado !== 'dudoso' && f.verif_estado !== 'suspendido') return 'dudoso';
-    let avisado = true;
-    if (f.verif_estado === 'dudoso') {
-      auditSystem('domain_verification_suspended', f.dominio, destino(f));
-      avisado = await escribirAlCliente(f, avisoSuspendido(f));
-    }
-    await avisarAdministracion(f, ahora, 'Dominio sin sus servidores DNS', [
-      'El dominio no usa los servidores DNS de su zona. Cloudflare los cambia cuando el titular no confirma su correo en 15 días.',
-      'Comprueba su estado en Cloudflare, en «Registrar», y llama al cliente para que confirme su correo.',
-      ...(avisado ? [] : ['No se ha podido avisar al cliente por correo.']),
-    ]);
-    return 'suspendido';
+    if (f.verif_estado !== 'dudoso' && f.verif_estado !== 'suspendido') return { estado: 'dudoso' };
+    return {
+      estado: 'suspendido',
+      aviso: f.verif_estado === 'dudoso' ? { tipo: 'suspendido', reenviado: false, correo: null } : undefined,
+      administracion: (avisado) => [
+        'Dominio sin sus servidores DNS',
+        [
+          'El dominio no usa los servidores DNS de su zona. Cloudflare los cambia cuando el titular no confirma su correo en 15 días.',
+          'Comprueba su estado en Cloudflare, en «Registrar», y llama al cliente para que confirme su correo.',
+          ...(avisado ? [] : ['No se ha podido avisar al cliente por correo.']),
+        ],
+      ],
+    };
   }
-  const enPlazo = edad < PLAZO_DIAS * DAY;
   const toca = f.verif_avisos === 0 || (f.verif_avisos === 1 && ahora - (f.verif_aviso_at ?? 0) >= RECORDATORIO_CLOUDFLARE_MS);
-  if (enPlazo && toca) {
-    const salio = await avisarCliente(f, ahora, pedirConfirmacion(f, { recordatorio: f.verif_avisos > 0, reenviado: false, correo: null }));
-    if (!salio) {
-      await avisarAdministracion(f, ahora, 'Aviso al titular sin enviar', ['Cloudflare pide al titular que confirme su correo y no se ha podido avisar al cliente. Revisa su dirección y llámale.']);
-    }
+  if (edad >= PLAZO_DIAS * DAY || !toca) return { estado: 'sin_dato' };
+  return {
+    estado: 'sin_dato',
+    aviso: { tipo: f.verif_avisos > 0 ? 'recordatorio' : 'primero', reenviado: false, correo: null },
+    administracion: (avisado) => (avisado ? null : ['Aviso al titular sin enviar', ['Cloudflare pide al titular que confirme su correo y no se ha podido avisar al cliente. Revisa su dirección y llámale.']]),
+  };
+}
+
+/** Guarda lo que se ha visto. Un aviso cuenta solo si ha salido: si no, se repite en la comprobación siguiente. */
+async function guardar(f: Fila, r: Revision, avisado: boolean, ahora: number): Promise<void> {
+  if (r.aviso && avisado) {
+    auditSystem('domain_verification_notice_sent', f.dominio, destino(f));
+    if (r.aviso.tipo !== 'suspendido') negocioRun('UPDATE registros_dominio SET verif_avisos = verif_avisos + 1, verif_aviso_at = ? WHERE id = ?', ahora, f.id);
   }
-  return 'sin_dato';
+  if (r.estado === 'suspendido' && f.verif_estado !== 'suspendido') auditSystem('domain_verification_suspended', f.dominio, destino(f));
+  if (r.estado === 'confirmado' && (f.verif_estado === 'pendiente' || f.verif_estado === 'fallida')) auditSystem('domain_verification_done', f.dominio, destino(f));
+  negocioRun('UPDATE registros_dominio SET verif_estado = ?, verif_at = ? WHERE id = ?', r.estado, ahora, f.id);
+  const confirmado = r.estado === 'confirmado' || r.estado === 'no_aplica';
+  if (confirmado || (f.verif_estado === 'suspendido' && r.estado === 'sin_dato')) {
+    resolveAlertsByDedupe(claveAviso(f));
+    negocioRun('UPDATE registros_dominio SET verif_admin_at = NULL WHERE id = ?', f.id);
+  }
+  // Si más adelante cambia el correo del titular, la petición nueva empieza sus avisos desde cero.
+  if (confirmado) negocioRun('UPDATE registros_dominio SET verif_avisos = 0, verif_aviso_at = NULL WHERE id = ?', f.id);
+  const interno = r.administracion?.(avisado);
+  if (interno) await avisarAdministracion(f, ahora, ...interno);
 }
 
 /** El primer día se mira cada hora, porque la petición puede tardar en constar; una duda, también. */
@@ -230,22 +273,24 @@ export async function verificacionTitularTick(ahora: number): Promise<void> {
         ORDER BY verif_at, created_at`,
       ahora,
     );
+    /** Los que comparten cuenta, registrador y aviso, juntos: el cliente recibe un solo correo con la lista. */
+    const grupos = new Map<string, { f: Fila; r: Revision }[]>();
     for (const f of filas) {
       if (f.verif_at !== null && ahora - f.verif_at < espera(f, ahora)) continue;
       try {
-        const estado = f.registrador === 'cloudflare' ? await atenderCloudflare(f, ahora) : await atenderDondominio(f, ahora);
-        const resuelto = estado === 'confirmado' || estado === 'no_aplica' || (f.verif_estado === 'suspendido' && estado === 'sin_dato');
-        if (resuelto) resolveAlertsByDedupe(claveAviso(f));
-        if (estado === 'confirmado' && (f.verif_estado === 'pendiente' || f.verif_estado === 'fallida')) auditSystem('domain_verification_done', f.dominio, destino(f));
-        negocioRun('UPDATE registros_dominio SET verif_estado = ?, verif_at = ? WHERE id = ?', estado, ahora, f.id);
-        // Si más adelante cambia el correo del titular, la petición nueva empieza sus avisos desde cero.
-        if (resuelto) negocioRun('UPDATE registros_dominio SET verif_admin_at = NULL WHERE id = ?', f.id);
-        if (resuelto && f.registrador !== 'cloudflare') negocioRun('UPDATE registros_dominio SET verif_avisos = 0, verif_aviso_at = NULL WHERE id = ?', f.id);
+        const r = f.registrador === 'cloudflare' ? await mirarCloudflare(f, ahora) : await mirarDondominio(f, ahora);
+        const clave = r.aviso ? JSON.stringify([f.workspace_id ?? f.id, f.registrador, r.aviso]) : f.id;
+        grupos.set(clave, [...(grupos.get(clave) ?? []), { f, r }]);
       } catch (err) {
         // Se conserva lo último que se supo. Tras un corte se repite en una hora; el acceso al registrador ya lo vigilan el saldo y las conexiones.
         const enUnaHora = err instanceof RegistradorError && err.code === 'red';
         negocioRun('UPDATE registros_dominio SET verif_at = ? WHERE id = ?', enUnaHora ? ahora - espera(f, ahora) + HORA : ahora, f.id);
       }
+    }
+    for (const grupo of grupos.values()) {
+      const { aviso } = grupo[0].r;
+      const avisado = !aviso || (await escribirAlCliente(grupo.map((x) => x.f), aviso).catch(() => false));
+      for (const { f, r } of grupo) await guardar(f, r, avisado, ahora);
     }
   } catch {
     // La base puede estar cerrándose: se repite en el ciclo siguiente.

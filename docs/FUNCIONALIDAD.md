@@ -4884,7 +4884,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     después cada día. Mientras falte, el cliente recibe hasta tres avisos, separados
     cuatro días, y desde el segundo se pide a Dondominio que repita su mensaje
     (`domain/resendverificationmail`). Con la confirmación caducada o tras el tercer
-    aviso, se avisa a la administración cada semana. Si consta como confirmado o no
+    aviso, se avisa a la administración cada semana. Los dominios de una cuenta que piden
+    el mismo aviso a la vez van en un solo correo. Si consta como confirmado o no
     aplica, no se escribe a nadie. La API de Cloudflare no da ese estado: el cliente
     recibe un aviso al registrar el dominio y otro a los siete días, y cada día se
     comprueba que el dominio conserva sus servidores DNS, porque Cloudflare los
