@@ -118,6 +118,24 @@ describe('correo de aceptación', () => {
     );
     expect(m.paragraphs.join(' ')).toMatch(/adjuntamos el presupuesto aceptado en PDF/);
     expect(m.paragraphs.join(' ')).toMatch(/versiones de los documentos/);
+    // Sin texto guardado (versión puesta a mano) no hay copia que adjuntar.
+    expect(m.paragraphs.join(' ')).not.toMatch(/copia en PDF/);
+  });
+
+  it('con el texto de la web guardado, adjunta una copia de lo aceptado', async () => {
+    negocioRun(
+      "INSERT INTO textos_legales (documento, version, huella, texto, url, at, cuerpo) VALUES ('encargo', '1', ?, 't', 'u', 0, ?)",
+      'a'.repeat(64),
+      '## 1. Objeto\n\nNubimio trata los datos por cuenta del Cliente.\n\n- Correo\n- Web',
+    );
+    const q = await presupuestoEnviado('copia@cliente.test');
+    await aceptar(q);
+    const m = await esperarCorreo('copia@cliente.test');
+    const copia = m.attachments?.find((a) => a.filename === `condiciones-aceptadas-${q.number}.pdf`);
+    expect(copia, 'la copia de las condiciones va adjunta').toBeTruthy();
+    expect(copia!.content.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(m.paragraphs.join(' ')).toMatch(/Te adjuntamos una copia en PDF/);
+    negocioRun('DELETE FROM textos_legales');
   });
 
   describe('un solo correo', () => {

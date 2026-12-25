@@ -7334,6 +7334,8 @@ function ensureAceptacionesLegalesSchema(): void {
   ensureColumn('aceptaciones_legales', 'casilla', "casilla TEXT NOT NULL DEFAULT ''");
   // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
   ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
+  // El documento con sus títulos y párrafos: la copia que va en el correo de aceptación.
+  ensureColumn('textos_legales', 'cuerpo', "cuerpo TEXT NOT NULL DEFAULT ''");
 }
 // ---------- fin de Documentos legales ----------
 // ---------- Exportaciones de los datos de una cuenta ----------

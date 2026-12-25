@@ -103,7 +103,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason?, version? }` → `{ quote }`. Con `version`, 409 `quote_changed` si ya no es la vigente |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -126,7 +126,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; con el contrato terminado, `pendiente` es siempre falso; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `uso`, `encargo`, `dominios` o varios; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
@@ -738,13 +738,20 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 
 ### Contrato de encargo
 
-El cliente acepta el contrato de encargo del tratamiento (RGPD art. 28.9) y las
-condiciones de dominios al aceptar un presupuesto, con una casilla y las
-versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
+El cliente acepta las condiciones de uso, el contrato de encargo del tratamiento
+(RGPD art. 28.9) y las condiciones de dominios al aceptar un presupuesto, con una
+casilla y las versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
 versión, la URL, la fecha, la IP y el navegador (`X-Portal-Client-Ip` y
 `X-Portal-Client-Ua`), por dónde llegó y el presupuesto. Falla cerrado: sin
-versión y URL configuradas en el panel (Área de clientes → «Contrato de encargo
-y condiciones de dominios») no se acepta ningún presupuesto.
+versión y URL configuradas en el panel (Área de clientes → «Documentos que acepta
+el cliente») no se acepta ningún presupuesto.
+
+Las condiciones de uso (`uso`) son opcionales hasta que la web las publica en
+`/publicado.json`: desde esa lectura, Skyway guarda la versión y la dirección y
+las pide en los presupuestos nuevos. Las cuentas anteriores no las deben y no
+forman parte del contrato que activa el correo, la web o el dominio. Las
+condiciones de dominios no se piden en un presupuesto solo de correo (sin web,
+dominio ni otros trabajos).
 
 La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
@@ -752,7 +759,13 @@ tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mai
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
-de preaviso (cláusula 8 del contrato).
+de preaviso (cláusula 8 del contrato de encargo; cláusula 5 de las condiciones de
+uso, que no quedan `pendiente`: el correo dice cómo darse de baja).
+
+El correo de aceptación lleva un PDF con la copia del texto de cada documento
+aceptado (LSSI art. 27.4), con los títulos y párrafos de la página
+(`textos_legales.cuerpo`). Sin esa copia (web anterior o versión puesta a mano)
+lleva solo la versión y la dirección.
 
 La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
 cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).

@@ -1056,11 +1056,6 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect(JSON.stringify(visto)).not.toMatch(/NUBIMIO1|mandate|pm_/);
   });
 
-  /** El correo lleva el PDF de verdad y sale un poco después: sin esperarlo, en un equipo lento el cargo se corre de día. */
-  const correosFuera = (c: Cliente) => async () => {
-    for (let i = 0; i < 200 && !smtp.caido && facturas(c).some((x) => x.status !== 'draft' && !x.emailed_at); i++) await new Promise((f) => setTimeout(f, 5));
-  };
-
   it('con tarjeta: la factura dice el día, se cobra cinco días después y se repite cada mes', async () => {
     const c = cliente({ mensual: true, dias: 200 });
     activar();
@@ -1075,12 +1070,17 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect(anuncios(c)[0].text).toContain('en tu tarjeta Visa acabada en 4242');
     expect(anuncios(c)[0].text).not.toContain('ES91');
     expect(f.due_at!).toBeGreaterThanOrEqual(at);
-    await vivir(4);
+    // El correo de cada factura sale en segundo plano y, con la CI cargada, tarda más que los días simulados:
+    // sin él no hay aviso del cargo, así que se espera a que salga antes de pasar de día.
+    const conCorreo = async () => {
+      for (let i = 0; i < 1000 && negocioGet('SELECT 1 FROM workspace_invoices WHERE workspace_id = ? AND envio_pendiente > 0', c.ws); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    await vivir(4, conCorreo);
     expect(stripe.intentos).toEqual([]);
-    await vivir(4);
+    await vivir(4, conCorreo);
     expect(facturas(c)[0]).toMatchObject({ status: 'paid' });
     expect(stripe.intentos.map((i) => [i.amount, i.tipo])).toEqual([[facturas(c)[0].total_cents, 'card']]);
-    await vivir(62, correosFuera(c));
+    await vivir(62, conCorreo);
     expect(stripe.intentos).toHaveLength(3);
     expect(facturas(c).every((x) => x.status === 'paid')).toBe(true);
   });

@@ -5,8 +5,8 @@
  * - Leer y guardar la versión y la URL vigentes. Guardar exige la sesión del
  *   navegador: cambia lo que aceptan los clientes a partir de ese momento.
  * - Avisar por correo a los clientes de una versión nueva del contrato de
- *   encargo (lista de subencargados), con los 30 días que fija su cláusula 8.
- *   También con la sesión del navegador, y una sola vez por versión.
+ *   encargo (lista de subencargados, cláusula 8) o de las condiciones de uso
+ *   (cláusula 5), con 30 días. Con la sesión del navegador y una vez por versión.
  * - Ver lo que ha aceptado una cuenta, con la prueba de cada aceptación.
  */
 import { FastifyInstance, FastifyReply } from 'fastify';
@@ -34,8 +34,13 @@ import { getSupresion } from '../supresion';
 import { safeParse } from '../util';
 
 const DIA_MS = 86_400_000;
-/** Cláusula 8 del contrato de encargo: un cambio de subencargados se avisa con 30 días. */
+/** Cláusula 8 del contrato de encargo y cláusula 5 de las condiciones de uso: se avisa con 30 días. */
 export const DIAS_PREAVISO = 30;
+/** Qué puede hacer el cliente que no está de acuerdo: lo dice cada documento. */
+const SALIDA_DEL_CAMBIO: Partial<Record<DocumentoLegalId, string>> = {
+  uso: 'Si no estás de acuerdo, puedes darte de baja antes de esa fecha, sin coste ni penalización, desde tu Área de clientes o respondiendo a este correo. Los importes ya pagados no cambian. Si sigues con el servicio, se entiende que aceptas el cambio.',
+};
+const SALIDA_POR_DEFECTO = 'Si no estás de acuerdo, puedes oponerte respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
@@ -144,7 +149,7 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
             saludoCorreo(getWorkspace(wsId)?.contact_name || getWorkspace(wsId)?.name),
             `Te informamos de que, **a partir del ${fechaAviso(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
             body.data.cambios,
-            'Si no estás de acuerdo, puedes oponerte respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
+            SALIDA_DEL_CAMBIO[doc.id] ?? SALIDA_POR_DEFECTO,
           ],
           details: [
             { label: 'Documento', value: doc.titulo },

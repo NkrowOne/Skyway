@@ -213,7 +213,7 @@ export const domainSchema = z
 const sinParejaSchema = z.array(domainSchema).max(200);
 
 /** Recursos del plan de integraciones que se pueden omitir al aplicarlo. */
-const planSkipSchema = z.array(z.enum(['postgres', 'redis', 'mysql', 'mongo', 'minio', 'mail', 'empty'])).max(10);
+const planSkipSchema = z.array(z.enum(['postgres', 'redis', 'mysql', 'mongo', 'minio', 'mail', 'volumes', 'empty'])).max(10);
 /** Huella del plan revisado (`IntegrationPlan.fingerprint`): sin ella no se aprueba nada privilegiado. */
 const planExpectSchema = z.string().regex(/^[0-9a-f]{32}$/, 'Huella del plan no válida');
 
@@ -268,7 +268,7 @@ const createGitSchema = z.object({
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Nombre de variable inválido'), z.string()).optional(),
   // Aplicar el plan de integraciones del repositorio (skyway.json o la
   // detección) antes del primer despliegue. `skip`: recursos que no se quieren
-  // (un motor, `mail` o `empty`). `expect`: huella del plan que se ha enseñado
+  // (un motor, `mail`, `volumes` o `empty`). `expect`: huella del plan que se ha enseñado
   // (GET …/github/needs); si al crear el repositorio dice otra cosa, lo
   // privilegiado queda pendiente. `confirmMailboxAccess`: confirmación del
   // acceso al buzón que se reutiliza, si el plan la pide.
