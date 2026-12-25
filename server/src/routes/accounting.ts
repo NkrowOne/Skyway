@@ -1,3 +1,4 @@
+import { buzonDeClientes } from '../captacionrespuestas';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
@@ -279,8 +280,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -304,6 +305,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnRenewal: z.boolean().optional(),
         emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
+        cardRenewal: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -329,6 +331,15 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     }
     if (body.emailOnMailboxFull === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
+    }
+    if (body.cardRenewal === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente: sin el aviso previo no se puede cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !getStripeSecretKey()) {
+      return reply.code(400).send({ error: 'Configura primero la clave de Stripe para poder cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !buzonDeClientes()) {
+      return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
     }
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);

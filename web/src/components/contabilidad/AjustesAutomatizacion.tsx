@@ -160,7 +160,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
   const p = perfil.data?.profile;
   const a = q.data?.automation;
   const { d, set, sucio, descartar } = useBorrador(
-    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal, buzones: a.emailOnMailboxFull } : undefined,
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal, buzones: a.emailOnMailboxFull, tarjeta: a.cardRenewal } : undefined,
   );
   const sinCorreo = !!correo && !correo.ready;
   const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
@@ -183,6 +183,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
       }
       if (d.avisar !== a.emailOnOverdue) cambios.emailOnOverdue = d.avisar;
       if (d.renovacion !== a.emailOnRenewal) cambios.emailOnRenewal = d.renovacion;
+      if (d.tarjeta !== a.cardRenewal) cambios.cardRenewal = d.tarjeta;
       if (d.buzones !== a.emailOnMailboxFull) cambios.emailOnMailboxFull = d.buzones;
       if (Object.keys(cambios).length > 0) await api.put('/billing/automation', cambios);
       // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
@@ -233,6 +234,15 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
               >
                 Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con los servicios que se renuevan, el importe previsto
                 y el enlace al Área de clientes. El recordatorio de 30 días incluye también la web, los buzones activos y las visitas del último año. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
+              </Opcion>
+              <Opcion
+                titulo="Cobrar las renovaciones con la tarjeta guardada"
+                activa={d.tarjeta}
+                onChange={(v) => set({ tarjeta: v })}
+                desactivada={(sinCorreo || !perfil.data?.stripe.hasSecretKey) && !d.tarjeta}
+              >
+                Al pagar, el cliente puede guardar su tarjeta. Cada año recibe un correo 30 días antes del cobro, y puede quitarla cuando quiera. Actívalo solo cuando la política de privacidad publicada
+                ya lo diga. Si el banco rechaza el cobro, el cliente paga con el enlace.
               </Opcion>
               <Opcion
                 titulo="Avisar de los buzones casi llenos"

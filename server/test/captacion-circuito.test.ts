@@ -25,7 +25,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { huellaBaja } from '../src/captacionbajas';
 import { cierreCaptacionTick } from '../src/captacioncircuito';
-import { METODOS_LECTURA, pideBaja, respuestasCaptacionTick } from '../src/captacionrespuestas';
+import { METODOS_LECTURA, correoSinAtender, pideBaja, respuestasCaptacionTick } from '../src/captacionrespuestas';
 import {
   closeDb,
   createProduct,
@@ -267,7 +267,10 @@ describe('presupuesto de una oportunidad', () => {
     const terms = getQuote(c.json.quote.id)!.terms!;
     expect(terms).toContain('Nubimio registra cada dominio que usted elija');
     expect(terms).not.toMatch(/que ya son suyos|ni el registro o la renovación/);
-    expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    // Numeradas y seguidas; la de cambios de precio va detrás de la de renovación, con su número y «bis».
+    const numeros = terms.split('\n\n').map((x) => x.split('.')[0]);
+    expect(numeros.filter((x) => !x.endsWith(' bis'))).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(numeros.filter((x) => x.endsWith(' bis'))).toHaveLength(1);
     expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
     updateProduct(general.id, { active: 1 });
@@ -697,13 +700,18 @@ describe('cierre', () => {
     mw.mailboxes.push({ id: 'mbx_clientes', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'clientes', email: 'clientes@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
     expect((await call('POST', '/api/captacion-admin/buzones/clientes/conectar', admin(), { buzon: 'clientes@nubimio.test' })).status).toBe(200);
     expect(await usos()).toEqual(['captacion', 'soporte', 'clientes']);
+    // De un cliente: hasta que se atienda, no se le cobra con la tarjeta guardada.
+    const cuenta = createWorkspaceRow('Ana cliente', { billing_email: 'Ana@Cliente.es' }).id;
+    expect(correoSinAtender(cuenta)).toBe(false);
     // El mismo identificador en dos buzones son dos mensajes.
     const id = llega({ de: 'ana@cliente.es', buzon: SOPORTE, texto: 'Una consulta.' });
     llega({ id, de: 'ana@cliente.es', buzon: 'clientes@nubimio.test', asunto: 'baja', texto: 'Quiero la baja de un buzón', para: ['web@nubimio.test'] });
     const r = (await pendientes()).filter((x) => x.slug === null && x.tipo === 'soporte');
     expect(r.map((x) => x.uso).sort()).toEqual(['clientes', 'soporte']);
+    expect(correoSinAtender(cuenta)).toBe(true);
     expect(existeCaptacionBaja('correo', huellaBaja('correo', 'ana@cliente.es'))).toBe(false);
     for (const x of r) await call('POST', `/api/captacion/respuestas/${x.id}/atendida`, con(claveLee), {});
+    expect(correoSinAtender(cuenta)).toBe(false);
   });
 
   it('la copia en el buzón general de la respuesta de un negocio no se cuenta dos veces', async () => {
