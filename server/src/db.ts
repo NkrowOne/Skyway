@@ -6455,6 +6455,10 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Tras cobrar, la web no se publica hasta que consta su revisión completa, atada a los ficheros que se miraron.
+  ensureColumn('altas_web', 'revisada_at', 'INTEGER');
+  ensureColumn('altas_web', 'revisada_por', 'TEXT');
+  ensureColumn('altas_web', 'revisada_huella', 'TEXT');
   // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');

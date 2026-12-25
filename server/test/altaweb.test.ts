@@ -192,7 +192,7 @@ const nuevoCorreo = () => `cliente${++n}@negocio.test`;
 const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
-async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json; cliente?: Json }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
+async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json; cliente?: Json; sinRevisar?: boolean }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
   const email = nuevoCorreo();
   const lineas = [{ label: 'Pack Arranque', qty: 1, unitCents: 12000, period: 'once', productId: prod.web }];
   if (opts.conDominio) lineas.push({ label: 'Dominio nuevo', qty: 1, unitCents: 2000, period: 'once', productId: prod.dominio });
@@ -211,7 +211,14 @@ async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | 
   r = await call('POST', `/api/quotes/${id}/send`, admin, { sendEmail: false });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   await pagar(id);
+  if (!opts.sinRevisar) await revisar(id);
   return { quoteId: id, email, workspaceId: getQuote(id)!.workspace_id! };
+}
+
+/** La revisión completa, que hace una persona o un agente: sin ella el alta no publica la web. */
+async function revisar(quoteId: string): Promise<void> {
+  const alta = listAltas().find((a) => a.quote_id === quoteId);
+  if (alta?.tipo === 'web') await call('POST', `/api/altas-web/${alta.id}/revisada`, admin, {});
 }
 
 /** El cliente acepta un presupuesto ya enviado y se registra el cobro; después, lo que queda en segundo plano. */
@@ -1768,5 +1775,81 @@ describe('remitente y límites del registrador', () => {
     const r2 = await app.inject({ method: 'PATCH', url: '/api/registrador/ajustes', headers: { ...gestion, 'content-type': 'application/json' }, payload: JSON.stringify({ cloudflare: { accountId: 'x', token: 'y' } }) });
     expect(r2.statusCode).toBe(403);
     await put('/api/registrador/limites', admin, { topeCents: 1500 });
+  });
+});
+
+describe('revisión completa antes de publicar', () => {
+  const conAsunto = (re: RegExp) => smtp.enviados.filter((m) => re.test(m.subject));
+  const enHoras = (h: number) => altasTick(Date.now() + h * 60 * 60_000);
+  const revisarAlta = (id: string) => call('POST', `/api/altas-web/${id}/revisada`, admin, {});
+  async function contratarYElegir(negocio: string, dominio: string, sinRevisar: boolean) {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio, sinRevisar });
+    const token = tokenDe(email);
+    dns.ok.add(dominio);
+    expect((await confirmarAviso(token)).status).toBe(200);
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio })).status).toBe(200);
+    await enHoras(1);
+    return { quoteId, token };
+  }
+
+  it('cobrada y sin revisar: el correo no espera, la web no sale y se avisa; al marcarla se publica', async () => {
+    const { quoteId, token } = await contratarYElegir('Sin Revisar', 'sinrevisar.es', true);
+    let a = altaDe(quoteId);
+    expect(a).toMatchObject({ estado: 'publicando', servicio_id: null, web_at: null, retraso_avisado_at: null });
+    expect(a.buzon_id).toBeTruthy();
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.enRevision).toBe(true);
+    await vi.waitFor(() => expect(conAsunto(/Sin Revisar: revisar la web/)).toHaveLength(1));
+
+    // Pasado un día, un segundo aviso y ninguno más. Nunca se publica por el plazo.
+    await enHoras(25);
+    await enHoras(49);
+    await vi.waitFor(() => expect(conAsunto(/Sin Revisar: la web sigue sin revisar/)).toHaveLength(1));
+    expect(altaDe(quoteId).web_at).toBeNull();
+
+    // La marca vale para lo que se ha mirado: con otra huella se rechaza.
+    const huella = (await call('GET', `/api/altas-web/${a.id}`, admin)).json.alta.maquetaHuella;
+    expect(huella).toMatch(/^[0-9a-f]{64}$/);
+    expect((await call('POST', `/api/altas-web/${a.id}/revisada`, admin, { huella: '0'.repeat(64) })).json.code).toBe('maqueta_cambiada');
+    const r = await call('POST', `/api/altas-web/${a.id}/revisada`, admin, { huella });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ esperaRevision: false, revisadaPor: expect.stringContaining('@') });
+    await enHoras(50);
+    a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect((await revisarAlta(a.id)).json.code).toBe('alta_cerrada');
+  });
+
+  it('si el titular o el NIF cambian tras confirmar el aviso, el cliente lo confirma otra vez', async () => {
+    const { quoteId, token } = await contratarYElegir('Titular Nuevo', 'titularnuevo.es', true);
+    const a = altaDe(quoteId);
+    negocioRun("UPDATE workspaces SET name = name || ' SL' WHERE id = ?", a.workspace_id);
+    expect((await revisarAlta(a.id)).status).toBe(200);
+    await enHoras(2);
+    expect(altaDe(quoteId)).toMatchObject({ aviso_legal: null, servicio_id: null, web_at: null });
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.aviso.confirmado).toBe(false);
+    expect((await confirmarAviso(token)).status).toBe(200);
+    await enHoras(3);
+    expect(altaDe(quoteId).estado, altaDe(quoteId).ultimo_error ?? '').toBe('hecho');
+  });
+
+  it('si la maqueta cambia después de revisarla, hay que revisarla otra vez', async () => {
+    const original = await leerArchivo(maquetaId, 'index.html', MAX_BYTES_SITIO);
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Cambiada' });
+    try {
+      await escribirArchivo(maquetaId, 'index.html', Buffer.concat([original, Buffer.from('<!-- otro texto -->')]), { bytesSitio: MAX_BYTES_SITIO });
+      const token = tokenDe(email);
+      dns.ok.add('cambiada.es');
+      await confirmarAviso(token);
+      await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'cambiada.es' });
+      await enHoras(1);
+      const a = altaDe(quoteId);
+      expect(a).toMatchObject({ web_at: null, revisada_at: null, servicio_id: null });
+      await vi.waitFor(() => expect(conAsunto(/Cambiada: revisar otra vez/)).toHaveLength(1));
+      expect((await revisarAlta(a.id)).status).toBe(200);
+      await enHoras(2);
+      expect(altaDe(quoteId).estado).toBe('hecho');
+    } finally {
+      await escribirArchivo(maquetaId, 'index.html', original, { bytesSitio: MAX_BYTES_SITIO });
+    }
   });
 });
