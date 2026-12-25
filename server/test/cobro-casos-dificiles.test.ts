@@ -19,7 +19,7 @@ import { diaMadrid } from '../src/fechamadrid';
 import { generatePortalKey } from '../src/portalauth';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
-import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote } from '../src/quotes';
+import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote, updateQuote } from '../src/quotes';
 import { invoicePdf, issueInvoice, markIssuedInvoicePaid, repasarPagosStripe } from '../src/routes/billing';
 import { saldosDeFacturas } from '../src/saldofacturas';
 import { leerCobros } from '../src/scheduler';
@@ -970,3 +970,45 @@ describe('cobro que el banco devuelve al cliente', () => {
     expect(totales[0].retirado - antes).toBe(24200);
   });
 });
+
+describe('Moneda de una factura vinculada a un presupuesto aceptado',()=>{
+  it('no cambia moneda tras aceptar, pero sigue dejando editar líneas en borrador',async()=>{
+    const q=await presupuestoAceptado();
+    const id=q.deposit_invoice_id!;
+    const cambio=await api('PATCH',`/api/invoices/${id}`,{currency:'USD'});
+    expect(cambio.status).toBe(409);expect(getInvoice(id)?.currency).toBe('EUR');
+    const lineas=await api('PATCH',`/api/invoices/${id}`,{lines:[{label:'Concepto corregido',kind:'custom',qty:1,unitCents:20000,taxRate:21}]});
+    expect(lineas.status).toBe(200);
+  });
+  it('una factura histórica en otra moneda no nace cobrada por un pago anterior del mismo importe nominal',async()=>{
+    const q=await presupuestoAceptado();
+    await llega(ingreso(24200,q.number));
+    expect(getQuote(q.id)?.paid_at).not.toBeNull();
+    updateInvoice(q.deposit_invoice_id!,{currency:'USD'}); // simula dato de versión anterior
+    const inv=issueInvoice(q.deposit_invoice_id!)!;
+    expect(inv.status).toBe('issued');expect(inv.paid_at).toBeNull();
+    expect(alertas('quote_paid_invoice_mismatch').some(x=>x.message.includes(q.number))).toBe(true);
+    expect(paymentInstructions(getQuote(q.id)!)?.cardPayment).toBe(false);
+  });
+  it('pago real de una factura histórica en otra moneda no confirma el presupuesto ni lo activa',async()=>{
+    const q=await presupuestoAceptado();
+    updateInvoice(q.deposit_invoice_id!,{currency:'USD'});
+    expect(paymentInstructions(getQuote(q.id)!)).toMatchObject({amountCents:0,cardPayment:false});
+    const inv=issueInvoice(q.deposit_invoice_id!)!;
+    expect(markIssuedInvoicePaid(inv.id,'bank_transfer')?.status).toBe('paid');
+    expect(getQuote(q.id)?.paid_at).toBeNull();
+    expect(getQuote(q.id)?.recurring_activated_at).toBeNull();
+    expect(alertas('quote_paid_invoice_mismatch').some(x=>x.message.includes(q.number))).toBe(true);
+  });
+  it('el borrador sigue editable pero al aceptar prevalece la moneda de la versión enviada',async()=>{
+    const q=createQuote({customerName:'Cliente',email:'version-moneda@example.test',title:'Servicio',currency:'EUR',lines:[{label:'Servicio',qty:1,unitCents:20000,taxRate:21,period:'once'}]},'admin');
+    const enviado=(await sendQuote(q,{sendEmail:false},'admin')).quote;
+    updateQuote(enviado,{currency:'USD'},'admin');
+    expect(getQuote(q.id)?.currency).toBe('USD');
+    acceptQuote(getQuote(q.id)!,{version:enviado.version,name:'Ana',taxId:'B12345674',address:'Calle Mayor 1, Madrid',country:'ES',acceptTerms:true,...ACEPTA_LEGAL},{via:'client_link',ip:'',ua:'',userId:null});
+    const aceptado=getQuote(q.id)!;
+    expect(aceptado.currency).toBe('EUR');expect(getInvoice(aceptado.deposit_invoice_id!)?.currency).toBe('EUR');
+  });
+
+});
+

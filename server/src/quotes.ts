@@ -1150,11 +1150,12 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   const profile = getBillingProfile();
   const c = acceptedContent(q);
   const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
-  const viva = inv && inv.status !== 'void' ? inv : undefined;
+  const monedaDistinta = !!inv && inv.currency.toUpperCase() !== c.currency.toUpperCase();
+  const viva = inv && !monedaDistinta && inv.status !== 'void' ? inv : undefined;
   const emitida = viva && viva.status !== 'draft' ? viva : undefined;
   // Con la factura anulada o rectificada por completo no queda nada que pedir.
   // La que aún es un borrador, o ya está cobrada, enseña su total.
-  const amount = !inv
+  const amount = monedaDistinta ? 0 : !inv
     ? computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents
     : inv.status === 'void'
       ? 0
@@ -1167,8 +1168,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   return {
     method: 'bank_transfer',
     amountCents: amount,
-    currency: q.currency,
-    iban: profile.iban,
+    currency: c.currency,
+    iban: monedaDistinta ? '' : profile.iban,
     bic: profile.bic,
     bankName: profile.bankName,
     holder: titularCuenta(profile),
@@ -1889,7 +1890,7 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
  * `operacion`: día en que se hizo el trabajo. Al aceptar aún no se ha hecho nada (null):
  * cuenta el día en que se emite, no el del borrador, que puede ser de otro año.
  */
-function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string, operacion: number | null): InvoiceRow {
+function createQuoteInvoice(currency: string, ws: WorkspaceRow, raw: LineDraft[], notes: string, operacion: number | null): InvoiceRow {
   const profile = getBillingProfile();
   const t = computeTotals(raw, totalsOpts());
   const at = Date.now();
@@ -1902,7 +1903,7 @@ function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], not
     period_end: inicio,
     operation_date: operacion,
     status: 'draft',
-    currency: q.currency,
+    currency,
     subtotal_cents: t.subtotal,
     tax_cents: t.tax,
     tax_rate: profile.vatRate,
@@ -2125,7 +2126,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       const raw = acceptInvoiceLines(c.lines, c.discountPct, c.depositPct, actual.number);
       if (raw.length > 0) {
         const inv = createQuoteInvoice(
-          actual,
+          c.currency,
           getWorkspace(workspaceId)!,
           raw,
           c.depositPct >= 100 ? `Presupuesto ${actual.number} (versión ${actual.version}).` : `Anticipo del ${fmtPct(c.depositPct)} % del presupuesto ${actual.number} (versión ${actual.version}).`,
@@ -2137,11 +2138,12 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     }
 
     negocioRun(
-      `UPDATE quotes SET status = 'accepted', accepted_at = ?, acceptance = ?, workspace_id = ?, deposit_invoice_id = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE quotes SET status = 'accepted', accepted_at = ?, acceptance = ?, workspace_id = ?, deposit_invoice_id = ?, currency = ?, updated_at = ? WHERE id = ?`,
       now,
       JSON.stringify(acceptance),
       workspaceId,
       invoiceId,
+      c.currency,
       now,
       actual.id,
     );
@@ -2478,6 +2480,9 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
     if (c.depositPct > 0 && !depositoVivo) {
       throw new QuoteError(409, 'quote_deposit_missing', 'No hay factura de anticipo en Skyway. Crea manualmente la factura del resto o factura primero el anticipo.');
     }
+    if (depositoVivo && depositoVivo.currency.toUpperCase() !== c.currency.toUpperCase()) {
+      throw new QuoteError(409, 'quote_currency_mismatch', 'La factura del anticipo está en otra moneda; revisa la conciliación antes de facturar el resto.');
+    }
     const restar: LineDraft[] = depositoVivo
       ? (safeParse<InvoiceLine[]>(depositoVivo.lines, [])).map((l) => ({
           label: invoiceLabel(`Anticipo facturado${depositoVivo.number ? ` en ${depositoVivo.number}` : ''}`),
@@ -2491,7 +2496,7 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
         }))
       : [];
     const ws = getWorkspace(actual.workspace_id!)!;
-    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`, Date.now());
+    const inv = createQuoteInvoice(c.currency, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`, Date.now());
     negocioRun('UPDATE quotes SET balance_invoice_id = ?, updated_at = ? WHERE id = ?', inv.id, Date.now(), actual.id);
     addEvent(actual.id, 'balance_invoice', actor, 'Borrador de la factura del resto', null);
     invoiceId = inv.id;
@@ -2568,10 +2573,26 @@ function startOnPayment(quoteId: string, actor: string): boolean {
  * cobro del presupuesto). Si es la del pago al aceptar de un presupuesto, el
  * presupuesto queda cobrado y, con «al cobrar», empiezan sus servicios.
  */
+function comprobarMonedaFactura(q: QuoteRow, inv: InvoiceRow): boolean {
+  const moneda=acceptedContent(q).currency.toUpperCase();
+  if (inv.currency.toUpperCase() === moneda) return true;
+  fireAlert({
+    severity: 'critical',
+    type: 'quote_paid_invoice_mismatch',
+    title: `Moneda de factura distinta del presupuesto: ${inv.number ?? inv.id}`,
+    message: `El presupuesto ${q.number} está en ${moneda} y la factura en ${inv.currency}.`,
+    explanation: 'No se ha conciliado el cobro con el presupuesto. Revisa el ingreso y los documentos; no conviertas ni marques pagado automáticamente.',
+    dedupeKey: `quote:${q.id}:invoice_mismatch`,
+  });
+  return false;
+}
+
 function onInvoicePaid(invoiceId: string): void {
   // Va dentro de la transacción del cobro (`performEmission`): se guardan juntos.
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
   if (!q) return;
+  const inv = getInvoice(invoiceId);
+  if (!inv || !comprobarMonedaFactura(q, inv)) return;
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', getInvoice(invoiceId)?.paid_at ?? t, t, q.id) === 1) {
     addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
@@ -2588,9 +2609,10 @@ alCobrarFactura(onInvoicePaid);
  * pendiente, se le volvería a pedir y acabaría en impago.
  */
 function onInvoiceIssued(invoiceId: string): void {
-  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND paid_at IS NOT NULL LIMIT 1", invoiceId);
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
   const inv = getInvoice(invoiceId);
   if (!q || !inv || inv.status !== 'issued') return;
+  if (!comprobarMonedaFactura(q, inv) || !q.paid_at) return;
   const c = acceptedContent(q);
   const cobrado = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents;
   if (cobrado === inv.total_cents) {
@@ -2637,6 +2659,10 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_accepted', 'El presupuesto todavía no está aceptado.');
+  const factura = actual.deposit_invoice_id ? getInvoice(actual.deposit_invoice_id) : undefined;
+  if (factura && !comprobarMonedaFactura(actual, factura)) {
+    throw new QuoteError(409, 'quote_currency_mismatch', 'La factura del presupuesto está en otra moneda. Revisa la conciliación antes de registrar el pago.');
+  }
   // De una vez: con el presupuesto cobrado y su factura pendiente, repetirlo no la
   // cobraría y el cliente recibiría avisos de impago de algo que ha pagado.
   transaction(() => {
