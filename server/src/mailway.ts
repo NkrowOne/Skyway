@@ -1532,7 +1532,7 @@ export interface WebZoneRecord {
  * configurada, los registros de los servicios se omiten y se dice en un
  * comentario.
  *
- * Los de los servicios van comentados: el importador de Cloudflare (y el de
+ * Los de los servicios están comentados: el importador de Cloudflare (y el de
  * casi cualquier proveedor) añade y no sustituye, así que sobre un nombre que
  * ya apunta al hosting anterior dejaría dos A y el tráfico se repartiría entre
  * los dos. Quien importa tiene que borrar antes el registro actual y quitar el

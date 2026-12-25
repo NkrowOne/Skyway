@@ -205,7 +205,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
   const subir = useMutation({
     mutationFn: async (fichero: File) => {
       if (fichero.type !== 'image/png') throw new Error('El logotipo debe ser una imagen PNG.');
-      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede pasar de 200 KB.');
+      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede superar los 200 KB.');
       const bytes = new Uint8Array(await fichero.arrayBuffer());
       let binario = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -230,7 +230,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
       <div>
         <span className="block text-sm font-medium">Logotipo de los correos</span>
         <span className="block text-xs text-subtle">
-          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
+          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Se incluye en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -1268,7 +1268,7 @@ function AjustesPresupuestos() {
               <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y solicitan otro dominio.">
                 <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
               </Field>
-              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">
+              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo incluye el traslado.">
                 <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
               </Field>
             </div>

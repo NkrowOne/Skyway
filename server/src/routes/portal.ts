@@ -94,12 +94,12 @@ import {
   vueltaFacturasAreaClientes,
 } from './billing';
 import { rateLimit } from '../ratelimit';
-import { cobroPrevisto } from '../cobroprevisto';
+import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
-import { baseAnualCobrable, tieneCuotaMensual } from '../cuotascobrables';
+import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from '../cuotascobrables';
 import { avisosEnviados, dadaDeBaja } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
-import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
+import { Permiso, QuienPermite, TEXTO_QUITAR, TEXTO_QUITAR_CUOTA, apuntarPermiso, casilla, getTarjeta, guardarDisponible, marcaLegible, permisoTarjeta, permisosCuota, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
 import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
@@ -225,6 +225,10 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
   const dueAt = invoiceDueAt(inv, termsDays);
   const prevision = pendiente > 0 ? cobroPrevisto(inv, ahora) : null;
   const cargo = prevision?.estado === 'previsto' ? prevision : null;
+  // Ya pedido al banco: una domiciliación tarda varios días en confirmarse, y mientras tanto no se debe nada más.
+  const cobro = pendiente > 0 && !cargo ? cobroDeFactura(inv.id) : null;
+  const enCurso = cobro?.estado === 'en_curso' && cobro.tarjeta_id ? getTarjeta(cobro.tarjeta_id) : null;
+  const conQue = cargo?.tarjeta ?? enCurso;
   const cardPayment = pendiente > 0 && !inv.stripe_pending_session && stripeDisponible(inv.workspace_id);
   return {
     id: inv.id,
@@ -234,7 +238,7 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
     issuedAt: inv.issued_at ?? inv.created_at,
     dueAt,
     paidAt: inv.paid_at,
-    overdue: pendiente > 0 && !cargo && dueAt != null && dueAt < ahora,
+    overdue: pendiente > 0 && !conQue && dueAt != null && dueAt < ahora,
     totalCents: inv.total_cents,
     // Lo que falta por pagar, con sus rectificativas descontadas (0: nada que pedir).
     pendingCents: pendiente,
@@ -244,26 +248,37 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendie
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
     cardPayment,
-    // Se cobrará con la tarjeta guardada en esa fecha: el cliente no tiene que pagarla.
-    autoCharge: cargo ? { at: Math.max(cargo.at, ahora), brand: marcaLegible(cargo.tarjeta), last4: cargo.tarjeta.ultimos4 ?? '' } : null,
+    // Se cobrará con la tarjeta o la cuenta guardada en esa fecha (`processing`: ya pedido, sin confirmar): el cliente no tiene que pagarla.
+    autoCharge: conQue ? { at: cargo ? Math.max(cargo.at, ahora) : cobro!.created_at, kind: conQue.tipo, brand: marcaLegible(conQue), last4: conQue.ultimos4 ?? '', processing: !cargo } : null,
     // Casilla para guardar la tarjeta al pagar esta factura; null si no procede.
-    autopay: cardPayment ? permisoDeFactura(inv) : null,
+    autopay: casilla(cardPayment ? permisoDeFactura(inv) : null),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
 }
 
-/** La tarjeta guardada de la cuenta, para el Área de clientes. */
+/** Lo que puede autorizar la cuenta: una casilla por forma de pago con cuota mensual; si no, la de sus renovaciones anuales. */
+function permisosDeCuenta(ws: WorkspaceRow, ahora = Date.now()): Permiso[] {
+  const cuota = permisosCuota(ws.id, cuotaMensual(ws), 'EUR');
+  if (cuota.length > 0) return cuota;
+  const anual = permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR', tieneCuotaMensual(ws));
+  return anual ? [anual] : [];
+}
+
+/** La tarjeta o la cuenta bancaria guardada, para el Área de clientes. */
 function portalAutopay(ws: WorkspaceRow, ahora: number) {
   const t = tarjetaActiva(ws.id);
   const avisos = t ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
+  const permisos = permisosDeCuenta(ws, ahora);
   const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
   return {
     available: guardarDisponible(ws.id),
-    card: t ? { brand: marcaLegible(t), last4: t.ultimos4 ?? '', expMonth: t.caduca_mes ?? 0, expYear: t.caduca_anio ?? 0, since: t.activa_at ?? t.permiso_at } : null,
-    consent: permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR', tieneCuotaMensual(ws)),
+    card: t ? { kind: t.tipo, monthly: !!t.cuota, brand: marcaLegible(t), last4: t.ultimos4 ?? '', expMonth: t.caduca_mes ?? 0, expYear: t.caduca_anio ?? 0, since: t.activa_at ?? t.permiso_at } : null,
+    // `consent`, la primera: la usa la web anterior a que se pudiera elegir.
+    consent: casilla(permisos[0] ?? null),
+    consents: permisos.map(casilla),
     // Ha dado el permiso y Stripe aún no ha dicho qué tarjeta es: ya se puede quitar.
     pending: tarjetaPorLeer(ws.id),
-    removeText: TEXTO_QUITAR,
+    removeText: t?.cuota ? TEXTO_QUITAR_CUOTA[t.tipo] : TEXTO_QUITAR,
     next: proximo ? { at: proximo.cobrar_at!, amountCents: proximo.lineas.reduce((s, l) => s + l.totalCents, 0) } : null,
   };
 }
@@ -1048,19 +1063,19 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       return responderEnlace(req, reply, r);
     });
 
-    // Tarjeta para las renovaciones: guardar una sin pagar nada, o cambiar la que hay.
+    // Tarjeta o cuenta bancaria para los cobros automáticos: guardar una sin pagar nada, o cambiar la que hay.
     cuenta.post('/api/portal/accounts/:ws/tarjeta/enlace', { preHandler: limiteEnlacePago() }, async (req, reply) => {
       const ws = req.portalWorkspace!;
       const urls = prepararEnlace(req, reply, vueltaFacturasAreaClientes());
       if (!urls) return reply;
       const { version, ...vuelta } = urls;
-      const guardar = permisoMarcado(req, reply, 'client_portal', version ?? '-', permisoTarjeta(ws.id, baseAnualCobrable(ws), 'EUR', tieneCuotaMensual(ws)));
+      const guardar = permisoMarcado(req, reply, 'client_portal', version ?? '-', permisosDeCuenta(ws).find((p) => p.version === version) ?? null);
       if (!guardar) return reply;
       const secret = getStripeSecretKey();
       if (!secret) return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
       try {
         const customer = await clienteDeStripe(secret, ws);
-        const sesion = await crearSesionGuardarTarjeta(secret, { customer, currency: 'EUR', ...vuelta });
+        const sesion = await crearSesionGuardarTarjeta(secret, { customer, currency: 'EUR', tipo: guardar.permiso.kind, ...vuelta });
         apuntarPermiso({ workspaceId: ws.id, sessionId: sesion.id, invoiceId: null, customerId: customer, ...guardar });
         portalAudit(req, 'portal_card_link', { type: 'workspace', id: ws.id });
         return { url: sesion.url };

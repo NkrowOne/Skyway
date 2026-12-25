@@ -34,6 +34,7 @@ const POR_TIPO: Record<string, string> = {
   whatsapp_envio_incierto: '/whatsapp',
   aviso_sin_correo: '/settings#correo',
   captacion_buzon_sin_leer: '/client-area#buzones',
+  captacion_automaticos: '/client-area#buzones',
   captacion_rebote: '/client-area#buzones',
   captacion_respuesta: '/client-area#buzones',
   copias_externas_atrasadas: '/settings#copias-externas',

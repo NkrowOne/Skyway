@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
-import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA } from '../../types';
-import { cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, fmtDuration, isActiveDeploy, ServiceStatusKind, timeAgo } from '../../utils';
+import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA, Me } from '../../types';
+import { AVISO_NO_PUBLICADO, cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, esFalloDelServidor, fmtDuration, isActiveDeploy, leerDiagnostico, ServiceStatusKind, timeAgo } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
 import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
@@ -136,16 +136,6 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
   );
 }
 
-/** Lee el diagnóstico guardado al fallar (vale mientras llega el recalculado). */
-function parseDiagnosis(raw: string | null): Diagnosis | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as Diagnosis;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Explicación del fallo: qué pasó, la línea del registro que lo demuestra,
  * cómo arreglarlo y, cuando Skyway sabe hacerlo, el arreglo aplicable con un
@@ -156,7 +146,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
   const toast = useToast();
   const queryClient = useQueryClient();
   // Se parsea una vez por texto, no en cada repintado del acordeón.
-  const stored = useMemo(() => parseDiagnosis(deployment.diagnosis), [deployment.diagnosis]);
+  const stored = useMemo(() => leerDiagnostico(deployment.diagnosis), [deployment.diagnosis]);
   const live = useQuery({
     queryKey: ['deploymentDiagnosis', deployment.id],
     queryFn: () => api.get<DiagnosticoEnVivo>(`/deployments/${deployment.id}/diagnostico`),
@@ -497,6 +487,9 @@ export default function DeploymentsTab({
   serviceStatus?: ServiceStatusKind;
   onNavigateToLogs?: (deploymentId: string) => void;
 }) {
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
+  const isAdmin = me.data?.user?.role === 'admin';
+  const delServidor = (d: Deployment) => !isAdmin && esFalloDelServidor(d);
   const [openId, setOpenId] = useState<string | null>(null);
   // Volver a una versión anterior es un cambio en producción: como el resto de
   // acciones de ese calado, pasa por una confirmación.
@@ -709,7 +702,7 @@ export default function DeploymentsTab({
                 />
               </button>
               <span className="flex shrink-0 items-center gap-1">
-                {onNavigateToLogs && (
+                {onNavigateToLogs && !delServidor(d) && (
                   <button
                     type="button"
                     onClick={() => onNavigateToLogs(d.id)}
@@ -770,11 +763,19 @@ export default function DeploymentsTab({
                     registro: el ojo baja de la conclusión al detalle, no al revés. */}
                 <div className="flex flex-col gap-2.5 border-t border-line p-3">
                   <DeployProgress deployment={d} />
-                  {d.error && (
-                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                  {delServidor(d) ? (
+                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">
+                      {AVISO_NO_PUBLICADO}
+                    </p>
+                  ) : (
+                    <>
+                      {d.error && (
+                        <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                      )}
+                      <DiagnosisCard deployment={d} serviceId={serviceId} />
+                    </>
                   )}
-                  <DiagnosisCard deployment={d} serviceId={serviceId} />
-                  <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />
+                  {!delServidor(d) && <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />}
                 </div>
               </Collapse>
             )}

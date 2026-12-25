@@ -28,6 +28,9 @@ import {
   indicarDominioPropio,
   listAltas,
   pedirDominioNuevo,
+  proponerDominios,
+  huellaPorRevisar,
+  marcarRevisada,
   reintentarAlta,
   vistaAdmin,
   vistaPortal,
@@ -35,7 +38,7 @@ import {
   recibirCorreoAqui,
 } from '../altaweb';
 import { audit } from '../audit';
-import { requireAdmin, requireAuth } from '../auth';
+import { currentUser, requireAdmin, requireAuth } from '../auth';
 import {
   ContenidoError,
   MAX_ENVIO_BYTES,
@@ -155,7 +158,21 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     reply.header('Cache-Control', 'no-store');
-    return { alta: { ...vistaPortal(a), contenidos: vistaContenidos(a) } };
+    const vista = vistaPortal(a);
+    // Se van comprobando mientras lee la pregunta: así salen en cuanto dice que no tiene dominio.
+    if (vista.puedeIndicarPropio && vista.puedePedirNuevo) void proponerDominios(a).catch(() => undefined);
+    return { alta: { ...vista, contenidos: vistaContenidos(a) } };
+  });
+
+  app.get(`${base}/propuestas`, { preHandler: limiteComprobar() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return { propuestas: await proponerDominios(a) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
   });
 
   app.post(`${base}/comprobar`, { preHandler: limiteComprobar() }, async (req, reply) => {
@@ -299,10 +316,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
-    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional() }).safeParse(req.body ?? {});
+    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional(), dominio: linea(253).min(1).optional() }).safeParse(req.body ?? {});
     if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
     try {
-      const r = await pedirDominioNuevo(a, body.data.extension ?? null);
+      const r = await pedirDominioNuevo(a, body.data.extension ?? null, body.data.dominio ?? null);
       return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };
     } catch (err) {
       return enviarError(reply, err);
@@ -339,7 +356,8 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/altas-web/:id', async (req, reply) => {
     const a = getAlta((req.params as { id: string }).id);
     if (!a) return reply.code(404).send({ error: 'El alta no existe.', code: 'not_found' });
-    return { alta: { ...vistaAdmin(a, true), contenidos: contenidosDeAlta(a.id).map(vistaContenido) } };
+    // La huella viaja con la ficha para que la marca de «revisada» valga para lo que se ha mirado.
+    return { alta: { ...vistaAdmin(a, true), maquetaHuella: await huellaPorRevisar(a), contenidos: contenidosDeAlta(a.id).map(vistaContenido) } };
   });
 
   app.get('/api/altas-web/:id/contenidos/:contenido', async (req, reply) => {
@@ -352,6 +370,21 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
         .header('Cache-Control', 'no-store')
         .type(fila.tipo === 'text/plain' ? 'text/plain; charset=utf-8' : fila.tipo)
         .send(datos);
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  // La marca quien hace la revisión completa; hasta entonces el alta no publica la web en el dominio del cliente.
+  app.post('/api/altas-web/:id/revisada', async (req, reply) => {
+    const body = z.object({ huella: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'La huella de la propuesta no es válida.', code: 'validation' });
+    try {
+      // `authActor` distingue a la persona de una clave de API que actúa en su nombre; en la ficha se dice así.
+      const quien = (req.authActor ?? currentUser(req)!.email).replace(' · token:', ' · clave de API ');
+      const a = await marcarRevisada((req.params as { id: string }).id, quien, body.data.huella);
+      audit(req, 'alta_web_revisada', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);
     }

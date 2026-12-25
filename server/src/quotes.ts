@@ -17,8 +17,8 @@
  */
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
-import { baseAnualCobrable, tieneCuotaMensual } from './cuotascobrables';
-import { Permiso, permisoTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
+import { Permiso, casilla, permisoTarjeta, permisosCuota, tarjetaActiva } from './tarjetaguardada';
 import { conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
@@ -388,7 +388,7 @@ export interface PaymentInstructions {
    */
   cardPayment: boolean;
   /** Casilla para guardar la tarjeta y cobrar con ella las renovaciones; null si no procede. */
-  autopay: Permiso | null;
+  autopay: ReturnType<typeof casilla>;
   paidAt: number | null;
   transferNotifiedAt: number | null;
 }
@@ -505,8 +505,8 @@ export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
   const int = (v: unknown, min: number, max: number, def: number): number =>
     typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : def;
-  const conCobro = getBillingAutomation().cardRenewal;
-  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, conCobro);
+  const { cardRenewal, monthlyAutopay } = getBillingAutomation();
+  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, cardRenewal, monthlyAutopay);
   return {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
@@ -1160,6 +1160,18 @@ export function awaitsPayment(q: QuoteRow): boolean {
   return c.recurringStart === 'on_payment' && hasSomethingToStart(c);
 }
 
+/** La cuota de cada mes, con la del presupuesto que se está pagando, que todavía no ha empezado. */
+function cuotaTrasPagar(ws: WorkspaceRow, q: QuoteRow | null | undefined, c: QuoteContent | null): Permiso['cuota'] {
+  const actual = cuotaMensual(ws);
+  if (!q || !c) return actual;
+  const plan = c.planId ? getPlan(c.planId) : undefined;
+  if (plan?.interval === 'yearly' || c.currency.toUpperCase() !== 'EUR') return null;
+  // Un plan nuevo sustituye al que hubiera.
+  const base = plan && ws.plan_id ? cuotaMensual({ ...ws, plan_id: null }) : actual;
+  const nueva = computeQuoteTotals(c.lines.filter((l) => l.period === 'monthly'), c.discountPct, c.depositPct, q.number).monthly.baseCents;
+  return { monthlyBaseCents: (base?.monthlyBaseCents ?? 0) + nueva, precios: { ...base?.precios, ...(plan ? { [`plan:${plan.id}`]: plan.price_cents } : {}) } };
+}
+
 /** La casilla para quien paga esa factura; null si ya tiene una tarjeta guardada o no renueva nada cada año. */
 export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
   const ws = getWorkspace(inv.workspace_id);
@@ -1167,6 +1179,11 @@ export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
   const c = q ? acceptedContent(q) : null;
   const soloDominios = tieneCuotaMensual(ws) || (!!c && (!!c.planId || c.lines.some((l) => l.period === 'monthly')));
+  if (soloDominios) {
+    // Al pagar se guarda la tarjeta con la que se paga: la domiciliación se elige en el Área de clientes.
+    const conCuota = permisosCuota(ws.id, cuotaTrasPagar(ws, q, c), inv.currency).find((p) => p.kind === 'card');
+    if (conCuota) return conCuota;
+  }
   let base = baseAnualCobrable(ws, Date.now(), soloDominios);
   if (q && c) {
     // Todavía no hay cuotas: se cuentan las del presupuesto que se está pagando.
@@ -1212,7 +1229,7 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment,
-    autopay: cardPayment ? permisoDeFactura(emitida!) : null,
+    autopay: casilla(cardPayment ? permisoDeFactura(emitida!) : null),
     paidAt,
     transferNotifiedAt: q.transfer_notified_at,
   };

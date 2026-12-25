@@ -563,7 +563,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, dominio_pedido = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
   // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
   negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
@@ -915,7 +915,7 @@ function avisarDatosPosteriores(s: SupresionRow): void {
     heading: 'Una cuenta suprimida tiene datos nuevos',
     paragraphs: [
       `La cuenta ${s.codigo ?? s.workspace_id} se suprimió el ${fechaEs(s.hecha_at ?? s.created_at)} y tiene personas o proyectos creados después.`,
-      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y pasa a ella sus datos.',
+      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y traslada a ella sus datos.',
     ],
     type: 'sistema',
     dedupeKey: `supresion-datos-nuevos:${s.id}`,
