@@ -822,7 +822,7 @@ describe('lo que espera o frena un cobro: solicitudes, transferencias y correos'
     await vivir(10);
     expect(stripe.intentos).toEqual([]);
     expect(cobroDeFactura(f.id)).toBeNull();
-    expect(alertas(c).some((a) => a.includes('espera para cobrarse'))).toBe(true);
+    expect(alertas(c).some((a) => a.includes('cobro pendiente'))).toBe(true);
     negocioRun("UPDATE alerts SET resolved_at = ? WHERE dedupe_key = 'qonto:qonto_importe_distinto:q1'", Date.now());
     await ciclo();
     expect(stripe.intentos).toHaveLength(1);
@@ -1028,7 +1028,7 @@ describe('en el presupuesto', () => {
 
 describe('la cuota mensual, con tarjeta o por domiciliación', () => {
   const activar = (directDebit = true) => setBillingAutomation({ monthlyAutopay: true, directDebit });
-  const anuncios = (c: Cliente) => smtp.enviados.filter((e) => e.to === c.correo && e.text.includes('No tienes que hacer nada') && e.subject.startsWith('Factura '));
+  const anuncios = (c: Cliente) => smtp.enviados.filter((e) => e.to === c.correo && e.text.includes('No es necesaria ninguna gestión') && e.subject.startsWith('Factura '));
   const primera = async (c: Cliente) => {
     for (let i = 0; i < 40 && facturas(c).length === 0; i++) await vivir(1);
     // El PDF se genera de verdad: el correo sale un poco después.

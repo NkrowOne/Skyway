@@ -758,7 +758,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
               sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
-                ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No tienes que hacer nada.`
+                ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No es necesaria ninguna gestión.`
                 : tarjeta && transferencia
                 ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
                 : tarjeta

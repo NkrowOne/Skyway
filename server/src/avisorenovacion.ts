@@ -116,7 +116,7 @@ export function textoAviso(p: Pick<Preparado, 'lineas' | 'subidas' | 'totalCents
     subject: `Tu renovación del ${fecha}: ${total}`,
     paragraphs: [
       `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta!)}${junto}, por la renovación de: ${servicios}.`,
-      'No tienes que hacer nada.',
+      'No es necesaria ninguna gestión.',
       `Si prefieres pagar de otra forma, ${quitar} en tu Área de clientes antes de esa fecha y te enviaremos un enlace de pago. Si no quieres renovar, responde a este correo antes del ${baja}: la baja no tiene coste ni penalización.`,
     ],
   };
@@ -159,7 +159,7 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     // Skyway se paró a mitad, o el servidor de correo no contestó: solo vale si consta que salió.
     const confirmado = confirmacionEnvioAutomatico(claveEnvio(fila.id, fila.intentos));
     if (confirmado !== null) darPorEnviado(ws, fila.id, confirmado);
-    else if (Date.now() - (fila.intento_at ?? 0) > RESERVA_MS) alertar(ws, `Aviso de renovación sin confirmar: ${ws.name}`, 'No consta si el correo que avisa de la renovación ha salido. Compruébalo en el registro de correos.');
+    else if (Date.now() - (fila.intento_at ?? 0) > RESERVA_MS) alertar(ws, `Aviso de renovación sin confirmar: ${ws.name}`, 'No consta que el correo que avisa de la renovación se haya enviado. Compruébalo en el registro de correos.');
     return;
   }
   // El correo caído no debe agotar los intentos antes de que se arregle: uno cada hora los dos primeros días, después cada seis.
@@ -204,7 +204,7 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
     },
   });
   if (res.ok) return darPorEnviado(ws, fila.id, Date.now());
-  if (res.incierto) return alertar(ws, `Aviso de renovación sin confirmar: ${ws.name}`, 'No consta si el correo que avisa de la renovación ha salido. Compruébalo en el registro de correos.');
+  if (res.incierto) return alertar(ws, `Aviso de renovación sin confirmar: ${ws.name}`, 'No consta que el correo que avisa de la renovación se haya enviado. Compruébalo en el registro de correos.');
   negocioRun("UPDATE avisos_renovacion SET estado = 'pendiente', ultimo_error = ? WHERE id = ? AND estado = 'enviando'", res.error.slice(0, 300), fila.id);
   alertar(ws, `No se ha podido avisar de la renovación a ${ws.name}`, res.error.slice(0, 300));
 }
