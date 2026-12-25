@@ -9,7 +9,7 @@
  */
 import crypto from 'crypto';
 import { normalizarCorreo, motivosDeBaja } from './captacionbajas';
-import { FilaRespuesta, atenderRespuesta, correosDe, envioDeBuzon, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, atenderRespuesta, correosDe, envioDeBuzon, sinRespuestaPosible, type Correo } from './captacionrespuestas';
 import { montarBrandMail } from './brandmail';
 import { enviarConClaveDeBuzon } from './correo';
 import { getCaptacionOportunidad, negocioRun } from './db';
@@ -85,6 +85,7 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remi
   try {
     const c = (await correosDe(f.uso, [f])).get(f.id);
     if (!c) throw new EnvioRespuestaError('sin_correo', 'El mensaje ya no está en el buzón.');
+    if (sinRespuestaPosible(c)) throw new EnvioRespuestaError('automatico', 'Es un envío automático: no admite respuesta.');
     if (!c.autenticado && !remitenteComprobado) {
       throw new EnvioRespuestaError('sin_comprobar', 'No se ha podido comprobar que el remitente sea quien dice. Compruébalo por otra vía y marca la casilla.');
     }

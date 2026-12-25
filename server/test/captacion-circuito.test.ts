@@ -43,6 +43,7 @@ import {
   listAudit,
   negocioAll,
   negocioRun,
+  setSetting,
   updateProduct,
   updateWorkspace,
 } from '../src/db';
@@ -87,6 +88,10 @@ interface CorreoFalso {
   para?: string[];
   /** El mismo mensaje en dos buzones lleva el mismo. */
   mensaje?: string;
+  /** A qué mensaje contesta; sin indicarlo, a una propuesta nuestra. */
+  refs?: string[];
+  /** Otras cabeceras, con el nombre que pide JMAP. */
+  cabeceras?: Record<string, string>;
 }
 const jmap = { correos: [] as CorreoFalso[], metodos: [] as string[], caido: false };
 
@@ -118,7 +123,8 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
         messageId: [`${c.mensaje ?? c.id}@cliente.es`],
-        references: ['propuesta@web.nubimio.test'],
+        references: c.refs ?? ['propuesta@web.nubimio.test'],
+        ...c.cabeceras,
         hasAttachment: false,
         textBody: [{ partId: '1' }],
         htmlBody: [],
@@ -597,6 +603,80 @@ describe('respuestas que no encajan solas', () => {
     llega({ de: 'hola@ausente.es', asunto: 'Automatic reply: Su web', texto: 'Out of office.' });
     expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
     expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
+  });
+});
+
+describe('correos automáticos', () => {
+  const fila = (jmapId: string) => negocioAll<Json>('SELECT id, tipo, ia_motivo, atendida_at, enviada_at FROM captacion_respuestas WHERE jmap_id = ?', jmapId)[0];
+  const propios: string[] = [];
+  const nuevo = (c: Partial<CorreoFalso> & { de: string }) => {
+    const id = llega({ asunto: 'Novedades', refs: [], ...c });
+    propios.push(id);
+    return id;
+  };
+  // Lo que queda pendiente aquí no cuenta en el cierre de las propuestas, que se prueba después.
+  afterAll(() => {
+    jmap.correos = jmap.correos.filter((c) => !propios.includes(c.id));
+    for (const id of propios) negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id = ?', id);
+  });
+  const AVISO = [
+    '<!--[if !mso]><!-->',
+    'Revisa tu cuenta. Consulta cómo tratamos tus datos personales en la política de privacidad.',
+    '<!--<![endif]-->',
+    'Has recibido este aviso para informarte de un cambio importante en tu cuenta.',
+    '',
+    'Has recibido este aviso para informarte de un cambio importante en tu cuenta.',
+  ].join('\n');
+
+  it('un aviso, un boletín o un correo ajeno van a «Automáticas», sin plazo ni respuesta', async () => {
+    const aviso = nuevo({ de: 'noreply-accounts@avisos.example', asunto: 'Alerta de seguridad', texto: AVISO });
+    const boletin = nuevo({ de: 'ofertas@proveedor.example', texto: 'Este mes, descuentos. Protección de datos: puede darse de baja.', cabeceras: { 'header:List-Unsubscribe': '<https://proveedor.example/baja>' } });
+    const ajeno = nuevo({ de: 'comercial@agencia.example', asunto: 'Posicionamiento para su empresa', texto: 'Le ofrecemos salir el primero en el buscador.' });
+    expect((await pendientes()).filter((r) => r.de?.endsWith('.example'))).toEqual([]);
+    for (const id of [aviso, boletin, ajeno]) expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number) });
+    const detalle = (await call('GET', `/api/captacion-admin/respuestas/${fila(aviso).id}`, admin())).json;
+    expect(detalle).toMatchObject({ automatico: true, puedeEnviar: false });
+    expect(detalle.correo.texto).not.toContain('<!--');
+    expect(detalle.correo.texto.match(/cambio importante/g)).toHaveLength(1);
+    const envio = await call('POST', `/api/captacion-admin/respuestas/${fila(aviso).id}/enviar`, admin(), { asunto: 'Re: Alerta', cuerpo: 'Hola' });
+    expect(envio.status, envio.body).toBeGreaterThanOrEqual(400);
+  });
+
+  it('una solicitud de datos, una respuesta o quien pregunta por la propuesta siguen pendientes', async () => {
+    const datos = nuevo({ de: 'persona@particular.example', asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.' });
+    const porAsunto = nuevo({ asunto: 'Re: Su web', de: 'otra@particular.example', refs: [], texto: 'No entiendo lo que me enviáis.' });
+    const porReferencia = nuevo({ de: 'tercera@particular.example', texto: 'No entiendo lo que me enviáis.', refs: ['x@web.nubimio.test'] });
+    const porPropuesta = nuevo({ de: 'cuarta@particular.example', asunto: 'Consulta', texto: 'He visto la propuesta. ¿Me llamáis?' });
+    const lista = nuevo({ de: 'quinta@particular.example', asunto: 'Mis datos', texto: 'Solicito el acceso a mis datos personales.', cabeceras: { 'header:List-Id': '<grupo.particular.example>' } });
+    const soporte = nuevo({ de: 'vecino@particular.example', buzon: SOPORTE, asunto: 'Precio', texto: 'Buenos días, ¿cuánto cuesta una web?' });
+    await pendientes();
+    expect(fila(datos)).toMatchObject({ tipo: 'sin_identificar', ia_motivo: 'datos', atendida_at: null });
+    expect(fila(lista)).toMatchObject({ tipo: 'sin_identificar', ia_motivo: 'datos', atendida_at: null });
+    for (const id of [porAsunto, porReferencia, porPropuesta]) expect(fila(id)).toMatchObject({ tipo: 'sin_identificar', atendida_at: null });
+    expect(fila(soporte)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+  });
+
+  it('en soporte, un boletín sale de pendientes y una devolución o lo que llega a privacidad@ se queda', async () => {
+    const boletin = nuevo({ de: 'ofertas@proveedor.example', buzon: SOPORTE, texto: 'Aviso de privacidad y protección de datos.', cabeceras: { 'header:List-Unsubscribe': '<mailto:baja@proveedor.example>' } });
+    const rebote = nuevo({ de: 'mailer-daemon@particular.example', buzon: SOPORTE, asunto: 'Undelivered Mail Returned to Sender', texto: 'No se ha podido entregar.' });
+    const privacidad = nuevo({ de: 'no-reply@autoridad.example', buzon: SOPORTE, para: ['privacidad@nubimio.test'], texto: 'Le trasladamos una reclamación sobre datos personales.' });
+    await pendientes();
+    expect(fila(boletin)).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(fila(rebote)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+    expect(fila(privacidad)).toMatchObject({ tipo: 'soporte', ia_motivo: 'datos', atendida_at: null });
+  });
+
+  it('lo automático ya guardado se aparta una vez, sin borrarlo ni contestarlo, y se dice cuántos eran', async () => {
+    const id = nuevo({ de: 'notifications@plataforma.example', asunto: 'Aviso', texto: 'Condiciones sobre tus datos personales.' });
+    await pendientes();
+    // Como lo dejaba la versión anterior.
+    negocioRun("UPDATE captacion_respuestas SET tipo = 'sin_identificar', ia_motivo = 'datos', atendida_at = NULL WHERE jmap_id = ?", id);
+    setSetting('captacion.automaticos_apartados.captacion', '');
+    const antes = mw.calls.filter((p) => p.path === '/v1/send').length;
+    await respuestasCaptacionTick();
+    expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number), enviada_at: null });
+    expect(listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:automaticos:captacion')?.title).toBe('1 correo automático apartado de Respuestas');
+    expect(mw.calls.filter((p) => p.path === '/v1/send')).toHaveLength(antes);
   });
 });
 
