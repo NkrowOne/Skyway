@@ -32,11 +32,11 @@ import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { avisarReactivacion } from './avisosimpago';
 import { corteDeCuenta, type MotivoCorte } from './cortado';
-import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
+import { getMailwayLink, getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
 import { enOtroServidor } from './enotroservidor';
-import { type MailwayDomain, MailwayError, getClientByRef, listClientDomains, mailwayConfigured, mailwayProject, projectExternalRef, setClientReceptionClosed, setClientSuspended, workspaceExternalRef } from './mailway';
+import { type MailwayDomain, getClientByRef, listClientDomains, mailwayConfigured, mailwayProject, noExisteEnMailway, projectExternalRef, setClientReceptionClosed, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
 import { safeParse } from './util';
 
@@ -255,7 +255,15 @@ async function clientesDeCorreo(workspaceId: string): Promise<{ id: string; susp
 }
 
 async function suspenderCorreo(f: FilaCorte): Promise<void> {
-  if (!mailwayConfigured()) return; // sin Mailway no hay correo que suspender
+  if (!mailwayConfigured()) {
+    // Una integración desconectada no demuestra que sus servicios hayan desaparecido.
+    const correoConocido = safeParse<string[]>(f.correo_clientes, []).length > 0
+      || listWorkspaceProjects(f.workspace_id).some((p) => !!getMailwayLink(p.id))
+      || !!negocioGet("SELECT 1 FROM provision_jobs WHERE workspace_id = ? AND kind = 'mail' AND status = 'done' LIMIT 1", f.workspace_id)
+      || !!negocioGet("SELECT 1 FROM altas_web WHERE workspace_id = ? AND (mail_domain_id IS NOT NULL OR buzon_id IS NOT NULL) LIMIT 1", f.workspace_id);
+    if (correoConocido) throw new Error('Mailway no está configurado: no se ha confirmado la suspensión del correo.');
+    return; // no hay constancia local de un servicio de correo
+  }
   const yaSuspendidos = new Set(safeParse<string[]>(f.correo_clientes, []));
   for (const c of await clientesDeCorreo(f.workspace_id)) {
     // Uno que ya estaba suspendido y no lo suspendió el corte es decisión del
@@ -275,6 +283,9 @@ async function reactivarCorreo(f: FilaCorte): Promise<void> {
   const quedan = [...pendientes];
   for (const id of pendientes) {
     await setClientSuspended(id, false);
+    // El panel puede haber guardado la reactivación sin aplicarla a la recepción.
+    // Una petición explícita también recupera la apertura de una pasada anterior.
+    await setClientReceptionClosed(id, false);
     quedan.splice(quedan.indexOf(id), 1);
     negocioRun('UPDATE cortes_impago SET correo_clientes = ? WHERE workspace_id = ?', JSON.stringify(quedan), f.workspace_id);
   }
@@ -287,7 +298,7 @@ async function aplicarRecepcion(f: FilaCorte): Promise<void> {
       await setClientReceptionClosed(id, f.recepcion_at !== null);
     } catch (err) {
       // Eliminado en Mailway: sin cliente no hay buzones que cerrar.
-      if (!(err instanceof MailwayError && err.status === 404)) throw err;
+      if (!noExisteEnMailway(err)) throw err;
     }
   }
 }

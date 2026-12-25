@@ -271,6 +271,28 @@ describe('presupuesto: instantánea y activación', () => {
     expect((await call('POST', `/api/provision/jobs/${job.id}/cancel`, admin, {})).json.code).toBe('provision_job_done');
   });
 
+  it('el cobro de correo con buzones gestionados los aplica al crear el cliente con el nuevo contrato de Mailway', async () => {
+    mw.contratadosEnAltaSoportado = true;
+    resetMailwayCaches();
+    try {
+      const productoCorreo = await producto({ name: 'Correo contratado por unidades', billingModel: 'subscription', interval: 'yearly', priceCents: 5000, mailboxes: 2, provision: { kind: 'mail', mailPlanId: 'pln_2' } });
+      const ws = createWorkspaceRow('Cuenta correo gestionado', { billing_email: 'gestionado@correo.test' });
+      const qq = await presupuesto({ workspaceId: ws.id, email: 'gestionado@correo.test', recurringStart: 'on_payment', lines: [{ label: 'Correo', qty: 1, unitCents: 5000, period: 'yearly', productId: productoCorreo }] });
+      acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
+      expect(mw.clients.some((c) => c.externalRef === `skyway:workspace:${ws.id}`)).toBe(false);
+      expect((await call('POST', `/api/quotes/${qq.id}/paid`, admin, {})).status).toBe(200);
+      await runProvisionJobs({ quoteId: qq.id });
+      const cliente = mw.clients.find((c) => c.externalRef === `skyway:workspace:${ws.id}`)!;
+      expect(cliente.buzonesContratados).toBe(2);
+      expect(cliente.planId).toBe('pln_2');
+      expect(mw.calls.some((x) => x.path === '/api/integrations/clients/ensure' && (x.body as Json).externalRef === cliente.externalRef && (x.body as Json).buzonesContratados === 2)).toBe(true);
+      expect(jobsDe(qq.id)[0].status).toBe('done');
+    } finally {
+      mw.contratadosEnAltaSoportado = false;
+      resetMailwayCaches();
+    }
+  });
+
   it('el correo con Mailway caído se reintenta y acaba en failed con aviso; el reintento manual lo arregla', async () => {
     mw.down = true;
     const qq = await presupuesto({ workspaceId: wsB.id, email: 'b@cuenta-b.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });

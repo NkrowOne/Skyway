@@ -210,6 +210,10 @@ export interface MailwayInfo {
     borradoReal?: boolean;
     /** `PATCH /api/clients/:id` admite `buzonesContratados`: ver `buzonescontratados.ts`. */
     buzonesContratados?: boolean;
+    /** El alta idempotente del cliente admite el límite de buzones en la creación. */
+    buzonesContratadosEnAlta?: boolean;
+    /** Mailway informa de la aplicación pendiente del estado en el motor. */
+    suspensionPending?: boolean;
   };
   /** Solo para la administración y desde Mailway 1.17; fechas en milisegundos. */
   borradoReal?: {
@@ -240,6 +244,7 @@ export interface MailwayClient {
   contactEmail?: string;
   planId?: string;
   suspended: boolean;
+  suspensionPending?: boolean;
   externalRef?: string | null;
   createdAt?: number;
   /** Buzones que paga, si los contrata por unidades; null = manda el plan. Ausente en un Mailway que no lo tiene. */
@@ -1012,6 +1017,7 @@ export async function ensureClient(input: {
   name: string;
   contactEmail?: string;
   planId?: string;
+  buzonesContratados?: number | null;
 }): Promise<{ client: MailwayClient; created: boolean }> {
   return mailwayFetch('/api/integrations/clients/ensure', { method: 'POST', body: input });
 }
@@ -1103,12 +1109,15 @@ export async function renameClient(clientId: string, name: string): Promise<void
  * para que quien llama lo vuelva a intentar más tarde.
  */
 export async function setClientSuspended(clientId: string, suspended: boolean): Promise<void> {
-  const res = await mailwayFetch<{ client?: { id?: unknown; suspended?: unknown }; suspension?: { failed?: { email?: string }[] } }>(
+  const res = await mailwayFetch<{ client?: { id?: unknown; suspended?: unknown; suspensionPending?: unknown }; suspension?: { failed?: { email?: string }[] } }>(
     `/api/clients/${enc(clientId)}`,
     { method: 'PATCH', body: { suspended } },
   );
   if (!res.client || res.client.id !== clientId) {
     throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente que se ha suspendido o reactivado.', 502);
+  }
+  if (res.client.suspended !== suspended || res.client.suspensionPending === true) {
+    throw new MailwayError('http', 'Mailway todavía no ha confirmado el cambio de suspensión en el motor.', 502);
   }
   const fallidos = Array.isArray(res.suspension?.failed) ? res.suspension!.failed : [];
   if (fallidos.length > 0) {
@@ -1120,16 +1129,18 @@ export async function setClientSuspended(clientId: string, suspended: boolean): 
  * Con el cliente suspendido, sus buzones rechazan el correo que llega y quien
  * escribe recibe el error, o vuelven a recibirlo. Solo en un Mailway que lo
  * declare (`features.receptionClosed`): uno anterior respondería bien sin hacer
- * nada. Una vez guardado, si el motor falla lo repite Mailway, que además avisa
- * (`incidenciascorreo.ts`): aquí no se vuelve a pedir.
+ * nada. No se da por hecho hasta confirmar el estado del motor; si falla,
+ * Mailway también lo reintenta, y Skyway conserva su tarea pendiente.
  */
 export async function setClientReceptionClosed(clientId: string, closed: boolean): Promise<void> {
   if ((await getInfo()).features?.receptionClosed !== true) {
     if (!closed) return; // nunca se cerró
     throw new MailwayError('http', 'Esta versión de Mailway no permite cerrar la recepción de correo. Hay que actualizarla.', 502);
   }
-  const res = await mailwayFetch<{ client?: { id?: unknown }; reception?: unknown }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
-  if (res.client?.id !== clientId || !res.reception) {
+  const res = await mailwayFetch<{ client?: { id?: unknown; receptionClosedAt?: unknown }; reception?: { applied?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { receptionClosed: closed } });
+  const at = res.client?.receptionClosedAt;
+  const estadoCorrecto = closed ? typeof at === 'number' && Number.isFinite(at) : at === null;
+  if (res.client?.id !== clientId || !estadoCorrecto || res.reception?.applied !== true) {
     throw new MailwayError('http', `Mailway no ha confirmado que la recepción de correo esté ${closed ? 'cerrada' : 'abierta'}.`, 502);
   }
 }

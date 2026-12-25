@@ -53,7 +53,7 @@ import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail,
 import { AjustesCookies } from './cookies/kit';
 import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos, tieneResenas } from './cookiesweb';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
-import { buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
+import { asegurarClienteCorreo, buzonesContratados, llevarBuzonesContratados } from './buzonescontratados';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { olvidarCorreoCuenta } from './cuentacorreo';
 import { aplicarDnsDominios } from './cloudflaredns';
@@ -89,7 +89,6 @@ import {
   propiedadPrevia,
   createMailbox,
   createSetupLink,
-  ensureClient,
   getClientByRef,
   getDomainDns,
   getSummary,
@@ -609,7 +608,12 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
   const { client, summary } = await correoDeLaCuenta(workspaceId);
   if (client && summary.domains.length > 0) {
     // Si Mailway no responde, el trabajo se repite: el cliente ha pagado un buzón que todavía no puede crear.
-    await llevarBuzonesContratados(workspaceId, client.id);
+    const ws = getWorkspace(workspaceId);
+    if (!ws) throw Object.assign(new Error('La cuenta ya no existe.'), { definitivo: true });
+    if (buzonesContratados(workspaceId) !== null) {
+      // No confirmar la ampliación a quien pagó hasta comprobar plan y límite en Mailway.
+      await asegurarClienteCorreo(workspaceId, { name: workspaceClientName(ws) });
+    } else await llevarBuzonesContratados(workspaceId, client.id);
     olvidarCorreoCuenta(workspaceId);
     return { result: { altaId: null, enSuArea: cantidad }, summary: 'el cliente los crea en su Área de clientes' };
   }
@@ -1064,7 +1068,7 @@ async function clienteCorreo(a: AltaRow): Promise<string> {
   if (!mailwayConfigured()) throw new FalloPaso('Mailway no está configurado.', true);
   const ws = getWorkspace(a.workspace_id);
   if (!ws) throw new FalloPaso('La cuenta ya no existe.', false);
-  const r = await ensureClient({ externalRef: workspaceExternalRef(ws.id), name: workspaceClientName(ws), contactEmail: correoCliente(a) ?? undefined });
+  const r = await asegurarClienteCorreo(ws.id, { name: workspaceClientName(ws), contactEmail: correoCliente(a) ?? undefined });
   return r.client.id;
 }
 
@@ -1528,8 +1532,9 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   if (!domainId) return a;
   const creados = buzonesCreados(a);
   // El límite, antes que los buzones: así, cuando el cliente recibe el correo, solo puede crear los que ha contratado.
-  const cliente = buzonesPorLlevar(a.workspace_id) ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
-  if (cliente) await llevarBuzonesContratados(a.workspace_id, cliente.id);
+  // Se comprueba también si la fila local del límite no ha cambiado: Mailway
+  // puede haber recuperado una copia anterior entre dos pasos del alta.
+  if (buzonesContratados(a.workspace_id) !== null) await clienteCorreo(a);
   const guardar = () => {
     // El cliente puede estar mirando «Correo» en su Área: que vea el buzón en cuanto existe.
     olvidarCorreoCuenta(a.workspace_id);
