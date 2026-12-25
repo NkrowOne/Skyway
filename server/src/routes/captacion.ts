@@ -225,7 +225,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const actual = getCaptacionOportunidad(slug);
       // Quien pidió la baja no vuelve a ninguna fase de contacto.
       if (actual?.no_contactar && parsed.data.estado !== 'descartada') {
-        return reply.code(409).send({ error: 'Ese negocio ha pedido la baja: solo puede quedar descartado.', code: 'baja' });
+        return reply.code(409).send({ error: 'Ese negocio ha solicitado la baja: solo puede quedar descartado.', code: 'baja' });
       }
       const { version } = parsed.data;
       if (version !== undefined && version !== (actual ? versionFicha(actual) : null)) {

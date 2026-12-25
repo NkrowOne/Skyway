@@ -57,7 +57,7 @@ export async function erroresDeServicio(project: ProjectRow, service: ServiceRow
 /** A quien pidió no recibir correos no se le prepara ninguno desde aquí: eso lo decide una persona. */
 export function exigirSinBaja(para: string): void {
   if (motivosDeBaja([para], [para.split('@')[1]]).size) {
-    throw new CorreoPreparadoError(409, 'baja', 'Esa dirección ha pedido no recibir correos.');
+    throw new CorreoPreparadoError(409, 'baja', 'Esa dirección ha solicitado no recibir correos.');
   }
 }
 

@@ -324,7 +324,7 @@ function comprobarPaso(e: EncargoRow, a: EtapaEncargo): void {
     if (abiertos >= max) throw new EncargoError(409, 'limite_construccion', `Ya hay ${abiertos} encargos en construcción, con un máximo de ${max}.`);
   }
   if (a === 'revision' && !(e.repositorio && e.commit_sha && e.url_prueba)) {
-    throw new EncargoError(409, 'faltan_datos', 'Anota el repositorio, el commit y la dirección de prueba antes de pedir la revisión.');
+    throw new EncargoError(409, 'faltan_datos', 'Anota el repositorio, el commit y la dirección de prueba antes de solicitar la revisión.');
   }
   if (a === 'cliente' || a === 'publicacion' || a === 'entregado') {
     const faltan = pendientes(e);

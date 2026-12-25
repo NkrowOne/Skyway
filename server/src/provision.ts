@@ -229,7 +229,7 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
     case 'domain':
       return { label, detail: `Nubimio compra el dominio${p.extension ? ` .${p.extension}` : ''} que elija el cliente entre los propuestos, a su nombre.` };
     case 'mailboxes':
-      return { label, detail: `Pide al cliente su dominio y sus direcciones y crea ${qty === 1 ? 'el buzón' : `los ${fmtNum(qty)} buzones`} (alta automática).` };
+      return { label, detail: `Solicita al cliente su dominio y sus direcciones y crea ${qty === 1 ? 'el buzón' : `los ${fmtNum(qty)} buzones`} (alta automática).` };
   }
 }
 

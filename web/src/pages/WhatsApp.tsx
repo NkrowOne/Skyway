@@ -68,7 +68,7 @@ interface Variables {
   desplegado: boolean;
 }
 
-const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Pide una persona', cerrada: 'Cerrada' };
+const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
 const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
 
 function fecha(ms: number | null): string {
@@ -575,7 +575,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           <Field label="Tope diario de acciones" hint="Pagos, solicitudes, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />
           </Field>
-          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
+          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios solicitados por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>
@@ -626,7 +626,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             guardarPin.mutate();
           }}
         >
-          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
+          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se solicita en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={12} />
           </Field>
           <Button type="submit" size="sm" variant="secondary" loading={guardarPin.isPending} disabled={pin.length < 6}>

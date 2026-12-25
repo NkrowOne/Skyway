@@ -1088,7 +1088,7 @@ describe('configuración del destino y ajustes', () => {
     const aviso = listAlerts({}).filter((a) => a.type === ALERTA_COPIAS_CONTRASENA);
     expect(aviso).toHaveLength(1);
     expect(aviso[0]).toMatchObject({ severity: 'warning', project_id: null });
-    expect(aviso[0].message).toBe('admin@example.com ha pedido añadir la segunda contraseña de las copias externas («Caja fuerte»).');
+    expect(aviso[0].message).toBe('admin@example.com ha solicitado añadir la segunda contraseña de las copias externas («Caja fuerte»).');
     // Ni la segunda ni la de la cuenta quedan en claro en ningún sitio.
     for (const texto of [crudo, r.raw.toString(), JSON.stringify(listAudit({})), JSON.stringify(aviso)]) sinSecretos(texto, [nueva, CUENTA]);
 

@@ -26,7 +26,7 @@ import { portalPublicUrl } from './brandmail';
 import { CORREO_COMUN, contactoDe, dominioDe } from './captacionficha';
 import { Correo, FilaRespuesta, ajuste, atenderRespuesta, correosDe, filaRespuesta, TRAS_EL_NOMBRE, USOS_BUZON } from './captacionrespuestas';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
-import { IaInternaError, MODELO_INTERNO, preguntarJson } from './iainterna';
+import { IaInternaError, modeloInterno, preguntarJson } from './iainterna';
 import { crearPrueba } from './pruebaia';
 import { CASOS_COPIA, CasoCopia, cumpleCaso } from './pruebascopia';
 import { quitarCita } from './respuestascorreo';
@@ -259,7 +259,7 @@ async function prepararCopia(asunto: string, texto: string, prohibidas: Readonly
 // ---------- la prueba de la IA ----------
 
 /** Con otro modelo, otras instrucciones u otros casos, lo que pasó antes ya no dice nada. */
-export const huellaPrueba = (): string => createHash('sha256').update(JSON.stringify([MODELO_INTERNO, SISTEMA, ESQUEMA, CASOS_COPIA])).digest('hex').slice(0, 16);
+export const huellaPrueba = (): string => createHash('sha256').update(JSON.stringify([modeloInterno(), SISTEMA, ESQUEMA, CASOS_COPIA])).digest('hex').slice(0, 16);
 
 function pasa(caso: CasoCopia, copia: Copia): boolean {
   if (caso.menor) return copia === 'menor';

@@ -640,7 +640,7 @@ export default function Web() {
               }}
             >
               <p className="mw-suave" style={{ margin: 0 }}>
-                Pide usuario y contraseña para ver la web.
+                Solicita usuario y contraseña para ver la web.
               </p>
               <label className="mw-campo">
                 <span className="mw-etiqueta">Usuario</span>

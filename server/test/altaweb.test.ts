@@ -1819,6 +1819,19 @@ describe('revisión completa antes de publicar', () => {
     expect((await revisarAlta(a.id)).json.code).toBe('alta_cerrada');
   });
 
+  it('si el titular o el NIF cambian tras confirmar el aviso, el cliente lo confirma otra vez', async () => {
+    const { quoteId, token } = await contratarYElegir('Titular Nuevo', 'titularnuevo.es', true);
+    const a = altaDe(quoteId);
+    negocioRun("UPDATE workspaces SET name = name || ' SL' WHERE id = ?", a.workspace_id);
+    expect((await revisarAlta(a.id)).status).toBe(200);
+    await enHoras(2);
+    expect(altaDe(quoteId)).toMatchObject({ aviso_legal: null, servicio_id: null, web_at: null });
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.aviso.confirmado).toBe(false);
+    expect((await confirmarAviso(token)).status).toBe(200);
+    await enHoras(3);
+    expect(altaDe(quoteId).estado, altaDe(quoteId).ultimo_error ?? '').toBe('hecho');
+  });
+
   it('si la maqueta cambia después de revisarla, hay que revisarla otra vez', async () => {
     const original = await leerArchivo(maquetaId, 'index.html', MAX_BYTES_SITIO);
     const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Cambiada' });

@@ -101,6 +101,7 @@ export const SECCIONES_AJUSTES = [
 /** Secciones de «IA». */
 export const SECCIONES_IA = [
   { id: 'gateway', label: 'IA de los clientes' },
+  { id: 'cambios-modelo', label: 'Cambios de modelo' },
   { id: 'ia-interna', label: 'IA interna' },
   { id: 'margen', label: 'Beneficio por modelo' },
   { id: 'proveedores', label: 'Proveedores y cobro' },
@@ -135,6 +136,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   gateway: { tab: 'ia', id: 'gateway' },
   'gateway-ia': { tab: 'ia', id: 'gateway' },
   'gateway-de-ia': { tab: 'ia', id: 'gateway' },
+  'cambios-modelo': { tab: 'ia', id: 'cambios-modelo' },
   'ia-interna': { tab: 'ia', id: 'ia-interna' },
   margen: { tab: 'ia', id: 'margen' },
   modelos: { tab: 'ia', id: 'margen' },
