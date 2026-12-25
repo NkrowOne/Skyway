@@ -1056,6 +1056,11 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect(JSON.stringify(visto)).not.toMatch(/NUBIMIO1|mandate|pm_/);
   });
 
+  /** El correo lleva el PDF de verdad y sale un poco después: sin esperarlo, en un equipo lento el cargo se corre de día. */
+  const correosFuera = (c: Cliente) => async () => {
+    for (let i = 0; i < 200 && !smtp.caido && facturas(c).some((x) => x.status !== 'draft' && !x.emailed_at); i++) await new Promise((f) => setTimeout(f, 5));
+  };
+
   it('con tarjeta: la factura dice el día, se cobra cinco días después y se repite cada mes', async () => {
     const c = cliente({ mensual: true, dias: 200 });
     activar();
@@ -1075,7 +1080,7 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     await vivir(4);
     expect(facturas(c)[0]).toMatchObject({ status: 'paid' });
     expect(stripe.intentos.map((i) => [i.amount, i.tipo])).toEqual([[facturas(c)[0].total_cents, 'card']]);
-    await vivir(62);
+    await vivir(62, correosFuera(c));
     expect(stripe.intentos).toHaveLength(3);
     expect(facturas(c).every((x) => x.status === 'paid')).toBe(true);
   });
