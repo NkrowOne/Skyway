@@ -105,7 +105,7 @@ services:
     # CI, y `skyway update` los aplica (y vuelve atrás si algo falla). Con una
     # etiqueta flotante como «v3.7», `docker compose up` seguiría usando la
     # imagen que ya tuviera el servidor: solo descarga las que faltan.
-    image: traefik:v3.7.22
+    image: traefik:v3.7.23
     container_name: skyway-traefik
     # «always» y no «unless-stopped»: es la entrada de todas las webs y tiene que
     # volver al reiniciar el servidor aunque Docker lo tenga por parado a mano.
