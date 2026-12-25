@@ -45,14 +45,16 @@ import {
   setSetting,
   transaction,
 } from './db';
+import { CABECERAS_DE_ENVIO, deAdministracion, deLista, deProveedor, envioEnMasa, remitenteAutomatico } from './correosmaquina';
 import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
 import { getRequest, solicitudDelCorreo } from './requests';
+import { reservaDeTexto } from './respuestasia';
 import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto, llamarJmap, quitarCita, respuestaDeJmap } from './respuestascorreo';
-import { conectarBuzonDeMailway } from './respuestasmailway';
+import { conectarBuzonDeMailway, esBuzonPropio } from './respuestasmailway';
 import { MAX_HTML, textoVisible } from './textocorreo';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -234,6 +236,10 @@ export interface Correo {
   autenticado: boolean;
   remitente: Respuesta['remitente'];
   automatico: boolean;
+  /** Un boletín o un aviso de una plataforma (`correosmaquina.ts`). */
+  masivo: boolean;
+  /** Llega por una lista o un grupo. */
+  lista: boolean;
   adjuntos: boolean;
   /** Cuántos archivos lleva, sin contar las imágenes que van dentro del texto. */
   numAdjuntos: number;
@@ -247,6 +253,7 @@ export interface Correo {
   dominioComprobado: boolean;
   messageId: string | null;
   references: string[];
+  enRespuestaA: string[];
   /** A quién va dirigido («Para» y «Cc»). */
   para: string[];
   /** Sin recortar, para reconocer los avisos de Skyway. */
@@ -273,6 +280,8 @@ const PROPIEDADES = [
   'header:Precedence:asText',
   'header:X-Autoreply:asText',
   'header:X-Autorespond:asText',
+  'inReplyTo',
+  ...CABECERAS_DE_ENVIO,
 ];
 
 function crudoDeJmap(e: any): CorreoCrudo {
@@ -306,7 +315,7 @@ function esAutomatico(e: any, de: string, asunto: string): boolean {
     cabecera('X-Autoreply') !== '' ||
     cabecera('X-Autorespond') !== '' ||
     ASUNTO_AUTOMATICO.test(asunto) ||
-    /^(mailer-daemon|postmaster|no-?reply)@/i.test(de)
+    remitenteAutomatico(de)
   );
 }
 
@@ -332,6 +341,8 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     texto: base.texto.slice(0, MAX_TEXTO),
     // «Fuera de la oficina» y devoluciones: no es el negocio contestando.
     automatico: esAutomatico(e, base.de, base.asunto),
+    masivo: envioEnMasa(e),
+    lista: deLista(e),
     adjuntos: e.hasAttachment === true,
     numAdjuntos: Array.isArray(e.attachments) ? e.attachments.filter((p: any) => !(typeof p?.cid === 'string' && /^image\//.test(p?.type ?? ''))).length : e.hasAttachment === true ? 1 : 0,
     ...archivosDeJmap(e),
@@ -339,6 +350,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     dominioComprobado: Array.isArray(e.from) && e.from.length === 1 && dmarcCorrecto(e['header:Authentication-Results:asText:all'], sessionUrl, dominioDe(base.de)),
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
+    enRespuestaA: ids(e.inReplyTo).slice(-5),
     crudo: crudoDeJmap(e),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
@@ -931,6 +943,37 @@ function esCopiaDeCaptacion(uso: UsoBuzon, c: Correo, leidos: ReadonlyMap<string
   return dominios.includes(suyo) && !dominios.includes(nuestro);
 }
 
+/** Lo que no puede apartarse aunque lo envíe un programa: ahí llegan las solicitudes de datos y los abusos. */
+const BUZON_RESERVADO = /^(privacidad|abuse|security|seguridad)@/;
+/** Una devolución dice que algo no ha llegado: en soporte sigue pendiente. */
+const DEVOLUCION = /^(mailer-daemon|postmaster)@/i;
+/** Lo que distingue a quien escribe por nuestra propuesta desde una dirección que no consta. */
+const NOS_NOMBRA = /\b(nubimio|propuesta|presupuesto|(?:me|nos) interesa)\b/;
+
+/** Las cabeceras dicen que contesta a un mensaje que salió de la casa. */
+const citaNuestra = (c: Correo): boolean => [...c.references, ...c.enRespuestaA].some((id) => esBuzonPropio(id));
+
+/** Lo envía un programa o es un boletín: no admite respuesta. */
+export const sinRespuestaPosible = (c: Correo): boolean => c.automatico || (c.masivo && !citaNuestra(c));
+
+/**
+ * ¿Va a «Automáticas», sin esperar respuesta ni correr plazo? Lo usan la llegada y
+ * la revisión de lo ya guardado. Una solicitud de datos de una persona nunca entra.
+ */
+function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud: string | null): boolean {
+  if (deAdministracion(c.de)) return false;
+  if (uso === 'captacion' && c.automatico) return true;
+  // Sus boletines sí se apartan.
+  if (!c.masivo && deProveedor(c.de)) return false;
+  if (solicitud || deCasa(c) || DEVOLUCION.test(c.de) || c.para.some((d) => BUZON_RESERVADO.test(d))) return false;
+  if (sinRespuestaPosible(c)) return true;
+  if (/^\s*(re|rv|fwd?)\s*:/i.test(c.asunto) || citaNuestra(c) || pideDerechosDeDatos(c)) return false;
+  // Una reclamación, un menor o quien no quiere IA lo mira una persona, escriba quien escriba.
+  if (RECLAMACION.test(enLlano(c)) || reservaDeTexto(`${c.asunto}\n${c.texto}`)) return false;
+  // A captación solo escribe quien ha recibido una propuesta.
+  return c.lista || (uso === 'captacion' && !slug && !NOS_NOMBRA.test(enLlano(c)));
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
 function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
@@ -947,28 +990,38 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   const de = normalizarCorreo(c.de);
   if (uso === 'captacion') {
     slug = de && !c.automatico ? oportunidadDe(de) : null;
-    if (c.automatico) tipo = 'automatica';
+    if (c.automatico && !deAdministracion(c.de)) tipo = 'automatica';
     else if (de && esBaja(slug, c)) {
       tipo = 'baja';
       bajaPorCorreo(slug, de, c);
+    } else if (vaAAutomaticas(uso, c, slug, solicitud)) {
+      tipo = 'automatica';
     } else if (slug) {
       tipo = 'respuesta';
       if (marcarCaptacionRespondio(slug, c.recibidaAt)) {
         auditSystem('captacion_respondio', 'respuesta por correo', { type: 'captacion_oportunidad', id: slug });
       }
     } else tipo = 'sin_identificar';
-  } else if (de && !c.automatico) {
-    // Quien recibió una propuesta puede escribir también al buzón del pie (hola@): sin saber que es suyo,
-    // una queja no se distinguiría de la consulta de un cliente.
-    const suyo = oportunidadDe(de);
-    if (suyo && !esCliente(suyo, de)) {
-      slug = suyo;
-      // La baja se registra igual; el mensaje sigue pendiente, porque puede pedir otra cosa.
-      if (esBaja(suyo, c)) bajaPorCorreo(suyo, de, c);
+  } else {
+    let baja = false;
+    if (de && !c.automatico) {
+      // Quien recibió una propuesta puede escribir también al buzón del pie (hola@): sin saber que es suyo,
+      // una queja no se distinguiría de la consulta de un cliente.
+      const suyo = oportunidadDe(de);
+      if (suyo && !esCliente(suyo, de)) {
+        slug = suyo;
+        // La baja se registra igual; el mensaje sigue pendiente, porque puede pedir otra cosa.
+        if (esBaja(suyo, c)) {
+          bajaPorCorreo(suyo, de, c);
+          baja = true;
+        }
+      }
     }
+    if (!baja && vaAAutomaticas(uso, c, slug, solicitud)) tipo = 'automatica';
   }
   // Se decide al llegar, sin esperar a la IA ni a que tenga clave: el plazo ya corre.
-  const deDatos = tipo !== 'automatica' && pideDerechosDeDatos(c);
+  // El aviso automático de un proveedor queda pendiente, pero no es una persona pidiendo sus datos.
+  const deDatos = tipo !== 'automatica' && !(c.automatico && deProveedor(c.de)) && pideDerechosDeDatos(c);
   const reclama = tipo === 'baja' && !deDatos && RECLAMACION.test(enLlano(c));
   // Una baja o un aviso automático no esperan respuesta: nacen atendidos. Una baja que además pide
   // algo sobre sus datos, reclama, pregunta, quiere que se le confirme o dice algo más, no; tampoco la de quien no se sabe
@@ -1031,6 +1084,44 @@ async function cerrarAvisosAnteriores(uso: UsoBuzon): Promise<void> {
   setSetting(claveAnteriores(uso), String(Date.now()));
 }
 
+const claveApartados = (uso: UsoBuzon) => `captacion.automaticos_apartados.${uso}`;
+
+/**
+ * Una sola vez por buzón: aparta de los pendientes lo automático que ya estaba
+ * guardado. No borra ni contesta nada, y deja cuántos eran en la actividad.
+ */
+async function apartarAutomaticos(uso: UsoBuzon): Promise<void> {
+  if (getSetting(claveApartados(uso))) return;
+  const filas = negocioAll<FilaRespuesta>(
+    "SELECT * FROM captacion_respuestas WHERE uso = ? AND atendida_at IS NULL AND enviada_at IS NULL AND tipo IN ('respuesta', 'sin_identificar', 'soporte') ORDER BY recibida_at ASC LIMIT 400",
+    uso,
+  );
+  let apartados = 0;
+  for (const [id, c] of await correosDe(uso, filas)) {
+    const f = filas.find((x) => x.id === id)!;
+    // Lo que ya se reservó (datos, reclamación…) de alguien que escribe él mismo no se toca.
+    if (f.ia_motivo && !c.automatico && !c.masivo) continue;
+    if (!vaAAutomaticas(uso, c, f.slug, f.solicitud_id)) continue;
+    negocioRun("UPDATE captacion_respuestas SET tipo = 'automatica', ia_estado = NULL, ia_motivo = NULL, categoria = NULL, resumen = NULL WHERE id = ?", id);
+    atenderRespuesta(id);
+    apartados++;
+  }
+  setSetting(claveApartados(uso), String(Date.now()));
+  if (apartados === 0) return;
+  const titulo = apartados === 1 ? '1 correo automático apartado de Respuestas' : `${apartados} correos automáticos apartados de Respuestas`;
+  auditSystem('captacion_automaticos_apartados', `${titulo} (buzón de ${uso})`, { type: 'captacion_respuesta', id: uso });
+  insertAlert({
+    severity: 'info',
+    type: 'captacion_automaticos',
+    title: titulo,
+    message:
+      apartados === 1
+        ? 'Sigue en el panel de Nubimio, en Captación → Respuestas, en «Automáticas». No se ha eliminado ni contestado.'
+        : 'Siguen en el panel de Nubimio, en Captación → Respuestas, en «Automáticas». No se ha eliminado ni contestado ninguno.',
+    dedupe_key: `captacion:automaticos:${uso}`,
+  });
+}
+
 let lecturaEnCurso: Promise<void> | null = null;
 let lecturaSiguiente: Promise<void> | null = null;
 
@@ -1055,6 +1146,7 @@ async function leerBuzones(now: number): Promise<void> {
       if (!a) continue;
       try {
         await cerrarAvisosAnteriores(uso);
+        await apartarAutomaticos(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) {
           tratar(uso, c, enCaptacion);
