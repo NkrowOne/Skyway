@@ -828,8 +828,8 @@ function anularEnlace(d: DocumentoRow, actor: Actor): void {
     subject: `Enlace de firma anulado: ${d.titulo}`,
     heading: 'Se ha anulado un enlace de firma',
     paragraphs: [
-      'Desde el enlace del aviso se han solicitado demasiados códigos o se han escrito códigos incorrectos demasiadas veces.',
-      'El documento sigue pendiente de firma. La persona puede firmarlo en su Área de clientes, o puedes enviarle el aviso de nuevo.',
+      'Desde el enlace del aviso se han solicitado demasiados códigos o se han introducido códigos incorrectos demasiadas veces.',
+      'El documento sigue pendiente de firma. La persona puede firmarlo en su Área de clientes, o puedes volver a enviarle el aviso.',
     ],
     details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
     workspaceId: d.workspace_id,
