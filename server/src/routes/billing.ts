@@ -707,7 +707,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
         type: 'invoice_email_failed',
         title: opts.pago ? `No se pudo confirmar al cliente el pago de la factura ${numero}` : `No se pudo enviar la factura ${numero}`,
         message: detalle.slice(0, 300),
-        explanation: `${opts.pago ? 'El cobro está registrado' : 'La factura está emitida y es válida'}; solo ha fallado el envío. ${definitivo ? 'Corrígelo y reenvía' : 'El envío se repite durante un día. Si no sale, reenvía'} la factura desde la ficha de la cuenta.`,
+        explanation: `${opts.pago ? 'El cobro está registrado' : 'La factura está emitida y es válida'}; solo ha fallado el envío. ${definitivo ? 'Corrígelo y reenvía' : 'El envío se repite durante un día. Si no se envía, reenvía'} la factura desde la ficha de la cuenta.`,
         dedupeKey: claveAlerta,
       });
     }

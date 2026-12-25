@@ -915,7 +915,7 @@ function avisarDatosPosteriores(s: SupresionRow): void {
     heading: 'Una cuenta suprimida tiene datos nuevos',
     paragraphs: [
       `La cuenta ${s.codigo ?? s.workspace_id} se suprimió el ${fechaEs(s.hecha_at ?? s.created_at)} y tiene personas o proyectos creados después.`,
-      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y pasa a ella sus datos.',
+      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y traslada a ella sus datos.',
     ],
     type: 'sistema',
     dedupeKey: `supresion-datos-nuevos:${s.id}`,
