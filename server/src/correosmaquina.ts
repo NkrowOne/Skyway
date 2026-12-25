@@ -19,7 +19,13 @@ const DOMINIO_DE_ADMINISTRACION =
 
 export const deAdministracion = (direccion: string): boolean => DOMINIO_DE_ADMINISTRACION.test(direccion.slice(direccion.lastIndexOf('@') + 1));
 
-/** Los proveedores de la casa: sus avisos de cobro, abuso o seguridad no pueden pasar inadvertidos. */
+/**
+ * Los proveedores de la casa: sus avisos de cobro, abuso o seguridad no pueden
+ * pasar inadvertidos. Son además los únicos cuyos avisos leen los agentes sin
+ * pasar por la copia. GitHub y Google no están: sus avisos son auténticos y
+ * llevan dentro texto de cualquiera (un comentario, una invitación). Stripe y los
+ * registradores llevan datos de clientes.
+ */
 export const PROVEEDORES = ['netcup.de', 'netcup.com', 'netcup.eu', 'cloudflare.com', 'backblaze.com', 'anthropic.com', 'letsencrypt.org'];
 
 export const deProveedor = (direccion: string): boolean => {
