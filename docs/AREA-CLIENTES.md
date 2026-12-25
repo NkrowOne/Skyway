@@ -132,6 +132,12 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, dnssec: { activado, estado } }] }`. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
+| `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
+| `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
+| `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
+| `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
+| `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
+| `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/visits?days=` | Visitas de las webs de la cuenta que las miden (20 como máximo) → `{ period, recording, sites }`. Formato en [VISITAS.md](VISITAS.md) |
@@ -222,16 +228,44 @@ Notas del resumen (`overview`):
 
 ### Gestión por el cliente
 
-La web puede dejar que el propietario gestione tres áreas. Cada una tiene su
-interruptor en «Área de clientes» (`selfService`: `ai`, `mail` y `team`,
-todos activos por defecto); la web lo lee en `features.selfService` del ping y en
+La web puede dejar que el propietario gestione cinco áreas. Cada una tiene su
+interruptor en «Área de clientes» (`selfService`: `ai`, `mail`, `team`, `hosting` y
+`domains`, todos activos por defecto); la web lo lee en `features.selfService` del ping y en
 el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
 con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
-Excepciones: revocar una clave de IA y pedir el enlace de contraseña para uno
-mismo funcionan siempre. Los interruptores valen también en el panel: un
+Excepciones: revocar una clave (de IA o de alojamiento), pedir el código para
+llevarse un dominio y pedir el enlace de contraseña para uno mismo funcionan siempre. Los interruptores valen también en el panel: un
 propietario que entra en Skyway recibe el mismo `403 self_service_disabled` al
 añadir, cambiar o quitar personas, pedir el enlace de contraseña de otra persona
 o crear claves de IA. La administración no está sujeta.
+
+#### El control del cliente
+
+Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.ts`).
+
+- **Aislamiento.** La cuenta sale de `requirePortalOwner`, y todo identificador se
+  busca junto con ella: el de otra cuenta contesta 404 y no cambia nada
+  (`test/control-cliente.test.ts` y `test/aislamiento-rutas.test.ts`).
+- **Alojamiento** (`alojamientocliente.ts`). Reinicia una web o una aplicación, como
+  mucho 5 veces por hora cada una (`429`), nunca una base de datos, y no con la cuenta
+  suspendida o durante una publicación. El registro son las últimas 200 líneas, sin los
+  valores de sus variables y sin correos, IP, teléfonos ni NIF de sus visitantes.
+- **DNS** (`dnscliente.ts`). Solo en la zona de Cloudflare que se llama exactamente como
+  el dominio. A, AAAA, CNAME, TXT y MX, hasta 30 registros marcados «Añadido por el
+  cliente», que son los únicos que puede eliminar. La raíz solo admite TXT, sin un
+  segundo SPF; los nombres de la web y del correo están reservados, y no se crea nada
+  sobre un nombre en uso. Errores: `400 dns_invalid`, `409 dns_reserved`,
+  `dns_name_in_use`, `dns_limit`, `dns_not_available`, `502 dns_unavailable`.
+- **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
+  titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
+  interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
+  Cloudflare), avisa a la administración. Hasta 3 peticiones al día por dominio.
+- **Clave de alojamiento** (`alojamientoauth.ts`, `routes/alojamiento.ts`). Un programa
+  del cliente consulta sus servicios y, si la clave lleva el permiso, los reinicia:
+  `GET /api/alojamiento/servicios` y `POST /api/alojamiento/servicios/:id/reiniciar`, con
+  `Authorization: Bearer skl_…`. No abre nada más. Hasta 5 por cuenta, de 30, 90 o 365
+  días y 60 peticiones por minuto. Renovarla cambia el secreto y el anterior deja de
+  valer en ese momento. Deja de valer también si quien la creó ya no es propietario.
 
 Altas de personas: como mucho 10 por hora y 30 al día por cuenta, sumando el
 Área de clientes y el panel (`429 rate_limited`). El enlace de contraseña se

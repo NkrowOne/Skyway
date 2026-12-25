@@ -37,7 +37,9 @@ export interface PortalSettings {
   ssoEnabled: boolean;
   /**
    * Qué puede gestionar el propio cliente (Área de clientes y, si es
-   * propietario, el panel): claves de IA, buzones y alias, y su equipo.
+   * propietario, el panel): claves de IA, buzones y alias, su equipo, su
+   * alojamiento (reiniciar, registro y claves `skl_`) y sus dominios (registros
+   * DNS). Llevarse un dominio no depende de esto: siempre se puede.
    */
   selfService: PortalSelfService;
 }
@@ -46,6 +48,8 @@ export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
+  hosting: boolean;
+  domains: boolean;
 }
 
 /** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
@@ -60,7 +64,7 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true },
+  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true },
 };
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
@@ -70,6 +74,8 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     ai: typeof v.ai === 'boolean' ? v.ai : def.ai,
     mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
     team: typeof v.team === 'boolean' ? v.team : def.team,
+    hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
+    domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
   };
 }
 

@@ -78,6 +78,7 @@ import {
   rejectQuote,
 } from '../quotes';
 import { vistaCliente, vistaPublica } from '../recomendaciones';
+import { claseDeServicio } from '../servicioclase';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
   ResultadoEnlaceStripe,
@@ -243,13 +244,6 @@ export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
 
 // ---------- servicios (sin Docker: estado guardado) ----------
 
-function serviceKind(s: ServiceRow): 'web' | 'app' | 'database' {
-  if (s.type === 'database') return 'database';
-  const cfg = s.config as { staticSite?: unknown; builder?: string; domains?: string[] };
-  if (cfg.staticSite || cfg.builder === 'static' || (cfg.domains ?? []).length > 0) return 'web';
-  return 'app';
-}
-
 function portalServices(workspaceId: string) {
   return serviciosDeProyectos(listWorkspaceProjects(workspaceId));
 }
@@ -274,7 +268,7 @@ export function serviciosDeProyectos(projects: ProjectRow[]) {
       else if (d?.status === 'success') status = 'running';
       else if (d?.status === 'failed') status = 'failed';
       else if (d && ['queued', 'building', 'deploying'].includes(d.status)) status = 'deploying';
-      return { id: s.id, name: s.name, kind: serviceKind(s), status, domains: [...((s.config as { domains?: string[] }).domains ?? [])] };
+      return { id: s.id, name: s.name, kind: claseDeServicio(s), status, domains: [...((s.config as { domains?: string[] }).domains ?? [])] };
     }),
   }));
 }

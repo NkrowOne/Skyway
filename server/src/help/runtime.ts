@@ -53,7 +53,7 @@ export function maskSecrets(text: string): string {
       .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1•••')
       // prefijos de claves conocidas; las de Skyway y Mailway, en la segunda línea
       .replace(/\b(sk|rk|whsec|ghp|gho|ghu|ghs|github_pat|xox[abp]|AKIA)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
-      .replace(/\b(skai|sky|ska|skg|sgs|skp|skc|ske|skw|mwt|mw)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
+      .replace(/\b(skai|sky|ska|skl|skg|sgs|skp|skc|ske|skw|mwt|mw)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
       // claves de Google y testigos de sesión (JWT)
       .replace(/(?<![\w-])AIza[\w-]{20,}/g, 'AIza•••')
       .replace(/(?<![\w-])eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?/g, 'eyJ•••')

@@ -45,6 +45,7 @@
  *   bytes; aquí solo se guarda su hash y una copia cifrada para volver a
  *   mandarlo en los recordatorios.
  */
+import { correoCodigoTraslado } from './codigotraslado';
 import { prepararSalidaDnssec } from './dnssec';
 import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
@@ -2049,28 +2050,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
   }
   const to = correoCliente(a);
   if (!to || !canSendMail()) throw new AltaError(503, 'sin_correo', 'No hay correo configurado o falta la dirección del cliente.');
-  await sendBrandMail({
-    to,
-    subject: `Código de traslado de ${a.dominio}`,
-    label: 'Dominio',
-    preheader: 'El código para trasladar tu dominio a otro proveedor.',
-    heading: 'Código de traslado de tu dominio',
-    paragraphs: [
-      saludoCliente(a),
-      'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
-      '**No lo compartas con nadie más**: permite trasladar el dominio.',
-      ...(conDnssec ? ['Hemos desactivado DNSSEC, una protección del dominio que es necesario retirar para cambiar de proveedor. Puedes solicitar el traslado cuando quieras. Para que la web y el correo sigan funcionando, espera 48 horas antes de cambiar los servidores DNS. Si los cambia tu proveedor nuevo, pídele que lo haga pasado ese tiempo.'] : []),
-      ...(a.dominio.endsWith('.es')
-        ? ['El código caduca a los 10 días. Cuando solicites el traslado, recibirás un correo de Dominios.es para confirmarlo. Acéptalo antes de 10 días: si no, se cancela.']
-        : []),
-    ],
-    details: [
-      { label: 'Dominio', value: a.dominio },
-      { label: 'Código', value: r.codigo },
-    ],
-    kind: 'alta_web',
-    workspaceId: a.workspace_id,
-  });
+  await sendBrandMail(correoCodigoTraslado({ to, saludo: saludoCliente(a), dominio: a.dominio, codigo: r.codigo, conDnssec, kind: 'alta_web', workspaceId: a.workspace_id }));
   evento(a.id, 'traslado', 'Enviado al titular el código de traslado.');
   return { enviado: true, motivo: 'enviado' };
 }

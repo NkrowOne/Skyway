@@ -55,7 +55,7 @@ import { hashPasswordAsync, randomToken } from '../util';
 
 // ---------- utilidades ----------
 
-function validationErrors(err: ZodError): Record<string, string> {
+export function validationErrors(err: ZodError): Record<string, string> {
   const out: Record<string, string> = {};
   for (const issue of err.issues) {
     const campo = issue.path.join('.') || '_';
@@ -64,7 +64,7 @@ function validationErrors(err: ZodError): Record<string, string> {
   return out;
 }
 
-function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | null {
+export function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | null {
   const r = schema.safeParse(body ?? {});
   if (r.success) return r.data;
   portalError(reply, 400, 'validation', 'Revisa los datos del formulario.', { errors: validationErrors(r.error) });
@@ -75,10 +75,12 @@ const AREA: Record<keyof PortalSelfService, string> = {
   ai: 'las claves de IA',
   mail: 'el correo',
   team: 'las personas con acceso',
+  hosting: 'el alojamiento',
+  domains: 'el DNS de tus dominios',
 };
 
 /** El cliente puede gestionar esa área; si no, responde `403 self_service_disabled` y devuelve false. */
-function autoservicio(reply: FastifyReply, area: keyof PortalSelfService): boolean {
+export function autoservicio(reply: FastifyReply, area: keyof PortalSelfService): boolean {
   if (getPortalSettings().selfService[area]) return true;
   portalError(reply, 403, 'self_service_disabled', `La gestión de ${AREA[area]} no está disponible desde el Área de clientes. Escríbenos desde «Ayuda».`);
   return false;
@@ -88,7 +90,7 @@ function sendCorreoError(reply: FastifyReply, err: CuentaCorreoError): FastifyRe
   return portalError(reply, err.status, err.code, err.message);
 }
 
-const owners = (ws: WorkspaceRow) => listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner');
+export const owners = (ws: WorkspaceRow) => listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner');
 
 // ---------- esquemas ----------
 

@@ -11,7 +11,8 @@
  * sustituir el A/AAAA/CNAME del hosting anterior de un dominio que pasa a este
  * servidor (`batch`, que lo sustituye de una vez y sin estados intermedios); y,
  * al trasladar a otro servidor todo o una pieza (`dnsservidor.ts`), llevar a la
- * dirección nueva los registros que apuntaban a la anterior.
+ * dirección nueva los registros que apuntaban a la anterior. Y el cliente, en su
+ * Área de clientes, elimina los que él mismo añadió (`dnscliente.ts`).
  *
  * Los errores de Cloudflare se traducen a mensajes en español listos para la
  * interfaz, con `statusCode` para el manejador global (nunca 401: la interfaz
@@ -23,6 +24,8 @@ export const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 
 /** Comentario con el que se marcan los registros que crea Skyway. */
 export const COMENTARIO_SKYWAY = 'Skyway';
+/** Comentario de los que añade el cliente en su Área de clientes (`dnscliente.ts`): los únicos que puede eliminar. */
+export const COMENTARIO_CLIENTE = 'Añadido por el cliente';
 
 const TIMEOUT_MS = 15_000;
 
@@ -58,6 +61,8 @@ export interface CfRegistro {
   proxied: boolean;
   ttl: number;
   comment: string | null;
+  /** Solo la lleva un MX. */
+  priority: number | null;
 }
 
 /** Cuerpo del alta de un registro. */
@@ -68,6 +73,7 @@ export interface CfRegistroNuevo {
   ttl: number;
   proxied: boolean;
   comment?: string;
+  priority?: number;
 }
 
 /**
@@ -261,6 +267,7 @@ interface RegistroCrudo {
   proxied?: boolean;
   ttl?: number;
   comment?: string | null;
+  priority?: number;
 }
 
 function aZona(z: ZonaCruda): CfZona {
@@ -276,6 +283,7 @@ function aRegistro(r: RegistroCrudo): CfRegistro {
     proxied: Boolean(r.proxied),
     ttl: r.ttl ?? 1,
     comment: r.comment ?? null,
+    priority: r.priority ?? null,
   };
 }
 

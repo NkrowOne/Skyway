@@ -196,6 +196,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
+  `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
+  «El control del cliente»): la clave `skl_` que crea un cliente solo abre
+  `RUTAS_ALOJAMIENTO` y su cuenta sale de la clave. El DNS solo se escribe en la zona
+  que se llama como el dominio, y solo se elimina lo que lleva `COMENTARIO_CLIENTE`. El
+  código de traslado va por correo al titular, nunca en una respuesta, y nada lo retiene.
 - **IA del proyecto** (`projectai.ts`, `routes/projectai.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.3): la clave `skai_` de
   un proyecto se emite y se renueva solo con sesión de navegador

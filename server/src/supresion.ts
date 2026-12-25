@@ -528,6 +528,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM alojamiento_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alerts WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM avisos_buzon WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM buzones_cuenta WHERE workspace_id = ?', ws);
