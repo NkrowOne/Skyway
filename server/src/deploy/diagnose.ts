@@ -234,7 +234,7 @@ const RULES: Rule[] = [
     // Va antes que 'healthcheck-failed': el mensaje contiene ambas señales y
     // salir con 0 tiene una causa muy concreta que merece decirse aparte.
     id: 'exited-clean',
-    test: (e) => has(e, 'terminó enseguida') && has(e, 'código 0'),
+    test: (e) => /(?:terminó enseguida|finalizó durante el arranque|no se inició).*código 0\b/s.test(e),
     title: 'El proceso finalizó por sí mismo, sin error',
     cause:
       'El código de salida 0 indica que el comando de arranque completó su trabajo y finalizó, no que fallara. Skyway ' +
@@ -251,7 +251,7 @@ const RULES: Rule[] = [
   },
   {
     id: 'container-died',
-    test: (e) => has(e, 'El contenedor terminó inesperadamente'),
+    test: (e) => /terminó inesperadamente|terminó enseguida|finalizó durante el arranque|finalizando y reiniciándose|estado (?:restarting|exited|dead), código/i.test(e),
     title: 'La aplicación se inició pero se cerró inmediatamente',
     cause: 'La imagen se construyó correctamente, pero el proceso finalizó inmediatamente después de iniciarse: suele deberse a una variable de entorno que falta (p. ej. DATABASE_URL), un error de conexión con la base de datos o un puerto interno mal configurado.',
     fix: 'Abre la pestaña «Logs» del servicio para ver el error exacto de la aplicación. Comprueba las Variables (posibles credenciales ausentes) y que el «Puerto interno» coincide con el puerto en el que escucha la aplicación.',
@@ -441,26 +441,22 @@ export function diagnose(error: string | null, logs: string): Diagnosis | null {
   return desdeElContenedor(base, colaDelContenedor(logs));
 }
 
-/** Explica códigos de salida comunes de contenedores (para alertas de caída). */
+/** Lo que significa el código con el que se ha cerrado un contenedor, para una alerta de caída. */
 export function explainExitCode(code: number | null): string {
   switch (code) {
     case 137:
-      return 'Código 137 (SIGKILL): normalmente el kernel finalizó el proceso por exceder el límite de memoria (OOM). Aumenta el límite de RAM o reduce el consumo.';
+      return 'Probablemente la aplicación se ha quedado sin memoria (código 137). Aumenta el límite de RAM o reduce el consumo.';
     case 139:
-      return 'Código 139 (SIGSEGV): el proceso realizó un acceso no válido a memoria; suele deberse a un error en la aplicación o a una dependencia nativa incompatible.';
+      return 'La aplicación ha accedido a memoria que no le corresponde (código 139). Suele deberse a un error de la propia aplicación o a una dependencia incompatible.';
     case 143:
-      return 'Código 143 (SIGTERM): el proceso recibió una señal de apagado. Si nadie lo detuvo manualmente, otro componente lo está finalizando (por ejemplo, un reinicio de Docker).';
+      return 'El sistema ha detenido la aplicación (código 143), por ejemplo al reiniciar Docker.';
     case 126:
-      return 'Código 126: el comando de arranque existe pero no es ejecutable (permisos o formato).';
+      return 'El comando de arranque no se puede ejecutar (código 126). Revisa sus permisos y su formato.';
     case 127:
-      return 'Código 127: el comando de arranque no existe dentro del contenedor.';
-    case 1:
-      return 'Código 1: la aplicación finalizó con un error genérico; consulta su registro para ver la excepción exacta.';
+      return 'El comando de arranque no existe en el contenedor (código 127).';
     case 0:
-      return 'Código 0: el proceso finalizó correctamente, pero no debería haber finalizado. Comprueba que el comando de arranque ejecuta un proceso de larga duración.';
+      return 'La aplicación ha terminado sin errores (código 0), pero tendría que seguir en marcha. Revisa el comando de arranque.';
     default:
-      return code === null
-        ? 'Sin código de salida registrado.'
-        : `Código de salida ${code}. Consulta el registro del servicio para ver el error de la aplicación.`;
+      return code === null ? 'No consta el motivo.' : `La aplicación se ha cerrado con un error (código ${code}).`;
   }
 }

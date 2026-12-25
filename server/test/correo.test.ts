@@ -25,7 +25,7 @@ import { buildApp } from '../src/app';
 import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
-import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
+import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog, motivoDeEnvio } from '../src/correo';
 import { construirMime } from '../src/mailer';
 import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
@@ -329,6 +329,20 @@ describe('envío por SMTP y registro', () => {
     expect(r.json.items[0]).toMatchObject({ workspaceId: ws.id, workspaceName: 'Cliente Log', kind: 'welcome', status: 'sent' });
     const f = await call('GET', '/api/mail/log?status=failed', admin());
     expect(f.json.items.every((i: Json) => i.status === 'failed')).toBe(true);
+  });
+
+  it('el motivo de un fallo se lee en español y el original se conserva', async () => {
+    const original = "No se ha podido entregar al servidor SMTP: Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.";
+    const ws = createWorkspaceRow('Cliente Sin Buzón');
+    negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error) VALUES ('mail_motivo', ?, ?, 'invoice', 'no@cliente.test', 'Tu factura', 'mailway', 'failed', ?)", Date.now(), ws.id, original);
+    const r = await call('GET', `/api/mail/log?workspaceId=${ws.id}`, admin());
+    expect(r.json.items).toMatchObject([{ error: 'La dirección de destino no existe.', errorOriginal: original }]);
+
+    expect(motivoDeEnvio('452 4.2.2 Mailbox full')).toBe('El buzón de destino está lleno.');
+    expect(motivoDeEnvio('452 4.2.2 Mailbox full', true)).toBe('el buzón de destino está lleno.');
+    expect(motivoDeEnvio('No se ha podido conectar con Mailway (UND_ERR_CONNECT_TIMEOUT).')).toBe('No se ha podido conectar con Mailway.');
+    // Lo que no se reconoce queda igual: es la única pista.
+    for (const otro of ['Contraseña rechazada', 'Mailway ha rechazado la clave de envío (401).', '451 4.4.5 Rate limit exceeded (IP 192.0.2.5)']) expect(motivoDeEnvio(otro)).toBe(otro);
   });
 
   it('POST /api/mail/test envía por Mailway', async () => {

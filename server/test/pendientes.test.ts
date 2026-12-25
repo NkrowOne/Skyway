@@ -594,10 +594,12 @@ describe('elementos de la bandeja', () => {
     // Revisado: desaparece hasta el siguiente fallo.
     expect((await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true })).status).toBe(200);
     expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+    correo('failed', ahora - 90_000, "Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.");
+    expect(deTipo(await bandeja(), 'correo_fallido')[0].detalle).toMatch(/ para cliente@cliente\.test: la dirección de destino no existe\.$/);
     correo('failed', ahora - 60_000, 'Connection timeout');
     item = deTipo(await bandeja(), 'correo_fallido')[0];
     expect(item).toMatchObject({ gravedad: 'urgente', omitido: false });
-    expect(item.detalle).toContain('2 envíos fallidos');
+    expect(item.detalle).toContain('3 envíos fallidos');
 
     // Enviado otra vez, ya lo tienen.
     correo('sent', ahora - 30_000);

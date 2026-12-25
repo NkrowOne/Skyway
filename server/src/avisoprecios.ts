@@ -26,6 +26,9 @@ import { AiModelPriceRow, AuditRow, BillingModel, ConsumptionMode, InvoiceRow, P
 export const ACCION_REBAJA = 'price_lowered';
 export const ASUNTO = 'Cambios que reducen un cobro';
 const QUE_HACER = 'Si no reconoces algún cambio, revoca en Skyway la clave que figura junto a él, cambia tu contraseña y deshaz el cambio.';
+/** La auditoría guarda «correo · gestión:clave» o «agentes:clave»: en el aviso, el nombre de la clave que se revoca. */
+const quienEnTexto = (actor: string): string =>
+  actor.replace(/^(.+) · gestión:(.+)$/, '$1, con la clave «$2»').replace(/^agentes:(.+)$/, 'clave «$1» de los agentes');
 const CLAVE_HASTA = 'avisoPrecios.hasta';
 const ESPERA_MS = 60_000;
 const ESPERA_MAXIMA_MS = 10 * 60_000;
@@ -273,7 +276,7 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
     if (ahora - ultimo.ts < ESPERA_MS && ahora - filas[0].ts < ESPERA_MAXIMA_MS) {
       return false;
     }
-    const lineas = filas.slice(0, MAX_LINEAS).map((f) => ({ quien: f.actor, que: f.detail ?? '' }));
+    const lineas = filas.slice(0, MAX_LINEAS).map((f) => ({ quien: quienEnTexto(f.actor), que: f.detail ?? '' }));
     const resto = filas.length - lineas.length;
     const cuantos = filas.length === 1 ? 'Un cambio reduce' : `${filas.length} cambios reducen`;
     const deAgentes = filas.filter((f) => f.actor.startsWith('agentes:')).length;

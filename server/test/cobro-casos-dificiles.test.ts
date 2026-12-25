@@ -379,7 +379,33 @@ describe('Stripe', () => {
     await abonar(a.id, 0);
     expect(await webhook('checkout.session.completed', evento(id))).toBe(200);
     expect(getInvoice(a.id)!.status).toBe('issued');
-    expect(alertas('stripe_importe_descuadrado').some((x) => x.message.includes(id))).toBe(true);
+    const aviso = alertas('stripe_importe_descuadrado').find((x) => x.explanation?.includes(id));
+    expect(aviso?.message).toBe(`Factura ${getInvoice(a.id)!.number}: se han cobrado 242,00\u00a0€ y quedaban 0,00\u00a0€ por pagar.`);
+  });
+  it('un pago de más avisa con la factura y sin el código de Stripe en la primera frase', async () => {
+    const a = factura(24200);
+    await enlace(a.id);
+    const id = getInvoice(a.id)!.stripe_session_id!;
+    markIssuedInvoicePaid(a.id, 'bank_transfer', Date.now());
+    paga(id);
+    expect(await webhook('checkout.session.completed', evento(id))).toBe(200);
+    const aviso = alertas('stripe_cobro_duplicado').find((x) => x.explanation?.includes(id));
+    expect(aviso?.message).toBe(`La factura ${getInvoice(a.id)!.number}, que ya estaba cobrada (transferencia), se ha cobrado otra vez con Stripe.`);
+    // La sesión que guardaba la factura era este mismo enlace, no otro pago.
+    expect(aviso?.explanation).toMatch(new RegExp(`Pago en Stripe: ${id}\\.$`));
+  });
+  it('dos pagos con tarjeta de la misma factura: el aviso lleva los dos códigos', async () => {
+    const a = factura(24200);
+    await enlace(a.id);
+    const primero = getInvoice(a.id)!.stripe_session_id!;
+    paga(primero);
+    expect(await webhook('checkout.session.completed', evento(primero))).toBe(200);
+    const segundo = `${primero}b`;
+    sesiones.set(segundo, { ...sesiones.get(primero)! });
+    expect(await webhook('checkout.session.completed', evento(segundo))).toBe(200);
+    const aviso = alertas('stripe_cobro_duplicado').find((x) => x.explanation?.includes(segundo));
+    expect(aviso?.message).toBe(`La factura ${getInvoice(a.id)!.number}, que ya estaba cobrada (tarjeta), se ha cobrado otra vez con Stripe.`);
+    expect(aviso?.explanation).toMatch(new RegExp(`Pago en Stripe: ${segundo}\\. Pago anterior: ${primero}\\.$`));
   });
   it('un enlace abierto con el importe anterior se cambia por otro con el correcto', async () => {
     const a = factura(24200);

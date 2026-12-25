@@ -240,6 +240,22 @@ export function ultimoEnvio(workspaceId: string, kind: string): string | null {
   );
 }
 
+const MOTIVOS_DE_ENTREGA: readonly (readonly [RegExp, string])[] = [
+  [/\b5\.1\.1\b|mailbox (?:does not exist|not found)|(?:user|recipient) unknown|unknown (?:user|recipient)|no such (?:user|recipient|mailbox)/i, 'La dirección de destino no existe.'],
+  [/\b[45]\.2\.2\b|mailbox (?:is )?full|over quota/i, 'El buzón de destino está lleno.'],
+];
+
+/**
+ * El motivo de un envío fallido como lo lee una persona: el servidor de correo contesta en inglés y con
+ * códigos. Lo que no se reconoce queda igual, sin el código de red. El original sigue en `mail_log`.
+ * Detrás de dos puntos, el motivo reconocido va en minúscula.
+ */
+export function motivoDeEnvio(error: string, trasDosPuntos = false): string {
+  const conocido = MOTIVOS_DE_ENTREGA.find(([patron]) => patron.test(error));
+  if (!conocido) return error.replace(/\s*\((?:UND_ERR_[A-Z_]+|E[A-Z_]{4,})\)/, '');
+  return trasDosPuntos ? conocido[1].charAt(0).toLowerCase() + conocido[1].slice(1) : conocido[1];
+}
+
 export interface MailLogItem {
   id: string;
   ts: number;
@@ -250,7 +266,10 @@ export interface MailLogItem {
   subject: string;
   transport: string;
   status: string;
+  /** Como lo lee una persona (`motivoDeEnvio`). */
   error: string | null;
+  /** La respuesta del servidor de correo, tal cual. */
+  errorOriginal: string | null;
 }
 
 export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'failed'; limit?: number }): MailLogItem[] {
@@ -294,7 +313,8 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
     subject: f.subject,
     transport: f.transport,
     status: f.status,
-    error: f.error,
+    error: f.error && motivoDeEnvio(f.error),
+    errorOriginal: f.error,
   }));
 }
 

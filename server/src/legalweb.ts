@@ -128,6 +128,17 @@ function paginaDe(doc: DocumentoLegal, origen: URL): URL {
 }
 
 async function descargar(url: URL, tope: number): Promise<string> {
+  try {
+    return await leerPagina(url, tope);
+  } catch (err) {
+    // El error de Node es una frase en inglés, y esta la lee una persona.
+    if (err instanceof Error && err.name === 'TimeoutError') throw new Error('La web no ha respondido a tiempo');
+    if (err instanceof TypeError) throw new Error('No se ha podido conectar con la web');
+    throw err;
+  }
+}
+
+async function leerPagina(url: URL, tope: number): Promise<string> {
   const res = await fetch(url, {
     redirect: 'manual',
     signal: AbortSignal.timeout(PLAZO_MS),

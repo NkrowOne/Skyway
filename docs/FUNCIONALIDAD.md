@@ -2842,6 +2842,9 @@ publicar hasta pulsar «Publicar».
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
     `enlace` y `nombre`; `null` si no hay pantalla o nombre.
+  - **Su texto dice qué ha pasado y qué hacer**, en español y sin palabras internas (opciones de
+    Docker, códigos de red, disparadores): lo exige la misma prueba. Lo que solo sirve para
+    buscar, como la sesión de Stripe, va al final de la explicación.
   - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
     minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
     gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa
@@ -3671,7 +3674,8 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
     al descartar o a los 30 días, y la auditoría solo guarda el id y el principio de la huella.
 - **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
   500). Sin cuerpos ni claves; el error de un envío fallido se guarda con lo que
-  parezca una clave tachado. Los plazos de conservación (`plazos.ts`) borran lo
+  parezca una clave tachado. Se muestra el motivo en español (`motivoDeEnvio`) y, al
+  situar el cursor sobre él, el texto del servidor de correo. Los plazos de conservación (`plazos.ts`) borran lo
   de más de 12 meses y vacían el asunto a los 30 días, una vez al día.
 - **Disponibilidad** (`mailReady`): con `mailway`, hay clave legible, Mailway
   conectado y dirección del panel (o, si no, SMTP permitido y configurado); con
@@ -6529,7 +6533,7 @@ Rutas de `routes/correo.ts`. Todas **admin**; conectar y desconectar exigen adem
 | POST | `/mail/mailway/connect` | admin + session | `{clientId, mailboxId}`: comprueba que el buzón es de ese cliente y está activo, crea la clave de envío, la guarda cifrada y pasa el transporte a `mailway` → igual que el GET de ajustes; `404 mailbox_not_found`, `409 mailbox_suspended`, `409 conflict` (ya hay una conexión en curso), `409 mailway_not_configured`, `500 secret_store_failed`, `502 mailway_error` |
 | POST | `/mail/mailway/disconnect` | admin + session | revoca la clave en Mailway, borra la conexión y vuelve a `smtp` → ajustes y `revoked` |
 | POST | `/mail/test` | admin | `{to?}` (por defecto, el correo de quien lo pide): correo de prueba → `{ok: true, to, transport}`; si falla, también `200` con `{ok: false, to, error}` |
-| GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error}]}`, los más recientes primero; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
+| GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error, errorOriginal}]}`, los más recientes primero; `error`, el motivo en español, y `errorOriginal`, el texto del servidor de correo; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
 | GET | `/mail/preparados` | admin | `{items: [{id, estado, para, huella, adjunto, creadoAt, enviadoAt, error, messageId, disponible}]}`, los 20 últimos; `estado`: `borrador`, `enviando`, `enviado`, `fallido` o `descartado` |
 | POST | `/mail/preparados` | admin | `{para, asunto, titulo, parrafos[], etiqueta?, resumen?, sinFirma?, pieBreve?, adjunto?: {nombre, contenido (base64)}}` → `201` con el borrador; no envía nada. `409 mailway_not_connected`, `409 duplicate`, `400 invalid_pdf` |
 | GET | `/mail/preparados/:id` | admin | el borrador con `de`, `asunto`, `html` (imágenes incluidas) y `texto`, tal como sale; `410 expired` si ya se ha borrado |

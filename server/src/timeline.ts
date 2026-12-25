@@ -17,6 +17,7 @@
  */
 import { KINDS_DEL_ALTA } from './provision';
 import { brandName } from './brandmail';
+import { motivoDeEnvio } from './correo';
 import { emailDelActor, getProject, getService, getUser, listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import type { UserRow } from './types';
 import { MILLARES_SIEMPRE, safeParse } from './util';
@@ -1225,7 +1226,7 @@ function mapCorreo(f: Fila): Mapeado {
   const asunto = recortar(f.subject, 160);
   const admin = {
     title: tituloCorreo(kind, enviado),
-    detail: [recortar(f.to_addr, 120), asunto, enviado ? '' : recortar(f.error, 200)].filter(Boolean).join(' · '),
+    detail: [recortar(f.to_addr, 120), asunto, enviado || !f.error ? '' : recortar(motivoDeEnvio(texto(f.error)), 200)].filter(Boolean).join(' · '),
     actor: 'sistema',
   };
   const visible = enviado && RE_CORREO_CLIENTE.test(kind);

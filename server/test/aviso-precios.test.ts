@@ -291,7 +291,7 @@ describe('el aviso', () => {
     // El importe y su «€» no se separan al cambiar de línea.
     expect(correos[0].text).toContain('59,00\u00a0€ al mes → 49,00\u00a0€ al mes');
     expect(correos[0].text).toContain('49,00\u00a0€ al mes → 0,00\u00a0€ al mes');
-    expect(correos[0].text).toContain('admin@precios.test · gestión:panel');
+    expect(correos[0].text).toContain('admin@precios.test, con la clave «panel»');
     expect(negocioAll("SELECT id FROM alerts WHERE type = 'negocio'")).toHaveLength(1);
     expect(await avisoPreciosTick(Date.now() + 5 * MINUTO)).toBe(false);
     expect(correos).toHaveLength(1);
@@ -305,7 +305,7 @@ describe('el aviso', () => {
     await avisoPreciosTick(Date.now() + 2 * MINUTO);
     expect(correos).toHaveLength(1);
     expect(correos[0].text).toContain('Origen: clave de los agentes');
-    expect(correos[0].text).toContain('agentes:PRUEBA');
+    expect(correos[0].text).toContain('clave «PRUEBA» de los agentes');
   });
 
   it('va al administrador aunque la clave cambie la dirección de avisos del negocio', async () => {

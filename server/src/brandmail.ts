@@ -18,7 +18,7 @@ import { getBillingProfile } from './company';
 import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting, trasGuardar } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
 import { PIE_INTERNO, cabeceraDeAviso } from './avisospropios';
-import { deliverMail, mailReady } from './correo';
+import { deliverMail, mailReady, motivoDeEnvio } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
 
@@ -687,7 +687,7 @@ function anotarResultado(msg: BrandMail, res: ResultadoBrandMail): void {
       return;
     }
     // El motivo del servidor de correo suele repetir la dirección del destinatario: no se copia en la alerta.
-    const motivo = unaLinea(res.error, 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
+    const motivo = unaLinea(motivoDeEnvio(res.error, !!ws), 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
     const alerta = {
       severity: 'warning' as const,
       // El prefijo `portal_` lo marca como aviso interno (`esAvisoInterno`): el cliente no lo ve.
@@ -808,8 +808,8 @@ export async function notifyAdmin(n: {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
     // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
-    const resumen = (n.details ?? []).filter((d) => d.value && d.value.trim()).map((d) => `${d.label}: ${d.value}`);
-    const message = (n.alertMessage ?? sinMarcas([...n.paragraphs, ...resumen].join(' '))).slice(0, 600);
+    const resumen = (n.details ?? []).filter((d) => d.value && d.value.trim()).map((d) => `${d.label}: ${d.value}`).join(' · ');
+    const message = (n.alertMessage ?? sinMarcas([...n.paragraphs, resumen].join(' ').trim())).slice(0, 600);
     // Quiet: el correo de marca ya es el canal externo; sin él la misma
     // incidencia llegaría además por los canales de alertas de la plataforma.
     if (n.workspaceId) {

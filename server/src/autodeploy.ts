@@ -159,10 +159,9 @@ function noteFailure(t: PollTarget, reason: string): void {
     type: AUTODEPLOY_ALERT_TYPE,
     serviceId: t.id,
     title: `Despliegue automático sin funcionar: ${t.name}`,
-    message: `Hace ${minutos} minutos que Skyway no puede consultar la rama «${t.branch}» de ${t.repoUrl}: los push no se despliegan. Último error: ${reason}`,
+    message: `Hace ${minutos} minutos que Skyway no puede leer la rama «${t.branch}» de ${t.repoUrl}: los cambios nuevos no se publican. Último error: ${reason}`,
     explanation:
-      'Causas habituales: el token de GitHub ha caducado o se ha revocado, la GitHub App ya no tiene acceso al repositorio ' +
-      '(revisa los repositorios de la instalación en GitHub), o la rama se ha renombrado o eliminado (corrígela en Ajustes del servicio).',
+      'Comprueba que la cuenta de GitHub del proyecto sigue conectada y tiene acceso al repositorio. Si la rama ha cambiado de nombre, corrígela en Ajustes del servicio.',
     dedupe: true,
   });
 }
