@@ -94,7 +94,7 @@ import {
 import { rateLimit } from '../ratelimit';
 import { cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
-import { baseAnualCobrable } from '../cuotascobrables';
+import { baseAnualCobrable, tieneCuotaMensual } from '../cuotascobrables';
 import { avisosEnviados } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
 import { Permiso, QuienPermite, TEXTO_QUITAR, apuntarPermiso, guardarDisponible, marcaLegible, permisoTarjeta, tarjetaActiva } from '../tarjetaguardada';
@@ -258,7 +258,7 @@ function portalAutopay(ws: WorkspaceRow, ahora: number) {
   return {
     available: guardarDisponible(ws.id),
     card: t ? { brand: marcaLegible(t), last4: t.ultimos4 ?? '', expMonth: t.caduca_mes ?? 0, expYear: t.caduca_anio ?? 0, since: t.activa_at ?? t.permiso_at } : null,
-    consent: permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR'),
+    consent: permisoTarjeta(ws.id, baseAnualCobrable(ws, ahora), 'EUR', tieneCuotaMensual(ws)),
     removeText: TEXTO_QUITAR,
     next: proximo ? { at: proximo.cobrar_at!, amountCents: proximo.lineas.reduce((s, l) => s + l.totalCents, 0) } : null,
   };
@@ -1057,7 +1057,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const urls = prepararEnlace(req, reply, vueltaFacturasAreaClientes());
       if (!urls) return reply;
       const { version, ...vuelta } = urls;
-      const guardar = permisoMarcado(req, reply, 'client_portal', version ?? '-', permisoTarjeta(ws.id, baseAnualCobrable(ws), 'EUR'));
+      const guardar = permisoMarcado(req, reply, 'client_portal', version ?? '-', permisoTarjeta(ws.id, baseAnualCobrable(ws), 'EUR', tieneCuotaMensual(ws)));
       if (!guardar) return reply;
       const secret = getStripeSecretKey();
       if (!secret) return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);

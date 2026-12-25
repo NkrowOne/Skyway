@@ -61,7 +61,7 @@ interface Preparado {
   subidas: LineaAvisada[];
   totalCents: number;
   cobrarAt: number | null;
-  /** Hasta cuándo se puede dar de baja: antes de que empiece el año nuevo o de que se cobre. */
+  /** Hasta cuándo se puede dar de baja: antes de que empiece el año nuevo o de que se cobre. Con menos de 30 días hasta la renovación, hasta el día del cargo (Legal). */
   bajaAt: number;
 }
 
@@ -87,7 +87,9 @@ function preparar(cuotas: CuotaPorRenovar[], tarjeta: TarjetaRow | null, ahora: 
   if (!tarjeta && subidas.length === 0) return null;
   const totalCents = lineas.reduce((s, l) => s + l.totalCents, 0);
   if (totalCents <= 0) return null;
-  return { lineas, subidas, totalCents, cobrarAt, bajaAt: Math.min(limite, cobrarAt ?? limite) };
+  // La misma hora de margen que las subidas: cuenta cuándo sale el correo.
+  const conPlazo = ahora + HORA <= limite - DIAS_AVISO * DAY;
+  return { lineas, subidas, totalCents, cobrarAt, bajaAt: cobrarAt === null ? limite : conPlazo ? Math.min(limite, cobrarAt) : cobrarAt };
 }
 
 /** Textos de Legal (25-12-2026). Pura, para probarla sin correo. */

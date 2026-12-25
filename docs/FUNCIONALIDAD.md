@@ -4962,7 +4962,7 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    renovaciones anuales» esté apagado, porque es una condición del contrato. Uno
    por fecha; el dominio, aparte. Un correo sin confirmar cuenta como no
    enviado. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
-   30, y la factura vence ese día; si haría falta más, ese año se paga con el
+   30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
    enlace.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
@@ -4977,7 +4977,8 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
 
 Límite: en una cuenta con cuota mensual o plan, la renovación va en la factura
 del mes, y la tarjeta no se puede usar para consumos (Legal). En ellas solo se
-cobra así el dominio, que tiene factura propia.
+cobra así el dominio, que tiene factura propia, y la casilla habla de
+«tus dominios».
 
 Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
 `card_removed`, `renewal_notice_sent|failed`, `card_charged`,

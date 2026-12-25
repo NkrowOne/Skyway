@@ -1163,14 +1163,14 @@ export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
   if (!ws || tarjetaActiva(ws.id)) return null;
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
   const c = q ? acceptedContent(q) : null;
-  const conMensual = !!c && (!!c.planId || c.lines.some((l) => l.period === 'monthly'));
-  let base = baseAnualCobrable(ws, Date.now(), conMensual);
+  const soloDominios = tieneCuotaMensual(ws) || (!!c && (!!c.planId || c.lines.some((l) => l.period === 'monthly')));
+  let base = baseAnualCobrable(ws, Date.now(), soloDominios);
   if (q && c) {
     // Todavía no hay cuotas: se cuentan las del presupuesto que se está pagando.
-    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!(conMensual || tieneCuotaMensual(ws)) || l.provision?.kind === 'domain'));
+    const anuales = c.lines.filter((l) => l.period === 'yearly' && (!soloDominios || l.provision?.kind === 'domain'));
     base += computeQuoteTotals(anuales, c.discountPct, c.depositPct, q.number).yearly.baseCents;
   }
-  return permisoTarjeta(ws.id, base, inv.currency);
+  return permisoTarjeta(ws.id, base, inv.currency, soloDominios);
 }
 
 export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
