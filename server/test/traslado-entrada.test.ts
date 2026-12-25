@@ -265,6 +265,29 @@ describe('aislado', () => {
     expect((await llamar(c, 'GET')).raw).not.toContain('deotra.es');
   });
 
+  it('si otra cuenta también lo ha pedido, no se añade a ninguna sin una persona', async () => {
+    const c = cuenta();
+    const otra = cuenta({ contrato: false });
+    await pedir(c, 'disputado.es');
+    await pedir(otra, 'disputado.es', { codigo: undefined });
+    dd.enCuenta.set('disputado.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect([...listSubscriptions(c.ws.id), ...listSubscriptions(otra.ws.id)]).toHaveLength(0);
+    expect(falso.avisos.some((a) => a.subject.includes('disputado.es'))).toBe(true);
+    // Mientras se mira, no se renueva a cargo de Nubimio.
+    expect(dd.ordenes.some((o) => o.orden === 'domain/update' && o.params.renewalMode === 'manual')).toBe(true);
+  });
+
+  it('si lo que ha llegado no es lo que pidió esta cuenta, tampoco', async () => {
+    const c = cuenta();
+    await pedir(c, 'referencia.es');
+    negocioRun("UPDATE traslados_entrada SET referencia = '99' WHERE dominio = 'referencia.es'");
+    dd.enCuenta.set('referencia.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(listSubscriptions(c.ws.id)).toHaveLength(0);
+    expect(falso.avisos).toHaveLength(1);
+  });
+
   it('el presupuesto de una cuenta no impide que otra pida el mismo dominio', async () => {
     await pedir(cuenta(), 'comun.com');
     expect((await pedir(cuenta(), 'comun.com')).status).toBe(201);

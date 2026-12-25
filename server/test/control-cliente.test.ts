@@ -50,7 +50,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { COMENTARIO_CLIENTE } from '../src/cloudflare';
 import { CLOUDFLARE_SETTING } from '../src/cloudflareconfig';
 import { guardarSecreto } from '../src/ajustessecretos';
-import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, deleteUser, initDb, listAudit, negocioAll, negocioRun, setEnv, updateDeployment, updateWorkspace } from '../src/db';
+import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, deleteUser, initDb, listAudit, negocioAll, negocioRun, revocarCredencialesDeUsuario, setEnv, updateDeployment, updateWorkspace } from '../src/db';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
 import { cf, cloudflareFetch, registro, reiniciarCloudflare, zona } from './cloudflarefake';
@@ -266,6 +266,13 @@ describe('clave de alojamiento', () => {
     expect(negocioAll('SELECT id FROM alojamiento_keys WHERE id = ?', c.clave.id)).toEqual([]);
   });
 
+  it('al recuperar la cuenta, las claves de quien la recupera dejan de valer', async () => {
+    const c = await nuevaClave();
+    expect((await pedir('GET', '/api/alojamiento/servicios', conClave(c.secreto))).status).toBe(200);
+    revocarCredencialesDeUsuario(ownerA.id);
+    expect((await pedir('GET', '/api/alojamiento/servicios', conClave(c.secreto))).status).toBe(401);
+  });
+
   it('un máximo por cuenta, y la de otra cuenta no existe', async () => {
     const primera = await nuevaClave();
     for (let i = 1; i < MAX_CLAVES_ALOJAMIENTO; i++) await nuevaClave();
@@ -294,6 +301,25 @@ describe('llevarse el dominio', () => {
     expect(auditoria()).not.toContain('ES-CODIGO-1');
   });
 
+  it('con una sesión robada no se llevan el dominio: ni por el correo de facturación ni por un buzón de la cuenta', async () => {
+    falso.codigo = 'ES-CODIGO-3';
+    updateWorkspace(wsA.id, { billing_email: 'ladron@fuera.test' });
+    const socio = createUser('socio@correo-gamma.test', hashPassword('secreto123'), 'owner', wsA.id);
+    expect((await pide('dom_a', 'alfa.es')).json).toEqual({ estado: 'enviado', correo: 'd••@correo-alfa.test' });
+    expect(falso.correos.map((m) => m.to).sort()).toEqual([ownerA.email, socio.email].sort());
+    expect(JSON.stringify(falso.correos.find((m) => m.to === socio.email))).not.toContain('ES-CODIGO-3');
+    // El acceso es un buzón de su propio dominio: lo comprueba una persona.
+    falso.correos.length = 0;
+    negocioRun("UPDATE users SET email = 'info@alfa.es' WHERE id = ?", ownerA.id);
+    expect((await pide('dom_a', 'alfa.es')).json).toEqual({ estado: 'en_preparacion' });
+    expect(JSON.stringify(falso.correos)).not.toContain('ES-CODIGO-3');
+    expect(falso.correos).toHaveLength(2);
+    expect(JSON.stringify(falso.avisos)).not.toMatch(/ladron|ES-CODIGO-3/);
+    negocioRun('UPDATE users SET email = ? WHERE id = ?', ownerA.email, ownerA.id);
+    updateWorkspace(wsA.id, { billing_email: null });
+    deleteUser(socio.id);
+  });
+
   it('ni una deuda, ni la cuenta suspendida, ni el autoservicio apagado lo retienen', async () => {
     falso.codigo = 'ES-CODIGO-2';
     updateWorkspace(wsA.id, { status: 'suspended' });
@@ -307,7 +333,7 @@ describe('llevarse el dominio', () => {
   it('si el registrador no lo da, avisa a la administración y lo dice', async () => {
     const r = await pide('dom_sub', 'fuera.com');
     expect(r.json).toEqual({ estado: 'en_preparacion' });
-    expect(falso.correos).toEqual([]);
+    expect(falso.correos.map((m) => [m.kind, m.to])).toEqual([['domain_transfer_code_notice', ownerA.email]]);
     expect(falso.avisos).toHaveLength(1);
     falso.fallo = 'sin conexión';
     expect((await pide('dom_sub', 'fuera.com')).json).toEqual({ estado: 'en_preparacion' });
@@ -381,6 +407,7 @@ describe('sus registros DNS', () => {
       { tipo: 'CNAME', nombre: '*', valor: 'otro.com' },
       { tipo: 'TXT', nombre: 'x', valor: 'uno\ndos' },
       { tipo: 'TXT', nombre: '../beta.es', valor: 'x' },
+      { tipo: 'TXT', nombre: '@', valor: '""v=spf1 include:otro.com ~all""' },
     ]) {
       expect((await crear(b)).status, JSON.stringify(b)).toBe(400);
     }

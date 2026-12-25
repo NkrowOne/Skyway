@@ -368,6 +368,12 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   // los de configuración de los buzones, ni los motivos internos de una parada.
   yield json('altas.json', altasDeLaCuenta(ws.id));
 
+  // Traslados de dominios a Nubimio que ha pedido.
+  yield json(
+    'traslados.json',
+    negocioAll('SELECT dominio, estado, cuota_cents AS cuotaCents, created_at AS fecha FROM traslados_entrada WHERE workspace_id = ? ORDER BY created_at', ws.id),
+  );
+
   // Recomendaciones: su código y sus descuentos, sin nada del negocio recomendado.
   yield json('recomendaciones.json', vistaCliente(ws.id));
   // Fotografías y textos que subió para su web, mientras se guardan.
@@ -540,6 +546,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
     '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
+    '- traslados.json: los traslados de dominios que se han pedido.',
     '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',

@@ -188,9 +188,10 @@ export async function trasladableDd(cred: DdCredenciales, dominio: string): Prom
  * Pide el traslado conservando los servidores DNS que tiene. `costeCents`: lo que
  * dice haber cobrado, null si no lo dice.
  */
-export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; codigo: string; titular: DdTitular }): Promise<{ costeCents: number | null }> {
+export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; codigo: string; titular: DdTitular }): Promise<{ costeCents: number | null; referencia: string | null }> {
   const data = await llamar(cred, 'domain/transfer', { domain: i.dominio, nameservers: 'keepns', authcode: i.codigo, ...paramsTitular(i.titular) });
-  return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency) };
+  const ref = (Array.isArray(data.domains) ? data.domains[0] : undefined)?.domainID;
+  return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency), referencia: ref == null ? null : String(ref) };
 }
 
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */

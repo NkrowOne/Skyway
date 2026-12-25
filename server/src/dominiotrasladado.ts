@@ -44,7 +44,7 @@ export interface DominioIncorporado {
   product: ProductRow;
 }
 
-export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string }): Promise<DominioIncorporado> {
+export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string; referencia?: string | null }): Promise<DominioIncorporado> {
   const dominio = texto.trim().toLowerCase().replace(/\.$/, '');
   const ext = extensionDe(dominio);
   if (!ext) throw new DominioTrasladadoError(400, 'dominio_no_valido', 'Solo se admiten dominios .es y .com.');
@@ -72,6 +72,10 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
     throw e;
   }
   if (!r) throw new DominioTrasladadoError(409, 'no_trasladado', `${dominio} no está en las cuentas de Nubimio en los registradores. Completa antes el traslado.`);
+  // Lo ha traído otra petición, no la de esta cuenta.
+  if (o.referencia && r.referencia && o.referencia !== r.referencia) {
+    throw new DominioTrasladadoError(409, 'otra_peticion', `${dominio} está en el registrador, pero no por el traslado de esta cuenta. Comprueba de quién es antes de añadirlo.`);
+  }
   if (!r.activo || !r.expiraMs) {
     throw new DominioTrasladadoError(409, 'traslado_en_curso', `El traslado de ${dominio} no ha terminado (estado: ${r.estado.slice(0, 40) || 'desconocido'}).`);
   }

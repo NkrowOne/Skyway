@@ -849,7 +849,7 @@ export async function buscarEnRegistradores(dominio: string): Promise<DominioEnC
  * servidores DNS actuales. No se repite: si no contesta después de pedirlo, lanza
  * `en_curso`, porque puede estar hecho. El código no se guarda ni sale en un error.
  */
-export async function trasladarADondominio(i: { dominio: string; codigo: string; titular: Titular }): Promise<{ costeCents: number | null }> {
+export async function trasladarADondominio(i: { dominio: string; codigo: string; titular: Titular }): Promise<{ costeCents: number | null; referencia: string | null }> {
   const d = limpiar(i.dominio);
   if (extensionDe(d) !== 'es' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .es.', 'no_disponible', false);
   const dd = ddConfigurado();
@@ -894,6 +894,15 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<v
   try {
     if (f.registrador === 'cloudflare') await renovacionAutomaticaCf(cfConfigurado(), f.dominio, false);
     else await renovacionManualDd(ddConfigurado(), f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
+export async function renovacionManualDondominio(dominio: string): Promise<void> {
+  try {
+    await renovacionManualDd(ddConfigurado(), limpiar(dominio));
   } catch (e) {
     throw errorDeProveedor(e);
   }

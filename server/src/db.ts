@@ -1815,6 +1815,8 @@ export function getApiToken(tokenId: string): ApiTokenRow | undefined {
  */
 export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number; codigos: number } {
   return db.transaction(() => {
+    // Las claves de alojamiento que creó: quien tuviera la sesión pudo quedarse con una. Revocadas, no borradas: el cliente las ve.
+    stmt('UPDATE alojamiento_keys SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL').run(now(), userId);
     // Las sesiones del panel de Nubimio ya caen con el epoch; se borran para no dejar rastro.
     stmt('DELETE FROM gestion_sessions WHERE user_id = ?').run(userId);
     return {

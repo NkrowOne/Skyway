@@ -1218,6 +1218,7 @@ export const TIPO_CORREO: Record<string, string> = {
   ai_key: 'clave de IA',
   access_alojamiento: 'clave de alojamiento',
   domain_transfer_requested: 'traslado de dominio pedido',
+  domain_transfer_code_notice: 'aviso de código de traslado pedido',
   domain_transferred_in: 'dominio trasladado a Nubimio',
   domain_transfer_failed: 'traslado de dominio sin completar',
   access_traslado: 'código de traslado del dominio',

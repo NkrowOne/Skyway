@@ -24,7 +24,7 @@ import { cuentaConContrato, documentoLegal, finDeContrato } from './legal';
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
-import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, titularDeCuenta, trasladarADondominio } from './registrador';
+import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
 import { id as newId } from './util';
@@ -45,6 +45,7 @@ interface Fila {
   estado: 'presupuesto' | 'en_curso' | 'hecho' | 'fallido';
   quote_id: string | null;
   confirmado: number;
+  referencia: string | null;
   cuota_cents: number;
   created_at: number;
   updated_at: number;
@@ -219,8 +220,8 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   // La fila antes de pedir nada: dos pulsaciones no piden dos traslados.
   const fila = apuntar(ws, dominio, 'en_curso', cuotaCents, null);
   try {
-    const { costeCents } = await trasladarADondominio({ dominio, codigo, titular });
-    negocioRun('UPDATE traslados_entrada SET confirmado = 1 WHERE id = ?', fila.id);
+    const { costeCents, referencia } = await trasladarADondominio({ dominio, codigo, titular });
+    negocioRun('UPDATE traslados_entrada SET confirmado = 1, referencia = ? WHERE id = ?', referencia, fila.id);
     if (costeCents !== 0) {
       await notifyAdmin({
         subject: `Traslado con coste: ${dominio}`,
@@ -337,11 +338,21 @@ async function noHaLlegado(f: Fila, ws: WorkspaceRow): Promise<void> {
   });
 }
 
+/** ¿Ha pedido otra cuenta ese dominio, por aquí o con el alta de su web? Entonces no se sabe quién lo ha traído. */
+const loPideOtraCuenta = (f: Fila): boolean =>
+  !!negocioGet(
+    `SELECT 1 FROM traslados_entrada WHERE dominio = ? AND workspace_id <> ? AND estado IN ('presupuesto', 'en_curso')
+     UNION ALL SELECT 1 FROM altas_web WHERE lower(dominio) = ? AND workspace_id <> ? AND estado NOT IN ('hecho', 'cancelada') LIMIT 1`,
+    f.dominio, f.workspace_id, f.dominio, f.workspace_id,
+  );
+
 async function revisar(f: Fila, ahora: number): Promise<void> {
   const ws = getWorkspace(f.workspace_id);
   if (!ws) return;
   // Puede haberlo añadido una persona desde la ficha del cliente.
   if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id = ? AND estado = 'hecho'", f.dominio, ws.id)) return marcar(f.id, 'hecho');
+  // Lo añadió una persona a otra cuenta.
+  if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id <> ? AND estado = 'hecho' AND trasladado_at IS NULL", f.dominio, ws.id)) return marcar(f.id, 'fallido');
   const vencido = f.estado === 'en_curso' && ahora - f.created_at > PLAZO_DIAS * DIA;
   if (!f.confirmado && !vencido) return;
   const moneda = accountCurrency(ws).toUpperCase();
@@ -350,16 +361,23 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
       if (await buscarEnRegistradores(f.dominio)) return;
       throw new DominioTrasladadoError(409, 'no_trasladado', '');
     }
+    if (loPideOtraCuenta(f) && (await buscarEnRegistradores(f.dominio))) {
+      throw new DominioTrasladadoError(409, 'otra_peticion', 'Otra cuenta también ha pedido este dominio. Comprueba de quién es antes de añadirlo a una de las dos.');
+    }
     // El precio que aceptó en el Área, aunque el catálogo haya cambiado mientras tanto.
-    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda });
+    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia });
     marcar(f.id, 'hecho');
     auditSystem('domain_transferred_in', `${f.dominio} (${r.registrador satisfies NombreRegistrador})`, { type: 'workspace', id: ws.id });
     await desactivarRenovacionAutomatica(f.dominio).catch(() => undefined);
     await terminado(f, ws, r.expiraMs, f.cuota_cents, moneda);
   } catch (e) {
+    // El registrador no contesta al mirar si ha llegado: se vuelve a mirar en la pasada siguiente.
+    if (e instanceof RegistradorError && !vencido) return;
     if (!(e instanceof DominioTrasladadoError)) throw e;
     const esperando = ['no_trasladado', 'traslado_en_curso'].includes(e.code) || e.status === 502;
     if (esperando && !vencido) return;
+    // Ha llegado y no se puede añadir todavía: que no se renueve sin cobrar mientras lo mira una persona.
+    if (!esperando) await renovacionManualDondominio(f.dominio).catch(() => undefined);
     // Si el registrador no contesta, «no está» no es seguro: no se da por perdido.
     if (vencido && e.code === 'no_trasladado') {
       marcar(f.id, 'fallido');

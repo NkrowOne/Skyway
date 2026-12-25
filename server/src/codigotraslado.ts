@@ -5,8 +5,8 @@
  * en una respuesta de la API: quien robe una sesión no se lleva el dominio.
  */
 import { BrandMail, canSendMail, notifyAdmin, saludoCorreo, sendBrandMail } from './brandmail';
-import { direccionDeAviso, direccionesDelCliente } from './direccionaviso';
-import { negocioGet } from './db';
+import { seguiraAbierta } from './direccionaviso';
+import { listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import { dominioDeCuenta, prepararSalidaDnssec } from './dnssec';
 import { RegistradorError, obtenerCodigoTraslado, panelRegistradorUrl } from './registrador';
 import type { WorkspaceRow } from './types';
@@ -46,6 +46,42 @@ export function correoTapado(correo: string): string {
 export type PeticionTraslado = { estado: 'enviado'; correo: string } | { estado: 'en_preparacion' };
 
 /**
+ * A quién se envía: al titular guardado o al acceso del propietario más antiguo. Nunca al correo de
+ * facturación, que se cambia desde la propia sesión, ni a un buzón de la cuenta, cuya contraseña también se
+ * cambia ahí: con una sesión robada se llevarían el dominio (Ciberseguridad, 25-12-2026). Sin ninguna
+ * dirección que valga, null: lo envía una persona tras comprobar quién lo pide.
+ */
+async function destinoDelCodigo(ws: WorkspaceRow, titular: string | null | undefined): Promise<string | null> {
+  const to = titular || listWorkspaceUsers(ws.id).find((u) => u.role === 'owner')?.email;
+  if (!to) return null;
+  // También las de un dominio suyo con el correo en otro sitio: su DNS se cambia desde la misma sesión.
+  const host = to.slice(to.lastIndexOf('@') + 1).toLowerCase();
+  const suyos = negocioAll<{ dominio: string }>('SELECT dominio FROM registros_dominio WHERE workspace_id = ?', ws.id);
+  if (suyos.some(({ dominio }) => host === dominio || host.endsWith(`.${dominio}`))) return null;
+  return (await seguiraAbierta(ws.id, to)) ? to : null;
+}
+
+/** Todos los propietarios saben que se ha pedido, aunque el código vaya a otra dirección. Sin el código. */
+async function avisarPropietarios(ws: WorkspaceRow, dominio: string, menos: string | null): Promise<void> {
+  const correos = listWorkspaceUsers(ws.id).filter((u) => u.role === 'owner' && u.email !== menos).map((u) => u.email);
+  await Promise.all(
+    correos.map((to) =>
+      sendBrandMail({
+        to,
+        subject: `Se ha pedido el código de traslado de ${dominio}`,
+        label: 'Dominio',
+        preheader: 'Con él se puede llevar el dominio a otro proveedor.',
+        heading: 'Se ha pedido el código de traslado de tu dominio',
+        paragraphs: ['Se ha pedido desde el Área de clientes. Con ese código se puede llevar el dominio a otro proveedor.', '**Si no has sido tú ni nadie de tu equipo, cambia tu contraseña y responde a este correo.**'],
+        details: [{ label: 'Dominio', value: dominio }],
+        kind: 'domain_transfer_code_notice',
+        workspaceId: ws.id,
+      }),
+    ),
+  );
+}
+
+/**
  * El cliente pide su código. Si el registrador lo da, sale en el momento; si no
  * (los .com de Cloudflare se obtienen a mano), queda avisada la administración y
  * el cliente sabe que está en preparación. null = el dominio no es de la cuenta.
@@ -54,7 +90,7 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
   const d = dominioDeCuenta(ws.id, dominioId);
   if (!d) return null;
   const titular = negocioGet<{ titular_correo: string | null; titular_nombre: string | null }>('SELECT titular_correo, titular_nombre FROM registros_dominio WHERE id = ?', d.id);
-  const to = titular?.titular_correo || (await direccionDeAviso(ws)).correo || direccionesDelCliente(ws)[0] || null;
+  const to = await destinoDelCodigo(ws, titular?.titular_correo);
 
   let codigo: string | null = null;
   let motivo = 'El registrador no da el código automáticamente: hay que obtenerlo en su panel.';
@@ -69,9 +105,13 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
   if (codigo && to && canSendMail()) {
     const saludo = saludoCorreo(titular?.titular_nombre?.trim() || ws.contact_name?.trim() || ws.name);
     const r = await sendBrandMail(correoCodigoTraslado({ to, saludo, dominio: d.dominio, codigo, conDnssec, kind: 'access_traslado', workspaceId: ws.id }));
-    if (r.ok) return { estado: 'enviado', correo: correoTapado(to) };
+    if (r.ok) {
+      await avisarPropietarios(ws, d.dominio, to);
+      return { estado: 'enviado', correo: correoTapado(to) };
+    }
   }
-  if (codigo) motivo = to ? 'El correo con el código no se ha podido enviar.' : 'La cuenta no tiene ninguna dirección a la que enviar el código.';
+  await avisarPropietarios(ws, d.dominio, null);
+  if (codigo) motivo = to ? 'El correo con el código no se ha podido enviar.' : 'El titular solo tiene como dirección un buzón de su propia cuenta, o ninguna: comprueba quién lo pide por otra vía antes de enviarlo.';
   const panel = panelRegistradorUrl(d.dominio);
   const avisada = await notifyAdmin({
     subject: `Código de traslado pendiente: ${d.dominio}`,
@@ -85,7 +125,7 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
     details: [
       { label: 'Cuenta', value: ws.name },
       { label: 'Dominio', value: d.dominio },
-      { label: 'Titular', value: to ?? 'Sin dirección' },
+      { label: 'Titular', value: to ?? 'Sin una dirección segura' },
     ],
     action: panel ? { label: 'Abrir el panel del registrador', url: panel } : undefined,
     workspaceId: ws.id,

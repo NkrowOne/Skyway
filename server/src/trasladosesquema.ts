@@ -16,6 +16,8 @@ export function crearEsquemaTraslados(db: Database.Database): void {
       quote_id TEXT,
       -- 1: el registrador ha aceptado la petición. Sin eso nunca se añade a la cuenta sin una persona.
       confirmado INTEGER NOT NULL DEFAULT 0,
+      -- El identificador que dio el registrador al pedirlo: si llega otro, no es este traslado.
+      referencia TEXT,
       -- La cuota anual que vio y aceptó el cliente.
       cuota_cents INTEGER NOT NULL,
       created_at INTEGER NOT NULL,

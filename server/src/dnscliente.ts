@@ -105,7 +105,12 @@ function valorValido(tipo: TipoDns, valor: string, propio: string): string {
     if (esLoopback(ip) || esPrivada(ip) || /^(0|22[4-9]|2[3-5]\d)\./.test(ip) || /^(::|ff)/.test(ip)) throw noValido('Esa dirección no es pública: no se puede llegar a ella desde internet.');
     return ip;
   }
-  if (tipo === 'TXT') return sinComillas(valor);
+  if (tipo === 'TXT') {
+    const texto = sinComillas(valor).trim();
+    // Con comillas dentro, lo que se publica no es lo que se comprueba aquí: así se colaría un segundo SPF.
+    if (!texto || texto.includes('"')) throw noValido('Escribe el valor sin comillas.');
+    return texto;
+  }
   const destino = valor.toLowerCase().replace(/\.$/, '');
   if (net.isIP(destino)) throw noValido('Este tipo de registro lleva un nombre, no una dirección IP. Usa el tipo A.');
   if (!HOST_RE.test(destino)) throw noValido('El valor tiene que ser un nombre completo, como destino.ejemplo.com.');
