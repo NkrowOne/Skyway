@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, Circle, FileText } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, FileText } from 'lucide-react';
 import { cx, fmtMoney } from '../../utils';
 import { RevenueBars } from '../BillingCharts';
 import { ErrorState, Skeleton, StatusBadge } from '../ui';
@@ -142,9 +142,9 @@ function Extracto({ resumen, dinero, className }: { resumen?: ResumenContable; d
 
 function LineaAutomatica({ activa, children }: { activa: boolean; children: React.ReactNode }) {
   return (
-    <li className="flex items-start gap-2.5">
-      {activa ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-ok" aria-label="Activado" /> : <Circle size={15} className="mt-0.5 shrink-0 text-subtle" aria-label="Desactivado" />}
+    <li className="flex items-start justify-between gap-3">
       <span className={cx('min-w-0 text-sm', activa ? 'text-txt' : 'text-subtle')}>{children}</span>
+      <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activado' : 'Desactivado'} size="sm" />
     </li>
   );
 }
