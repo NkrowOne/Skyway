@@ -285,6 +285,10 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas).toHaveLength(2);
     expect(envio.llamadas[0].headers.get('idempotency-key')).toBe(envio.llamadas[1].headers.get('idempotency-key'));
     expect(smtp.enviados).toHaveLength(1);
+    // Sin respaldo no queda «sin confirmar»: se reintenta más tarde con la misma clave.
+    await call('PUT', '/api/mail/settings', admin(), { fallbackSmtp: false });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave + '-2', antesDeEnviar: () => undefined })).toMatchObject({ ok: false, incierto: false });
+    await call('PUT', '/api/mail/settings', admin(), { fallbackSmtp: true });
   });
 
   it('un aviso durable no cambia a SMTP ante respuesta ambigua, ni registra aceptación falsa', async () => {

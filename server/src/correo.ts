@@ -477,9 +477,7 @@ async function unIntentoMailway(
     };
   }
   if (res.status >= 500) {
-    // Sin «incierto»: un aviso de renovación no se puede perder. Se repite con la misma clave y,
-    // si Mailway sigue fallando, sale por SMTP, como cualquier otro correo.
-    return { ok: false, reintentable: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+    return { ok: false, reintentable: true, incierto: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
   }
   if (!res.ok) {
     // Un conflicto de idempotencia puede ser un intento anterior en curso o
@@ -552,7 +550,7 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
   for (let intento = 0; intento < 2; intento++) {
     if (intento > 0) await new Promise((r) => setTimeout(r, esperaReintentoMs));
     ultimo = await intentarEnBases(bases, clave, cuerpo, idempotencia);
-    if (ultimo.ok || !ultimo.reintentable || (meta.antesDeEnviar && ultimo.incierto)) return ultimo;
+    if (ultimo.ok || !ultimo.reintentable) return ultimo;
   }
   return ultimo;
 }
@@ -714,13 +712,16 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
         intento = await enviarPorMailway(msg, meta, marca);
       }
       if (intento.ok) return final({ ok: true, transport: 'mailway', ...(intento.messageId ? { messageId: intento.messageId } : {}) }, 'mailway', intento.messageId);
-      if ((intento.reintentable || intento.respaldo) && permiteRespaldo && !(meta.antesDeEnviar && intento.incierto)) {
+      // Un aviso periódico no se puede perder: ante un error de Mailway que admite reintento (5xx, sin
+      // respuesta) hace lo mismo que cualquier correo. Solo lo que no se puede repetir queda sin confirmar.
+      const sinConfirmar = intento.incierto === true && !intento.reintentable;
+      if ((intento.reintentable || intento.respaldo) && permiteRespaldo) {
         comenzar();
         const smtp = await enviarPorSmtp(msg, marca.fromName);
         if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
         return final({ ok: false, error: `${intento.error} Respaldo por SMTP: ${smtp.error}`, incierto: smtp.incierto }, 'smtp');
       }
-      return final({ ok: false, error: intento.error, incierto: intento.incierto === true }, 'mailway');
+      return final({ ok: false, error: intento.error, incierto: sinConfirmar }, 'mailway');
     }
 
     if (meta.sinRespaldo) return final({ ok: false, error: 'El envío por Mailway no está activo.' }, 'smtp');
