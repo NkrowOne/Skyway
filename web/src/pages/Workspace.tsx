@@ -247,7 +247,8 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
               onChange={(e) => setPlanId(e.target.value)}
               aria-label="Plan de la cuenta"
             >
-              <option value="">Sin plan</option>
+              {/* Sin plan propio no se cobra ninguno: los límites salen del plan por defecto. */}
+              <option value="">Sin plan{!ws.plan_id && ws.plan ? ` (límites de ${ws.plan.name})` : ''}</option>
               {plans.filter((p) => !p.archived || p.id === ws.plan_id).map((p) => (
                 <option key={p.id} value={p.id}>Plan {p.name}</option>
               ))}
@@ -1093,7 +1094,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'sin coste' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
+          Plan {ws.plan && ws.plan_id ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'sin coste' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
         </p>
       </section>
 
@@ -2326,7 +2327,7 @@ export default function WorkspacePage() {
             <StatusBadge tone={estadoDeCuenta(ws).tone} label={estadoDeCuenta(ws).label} />
           </div>
           <p className="mt-1 text-sm text-sub">
-            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}
+            {ws.plan && ws.plan_id ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}
             {ws.allocation.members} {ws.allocation.members === 1 ? 'usuario' : 'usuarios'}
           </p>
         </div>
