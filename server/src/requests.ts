@@ -14,6 +14,7 @@ import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
+import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
 import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
 import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
 import { id as newId, safeParse } from './util';
@@ -351,6 +352,8 @@ export function createRequest(input: {
     userEmail=preparada.email;
   }
   const auto=input.kind==='quote'&&input.source==='web_form'&&workspaceId===null&&userEmail===null?intencionCorreo(input.meta):{estado:'no_aplica' as const};
+  // Un presupuesto no es soporte: no se marca aunque la cuenta tenga la cuota.
+  subject = asuntoConPrioridad(subject, input.kind !== 'quote' && tieneSoportePrioritario(workspaceId));
   const id = newId('req');
   // Este circuito no genera una referencia consumible por el ejecutor del correo.
   const referencia = cambioWeb ? null : input.referencia ?? null;
@@ -461,11 +464,12 @@ function avisarSolicitudNueva(requestId: string): void {
   const r = getRequest(requestId);
   if (!r) return;
   // La alerta del panel, siempre (sin correo: ese va agrupado).
+  const titulo = tituloDeAviso(r);
   void notifyAdmin({
     subject: '',
-    heading: `Solicitud nueva de ${KIND_LABEL[r.kind]}`,
+    heading: titulo,
     paragraphs: [],
-    alertTitle: `Solicitud nueva de ${KIND_LABEL[r.kind]}: ${r.company || r.name}`,
+    alertTitle: `${titulo}: ${r.company || r.name}`,
     alertMessage: `${r.subject ? `${r.subject} · ` : ''}${r.message.slice(0, 300)}`,
     workspaceId: r.workspaceId,
     type: 'request_new',
@@ -474,6 +478,9 @@ function avisarSolicitudNueva(requestId: string): void {
   });
   programarResumen();
 }
+
+const esPrioritaria = (r: RequestRow): boolean => r.subject.startsWith(MARCA_PRIORITARIO);
+const tituloDeAviso = (r: RequestRow): string => `${esPrioritaria(r) ? MARCA_PRIORITARIO : ''}Solicitud nueva de ${KIND_LABEL[r.kind]}`;
 
 function programarResumen(): void {
   if (temporizador) return;
@@ -527,8 +534,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
       ? `${una.company || una.name} ha enviado una solicitud. Puedes responder desde el panel de Nubimio.`
       : `Han llegado ${filas.length} solicitudes nuevas.`,
     action: url ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url } : undefined,
-    subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
-    heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
+    subject: una ? `${tituloDeAviso(una)}: ${una.company || una.name}` : `${filas.some(esPrioritaria) ? MARCA_PRIORITARIO : ''}${filas.length} solicitudes nuevas`,
+    heading: una ? tituloDeAviso(una) : `${filas.length} solicitudes nuevas`,
     paragraphs: una
       ? [una.message]
       : [

@@ -791,7 +791,7 @@ export function adminNotifyEmail(): string {
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'ia_sin_sesion' || type === 'cambio_sin_sesion' || type === 'trabajo_pagado' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
+  return type === 'negocio' || type === 'ia_sin_sesion' || type === 'cambio_sin_sesion' || type === 'por_aprobar' || type === 'trabajo_pagado' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
 }
 
 /**

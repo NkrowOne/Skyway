@@ -41,6 +41,16 @@ describe('estado de una web, dicho sin tecnicismos', () => {
     expect(estadoDeWeb({ state: 'not_created', ultimo: null, publicada: false }).estado.texto).toBe('Sin publicar');
   });
 
+  it('parada a propósito es gris; interrumpida sola, roja', () => {
+    const web = { state: 'exited' as const, ultimo: 'success' as const, publicada: true, pendiente: false };
+    expect(estadoDeWeb({ ...web, exitCode: 137, stoppedAt: 1 }).estado).toEqual({ texto: 'En pausa', tono: 'neutro' });
+    expect(estadoDeWeb({ ...web, exitCode: 0 }).estado.texto).toBe('En pausa');
+    expect(estadoDeWeb({ ...web, exitCode: 1 })).toEqual({ estado: { texto: 'Con incidencia', tono: 'mal' }, aviso: 'caida' });
+    const tarjeta = { state: 'exited' as const, lastDeploy: { status: 'success' as const } };
+    expect(estadoDeLista({ ...tarjeta, exitCode: 1 }).texto).toBe('Con incidencia');
+    expect(estadoDeLista({ ...tarjeta, exitCode: 1, stoppedAt: 1 }).texto).toBe('En pausa');
+  });
+
   it('en la lista, con lo que trae cada tarjeta', () => {
     expect(estadoDeLista({ state: 'running', lastDeploy: { status: 'failed' } }).texto).toBe('En línea');
     expect(estadoDeLista({ state: 'not_created', lastDeploy: { status: 'deploying' } }).texto).toBe('Publicando…');

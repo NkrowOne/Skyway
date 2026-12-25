@@ -6,6 +6,7 @@ import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
+import { crearEsquemaAprobaciones } from './aprobacionesesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
@@ -1270,13 +1271,19 @@ export function initDb(): void {
   crearEsquemaRecomendaciones(db);
   // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
   crearEsquemaTarjetaGuardada(db);
+  ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
+  ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
+  ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
   crearEsquemaAsistente(db);
   // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
   crearEsquemaContenidos(db);
-  // La declaración de un cambio pedido por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
+  // La declaración de un cambio solicitado por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
   ensureColumn('declaraciones_contenidos', 'solicitud_id', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'canal', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'numero', 'TEXT');
@@ -1294,6 +1301,8 @@ export function initDb(): void {
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
   crearEsquemaCorreosPreparados(db);
+  // Lo que espera el «sí» de una persona (esquema en `aprobacionesesquema.ts`).
+  crearEsquemaAprobaciones(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
@@ -5164,10 +5173,10 @@ export function getPendingCharge(chargeId: string): PendingChargeRow | undefined
 }
 
 export function createPendingCharge(row: Omit<PendingChargeRow, 'id' | 'created_at' | 'status' | 'invoice_id'>): PendingChargeRow {
-  const full: PendingChargeRow = { ...row, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
+  const full: PendingChargeRow = { ...row, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
   stmt(
-    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, invoice_id, created_at)
-     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @invoice_id, @created_at)`,
+    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, invoice_id, created_at)
+     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @invoice_id, @created_at)`,
   ).run(full);
   return full;
 }
@@ -6219,6 +6228,8 @@ function ensureProvisionSchema(): void {
   // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
   ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  // A quién confirmó una persona dar acceso al enviarlo (`accesoConfirmado`, quotes.ts).
+  ensureColumn('quotes', 'acceso_confirmado', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (
       id TEXT PRIMARY KEY,
@@ -6477,6 +6488,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'retraso_cliente_at', 'INTEGER');
   // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
   ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // El nombre que solicita el cliente con su presupuesto: se registra al cobrarlo, sin volver a preguntar.
+  ensureColumn('altas_web', 'dominio_pedido', 'TEXT');
   // El aviso de cookies de la web publicada está cambiando: si se corta, se repite entero.
   ensureColumn('altas_web', 'cookies_pendiente', 'INTEGER NOT NULL DEFAULT 0');
   // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.

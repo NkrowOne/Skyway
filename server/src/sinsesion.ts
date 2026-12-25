@@ -8,8 +8,8 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { fireAlert } from './alerts';
 import { currentUser, requireSession } from './auth';
 
-/** Avisos de lo que se ha hecho con un token: solo los cierra una persona. */
-export const AVISOS_DE_TOKEN: ReadonlySet<string> = new Set(['cambio_sin_sesion', 'ia_sin_sesion']);
+/** Avisos de lo que se ha hecho o preparado con un token: solo los cierra una persona. */
+export const AVISOS_DE_TOKEN: ReadonlySet<string> = new Set(['cambio_sin_sesion', 'ia_sin_sesion', 'por_aprobar']);
 
 export const conToken = (req: FastifyRequest): boolean => req.authMethod === 'token';
 

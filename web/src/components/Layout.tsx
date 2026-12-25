@@ -23,6 +23,7 @@ import {
   Keyboard,
   LifeBuoy,
   ListChecks,
+  ClipboardCheck,
   LogOut,
   Mail,
   Menu,
@@ -68,6 +69,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
   '/whatsapp': 'WhatsApp',
+  '/approvals': 'Por aprobar',
   '/custom-webs': 'Webs a medida',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
@@ -189,7 +191,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               key: 'a-workspaces',
               group: 'Acciones rápidas' as const,
               icon: <Building2 size={15} className="text-subtle" />,
-              label: 'Cuentas y clientes',
+              label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta',
               keywords: 'cuentas clientes workspaces cuota recursos facturacion planes empresa',
               to: '/workspaces',
             },
@@ -581,19 +583,17 @@ function AlertBell() {
                 key={a.id}
                 to={a.enlace ?? '/alerts'}
                 onClick={() => setOpen(false)}
-                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >
-                {/* Sin «Activa»: es lo normal en esta lista. Solo se dice cuando ya está resuelta. */}
-                <StatusBadge
-                  tone={a.resolved_at ? 'neutral' : SEVERITY_TONE[a.severity]}
-                  label={a.resolved_at ? null : <span className="sr-only">{SEVERITY_LABEL[a.severity]}</span>}
-                  className="self-center"
-                />
                 <span className={cx('truncate text-xs font-medium', !!a.resolved_at && 'text-sub')}>{a.title}</span>
                 <span className="text-xs text-subtle tnum">{timeAgo(a.ts)}</span>
-                <span className="col-start-2 col-end-4 truncate text-xs text-sub">
-                  {!!a.resolved_at && 'Resuelta · '}
-                  {a.message}
+                <span className="col-span-2 flex min-w-0 items-center gap-1.5 text-xs text-sub">
+                  <StatusBadge
+                    size="sm"
+                    tone={a.resolved_at ? 'ok' : SEVERITY_TONE[a.severity]}
+                    label={a.resolved_at ? 'Resuelta' : SEVERITY_LABEL[a.severity]}
+                  />
+                  <span className="min-w-0 truncate">{a.message}</span>
                 </span>
               </Link>
             ))}
@@ -713,6 +713,7 @@ function MainMenu({
   const pendientes = usePendientes(isAdmin);
   const urgentes = pendientes.data?.totales.urgente ?? 0;
   const porAtender = urgentes + (pendientes.data?.totales.atencion ?? 0);
+  const porAprobar = (pendientes.data?.pendientes ?? []).filter((p) => p.tipo === 'por_aprobar').length;
   const avisoMenu =
     porAtender > 0
       ? `${porAtender} ${porAtender === 1 ? 'asunto pendiente' : 'asuntos pendientes'}`
@@ -760,6 +761,12 @@ function MainMenu({
               <Chip size="sm" tone={urgentes > 0 ? 'err' : 'warn'}>{porAtender > 99 ? '99+' : porAtender}</Chip>
             ) : undefined,
         },
+        {
+          to: '/approvals',
+          icon: <ClipboardCheck size={16} />,
+          label: 'Por aprobar',
+          meta: porAprobar > 0 ? <Chip size="sm" tone="warn">{porAprobar}</Chip> : undefined,
+        },
       ],
     });
   groups.push(
@@ -788,7 +795,7 @@ function MainMenu({
   // El panel de la web pública, donde se lleva el negocio con esta misma cuenta.
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
   if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
-  if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
+  if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta' });
   // Las secciones que también están en el panel de Nubimio.
   const compartidas: MenuItem[] = isAdmin
     ? [
@@ -979,11 +986,15 @@ export default function Layout() {
     enabled: false,
   });
 
+  // Para un cliente, la pantalla de cuentas es la suya.
+  const enCuentas = location.pathname === '/workspaces' || location.pathname.startsWith('/workspaces/');
   const pageLabel =
-    PAGE_LABEL[location.pathname] ??
-    (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
-    (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
-    (projectId ? projectData.data?.project.name ?? '…' : null);
+    enCuentas && !isAdmin
+      ? 'Tu cuenta'
+      : PAGE_LABEL[location.pathname] ??
+        (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+        (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
+        (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';
 
@@ -1112,7 +1123,8 @@ export default function Layout() {
               <Search size={16} />
             </button>
           )}
-          {sys && (
+          {/* Carga y memoria del servidor: solo para quien lo administra. */}
+          {isAdmin && sys && (
             <div className="mr-2 hidden items-center gap-3 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-subtle nav:flex">
               <span title={`Carga media: ${fmtNum(sys.host.load[0])} de ${sys.host.cpus} núcleos`}>
                 CPU <span className="tnum font-medium text-txt">{fmtNum(sys.host.load[0], 2, true)}</span>
@@ -1151,7 +1163,9 @@ export default function Layout() {
       {sys && !sys.docker && (
         <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
           <AlertTriangle size={14} />
-          Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.
+          {isAdmin
+            ? 'Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.'
+            : 'No es posible publicar cambios ahora. Nubimio está revisando la incidencia.'}
         </div>
       )}
 

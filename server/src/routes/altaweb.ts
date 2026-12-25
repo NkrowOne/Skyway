@@ -28,6 +28,7 @@ import {
   indicarDominioPropio,
   listAltas,
   pedirDominioNuevo,
+  proponerDominios,
   huellaPorRevisar,
   marcarRevisada,
   reintentarAlta,
@@ -157,7 +158,21 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     reply.header('Cache-Control', 'no-store');
-    return { alta: { ...vistaPortal(a), contenidos: vistaContenidos(a) } };
+    const vista = vistaPortal(a);
+    // Se van comprobando mientras lee la pregunta: así salen en cuanto dice que no tiene dominio.
+    if (vista.puedeIndicarPropio && vista.puedePedirNuevo) void proponerDominios(a).catch(() => undefined);
+    return { alta: { ...vista, contenidos: vistaContenidos(a) } };
+  });
+
+  app.get(`${base}/propuestas`, { preHandler: limiteComprobar() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return { propuestas: await proponerDominios(a) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
   });
 
   app.post(`${base}/comprobar`, { preHandler: limiteComprobar() }, async (req, reply) => {
@@ -301,10 +316,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
-    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional() }).safeParse(req.body ?? {});
+    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional(), dominio: linea(253).min(1).optional() }).safeParse(req.body ?? {});
     if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
     try {
-      const r = await pedirDominioNuevo(a, body.data.extension ?? null);
+      const r = await pedirDominioNuevo(a, body.data.extension ?? null, body.data.dominio ?? null);
       return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };
     } catch (err) {
       return enviarError(reply, err);

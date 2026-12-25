@@ -10,7 +10,7 @@ import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresio
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { ListaRobinson } from '../components/cuenta/ListaRobinson';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
-import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -145,7 +145,7 @@ function Comprobacion({
     <section className="card">
       <div className={cx('flex flex-wrap items-center justify-between gap-2 px-4 py-3', !hecho && 'border-b border-line')}>
         <h2 className="text-base font-semibold">Lista de comprobación</h2>
-        {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
+        {!cargando && <StatusBadge tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
       </div>
       {cargando ? (
         <div className="flex flex-col gap-3 p-4" aria-busy>
@@ -205,7 +205,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
   const subir = useMutation({
     mutationFn: async (fichero: File) => {
       if (fichero.type !== 'image/png') throw new Error('El logotipo debe ser una imagen PNG.');
-      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede pasar de 200 KB.');
+      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede superar los 200 KB.');
       const bytes = new Uint8Array(await fichero.arrayBuffer());
       let binario = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -230,7 +230,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
       <div>
         <span className="block text-sm font-medium">Logotipo de los correos</span>
         <span className="block text-xs text-subtle">
-          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
+          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Se incluye en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -733,7 +733,7 @@ interface CaptacionKey {
 
 const ESTADO_CLAVE_CAPTACION: Record<CaptacionKey['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  expired: { tone: 'warn', label: 'Caducada' },
+  expired: { tone: 'neutral', label: 'Caducada' },
   revoked: { tone: 'neutral', label: 'Revocada' },
 };
 
@@ -808,7 +808,7 @@ function ClavesCaptacion() {
                     <span className="min-w-0 break-words font-medium">{k.name}</span>
                     <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
                     <StatusBadge tone={estado.tone} label={estado.label} />
-                    {k.readsReplies && <StatusBadge tone="neutral" label="Lee las respuestas" />}
+                    {k.readsReplies && <Chip size="sm">Lee las respuestas</Chip>}
                   </p>
                   <p className="text-xs text-subtle">
                     <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, `caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
@@ -1268,7 +1268,7 @@ function AjustesPresupuestos() {
               <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y solicitan otro dominio.">
                 <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
               </Field>
-              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">
+              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo incluye el traslado.">
                 <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
               </Field>
             </div>
@@ -1424,7 +1424,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">{doc.titulo}</h3>
         <span className="text-xs text-subtle">
-          {doc.desde ? `Versión ${doc.version} desde el ${fecha(doc.desde)}` : 'Sin configurar'}
+          {doc.desde ? `Versión ${doc.version} desde el ${fecha(doc.desde)}` : <StatusBadge size="sm" tone="warn" label="Falta configurar" />}
           {doc.avisada ? ` · Aviso de la versión ${doc.avisada.version} enviado el ${fecha(doc.avisada.at)}` : ''}
         </span>
       </div>

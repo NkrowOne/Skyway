@@ -21,7 +21,7 @@ function Fila({ c }: { c: Conexion }) {
           <span className="mt-0.5 block break-words text-xs leading-5 text-sub">{c.para}</span>
           {c.detalle && <span className={cx('block break-words text-xs leading-5', c.estado === 'error' ? 'text-err' : 'text-subtle')}>{c.detalle}</span>}
         </span>
-        <StatusBadge pill tone={tone} label={label} />
+        <StatusBadge tone={tone} label={label} />
         <ChevronRight size={15} className="shrink-0 text-subtle" aria-hidden />
       </Link>
     </li>

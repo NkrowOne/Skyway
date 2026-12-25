@@ -520,6 +520,9 @@ export interface Invoice {
   total_cents: number;
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
+  /** Solo en la lista de una cuenta: vencimiento que cuenta y si ya pasó. */
+  effective_due_at?: number | null;
+  overdue?: boolean;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;
@@ -661,6 +664,10 @@ export interface BillingAutomation {
   emailOnMailboxFull: boolean;
   /** Ofrecer guardar la tarjeta y cobrar con ella las renovaciones anuales. Requiere correo saliente y Stripe. */
   cardRenewal: boolean;
+  /** Cobrar cada factura mensual en la tarjeta guardada, 5 días después de enviarla. Requiere `cardRenewal`. */
+  monthlyAutopay: boolean;
+  /** Ofrecer también la domiciliación bancaria. Requiere `monthlyAutopay` y activarla antes en Stripe. */
+  directDebit: boolean;
 }
 
 // ---------- catálogo multimodular ----------
@@ -1230,6 +1237,8 @@ export interface Alert {
   read_at: number | null;
   /** Despliegue fallido o interrumpido que volvía a una versión: el despliegue correcto al que volver. */
   rollback_to?: string | null;
+  /** `false` cuando reintentar no sirve: el fallo es del servidor y lo revisa la administración. */
+  reintentable?: boolean;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
   /** El tipo en palabras; null en uno sin nombre. */
@@ -1511,6 +1520,8 @@ export interface WebsiteEntry {
   hostPort: number | null;
   state: ContainerState;
   startedAt: string | null;
+  stoppedAt?: number | null;
+  exitCode?: number | null;
   replicas: { running: number; total: number };
   alerts: number;
   lastDeploy: { status: DeploymentStatus; created_at: number; finished_at: number | null } | null;

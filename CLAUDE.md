@@ -94,6 +94,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
   se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
   Abrir algo más pasa por Ciberseguridad.
+- **Por aprobar** (`aprobaciones.ts`, `aprobacionesacciones.ts`, §7.2.3): lo que exige a una persona lo
+  prepara un token y lo aprueba ella con su sesión. La lista es cerrada, el texto lo escribe Skyway y nunca
+  el agente, y la acción va por la ruta que ya usa el panel. Una acción nueva pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
@@ -179,8 +182,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
   «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
-  primero, el estado normal en gris, nada repetido), en
-  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  primero, el estado siempre en cápsula, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas» y «Estados». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
   sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace
@@ -353,8 +356,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   retoma una tarea periódica. Si añades un paso, añade su caso a
   `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
 - **Tarjeta guardada** (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`,
-  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): solo cobra renovaciones anuales
-  avisadas 30 días antes, y nunca más de lo avisado. `cobroPrevisto()` es la única
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): con tarjeta o por
+  domiciliación, solo cobra renovaciones anuales avisadas 30 días antes y facturas del mes
+  enviadas 5 días antes (`cargocuota.ts`), y nunca más de lo avisado. `cobroPrevisto()` es la única
   comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación

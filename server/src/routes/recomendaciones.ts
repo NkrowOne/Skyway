@@ -26,7 +26,7 @@ import {
 } from '../recomendaciones';
 import { negocioErrorHandler, parseBody } from './quotes';
 
-const ajustesSchema = z
+export const ajustesSchema = z
   .object({
     activo: z.boolean().optional(),
     productosWeb: z.array(z.string().trim().min(1).max(60)).max(100).optional(),

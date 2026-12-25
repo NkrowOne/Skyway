@@ -4,7 +4,7 @@ import { Bot, Clock, CreditCard, FileText, Mail } from 'lucide-react';
 import { api } from '../../api';
 import { ErrorState, Skeleton, StatusBadge } from '../ui';
 import { MiniMeter } from '../QuotaMeter';
-import { QUOTE_STATUS_LABEL, QuoteStatus, dinero, numero } from '../../negocio';
+import { QuoteStatus, dinero, estadoPresupuesto, numero } from '../../negocio';
 import { WorkspaceServices, fmtCapacidad, serviciosQueryKey } from '../../lanzamiento';
 import { cx } from '../../utils';
 
@@ -176,7 +176,7 @@ export function QueTiene({ workspaceId, className }: { workspaceId: string; clas
                   {o.number}
                 </Link>
                 <span className="min-w-0 truncate text-sub">{o.title}</span>
-                <span className="ml-auto shrink-0 text-xs text-subtle">{QUOTE_STATUS_LABEL[o.status as QuoteStatus] ?? o.status}</span>
+                <StatusBadge size="sm" className="ml-auto self-center" {...estadoPresupuesto(o.status as QuoteStatus, true)} />
               </li>
             ))}
           </ul>

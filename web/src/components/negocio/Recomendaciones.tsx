@@ -46,7 +46,7 @@ const ESTADO: Record<Estado, { label: string; tone: 'ok' | 'info' | 'warn' | 'ne
   concedida: { label: 'Descuento sin utilizar', tone: 'ok' },
   utilizada: { label: 'Descuento utilizado', tone: 'neutral' },
   descartada: { label: 'Sin descuento', tone: 'neutral' },
-  anulada: { label: 'Anulada', tone: 'warn' },
+  anulada: { label: 'Anulada', tone: 'neutral' },
 };
 
 interface ServicioWeb {
@@ -119,7 +119,7 @@ export function AjustesRecomendaciones() {
             Quien recomienda obtiene un descuento en su próxima renovación anual o contratación, sin el dominio. Uno por año.
           </p>
         </div>
-        {q.data && <StatusBadge pill tone={q.data.enMarcha ? 'ok' : 'neutral'} label={q.data.enMarcha ? 'Activo' : 'Desactivado'} />}
+        {q.data && <StatusBadge tone={q.data.enMarcha ? 'ok' : 'neutral'} label={q.data.enMarcha ? 'Activo' : 'Desactivado'} />}
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar las recomendaciones" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -212,7 +212,7 @@ export function AjustesRecomendaciones() {
                   {r.motivo ? ` · ${r.motivo}` : ''}
                 </p>
               </div>
-              <StatusBadge pill tone={ESTADO[r.estado].tone} label={ESTADO[r.estado].label} />
+              <StatusBadge tone={ESTADO[r.estado].tone} label={ESTADO[r.estado].label} />
             </li>
           ))}
         </ul>
@@ -253,7 +253,7 @@ export function RecomendacionPresupuesto({ quoteId, aceptado }: { quoteId: strin
             </Link>
           </p>
           <div>
-            <StatusBadge pill tone={ESTADO[r.estado].tone} label={ESTADO[r.estado].label} />
+            <StatusBadge tone={ESTADO[r.estado].tone} label={ESTADO[r.estado].label} />
           </div>
           {r.motivo && <p className="text-xs text-subtle">{r.motivo}</p>}
           {!aceptado && r.estado === 'indicada' && (

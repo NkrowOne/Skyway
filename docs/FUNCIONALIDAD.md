@@ -122,8 +122,9 @@ server/src/
   cuotascobrables.ts    qué cuotas anuales se van a renovar, cuándo y por cuánto
   cuotavigente.ts       el precio que conoce el cliente: una subida sin avisar a tiempo no se cobra ese año
   cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
+  cargocuota.ts         el cargo de la factura de cada mes: día, aviso y por qué no se cobraría (§6.11.2)
   cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
-  condicionesrenovacion.ts  cláusulas de cobro automático y de cambios de precio de todos los presupuestos (Legal)
+  condicionesrenovacion.ts  cláusulas de cobro automático (remite a `/condiciones-cobro`) y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -1375,6 +1376,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
 | (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
+| (sin fila propia) | `aprobaciones` | 30 días desde que se decide o caduca |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
@@ -4132,8 +4134,22 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
   queda `sin_identificar` y una persona indica en el panel de qué negocio es.
   Un aviso automático no cuenta como respuesta: se reconoce por
-  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
-  por un asunto de ausencia.
+  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond`,
+  un asunto de ausencia o una dirección de envío automático (`no-reply`,
+  `notifications`, `mailer-daemon`, `postmaster`…, `correosmaquina.ts`).
+- Lo que no espera respuesta queda como `automatica`: cerrado, sin plazo, sin
+  aviso y a la vista en el panel, en «Automáticas». Entran los avisos de un
+  programa, los boletines (`List-Unsubscribe`, `Precedence: bulk`), lo que llega
+  por una lista sin ser respuesta y, en el buzón de captación, lo de una
+  dirección que no consta que no responde a un correo nuestro, no nombra la
+  propuesta y no pide nada sobre sus datos. No se ofrece contestar a un envío
+  automático ni a un boletín.
+- Nunca se apartan así una solicitud sobre datos personales de una persona, lo
+  dirigido a `privacidad@`, `abuse@`, `security@` o `seguridad@`, una respuesta a
+  un correo nuestro ni, en los buzones de soporte, una devolución. Las bajas se
+  registran igual que antes.
+- Al actualizar, lo automático que estuviera pendiente se aparta una sola vez, sin
+  borrarlo ni contestarlo; queda la cifra en la actividad y en un aviso.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
@@ -4983,7 +4999,9 @@ Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
 Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
 
 1. **Permiso.** El cliente marca la casilla al pagar o en su Área. En
-   `tarjetas_guardadas` quedan el texto exacto, su versión, la fecha, la IP y la
+   `tarjetas_guardadas` quedan el texto exacto, su versión y la de las condiciones que enlaza
+   (`CONDICIONES_COBRO`; su texto, en la web, `/condiciones-cobro`: tiene que estar publicada
+   antes de activar el ajuste, y si cambia se sube la versión en los dos sitios), la fecha, la IP y la
    persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
    constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
    cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera
@@ -5020,10 +5038,39 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
 5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
    con el enlace al Área de clientes y la regla de impago espera 7 días.
 
-Límite: en una cuenta con cuota mensual o plan, la renovación va en la factura
-del mes, y la tarjeta no se puede usar para consumos (Legal). En ellas solo se
-cobra así el dominio, que tiene factura propia, y la casilla habla de
-«tus dominios».
+Sin el ajuste siguiente, en una cuenta con cuota mensual o plan solo se cobra así el
+dominio, que tiene factura propia: la renovación va en la factura del mes, y el
+permiso de las renovaciones no incluye consumos (Legal).
+
+**Factura de cada mes** (`cargocuota.ts`; `billing.monthlyAutopay` y
+`billing.directDebit`, apagados de fábrica y cada uno dependiente del anterior). El
+cliente autoriza con otra casilla su tarjeta o una domiciliación bancaria (adeudo SEPA
+de Stripe, con la orden que Stripe enseña y registra), y solo una a la vez. Cubre la
+factura entera.
+
+- **El aviso es la factura.** Al emitirla se decide el día (`cargos_cuota`) y su correo
+  lo dice, con el importe y la forma de pago. El cargo espera 5 días completos desde
+  que consta el envío. Si el correo tarda, el día se recalcula antes de enviarlo; si no
+  sale o vuelve, no se cobra. La factura vence ese mismo día.
+- **No se cobra**, y se paga con el enlace: una cuota que ha subido respecto a la última
+  factura mensual pagada o al permiso, una renovación anual sin su aviso de 30 días, la
+  anualidad de un plan, un importe mayor que el anunciado, o si la forma de pago ha cambiado.
+  Tampoco lo que no conste que el cliente ha aceptado (`noAceptada`): un cargo puesto por la
+  administración, una línea añadida o encarecida al editar el borrador (`lineaseditadas.ts`) y
+  una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
+  paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
+  baja pedida, nada.
+- **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
+  (`409 cobro_en_curso`): se podría cobrar dos veces.
+- **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así
+  hace falta un permiso nuevo.
+- **Activar** cualquiera de los tres ajustes exige la sesión del navegador (`403`); desactivarlos
+  puede hacerlo también un token. Cada cambio queda en la auditoría.
+- **Domiciliación.** Tarda unos 6 días hábiles: mientras tanto, la factura está en curso, no
+  se ofrece otro pago ni cuenta como impago. A los 14 días sin respuesta se avisa a la
+  administración. El cliente puede devolver el recibo durante 8 semanas y no se puede
+  recurrir: Stripe envía una disputa y la administración registra el cobro retirado.
+- No hay eventos nuevos en el aviso de Stripe: el resultado se pregunta en cada pasada.
 
 Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
 `card_removed`, `renewal_notice_sent|failed`, `card_charged`,
@@ -6069,10 +6116,14 @@ y el nuevo; lo demás de cada ruta responde `403 session_required`:
 | `PUT /whatsapp/ajustes` | silencio, versión de la API y topes a la baja |
 | `PATCH /registrador/ajustes`, `PUT /registrador/limites` | bajar el tope de compra |
 | `PUT /workspaces/:id/offers` | anotar un rechazo, no retirarlo |
+| `PUT /quotes/settings` | todo |
 | `PATCH /servers/:id` | el nombre |
 | `GET /system/registros`, `POST /system/registros/contar`, `GET /system/orphans` | consultar |
 | `POST`, `DELETE /projects/:id/asistente`, `PUT …/tope` | en proyectos de la empresa, si su IA cabe en los 30 € |
 | `POST /workspaces/:id/mail/mailboxes` | en la cuenta de la empresa; Mailway envía la configuración al administrador dueño del token y la respuesta no lleva la contraseña |
+
+Con un token, un presupuesto para una cuenta sin propietario responde `403 session_required`: al
+aceptarlo, su correo recibiría acceso a la cuenta.
 
 Lo que un token no puede hacer aunque sea de un administrador: crear, cambiar o eliminar usuarios
 (con otro administrador se abriría una sesión sin estos límites), cambiar los canales y los umbrales
@@ -6080,6 +6131,54 @@ de las alertas, cerrar los avisos de lo que él mismo ha hecho, ni obtener la co
 de configuración de un buzón. Los valores de las variables que lee van tapados salvo los de una
 lista corta de nombres de ajuste (`NODE_ENV`, `PORT`, `*_URL`…), y los que salen de una referencia,
 siempre (`valorestapados.ts`); también en el plan de un cambio de dominio.
+
+**«Por aprobar» (`aprobaciones.ts`, página `/approvals`).** Lo que necesita el sí de una persona lo
+prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonces lo hace Skyway.
+
+- **Lista cerrada** (`ACCIONES`, en `aprobacionesacciones.ts`): enviar un correo preparado, publicar
+  una web a medida, cambiar un documento legal y avisar a los clientes, activar la IA de un proyecto
+  o el asistente de una web, subir su tope, subir el máximo por dominio, confirmar que un cliente está
+  avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
+  registros, cambiar la contraseña de un buzón, borrar los restos de servicios eliminados y lo que un
+  token de administrador no puede hacer. El token de un cliente sigue valiendo para lo suyo.
+- **Con un token de administrador, `403 approval_required`** con la acción que hay que pedir
+  (`borradosintoken.ts`): borrar un proyecto, un servicio, una cuenta, un buzón, una solicitud, archivos de
+  una web, una copia de una base o una de Skyway; restaurar una copia; cambiar un proyecto de cuenta;
+  dar de baja el dominio anterior en un cambio de dominio, y quitar de un servicio direcciones,
+  carpetas de datos o copias guardadas (`quitar_de_servicio`).
+- **Con un token de administrador, `403 session_required`**: eliminar a un usuario de una cuenta, copiar
+  datos sobre una base en uso (la dirección de origen lleva una contraseña y no puede quedar guardada)
+  y crear, enviar o aceptar un presupuesto de una cuenta sin propietario. Al aceptarlo por el enlace,
+  una cuenta que ya existía solo da acceso al correo si una persona envió ese presupuesto con su sesión
+  (`quotes.acceso_confirmado`); si no, se acepta igual y la administración recibe el aviso.
+- **Webs de prueba de la empresa**: se borran y se cambian con el token, con aviso. Solo webs subidas, en el
+  proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, con al
+  menos una dirección y ninguna fuera del dominio base.
+- **Siguen abiertos con el token**: ejecutar una orden en un contenedor, la consola SQL, los ficheros de un
+  servicio y subir una versión de una web. Son el trabajo diario de mantenimiento: sin ellos no se
+  puede arreglar una web ni una base. Con ellos se pueden borrar datos dentro de un servicio, así que
+  «Por aprobar» no protege de un token robado: evita los errores y deja constancia. Cada uso queda en la
+  actividad con el nombre del token.
+- **Lo que se lee lo escribe Skyway** con lo que tiene guardado: qué va a pasar, a quién afecta, cuánto
+  cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello. Un nombre lo
+  puede cambiar o repetir un token: la ficha lleva también el identificador, la fecha de alta y el
+  correo del propietario, y se le quitan los caracteres invisibles.
+- **La huella** cubre todo lo que se lee y la petición exacta (en un correo, destinatario, asunto y
+  cuerpo). Se calcula otra vez al abrir y al aprobar: si algo ha cambiado, `409 changed` y no se hace.
+- **Una sola vez.** Al aprobar se marca antes de ejecutar; si Skyway se apaga en medio queda «Sin
+  confirmar» y no se repite. Caduca a las 72 horas y hay 20 pendientes como mucho.
+- **Solo con la sesión del navegador.** El aviso (`por_aprobar`) lleva a la página y no aprueba. La
+  acción pasa por la misma ruta que usa el panel, con la sesión de quien aprueba y todos sus controles.
+- Lo que solo se puede ver una vez, como una contraseña nueva, sale en esa respuesta y no se guarda.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/aprobaciones` | admin | `{pendientes, decididas, acciones}` |
+| POST | `/aprobaciones` | admin | `{accion, datos, nota?}` → 201 con su `id`. 400 `unknown_action` o `validation`, 409 `duplicate` |
+| GET | `/aprobaciones/:id` | admin | la ficha y la `huella` (null y `motivo` si ya no se puede aprobar) |
+| POST | `/aprobaciones/:id/aprobar` | admin (session) | `{huella}` → el resultado. 409 `changed` o `already_decided`, 410 `expired` |
+| POST | `/aprobaciones/:id/rechazar` | admin (session) | la cierra sin hacer nada |
+| DELETE | `/aprobaciones/:id` | admin | la retira quien la preparó |
 
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
@@ -6301,7 +6400,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/services/:id/backups` | +access | lista backups |
 | POST | `/services/:id/backups` | +access | crea backup (dump dentro del contenedor) |
 | GET | `/services/:id/backups/:file/download` | +access | descarga un backup |
-| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`) |
+| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`). Con el token de un administrador, 403 `approval_required` |
 | DELETE | `/services/:id/backups/:file` | +access | borra un backup |
 | GET | `/health` | público | `{ok, version, instancia, enEspera}`: `instancia` cambia en cada arranque y dice qué servidor contesta (§9.3) |
 | GET | `/espera` | admin | servidor en espera (§9.3): `{espera: {motivo, desde, copia} \| null, dominio, atiende: {quien: 'este'\|'otro'\|'desconocido'\|'sin_nombre'}, impedimento}` |
@@ -6343,7 +6442,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
 | GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
-| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`cambio_sin_sesion`, `ia_sin_sesion`), solo con la sesión del navegador |
+| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`AVISOS_DE_TOKEN`), solo con la sesión del navegador |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
 | GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |

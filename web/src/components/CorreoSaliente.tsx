@@ -163,7 +163,6 @@ export default function CorreoSaliente() {
             />
             <span aria-live="polite">
               <StatusBadge
-                pill
                 tone={a.ready ? 'ok' : 'warn'}
                 label={a.ready ? 'Listo para enviar' : 'Falta configurar'}
               />

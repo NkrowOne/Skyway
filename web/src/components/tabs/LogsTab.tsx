@@ -7,8 +7,10 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api, openStream } from '../../api';
-import { Deployment, DeploymentStatus } from '../../types';
+import { Deployment, DeploymentStatus, Me } from '../../types';
 import {
+  AVISO_NO_PUBLICADO,
+  esFalloDelServidor,
   cx,
   DEPLOY_STATUS_LABEL,
   fmtDuration,
@@ -17,7 +19,7 @@ import {
 } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
-import { Menu, Segmented, Skeleton, useToast } from '../ui';
+import { Menu, Segmented, Skeleton, StatusBadge, useToast } from '../ui';
 
 /** Línea tal y como la envía el servidor: texto y su cursor (sello de Docker). */
 type WireRow = { line: string; cursor: string | null };
@@ -98,6 +100,9 @@ export default function LogsTab({
   const isLiveMode = selectedDepId === 'live';
   const effectiveDepId = isLiveMode ? currentSuccessDeploy?.id : selectedDepId;
   const selectedDeployment = deployments.find((d) => d.id === effectiveDepId);
+  // Un fallo del servidor: a quien no administra no se le enseña su registro.
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
+  const falloOculto = me.data?.user?.role !== 'admin' && esFalloDelServidor(selectedDeployment);
 
   /**
    * Al elegir un despliegue que no llegó a servir (fallido, cancelado o aún
@@ -343,6 +348,8 @@ export default function LogsTab({
      * despliegue se colaba la aplicación bajo «Compilación»: quien leía no
      * podía saber qué estaba mirando. Si no hay nada, se dice por qué.
      */
+    if (falloOculto && (stageTab === 'build' || !isLiveMode)) return { displayLines: [], emptyNote: AVISO_NO_PUBLICADO };
+
     if (stageTab === 'build') {
       if (buildStreamId) return { displayLines: buildingLines, emptyNote: 'Esperando la primera línea de la compilación…' };
       if (depData && bLines.length === 0) {
@@ -380,7 +387,7 @@ export default function LogsTab({
       emptyNote:
         depData && rLines.length === 0 ? 'Este despliegue no ha guardado salida de la aplicación. Consulta la pestaña «Compilación».' : null,
     };
-  }, [isLiveMode, liveRows, isBuildingSelected, buildStreamId, buildingLines, depData, stageTab, attached, liveNotice]);
+  }, [isLiveMode, liveRows, isBuildingSelected, buildStreamId, buildingLines, depData, stageTab, attached, liveNotice, falloOculto]);
 
   /*
    * Qué le pasa a la fuente, para que una consola vacía no diga «sin logs»
@@ -489,9 +496,7 @@ export default function LogsTab({
                   <span className="max-sm:hidden">Despliegue actual (en vivo)</span>
                 </span>
                 {activeDeploy && (
-                  <span className="shrink-0 rounded bg-warn/15 px-1 py-0.5 text-micro font-semibold text-warn">
-                    {DEPLOY_STATUS_LABEL[activeDeploy.status]}
-                  </span>
+                  <StatusBadge size="sm" tone="info" pulse label={DEPLOY_STATUS_LABEL[activeDeploy.status]} />
                 )}
                 {currentSuccessDeploy && (
                   <span className="hidden font-mono text-xs text-subtle md:inline">
@@ -650,7 +655,7 @@ export default function LogsTab({
             ? liveNotice
             : buildStreamId && stageTab === 'build'
               ? `${DEPLOY_STATUS_LABEL[(isLiveMode ? activeDeploy : selectedDeployment)?.status ?? 'building']} en directo…`
-              : !isLiveMode && selectedDeployment?.error
+              : !isLiveMode && selectedDeployment?.error && !falloOculto
                 ? `Error: ${selectedDeployment.error}`
                 : null
         }
@@ -658,7 +663,7 @@ export default function LogsTab({
         canLoadOlder={isLiveMode && stageTab === 'runtime' && liveRows.length > 0 && !reachedStart}
         startReached={isLiveMode && stageTab === 'runtime' && reachedStart}
         loadingOlder={loadingOlder}
-        onDownload={handleDownload}
+        onDownload={falloOculto ? undefined : handleDownload}
         onFollowChange={handleFollowChange}
         downloadName={
           isLiveMode

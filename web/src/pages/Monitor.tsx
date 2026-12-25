@@ -251,7 +251,12 @@ const ServiceRow = memo(function ServiceRow({
         <p className="flex items-center gap-1.5 text-sm font-medium">
           <span className="min-w-0 truncate" title={s.name}>{s.name}</span>
           {s.alerts > 0 && (
-            <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>{s.alerts}</Chip>
+            <StatusBadge
+              size="sm"
+              tone="err"
+              title={s.alerts === 1 ? '1 alerta abierta' : `${s.alerts} alertas abiertas`}
+              label={<><span className="tnum">{s.alerts}</span> {s.alerts === 1 ? 'alerta' : 'alertas'}</>}
+            />
           )}
         </p>
         <p className="truncate text-xs text-subtle">
@@ -484,7 +489,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
           <p className="text-sm font-semibold">Espacio por servicio</p>
           <p className="text-xs text-subtle">
             medido: <span className="tnum text-sub">{fmtBytes(measured)}</span>
-            {data.host && (
+            {isAdmin && data.host && (
               <>
                 {' '}
                 · libre en disco: <span className="tnum text-sub">{fmtBytes(data.host.free)}</span>
@@ -751,8 +756,8 @@ export default function MonitorPage() {
 
       {overview.isLoading && (
         <div aria-busy className="space-y-4">
-          <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
-            {Array.from({ length: 6 }).map((_, i) => (
+          <div className={cx('grid grid-cols-3 gap-2 sm:gap-3', isAdmin && 'lg:grid-cols-6')}>
+            {Array.from({ length: isAdmin ? 6 : 3 }).map((_, i) => (
               <Skeleton key={i} className="h-24 rounded-xl" />
             ))}
           </div>
@@ -775,7 +780,7 @@ export default function MonitorPage() {
       {overview.data && (
         <>
           {/* Sin aviso de Docker aquí: Layout ya pinta uno global para toda la app. */}
-          <div className="stagger mb-6 grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
+          <div className={cx('stagger mb-6 grid grid-cols-3 gap-2 sm:gap-3', isAdmin && 'lg:grid-cols-6')}>
             <StatTile
               icon={<Server size={12} />}
               label="Servicios"
@@ -805,30 +810,35 @@ export default function MonitorPage() {
               }
               tone={alerts > 0 ? 'warn' : 'ok'}
             />
-            <StatTile
-              icon={<Cpu size={12} />}
-              label="Carga CPU"
-              value={host ? fmtNum(host.load) : '—'}
-              detail={host ? `de ${host.cpus} núcleos` : undefined}
-              pct={cpuPct}
-              tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}
-            />
-            <StatTile
-              icon={<MemoryStick size={12} />}
-              label="RAM host"
-              value={host ? fmtBytes(host.totalMem - host.freeMem) : '—'}
-              detail={host ? `de ${fmtBytes(host.totalMem)}` : undefined}
-              pct={memPct}
-              tone={memPct !== null && memPct > 90 ? 'err' : memPct !== null && memPct > 75 ? 'warn' : 'ok'}
-            />
-            <StatTile
-              icon={<HardDrive size={12} />}
-              label="Disco"
-              value={host?.disk ? fmtBytes(host.disk.total - host.disk.free) : '—'}
-              detail={host?.disk ? `de ${fmtBytes(host.disk.total)}` : undefined}
-              pct={diskPct}
-              tone={diskPct !== null && diskPct > 92 ? 'err' : diskPct !== null && diskPct > 80 ? 'warn' : 'ok'}
-            />
+            {/* Los datos del servidor, solo para quien lo administra. */}
+            {isAdmin && (
+              <>
+                <StatTile
+                  icon={<Cpu size={12} />}
+                  label="Carga CPU"
+                  value={host ? fmtNum(host.load) : '—'}
+                  detail={host ? `de ${host.cpus} núcleos` : undefined}
+                  pct={cpuPct}
+                  tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}
+                />
+                <StatTile
+                  icon={<MemoryStick size={12} />}
+                  label="RAM host"
+                  value={host ? fmtBytes(host.totalMem - host.freeMem) : '—'}
+                  detail={host ? `de ${fmtBytes(host.totalMem)}` : undefined}
+                  pct={memPct}
+                  tone={memPct !== null && memPct > 90 ? 'err' : memPct !== null && memPct > 75 ? 'warn' : 'ok'}
+                />
+                <StatTile
+                  icon={<HardDrive size={12} />}
+                  label="Disco"
+                  value={host?.disk ? fmtBytes(host.disk.total - host.disk.free) : '—'}
+                  detail={host?.disk ? `de ${fmtBytes(host.disk.total)}` : undefined}
+                  pct={diskPct}
+                  tone={diskPct !== null && diskPct > 92 ? 'err' : diskPct !== null && diskPct > 80 ? 'warn' : 'ok'}
+                />
+              </>
+            )}
           </div>
 
           <Segmented
@@ -839,7 +849,7 @@ export default function MonitorPage() {
             onChange={(k) => setView(k as View)}
             options={[
               { key: 'services', label: 'Servicios', icon: <Server size={13} aria-hidden /> },
-              { key: 'host', label: 'Servidor', icon: <Cpu size={13} aria-hidden /> },
+              ...(isAdmin ? [{ key: 'host', label: 'Servidor', icon: <Cpu size={13} aria-hidden /> }] : []),
               { key: 'disk', label: 'Espacio', icon: <HardDrive size={13} aria-hidden /> },
             ]}
           />

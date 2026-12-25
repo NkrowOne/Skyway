@@ -602,6 +602,7 @@ export function cerrarMeses(ahora = Date.now()): number {
               unit_cents: m.precio_cents,
               tax_rate: getBillingProfile().vatRate,
               irpf_rate: 0,
+              aceptado: 1,
             })
           : null;
       negocioRun(

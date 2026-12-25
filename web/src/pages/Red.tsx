@@ -155,7 +155,7 @@ function TarjetaServidor({
           <p className="mt-0.5 break-all text-xs text-subtle">{s.baseUrl}</p>
         </div>
         <div className="flex items-center gap-1.5">
-          {s.isLocal && <Chip size="sm" tone="info">Este servidor</Chip>}
+          {s.isLocal && <Chip size="sm">Este servidor</Chip>}
           <Chip size="sm">{TIPO[s.kind]}</Chip>
         </div>
       </div>

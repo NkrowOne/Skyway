@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
-import { Chip, ErrorState, Skeleton, useToast } from '../ui';
+import { Chip, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
 /** Asuntos que se enseñan de entrada: lo que cabe sin empujar los proyectos fuera de la pantalla. */
@@ -18,30 +18,29 @@ const BOTON_TEXTO = 'tap press text-xs font-medium text-subtle transition-colors
 // los resuelve el orden de la hoja de estilos, no el de escritura.
 const BOTON_ENLACE = 'tap press text-xs font-semibold text-acc-soft hover:underline';
 
+const GRAVEDAD = {
+  urgente: { tone: 'err', label: 'Urgente' },
+  atencion: { tone: 'warn', label: 'Atención' },
+  info: { tone: 'neutral', label: 'Información' },
+} as const;
+
 /**
  * Un asunto: qué pasa, qué hay que hacer y el enlace a donde se hace. La
- * gravedad se dice con el punto de color y, en lo urgente, con su etiqueta;
- * nada de fondos teñidos, que con cinco filas seguidas dejan de distinguirse.
+ * gravedad se dice en una cápsula con su color, su icono y su palabra; nada de
+ * fondos teñidos, que con cinco filas seguidas dejan de distinguirse.
  */
 function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente) => void; ocupado: boolean }) {
-  const punto = p.gravedad === 'urgente' ? 'bg-err' : p.gravedad === 'atencion' ? 'bg-warn' : 'bg-line2';
+  const g = GRAVEDAD[p.gravedad] ?? GRAVEDAD.info;
   return (
     <li className={cx('flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-5', p.omitido && 'opacity-60')}>
-      <div className="flex min-w-0 flex-1 gap-3">
-        <span aria-hidden className={cx('mt-[7px] h-2 w-2 shrink-0 rounded-full', punto)} />
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
-            {p.gravedad === 'urgente' && (
-              <Chip size="sm" tone="err">
-                Urgente
-              </Chip>
-            )}
-          </p>
-          <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
-        </div>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
+          <StatusBadge size="sm" tone={g.tone} label={g.label} />
+        </p>
+        <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-4 pl-5 sm:pl-0">
+      <div className="flex shrink-0 items-center gap-4">
         {p.omitible && (
           <button type="button" className={BOTON_TEXTO} onClick={() => onOmitir(p)} disabled={ocupado}>
             {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}
@@ -67,7 +66,7 @@ function Paso({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 break-words text-sm font-medium text-txt">{p.titulo}</span>
             {p.tipo === 'automatizacion' && <Chip size="sm">Recomendado</Chip>}
-            {p.omitido && <Chip size="sm">Omitido</Chip>}
+            {p.omitido && <StatusBadge tone="neutral" size="sm" label="Omitido" />}
           </p>
           <p className="mt-0.5 break-words text-xs leading-relaxed text-sub">{p.detalle}</p>
         </div>
@@ -163,19 +162,13 @@ export function BloquePendiente() {
           Pendiente
         </h2>
         {textos?.urgentes && (
-          <Chip tone="err" dot>
-            {textos.urgentes}
-          </Chip>
+          <StatusBadge tone="err" label={textos.urgentes} />
         )}
         {textos?.atencion && (
-          <Chip tone="warn" dot>
-            {textos.atencion}
-          </Chip>
+          <StatusBadge tone="warn" label={textos.atencion} />
         )}
         {alDia && (
-          <Chip tone="ok" icon={<CheckCircle2 size={11} />}>
-            Sin pendientes
-          </Chip>
+          <StatusBadge tone="ok" label="Sin pendientes" />
         )}
       </header>
 

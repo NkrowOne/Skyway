@@ -68,10 +68,10 @@ export interface ClaveEncargos {
 }
 
 export const ETAPA: Record<EtapaEncargo, { label: string; tone: Tone }> = {
-  ficha: { label: 'Preparación', tone: 'neutral' },
+  ficha: { label: 'Preparación', tone: 'info' },
   construccion: { label: 'Construcción', tone: 'info' },
   revision: { label: 'Revisión interna', tone: 'info' },
-  cliente: { label: 'Revisión del cliente', tone: 'warn' },
+  cliente: { label: 'Revisión del cliente', tone: 'info' },
   publicacion: { label: 'Publicación', tone: 'info' },
   entregado: { label: 'Entregado', tone: 'ok' },
   cancelado: { label: 'Cancelado', tone: 'neutral' },

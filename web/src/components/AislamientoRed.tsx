@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Network, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
-import { Button, Chip, ConfirmModal, ErrorState, Skeleton, Toggle, useToast } from './ui';
+import { Button, ConfirmModal, ErrorState, Skeleton, StatusBadge, Toggle, useToast } from './ui';
 
 interface ServicioPublicado {
   serviceId: string;
@@ -176,9 +176,7 @@ export default function AislamientoRed() {
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
             Una red por proyecto
-            <Chip size="sm" tone={activo ? 'ok' : 'warn'} dot>
-              {activo ? 'Activo' : 'Desactivado'}
-            </Chip>
+            <StatusBadge size="sm" tone={activo ? 'ok' : 'warn'} label={activo ? 'Activo' : 'Desactivado'} />
           </p>
           <p className="mt-1 text-xs text-subtle">
             {activo

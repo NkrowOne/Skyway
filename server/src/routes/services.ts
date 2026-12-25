@@ -108,6 +108,8 @@ import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE 
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
 import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
+import { esWebDePrueba, pideAprobacion, quitaAlgo } from '../borradosintoken';
+import { avisarSinSesion } from '../sinsesion';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -406,7 +408,7 @@ const patchSchema = z.object({
       // caracteres que no puedan salirse de ella.
       visitas: z.boolean().optional(),
       visitasSolo: z
-        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
+        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo admite letras, números, guiones, puntos y barras.'))
         .max(20, 'Se pueden indicar 20 rutas como máximo.')
         .optional(),
       // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
@@ -863,6 +865,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       body.config.domains = undefined;
     }
 
+    if (body.config && quitaAlgo(found.project.id, found.service, body.config) && pideAprobacion(req, reply, 'quitar_de_servicio')) return reply;
+
     const isAdmin = currentUser(req)!.role === 'admin';
     // Renuncias a la pareja con o sin www: las que manda la petición o, si no
     // manda ninguna, las guardadas. Se aplican al completar los dominios y se
@@ -1121,7 +1125,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (falta) {
           return reply.code(409).send({
             code: 'limit_required',
-            error: `En esta cuenta todos los servicios llevan límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
+            error: `En esta cuenta todos los servicios tienen límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
           });
         }
       }
@@ -1472,7 +1476,11 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             : `Para eliminar el servicio, confirma con su nombre («${found.service.name}») en el parámetro confirm. Se eliminarán sus datos (volúmenes y copias de seguridad) sin posibilidad de recuperarlos.`,
       });
     }
-    return eliminarServicio(req, reply, found.project, found.service);
+    const dePrueba = esWebDePrueba(found.project.id, found.service);
+    if (!dePrueba && pideAprobacion(req, reply, 'borrar_servicio')) return reply;
+    const r = await eliminarServicio(req, reply, found.project, found.service);
+    if (!getService(id)) avisarSinSesion(req, 'Web de prueba eliminada', found.service.name);
+    return r;
   });
 
   /**

@@ -420,7 +420,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
         ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso se enviará, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
         : a.recordatorio
         ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
-        : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
+        : 'No se ha podido enviar el aviso al cliente. Mientras no se envíe, la cuenta no avanza a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
       dedupeKey: a.recordatorio ? claveFalloRecordatorio(ws.id) : `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });

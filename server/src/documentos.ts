@@ -39,6 +39,7 @@ import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSu
 import { normalizarNif } from './nif';
 import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
+import { fechaPrueba } from './util';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
 export const ESTADOS_DOCUMENTO = ['borrador', 'pendiente', 'por_revisar', 'firmado', 'rechazado', 'anulado', 'archivado'] as const satisfies readonly EstadoDocumento[];
@@ -741,7 +742,7 @@ export async function subirDocumento(
   const ws = datos.workspaceId ? getWorkspace(datos.workspaceId) : null;
   if (datos.workspaceId && !ws) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
   if (!ws && !tipo.interno) throw new DocumentoError(400, 'validation', 'Elige el cliente del documento.');
-  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no va en la ficha de un cliente.');
+  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no se guarda en la ficha de un cliente.');
   exigirPdf(datos.pdf);
   if (datos.pdfFirmado) {
     if (!tipo.interno) throw new DocumentoError(400, 'validation', 'La copia firmada solo se guarda aquí en la documentación interna.');
@@ -1071,10 +1072,10 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
     subject: 'Tu código para firmar',
     heading: 'Código para firmar',
     label: 'Documentos',
-    preheader: 'Vale 10 minutos y se usa una sola vez.',
+    preheader: 'Es válido durante 10 minutos y solo se puede utilizar una vez.',
     paragraphs: [`Has solicitado firmar **${d.titulo}**, referencia ${d.referencia}. Escribe este código en la página de la firma:`],
     details: [{ label: 'Código', value: codigo }],
-    footnote: 'Vale 10 minutos y se usa una sola vez. Si no lo has solicitado tú, no lo compartas y avísanos respondiendo a este correo.',
+    footnote: 'Es válido durante 10 minutos y solo se puede utilizar una vez. Si no lo has solicitado tú, no lo compartas y avísanos respondiendo a este correo.',
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
@@ -1178,7 +1179,7 @@ export async function subirFirmado(
   exigirFirmante(datos);
   exigirPdf(datos.pdf);
   if (datos.metodo === 'certificado' && !llevaFirmaDigital(datos.pdf)) {
-    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no lleva ninguna firma con certificado. Fírmalo con AutoFirma y sube el PDF firmado.');
+    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no incluye ninguna firma con certificado. Fírmalo con AutoFirma y sube el PDF firmado.');
   }
   const d = getDocumento(docId);
   const desde: EstadoDocumento[] = o.revisado ? ['borrador', 'pendiente'] : ['pendiente'];
@@ -1227,7 +1228,7 @@ function avisarPorRevisar(d: DocumentoRow): void {
   void notifyAdmin({
     subject: `Documento firmado por revisar: ${d.titulo}`,
     heading: 'Hay un documento firmado por revisar',
-    paragraphs: ['El cliente ha subido el documento firmado. Comprueba que es el mismo y, si lleva certificado, valídalo en VALIDe (valide.redsara.es).'],
+    paragraphs: ['El cliente ha subido el documento firmado. Comprueba que es el mismo y, si tiene certificado, valídalo en VALIDe (valide.redsara.es).'],
     details: [{ label: 'Cuenta', value: d.cliente }, { label: 'Referencia', value: d.referencia }],
     workspaceId: d.workspace_id,
     type: 'portal_document_review',
@@ -1392,11 +1393,6 @@ const NOMBRE_METODO: Record<FirmaRow['metodo'], string> = {
   autorizacion: 'Firma electrónica simple: añadida automáticamente con la autorización del titular',
   aceptacion: 'Aceptación en línea al aceptar el presupuesto',
 };
-
-/** Fecha y hora de Madrid, con los segundos y la zona: es una prueba. */
-export function fechaPrueba(ms: number): string {
-  return new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
-}
 
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',

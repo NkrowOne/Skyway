@@ -64,24 +64,10 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
 type ChipSize = 'sm' | 'md';
 
 /*
- * El chip no se tiñe entero.
- *
- * Un fondo translúcido del color del estado, más un borde de ese mismo color,
- * más el texto también de ese color: esa es la etiqueta por defecto de media
- * internet hecha con plantillas —todo pastel y nada jerarquizado—. Aquí la
- * superficie es siempre la misma, neutra, y el color aparece donde dice algo:
- * el punto y el icono. El texto solo se tiñe cuando hay un problema, porque
- * entonces sí queremos que la vista vaya ahí.
+ * El chip es para datos, filtros y contadores: superficie neutra siempre. El
+ * estado de algo va en `StatusBadge`, con su color, su icono y su palabra.
  */
 const CHIP_BASE = 'border-line bg-surface2';
-
-const CHIP_DOT: Record<Tone, string> = {
-  ok: 'bg-ok',
-  warn: 'bg-warn',
-  err: 'bg-err',
-  info: 'bg-acc-soft',
-  neutral: 'bg-subtle',
-};
 
 const CHIP_ICON: Record<Tone, string> = {
   ok: 'text-ok',
@@ -104,7 +90,7 @@ const CHIP_ON = 'border-line2 bg-surface3 text-txt';
 const CHIP_IDLE = 'border-transparent bg-transparent text-subtle hover:bg-surface2 hover:text-txt';
 
 /**
- * Etiqueta compacta: estado, metadato o filtro.
+ * Etiqueta compacta: metadato, filtro o contador.
  *
  * Sustituye a la docena de `<span>` con `rounded-* px-* text-[..px]` que había
  * repartidos por las páginas, cada uno con su radio, su tamaño y su punto de
@@ -114,8 +100,6 @@ const CHIP_IDLE = 'border-transparent bg-transparent text-subtle hover:bg-surfac
 export function Chip({
   tone = 'neutral',
   size = 'md',
-  dot,
-  pulse,
   icon,
   children,
   onClick,
@@ -125,9 +109,6 @@ export function Chip({
 }: {
   tone?: Tone;
   size?: ChipSize;
-  /** Punto de color a la izquierda: para estados, no para metadatos. */
-  dot?: boolean;
-  pulse?: boolean;
   icon?: React.ReactNode;
   children: React.ReactNode;
   onClick?: () => void;
@@ -147,7 +128,6 @@ export function Chip({
   );
   const body = (
     <>
-      {dot && <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', CHIP_DOT[tone], pulse && 'pulse-soft')} />}
       {icon && <span className={cx('flex shrink-0 items-center', CHIP_ICON[tone])}>{icon}</span>}
       {children}
     </>
@@ -678,8 +658,8 @@ export function EditorBar({
   return (
     <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
-        <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
-        {/* En un móvil estrecho no cabe junto a los dos botones: queda el punto, y el texto para el lector de pantalla */}
+        <IconoEstado tone="warn" size={14} className="pulse-soft shrink-0" />
+        {/* En un móvil estrecho no cabe junto a los dos botones: queda el icono, y el texto para el lector de pantalla */}
         <span className="line-clamp-2 leading-4 max-[379px]:sr-only">{dirtyLabel}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
@@ -706,71 +686,78 @@ export function EditorBar({
 
 // ---------- StatusBadge ----------
 /**
- * Estado de un recurso: punto de color y texto, sin cápsula.
+ * Estado de algo (un servicio, una factura, un DNS): cápsula con fondo y texto
+ * del color, un icono y la palabra. La misma en listas, fichas y móvil, para
+ * que se lea de un vistazo sin leyenda; el gris queda para lo inactivo,
+ * archivado o sin empezar. Nunca un punto suelto ni texto gris.
  *
- * Enmarcar cada estado en una píldora teñida llenaba la rejilla de pastillas
- * que se leían todas igual de fuerte, y el estado dejaba de destacar por
- * competir consigo mismo. El punto lleva el color; el texto solo se tiñe
- * cuando algo va mal.
+ * Los tonos: `ok` terminado o funcionando · `warn` espera algo de quien lo lee ·
+ * `err` vencido, suspendido, rechazado o con errores · `info` avanza o espera a
+ * otra persona · `neutral` inactivo, archivado, anulado o sin empezar.
+ *
+ * Un dato que no es un estado (rol, tipo, filtro) va en un `Chip` sin color.
  */
-/*
- * La píldora sí lleva un tinte, pero solo uno y muy bajo: es la única pieza de
- * la tarjeta que debe leerse a dos metros, y un punto de 6px no lo consigue.
- * El neutro (detenido, sin desplegar) queda deliberadamente apagado: lo que no
- * pasa nada no tiene que competir con lo que sí.
- */
-const PILL_TINT: Record<Tone, string> = {
-  ok: 'border-ok/25 bg-ok/[.09] text-ok',
-  warn: 'border-warn/25 bg-warn/[.09] text-warn',
-  err: 'border-err/30 bg-err/[.10] text-err',
-  info: 'border-info/30 bg-info/[.09] text-info',
-  neutral: 'border-line bg-surface2 text-sub',
+const ESTADO_TINTE: Record<Tone, string> = {
+  ok: 'bg-ok-fondo text-ok',
+  warn: 'bg-warn-fondo text-warn',
+  err: 'bg-err-fondo text-err',
+  info: 'bg-info-fondo text-info',
+  neutral: 'bg-neutro-fondo text-sub',
 };
+
+/*
+ * Los iconos de la escala única de estados (Diseño, 25-12), los mismos que en el
+ * Área de clientes: el estado se distingue también sin el color.
+ */
+const ESTADO_TRAZO: Record<Tone, string> = {
+  ok: 'M8 .75a7.25 7.25 0 1 0 0 14.5A7.25 7.25 0 0 0 8 .75Zm3.9 5.2-4.4 5.1a.9.9 0 0 1-1.3.06L4.1 9.05a.9.9 0 0 1 1.25-1.3l1.43 1.38 3.76-4.36a.9.9 0 0 1 1.36 1.18Z',
+  warn: 'M6.6 1.7a1.6 1.6 0 0 1 2.8 0l5.8 10.5a1.6 1.6 0 0 1-1.4 2.4H2.2a1.6 1.6 0 0 1-1.4-2.4ZM8 5a.9.9 0 0 0-.9.9v3a.9.9 0 0 0 1.8 0v-3A.9.9 0 0 0 8 5Zm0 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z',
+  info: 'M8 .75a7.25 7.25 0 1 0 0 14.5A7.25 7.25 0 0 0 8 .75ZM8 3.6a.9.9 0 0 1 .9.9v3.1l2 1.5a.9.9 0 0 1-1.1 1.45L7.46 8.8a.9.9 0 0 1-.36-.72V4.5A.9.9 0 0 1 8 3.6Z',
+  err: 'M5.3.9h5.4l4.4 4.4v5.4l-4.4 4.4H5.3L.9 10.7V5.3Zm.5 3.6a.9.9 0 0 0-1.3 1.3L6.7 8l-2.2 2.2a.9.9 0 0 0 1.3 1.3L8 9.3l2.2 2.2a.9.9 0 0 0 1.3-1.3L9.3 8l2.2-2.2a.9.9 0 0 0-1.3-1.3L8 6.7Z',
+  neutral: 'M8 .75a7.25 7.25 0 1 0 0 14.5A7.25 7.25 0 0 0 8 .75Zm0 1.8a5.45 5.45 0 1 1 0 10.9 5.45 5.45 0 0 1 0-10.9ZM5.2 7.1h5.6v1.8H5.2Z',
+};
+
+export function IconoEstado({ tone, size = 13, className }: { tone: Tone; size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="currentColor" fillRule="evenodd" className={className} aria-hidden focusable="false">
+      <path d={ESTADO_TRAZO[tone]} />
+    </svg>
+  );
+}
 
 export function StatusBadge({
   tone,
   label,
   pulse,
   replicas,
-  dot = true,
-  pill,
+  size = 'md',
   title,
   className,
 }: {
   tone: Tone;
   label: React.ReactNode;
+  /** Algo está ocurriendo ahora mismo: el icono late. */
   pulse?: boolean;
   replicas?: { running: number; total: number };
-  dot?: boolean;
-  /** Cápsula tintada, para donde el estado es la primera pregunta (tarjetas, cabeceras). */
-  pill?: boolean;
+  size?: 'sm' | 'md';
   title?: string;
   className?: string;
 }) {
   return (
     <span
       title={title}
+      data-estado={tone}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium',
-        pill
-          ? cx('rounded-full border px-2 py-0.5', PILL_TINT[tone])
-          : /*
-             * Sin punto no queda nada que lleve el color, así que lo toma el texto.
-             * Con punto, el texto se mantiene sobrio y solo se tiñe si hay problema:
-             * si se tiñeran los dos, volveríamos a la pastilla de colores de antes.
-             */
-            !dot
-            ? CHIP_ICON[tone]
-            : tone === 'err'
-              ? 'text-err'
-              : 'text-sub',
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full font-medium',
+        size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
+        ESTADO_TINTE[tone],
         className,
       )}
     >
-      {dot && <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', CHIP_DOT[tone], pulse && 'pulse-soft')} />}
+      <IconoEstado tone={tone} size={size === 'sm' ? 11 : 13} className={cx('shrink-0', pulse && 'pulse-soft')} />
       {label}
       {replicas && replicas.total > 1 && (
-        <span className={cx('tnum font-mono', replicas.running < replicas.total ? 'text-warn' : 'text-subtle')}>
+        <span className={cx('tnum font-mono', replicas.running < replicas.total && 'text-warn')}>
           {replicas.running}/{replicas.total}
         </span>
       )}

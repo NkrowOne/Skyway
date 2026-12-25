@@ -5,7 +5,7 @@ import { coincide } from '../../busqueda';
 import { Columna, ordenarPor } from '../../orden';
 import { cx, fmtMoney } from '../../utils';
 import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, SelectorOrden, useBusqueda, useOrden } from '../listas';
-import { Button, Chip, EmptyState, ErrorState, Skeleton } from '../ui';
+import { Button, Chip, EmptyState, ErrorState, Skeleton, StatusBadge } from '../ui';
 import { ClienteContable, rutaContabilidad } from './contabilidad';
 import { useResumen } from './datos';
 import { ENLACE_BOTON } from './Seccion';
@@ -54,8 +54,9 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
       </p>
 
       {/* En el móvil, una sola cosa: lo que falta por cobrar, sin repetir el importe si es el de arriba. */}
-      <p className={cx('text-right text-xs tnum max-lg:order-2 lg:hidden', vencido > 0 ? 'text-err' : 'text-subtle')}>
-        {pendiente === 0 ? 'Cobrado' : [pendiente !== c.invoiced && dinero(pendiente), vencido > 0 ? 'Vencido' : 'Pendiente'].filter(Boolean).join(' · ')}
+      <p className="flex items-center justify-end gap-1.5 text-right text-xs tnum text-subtle max-lg:order-2 lg:hidden">
+        {pendiente !== 0 && pendiente !== c.invoiced && dinero(pendiente)}
+        <StatusBadge size="sm" tone={pendiente === 0 ? 'ok' : vencido > 0 ? 'err' : 'info'} label={pendiente === 0 ? 'Cobrado' : vencido > 0 ? 'Vencido' : 'Pendiente'} />
       </p>
 
       <p className={cx('text-right text-sm tnum max-lg:hidden', c.paid > 0 ? 'text-sub' : 'text-subtle')}>
@@ -65,7 +66,7 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
 
       <div className="hidden text-right tnum lg:block">
         <p className={cx('text-sm', pendiente > 0 ? 'text-txt' : 'text-subtle')}>{dinero(pendiente)}</p>
-        {vencido > 0 && <p className="text-xs text-err">{vencido === pendiente ? 'Vencido' : `${dinero(vencido)} vencido`}</p>}
+        {vencido > 0 && <StatusBadge size="sm" tone="err" label={vencido === pendiente ? 'Vencido' : `${dinero(vencido)} vencido`} />}
       </div>
     </div>
   );

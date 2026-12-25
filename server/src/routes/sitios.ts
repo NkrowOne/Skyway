@@ -3,6 +3,7 @@ import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, currentUser, requireAuth } from '../auth';
+import { esWebDePrueba, pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { getProject, getService, getSiteAccess, lastSuccessfulBuildKey, lastSuccessfulImage } from '../db';
 import { claveWebSubida } from '../deploy/deployer';
@@ -161,6 +162,7 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       const found = cargar(req, reply);
       if (!found) return reply;
       if (suspendido(reply, found.project)) return reply;
+      if (!esWebDePrueba(found.project.id, found.service) && pideAprobacion(req, reply, 'borrar_archivos')) return reply;
       const body = z.object({ paths: z.array(z.string().max(2000)).min(1).max(1000) }).parse(req.body);
       try {
         let borrados = 0;

@@ -112,7 +112,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
@@ -120,6 +120,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/tarjeta/enlace` | `{ vuelta?, guardarTarjeta }` → `{ url }`: página de Stripe para guardar una tarjeta, o cambiarla, sin pagar nada (ver «Tarjeta guardada») |
 | `DELETE /api/portal/accounts/:ws/tarjeta` | Quita la tarjeta guardada → `{ ok: true }`. `404 card_not_found` si no hay |
+| `PUT /api/portal/accounts/:ws/offers` | `{ receive }` → `{ offers: { receive } }`: el cliente activa o desactiva las recomendaciones por correo (desactivadas de partida). Queda la fecha en la cuenta y, en la auditoría, quién y desde qué IP |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
@@ -515,18 +516,27 @@ en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
   `autopay.consent` del resumen llevan `{ version, title, text, yearlyBaseCents }`,
   o `null` si no procede: ajuste apagado, sin Stripe, nada que renovar cada año
   o, al pagar, la cuenta ya tiene tarjeta. `yearlyBaseCents` es lo que se renueva
-  al año al precio de hoy, sin IVA. Los textos son de Legal: la web los enseña
-  tal cual, con la casilla sin marcar, y se puede pagar sin ella.
+  al año al precio de hoy, sin IVA. Los textos son de Legal: `title` es la
+  frase entera de la casilla y `text`, las palabras de esa frase que la web enlaza a
+  `/condiciones-cobro`, en otra pestaña. Sin marcar, y se puede pagar sin ella.
 - **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
   `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
   card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
 - **El resumen** lleva `autopay: { available, card, pending, consent, removeText, next }`.
   `card` es `{ brand, last4, expMonth, expYear, since }` o `null`, y `next`, el
   próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `pending`: ha guardado
-  una y Stripe aún no ha dicho cuál es; ya se puede quitar. `removeText` se
-  enseña antes de quitarla.
+  una y Stripe aún no ha dicho cuál es; ya se puede eliminar. `removeText` se
+  enseña antes de eliminarla.
 - **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
   last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.
+- **Con cuota mensual** (`monthlyAutopay`; «Cobrar la cuota mensual automáticamente»),
+  `autopay.consents` trae una casilla por forma de pago, con `kind` (`card` o, con
+  `directDebit`, `sepa_debit`) y `monthlyBaseCents`, la cuota de hoy sin IVA. La persona
+  marca una y la web envía su `version` a `tarjeta/enlace`. `consent` es la primera, para
+  una web que aún no deje elegir. `card` lleva `kind` y `monthly` (autorizó también cada
+  factura); de una cuenta bancaria, `brand` va vacío y no caduca. `autoCharge` lleva
+  `kind` y `processing`: ya se ha pedido al banco y falta la confirmación, que en una
+  domiciliación tarda varios días. Al pagar una factura solo se ofrece la tarjeta.
 - El número completo nunca pasa por Skyway ni por la web.
 
 ### Pago con tarjeta
@@ -651,6 +661,13 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
     terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+    Con `{ dominio }`, el presupuesto lleva ese nombre y se registra al cobrarlo, sin volver a
+    preguntar (`dominioPedido` en la vista). Si está ocupado, `409 dominio_ocupado`; si cuesta más
+    que el tope, `409 dominio_caro`. Si se ocupa antes del pago, el cliente elige otro.
+  - `GET …/propuestas` (20/min): mientras no ha dicho si tiene dominio, hasta seis nombres libres
+    con lo que pagaría (`{ dominio, extension, priceCents, anual }`). Salen del nombre de su ficha
+    de captación, si le escribimos nosotros, o del de su cuenta, y nunca llevan la marca de otro
+    (`MARCAS`). No reserva nada. Skyway los guarda diez minutos.
     Con un dominio nuevo, la vista trae en `direccionesAlElegir` los nombres
     propuestos para sus buzones (`['info']`), y `elegir` admite en `buzones` los que
     quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre

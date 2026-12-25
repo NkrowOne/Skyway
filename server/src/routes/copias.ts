@@ -651,7 +651,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
           return reply.code(409).send({
             error:
               body.operacion === 'anadir'
-                ? 'Las copias ya tienen una segunda contraseña. Cámbiala o quítala.'
+                ? 'Las copias ya tienen una segunda contraseña. Cámbiala o elimínala.'
                 : 'Las copias no tienen una segunda contraseña.',
             code: 'segunda_contrasena',
           });

@@ -284,7 +284,7 @@ export default function PresupuestoPage() {
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs text-subtle">{quote.number}</span>
-            <StatusBadge pill tone={QUOTE_STATUS_TONE[s]} label={QUOTE_STATUS_LABEL[s]} />
+            <StatusBadge tone={QUOTE_STATUS_TONE[s]} label={QUOTE_STATUS_LABEL[s]} />
             {quote.sentAt && <span className="text-xs text-subtle">Versión {quote.version}</span>}
           </p>
           <h1 className="mt-1.5 break-words text-2xl font-semibold">{quote.title}</h1>
@@ -708,7 +708,7 @@ function Aceptado({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold tnum">{dinero(debe, quote.currency)}</p>
               {quote.paidAt ? (
-                <StatusBadge pill tone="ok" label={`Cobrado el ${fecha(quote.paidAt)}`} />
+                <StatusBadge tone="ok" label={`Cobrado el ${fecha(quote.paidAt)}`} />
               ) : (
                 <Button onClick={onCobrar}>
                   <CheckCircle2 size={14} /> Registrar cobro
@@ -717,9 +717,7 @@ function Aceptado({
             </div>
             {quote.transferNotifiedAt && !quote.paidAt && (
               <p className="mt-2">
-                <Chip tone="info" dot>
-                  El cliente notificó la transferencia el {fecha(quote.transferNotifiedAt)}
-                </Chip>
+                <StatusBadge tone="info" label={<>El cliente notificó la transferencia el {fecha(quote.transferNotifiedAt)}</>} />
               </p>
             )}
             <p className="mt-4 text-xs text-subtle">Instrucciones de pago que ve el cliente</p>

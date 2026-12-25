@@ -3,17 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, CircleSlash, HelpCircle, Megaphone } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { EmptyState, ErrorState, Skeleton } from '../components/ui';
+import { EmptyState, ErrorState, Skeleton, StatusBadge } from '../components/ui';
 import { Marca } from '../components/Marca';
 import { useMediaQuery } from '../hooks';
 import { PublicServiceState, PublicStatus } from '../types';
-import { cx, fmtPct } from '../utils';
+import { cx, fmtPct, Tone } from '../utils';
 
-const STATE_META: Record<PublicServiceState, { label: string; cls: string; dot: string }> = {
-  operational: { label: 'Operativo', cls: 'text-ok', dot: 'bg-ok' },
-  degraded: { label: 'Rendimiento degradado', cls: 'text-warn', dot: 'bg-warn' },
-  down: { label: 'Interrumpido', cls: 'text-err', dot: 'bg-err' },
-  unknown: { label: 'Desconocido', cls: 'text-subtle', dot: 'bg-line' },
+const STATE_META: Record<PublicServiceState, { label: string; tone: Tone }> = {
+  operational: { label: 'Operativo', tone: 'ok' },
+  degraded: { label: 'Rendimiento degradado', tone: 'warn' },
+  down: { label: 'Interrumpido', tone: 'err' },
+  unknown: { label: 'Sin datos', tone: 'neutral' },
 };
 
 const OVERALL_META: Record<PublicServiceState, { label: string; icon: React.ReactNode; cls: string }> = {
@@ -261,11 +261,8 @@ export default function PublicStatusPage() {
             return (
               <div key={`${s.name}-${idx}`} className={cx('px-5 py-4', idx > 0 && 'border-t border-line')}>
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <p className="flex items-center gap-2 text-sm font-medium">
-                    <span className={cx('h-2 w-2 rounded-full', meta.dot, s.state !== 'operational' && s.state !== 'unknown' && 'pulse-soft')} />
-                    {s.name}
-                  </p>
-                  <span className={cx('text-xs font-medium', meta.cls)}>{meta.label}</span>
+                  <p className="text-sm font-medium">{s.name}</p>
+                  <StatusBadge tone={meta.tone} label={meta.label} pulse={s.state !== 'operational' && s.state !== 'unknown'} />
                 </div>
                 <UptimeBars days={s.days} />
                 <div className="mt-2 flex items-center justify-between gap-2 text-micro text-subtle">

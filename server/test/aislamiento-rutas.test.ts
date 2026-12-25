@@ -159,7 +159,7 @@ const SEGMENTOS: Record<string, string> = {
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote', 'imagenes',
+  'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'aprobaciones', 'visitors', 'redes', ':lote', 'imagenes',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

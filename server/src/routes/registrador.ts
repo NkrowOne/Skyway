@@ -18,7 +18,7 @@ import { ConexionRespuestasError, conectarRespuestasConMailway } from '../respue
  * a qué cuenta se carga. Los secretos nunca se devuelven: solo `configurado`.
  */
 
-const secreto = z.string().trim().min(8, 'La clave es demasiado corta.').max(400).regex(/^\S+$/, 'La clave no puede llevar espacios.');
+const secreto = z.string().trim().min(8, 'La clave es demasiado corta.').max(400).regex(/^\S+$/, 'La clave no puede contener espacios.');
 
 const ajustesSchema = z
   .object({

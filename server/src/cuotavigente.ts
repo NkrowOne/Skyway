@@ -83,6 +83,21 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
   });
 }
 
+/** ¿Ha pedido el cliente terminar el contrato o no renovar el plan, el correo o la IA? Lo mismo que `dadaDeBaja`, para la cuota del mes. */
+export function bajaDeCuentaPedida(workspaceId: string, ahora: number): boolean {
+  return !!negocioGet(
+    `SELECT 1 FROM contratos_fin_previsto WHERE workspace_id = ?
+      UNION ALL
+     SELECT 1 FROM requests WHERE workspace_id = ? AND source = 'portal' AND created_at >= ?
+        AND (json_extract(meta, '$.gestionPortal') = 'finalizar'
+          OR (json_extract(meta, '$.gestionPortal') = 'no_renovar' AND COALESCE(json_extract(meta, '$.objetivoTipo'), '') <> 'cuota'))
+      LIMIT 1`,
+    workspaceId,
+    workspaceId,
+    ahora - 365 * DAY,
+  );
+}
+
 interface Cuota {
   id: string;
   workspace_id: string;
