@@ -42,6 +42,7 @@ import { mailwayConfigured } from './mailway';
 import { ContratoPorRevisar, contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
+import { ACTOR_PRESUPUESTO_CORREO } from './correopresupuestointencion';
 import { SIN_TOCAR } from './presupuestointeresado';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
@@ -516,12 +517,16 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
     sent_at: number | null;
     viewed_at: number | null;
     updated_at: number;
+    de_web: number;
   }>(
-    `SELECT q.id, q.number, q.status, q.customer_name, q.workspace_id, w.name AS ws_name, q.valid_until, q.sent_at, q.viewed_at, q.updated_at
+    `WITH de_web AS (SELECT quote_id FROM quote_events WHERE type = 'created' AND actor = '${ACTOR_PRESUPUESTO_CORREO}')
+     SELECT q.id, q.number, q.status, q.customer_name, q.workspace_id, w.name AS ws_name, q.valid_until, q.sent_at, q.viewed_at, q.updated_at,
+            q.id IN (SELECT quote_id FROM de_web) AS de_web
        FROM quotes q LEFT JOIN workspaces w ON w.id = q.workspace_id
       WHERE q.status = 'changes_requested'
          OR (q.status = 'sent' AND q.valid_until IS NOT NULL AND q.valid_until > ? AND q.valid_until <= ?)
-         OR (q.status = 'draft' AND q.updated_at < ? AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
+         -- El borrador del formulario de correo quita la solicitud de «sin contestar»: aparece aquí al momento.
+         OR (q.status = 'draft' AND (q.updated_at < ? OR q.id IN (SELECT quote_id FROM de_web)) AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
       ORDER BY q.updated_at ASC
       LIMIT ?`,
     ahora,
@@ -564,9 +569,9 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
         id: `presupuesto:${q.id}:borrador`,
         tipo: 'presupuesto_borrador',
         grupo: 'ventas',
-        gravedad: 'info',
-        titulo: `Borrador sin enviar: ${quien}`,
-        detalle: `Sin cambios desde ${hace(q.updated_at, ahora)}. Envíalo o descártalo.`,
+        gravedad: !q.de_web ? 'info' : (ahora - q.updated_at) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
+        titulo: `${q.de_web ? 'Solicitud de correo, borrador sin enviar' : 'Borrador sin enviar'}: ${quien}`,
+        detalle: q.de_web ? `Preparado desde el formulario de la web ${hace(q.updated_at, ahora)}. Revísalo y envíalo, o descártalo.` : `Sin cambios desde ${hace(q.updated_at, ahora)}. Envíalo o descártalo.`,
         accion: 'Abrir el borrador',
         desde: q.updated_at,
       });

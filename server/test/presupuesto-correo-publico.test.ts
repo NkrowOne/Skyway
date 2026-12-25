@@ -3,6 +3,7 @@ import { initDb, closeDb, createProduct, updateProduct, negocioGet, negocioRun, 
 import { createRequest, getRequest, updateRequest } from '../src/requests';
 import { getQuote, updateQuote, computeQuoteTotals } from '../src/quotes';
 import { presupuestosCorreoTick } from '../src/presupuestocorreo';
+import { listarPendientes } from '../src/pendientes';
 import type { MailwayPlan } from '../src/mailway';
 const plan:MailwayPlan={id:'plan_custom',name:'Personalizado A',maxDomains:1,maxMailboxes:5,mailboxQuotaMb:100};
 const meta={servicios:['Correo (Mailway)'],plan:'Mailway Personalizado A',buzones:'5'};
@@ -33,6 +34,10 @@ describe('Presupuesto público de correo',()=>{
     expect(lines.map((x:any)=>[x.productId,x.qty,x.unitCents,x.taxRate,x.period])).toEqual([[alta,1,1000,10,'once'],[cuota,5,300,21,'yearly']]);
     expect(computeQuoteTotals(lines,0,100).yearly.taxCents).toBe(315);
     expect(count(id)).toBe(1);
+    // La solicitud deja de estar «sin contestar», así que el borrador tiene que verse ya en Pendientes.
+    const pendiente=(await listarPendientes()).pendientes.find(i=>i.id===`presupuesto:${q.id}:borrador`);
+    expect(pendiente).toMatchObject({gravedad:'atencion',titulo:expect.stringContaining('Solicitud de correo')});
+    expect(q.notes_internal).not.toContain('Consulta sobre correo');
     updateQuote(q,{lines:[{label:'Concepto personalizado',qty:2,unitCents:450,taxRate:10,period:'once'}]},'admin');
     negocioRun("UPDATE requests SET auto_quote_estado='pendiente' WHERE id=?",id);
     await tick();

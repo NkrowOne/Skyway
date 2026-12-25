@@ -13,3 +13,5 @@ export function intencionCorreo(meta:unknown):IntencionCorreo {
   return {estado:'pendiente',plan:m.plan,cantidad:Number(m.buzones)};
 }
 
+/** Autor de los borradores que prepara el formulario público de correo: Pendientes los enseña desde el primer momento. */
+export const ACTOR_PRESUPUESTO_CORREO = 'system:presupuesto_correo';

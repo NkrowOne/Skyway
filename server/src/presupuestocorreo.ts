@@ -1,7 +1,7 @@
 /** Borrador automático de solo correo: cola local, catálogo y capacidad verificados. Nunca envía ni cobra. */
 import { auditSystem } from './audit';
 import { getRequest, linkRequestQuote, type RequestRow } from './requests';
-import { intencionCorreo } from './correopresupuestointencion';
+import { ACTOR_PRESUPUESTO_CORREO, intencionCorreo } from './correopresupuestointencion';
 import { negocioAll, negocioGet, negocioRun, transaction, listProducts } from './db';
 import { parseProvision } from './provision';
 import { listMailPlansWithin } from './mailwayplanes';
@@ -72,8 +72,8 @@ async function preparar(id:string,leerPlanes:()=>Promise<MailwayPlan[]>):Promise
       if(!res.ok){estado(id,'revision',res.motivo);return;}
       const settings=getQuoteSettings();
       const quote=createQuote({workspaceId:null,requestId:r.id,customerName:(r.company||r.name).slice(0,160),contactName:r.name.slice(0,120),email:r.email,phone:r.phone.slice(0,40),
-        title:'Solo correo profesional',intro:settings.defaultIntro,terms:settings.defaultTerms,notesInternal:'Borrador por solicitud pública. Confirmar identidad, titularidad/dominio y condiciones aplicables antes de enviar. No incluye compra de dominio.\n'+r.message.slice(0,3000),
-        lines:res.lines,currency:res.currency,discountPct:0,depositPct:100,recurringStart:'on_payment'},'system:presupuesto_correo');
+        title:'Solo correo profesional',intro:settings.defaultIntro,terms:settings.defaultTerms,notesInternal:'Borrador por solicitud pública. Confirmar identidad, titularidad/dominio y condiciones aplicables antes de enviar. No incluye compra de dominio. El mensaje del interesado está en la solicitud.',
+        lines:res.lines,currency:res.currency,discountPct:0,depositPct:100,recurringStart:'on_payment'},ACTOR_PRESUPUESTO_CORREO);
       if(!getQuote(quote.id)||getRequest(id)?.quoteId!==quote.id)throw new Error('borrador_no_enlazado');
       estado(id,'borrador');
       auditSystem('public_mail_quote_draft','Borrador de correo pendiente de revisión',{type:'request',id});
