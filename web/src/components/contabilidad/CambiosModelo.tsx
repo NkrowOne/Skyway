@@ -22,8 +22,8 @@ interface Cambios {
 
 const CLAVE = ['ai-sustituciones'];
 
-function estadoDe(c: Cambio): { tone: 'ok' | 'warn' | 'neutral'; label: string } {
-  if (c.estado === 'programada') return { tone: 'neutral', label: `El ${fmtDate(c.aplicarAt)}` };
+function estadoDe(c: Cambio, activas: boolean): { tone: 'ok' | 'warn' | 'neutral'; label: string } {
+  if (c.estado === 'programada') return { tone: 'neutral', label: activas ? `El ${fmtDate(c.aplicarAt)}` : 'En pausa' };
   if (c.estado === 'sin_sustituto') return { tone: 'warn', label: 'Sin sustituto' };
   if (c.estado === 'deshecha') return { tone: 'neutral', label: 'Deshecho' };
   return { tone: 'neutral', label: c.sustituto ? 'Cambiado' : 'Retirado' };
@@ -35,6 +35,8 @@ export function CambiosModelo() {
   const queryClient = useQueryClient();
   const [deshacer, setDeshacer] = useState<Cambio | null>(null);
   const q = useQuery({ queryKey: CLAVE, queryFn: () => api.get<Cambios>('/ai/gateway/sustituciones') });
+
+  const { activas = false, cambios = [] } = q.data ?? {};
 
   const alGuardar = (estado: Cambios) => {
     queryClient.setQueryData(CLAVE, estado);
@@ -52,7 +54,12 @@ export function CambiosModelo() {
       setDeshacer(null);
       toast('Cambio deshecho', 'ok');
     },
-    onError: (err: Error) => toast(err.message, 'err'),
+    onError: (err: Error) => {
+      toast(err.message, 'err');
+      // Puede haberlo deshecho otra persona: se vuelve a leer la lista.
+      setDeshacer(null);
+      queryClient.invalidateQueries({ queryKey: CLAVE });
+    },
   });
 
   return (
@@ -66,16 +73,16 @@ export function CambiosModelo() {
                   <p className="text-sm font-medium text-txt">Cambiar automáticamente los modelos retirados</p>
                   <p className="mt-0.5 text-xs leading-5 text-subtle">Por otro equivalente del mismo proveedor, con aviso por correo a quien lo usa.</p>
                 </div>
-                <Toggle checked={q.data.activas} disabled={activar.isPending} onChange={(v) => activar.mutate(v)} label="Cambiar automáticamente los modelos retirados" />
+                <Toggle checked={activas} disabled={activar.isPending} onChange={(v) => activar.mutate(v)} label="Cambiar automáticamente los modelos retirados" />
               </div>
             </Cuerpo>
-            {q.data.cambios.length > 0 && (
+            {cambios.length > 0 && (
               <ul className="divide-y divide-line border-t border-line">
-                {q.data.cambios.map((c) => {
-                  const e = estadoDe(c);
+                {cambios.map((c) => {
+                  const e = estadoDe(c, activas);
                   const sigue = c.estado === 'deshecha' || c.estado === 'sin_sustituto';
                   return (
-                    <li key={c.model} className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
+                    <li key={c.model} className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
                       <div className="min-w-0">
                         <p className="break-words font-mono text-xs text-txt">{(!sigue && c.sustituto) || c.model}</p>
                         <p className="mt-0.5 break-words text-xs text-subtle">
@@ -90,7 +97,7 @@ export function CambiosModelo() {
                           )}
                         </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center justify-between gap-2">
                         <StatusBadge tone={e.tone} label={e.label} />
                         {(c.estado === 'aplicada' || c.estado === 'programada') && (
                           <Button variant="ghost" size="sm" onClick={() => setDeshacer(c)} aria-label={`${c.estado === 'aplicada' ? 'Deshacer' : 'Cancelar'} el cambio de ${c.model}`}>
@@ -111,8 +118,11 @@ export function CambiosModelo() {
         onClose={() => setDeshacer(null)}
         onConfirm={() => deshacer && volver.mutate(deshacer.model)}
         title={deshacer?.estado === 'programada' ? 'Cancelar el cambio de modelo' : 'Deshacer el cambio de modelo'}
-        message={`${deshacer?.model ?? ''} dejará de funcionar cuando lo retire su proveedor. Este cambio no se repetirá automáticamente.`}
+        message={`${deshacer?.model ?? ''} ${
+          deshacer?.estado === 'aplicada' ? 'volverá a estar disponible. Si su proveedor ya lo ha retirado, las peticiones fallarán.' : 'dejará de funcionar cuando lo retire su proveedor.'
+        } Este cambio no se repetirá automáticamente.`}
         confirmLabel={deshacer?.estado === 'programada' ? 'Cancelar el cambio' : 'Deshacer'}
+        cancelLabel={deshacer?.estado === 'programada' ? 'Volver' : undefined}
         confirmVariant="primary"
         loading={volver.isPending}
       />
