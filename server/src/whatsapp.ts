@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { pedirAmpliacion } from './ampliaciones';
 import { auditSystem } from './audit';
+import { fireAlert } from './alerts';
 import { avisarTransferencia } from './avisotransferencia';
 import { DECLARACION_CAMBIO, registrarDeclaracion } from './declaracioncambio';
 import { portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
@@ -45,6 +46,7 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
+  resolveAlertsByDedupe,
   transaction,
 } from './db';
 import { documentosDeCliente } from './documentos';
@@ -1127,6 +1129,22 @@ interface SalidaRow {
   intentos: number;
   wamid: string | null;
   error: string | null;
+  envio_id: string | null;
+  numero_id_envio: string | null;
+}
+
+const SALIDA_INCIERTA = 'confirmacion_pendiente';
+const ALERTA_SALIDA_INCIERTA = 'whatsapp:salida_sin_confirmar';
+
+export function salidasSinConfirmar(): number {
+  return negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_salida WHERE estado = 'fallido' AND error = ?", SALIDA_INCIERTA)?.n ?? 0;
+}
+
+function avisarSalidasInciertas(): void {
+  if (!salidasSinConfirmar()) { resolveAlertsByDedupe(ALERTA_SALIDA_INCIERTA); return; }
+  fireAlert({ severity: 'warning', type: 'whatsapp_envio_incierto', title: 'WhatsApp: envíos sin confirmación',
+    message: 'No se ha podido confirmar si Meta aceptó uno o más envíos. No se volverán a enviar automáticamente.',
+    explanation: 'Revisa la bandeja y el estado del proveedor antes de volver a enviar un mensaje.', dedupeKey: ALERTA_SALIDA_INCIERTA, quiet: true });
 }
 
 const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
@@ -1145,38 +1163,48 @@ const VENTANA_MS = DIA;
 const LEASE_MS = 2 * MIN;
 const MAX_INTENTOS_SALIDA = 3;
 
-/** Mensajes que tocan, reservados unos minutos para que dos lecturas no los envíen dos veces. */
-export function tomarSalida(limite: number, ahora = Date.now()) {
+/** Una reserva perdida no demuestra que el mensaje no saliera. Persiste
+ * la incertidumbre aunque el bot se reinicie; jamás vuelve a la cola. */
+function caducarReservasSalida(ahora: number): void {
+  const n = transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE estado = 'enviando' AND enviando_hasta < ?", SALIDA_INCIERTA, ahora, ahora));
+  if (n > 0) avisarSalidasInciertas();
+}
+
+/** Mensajes que tocan, reservados una sola vez por intento. */
+export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 = false) {
+  caducarReservasSalida(ahora);
   const ajustes = leerAjustesWhatsapp();
   if (!ajustes.activo) return [];
   // Antes de reservar, no solo al encolar: se protege también cualquier
   // aviso que espera una ventana horaria o un reintento.
   negocioRun(
     `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
-      WHERE (estado = 'pendiente' OR (estado = 'enviando' AND enviando_hasta < ?))
+      WHERE estado = 'pendiente'
         AND ((tipo = 'aviso_admin' AND wa_id <> ?)
           OR (tipo = 'aviso_cliente' AND NOT EXISTS (
             SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id
              WHERE c.wa_id = whatsapp_salida.wa_id AND c.avisos_whatsapp = 1
           )))`,
-    SALIDA_CANCELADA, ahora, ahora, ajustes.adminNumber,
+    SALIDA_CANCELADA, ahora, ajustes.adminNumber,
   );
   const filas = negocioAll<SalidaRow>(
     `SELECT * FROM whatsapp_salida
-      WHERE (estado = 'pendiente' AND no_antes_de <= ?) OR (estado = 'enviando' AND enviando_hasta < ?)
+      WHERE estado = 'pendiente' AND no_antes_de <= ?
       ORDER BY no_antes_de, created_at LIMIT ?`,
-    ahora,
     ahora,
     limite,
   );
   const mensajes = [];
   for (const f of filas) {
-    if (negocioRun("UPDATE whatsapp_salida SET estado = 'enviando', enviando_hasta = ?, updated_at = ? WHERE id = ? AND estado = ?", ahora + LEASE_MS, ahora, f.id, f.estado) !== 1) continue;
+    const envioId = confirmacionV2 ? crypto.randomUUID() : null;
+    const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', f.wa_id);
+    if (transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'enviando', envio_id = ?, numero_id_envio = ?, enviando_hasta = ?, updated_at = ? WHERE id = ? AND estado = 'pendiente'", envioId, numero?.id ?? null, ahora + LEASE_MS, ahora, f.id)) !== 1) continue;
     const conv = conversacionDe(f.wa_id);
     const enVentana = !!conv?.last_inbound_at && ahora - conv.last_inbound_at < VENTANA_MS;
     const botones = f.botones ? (JSON.parse(f.botones) as Boton[]) : undefined;
     mensajes.push({
       id: f.id,
+      ...(envioId ? { envioId } : {}),
       waId: f.wa_id,
       texto: f.texto,
       ...(botones?.length ? { botones } : {}),
@@ -1186,30 +1214,56 @@ export function tomarSalida(limite: number, ahora = Date.now()) {
   return mensajes;
 }
 
-/** El bot dice cómo fue el envío. Uno fallido se reintenta hasta 3 veces. */
-export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido'; wamid?: string; error?: string }, ahora = Date.now()): boolean {
+/**
+ * El resultado pertenece a la reserva, no a otra lectura. Un éxito repetido
+ * con el mismo identificador es idempotente. Solo un rechazo explícito en
+ * el contrato nuevo autoriza otro intento; no se presume que un fallo de
+ * comunicación o de un bot anterior signifique que Meta no aceptó.
+ */
+export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'incierto'; envioId?: string; wamid?: string; error?: string }, ahora = Date.now()): boolean {
+  caducarReservasSalida(ahora);
   const f = negocioGet<SalidaRow>('SELECT * FROM whatsapp_salida WHERE id = ?', id);
-  if (!f || f.estado === 'enviado') return false;
-  // Una confirmación tardía de un envío que realmente salió se registra,
-  // pero un fallo de una reserva cancelada nunca la vuelve a activar.
-  if (f.error === SALIDA_CANCELADA && r.estado === 'fallido') return true;
+  if (!f || (r.envioId ?? null) !== f.envio_id) return false;
+  if (f.estado === 'enviado') return r.estado === 'enviado' && !!r.wamid && r.wamid === f.wamid;
+  if (f.error === SALIDA_CANCELADA && r.estado !== 'enviado') return true;
+  if (f.error === SALIDA_INCIERTA && r.estado !== 'enviado') return true;
   if (r.estado === 'enviado') {
-    negocioRun("UPDATE whatsapp_salida SET estado = 'enviado', wamid = ?, error = NULL, updated_at = ? WHERE id = ?", r.wamid ?? null, ahora, id);
-    const { conv } = asegurarConversacion(f.wa_id, ahora);
-    const autor = f.tipo === 'respuesta' ? 'persona' : 'sistema';
-    anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid ?? null, cita_wamid: null }, ahora);
+    // Solo una reserva activa o un resultado terminal cuya confirmación
+    // pudiera haber quedado pendiente; nunca una salida sin reservar.
+    if (!r.wamid || !['enviando', 'fallido'].includes(f.estado)) return false;
+    if (f.estado === 'fallido' && (!f.envio_id || ![SALIDA_CANCELADA, SALIDA_INCIERTA].includes(f.error ?? ''))) return false;
+    if (negocioGet('SELECT 1 FROM whatsapp_salida WHERE wamid = ? AND id <> ?', r.wamid, id)) return false;
+    transaction(() => {
+      negocioRun("UPDATE whatsapp_salida SET estado = 'enviado', wamid = ?, error = NULL, enviando_hasta = NULL, updated_at = ? WHERE id = ?", r.wamid, ahora, id);
+      const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', f.wa_id);
+      // Si cambió el titular, no se atribuye el mensaje tardío a su nueva cuenta.
+      if ((numero?.id ?? null) === f.numero_id_envio && (f.tipo !== 'aviso_admin' || esNumeroAdmin(f.wa_id))) {
+        const { conv } = asegurarConversacion(f.wa_id, ahora);
+        const autor = f.tipo === 'respuesta' ? 'persona' : 'sistema';
+        anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid!, cita_wamid: null }, ahora);
+      }
+    });
+    if (f.error === SALIDA_INCIERTA) avisarSalidasInciertas();
+    return true;
+  }
+  // Una confirmación de rechazo duplicada no suma otro intento; una reserva
+  // nueva tiene otro identificador y rechaza el resultado anterior.
+  if (f.estado !== 'enviando') return f.estado === 'pendiente' || f.estado === 'fallido';
+  if (r.estado === 'incierto' || !f.envio_id || r.error !== 'rechazo_meta') {
+    transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE id = ?", SALIDA_INCIERTA, ahora, id));
+    avisarSalidasInciertas();
     return true;
   }
   const intentos = f.intentos + 1;
-  negocioRun(
+  transaction(() => negocioRun(
     'UPDATE whatsapp_salida SET estado = ?, intentos = ?, error = ?, enviando_hasta = NULL, no_antes_de = ?, updated_at = ? WHERE id = ?',
     intentos >= MAX_INTENTOS_SALIDA ? 'fallido' : 'pendiente',
     intentos,
-    (r.error ?? '').slice(0, 300),
+    'rechazo_meta',
     ahora + intentos * 5 * MIN,
     ahora,
     id,
-  );
+  ));
   return true;
 }
 
@@ -1356,6 +1410,9 @@ export function vistaConversacion(c: ConversacionRow) {
     estado: c.estado,
     motivo: c.motivo,
     avisosWhatsapp: c.avisos_whatsapp === 1,
+    salidasSinConfirmar: negocioGet<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM whatsapp_salida WHERE wa_id = ? AND estado = 'fallido' AND error = ?", c.wa_id, SALIDA_INCIERTA,
+    )?.n ?? 0,
     cuenta: ws ? { id: ws.id, codigo: ws.client_code ?? '', nombre: ws.name } : null,
     ultimoMensaje: c.last_message_at,
     ultimoDelCliente: c.last_inbound_at,
@@ -1453,6 +1510,7 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
   tickEnCurso = true;
   try {
     purgarWhatsapp(ahora);
+    caducarReservasSalida(ahora);
     const ajustes = leerAjustesWhatsapp();
     if (!ajustes.activo) return;
     // Alta atascada: pasó a «atención» (14 días sin elegir dominio o sin DNS). Una vez por alta.
