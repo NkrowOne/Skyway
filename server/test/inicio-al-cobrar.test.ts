@@ -712,7 +712,125 @@ describe('si el inicio falla tras el cobro', () => {
   });
 });
 
+describe('recuperación automática de un inicio fallido', () => {
+  it('guarda el cobro y reintenta tras la espera sin duplicar cuotas ni trabajos', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    // Falla la segunda escritura, no la primera: la transacción de inicio
+    // tiene que devolver también la primera cuota y el producto provisional.
+    negocioRun(`CREATE TRIGGER prueba_fallo_inicio BEFORE INSERT ON workspace_subscriptions
+      WHEN NEW.workspace_id = '${wsId}' AND EXISTS (SELECT 1 FROM workspace_subscriptions WHERE workspace_id = NEW.workspace_id)
+      BEGIN SELECT RAISE(ABORT, 'fallo temporal de prueba'); END`);
+    let siguiente = 0;
+    try {
+      const r = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      const guardado = getQuote(q.id)!;
+      expect(guardado.paid_at).toBeTruthy();
+      expect(guardado.start_attempts).toBe(1);
+      expect(guardado.start_blocked).toBe(0);
+      siguiente = guardado.start_retry_at!;
+      expect(siguiente).toBeGreaterThan(Date.now());
+      expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+      // Repetir el cobro o ejecutar una pasada antes de tiempo no adelanta el trabajo.
+      await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      await quotesTick(siguiente - 1);
+      expect(getQuote(q.id)!.start_attempts).toBe(1);
+    } finally {
+      negocioRun('DROP TRIGGER prueba_fallo_inicio');
+    }
+    await quotesTick(siguiente);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(getQuote(q.id)).toMatchObject({ start_attempts: 0, start_retry_at: null, start_blocked: 0 });
+    expect(eventos(q.id, 'start_failed')).toHaveLength(1);
+    await quotesTick(siguiente + DIA);
+    await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'recurring_activated')).toHaveLength(1);
+    expect(listWorkspaceAlerts(wsId).filter((a) => a.type === 'quote_start_failed' && a.resolved_at == null)).toHaveLength(0);
+  });
+
+  it('pone un límite al fallo persistente y permite resolverlo manualmente', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    negocioRun(`CREATE TRIGGER prueba_fallo_inicio BEFORE INSERT ON workspace_subscriptions
+      WHEN NEW.workspace_id = '${wsId}' BEGIN SELECT RAISE(ABORT, 'fallo persistente de prueba'); END`);
+    try {
+      expect((await call('POST', `/api/quotes/${q.id}/paid`, admin)).status).toBe(200);
+      for (let intento = 1; intento <= 5; intento++) {
+        const actual = getQuote(q.id)!;
+        expect(actual.start_attempts).toBe(intento);
+        expect(actual.start_retry_at).not.toBeNull();
+        await quotesTick(actual.start_retry_at!);
+      }
+      expect(getQuote(q.id)).toMatchObject({ start_attempts: 6, start_retry_at: null, start_blocked: 1 });
+      expect(eventos(q.id, 'start_blocked')).toHaveLength(1);
+      expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+    } finally {
+      negocioRun('DROP TRIGGER prueba_fallo_inicio');
+    }
+    await quotesTick(Date.now() + DIA);
+    expect(iniciado(q.id).subs).toBe(0);
+    expect((await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {})).json.activated).toBe(true);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+});
+
 describe('reconciliación', () => {
+  it('respeta la versión aceptada incluso si la fila de borrador dice otro modo de inicio', async () => {
+    const automatico = await presupuesto();
+    const manual = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(automatico);
+    await aceptarPorEnlace(manual);
+    negocioRun("UPDATE quotes SET paid_at = ?, recurring_start = 'manual' WHERE id = ?", Date.now(), automatico.id);
+    negocioRun("UPDATE quotes SET paid_at = ?, recurring_start = 'on_payment' WHERE id = ?", Date.now(), manual.id);
+    await quotesTick();
+    expect(iniciado(automatico.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(iniciado(manual.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+    // Restaurar la fila artificial para las demás pruebas.
+    negocioRun("UPDATE quotes SET recurring_start = 'manual' WHERE id = ?", manual.id);
+  });
+
+  it('recupera un cobro de factura de inicio manual sin activar cuotas', async () => {
+    const q = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(q);
+    const factura = getQuote(q.id)!.deposit_invoice_id!;
+    // Simula un corte entre persistir el cobro y notificar al presupuesto.
+    updateInvoice(factura, { status: 'paid', paid_at: Date.now() });
+    expect(getQuote(q.id)!.paid_at).toBeNull();
+    await quotesTick();
+    expect(getQuote(q.id)!.paid_at).toBeTruthy();
+    expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+  });
+
+  it('un lote grande de presupuestos no elegibles no bloquea la recuperación de uno cobrado', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const actual = getQuote(q.id)!;
+    const viejo = (actual.accepted_at ?? Date.now()) - DIA;
+    // Simula pedidos históricos. Los impagados tienen una factura, los
+    // manuales ya están cobrados y los de solo pago único no activan nada.
+    // Los tres grupos deben quedar fuera del límite de 200.
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 240)
+      INSERT INTO quotes (id, number, status, workspace_id, customer_name, title, recurring_start, lines, accepted_at, paid_at, deposit_invoice_id, created_at, updated_at)
+      SELECT 'prueba_lote_' || i, 'PRUEBA-LOTE-' || i, 'accepted', ?, 'Cliente ficticio', 'Prueba',
+        CASE WHEN i % 3 = 0 THEN 'manual' ELSE 'on_payment' END,
+        CASE WHEN i % 3 = 1 THEN '[]' ELSE ? END,
+        ?, CASE WHEN i % 3 = 2 THEN NULL ELSE ? END,
+        CASE WHEN i % 3 = 2 THEN ? ELSE NULL END, ?, ? FROM n`,
+      actual.workspace_id, actual.lines, viejo, viejo, actual.deposit_invoice_id, viejo, viejo);
+    try {
+      negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), q.id);
+      await quotesTick();
+      expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+      expect(negocioAll("SELECT id FROM quotes WHERE id LIKE 'prueba_lote_%' AND recurring_activated_at IS NOT NULL")).toHaveLength(0);
+    } finally {
+      negocioRun("DELETE FROM quotes WHERE id LIKE 'prueba_lote_%'");
+    }
+  });
+
   it('cobrado sin iniciar (reinicio entre el cobro y el inicio): el tick lo inicia', async () => {
     const q = await presupuesto();
     await aceptarPorEnlace(q);

@@ -220,6 +220,10 @@ export interface QuoteRow {
   deposit_invoice_id: string | null;
   balance_invoice_id: string | null;
   recurring_activated_at: number | null;
+  /** Recuperación del inicio al cobrar: intentos, próximo intento y bloqueo manual. */
+  start_attempts: number;
+  start_retry_at: number | null;
+  start_blocked: number;
   /** Aviso «Tus servicios están activos» enviado (o descartado); columna de `ensureProvisionSchema`. */
   provision_notified_at?: number | null;
   created_by: string | null;
@@ -1136,8 +1140,8 @@ export function startsOnAccept(c: QuoteContent, number: string): boolean {
 
 /**
  * Aceptado, sin iniciar y a la espera del cobro (`on_payment`). Con el cobro ya
- * registrado deja de esperar: si aun así no ha empezado, es que el inicio falló
- * y toca iniciarlo a mano desde la ficha.
+ * registrado deja de esperar: si aun así no ha empezado, se recupera o queda
+ * para revisión manual desde la ficha del presupuesto.
  */
 export function awaitsPayment(q: QuoteRow): boolean {
   if (q.status !== 'accepted' || q.recurring_activated_at || q.paid_at) return false;
@@ -2008,7 +2012,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
   // Los trabajos de aprovisionamiento nacen con las cuotas, en la misma
   // transacción: «servicios y cuotas iniciados» es una sola marca.
   const encolados = enqueueProvisionJobsTx(q.id, ws.id, aprovisionan);
-  negocioRun('UPDATE quotes SET recurring_activated_at = ?, updated_at = ? WHERE id = ?', ahora, ahora, q.id);
+  negocioRun('UPDATE quotes SET recurring_activated_at = ?, updated_at = ?, start_attempts = 0, start_retry_at = NULL, start_blocked = 0 WHERE id = ?', ahora, ahora, q.id);
+  resolveAlertsByDedupe(`quote:${q.id}:start_failed`);
   addEvent(
     q.id,
     'recurring_activated',
@@ -2520,42 +2525,65 @@ export function activateRecurring(q: QuoteRow, actor: string): { quote: QuoteRow
   return { quote: getQuote(q.id)!, activated };
 }
 
+// Se conserva el hecho del cobro. Un fallo interno de la transacción local
+// se puede reintentar sin repetir sus efectos; un conflicto de negocio se
+// deja a una persona. Cinco esperas, seis intentos en total.
+const ESPERAS_INICIO_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 4 * 60 * 60_000];
+
 /**
- * «Al cobrar»: con el cobro ya registrado, inicia las cuotas y los servicios.
- * Idempotente (por `recurring_activated_at`) y nunca lanza: el cobro no se
- * deshace porque el inicio falle. Si falla (por ejemplo, la cuenta factura en
- * otra moneda), se anota una sola vez en el presupuesto, se avisa a la
- * administración y queda para iniciarlo a mano desde la ficha.
+ * «Al cobrar»: con el cobro registrado, inicia cuotas y servicios una sola
+ * vez. La fecha del próximo intento queda guardada incluso si se reinicia.
+ * Un inicio manual explícito sigue disponible en activateRecurring.
  */
-function startOnPayment(quoteId: string, actor: string): boolean {
+function startOnPayment(quoteId: string, actor: string, ahora = Date.now()): boolean {
   let activated = false;
   try {
     transaction(() => {
       const actual = getQuote(quoteId);
-      if (!actual || actual.status !== 'accepted' || actual.recurring_activated_at || !actual.workspace_id) return;
+      if (!actual || actual.status !== 'accepted' || actual.paid_at == null || actual.recurring_activated_at || actual.start_blocked) return;
+      if (actual.start_retry_at != null && actual.start_retry_at > ahora) return;
       const c = acceptedContent(actual);
-      if (c.recurringStart !== 'on_payment') return;
+      if (c.recurringStart !== 'on_payment' || !hasSomethingToStart(c)) return;
+      if (!actual.workspace_id) throw new QuoteError(409, 'quote_no_account', 'El presupuesto no tiene cuenta asociada.');
       activated = activateRecurringTx(actual, c, actual.workspace_id, actor);
     });
   } catch (err) {
-    const motivo = err instanceof Error ? err.message : 'Error desconocido.';
-    const q = getQuote(quoteId);
-    const yaAnotado = !!negocioGet<{ n: number }>("SELECT 1 AS n FROM quote_events WHERE quote_id = ? AND type = 'start_failed' LIMIT 1", quoteId);
-    if (q && !yaAnotado) {
-      addEvent(quoteId, 'start_failed', 'sistema', `Cobro registrado, pero no se han podido iniciar los servicios: ${motivo}`.slice(0, 2000), null);
-      void notifyAdmin({
-        subject: `Presupuesto ${q.number}: cobrado, pero los servicios no se han iniciado`,
-        heading: `Presupuesto ${q.number}: servicios sin iniciar`,
-        preheader: 'El cobro está registrado, pero el inicio de los servicios ha fallado.',
-        paragraphs: ['El cobro está registrado, pero **no se han podido iniciar las cuotas y los servicios**.', 'Revisa la cuenta e inícialos desde la ficha del presupuesto.'],
-        details: [...quienDetails(q.customer_name, q.workspace_id), { label: 'Presupuesto', value: q.number }, { label: 'Motivo', value: motivo }],
-        action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
-        alertTitle: `Presupuesto ${q.number}: servicios sin iniciar`,
-        alertMessage: `Cobro registrado, pero el inicio ha fallado: ${motivo}`.slice(0, 500),
-        workspaceId: q.workspace_id,
-        type: 'quote_start_failed',
-        dedupeKey: `quote:${q.id}:start_failed`,
+    // Si la base tampoco permite anotar el fallo, no deshacer el cobro: el
+    // siguiente repaso encuentra de nuevo el presupuesto cobrado sin iniciar.
+    try {
+      transaction(() => {
+        const q = getQuote(quoteId);
+        if (!q || q.status !== 'accepted' || q.paid_at == null || q.recurring_activated_at || q.start_blocked) return;
+        const intento = q.start_attempts + 1;
+        const bloqueado = err instanceof QuoteError || intento > ESPERAS_INICIO_MS.length;
+        const motivo = err instanceof QuoteError ? err.message : 'Fallo interno al iniciar las cuotas y servicios.';
+        negocioRun('UPDATE quotes SET start_attempts = ?, start_retry_at = ?, start_blocked = ? WHERE id = ?',
+          intento, bloqueado ? null : ahora + ESPERAS_INICIO_MS[intento - 1], bloqueado ? 1 : 0, quoteId);
+        if (intento === 1) {
+          addEvent(quoteId, 'start_failed', 'sistema', `Cobro registrado, pero no se han podido iniciar los servicios: ${motivo}`.slice(0, 2000), null);
+        } else if (bloqueado) {
+          addEvent(quoteId, 'start_blocked', 'sistema', `Inicio detenido tras ${intento} intentos. ${motivo}`.slice(0, 2000), null);
+        }
+        // Un aviso inicial y otro al agotar los reintentos, no en cada pasada.
+        if (intento === 1 || bloqueado) {
+          void notifyAdmin({
+            subject: `Presupuesto ${q.number}: cobrado, pero los servicios no se han iniciado`,
+            heading: `Presupuesto ${q.number}: servicios sin iniciar`,
+            preheader: 'El cobro está registrado, pero el inicio de los servicios ha fallado.',
+            paragraphs: ['El cobro está registrado, pero **no se han podido iniciar las cuotas y los servicios**.',
+              bloqueado ? 'Revisa la cuenta e inícialos desde la ficha del presupuesto.' : 'El sistema volverá a intentarlo automáticamente.'],
+            details: [...quienDetails(q.customer_name, q.workspace_id), { label: 'Presupuesto', value: q.number }, { label: 'Motivo', value: motivo }],
+            action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
+            alertTitle: `Presupuesto ${q.number}: servicios sin iniciar`,
+            alertMessage: `${motivo} ${bloqueado ? 'Revisión necesaria.' : 'Se reintentará.'}`.slice(0, 500),
+            workspaceId: q.workspace_id,
+            type: 'quote_start_failed',
+            dedupeKey: `quote:${q.id}:start_failed`,
+          });
+        }
       });
+    } catch {
+      /* el cobro no se deshace por un fallo al anotar el inicio */
     }
     return false;
   }
@@ -2568,7 +2596,7 @@ function startOnPayment(quoteId: string, actor: string): boolean {
  * cobro del presupuesto). Si es la del pago al aceptar de un presupuesto, el
  * presupuesto queda cobrado y, con «al cobrar», empiezan sus servicios.
  */
-function onInvoicePaid(invoiceId: string): void {
+function onInvoicePaid(invoiceId: string, ahora = Date.now()): void {
   // Va dentro de la transacción del cobro (`performEmission`): se guardan juntos.
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
   if (!q) return;
@@ -2577,7 +2605,7 @@ function onInvoicePaid(invoiceId: string): void {
     addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
     presupuestoCobrado(q.id);
   }
-  startOnPayment(q.id, 'sistema');
+  startOnPayment(q.id, 'sistema', ahora);
 }
 
 alCobrarFactura(onInvoicePaid);
@@ -2652,7 +2680,7 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
       }
       if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
     }
-    // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
+    // Si ya estaba cobrado, respeta la espera de recuperación (o la revisión manual).
     startOnPayment(actual.id, actor);
   });
   return getQuote(q.id)!;
@@ -2722,21 +2750,66 @@ async function paymentRemindersTick(now: number): Promise<void> {
 }
 
 /**
- * «Al cobrar»: presupuestos que ya constan cobrados (o cuya factura lo está) y
- * siguen sin iniciar, por un reinicio entre el cobro y el inicio. Lo normal es
- * que no haya ninguno. Los que fallaron al iniciar no se reintentan solos.
+ * Repasa únicamente presupuestos cobrados con inicio automático y algún
+ * servicio por iniciar. La selección usa la versión aceptada: un borrador
+ * posterior que no llegó al cliente no puede cambiar la regla de inicio.
  */
-function startPaidQuotesTick(): void {
+function startPaidQuotesTick(ahora: number): void {
+  try {
+    // Si quedó pendiente registrar el cobro de la factura, se recupera también
+    // en los presupuestos de inicio manual o sin servicios. Esta cola no puede
+    // ocupar el lote dedicado a las activaciones que ya constan cobradas.
+    const pendientes = negocioAll<{ invoice_id: string }>(
+      `SELECT q.deposit_invoice_id AS invoice_id FROM quotes q
+         JOIN workspace_invoices i ON i.id = q.deposit_invoice_id
+        WHERE q.status = 'accepted' AND q.paid_at IS NULL AND i.status = 'paid'
+        ORDER BY q.accepted_at ASC, q.id ASC LIMIT 200`,
+    );
+    for (const f of pendientes) {
+      try {
+        transaction(() => onInvoicePaid(f.invoice_id, ahora));
+      } catch {
+        /* no impedir recuperar los demás cobros */
+      }
+    }
+  } catch {
+    /* aislado */
+  }
   try {
     const filas = negocioAll<{ id: string; paid_at: number | null; deposit_invoice_id: string | null }>(
-      `SELECT id, paid_at, deposit_invoice_id FROM quotes
-        WHERE status = 'accepted' AND recurring_activated_at IS NULL AND (paid_at IS NOT NULL OR deposit_invoice_id IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM quote_events e WHERE e.quote_id = quotes.id AND e.type = 'start_failed')
-        ORDER BY accepted_at ASC LIMIT 200`,
+      `WITH candidatos AS (
+        SELECT q.id, q.paid_at, q.deposit_invoice_id, q.accepted_at,
+          CASE WHEN json_valid(v.content) THEN v.content
+            ELSE json_object('recurringStart', q.recurring_start, 'planId', q.plan_id,
+              'lines', json(CASE WHEN json_valid(q.lines) THEN q.lines ELSE '[]' END))
+          END AS contenido
+        FROM quotes q
+        LEFT JOIN workspace_invoices i ON i.id = q.deposit_invoice_id
+        LEFT JOIN quote_versions v ON v.quote_id = q.id AND v.version =
+          COALESCE(CASE WHEN json_valid(q.acceptance) THEN json_extract(q.acceptance, '$.version') END, q.version)
+        WHERE q.status = 'accepted' AND q.recurring_activated_at IS NULL
+          AND (q.paid_at IS NOT NULL OR i.status = 'paid') AND q.start_blocked = 0
+          AND (q.start_retry_at IS NULL OR q.start_retry_at <= ?)
+      )
+      SELECT id, paid_at, deposit_invoice_id FROM candidatos
+      WHERE json_extract(contenido, '$.recurringStart') = 'on_payment'
+        AND (json_extract(contenido, '$.planId') IS NOT NULL OR EXISTS (
+          SELECT 1 FROM json_each(contenido, '$.lines') l
+          WHERE CASE WHEN l.type = 'object' THEN
+            json_extract(l.value, '$.period') <> 'once'
+            OR COALESCE(json_extract(l.value, '$.provision.kind'), 'none') <> 'none'
+          ELSE 0 END
+        ))
+      ORDER BY accepted_at ASC, id ASC LIMIT 200`,
+      ahora,
     );
     for (const f of filas) {
-      if (f.paid_at) startOnPayment(f.id, 'sistema');
-      else if (f.deposit_invoice_id && getInvoice(f.deposit_invoice_id)?.status === 'paid') onInvoicePaid(f.deposit_invoice_id);
+      try {
+        if (f.paid_at != null) startOnPayment(f.id, 'sistema', ahora);
+        else if (f.deposit_invoice_id && getInvoice(f.deposit_invoice_id)?.status === 'paid') transaction(() => onInvoicePaid(f.deposit_invoice_id!, ahora));
+      } catch {
+        /* un presupuesto no impide repasar los demás */
+      }
     }
   } catch {
     /* aislado */
@@ -2767,7 +2840,7 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   for (const q of negocioAll<{ id: string }>('SELECT id FROM quotes WHERE envio_pendiente > 0 AND envio_intento_at <= ? ORDER BY sent_at', now)) await enviarPresupuestoPendiente(q.id).catch(() => undefined);
   // «Al cobrar»: lo cobrado que aún no ha empezado. Antes de las activaciones,
   // para que lo que encole se ejecute en esta misma pasada.
-  startPaidQuotesTick();
+  startPaidQuotesTick(now);
   // Activaciones pendientes (el correo que esperaba su reintento). Nunca lanza.
   await runProvisionJobs({ now });
   // Antes que los recordatorios: nadie recibe el del pago sin su confirmación.

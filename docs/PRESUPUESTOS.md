@@ -194,10 +194,14 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   de 24 horas sin leerse, queda la alerta `quote_unpaid_held`. Una factura ya
   emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
   salta la alerta `quote_paid_after_cancel` y no se activa nada.
-- **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
-  moneda), el cobro queda registrado, el historial lo anota («Cobro registrado,
-  servicios sin iniciar») y la administración recibe un aviso, una sola vez. Se
-  inicia a mano desde la ficha; el sistema no lo reintenta solo.
+- **Si el inicio falla tras el cobro**, el cobro permanece registrado y las
+  cuotas y trabajos de ese intento se deshacen juntos. Un fallo interno vuelve
+  a intentarse tras 1, 5, 15, 60 y 240 minutos, con la espera guardada en la
+  base de datos. Un conflicto de negocio (por ejemplo, otra moneda) o seis
+  intentos fallidos requieren revisión e inicio manual desde la ficha. La
+  administración recibe un aviso al primer fallo y, si procede, al agotarse
+  los reintentos; al conseguir el inicio, se cierra la alerta. Los fallos
+  históricos, cuya causa no se distinguía, conservan la revisión manual.
 - **Tras un reinicio**: la tarea periódica inicia lo que consta cobrado y sigue
   sin empezar.
 
