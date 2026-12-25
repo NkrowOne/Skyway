@@ -82,6 +82,36 @@ describe('cuenta «Sin facturación»', () => {
     billingCycleTick(new Date());
     expect(borradores(id)).toHaveLength(0);
   });
+
+  it('si el ancla retrocede después, los meses eximidos siguen sin facturarse', async () => {
+    const id = cuenta('Retrocede');
+    billingCycleTick(new Date());
+    const [primero] = borradores(id);
+    for (const f of borradores(id).slice(1)) await pedir('DELETE', `/api/invoices/${f.id}`);
+    updateWorkspace(id, { last_billed_period_end: primero.period_end });
+    await pedir('PATCH', `/api/workspaces/${id}`, { billingExempt: true });
+    await pedir('PATCH', `/api/workspaces/${id}`, { billingExempt: false });
+    const { skipped } = (await pedir('GET', `/api/workspaces/${id}/invoices`)).json;
+    expect(skipped[0]).toMatchObject({ start: primero.period_end, reason: 'sin_facturacion', reason_text: 'Cuenta marcada «Sin facturación»' });
+
+    // Eliminar el borrador antiguo devuelve el ancla a su inicio.
+    await pedir('DELETE', `/api/invoices/${primero.id}`);
+    expect(getWorkspace(id)!.last_billed_period_end).toBe(primero.period_start);
+    billingCycleTick(new Date());
+    expect(borradores(id).map((f) => f.period_start)).toEqual([primero.period_start]);
+  });
+
+  it('marcar y desmarcar con el periodo ya facturado no lo cobra otra vez', async () => {
+    const id = cuenta('Adelantada');
+    const despues = new Date(ahora.getFullYear(), ahora.getMonth() + 2, 1).getTime();
+    updateWorkspace(id, { last_billed_period_end: despues });
+    await pedir('PATCH', `/api/workspaces/${id}`, { billingExempt: true });
+    await pedir('PATCH', `/api/workspaces/${id}`, { billingExempt: false });
+    expect(getWorkspace(id)!.last_billed_period_end).toBe(despues);
+    expect((await pedir('GET', `/api/workspaces/${id}/invoices`)).json.skipped).toHaveLength(0);
+    billingCycleTick(new Date());
+    expect(borradores(id)).toHaveLength(0);
+  });
 });
 
 describe('eliminar un borrador del ciclo', () => {

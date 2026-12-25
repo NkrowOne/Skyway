@@ -1243,7 +1243,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
             {data.skipped.map((p) => (
               <li key={p.start} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="min-w-0">
-                  {periodoDe({ period_start: p.start, period_end: p.end })} · {fmtMoney(p.base_cents, p.currency)} <span className="text-subtle">· {p.reason_text}</span>
+                  {periodoDe({ period_start: p.start, period_end: p.end })}{p.base_cents > 0 && ` · ${fmtMoney(p.base_cents, p.currency)}`} <span className="text-subtle">· {p.reason_text}</span>
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => volverAFacturar.mutate(p.start)} loading={volverAFacturar.isPending && volverAFacturar.variables === p.start}>
                   Volver a facturar

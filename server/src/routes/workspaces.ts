@@ -10,6 +10,7 @@ import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { resolverGestion } from '../gestionauth';
+import { cycleAnchor } from './billing';
 import {
   countWorkspaceMembers,
   createUser,
@@ -44,6 +45,8 @@ import {
   workspaceUsageByProject,
   workspaceUsageRange,
   workspaceUsageSeries,
+  skipBillingPeriod,
+  skippedBillingPeriodEnd,
 } from '../db';
 import { MAX_NOMBRE_CUENTA } from '../clientaccounts';
 import { finParaCliente } from '../fincontrato';
@@ -372,8 +375,18 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.dunningExempt !== undefined) fields.dunning_exempt = body.dunningExempt ? 1 : 0;
     const finExencion = body.dunningExempt === false && !!ws.dunning_exempt;
     if (body.billingExempt !== undefined) fields.billing_exempt = body.billingExempt ? 1 : 0;
-    // Al quitar la marca se factura desde hoy: lo anterior no se cobra con carácter retroactivo.
-    if (body.billingExempt === false && ws.billing_exempt) fields.last_billed_period_end = Date.now();
+    // Al quitar la marca se factura desde hoy: lo anterior no se cobra con carácter
+    // retroactivo. Si ya había un periodo facturado por delante, se respeta, para no
+    // cobrarlo dos veces.
+    let sinCobrar: { start: number; end: number } | null = null;
+    if (body.billingExempt === false && ws.billing_exempt) {
+      fields.last_billed_period_end = Math.max(ahora, ws.last_billed_period_end ?? 0);
+      // El tramo eximido queda anotado: si después se anula una factura antigua y el
+      // ancla retrocede, esos meses no se facturan.
+      let desde = cycleAnchor(ws, new Date(ahora));
+      for (let fin = skippedBillingPeriodEnd(id, desde); fin !== null; fin = skippedBillingPeriodEnd(id, desde)) desde = fin;
+      if (desde < ahora) sinCobrar = { start: desde, end: ahora };
+    }
     if (body.notes !== undefined) fields.notes = body.notes;
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
@@ -417,6 +430,17 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     let conLimiteNuevo: string[] = [];
     transaction(() => {
       updateWorkspace(id, fields);
+      if (sinCobrar) {
+        skipBillingPeriod({
+          workspace_id: id,
+          period_start: sinCobrar.start,
+          period_end: sinCobrar.end,
+          reason: 'sin_facturacion',
+          base_cents: 0,
+          currency: 'EUR',
+          created_by: req.authActor ?? currentUser(req)?.email ?? 'sin identificar',
+        });
+      }
       if (finExencion) aplazarCorte(id, ahora);
       if (rechazaOfertas) anotarSinOfertas(id, ahora);
       if (cambiaPlan) recordPlanChange(id, (body.planId || null) as string | null, ahora);

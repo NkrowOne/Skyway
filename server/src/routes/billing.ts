@@ -846,11 +846,13 @@ const MOTIVOS_SIN_FACTURAR = {
   error: 'Error o duplicado',
   personal: 'Cuenta personal, sin precio pactado',
 } as const;
+/** Los que anota Skyway, no se eligen al eliminar un borrador. */
+const MOTIVOS_DE_SKYWAY: Record<string, string> = { sin_facturacion: 'Cuenta marcada «Sin facturación»' };
 const motivoSinFacturar = z.enum(Object.keys(MOTIVOS_SIN_FACTURAR) as [keyof typeof MOTIVOS_SIN_FACTURAR, ...(keyof typeof MOTIVOS_SIN_FACTURAR)[]]);
 
-/** Base que se deja de facturar: la del borrador sin los pagos sueltos, que quedan pendientes. */
+/** Base que se deja de facturar: la del borrador sin los cargos puntuales, que vuelven a quedar pendientes. */
 function baseSinFacturar(inv: InvoiceRow): number {
-  const sueltos = parseLines(inv.lines).filter((l) => l.kind === 'product' || l.kind === 'custom');
+  const sueltos = parseLines(inv.lines).filter((l) => l.chargeId);
   return inv.subtotal_cents - sueltos.reduce((suma, l) => suma + l.amountCents, 0);
 }
 
@@ -2280,7 +2282,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
             start: p.period_start,
             end: p.period_end,
             reason: p.reason,
-            reason_text: MOTIVOS_SIN_FACTURAR[p.reason as keyof typeof MOTIVOS_SIN_FACTURAR] ?? p.reason,
+            reason_text: MOTIVOS_SIN_FACTURAR[p.reason as keyof typeof MOTIVOS_SIN_FACTURAR] ?? MOTIVOS_DE_SKYWAY[p.reason] ?? p.reason,
             base_cents: p.base_cents,
             currency: p.currency,
             created_by: p.created_by,
@@ -2625,7 +2627,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'billing_period_skipped', { type: 'workspace', id: inv.workspace_id, detail: detalle });
       avisarSinSesion(req, nombreFactura(inv), `periodo: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
     }
-    anotarRebaja(req, nombreFactura(inv), rebajaDeFactura(inv, null), { type: 'invoice', id });
+    const partes = rebajaDeFactura(inv, null);
+    if (noFacturar) partes.push(`periodo sin facturar (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
+    anotarRebaja(req, nombreFactura(inv), partes, { type: 'invoice', id });
     return { ok: true };
   });
 
