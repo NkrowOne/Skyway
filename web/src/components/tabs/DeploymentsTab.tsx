@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
-import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA } from '../../types';
+import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA, Me } from '../../types';
 import { cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, fmtDuration, isActiveDeploy, ServiceStatusKind, timeAgo } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
@@ -137,6 +137,9 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
 }
 
 /** Lee el diagnóstico guardado al fallar (vale mientras llega el recalculado). */
+/** Fallos del servidor: el cliente no puede corregirlos, y el detalle es solo para la administración. */
+const FALLOS_DEL_SERVIDOR = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);
+
 function parseDiagnosis(raw: string | null): Diagnosis | null {
   if (!raw) return null;
   try {
@@ -497,6 +500,9 @@ export default function DeploymentsTab({
   serviceStatus?: ServiceStatusKind;
   onNavigateToLogs?: (deploymentId: string) => void;
 }) {
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
+  const isAdmin = me.data?.user?.role === 'admin';
+  const delServidor = (d: Deployment) => !isAdmin && FALLOS_DEL_SERVIDOR.has(parseDiagnosis(d.diagnosis)?.id ?? '');
   const [openId, setOpenId] = useState<string | null>(null);
   // Volver a una versión anterior es un cambio en producción: como el resto de
   // acciones de ese calado, pasa por una confirmación.
@@ -770,10 +776,18 @@ export default function DeploymentsTab({
                     registro: el ojo baja de la conclusión al detalle, no al revés. */}
                 <div className="flex flex-col gap-2.5 border-t border-line p-3">
                   <DeployProgress deployment={d} />
-                  {d.error && (
-                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                  {delServidor(d) ? (
+                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">
+                      No se ha podido publicar. Lo revisa Nubimio.
+                    </p>
+                  ) : (
+                    <>
+                      {d.error && (
+                        <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                      )}
+                      <DiagnosisCard deployment={d} serviceId={serviceId} />
+                    </>
                   )}
-                  <DiagnosisCard deployment={d} serviceId={serviceId} />
                   <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />
                 </div>
               </Collapse>

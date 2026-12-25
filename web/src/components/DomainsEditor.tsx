@@ -1170,28 +1170,28 @@ export default function DomainsEditor({
           // certificado válido.
           <>
             <Chip size="sm" tone="err" dot>
-              TLS bloqueado
+              {isAdmin ? 'TLS bloqueado' : 'Sin HTTPS'}
             </Chip>
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              <span>El administrador debe corregir el correo de Let's Encrypt del servidor.</span>
+              <span>Lo revisa Nubimio.</span>
             )}
           </>
         ) : (
           // La explicación va fuera del chip, que no se parte: dentro, a 320 px se salía de la pantalla.
           <>
             <Chip size="sm" tone="warn" dot>
-              Sin TLS
+              {isAdmin ? 'Sin TLS' : 'Sin HTTPS'}
             </Chip>
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 Ajustes → Dominios y TLS
               </Link>
             ) : (
-              <span>El administrador debe activar Let's Encrypt.</span>
+              <span>Lo revisa Nubimio.</span>
             )}
           </>
         )}

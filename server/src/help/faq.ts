@@ -216,7 +216,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'La pestaña **Métricas** muestra CPU, memoria, red y disco en tiempo real y el histórico a 24 h / 7 d / 30 d con media y pico. En **Monitor** se muestran todos los servicios a la vez.\n\n' +
       'Los límites se ajustan en **Ajustes del servicio → Recursos** (CPUs, RAM, Disco) y se aplican **en caliente**, sin volver a desplegar. Si un proceso supera la RAM asignada, el sistema lo finaliza (código de salida 137) y Skyway lo diagnostica como falta de memoria.\n\n' +
-      'La suma de recursos de todos los servicios está limitada por la **cuota de la cuenta**; puedes consultarla en Cuentas y clientes y, si necesitas ampliarla, solicítalo al administrador.',
+      'La suma de recursos de todos los servicios está limitada por la **cuota de la cuenta**; puedes consultarla en la ficha de la cuenta y, si necesitas ampliarla, solicítalo al administrador.',
     keywords: ['metricas', 'cpu', 'memoria', 'ram', 'recursos', 'limite', 'cuota', 'consumo', '137', 'oom', 'out of memory', 'lento', 'disco'],
   },
   {
@@ -526,7 +526,7 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Cómo doy acceso a un compañero a mis proyectos?',
     answer:
-      'Si eres **propietario** de la cuenta, accede a **Cuentas y clientes → tu cuenta → Usuarios** y crea un usuario **miembro** indicando a qué proyectos accede. Un miembro puede desplegar, ver el registro y editar variables de esos proyectos, pero no crear ni eliminar proyectos ni modificar la facturación.\n\n' +
+      'Si eres **propietario** de la cuenta, accede a la **ficha de tu cuenta → Usuarios** y crea un usuario **miembro** indicando a qué proyectos accede. Un miembro puede desplegar, ver el registro y editar variables de esos proyectos, pero no crear ni eliminar proyectos ni modificar la facturación.\n\n' +
       'Los **propietarios** ven y gestionan todos los proyectos de la cuenta, sus usuarios y sus facturas. El número de usuarios está limitado por la cuota del plan.\n\n' +
       'Cada usuario inicia sesión con su propio correo electrónico y contraseña (y, opcionalmente, con passkey).',
     keywords: ['usuarios', 'usuario', 'roles', 'rol', 'miembro', 'propietario', 'invitar', 'acceso', 'compañero', 'equipo', 'permisos', 'añadir usuario'],
@@ -547,10 +547,10 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Dónde veo mi plan, mi consumo y mis facturas?',
     answer:
-      'En **Cuentas y clientes** (si eres propietario), accede a tu cuenta: se muestra el **plan** contratado con sus usos incluidos, los **medidores de cuota** en tiempo real (CPU, RAM, disco, proyectos, servicios, usuarios), el consumo del ciclo y la lista de **facturas** con descarga en PDF.\n\n' +
+      'En la **ficha de tu cuenta** (si eres propietario) se muestra el **plan** contratado con sus usos incluidos, los **medidores de cuota** en tiempo real (CPU, RAM, disco, proyectos, servicios, usuarios), el consumo del ciclo y la lista de **facturas** con descarga en PDF.\n\n' +
       'Las facturas se emiten por ciclo según el plan y los servicios adicionales contratados; si el pago con tarjeta está activado, encontrarás el enlace de pago en la propia factura. Las cuestiones sobre el plan (ampliar cuota, cambiar de plan, datos fiscales) las gestiona el administrador de la plataforma.',
     keywords: ['factura', 'facturas', 'facturacion', 'plan', 'precio', 'pago', 'pagar', 'tarjeta', 'stripe', 'consumo', 'cuota', 'ampliar', 'iva', 'pdf'],
-    links: [{ label: 'Cuentas y clientes', to: '/workspaces' }],
+    links: [{ label: 'Ver la cuenta', to: '/workspaces' }],
   },
   {
     id: 'cuenta-suspendida',
@@ -558,7 +558,7 @@ export const FAQ: FaqEntry[] = [
     question: 'La cuenta está suspendida y no puedo desplegar',
     answer:
       'La cuenta se suspende cuando hay facturas pendientes fuera de plazo o por decisión del administrador. Mientras esté suspendida, **no es posible crear servicios ni iniciar despliegues**, aunque los servicios en ejecución siguen funcionando.\n\n' +
-      'Comprueba en **Cuentas y clientes** si hay una factura vencida y realiza el pago (o notifica la transferencia); la cuenta se reactiva al registrarse el pago. Si no hay deuda pendiente, contacta con el administrador de la plataforma.',
+      'Comprueba en la **ficha de la cuenta** si hay una factura vencida y realiza el pago (o notifica la transferencia); la cuenta se reactiva al registrarse el pago. Si no hay deuda pendiente, contacta con el administrador de la plataforma.',
     keywords: ['suspendido', 'suspendida', 'bloqueado', 'impago', 'morosidad', 'vencida', 'no puedo desplegar', 'no puedo crear', 'reactivar'],
   },
 
@@ -686,6 +686,6 @@ export const FAQ: FaqEntry[] = [
       'En la ficha de la cuenta, la **Actividad** reúne en una línea de tiempo, por días, los presupuestos, facturas, cambios de correo, uso de IA, servicios, equipo y solicitudes. Puedes filtrarla por categoría y cargar más eventos anteriores.\n\n' +
       'La administración ve también los eventos internos; el propietario de la cuenta solo ve los dirigidos al cliente.',
     keywords: ['actividad', 'historial', 'linea de tiempo', 'timeline', 'registro de la cuenta', 'que ha pasado', 'seguimiento del cliente', 'eventos'],
-    links: [{ label: 'Cuentas y clientes', to: '/workspaces' }],
+    links: [{ label: 'Ver la cuenta', to: '/workspaces' }],
   },
 ];
