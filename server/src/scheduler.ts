@@ -32,6 +32,7 @@ import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
 import { avisosTick } from './avisoseguro';
 import { solicitudesTick } from './requests';
+import { presupuestosCorreoTick } from './presupuestocorreo';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
 import { rebotesTick } from './captacionrebotes';
@@ -192,6 +193,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());
+  void presupuestosCorreoTick();
   // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
   void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
@@ -364,3 +366,4 @@ export function stopScheduler(): void {
   interval = null;
   vigilanciaRegistro = null;
 }
+

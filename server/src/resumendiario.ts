@@ -17,7 +17,9 @@ import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
 import { solicitudesDeDatos } from './captacionrespuestas';
-import { getSetting, negocioAll, negocioGet, negocioRun, reabrirAlerta, resolveAlertsByDedupe, setSetting } from './db';
+import { getSetting, negocioAll, negocioGet, negocioRun, reabrirAlerta, resolveAlertsByDedupe, setSetting, transaction } from './db';
+import { confirmacionEnvioAutomatico } from './correo';
+import { safeParse } from './util';
 import { GrupoPendiente, listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
 import { skywayPublicUrl } from './sso';
 
@@ -29,6 +31,62 @@ const CLAVE_ACTIVADO = 'pendientes.resumen.activado';
 const CLAVE_HORA = 'pendientes.resumen.hora';
 const CLAVE_DIA = 'pendientes.resumen.ultimoDia';
 const CLAVE_ENVIO = 'pendientes.resumen.ultimoEnvio';
+const CLAVE_INTENTO = 'pendientes.resumen.intento';
+const RESERVA_MS = 5 * 60_000;
+const ESPERA_FALLO_MS = 60 * 60_000;
+const INTENTOS_MAX = 5;
+interface IntentoResumen { dia: string; actualizado: number; inicio: number | null; intentos: number }
+const claveResumen = (dia: string) => 'resumen-diario:' + dia;
+const claveAlertaResumen = (dia: string) => 'resumen-diario:' + dia + ':sin-confirmar';
+function intentoResumen(): IntentoResumen | null {
+  const raw = getSetting(CLAVE_INTENTO);
+  if (!raw) return null;
+  const intento = safeParse<IntentoResumen | null>(raw, null);
+  if (!intento || typeof intento.dia !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(intento.dia) ||
+      !Number.isSafeInteger(intento.actualizado) || intento.actualizado < 0 ||
+      !(intento.inicio === null || (Number.isSafeInteger(intento.inicio) && intento.inicio >= 0)) ||
+      !Number.isSafeInteger(intento.intentos) || intento.intentos < 0) {
+    throw new Error('No se puede comprobar la reserva del resumen diario.');
+  }
+  return intento;
+}
+const guardarIntento = (intento: IntentoResumen | null): void => setSetting(CLAVE_INTENTO, intento ? JSON.stringify(intento) : null);
+
+function cerrarResumen(dia: string, enviado?: number): void {
+  // La fecha local del ciclo no es necesariamente la hora del recibo.
+  if ((getSetting(CLAVE_DIA) ?? '') < dia) setSetting(CLAVE_DIA, dia);
+  if (enviado !== undefined && enviado > (ultimoEnvioResumen() ?? 0)) setSetting(CLAVE_ENVIO, String(enviado));
+  if (intentoResumen()?.dia === dia) guardarIntento(null);
+  resolveAlertsByDedupe(claveAlertaResumen(dia));
+}
+function avisarResumen(intento: IntentoResumen, incierto: boolean): void {
+  fireAlert({
+    severity: 'warning', type: 'resumen_diario', dedupeKey: claveAlertaResumen(intento.dia),
+    title: incierto ? 'Resumen diario sin confirmación' : 'Resumen diario no enviado',
+    message: incierto ? 'El transporte no confirmó la aceptación del resumen del día ' + intento.dia + '.' : 'No se pudo enviar el resumen del día ' + intento.dia + '.',
+    explanation: incierto ? 'Revisa el registro del correo antes de volver a enviarlo: podría haber salido. El siguiente día conserva su envío habitual.' : 'Se reintenta automáticamente hasta el límite del día; revisa el correo saliente si persiste.',
+  });
+}
+/** Resultado anterior confirmado o reserva pendiente. Nunca deducir aceptación por ausencia de error. */
+function revisarIntento(hoy: string, ahora: number): boolean {
+  const intento = intentoResumen();
+  if (!intento) return false;
+  const confirmado = confirmacionEnvioAutomatico(claveResumen(intento.dia));
+  if (confirmado !== null) {
+    transaction(() => cerrarResumen(intento.dia, confirmado));
+    return intento.dia === hoy;
+  }
+  if (intento.dia !== hoy) {
+    if (intento.inicio !== null || intento.intentos > 0) avisarResumen(intento, intento.inicio !== null);
+    return false;
+  }
+  if (intento.inicio !== null) {
+    if (ahora - intento.actualizado >= RESERVA_MS) avisarResumen(intento, true);
+    return true;
+  }
+  if (intento.intentos >= INTENTOS_MAX) { avisarResumen(intento, false); return true; }
+  return ahora - intento.actualizado < (intento.intentos > 0 ? ESPERA_FALLO_MS : RESERVA_MS);
+}
 
 export interface AjustesResumen {
   activado: boolean;
@@ -106,7 +164,8 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
   if (!opts.forzar) {
     if (!ajustes.activado) return no('desactivado');
     if (ahora.getHours() < ajustes.hora) return no('antes_de_hora');
-    if (getSetting(CLAVE_DIA) === hoy) return no('ya_enviado');
+    if ((getSetting(CLAVE_DIA) ?? '') >= hoy) return no('ya_enviado');
+    if (revisarIntento(hoy, Date.now())) return no((getSetting(CLAVE_DIA) ?? '') >= hoy ? 'ya_enviado' : 'fallo');
   }
   // Sin dónde o sin cómo enviarlo no se marca el día: en cuanto se configure el
   // correo, el resumen de hoy sale en la siguiente pasada.
@@ -114,18 +173,29 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
   if (!destino || !canSendMail()) return no('sin_destino');
 
   const r = opts.resultado ?? (await listarPendientes({ ahora: ahora.getTime() }));
-  if (!opts.forzar) {
-    // El día se marca ANTES de enviar, y sin ningún `await` entre comprobar y
-    // marcar: si el envío tarda o el proceso se reinicia a medias, la pasada
-    // siguiente no manda un segundo correo. Se marca también cuando no hay nada
-    // que contar: el resumen es de una hora fija, no un aviso al primer asunto.
-    if (getSetting(CLAVE_DIA) === hoy) return no('ya_enviado');
-    setSetting(CLAVE_DIA, hoy);
-  }
-
   // La puesta en marcha y las recomendaciones no justifican un correo cada mañana.
   const asuntos = r.totales.urgente + r.totales.atencion;
-  if (asuntos === 0) return no('nada_pendiente');
+  if (asuntos === 0) {
+    // Una lectura parcial no prueba que no haya nada que contar.
+    if (r.incompleta || r.hayMas) return no('fallo');
+    if (!opts.forzar) transaction(() => { if (!revisarIntento(hoy, Date.now())) cerrarResumen(hoy); });
+    return no('nada_pendiente');
+  }
+  let reserva: IntentoResumen | null = null;
+  if (!opts.forzar) {
+    reserva = transaction(() => {
+      if ((getSetting(CLAVE_DIA) ?? '') >= hoy || revisarIntento(hoy, Date.now())) return null;
+      const anterior = intentoResumen();
+      const nueva: IntentoResumen = { dia: hoy, actualizado: Date.now(), inicio: null, intentos: anterior?.dia === hoy ? anterior.intentos : 0 };
+      guardarIntento(nueva);
+      return nueva;
+    });
+    if (!reserva) return no((getSetting(CLAVE_DIA) ?? '') >= hoy ? 'ya_enviado' : 'fallo');
+  }
+  const sigueReservado = (): boolean => {
+    const actual = intentoResumen();
+    return !!reserva && !!actual && actual.dia === reserva.dia && actual.actualizado === reserva.actualizado && actual.inicio === reserva.inicio;
+  };
 
   const cifras = (urgente: number, atencion: number): string =>
     [urgente > 0 ? plural(urgente, 'urgente', 'urgentes') : '', atencion > 0 ? `${atencion} que ${atencion === 1 ? 'requiere' : 'requieren'} atención` : ''].filter(Boolean).join(' y ');
@@ -141,11 +211,20 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
     kind: 'admin_notice',
     internal: true,
     soloSkyway: true,
+    ...(reserva ? {
+      idempotencyKey: claveResumen(hoy),
+      antesDeEnviar: () => transaction(() => {
+        if (!reserva || !sigueReservado() || reserva.inicio !== null) throw new Error('El resumen ya no está reservado.');
+        reserva = { ...reserva, actualizado: Date.now(), inicio: Date.now() };
+        guardarIntento(reserva);
+      }),
+    } : {}),
     label: 'Resumen diario',
     preheader: `${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}: ${reparto}.`,
     subject: `Resumen diario: ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}${r.totales.urgente > 0 ? `, ${plural(r.totales.urgente, 'urgente', 'urgentes')}` : ''}`,
     heading: 'Resumen de pendientes',
     paragraphs: [
+      r.incompleta || r.hayMas ? 'La revisión es parcial: las cifras solo incluyen los asuntos encontrados, puede haber más.' : '',
       `Hay ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')} en el panel: ${reparto}.`,
       datos.limite !== null
         ? `**${plural(datos.n, 'solicitud', 'solicitudes')} de privacidad sin responder.** Fecha límite de la más antigua: ${new Date(datos.limite).toLocaleDateString('es-ES')}.`
@@ -157,10 +236,18 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
     footnote: 'Este resumen se envía una vez al día y solo si hay asuntos pendientes. La hora se cambia, y el resumen se desactiva, en la página Alertas del panel.',
   });
   if (!res.ok) {
+    if (reserva) transaction(() => {
+      if (!reserva || !sigueReservado()) return;
+      const incierto = res.incierto === true || (reserva.inicio !== null && res.incierto === undefined);
+      const actualizado: IntentoResumen = { ...reserva, actualizado: Date.now(), inicio: incierto ? reserva.inicio : null, intentos: reserva.intentos + 1 };
+      guardarIntento(actualizado);
+      avisarResumen(actualizado, incierto);
+    });
     auditSystem('alert_dispatch_failed', `resumen diario: ${res.error}`.slice(0, 300));
     return no('fallo', res.error);
   }
-  setSetting(CLAVE_ENVIO, String(Date.now()));
+  if (reserva) transaction(() => { if (sigueReservado()) cerrarResumen(hoy, Date.now()); });
+  else setSetting(CLAVE_ENVIO, String(Date.now()));
   return { enviado: true, asuntos };
 }
 

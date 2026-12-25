@@ -850,6 +850,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   railway_template_imported: 'Plantilla de Railway importada',
   request_email_failed: 'Aviso de una solicitud fallido',
   request_quote_created: 'Presupuesto creado desde una solicitud',
+  public_mail_quote_draft: 'Borrador de correo creado desde una solicitud pública',
   server_created: 'Servidor añadido',
   server_deleted: 'Servidor eliminado',
   server_down: 'Servidor sin respuesta',

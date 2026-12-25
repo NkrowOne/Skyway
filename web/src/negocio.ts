@@ -239,6 +239,7 @@ export interface RequestRow {
   message: string;
   meta: Record<string, string | string[]>;
   quoteId: string | null;
+  presupuestoCorreoAuto?: { estado:string; motivo:string|null };
   notes: string;
   createdAt: number;
   updatedAt: number;

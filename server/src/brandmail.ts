@@ -272,6 +272,8 @@ export interface BrandMail {
   workspaceId?: string | null;
   /** Clave propia y determinista del mensaje: repetir el envío no lo duplica en Mailway. */
   idempotencyKey?: string;
+  /** Inicio durable opcional para envíos periódicos cuya confirmación se vigila. */
+  antesDeEnviar?: () => void;
 }
 
 /**
@@ -655,7 +657,7 @@ export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
   };
 }
 
-type ResultadoBrandMail = { ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string };
+type ResultadoBrandMail = { ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string; incierto?: boolean };
 
 /**
  * Tipos de correo sin alerta general al fallar: los que no van a un cliente,
@@ -746,7 +748,7 @@ async function enviarBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
           ...(msg.attachments ?? []),
         ],
       },
-      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo },
+      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo, antesDeEnviar: msg.antesDeEnviar },
     );
     return r;
   } catch (err) {

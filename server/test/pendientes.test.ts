@@ -9,13 +9,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null }));
+const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null, incierto: false }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
-      if (smtp.fallar) throw new real.MailError(smtp.fallar);
+      if (smtp.fallar) throw new real.MailError(smtp.fallar, smtp.incierto);
       smtp.enviados.push({ cfg, msg });
     },
   };
@@ -205,6 +205,7 @@ afterAll(async () => {
 beforeEach(() => {
   smtp.enviados.length = 0;
   smtp.fallar = null;
+  smtp.incierto = false;
   canal.length = 0;
 });
 
@@ -776,6 +777,7 @@ describe('resumen diario', () => {
     completarPuestaEnMarcha();
     saveAjustesResumen({ activado: true, hora: 8 });
     setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.intento', null);
   });
 
   it('se envía una vez al día, a partir de la hora elegida, con lo más urgente', async () => {
@@ -843,19 +845,62 @@ describe('resumen diario', () => {
     expect(resumenes()).toHaveLength(1);
   });
 
-  it('el día se marca antes de enviar: un envío que falla no se repite', async () => {
+  it('un envío ambiguo queda sin confirmar y no se repite; el próximo día sí', async () => {
     createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
     smtp.fallar = 'Connection timeout';
+    smtp.incierto = true;
     const r = await enviarResumenDiario(a('2026-03-15', 9));
     expect(r).toMatchObject({ enviado: false, motivo: 'fallo' });
-    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-15');
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    expect(JSON.parse(getSetting('pendientes.resumen.intento')!)).toMatchObject({ dia: '2026-03-15', inicio: expect.any(Number) });
+    expect(negocioGet("SELECT id FROM alerts WHERE dedupe_key = 'resumen-diario:2026-03-15:sin-confirmar' AND resolved_at IS NULL")).toBeTruthy();
     smtp.fallar = null;
-    expect(await enviarResumenDiario(a('2026-03-15', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(await enviarResumenDiario(a('2026-03-15', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
     expect(resumenes()).toHaveLength(0);
     // Dos pasadas a la vez tampoco mandan dos correos.
     const [x, y] = await Promise.all([enviarResumenDiario(a('2026-03-16', 9)), enviarResumenDiario(a('2026-03-16', 9))]);
     expect([x.enviado, y.enviado].filter(Boolean)).toHaveLength(1);
     expect(resumenes()).toHaveLength(1);
+  });
+
+  it('recupera reserva anterior al transporte; si hay recibo no reenvía al reiniciar', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    const viejo = Date.now() - 10 * 60_000;
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: null, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 9))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+    // El transporte confirmó y se anotó; se perdió la actualización de la tarea.
+    setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.ultimoEnvio', null);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: viejo, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(resumenes()).toHaveLength(1);
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-20');
+    expect(getSetting('pendientes.resumen.ultimoEnvio')).not.toBeNull();
+  });
+
+  it('reanuda fallo inequívoco tras backoff, no antes', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    smtp.fallar = 'No se pudo conectar';
+    expect(await enviarResumenDiario(a('2026-03-21', 9))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    const intento = JSON.parse(getSetting('pendientes.resumen.intento')!);
+    expect(intento).toMatchObject({ inicio: null, intentos: 1 });
+    smtp.fallar = null;
+    expect(await enviarResumenDiario(a('2026-03-21', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(resumenes()).toHaveLength(0);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ ...intento, actualizado: Date.now() - 2 * HORA }));
+    expect(await enviarResumenDiario(a('2026-03-21', 11))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+  });
+
+  it('una lectura parcial sin asuntos no gasta el resumen del día', async () => {
+    const parcial = { ...(await listarPendientes()), incompleta: true };
+    expect(parcial.totales.urgente + parcial.totales.atencion).toBe(0);
+    expect(await enviarResumenDiario(a('2026-03-22', 9), { resultado: parcial })).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    expect(await enviarResumenDiario(a('2026-03-22', 10))).toMatchObject({ enviado: true });
   });
 
   it('sin correo o sin destinatario no se marca el día: sale en cuanto se configura', async () => {
