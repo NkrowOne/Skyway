@@ -74,9 +74,9 @@ import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { DOCUMENTOS_LEGALES, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { anotarInformado } from './ofertas';
-import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
+import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -1771,6 +1771,21 @@ export function deleteQuote(q: QuoteRow): void {
 // PDF
 // ---------------------------------------------------------------------------
 
+/**
+ * Quién aceptó, cuándo y por dónde. Sin esto, el PDF de un presupuesto aceptado
+ * se lee igual que uno pendiente. Lo que registra la administración no es una
+ * aceptación del cliente.
+ */
+function textoAceptacion(a: QuoteAcceptance): string {
+  const cuando = fechaPrueba(a.at);
+  if (a.via === 'admin') return `Nubimio registró este presupuesto como aceptado el ${cuando}, a nombre de ${a.name}. No es una factura.`;
+  const nif = a.taxId ? ` (NIF ${a.taxId})` : '';
+  const quien = a.companyName && a.companyName !== a.name ? `${a.name}, en nombre de ${a.companyName}${nif},` : `${a.name}${nif}`;
+  const donde = a.via === 'client_portal' ? 'en el Área de clientes' : 'en el enlace del presupuesto';
+  const documentos = DOCUMENTOS_LEGALES.flatMap((d) => (a.legal?.[d.id] ? [`${d.titulo}, versión ${a.legal[d.id]}`] : []));
+  return [`${quien} aceptó este presupuesto el ${cuando}, ${donde}.`, ...(documentos.length ? [`También aceptó: ${documentos.join('; ')}.`] : []), 'No es una factura.'].join(' ');
+}
+
 /** PDF de la última versión enviada (o del borrador si nunca se envió). */
 export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);
@@ -1818,15 +1833,18 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   } else if (hayCuotas) {
     resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
   }
+  const aceptacion = q.status === 'accepted' ? acceptanceOf(q) : null;
   const blocks: { rotulo: string; texto: string }[] = [];
+  if (aceptacion) blocks.push({ rotulo: 'Aceptación', texto: textoAceptacion(aceptacion) });
   if (c.intro.trim()) blocks.push({ rotulo: 'Descripción', texto: c.intro });
   if (resumen.length) blocks.push({ rotulo: 'Resumen', texto: resumen.join('\n') });
   if (c.terms.trim()) blocks.push({ rotulo: 'Condiciones', texto: c.terms });
-  blocks.push({ rotulo: 'Importante', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
+  // Ya aceptado, el aviso va con la aceptación: en bloque aparte abre una página más.
+  if (!aceptacion) blocks.push({ rotulo: 'Importante', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
   const headerLines = [
-    ...(q.version > 0 ? [`Versión ${q.status === 'accepted' ? acceptanceOf(q)?.version ?? q.version : q.version}`] : []),
+    ...(q.version > 0 ? [`Versión ${aceptacion?.version ?? q.version}`] : []),
     ...(q.sent_at ? [`Fecha: ${fmtFecha(q.sent_at)}`] : []),
-    ...(q.valid_until ? [`Válido hasta: ${fmtFecha(q.valid_until)}`] : []),
+    ...(aceptacion ? [`Aceptado: ${fmtFecha(aceptacion.at)}`] : q.valid_until ? [`Válido hasta: ${fmtFecha(q.valid_until)}`] : []),
   ];
   return renderInvoicePdf({
     number: q.number,
@@ -1853,7 +1871,7 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     paymentMethod: null,
     bank: { iban: '', bic: '', bankName: '' },
     footer: profile.footer,
-    title: borrador ? 'Borrador de presupuesto' : 'Presupuesto',
+    title: aceptacion ? 'Presupuesto aceptado' : borrador ? 'Borrador de presupuesto' : 'Presupuesto',
     headerLines,
     clientHeading: 'Presupuesto para',
     periodHeading: c.contactName ? 'Contacto' : ' ',

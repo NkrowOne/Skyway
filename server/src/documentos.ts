@@ -39,6 +39,7 @@ import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSu
 import { normalizarNif } from './nif';
 import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
+import { fechaPrueba } from './util';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
 export const ESTADOS_DOCUMENTO = ['borrador', 'pendiente', 'por_revisar', 'firmado', 'rechazado', 'anulado', 'archivado'] as const satisfies readonly EstadoDocumento[];
@@ -1392,11 +1393,6 @@ const NOMBRE_METODO: Record<FirmaRow['metodo'], string> = {
   autorizacion: 'Firma electrónica simple: añadida automáticamente con la autorización del titular',
   aceptacion: 'Aceptación en línea al aceptar el presupuesto',
 };
-
-/** Fecha y hora de Madrid, con los segundos y la zona: es una prueba. */
-export function fechaPrueba(ms: number): string {
-  return new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
-}
 
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
