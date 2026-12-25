@@ -67,7 +67,7 @@ import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
-import { id, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
+import { id, nombreBaseDocker, nombresDockerChocan, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -2191,6 +2191,9 @@ export function createService(
   identidad: Identidad = { id: id('svc'), created_at: now() },
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
+  if (nombreDockerOcupado(projectId, slug)) {
+    throw Object.assign(new Error('Ya hay un servicio con un nombre equivalente en el servidor. Elige otro nombre.'), { statusCode: 409 });
+  }
   // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
   if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
   const row = { ...identidad, project_id: projectId, name, slug, type, config: cfg };
@@ -2232,12 +2235,25 @@ export function serviceSlugExists(projectId: string, slug: string): boolean {
   return !!stmt('SELECT 1 FROM services WHERE project_id = ? AND slug = ?').get(projectId, slug);
 }
 
+/**
+ * ¿Otro servicio, de cualquier proyecto, usaría ese nombre en Docker? Sin esto, el despliegue de uno
+ * sustituye el contenedor del otro y comparten volumen, aunque sean de cuentas distintas.
+ */
+export function nombreDockerOcupado(projectId: string, slug: string): boolean {
+  const proyecto = getProject(projectId);
+  if (!proyecto) return false;
+  const base = nombreBaseDocker(proyecto.slug, slug);
+  const filas = stmt('SELECT s.project_id AS id, p.slug AS p, s.slug AS s FROM services s JOIN projects p ON p.id = s.project_id')
+    .all() as { id: string; p: string; s: string }[];
+  return filas.some((f) => !(f.id === projectId && f.s === slug) && nombresDockerChocan(base, nombreBaseDocker(f.p, f.s)));
+}
+
 /** Slug libre en el proyecto para un servicio con ese nombre (`web`, `web-2`…). */
 export function uniqueServiceSlug(projectId: string, name: string): string {
   const base = slugify(name);
   let slug = base;
   let i = 2;
-  while (serviceSlugExists(projectId, slug)) slug = `${base}-${i++}`;
+  while (serviceSlugExists(projectId, slug) || nombreDockerOcupado(projectId, slug)) slug = `${base}-${i++}`;
   return slug;
 }
 
