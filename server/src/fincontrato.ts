@@ -75,7 +75,11 @@ export const finPrevisto = (workspaceId: string): FilaPrevisto | undefined =>
 export function finParaCliente(workspaceId: string): { at: number; ended: boolean; downloadUntil: number; mailClosedAt?: number | null } | null {
   const at = finDeContrato(workspaceId);
   // Terminado antes de existir el corte, sus servicios siguen en marcha hasta que alguien lo revise: no se le dice lo contrario.
-  if (at !== null) return corteDeCuenta(workspaceId) === 'contrato' ? { at, ended: true, downloadUntil: finDeDescarga(workspaceId)!, mailClosedAt: recepcionDe(workspaceId)?.cerradaAt ?? null } : null;
+  if (at !== null) {
+    if (corteDeCuenta(workspaceId) !== 'contrato') return null;
+    const recepcion = recepcionDe(workspaceId);
+    return { at, ended: true, downloadUntil: finDeDescarga(workspaceId)!, mailClosedAt: recepcion?.aplicada ? recepcion.cerradaAt : null };
+  }
   const previsto = finPrevisto(workspaceId)?.fin_at;
   return previsto === undefined ? null : { at: previsto, ended: false, downloadUntil: descargaPrevista(previsto) };
 }
@@ -627,7 +631,7 @@ export function textoFinAnulado(d: { terminado: boolean; conDeuda: boolean }): s
   if (!d.terminado) return ['Hemos anulado la fecha de fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones.'];
   return [
     'Hemos anulado el fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones, y no suprimiremos tus datos.',
-    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Tus servicios vuelven a estar disponibles en unos minutos.',
+    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Estamos reactivando tus servicios; puede llevar algún tiempo si necesitamos repetir una comprobación.',
   ];
 }
 
