@@ -393,7 +393,7 @@ const MAX_SALTOS_CNAME = 8;
 const MAX_SERVIDORES_DNS = 4;
 
 /** IPv4 de los servidores DNS de la zona de un nombre (sus NS). */
-async function servidoresDelDominio(nombre: string): Promise<string[]> {
+export async function servidoresDelDominio(nombre: string): Promise<string[]> {
   const zona = zonaDns(nombre)?.zone;
   if (!zona) throw new Error(`No se conoce la zona DNS de ${nombre}`);
   // Los NS vienen de la caché, pero cambian muy de tarde en tarde (al mudar el

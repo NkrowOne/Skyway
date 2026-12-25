@@ -27,6 +27,10 @@ const PESTANA_DEL_SERVICIO: Record<string, string> = {
 };
 
 const POR_TIPO: Record<string, string> = {
+  ai_lifecycle: '/accounting?tab=ia#gateway',
+  ai_lifecycle_source: '/accounting?tab=ia#gateway',
+  resumen_diario: '/settings#correo',
+  whatsapp_envio_incierto: '/whatsapp',
   aviso_sin_correo: '/settings#correo',
   captacion_buzon_sin_leer: '/client-area#buzones',
   captacion_rebote: '/client-area#buzones',
@@ -42,6 +46,7 @@ const POR_TIPO: Record<string, string> = {
   envio_comercial: '/client-area#envio-comercial',
   host_disk: '/monitor',
   ia_interna: '/accounting?tab=ia#ia-interna',
+  ia_sin_sesion: '/accounting?tab=ia',
   ia_tope_total: '/accounting?tab=ia#proveedores',
   invoice_archive_failed: '/accounting?tab=facturas',
   legal_emisor: '/client-area#documentos-legales',

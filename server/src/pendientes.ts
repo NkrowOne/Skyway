@@ -76,6 +76,8 @@ export interface Pendiente {
   accion: string;
   /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
   desde: number | null;
+  /** En las filas de alertas, su tipo: con él, el panel de Nubimio separa lo que lleva el equipo. */
+  alerta?: string;
   /** El propietario puede decidir que no le aplica y quitarlo de la lista. */
   omitible: boolean;
   omitido: boolean;
@@ -1309,6 +1311,7 @@ function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
     return {
       id: familia ? `alertas:${clave}` : `alerta:${primera.id}`,
       tipo: 'alertas_abiertas',
+      alerta: primera.type,
       grupo: 'plataforma',
       gravedad: alertas.some((a) => a.severity === 'critical') ? 'urgente' : 'atencion',
       titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),
@@ -1646,8 +1649,8 @@ function recogerPuestaEnMarcha(): Borrador[] {
   if (!presupuestos.autoQuoteUpgrades) {
     paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area#presupuestos', 'Activar');
   }
-  if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
-    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, sus claves de IA y su equipo.', '/client-area#autoservicio', 'Activar');
+  if (portal.publicUrl && !Object.values(portal.selfService).some(Boolean)) {
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, su web, sus dominios y su equipo.', '/client-area#autoservicio', 'Activar');
   }
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.

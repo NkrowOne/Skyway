@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config';
 import { cuadroDeMando } from '../src/cuadro';
-import { closeDb, createInvoice, createProduct, createProject, createService, createSubscription, createWorkspaceRow, guardarCaptacionOportunidad, initDb, negocioRun, setServiceStopped } from '../src/db';
+import { closeDb, createDeployment, createInvoice, createProduct, createProject, createService, createSubscription, createWorkspaceRow, guardarCaptacionOportunidad, initDb, negocioRun, setServiceStopped, updateDeployment } from '../src/db';
 import { crearGasto, type DatosGasto } from '../src/gastos';
 
 const HORA = 3_600_000;
@@ -34,7 +34,7 @@ describe('cuadro de mando', () => {
       captacion: { presentadas: 0, respondieron: 0, aceptadas: 0, sinAtender: 0 },
       altas: { enCurso: 0, atencion: 0 },
       renovaciones: { dias: 60, total: 0, importeCents: 0, proxima: null },
-      servicios: { activos: 0, caidos: 0, servidoresCaidos: 0 },
+      servicios: { activos: 0, caidos: 0, sinPublicar: 0, servidoresCaidos: 0 },
       copias: { estado: 'sin_configurar', ultimaAt: null },
     });
   });
@@ -59,12 +59,18 @@ describe('cuadro de mando', () => {
       negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at) VALUES (?, 'captacion', ?, 'bar-uno', 'respuesta', ?, ?, ?)", id, id, AHORA, atendida, AHORA);
     respuesta('r1', null);
     respuesta('r2', AHORA);
+    // Lo automático no espera a nadie; lo de datos personales, sí.
+    const otra = (id: string, tipo: string, categoria: string | null, motivo: string | null) =>
+      negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, tipo, categoria, ia_motivo, recibida_at, created_at) VALUES (?, 'soporte', ?, ?, ?, ?, ?, ?)", id, id, tipo, categoria, motivo, AHORA, AHORA);
+    otra('r3', 'soporte', 'automatico', null);
+    otra('r4', 'automatica', null, null);
+    otra('r5', 'soporte', 'automatico', 'datos');
     const ws = createWorkspaceRow('Altas');
     for (const [i, estado] of ['esperando_dns', 'atencion', 'hecho', 'cancelada'].entries()) {
       negocioRun('INSERT INTO altas_web (id, workspace_id, quote_id, negocio, estado, token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', `a${i}`, ws.id, `q${i}`, 'Negocio', estado, `h${i}`, AHORA, AHORA);
     }
     const c = cuadroDeMando('EUR', AHORA);
-    expect(c.captacion).toEqual({ presentadas: 1, respondieron: 0, aceptadas: 0, sinAtender: 1 });
+    expect(c.captacion).toEqual({ presentadas: 1, respondieron: 0, aceptadas: 0, sinAtender: 2 });
     expect(c.altas).toEqual({ enCurso: 2, atencion: 1 });
   });
 
@@ -84,7 +90,12 @@ describe('cuadro de mando', () => {
 
   it('servicios: caído es el que tiene su alerta abierta; uno parado a propósito no cuenta', () => {
     const proyecto = createProject('Webs', 'webs');
-    const [bien, mal, parado] = ['bien', 'mal', 'parado'].map((n) => createService(proyecto.id, n, n, 'image', { image: 'nginx' } as Parameters<typeof createService>[4]));
+    const [bien, mal, parado, nunca] = ['bien', 'mal', 'parado', 'nunca'].map((n) => createService(proyecto.id, n, n, 'image', { image: 'nginx' } as Parameters<typeof createService>[4]));
+    const publicar = (servicio: string, status: 'success' | 'failed') => updateDeployment(createDeployment(servicio, 'manual').id, { status });
+    for (const s of [bien, mal, parado]) publicar(s.id, 'success');
+    // Uno que solo ha fallado no está en funcionamiento; un fallo posterior no quita el que ya corría.
+    publicar(nunca.id, 'failed');
+    publicar(bien.id, 'failed');
     const alerta = (id: string, servicio: string, tipo: string, resuelta: number | null) =>
       negocioRun("INSERT INTO alerts (id, ts, severity, type, service_id, title, message, resolved_at) VALUES (?, ?, 'critical', ?, ?, 't', 'm', ?)", id, AHORA, tipo, servicio, resuelta);
     alerta('al1', mal.id, 'service_down', null);
@@ -92,7 +103,7 @@ describe('cuadro de mando', () => {
     alerta('al3', bien.id, 'service_down', AHORA);
     alerta('al4', parado.id, 'service_down', null);
     setServiceStopped(parado.id, true);
-    expect(cuadroDeMando('EUR', AHORA).servicios).toEqual({ activos: 2, caidos: 1, servidoresCaidos: 0 });
+    expect(cuadroDeMando('EUR', AHORA).servicios).toEqual({ activos: 2, caidos: 1, sinPublicar: 1, servidoresCaidos: 0 });
   });
 
   it('copias: al día, atrasada, fallida o ilegible', () => {

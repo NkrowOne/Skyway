@@ -78,11 +78,11 @@ interface DominioComprado {
   expira_at: number | null;
 }
 
-/** Dominios comprados para la cuenta, sin los que ya se dieron por caducados. */
+/** Dominios de la cuenta, sin los que se dieron por caducados ni los que se han ido a otro proveedor. */
 function dominiosComprados(workspaceId: string): DominioComprado[] {
   return negocioAll<DominioComprado>(
     `SELECT d.dominio, d.expira_at FROM registros_dominio d
-      WHERE d.workspace_id = ? AND d.estado = 'hecho'
+      WHERE d.workspace_id = ? AND d.estado = 'hecho' AND d.trasladado_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM renovaciones_dominio r WHERE r.dominio = d.dominio AND r.expira_at = d.expira_at AND r.estado = 'caducado')
       ORDER BY d.created_at, d.rowid`,
     workspaceId,

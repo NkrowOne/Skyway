@@ -5,6 +5,7 @@ import { claveIp } from './claveip';
 import { config } from './config';
 import { browserSessionRevoked, getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, revokeBrowserSession, setSetting, touchApiToken, userHasProject } from './db';
 import { claveAgentes } from './agentesauth';
+import { claveAlojamiento } from './alojamientoauth';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
 import { claveEncargos } from './encargoswebauth';
@@ -199,6 +200,11 @@ export function currentUser(req: FastifyRequest): UserRow | null {
   }
   // Ni la clave de los agentes (`ska_`): sus rutas están en `routes/agentes.ts` y, las que comparte, en `routes/captacion.ts` y `routes/encargosweb.ts`.
   if (claveAgentes.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni la de alojamiento de un cliente (`skl_`): sus dos rutas están en `routes/alojamiento.ts`.
+  if (claveAlojamiento.de(req) !== null) {
     req.authUser = null;
     return null;
   }

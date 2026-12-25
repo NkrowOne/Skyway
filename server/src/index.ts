@@ -15,6 +15,7 @@ import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
+import { estrenarCuentaPropia } from './cuentapropia';
 import { closeDb, initDb, markStaleDeploymentsFailed } from './db';
 import { abortActiveDeployments, limpiarIntercambiosAlArrancar, resumeInterruptedDeployments } from './deploy/deployer';
 import { avisarServiciosQuePasanAUnaSolaCopia } from './deploy/avisoestrategia';
@@ -45,6 +46,7 @@ import { migrarInformesImportacion } from './railway/report';
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  estrenarCuentaPropia();
   const informesPendientes = migrarInformesImportacion();
   if (informesPendientes) console.warn(`No se han podido proteger ${informesPendientes} informes de importación; se reintentará en el siguiente arranque.`);
   // Antes de escuchar: bloquea la base mientras dura. Una sola vez.

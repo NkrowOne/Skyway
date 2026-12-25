@@ -132,8 +132,16 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
-| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, dnssec: { activado, estado } }] }`. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
+| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, dnssec: { activado, estado } }] }`. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
+| `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
+| `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
+| `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
+| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde }] }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado` |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. Cinco al día por cuenta. Ver «Traer un dominio» |
+| `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
+| `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
+| `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/visits?days=` | Visitas de las webs de la cuenta que las miden (20 como máximo) → `{ period, recording, sites }`. Formato en [VISITAS.md](VISITAS.md) |
@@ -224,16 +232,62 @@ Notas del resumen (`overview`):
 
 ### Gestión por el cliente
 
-La web puede dejar que el propietario gestione tres áreas. Cada una tiene su
-interruptor en «Área de clientes» (`selfService`: `ai`, `mail` y `team`,
-todos activos por defecto); la web lo lee en `features.selfService` del ping y en
+La web puede dejar que el propietario gestione cinco áreas. Cada una tiene su
+interruptor en «Área de clientes» (`selfService`: `ai`, `mail`, `team`, `hosting` y
+`domains`, todos activos por defecto); la web lo lee en `features.selfService` del ping y en
 el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
 con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
-Excepciones: revocar una clave de IA y pedir el enlace de contraseña para uno
-mismo funcionan siempre. Los interruptores valen también en el panel: un
+Excepciones: revocar una clave (de IA o de alojamiento), pedir el código para
+llevarse un dominio y pedir el enlace de contraseña para uno mismo funcionan siempre. Los interruptores valen también en el panel: un
 propietario que entra en Skyway recibe el mismo `403 self_service_disabled` al
 añadir, cambiar o quitar personas, pedir el enlace de contraseña de otra persona
 o crear claves de IA. La administración no está sujeta.
+
+#### El control del cliente
+
+Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.ts`).
+
+- **Aislamiento.** La cuenta sale de `requirePortalOwner`, y todo identificador se
+  busca junto con ella: el de otra cuenta contesta 404 y no cambia nada
+  (`test/control-cliente.test.ts` y `test/aislamiento-rutas.test.ts`).
+- **Alojamiento** (`alojamientocliente.ts`). Reinicia una web o una aplicación, como
+  mucho 5 veces por hora cada una (`429`), nunca una base de datos, y no con la cuenta
+  suspendida o durante una publicación. El registro son las últimas 200 líneas, sin los
+  valores de sus variables y sin correos, IP, teléfonos ni NIF de sus visitantes.
+- **DNS** (`dnscliente.ts`). Solo en la zona de Cloudflare que se llama exactamente como
+  el dominio. A, AAAA, CNAME, TXT y MX, hasta 30 registros marcados «Añadido por el
+  cliente», que son los únicos que puede eliminar. La raíz solo admite TXT, sin un
+  segundo SPF; los nombres de la web y del correo están reservados, y no se crea nada
+  sobre un nombre en uso. Errores: `400 dns_invalid`, `409 dns_reserved`,
+  `dns_name_in_use`, `dns_limit`, `dns_not_available`, `502 dns_unavailable`.
+- **Traer un dominio** (`trasladoentrada.ts`). Un .es que no caduca en 41 días y con
+  el contrato aceptado se pide a Dondominio con el código del cliente, a su nombre y
+  con los servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra
+  en su cuenta con la cuota que aceptó, desde su caducidad. El resto (todos los .com,
+  un .es que caduca pronto o sin contrato) va con un presupuesto que se envía al
+  momento y, pagado, el traslado lo hace una persona: Cloudflare no lo permite por su
+  API. El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo
+  va con presupuesto. El código de traslado nunca se guarda, se registra ni se devuelve.
+  Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida
+  (responde lo mismo que uno bloqueado, para no revelar los de otros clientes), y solo
+  se añade sin una persona lo que el registrador aceptó con el código de esa cuenta.
+  Sin presupuesto, el cliente recibe al pedirlo un correo con la cuota, desde cuándo se
+  cobra, cómo darse de baja y las condiciones aceptadas (Legal).
+- **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
+  titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
+  interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
+  Cloudflare), avisa a la administración. Hasta 3 peticiones al día por dominio. Se
+  pregunta al registrador una vez al día: tras tres días sin estar en la cuenta, el dominio
+  consta como trasladado y su cuota termina, también con servicios contratados
+  (`renovaciones.ts`). Si reaparece antes de 30 días y es el mismo (nadie lo ha pedido
+  después y conserva su referencia y su caducidad), la cuota vuelve a estar activa; si puede
+  haberlo traído otra persona, se avisa a la administración y no se toca.
+- **Clave de alojamiento** (`alojamientoauth.ts`, `routes/alojamiento.ts`). Un programa
+  del cliente consulta sus servicios y, si la clave lleva el permiso, los reinicia:
+  `GET /api/alojamiento/servicios` y `POST /api/alojamiento/servicios/:id/reiniciar`, con
+  `Authorization: Bearer skl_…`. No abre nada más. Hasta 5 por cuenta, de 30, 90 o 365
+  días y 60 peticiones por minuto. Renovarla cambia el secreto y el anterior deja de
+  valer en ese momento. Deja de valer también si quien la creó ya no es propietario.
 
 Altas de personas: como mucho 10 por hora y 30 al día por cuenta, sumando el
 Área de clientes y el panel (`429 rate_limited`). El enlace de contraseña se
@@ -601,6 +655,23 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre
     (`400 buzones_invalidos`, `demasiados_buzones`). Sin ellos (respuesta por
     correo, WhatsApp o una web anterior) se crea `info@`.
+  - **Dominio propio, dos vías** (desde #498). La vista trae `proveedor` (la empresa que
+    lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
+    `maquetaUrl` (su web antes de publicarla) y `servidores`: `null` si no se ofrece, o
+    `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
+    - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
+      devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
+      copia se repasa cada día hasta que los cambia. Con sus servidores activos,
+      `registros` llega vacío: los pone Skyway (`altaservidores.ts`).
+    - `POST …/correo` (`{}`), con `puedePasarCorreo`: recibir el correo en Nubimio. Quien
+      ya recibe correo en otro sitio lo pide siempre; el MX no se cambia sin ese paso.
+    - Errores: `servidores_no_disponibles`, `servidores_en_curso`, `dominio_con_dnssec`,
+      `dns_sin_respuesta` (no se han podido leer todos sus registros: no se prepara una
+      copia a medias), `servidores_sin_respuesta` y `correo_no_disponible`. No se ofrece con
+      el DNS en Cloudflare: allí se ven direcciones de su proxy. Una zona que ya existía y
+      que no abrió esta alta nunca se toca. Tampoco se ofrece, ni se da por conectado, si
+      otra cuenta tiene el dominio o lo ha pedido: lo decide una persona
+      (`dominiodeotra.ts`). Si después entra en otra cuenta, esta deja de administrarlo.
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se

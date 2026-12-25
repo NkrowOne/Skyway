@@ -105,6 +105,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
                         cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
+  cuentapropia.ts       qué cuenta y qué proyectos son de la empresa y no de un cliente
   cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
   direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
   fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
@@ -4407,6 +4408,20 @@ título lo escribe la administración, lo ven los agentes y el cliente, y no deb
 llevar datos personales. Este módulo no publica, no cobra y no escribe al
 cliente: registra.
 
+El encargo lo abre el planificador, como mucho diez minutos después de aceptarse
+un presupuesto que lo espera (`abrirEncargosPendientes`). Toma el tipo según lo
+comprado y lleva siempre `datos_personales`, de modo que Ciberseguridad y Legal
+lo revisan salvo que la administración quite el rasgo. Una web de una página no
+abre encargo, y tampoco una línea sin producto del catálogo. El planificador solo
+abre los cobrados, aceptados desde el 25-12-2026, sin entregar (ni resto facturado
+ni cuotas de inicio manual) y de una cuenta activa, con contrato y sin supresión.
+
+Al pasar a `entregado` se crea el borrador de la factura del resto (la factura no
+se emite ni se envía por este paso) y, si el presupuesto tiene inicio manual, se
+inician las cuotas y los servicios (`facturarEntrega`). Solo ocurre en ese cambio
+de etapa y con la cuenta activa, con contrato y sin supresión. Si algo no se puede preparar, la entrega se mantiene y queda el aviso
+«Web entregada sin facturación preparada».
+
 | Etapa | Para entrar en ella |
 |---|---|
 | `ficha` | Presupuesto aceptado |
@@ -4920,7 +4935,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
     dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
     administración lo sabe, por si no fuera un traslado. Se sigue preguntando 30
-    días: si vuelve a aparecer, el traslado se anula y continúan los avisos.
+    días: si vuelve a aparecer y es el mismo registro, el traslado se anula y continúan
+    los avisos; si puede haberlo traído otra cuenta, lo decide una persona.
   - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
     periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
     de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.
@@ -5992,6 +6008,32 @@ variables de entorno en cada despliegue (§5.5) y mide su consumo aparte: el del
 proyecto es el de sus claves, también las revocadas, dentro del ciclo de facturación
 de la cuenta, que es quien lo paga.
 
+**Sin la sesión de una persona.** En los proyectos de la empresa (`esProyectoPropio`), el token
+`sky_` de un administrador también activa la IA y cambia su presupuesto:
+
+- Siempre incluida (`409 included_only`: no se factura) y con presupuesto (`400 budget_required`).
+- Hasta 30 € al mes entre toda la IA de la empresa (`TOPE_SIN_SESION_CENTS`, `409 budget_over_cap`).
+  Cuentan las claves creadas con sesión y lo gastado este mes por las revocadas; una clave sin
+  presupuesto ocupa el tope entero. Subirlo es un cambio de código que revisa Ciberseguridad.
+- La respuesta no lleva el secreto (`key: null`) y la administración recibe un aviso cada vez.
+- Con un token, una clave (`PATCH /workspaces/:id/keys/:keyId`) solo se restringe: menos modelos,
+  menos ritmo o antes su caducidad. Su presupuesto se sube solo en la cuenta de la empresa y dentro
+  del tope. Tampoco amplía `PUT /workspaces/:id/ai/settings` ni cambia el modo de cobro
+  (`403 session_required`), y en la cuenta de un cliente no desbloquea una clave ni activa la IA.
+  Cada cambio queda en auditoría y en un aviso con el valor anterior y el nuevo.
+- `PUT /ai/gateway/config` exige la sesión para las claves de los proveedores, `baseUrl`,
+  `topeTotalCents`, `accountDefaults`, `billingMode` y `anthropicBetas`. Con un token,
+  `allowedModels` solo quita modelos.
+- Lo que decide cuánto cuenta cada petición no se cambia con un token: costes, margen, cambio del
+  dólar, moneda y fuente (`/ai/gateway/prices/*`, salvo `prices/sync`), la moneda de la empresa ni
+  el día de facturación de una cuenta, que pone el gasto a cero.
+- La cuenta de la empresa está fijada en el ajuste `cuentaPropia` (`cuentapropia.ts`): se anota una
+  vez, al arrancar con la primera versión que lo tiene, y después solo cuando una persona guarda
+  con su sesión la dirección de la web en Área de clientes. Un token no cambia esa dirección ni la
+  del panel. Sin cuenta fijada, ninguna es de la empresa.
+
+En los proyectos de clientes, y para renovar la clave, sigue haciendo falta la sesión.
+
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
   propietario necesita la IA activada en su cuenta, el autoservicio de IA abierto y la
@@ -6032,9 +6074,9 @@ de la cuenta, que es quien lo paga.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/ai/availability?workspaceId=` | auth | si se puede ofrecer la IA al crear un proyecto → `{available, canActivate, reason, reasonText}` |
-| PATCH | `/projects/:id/ai` | admin (session) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
+| PATCH | `/projects/:id/ai` | admin (session; en un proyecto de la empresa, también con token) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
 | GET | `/projects/:id/ai` | +access | estado de la IA del proyecto: `enabled`, `canManage`, `canActivate`, `reason`, `account`, `key` (prefijo, estado, presupuesto, gasto; nunca el secreto), `variables` (la clave sale con `value: null`), `endpoints`, `providers`, `prices` (venta por modelo), `services` (`deployed`, `pending`) y `usage` del ciclo (`byModel`, `byDay`; `costCents` solo para la administración) |
-| POST | `/projects/:id/ai` | manage (session) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
+| POST | `/projects/:id/ai` | manage (session; en un proyecto de la empresa, también un token de administrador) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
 | POST | `/projects/:id/ai/rotate` | manage (session) | renueva la clave: `{redeploy?}` → `{key, redeployed, ai}` |
 | DELETE | `/projects/:id/ai` | manage | desactiva la IA: revoca la clave → `{ok, redeployed, ai}` |
 
@@ -6674,7 +6716,7 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | POST | `/gestion/acceso` | gestión (sin persona) | `{ticket}` → `{user: {id, email, name}, epoch, session, sessionExpiresAt}` (`session`: `sgs_` + 64 hex, 12 h, se muestra solo aquí); `401 invalid_ticket` (no existe, caducado, ya usado o la persona ya no es administradora); 30/min por clave. Audita `login_gestion` |
 | POST | `/gestion/salir` | gestión | cierra la sesión del panel con la que llega la petición → `{ok: true}` |
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
-| GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
+| GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, sinPublicar, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `sinAtender` cuenta lo mismo que Captación → Respuestas del panel: los mensajes automáticos no esperan respuesta. En `servicios`, `activos` son los publicados alguna vez y sin parar; `sinPublicar`, los que solo tienen publicaciones fallidas. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
 | GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, contracted, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `plan.contracted` es `false` cuando la cuenta no tiene plan y el que sale es el predeterminado, que solo pone los límites. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
 

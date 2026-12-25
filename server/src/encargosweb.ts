@@ -26,7 +26,9 @@ import { fireAlert } from './alerts';
 import { guardarPruebaDeConformidad, textoConformidad } from './conformidadweb';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { QuienMinutos, minutosDeEncargo, registrarMinutos } from './minutostrabajo';
-import { getQuote } from './quotes';
+import { auditSystem } from './audit';
+import { cuentaEnVigor } from './encargosagentes';
+import { acceptedContent, activateRecurring, createBalanceInvoice, getQuote, QuoteError, segundoPagoPendiente } from './quotes';
 import { id as newId, safeParse } from './util';
 
 export const TIPOS_ENCARGO = ['web', 'reservas', 'asistente', 'listado', 'aplicacion'] as const;
@@ -358,14 +360,67 @@ function pasarA(e: EncargoRow, a: EtapaEncargo, actor: string, detalle: string |
 }
 
 export function avanzarEncargo(id: string, a: EtapaEncargo, motivo: string | null, actor: Actor): EncargoRow {
-  return transaction(() => {
+  let entregado = false;
+  const despues = transaction(() => {
     const e = getEncargo(id);
     if (e.etapa === a) return e;
     exigirAbierto(e);
     exigirReserva(e, actor);
     exigirSinBloqueo(e);
     comprobarPaso(e, a);
+    entregado = a === 'entregado';
     return pasarA(e, a, actor.nombre, motivo);
+  });
+  // Fuera de la transacción y solo al entregar por primera vez: un fallo de facturación no deshace la entrega.
+  if (entregado) facturarEntrega(despues);
+  return despues;
+}
+
+/**
+ * Lo que la entrega de una web a medida pone en marcha, según lo aceptado: el
+ * borrador de la factura del resto y, con inicio manual, las cuotas. La factura
+ * queda en borrador. Si algo no se puede hacer, se avisa y queda para una persona.
+ */
+function facturarEntrega(e: EncargoRow): void {
+  const ws = getQuote(e.quote_id)?.workspace_id ?? null;
+  if (!cuentaEnVigor(ws)) {
+    avisarSinFacturar(e, 'la factura del resto ni las cuotas', 'la cuenta está suspendida, con el contrato terminado o en supresión');
+    return;
+  }
+  const pasos: [string, () => void][] = [
+    ['la factura del resto', () => {
+      const q = getQuote(e.quote_id);
+      if (q && segundoPagoPendiente(q) && createBalanceInvoice(q, 'sistema').created) {
+        auditSystem('quote_balance_invoice', `${q.number}: borrador al entregar la web`);
+      }
+    }],
+    ['las cuotas', () => {
+      const q = getQuote(e.quote_id);
+      if (!q || q.recurring_activated_at || acceptedContent(q).recurringStart !== 'manual') return;
+      try {
+        if (activateRecurring(q, 'sistema').activated) auditSystem('quote_recurring_activated', `${q.number}: al entregar la web`);
+      } catch (err) {
+        if (!(err instanceof QuoteError && err.code === 'quote_no_recurring')) throw err;
+      }
+    }],
+  ];
+  for (const [que, paso] of pasos) {
+    try {
+      paso();
+    } catch (err) {
+      avisarSinFacturar(e, que, err instanceof Error ? err.message : 'fallo interno');
+    }
+  }
+}
+
+function avisarSinFacturar(e: EncargoRow, que: string, motivo: string): void {
+  fireAlert({
+    severity: 'warning',
+    type: 'encargo_web_factura',
+    title: `Web entregada: revisa ${que}`,
+    message: `El encargo «${e.titulo}» está entregado y no se ha preparado ${que}: ${motivo}.`,
+    explanation: 'Revísalo en la ficha del presupuesto.',
+    dedupeKey: `encargo_web:${e.id}:${que}`,
   });
 }
 

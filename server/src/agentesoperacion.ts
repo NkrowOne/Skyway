@@ -39,20 +39,6 @@ export const minutosParaAgentes = (workspaceId: string) => ({
   meses: resumenMinutos(workspaceId, mesesHasta(Date.now(), MESES_DE_MINUTOS)).map(vistaMinutos),
 });
 
-/**
- * Un proyecto de la empresa: sin cuenta o en la misma que la web de Nubimio. Aquí no
- * basta con `esCuentaDeCliente`: un cliente que aún no ha aceptado su contrato
- * pasaría por propio.
- */
-export function esProyectoPropio(project: ProjectRow): boolean {
-  if (!project.workspace_id) return true;
-  try {
-    return webDeNubimio().project.workspace_id === project.workspace_id;
-  } catch {
-    return false;
-  }
-}
-
 /** El ensayo de restauración que se puede pedir sin una persona: la web de Nubimio y su base. */
 export function ensayoPropio() {
   const { project, service } = webDeNubimio();

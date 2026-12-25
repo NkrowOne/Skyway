@@ -85,7 +85,7 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     if (registro.responde === 'red_tras_renovar') throw new TypeError('fetch failed');
     return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual) }] });
   }
-  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true }) : mal('No existe');
+  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, domainID: 77 }) : mal('No existe');
   return ok({ name: p.domain, nameservers: [] });
 }
 
@@ -152,8 +152,8 @@ function cliente(opciones: { registrador?: 'dondominio' | 'cloudflare' } = {}) {
   if (opciones.registrador === 'cloudflare') registro.enCloudflare.add(dominio);
   cuentaActual = { expira };
   negocioRun(
-    "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, expira_at, ns_comprobado_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, ?, ?, ?)",
-    `dom_${nombre}`, dominio, `alta_${nombre}`, ws.id, opciones.registrador ?? 'dondominio', expira, alta, alta, alta,
+    "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, referencia, expira_at, ns_comprobado_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, ?, ?, ?, ?)",
+    `dom_${nombre}`, dominio, `alta_${nombre}`, ws.id, opciones.registrador ?? 'dondominio', opciones.registrador === 'cloudflare' ? null : '77', expira, alta, alta, alta,
   );
   const proyecto = createProject(`Web ${nombre}`, `web-${nombre}`, null, ws.id);
   const web = createService(proyecto.id, 'web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: [] });
@@ -523,6 +523,28 @@ describe('baja', () => {
     expect(fila(c)?.trasladado_at).toBeLessThan(c.expira - 34 * DAY);
     expect(correos(c)).toHaveLength(0);
     expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio trasladado a otro proveedor: ${c.dominio}`]);
+  });
+
+  it('con los servicios contratados, un dominio que se va no se vuelve a cobrar; si reaparece, sigue su cuota', async () => {
+    const c = cliente();
+    const cuota = () => negocioGet<{ status: string }>('SELECT status FROM workspace_subscriptions WHERE id = ?', c.cuotaDominio)!.status;
+    await vivirHasta(c.alta + 200 * DAY);
+    expect(cuota()).toBe('active');
+    const suyo = registro.caducidad.get(c.dominio)!;
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(Date.now() + 5 * DAY);
+    expect(cuota()).toBe('cancelled');
+    registro.caducidad.set(c.dominio, suyo);
+    await vivirHasta(Date.now() + 3 * DAY);
+    expect(fila(c)?.trasladado_at).toBeNull();
+    expect(cuota()).toBe('active');
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(c.expira + 40 * DAY);
+    expect(cuota()).toBe('cancelled');
+    expect(facturas(c).filter(esDominio)).toHaveLength(0);
+    expect(facturas(c).length).toBeGreaterThan(0);
+    expect(avisosDominio(c)).toHaveLength(0);
+    expect(alAdmin(c).some((e) => e.subject.startsWith('Dominio trasladado a otro proveedor'))).toBe(true);
   });
 
   it.each([

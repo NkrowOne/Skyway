@@ -153,12 +153,13 @@ const SEGMENTOS: Record<string, string> = {
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
+  'claves-alojamiento': 'alojamiento_keys',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote', 'imagenes',
+  'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote', 'imagenes',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {
@@ -228,6 +229,9 @@ const CUERPOS: [RegExp, (p: string) => object | null][] = [
   [/workspaces\/:id\/members$/, (p) => ({ email: 'otra@nueva.test', role: 'member', projectIds: [ids[p]!.projects] })],
   [/upgrades$/, (p) => ({ externalId: 'prueba-1234', items: [{ productId: ids[p]!.catalog_products, qty: 1 }] })],
   [/conformidad$/, () => ({ commit: 'a'.repeat(40), texto: H64, nombre: 'Ana Prueba' })],
+  [/claves-alojamiento$/, () => ({ nombre: 'k', reiniciar: true, dias: 90 })],
+  [/dominios\/:id\/dns$/, () => ({ tipo: 'TXT', nombre: '@', valor: 'prueba' })],
+  [/codigo-traslado$/, () => ({ confirmar: `${AJENO}-registros_dominio-dominio` })],
   [/ai\/keys$|workspaces\/:id\/keys$/, (p) => ({ name: 'k', projectId: ids[p]!.projects })],
 ];
 

@@ -57,7 +57,8 @@ import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, finDeContrato, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
-import { dominiosDeCuenta, elegirDnssec } from '../dnssec';
+import { dominiosConDns } from '../altaservidores';
+import { elegirDnssec } from '../dnssec';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import { leerGestion } from '../gestioncontrato';
@@ -80,6 +81,7 @@ import {
   rejectQuote,
 } from '../quotes';
 import { vistaCliente, vistaPublica } from '../recomendaciones';
+import { claseDeServicio } from '../servicioclase';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
   ResultadoEnlaceStripe,
@@ -273,13 +275,6 @@ export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
 
 // ---------- servicios (sin Docker: estado guardado) ----------
 
-function serviceKind(s: ServiceRow): 'web' | 'app' | 'database' {
-  if (s.type === 'database') return 'database';
-  const cfg = s.config as { staticSite?: unknown; builder?: string; domains?: string[] };
-  if (cfg.staticSite || cfg.builder === 'static' || (cfg.domains ?? []).length > 0) return 'web';
-  return 'app';
-}
-
 function portalServices(workspaceId: string) {
   return serviciosDeProyectos(listWorkspaceProjects(workspaceId));
 }
@@ -304,7 +299,7 @@ export function serviciosDeProyectos(projects: ProjectRow[]) {
       else if (d?.status === 'success') status = 'running';
       else if (d?.status === 'failed') status = 'failed';
       else if (d && ['queued', 'building', 'deploying'].includes(d.status)) status = 'deploying';
-      return { id: s.id, name: s.name, kind: serviceKind(s), status, domains: [...((s.config as { domains?: string[] }).domains ?? [])] };
+      return { id: s.id, name: s.name, kind: claseDeServicio(s), status, domains: [...((s.config as { domains?: string[] }).domains ?? [])] };
     }),
   }));
 }
@@ -979,7 +974,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Dominios registrados con Nubimio y su DNSSEC, que el cliente puede activar o desactivar.
-    cuenta.get('/api/portal/accounts/:ws/dominios', async (req) => ({ dominios: dominiosDeCuenta(req.portalWorkspace!.id) }));
+    cuenta.get('/api/portal/accounts/:ws/dominios', async (req) => ({ dominios: dominiosConDns(req.portalWorkspace!.id) }));
 
     cuenta.put('/api/portal/accounts/:ws/dominios/:id/dnssec', async (req, reply) => {
       const { id } = req.params as { id: string };

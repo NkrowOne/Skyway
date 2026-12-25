@@ -30,6 +30,7 @@ import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { enOtroServidor } from './enotroservidor';
 import { siActivo } from './esperavigia';
+import { abrirEncargosPendientes } from './encargosagentes';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
@@ -47,6 +48,7 @@ import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
+import { trasladosEntradaTick } from './trasladoentrada';
 import { cortesImpagoTick } from './corteimpago';
 import { finesDeContratoTick } from './fincontrato';
 import { dnssecTick } from './dnssec';
@@ -200,6 +202,12 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  try {
+    // Cada web a medida aceptada abre su encargo, sin esperar a que nadie lo dé de alta.
+    abrirEncargosPendientes();
+  } catch (err: any) {
+    log.warn(`Encargos web pendientes: ${err?.message || err}`);
+  }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());
   void presupuestosCorreoTick();
@@ -244,6 +252,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // Dominios que traen los clientes: añadir a su cuenta los que ya han llegado, cada 30 minutos. Sin esperarla y nunca lanza ni se solapa.
+  void trasladosEntradaTick(nowDate.getTime());
   // DNSSEC de los dominios de clientes: activar, desactivar y comprobar. Sin esperarla y nunca lanza ni se solapa.
   void dnssecTick(nowDate.getTime());
   // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.

@@ -60,6 +60,8 @@ import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { admitirBuzonDeClientes } from './captacionesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaAgentes } from './agentesesquema';
+import { crearEsquemaTraslados } from './trasladosesquema';
+import { crearEsquemaAlojamiento } from './alojamientoesquema';
 import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
@@ -1237,6 +1239,10 @@ export function initDb(): void {
   crearEsquemaMinutos(db);
   // Claves `ska_` de los agentes (`agentesesquema.ts`).
   crearEsquemaAgentes(db);
+  // Claves `skl_` de alojamiento de los clientes (`alojamientoesquema.ts`).
+  crearEsquemaAlojamiento(db);
+  // Dominios que los clientes traen de otro proveedor (`trasladosesquema.ts`).
+  crearEsquemaTraslados(db);
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).
@@ -1812,6 +1818,8 @@ export function getApiToken(tokenId: string): ApiTokenRow | undefined {
  */
 export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number; codigos: number } {
   return db.transaction(() => {
+    // Las claves de alojamiento que creó: quien tuviera la sesión pudo quedarse con una. Revocadas, no borradas: el cliente las ve.
+    stmt('UPDATE alojamiento_keys SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL').run(now(), userId);
     // Las sesiones del panel de Nubimio ya caen con el epoch; se borran para no dejar rastro.
     stmt('DELETE FROM gestion_sessions WHERE user_id = ?').run(userId);
     return {
@@ -6451,6 +6459,13 @@ function ensureAltaWebSchema(): void {
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');
   ensureColumn('altas_web', 'dns_web_at', 'INTEGER');
+  // Dominio propio con el DNS en Nubimio (`altaservidores.ts`): la zona, el dominio con el que se pidió, los
+  // servidores y la copia de sus registros (JSON), desde cuándo los usa y cuándo pidió pasar el correo.
+  ensureColumn('altas_web', 'zona_id', 'TEXT');
+  ensureColumn('altas_web', 'zona_pedida', 'TEXT');
+  ensureColumn('altas_web', 'servidores', 'TEXT');
+  ensureColumn('altas_web', 'servidores_at', 'INTEGER');
+  ensureColumn('altas_web', 'correo_cambio_at', 'INTEGER');
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
@@ -6823,6 +6838,8 @@ function ensureRenovacionesSchema(): void {
   // Desde cuándo dice el registrador que el dominio no está en la cuenta y cuándo se dio por trasladado.
   ensureColumn('registros_dominio', 'fuera_desde', 'INTEGER');
   ensureColumn('registros_dominio', 'trasladado_at', 'INTEGER');
+  // La cuota que terminó al irse el dominio: si resulta que no se había ido, vuelve a estar activa.
+  ensureColumn('registros_dominio', 'cuota_terminada', 'TEXT');
   // DNSSEC (`dnssec.ts`): si el cliente lo quiere (activado mientras no diga lo contrario), cómo está, cuándo se miró, desde cuándo está activo y desde cuándo se está activando.
   ensureColumn('registros_dominio', 'dnssec_quiere', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('registros_dominio', 'dnssec_estado', 'TEXT');
