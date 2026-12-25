@@ -81,8 +81,9 @@ import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DOCUMENTOS_LEGALES, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { DOCUMENTOS_LEGALES, DocumentoLegalId, ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { anotarInformado } from './ofertas';
+import { NOMBRES_CORREO_ALTA, PRODUCTOS_CORREO_NEGOCIO } from './nombrescatalogo';
 import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -1250,6 +1251,20 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   };
 }
 
+const ALTAS_DE_CORREO: readonly string[] = [...NOMBRES_CORREO_ALTA, ...PRODUCTOS_CORREO_NEGOCIO];
+
+/**
+ * Los documentos que se aceptan con estas líneas. Las condiciones de dominios no
+ * se piden en un presupuesto de solo correo (Legal, 25-12-2026). Ante la duda se
+ * piden: cualquier línea que no sea de correo (web, dominio, traslado o escrita a
+ * mano) las incluye.
+ */
+export function documentosDelPresupuesto(lineas: readonly QuoteLine[]): DocumentoLegalId[] {
+  const deCorreo = (l: QuoteLine) => l.provision?.kind === 'mail' || l.provision?.kind === 'mailboxes';
+  const soloCorreo = lineas.some(deCorreo) && lineas.every((l) => deCorreo(l) || ALTAS_DE_CORREO.includes(l.label.trim()));
+  return ID_DOCUMENTOS.filter((id) => id !== 'dominios' || !soloCorreo);
+}
+
 /** Lo que ve el cliente: SIEMPRE la última versión enviada (o la aceptada, si ya lo está). */
 export function portalQuoteView(q: QuoteRow): PortalQuote {
   const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);
@@ -1279,7 +1294,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     sentAt: q.sent_at,
     expired,
     canAccept: (q.status === 'sent' || q.status === 'changes_requested') && !expired,
-    legalDocuments: (q.status === 'sent' || q.status === 'changes_requested') && !expired ? documentosParaAceptar() : [],
+    legalDocuments: (q.status === 'sent' || q.status === 'changes_requested') && !expired ? documentosParaAceptar(documentosDelPresupuesto(c.lines)) : [],
     acceptance: acc ? { name: acc.name, at: acc.at, version: acc.version } : null,
     payment: paymentInstructions(q),
     awaitingPayment: awaitsPayment(q),
@@ -1897,11 +1912,11 @@ export function deleteQuote(q: QuoteRow): void {
 function textoAceptacion(a: QuoteAcceptance): string {
   const cuando = fechaPrueba(a.at);
   if (a.via === 'admin') return `Nubimio registró este presupuesto como aceptado el ${cuando}, a nombre de ${a.name}. No es una factura.`;
-  const nif = a.taxId ? ` (NIF ${a.taxId})` : '';
-  const quien = a.companyName && a.companyName !== a.name ? `${a.name}, en nombre de ${a.companyName}${nif},` : `${a.name}${nif}`;
+  // Sin el NIF: el PDF también se descarga desde el enlace público. El dato queda guardado con la aceptación.
+  const quien = a.companyName && a.companyName !== a.name ? `${a.name}, en nombre de ${a.companyName},` : a.name;
   const donde = a.via === 'client_portal' ? 'en el Área de clientes' : 'en el enlace del presupuesto';
   const documentos = DOCUMENTOS_LEGALES.flatMap((d) => (a.legal?.[d.id] ? [`${d.titulo}, versión ${a.legal[d.id]}`] : []));
-  return [`${quien} aceptó este presupuesto el ${cuando}, ${donde}.`, ...(documentos.length ? [`También aceptó: ${documentos.join('; ')}.`] : []), 'No es una factura.'].join(' ');
+  return [`${quien} aceptó este presupuesto el ${cuando}, ${donde}, según los datos indicados al aceptar.`, ...(documentos.length ? [`También aceptó: ${documentos.join('; ')}.`] : []), 'No es una factura.'].join(' ');
 }
 
 /** PDF de la última versión enviada (o del borrador si nunca se envió). */
@@ -2187,7 +2202,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   let legal: ReturnType<typeof comprobarVersionesVistas> | null = null;
   if (actor.via !== 'admin') {
     try {
-      legal = comprobarVersionesVistas(input.legalVersions);
+      legal = comprobarVersionesVistas(input.legalVersions, documentosDelPresupuesto(sentContent(q).lines));
     } catch (err) {
       if (err instanceof LegalError) throw new QuoteError(err.status, err.code, err.message);
       throw err;

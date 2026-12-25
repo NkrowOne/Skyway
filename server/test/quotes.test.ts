@@ -333,6 +333,8 @@ describe('enlace público y correo', () => {
     expect(hecho).toContain('Ana Garc');
     expect(hecho).toContain('en nombre de Cliente SL');
     expect(hecho).toContain('en el enlace del presupuesto');
+    expect(hecho).toContain('los datos indicados al aceptar');
+    expect(hecho).not.toContain(`NIF ${datosAceptacion(1).taxId}`);
     expect(hecho).not.toContain('(Importante)');
 
     const b = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });

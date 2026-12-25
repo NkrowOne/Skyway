@@ -10,17 +10,20 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
-import { aceptacionesDe, documentoLegal, guardarDocumentoLegal } from '../src/legal';
-import { huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
+import { aceptacionesDe, cuentaConContrato, documentoLegal, documentosExigibles, estadoLegalDe, guardarDocumentoLegal } from '../src/legal';
+import { cuerpoDePagina, huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
 import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../src/legalweb';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
-import { createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
+import { createQuote, documentosDelPresupuesto, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
 import { cuentaAceptaLegal } from './legal-helper';
 
 const RUTAS = { encargo: '/contrato-encargo', dominios: '/condiciones-dominios' } as const;
 type Id = keyof typeof RUTAS;
+/** Opcional: la web la publica o no. */
+const RUTA_USO = '/condiciones-de-uso';
+type Publicada = Id | 'uso';
 
 /** La web de Nubimio, en memoria. */
 const web = {
@@ -35,18 +38,23 @@ const web = {
   redirige: false,
   rutas: { ...RUTAS } as Record<Id, string>,
   pedidas: [] as string[],
+  /** Versión de las condiciones de uso; vacía mientras la web no las publica. */
+  uso: '',
 };
-const cuerpoHtml = (id: Id) =>
+const versionDe = (id: Publicada) => (id === 'uso' ? web.uso : web.versiones[id]);
+const rutaDe = (id: Publicada) => (id === 'uso' ? RUTA_USO : web.rutas[id]);
+const publicadas = (): Publicada[] => [...(web.uso ? (['uso'] as const) : []), ...(Object.keys(RUTAS) as Id[])];
+const cuerpoHtml = (id: Publicada) =>
   web.marcada
     ? `<div data-astro-cid-x data-legal="texto"><p>Lo presta <span data-legal="partes">${web.titular}</span></p><!-- a > b --><p>${id}: ${web.clausulas}</p></div>`
     : `<p>${id}: ${web.clausulas}</p>`;
-const paginaHtml = (id: Id) =>
-  `<html><nav>Menú</nav><main id="contenido"><nav>Índice</nav><dl><dt>Versión</dt><dd>${web.enPagina[id] ?? web.versiones[id]}, de hoy</dd></dl>${cuerpoHtml(id)}</main><footer>Pie</footer></html>`;
+const paginaHtml = (id: Publicada) =>
+  `<html><nav>Menú</nav><main id="contenido"><nav>Índice</nav><dl><dt>Versión</dt><dd>${(id !== 'uso' && web.enPagina[id]) || versionDe(id)}, de hoy</dd></dl>${cuerpoHtml(id)}</main><footer>Pie</footer></html>`;
 /** Lo que manda el formulario de la web. */
 const huellasVistas = () => ({ encargo: huellasDePagina(paginaHtml('encargo'))!, dominios: huellasDePagina(paginaHtml('dominios'))! });
-const publicado = (id: Id) => {
+const publicado = (id: Publicada) => {
   const h = huellasDePagina(paginaHtml(id));
-  return { id, version: web.versiones[id], ruta: web.rutas[id], ...(h ? { huella: web.huellaFalsa ? '0'.repeat(64) : h.texto, huellaPartes: h.partes } : {}) };
+  return { id, version: versionDe(id), ruta: rutaDe(id), ...(h ? { huella: web.huellaFalsa ? '0'.repeat(64) : h.texto, huellaPartes: h.partes } : {}) };
 };
 
 async function fetchFalso(entrada: string | URL | Request): Promise<Response> {
@@ -55,9 +63,9 @@ async function fetchFalso(entrada: string | URL | Request): Promise<Response> {
   if (web.caida || url.origin !== 'https://www.nubimio.test') throw new TypeError('fetch failed');
   if (web.redirige) return new Response(null, { status: 302, headers: { location: 'https://otra.test/' } });
   if (url.pathname === '/publicado.json') {
-    return Response.json({ documentos: (Object.keys(RUTAS) as Id[]).map(publicado) });
+    return Response.json({ documentos: publicadas().map(publicado) });
   }
-  const id = (Object.keys(RUTAS) as Id[]).find((i) => RUTAS[i] === url.pathname);
+  const id = publicadas().find((i) => (i === 'uso' ? RUTA_USO : RUTAS[i]) === url.pathname);
   return id ? new Response(paginaHtml(id)) : new Response('', { status: 404 });
 }
 
@@ -91,8 +99,9 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  Object.assign(web, { versiones: { encargo: '1.0', dominios: '1.0' }, enPagina: {}, clausulas: 'Cláusulas &amp; anexos', marcada: false, titular: 'Titular Uno', huellaFalsa: false, caida: false, redirige: false, rutas: { ...RUTAS }, pedidas: [] });
+  Object.assign(web, { versiones: { encargo: '1.0', dominios: '1.0' }, enPagina: {}, clausulas: 'Cláusulas &amp; anexos', marcada: false, titular: 'Titular Uno', huellaFalsa: false, caida: false, redirige: false, rutas: { ...RUTAS }, pedidas: [], uso: '' });
   setSetting('legal_web', '');
+  setSetting('legal_documentos', '');
   activarLegalWeb(true);
   negocioRun('DELETE FROM textos_legales');
   negocioRun("DELETE FROM alerts WHERE type LIKE 'legal%'");
@@ -261,6 +270,16 @@ describe('la huella de las cláusulas', () => {
     expect(huellasDePagina('<main>sin marca</main>')).toBeNull();
   });
 
+  it('guarda la copia del documento con sus títulos, párrafos y listas', async () => {
+    const html =
+      '<main><p>Fuera</p><div data-legal="texto"><h2>1. Contrato</h2><p>Lo presta <span data-legal="partes">Ana</span>\n   con <a href="https://a.test/c">estas condiciones</a>.</p><ul><li>Web</li><li>Correo</li></ul><h3>Más</h3><p>Fin &amp; punto.</p><dl><dt>NIF</dt> <dd>B123</dd></dl></div></main>';
+    expect(cuerpoDePagina(html)).toBe('## 1. Contrato\n\nLo presta Ana con estas condiciones (https://a.test/c).\n\n- Web\n- Correo\n\n## Más\n\nFin & punto.\n\nNIF: B123');
+    expect(cuerpoDePagina('<main>sin marca</main>')).toBe('');
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    expect(negocioAll<{ cuerpo: string }>('SELECT cuerpo FROM textos_legales').every((t) => t.cuerpo.startsWith('Lo presta Titular Uno'))).toBe(true);
+  });
+
   it('si cambian las cláusulas con la misma versión, no se adopta ni se guarda; con otra versión, sí', async () => {
     web.marcada = true;
     expect(await sincronizarLegalWeb()).toBe(true);
@@ -390,6 +409,68 @@ describe('aceptar un presupuesto', () => {
   });
 });
 
+describe('las condiciones de uso', () => {
+  const ids = () => documentosExigibles().map((d) => d.id);
+  const correo = (kind: 'mail' | 'mailboxes') => ({ id: kind, label: 'Correo', qty: 1, unitCents: 3000, taxRate: 21, period: 'yearly' as const, provision: { kind } as never });
+  const web12 = { id: 'web', label: 'Web', qty: 1, unitCents: 12000, taxRate: 21, period: 'once' as const };
+  const alta = { ...web12, label: 'Solo correo Básico: alta' };
+
+  it('mientras la web no las publica, no se piden y la lectura sigue', async () => {
+    expect(await sincronizarLegalWeb()).toBe(true);
+    expect(ids()).toEqual(['encargo', 'dominios']);
+    expect(documentoLegal('uso').version).toBe('');
+  });
+
+  it('publicadas, se adoptan con su dirección y se piden al aceptar', async () => {
+    web.uso = '1.0';
+    expect(await sincronizarLegalWeb()).toBe(true);
+    expect(documentoLegal('uso')).toMatchObject({ version: '1.0', url: `https://www.nubimio.test${RUTA_USO}` });
+    expect(ids()).toEqual(['uso', 'encargo', 'dominios']);
+
+    const q = createQuote({ customerName: 'Cliente SL', email: 'uso@cliente.test', title: 'Web', lines: [web12] }, 'admin@test.local');
+    await sendQuote(q, { sendEmail: false }, 'admin@test.local');
+    const ruta = `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1]}`;
+    const cabeceras = { authorization: `Bearer ${portalKey}`, 'x-portal-client-ip': '203.0.113.7' };
+    const vista = await app.inject({ method: 'GET', url: ruta, headers: cabeceras });
+    expect(vista.json().quote.legalDocuments.map((d: { id: string }) => d.id)).toEqual(['uso', 'encargo', 'dominios']);
+
+    const aceptar = (versiones: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: `${ruta}/accept`,
+        headers: cabeceras,
+        payload: { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, acceptLegal: true, legalVersions: versiones },
+      });
+    const sinUso = await aceptar({ encargo: '1.0', dominios: '1.0' });
+    expect([sinUso.statusCode, sinUso.json().code]).toEqual([409, 'legal_changed']);
+    const bien = await aceptar({ uso: '1.0', encargo: '1.0', dominios: '1.0' });
+    expect(bien.statusCode).toBe(200);
+    const ws = getQuote(q.id)!.workspace_id!;
+    expect(aceptacionesDe(ws).map((a) => a.documento).sort()).toEqual(['dominios', 'encargo', 'uso']);
+  });
+
+  it('las cuentas de antes no las deben y su contrato sigue completo', async () => {
+    web.uso = '1.0';
+    const ws = createWorkspaceRow('De antes SL').id;
+    cuentaAceptaLegal(ws);
+    await sincronizarLegalWeb();
+    expect(cuentaConContrato(ws)).toBe(true);
+    expect(estadoLegalDe(ws).map((d) => d.documento)).toEqual(['encargo', 'dominios']);
+  });
+
+  it('un presupuesto solo de correo no pide las condiciones de dominios; ante la duda, sí', () => {
+    const soloCorreo = ['uso', 'encargo'];
+    const todo = ['uso', 'encargo', 'dominios'];
+    expect(documentosDelPresupuesto([correo('mail'), correo('mailboxes')])).toEqual(soloCorreo);
+    expect(documentosDelPresupuesto([alta, correo('mailboxes')])).toEqual(soloCorreo);
+    expect(documentosDelPresupuesto([correo('mail'), web12])).toEqual(todo);
+    expect(documentosDelPresupuesto([alta, correo('mailboxes'), { ...web12, label: 'Dominio .es' }])).toEqual(todo);
+    expect(documentosDelPresupuesto([alta, correo('mailboxes'), { ...web12, label: 'Traslado del dominio .es' }])).toEqual(todo);
+    expect(documentosDelPresupuesto([web12])).toEqual(todo);
+    expect(documentosDelPresupuesto([alta])).toEqual(todo);
+  });
+});
+
 describe('rutas de administración', () => {
   it('la lectura solo se apaga con la sesión del navegador, y el texto se da como texto', async () => {
     const conToken = await app.inject({ method: 'PUT', url: '/api/legal/web', headers: { authorization: `Bearer ${skyToken}` }, payload: { activo: false } });
@@ -397,7 +478,8 @@ describe('rutas de administración', () => {
     expect(estadoLegalWeb().activo).toBe(true);
     web.versiones = { encargo: '1.1', dominios: '1.1' };
     const conSesion = await app.inject({ method: 'PUT', url: '/api/legal/web', headers: { cookie, ...SAME_ORIGIN }, payload: { activo: true } });
-    expect(conSesion.json().documentos.map((d: { version: string }) => d.version)).toEqual(['1.1', '1.1']);
+    // La primera es la de las condiciones de uso, que esta web no publica.
+    expect(conSesion.json().documentos.map((d: { version: string }) => d.version)).toEqual(['', '1.1', '1.1']);
     const { huella } = negocioAll<{ huella: string }>('SELECT huella FROM textos_legales LIMIT 1')[0];
     const texto = await app.inject({ method: 'GET', url: `/api/legal/textos/${huella}`, headers: { authorization: `Bearer ${skyToken}` } });
     expect(texto.headers['content-type']).toContain('text/plain');
