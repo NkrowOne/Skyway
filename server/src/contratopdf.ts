@@ -50,6 +50,8 @@ const MARGEN = 60;
 const DERECHA = ANCHO - MARGEN;
 const UTIL = DERECHA - MARGEN;
 const Y_MINIMO = 82;
+/** Hasta aquí (en puntos), un apartado se mantiene junto en una página. */
+const APARTADO_CORTO = 230;
 
 const CUERPO = 9.5;
 /** Lo que ocupa el recuadro de las firmas, con sus nombres. */
@@ -232,9 +234,13 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
   // Las firmas no van solas en una página: si no caben tras el último apartado,
   // el apartado entero pasa con ellas.
   const ultimo = d.firmas?.length ? bloques.map((b) => b.startsWith('## ')).lastIndexOf(true) : -1;
-  const altoCierre = bloques
-    .slice(Math.max(ultimo, 0))
-    .reduce((s, b) => s + (b.startsWith('## ') ? 52 : b.split('\n').reduce((t, l) => t + lineasDe(l, UTIL - 16, CUERPO).length * INTERLINEA + 6, 0)), 14 + ALTO_FIRMAS + (d.cierre ? 28 : 0));
+  const altoDeBloque = (b: string): number => (b.startsWith('## ') ? 52 : b.split('\n').reduce((t, l) => t + lineasDe(l, UTIL - 16, CUERPO).length * INTERLINEA + 6, 0));
+  const altoCierre = bloques.slice(Math.max(ultimo, 0)).reduce((s, b) => s + altoDeBloque(b), 14 + ALTO_FIRMAS + (d.cierre ? 28 : 0));
+  // Un apartado corto pasa entero a la página siguiente: así su título no se queda con la mitad.
+  const altoApartado = (desde: number): number => {
+    const fin = bloques.findIndex((b, i) => i > desde && b.startsWith('## '));
+    return bloques.slice(desde, fin < 0 ? undefined : fin).reduce((s, b) => s + altoDeBloque(b), 0);
+  };
   for (const [i, b] of bloques.entries()) {
     if (b.startsWith('## ')) {
       y -= 8;
@@ -256,7 +262,8 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
         continue;
       }
       // Un título nunca se queda solo al pie: arrastra al menos dos líneas.
-      asegura(18 + INTERLINEA * 2);
+      const alto = altoApartado(i);
+      asegura(alto <= APARTADO_CORTO ? alto : 18 + INTERLINEA * 2);
       for (const l of lineasDe(b.slice(3), UTIL, 11.5, true)) {
         pinta(l, MARGEN, y, 11.5);
         y -= 16;
