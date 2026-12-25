@@ -13,6 +13,7 @@ import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
+import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
 import { id as newId, safeParse } from './util';
 
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
@@ -270,6 +271,9 @@ export function createRequest(input: {
   meta?: Record<string, string | string[]>;
   workspaceId?: string | null;
   userEmail?: string | null;
+  /** Solo desde la ruta del portal, tras comprobar propietario. */
+  gestionOwnerId?: string;
+  gestionCorreoComprobado?: boolean;
   /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
   referencia?: string;
 }): { id: string; created: boolean } {
@@ -281,11 +285,11 @@ export function createRequest(input: {
   }
   if (!KINDS.includes(input.kind)) errors.kind = 'El tipo de solicitud no es válido.';
   if (!SOURCES.includes(input.source)) errors.source = 'El origen no es válido.';
-  const name = linea(input.name);
-  const company = linea(input.company);
-  const email = linea(input.email).toLowerCase();
-  const phone = linea(input.phone);
-  const subject = linea(input.subject);
+  let name = linea(input.name);
+  let company = linea(input.company);
+  let email = linea(input.email).toLowerCase();
+  let phone = linea(input.phone);
+  let subject = linea(input.subject);
   const message = texto(input.message);
   if (!name || name.length > L.name) errors.name = `Indica un nombre de hasta ${L.name} caracteres.`;
   if (company.length > L.company) errors.company = `La empresa admite hasta ${L.company} caracteres.`;
@@ -293,15 +297,36 @@ export function createRequest(input: {
   if (phone.length > L.phone) errors.phone = `El teléfono admite hasta ${L.phone} caracteres.`;
   if (subject.length > L.subject) errors.subject = `El asunto admite hasta ${L.subject} caracteres.`;
   if (!message || message.length > L.message) errors.message = `Escribe un mensaje de hasta ${L.message} caracteres.`;
-  const meta = sanitizeMeta(input.meta, errors);
+  let meta = sanitizeMeta(input.meta, errors);
+  const gestion = leerGestion(input.meta, externalId, input.kind);
+  if (!gestion) leerGestion(meta, externalId, input.kind); // también tras normalizar nombres de meta
   const workspaceId = input.workspaceId ?? null;
   if (workspaceId && !getWorkspace(workspaceId)) errors.workspaceId = 'La cuenta no existe.';
-  const userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
+  let userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
 
+  if (gestion) {
+    if (input.source !== 'portal') throw new QuoteError(403, 'forbidden', 'No tienes acceso a esta cuenta.');
+    identidadGestion(workspaceId, input.gestionOwnerId);
+  }
+  const comprobarPrevia = (id: string): string => {
+    if (gestion) {
+      const previa = getRequest(id);
+      const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message);
+      if (previa?.meta.gestionInternaVersion !== '1' || previa.meta.gestionInternaHuella !== huella) {
+        throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    return id;
+  };
   if (externalId) {
     const previa = previaDe(externalId, workspaceId);
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false };
+  }
+  if (gestion) {
+    const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado);
+    ({ name, company, phone, subject, email, meta } = preparada);
+    userEmail = preparada.email;
   }
   const id = newId('req');
   const referencia = input.referencia ?? null;
@@ -330,7 +355,7 @@ export function createRequest(input: {
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
     const previa = externalId ? previaDe(externalId, workspaceId) : null;
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false };
     throw err;
   }
   avisarSolicitudNueva(id);
@@ -493,6 +518,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
+            .filter(([k]) => !k.startsWith('gestionInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
