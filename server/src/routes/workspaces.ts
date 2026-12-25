@@ -10,7 +10,7 @@ import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { resolverGestion } from '../gestionauth';
-import { cycleAnchor } from './billing';
+import { cycleAnchor } from '../ciclo';
 import {
   countWorkspaceMembers,
   createUser,

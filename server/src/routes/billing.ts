@@ -73,6 +73,7 @@ import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } fro
 import { importe as importeStripe } from '../stripeavisos';
 import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
+import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
 import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
@@ -1047,15 +1048,7 @@ function annualDueInCycle(sinceMs: number, cycle: { start: number; end: number }
   return false;
 }
 
-/**
- * Corte de facturación más reciente YA VENCIDO, anclado al día de facturación.
- * Es el fin del último periodo cerrado.
- */
-export function lastCutoff(billingDay: number, now = new Date()): number {
-  let cut = new Date(now.getFullYear(), now.getMonth(), billingDay);
-  if (cut.getTime() > now.getTime()) cut = new Date(now.getFullYear(), now.getMonth() - 1, billingDay);
-  return cut.getTime();
-}
+export { cycleAnchor, lastCutoff };
 
 /** Próximo corte de facturación (fin del periodo en curso). */
 function nextCutoff(billingDay: number, now = new Date()): number {
@@ -1095,20 +1088,6 @@ export function pendingPeriods(ws: WorkspaceRow, now = new Date()): { start: num
     inicio = fin;
   }
   return periodos;
-}
-
-/**
- * Inicio del periodo a facturar: el ANCLA persistente (fin de lo último
- * facturado). Derivarlo de `billing_day` como se hacía antes refacturaba el tramo
- * solapado al cambiar el día de facturación y perdía el ciclo entero si el
- * servidor estaba caído justo el día de cierre. Sin ancla (cuentas anteriores a
- * la columna) se cae al comportamiento previo.
- */
-export function cycleAnchor(ws: WorkspaceRow, now = new Date()): number {
-  if (ws.last_billed_period_end != null) return ws.last_billed_period_end;
-  const cut = lastCutoff(ws.billing_day, now);
-  const prev = new Date(cut);
-  return new Date(prev.getFullYear(), prev.getMonth() - 1, ws.billing_day).getTime();
 }
 
 /** Periodo EN CURSO del workspace: desde lo último facturado hasta el próximo corte. */
