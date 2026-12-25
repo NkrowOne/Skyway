@@ -307,6 +307,11 @@ export function diasDeCalendario(ts: number, ahora = Date.now()): number {
   return Math.round((dia(ts) - dia(ahora)) / DIA_MS);
 }
 
+/** Emitida que vence en una semana o menos: conviene mirarla. */
+export function venceEnBreve(venceEl: number | null | undefined, ahora = Date.now()): boolean {
+  return venceEl != null && diasDeCalendario(venceEl, ahora) <= 7;
+}
+
 /** «Venció hace 12 días», «Vence hoy», «Vence en 5 días». */
 export function textoVencimiento(inv: Pick<FacturaContable, 'effective_due_at' | 'overdue'>, ahora = Date.now()): string {
   if (inv.effective_due_at == null) return 'Sin vencimiento';

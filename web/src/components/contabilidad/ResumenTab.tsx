@@ -30,7 +30,6 @@ function ParaHacer({ tareas, cargando, className }: { tareas: Tarea[]; cargando:
         <h2 className="text-base font-semibold text-txt">Para hacer</h2>
         {!cargando && (
           <StatusBadge
-            pill
             tone={tareas.length === 0 ? 'ok' : tareas.some((t) => t.tone === 'err') ? 'err' : 'warn'}
             label={tareas.length === 0 ? 'Sin pendientes' : tareas.length === 1 ? '1 pendiente' : `${tareas.length} pendientes`}
           />

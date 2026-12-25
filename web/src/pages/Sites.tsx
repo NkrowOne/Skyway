@@ -11,12 +11,11 @@ import {
   avisoReinicio,
   cx,
   DEPLOY_STATUS_LABEL,
+  DEPLOY_STATUS_TONE,
   EMPTY_LIST,
+  isActiveDeploy,
   RespuestaParada,
   serviceStatus,
-  STATE_LABEL,
-  STATE_PULSE,
-  STATE_TONE,
   timeAgo,
 } from '../utils';
 
@@ -50,16 +49,7 @@ const SiteCard = memo(function SiteCard({
   const navigate = useNavigate();
   const scheme = tls ? 'https' : 'http';
   const isRunning = site.state === 'running' || site.state === 'restarting';
-  // El color lo lleva un punto indicador, no toda la línea (coherente con la
-  // píldora de despliegues): un fallo marca en rojo solo el punto.
-  const deployDot =
-    site.lastDeploy?.status === 'failed'
-      ? 'bg-err'
-      : site.lastDeploy?.status === 'success'
-        ? 'bg-ok'
-        : site.lastDeploy
-          ? 'bg-warn'
-          : 'bg-subtle';
+  const estado = serviceStatus(site.state, { exitCode: site.exitCode, stoppedAt: site.stoppedAt });
 
   // Sin card-hover: la tarjeta entera no es pulsable —solo el logo, el nombre
   // y los dominios—, y encenderla al pasar prometía un clic que no existe.
@@ -101,7 +91,7 @@ const SiteCard = memo(function SiteCard({
             </Link>
           </div>
         </div>
-        <StatusBadge tone={STATE_TONE[site.state]} label={STATE_LABEL[site.state]} pulse={STATE_PULSE[site.state]} replicas={site.replicas} />
+        <StatusBadge tone={estado.tone} label={estado.label} pulse={estado.pulse} title={estado.detail} replicas={site.replicas} />
       </div>
 
       <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-1.5">
@@ -138,12 +128,19 @@ const SiteCard = memo(function SiteCard({
 
       <div className="mt-auto flex items-center justify-between gap-2 pt-3">
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-sub">
-          <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', deployDot)} />
-          <span className="truncate">
-            {site.lastDeploy
-              ? `${DEPLOY_STATUS_LABEL[site.lastDeploy.status]} ${timeAgo(site.lastDeploy.created_at)}`
-              : 'Sin despliegues'}
-          </span>
+          {site.lastDeploy ? (
+            <>
+              <StatusBadge
+                size="sm"
+                tone={DEPLOY_STATUS_TONE[site.lastDeploy.status]}
+                label={DEPLOY_STATUS_LABEL[site.lastDeploy.status]}
+                pulse={isActiveDeploy(site.lastDeploy.status)}
+              />
+              <span className="truncate">{timeAgo(site.lastDeploy.created_at)}</span>
+            </>
+          ) : (
+            <StatusBadge size="sm" tone="neutral" label="Sin despliegues" />
+          )}
         </span>
         {/* De lo inocuo a lo que cambia cosas: abrir, reiniciar, desplegar. */}
         <div className="flex shrink-0 items-center gap-1">
@@ -250,7 +247,7 @@ export default function SitesPage() {
      * La entrada no trae si la parada fue manual, así que todo exited/dead
      * cuenta como problema (mejor un falso positivo que esconder una caída).
      */
-    const problema = (s: WebsiteEntry) => (s.state === 'restarting' || serviceStatus(s.state).kind === 'down' ? 0 : 1);
+    const problema = (s: WebsiteEntry) => (s.state === 'restarting' || serviceStatus(s.state, s).kind === 'down' ? 0 : 1);
     return [...list].sort((a, b) => problema(a) - problema(b));
   }, [all, text, onlyDomains]);
 
@@ -297,17 +294,13 @@ export default function SitesPage() {
       {/* Los números como chips, igual que en Proyectos: se leen de un vistazo y no alargan la descripción. */}
       {sites.data && all.length > 0 && (
         <div className="-mt-2 mb-6 flex flex-wrap items-center gap-1.5">
-          <Chip dot tone={online === all.length ? 'ok' : 'warn'}>
-            <span className="tnum font-semibold text-txt">{online}</span> en línea
-          </Chip>
+          <StatusBadge tone={online === all.length ? 'ok' : 'warn'} label={<><span className="tnum font-semibold text-txt">{online}</span> en línea</>} />
           <Chip icon={<Globe size={11} aria-hidden />}>
             <span className="tnum font-semibold text-txt">{withDomain}</span> con dominio
           </Chip>
           {!sites.data.tls && withDomain > 0 && (
             <Link to="/settings#dominios-tls" title="Configurar el correo electrónico de Let's Encrypt en Ajustes">
-              <Chip tone="warn" icon={<Unlock size={11} aria-hidden />}>
-                TLS sin configurar
-              </Chip>
+              <StatusBadge tone="warn" label="TLS sin configurar" />
             </Link>
           )}
         </div>

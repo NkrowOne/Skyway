@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api';
 import { fmtDateTime, fmtMoney, Tone } from '../../utils';
-import { Button, ConfirmModal, CopyButton, Field, useFlash, useToast } from '../ui';
+import { Button, ConfirmModal, CopyButton, Field, StatusBadge, useFlash, useToast } from '../ui';
 import { Carga, Cuerpo, PieGuardar, Seccion } from './Seccion';
 import { useBorrador } from './useBorrador';
 
@@ -35,20 +35,12 @@ const CLAVE = ['billing-qonto'] as const;
 /** Cómo se lee cada resultado de la conciliación en la lista de ingresos. */
 const RESULTADOS: Record<string, { label: string; tone: Tone }> = {
   cobrada: { label: 'Cobrada', tone: 'ok' },
-  ya_cobrada: { label: 'Ya registrada', tone: 'neutral' },
-  sin_referencia: { label: 'Sin factura', tone: 'neutral' },
+  ya_cobrada: { label: 'Ya registrada', tone: 'ok' },
+  sin_referencia: { label: 'Sin factura', tone: 'warn' },
   importe_distinto: { label: 'Importe distinto', tone: 'err' },
   duplicado: { label: 'Posible duplicado', tone: 'err' },
   anulada: { label: 'Factura anulada', tone: 'err' },
   otra_moneda: { label: 'Otra moneda', tone: 'err' },
-};
-
-const TONO_TEXTO: Record<Tone, string> = {
-  ok: 'text-ok',
-  warn: 'text-warn',
-  err: 'text-err',
-  info: 'text-sub',
-  neutral: 'text-subtle',
 };
 
 /**
@@ -190,9 +182,9 @@ export function AjustesQonto() {
                             {i.ordenante || 'Sin ordenante'} · <span className="text-sub">{i.referencia || 'sin concepto'}</span>
                           </span>
                           <span className="tabular-nums text-txt">{fmtMoney(i.importeCents, i.moneda)}</span>
-                          <span className={TONO_TEXTO[r.tone]}>
-                            {r.label}
-                            {i.facturas ? ` · ${i.facturas}` : ''}
+                          <span className="flex items-center gap-1.5 text-sub">
+                            <StatusBadge size="sm" tone={r.tone} label={r.label} />
+                            {i.facturas}
                           </span>
                         </li>
                       );

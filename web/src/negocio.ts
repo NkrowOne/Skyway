@@ -334,11 +334,19 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
   sent: 'info',
   changes_requested: 'warn',
   accepted: 'ok',
-  // Cerrados: no hay nada que atender, así que no llaman la atención en la lista.
-  rejected: 'neutral',
-  expired: 'neutral',
+  rejected: 'err',
+  // Caducado pide decidir: volver a enviarlo o cerrarlo.
+  expired: 'warn',
   cancelled: 'neutral',
 };
+
+/** El color depende de quién lo lee: lo enviado, para el cliente, está por aprobar. */
+export function estadoPresupuesto(status: QuoteStatus, esAdmin: boolean): { label: string; tone: Tone } {
+  if (!esAdmin && status === 'sent') return { label: 'Por aprobar', tone: 'warn' };
+  if (!esAdmin && status === 'changes_requested') return { label: 'Cambios solicitados', tone: 'info' };
+  if (!esAdmin && status === 'expired') return { label: 'Caducado', tone: 'neutral' };
+  return { label: QUOTE_STATUS_LABEL[status] ?? status, tone: QUOTE_STATUS_TONE[status] ?? 'neutral' };
+}
 
 /** Los mismos estados como filtro de la lista. */
 export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
@@ -374,8 +382,8 @@ export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
 export const REQUEST_STATUS_PLURAL: Record<RequestStatus, string> = { new: 'Nuevas', in_progress: 'En curso', done: 'Resueltas', archived: 'Archivadas' };
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
-  new: 'info',
-  in_progress: 'warn',
+  new: 'warn',
+  in_progress: 'info',
   done: 'ok',
   archived: 'neutral',
 };

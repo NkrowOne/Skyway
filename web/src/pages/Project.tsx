@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError, api, openStream } from '../api';
 import { consultaDominios, useLatch, usePresence } from '../hooks';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { ModuleLogo } from '../components/ModuleIcon';
 import ServiceCard from '../components/ServiceCard';
 import type { ImportReport } from '../components/RailwayImportModal';
@@ -193,26 +193,16 @@ const HealthChips = memo(function HealthChips({
       {/* Verde solo cuando están todos en pie: «3/20 activos» en
           verde decía justo lo contrario de lo que pasaba. Y rojo solo
           si alguno se cayó: parados a mano, en gris. */}
-      <Chip
-        tone={downCount > 0 ? 'err' : runningCount === totalServices ? 'ok' : runningCount === 0 ? 'neutral' : 'warn'}
-        dot
-      >
-        <span><span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos</span>
-      </Chip>
+      <StatusBadge
+        tone={downCount > 0 ? 'err' : runningCount === totalServices ? 'ok' : runningCount === 0 ? 'neutral' : 'warn'} label={<><span><span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos</span></>} />
       {downCount > 0 && (
-        <Chip tone="err" dot>
-          <span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'interrumpido' : 'interrumpidos'}
-        </Chip>
+        <StatusBadge tone="err" label={<><span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'interrumpido' : 'interrumpidos'}</>} />
       )}
       {deployServicesCount > 0 && (
-        <Chip tone="warn" dot pulse>
-          <span className="tnum font-semibold">{deployServicesCount}</span> desplegando
-        </Chip>
+        <StatusBadge tone="info" pulse label={<><span className="tnum font-semibold">{deployServicesCount}</span> desplegando</>} />
       )}
       {alertServicesCount > 0 && (
-        <Chip tone="err" icon={<BellRing size={11} aria-hidden />}>
-          <span className="tnum font-semibold">{alertServicesCount}</span> con alertas
-        </Chip>
+        <StatusBadge tone="err" label={<><span className="tnum font-semibold">{alertServicesCount}</span> con alertas</>} />
       )}
     </div>
   );

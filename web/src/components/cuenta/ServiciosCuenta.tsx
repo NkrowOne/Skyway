@@ -5,13 +5,13 @@ import { Boxes, Clock, FileText, Mail, Sparkles } from 'lucide-react';
 import { api } from '../../api';
 import { importeCuota, ServiciosDeCuenta, usoCorreo, usoDe } from '../../cuenta';
 import { serviciosQueryKey } from '../../lanzamiento';
-import { QUOTE_STATUS_LABEL, QuoteStatus } from '../../negocio';
+import { QuoteStatus, estadoPresupuesto } from '../../negocio';
 import { cx, fmtMb, fmtMoney } from '../../utils';
 import { ErrorState, Section, Skeleton, StatusBadge } from '../ui';
 
 const SUB_ESTADO: Record<ServiciosDeCuenta['subscriptions'][number]['status'], { label: string; tone: 'ok' | 'warn' | 'neutral' }> = {
   active: { label: 'Activa', tone: 'ok' },
-  paused: { label: 'En pausa', tone: 'warn' },
+  paused: { label: 'En pausa', tone: 'neutral' },
   cancelled: { label: 'Cancelada', tone: 'neutral' },
 };
 
@@ -127,7 +127,7 @@ export function ServiciosCuenta({
                   <Linea label="Claves activas" valor={usoDe(d.ai.liveKeys, d.ai.maxKeys)} />
                 </>
               ) : (
-                <p className="text-xs text-subtle">Desactivada.</p>
+                <StatusBadge size="sm" tone="neutral" label="Desactivada" />
               )}
             </Bloque>
 
@@ -170,7 +170,7 @@ export function ServiciosCuenta({
                       ) : (
                         <span className="min-w-0 break-words text-txt">{texto}</span>
                       )}
-                      <span className="shrink-0 text-subtle">{QUOTE_STATUS_LABEL[qt.status as QuoteStatus] ?? qt.status}</span>
+                      <StatusBadge size="sm" className="self-center" {...estadoPresupuesto(qt.status as QuoteStatus, isAdmin)} />
                     </li>
                   );
                 })}

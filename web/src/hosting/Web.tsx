@@ -21,7 +21,7 @@ import { api } from '../api';
 import { dominioPrincipal } from '../dominios';
 import { useRootDomain } from '../hooks';
 import { Deployment, Runtime, Service, SiteState, WebsiteEntry } from '../types';
-import { fmtBytes } from '../utils';
+import { fmtBytes, cx } from '../utils';
 import {
   ArchivoParaSubir,
   esEditable,
@@ -266,6 +266,8 @@ export default function Web() {
     publicada: site.published,
     pendiente: site.pending && !vacia,
     programada: site.scheduled,
+    stoppedAt: service.stopped_at,
+    exitCode: detalle.data.runtime.exitCode,
   });
   const ocupada = !!subida || subiendoZip;
   const porcentaje = subida && subida.bytesTotal > 0 ? Math.round((subida.bytes / subida.bytesTotal) * 100) : 0;
@@ -430,9 +432,9 @@ export default function Web() {
             </Boton>
           </div>
         )}
-        {aviso === 'pausa' && (
-          <div className="mw-aviso flex-wrap">
-            <span className="flex-1">Web en pausa.</span>
+        {(aviso === 'pausa' || aviso === 'caida') && (
+          <div className={cx('mw-aviso flex-wrap', aviso === 'caida' && 'mw-aviso-mal')} role={aviso === 'caida' ? 'alert' : undefined}>
+            <span className="flex-1">{aviso === 'caida' ? 'La web se ha interrumpido.' : 'Web en pausa.'}</span>
             <Boton
               variante="llano"
               onClick={() => {

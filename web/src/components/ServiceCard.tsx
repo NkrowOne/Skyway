@@ -126,7 +126,7 @@ const ServiceCard = memo(function ServiceCard({
            * sale una versión —que es justo cuando más importa— la tarjeta dejaba
            * de decir si el servicio seguía en pie.
            */}
-          {deploy && <Chip size="sm" tone="warn" dot pulse>{DEPLOY_STATUS_LABEL[deploy.status]}</Chip>}
+          {deploy && <StatusBadge size="sm" tone="info" pulse label={DEPLOY_STATUS_LABEL[deploy.status]} />}
           {/*
            * Cambios guardados (variables propias o compartidas, ajustes) que el
            * último despliegue no lleva. Tiene que verse en la rejilla: tras
@@ -134,18 +134,13 @@ const ServiceCard = memo(function ServiceCard({
            * Con un despliegue en marcha sobra: esos cambios ya van en él.
            */}
           {service.pendingChanges && !deploy && (
-            <Chip size="sm" tone="info" dot title="Hay cambios guardados que se aplicarán en el próximo despliegue">
-              Sin desplegar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title="Hay cambios guardados que se aplicarán en el próximo despliegue" label="Sin desplegar" />
           )}
           {/* El skyway.json pide algo que tiene que aprobar alguien (Variables → Integraciones). */}
           {(service.config.integrationsPending?.length ?? 0) > 0 && (
-            <Chip size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`}>
-              Pendiente de aprobar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`} label="Pendiente de aprobar" />
           )}
           <StatusBadge
-            pill
             tone={status.tone}
             label={status.label}
             pulse={status.pulse}

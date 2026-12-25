@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, KeyRound, ScrollText } from 'lucide-react';
 import { api } from '../api';
 import { useMediaQuery } from '../hooks';
-import { Button, Chip, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { Button, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { AuditEntry, SecurityFinding, SecurityReport } from '../types';
 import { cx, fmtDateTime, SEVERITY_LABEL, SEVERITY_TONE } from '../utils';
 
@@ -177,24 +177,16 @@ export default function SecurityPage() {
         <div className="min-w-[240px] flex-1">
           <div className="flex flex-wrap gap-2">
             {counts.critical > 0 && (
-              <Chip tone="err">
-                <span className="tnum">{counts.critical}</span> crítico{counts.critical !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="err" label={<><span className="tnum">{counts.critical}</span> crítico{counts.critical !== 1 && 's'}</>} />
             )}
             {counts.warning > 0 && (
-              <Chip tone="warn">
-                <span className="tnum">{counts.warning}</span> advertencia{counts.warning !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="warn" label={<><span className="tnum">{counts.warning}</span> advertencia{counts.warning !== 1 && 's'}</>} />
             )}
             {counts.info > 0 && (
-              <Chip tone="info">
-                <span className="tnum">{counts.info}</span> informativo{counts.info !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="neutral" label={<><span className="tnum">{counts.info}</span> informativo{counts.info !== 1 && 's'}</>} />
             )}
             {findings.length === 0 && (
-              <Chip tone="ok" dot>
-                Sin hallazgos
-              </Chip>
+              <StatusBadge tone="ok" label="Sin hallazgos" />
             )}
           </div>
           <p className="mt-2.5 text-xs text-sub">Cada hallazgo crítico resta 25 puntos y cada advertencia, 10.</p>
@@ -217,7 +209,7 @@ export default function SecurityPage() {
                   )}
                 >
                   <summary className="flex cursor-pointer items-center gap-3">
-                    <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} dot={false} className="font-semibold" />
+                    <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} className="font-semibold" />
                     <span className="min-w-0 flex-1 truncate text-sm font-semibold">{g.base}</span>
                     <span className="tnum ml-auto shrink-0 rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub">
                       {g.items.length} servicios
@@ -267,7 +259,7 @@ export default function SecurityPage() {
                 )}
               >
                 <summary className="flex cursor-pointer items-center gap-3">
-                  <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} dot={false} className="font-semibold" />
+                  <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} className="font-semibold" />
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold">{f.title}</span>
                   {f.projectId && (
                     <Link

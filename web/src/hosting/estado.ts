@@ -1,9 +1,10 @@
 import { ContainerState, DeploymentStatus } from '../types';
+import { serviceStatus } from '../utils';
 
 /**
  * El estado de una web dicho para quien no sabe qué es un contenedor ni un
- * despliegue: cuatro palabras («En línea», «Publicando…», «Sin publicar»,
- * «En pausa») y un aviso cuando hay algo que hacer.
+ * despliegue: pocas palabras («En línea», «Publicando…», «Sin publicar»,
+ * «En pausa», «Con problemas») y un aviso cuando hay algo que hacer.
  */
 
 export type Tono = 'ok' | 'curso' | 'mal' | 'neutro';
@@ -14,7 +15,7 @@ export interface EstadoAmable {
 }
 
 /** Qué hay que decirle a la persona, además del estado. */
-export type AvisoWeb = 'publicando' | 'fallo' | 'cambios' | 'pausa' | null;
+export type AvisoWeb = 'publicando' | 'fallo' | 'cambios' | 'pausa' | 'caida' | null;
 
 const EN_CURSO: readonly DeploymentStatus[] = ['queued', 'building', 'deploying'];
 
@@ -26,7 +27,18 @@ const EN_LINEA: EstadoAmable = { texto: 'En línea', tono: 'ok' };
 const PUBLICANDO: EstadoAmable = { texto: 'Publicando…', tono: 'curso' };
 const SIN_PUBLICAR: EstadoAmable = { texto: 'Sin publicar', tono: 'neutro' };
 const EN_PAUSA: EstadoAmable = { texto: 'En pausa', tono: 'neutro' };
-const CON_PROBLEMA: EstadoAmable = { texto: 'No publicada', tono: 'mal' };
+const NO_PUBLICADA: EstadoAmable = { texto: 'No publicada', tono: 'mal' };
+const CON_PROBLEMAS: EstadoAmable = { texto: 'Con problemas', tono: 'mal' };
+
+/**
+ * Se ha caído sola: ni la paró una persona ni terminó sin error. «En pausa» (gris)
+ * es solo para la que se detuvo a propósito. Sin código de salida no se sabe, y no
+ * se afirma que haya fallado.
+ */
+function seHaCaido(state: ContainerState, stoppedAt?: number | null, exitCode?: number | null): boolean {
+  if (state !== 'dead' && exitCode == null) return false;
+  return serviceStatus(state, { stoppedAt, exitCode }).kind === 'down';
+}
 
 /**
  * Estado y aviso de una web. `publicada`: tiene alguna publicación correcta;
@@ -38,6 +50,8 @@ export function estadoDeWeb(datos: {
   publicada: boolean;
   pendiente?: boolean;
   programada?: boolean;
+  stoppedAt?: number | null;
+  exitCode?: number | null;
 }): { estado: EstadoAmable; aviso: AvisoWeb } {
   const enMarcha = datos.state === 'running' || datos.state === 'restarting';
   if (enCurso(datos.ultimo) || datos.programada) {
@@ -46,19 +60,25 @@ export function estadoDeWeb(datos: {
   // El último intento falló y lo subido sigue sin estar en línea.
   const fallo = datos.ultimo === 'failed' && (datos.pendiente ?? true);
   if (enMarcha) return { estado: EN_LINEA, aviso: fallo ? 'fallo' : datos.pendiente ? 'cambios' : null };
-  if (!datos.publicada) return { estado: fallo ? CON_PROBLEMA : SIN_PUBLICAR, aviso: fallo ? 'fallo' : null };
-  if (fallo) return { estado: CON_PROBLEMA, aviso: 'fallo' };
+  if (!datos.publicada) return { estado: fallo ? NO_PUBLICADA : SIN_PUBLICAR, aviso: fallo ? 'fallo' : null };
+  if (fallo) return { estado: NO_PUBLICADA, aviso: 'fallo' };
+  if (seHaCaido(datos.state, datos.stoppedAt, datos.exitCode)) return { estado: CON_PROBLEMAS, aviso: 'caida' };
   return { estado: EN_PAUSA, aviso: 'pausa' };
 }
 
 /** Estado para la lista, con lo poco que trae cada tarjeta. */
-export function estadoDeLista(site: { state: ContainerState; lastDeploy: { status: DeploymentStatus } | null }): EstadoAmable {
+export function estadoDeLista(site: {
+  state: ContainerState;
+  lastDeploy: { status: DeploymentStatus } | null;
+  stoppedAt?: number | null;
+  exitCode?: number | null;
+}): EstadoAmable {
   const ultimo = site.lastDeploy?.status ?? null;
   if (site.state === 'running' || site.state === 'restarting') return EN_LINEA;
   if (enCurso(ultimo)) return PUBLICANDO;
-  if (ultimo === 'failed') return CON_PROBLEMA;
+  if (ultimo === 'failed') return NO_PUBLICADA;
   if (!ultimo || site.state === 'not_created') return SIN_PUBLICAR;
-  return EN_PAUSA;
+  return seHaCaido(site.state, site.stoppedAt, site.exitCode) ? CON_PROBLEMAS : EN_PAUSA;
 }
 
 /** Dirección con la que se abre la web. */

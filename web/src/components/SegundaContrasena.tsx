@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../utils';
 import { ContrasenaParaGuardar, generarContrasena } from './ContrasenaCopias';
-import { Button, Chip, Field, Modal, useToast } from './ui';
+import { Button, Field, Modal, StatusBadge, useToast } from './ui';
 
 export interface EstadoSegundaContrasena {
   /** Contraseñas que abren las copias además de la del servidor; null si aún no se ha comprobado. */
@@ -44,9 +44,7 @@ export function SegundaContrasena({ estado, bloqueo }: { estado: EstadoSegundaCo
         Abre las mismas copias que la primera. Si se pierde una de las dos, la otra sigue sirviendo.
       </p>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-bg px-3.5 py-3">
-        <Chip size="sm" tone={hay ? 'ok' : 'neutral'} dot>
-          {hay ? 'Activada' : estado.otras === 0 ? 'Sin añadir' : 'Sin comprobar'}
-        </Chip>
+        <StatusBadge size="sm" tone={hay ? 'ok' : 'neutral'} label={hay ? 'Activada' : estado.otras === 0 ? 'Sin añadir' : 'Sin comprobar'} />
         {hay && (
           <span className="min-w-0 break-words text-xs text-sub">
             {estado.etiqueta ?? 'Sin etiqueta'}

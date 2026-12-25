@@ -6,7 +6,7 @@ import { CloudflareConfigView, CloudflareDnsRecord, CloudflareTestResult } from 
 import { cx, safeHref, timeAgo } from '../utils';
 import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { Pasos } from './ajustes/Seccion';
-import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
+import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, StatusBadge, useFlash, useToast } from './ui';
 
 /** Cuántas zonas se enseñan antes de resumir el resto. */
 const ZONAS_VISIBLES = 12;
@@ -134,9 +134,7 @@ export default function CloudflareSettings() {
           <span className="flex flex-wrap items-center gap-1.5">
             Token de API de Cloudflare
             {cfg.configured && (
-              <Chip size="sm" tone="ok" dot>
-                Guardado{cfg.hint ? `, termina en ${cfg.hint}` : ''}
-              </Chip>
+              <StatusBadge size="sm" tone="ok" label={<>Guardado{cfg.hint ? `, termina en ${cfg.hint}` : ''}</>} />
             )}
           </span>
         }

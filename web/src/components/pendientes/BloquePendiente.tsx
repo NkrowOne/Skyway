@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
-import { Chip, ErrorState, Skeleton, useToast } from '../ui';
+import { Chip, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
 /** Asuntos que se enseñan de entrada: lo que cabe sin empujar los proyectos fuera de la pantalla. */
@@ -33,9 +33,7 @@ function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
             {p.gravedad === 'urgente' && (
-              <Chip size="sm" tone="err">
-                Urgente
-              </Chip>
+              <StatusBadge size="sm" tone="err" label="Urgente" />
             )}
           </p>
           <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
@@ -67,7 +65,7 @@ function Paso({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 break-words text-sm font-medium text-txt">{p.titulo}</span>
             {p.tipo === 'automatizacion' && <Chip size="sm">Recomendado</Chip>}
-            {p.omitido && <Chip size="sm">Omitido</Chip>}
+            {p.omitido && <StatusBadge tone="neutral" size="sm" label="Omitido" />}
           </p>
           <p className="mt-0.5 break-words text-xs leading-relaxed text-sub">{p.detalle}</p>
         </div>
@@ -163,19 +161,13 @@ export function BloquePendiente() {
           Pendiente
         </h2>
         {textos?.urgentes && (
-          <Chip tone="err" dot>
-            {textos.urgentes}
-          </Chip>
+          <StatusBadge tone="err" label={textos.urgentes} />
         )}
         {textos?.atencion && (
-          <Chip tone="warn" dot>
-            {textos.atencion}
-          </Chip>
+          <StatusBadge tone="warn" label={textos.atencion} />
         )}
         {alDia && (
-          <Chip tone="ok" icon={<CheckCircle2 size={11} />}>
-            Sin pendientes
-          </Chip>
+          <StatusBadge tone="ok" label="Sin pendientes" />
         )}
       </header>
 

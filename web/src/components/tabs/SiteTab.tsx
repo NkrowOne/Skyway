@@ -323,7 +323,7 @@ export default function SiteTab({
       >
         <span className="flex min-w-0 flex-1 items-start gap-2.5">
           {publicando ? (
-            <Loader2 size={15} className="mt-px shrink-0 animate-spin text-warn" aria-hidden />
+            <Loader2 size={15} className="mt-px shrink-0 animate-spin text-info" aria-hidden />
           ) : fallida ? (
             <TriangleAlert size={15} className="mt-px shrink-0 text-err" aria-hidden />
           ) : site.pending ? (

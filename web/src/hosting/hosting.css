@@ -363,31 +363,28 @@ body.mw-body {
   white-space: nowrap;
 }
 
-.mw-estado i {
-  width: 7px;
-  height: 7px;
+.mw-estado svg {
   flex-shrink: 0;
-  border-radius: 50%;
-  background: currentColor;
 }
 
+/* Los colores de estado son los de la escala única (Diseño, 25-12). */
 .mw-estado-ok {
-  background: var(--mw-hoja-bg);
-  color: var(--mw-hoja);
+  background: #e3f3ea;
+  color: #0a6e44;
 }
 
 .mw-estado-curso {
-  background: var(--mw-ambar-bg);
-  color: var(--mw-ambar);
+  background: #e4edfb;
+  color: #1f4fa3;
 }
 
-.mw-estado-curso i {
+.mw-estado-curso svg {
   animation: mw-late 1.1s ease-in-out infinite;
 }
 
 .mw-estado-mal {
-  background: var(--mw-coral-bg);
-  color: var(--mw-coral);
+  background: #fdeceb;
+  color: #b42318;
 }
 
 @keyframes mw-late {

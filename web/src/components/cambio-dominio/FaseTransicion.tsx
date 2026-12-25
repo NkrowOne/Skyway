@@ -11,7 +11,7 @@ import {
   usosQueCambian,
   WebhookEnRiesgo,
 } from '../../cambioDominio';
-import { Button, Chip, ConfirmModal, useToast } from '../ui';
+import { Button, ConfirmModal, StatusBadge, useToast } from '../ui';
 import { Aviso, Avisos, AvisosWebhooks, Bloque } from './comunes';
 import ServiciosCambio from './ServiciosCambio';
 
@@ -220,9 +220,7 @@ export default function FaseTransicion({
                       <span className="text-sub">{x.ambito === 'project' ? 'Compartida' : x.serviceName}</span>
                       <span className="break-all font-mono text-txt">{x.key}</span>
                       <span className="break-all font-mono text-subtle">{x.usuario}</span>
-                      <Chip tone={x.estado === 'no_entra' ? 'err' : 'warn'} size="sm">
-                        {x.estado === 'no_entra' ? 'No entra' : 'Entra hasta actualizar'}
-                      </Chip>
+                      <StatusBadge tone={x.estado === 'no_entra' ? 'err' : 'warn'} size="sm" label={x.estado === 'no_entra' ? 'No entra' : 'Entra hasta actualizar'} />
                     </li>
                   ))}
                 </ul>

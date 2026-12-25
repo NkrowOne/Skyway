@@ -42,7 +42,7 @@ import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
-import { importesDeCobro } from '../components/contabilidad/contabilidad';
+import { importesDeCobro, venceEnBreve } from '../components/contabilidad/contabilidad';
 // La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
 const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
 const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
@@ -76,7 +76,7 @@ import {
 } from '../types';
 import { SIN_INFORMAR } from '../datosCliente';
 import { cobroDe } from '../lanzamiento';
-import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo } from '../utils';
+import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo, Tone } from '../utils';
 import { EnLinea, MenuFila, descargar } from '../components/listas';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -357,7 +357,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
                 <option value="sin_tope">Sin tope</option>
               </select>
             ) : (
-              <Chip tone={consumo.mode === 'sin_tope' ? 'warn' : 'neutral'}>{MODO_TXT[consumo.mode]}</Chip>
+              <Chip>{MODO_TXT[consumo.mode]}</Chip>
             )}
           </div>
           <p className="mt-1 text-xs text-subtle">
@@ -938,15 +938,20 @@ function UsoTab({ detail }: { detail: Detail }) {
 
 // ---------------- Facturación ----------------
 
-const INV_TONE: Record<string, 'neutral' | 'info' | 'ok'> = {
-  draft: 'neutral',
-  issued: 'info',
-  paid: 'ok',
-  void: 'neutral',
-};
-/** El estado de una factura para quien lo lee: quien la cobra la ve «Cobrada»; el cliente, «Pagada». */
-const estadoDeFactura = (status: string, isAdmin: boolean): string =>
-  ({ draft: 'Borrador', issued: 'Emitida', paid: isAdmin ? 'Cobrada' : 'Pagada', void: 'Anulada' })[status] ?? status;
+/**
+ * El estado de una factura para quien la lee: quien la cobra la ve «Cobrada»; el
+ * cliente, «Pagada» y, mientras falte, «Pendiente de pago».
+ */
+function estadoDeFactura(inv: Invoice, isAdmin: boolean): { label: string; tone: Tone } {
+  if (inv.status === 'draft') return { label: 'Borrador', tone: 'neutral' };
+  if (inv.status === 'void') return { label: 'Anulada', tone: 'neutral' };
+  if (inv.status === 'paid') return { label: isAdmin ? 'Cobrada' : 'Pagada', tone: 'ok' };
+  if (inv.invoice_type === 'rectificativa' && inv.total_cents <= 0) return { label: 'Abono', tone: 'neutral' };
+  if (inv.overdue) return { label: 'Vencida', tone: 'err' };
+  if (isAdmin) return { label: 'Emitida', tone: venceEnBreve(inv.effective_due_at) ? 'warn' : 'info' };
+  if (inv.pending_cents === 0) return { label: 'Sin importe pendiente', tone: 'ok' };
+  return { label: 'Pendiente de pago', tone: 'warn' };
+}
 
 /**
  * Historial de plan por tramos. Explica por qué una factura reparte el mes entre
@@ -1151,7 +1156,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                   <EnLinea
                     datos={[
                       // Un borrador ya lo dice donde iría su número.
-                      inv.number && <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />,
+                      inv.number && <StatusBadge {...estadoDeFactura(inv, isAdmin)} />,
                       `${inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}${periodoDe(inv)}`,
                       // !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y con «> 0» desaparecían de la línea.
                       inv.tax_cents !== 0 && `IVA ${fmtMoney(inv.tax_cents, inv.currency)}`,
@@ -1408,7 +1413,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
             <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
-            <StatusBadge tone={INV_TONE[invoice.status]} label={estadoDeFactura(invoice.status, false)} className="mt-1" />
+            <StatusBadge {...estadoDeFactura(invoice, false)} className="mt-1" />
           </div>
         </div>
 
@@ -1592,7 +1597,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
 
 const SUB_STATUS: Record<Subscription['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  paused: { tone: 'warn', label: 'Pausada' },
+  paused: { tone: 'neutral', label: 'En pausa' },
   cancelled: { tone: 'neutral', label: 'Cancelada' },
 };
 
@@ -1897,7 +1902,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{k.name}</span>
                 <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
-                <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} dot={false} className="text-micro" />
+                <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} size="sm" />
                 {k.project_id && <Chip size="sm" title="Clave de la IA de un proyecto">Proyecto</Chip>}
               </div>
               <p className="mt-0.5 text-xs text-subtle">
