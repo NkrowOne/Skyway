@@ -1,0 +1,416 @@
+/**
+ * Cambio automático de los modelos de IA que retira su proveedor (Eduardo,
+ * 25-12-2026): nadie tiene que quitarlos ni cambiarlos a mano.
+ *
+ * La vigilancia (`aiciclo.ts`) lee cada día qué se retira. Aquí se decide:
+ *
+ * - Si nadie usa el modelo, se deja de ofrecer. Si alguien lo usa, se avisa a su
+ *   cuenta y se cambia 7 días antes de la retirada: queda margen para volver atrás.
+ * - El sustituto es siempre del MISMO proveedor (otro sería otro encargado del
+ *   tratamiento de datos) y cuesta como mucho un `MAX_SUBIDA_PCT` más. Primero, el
+ *   que recomienda el proveedor; si no cabe, el más parecido. Si no hay ninguno, no
+ *   se cambia nada y se avisa a la administración.
+ * - En el gateway basta con apuntarlo: la petición al modelo anterior la atiende el
+ *   nuevo (`modeloVigente`). A un servicio que nombra el modelo en una de sus
+ *   variables se le cambia esa variable y se despliega con la misma imagen; si el
+ *   despliegue falla, la variable vuelve a su valor y sigue la versión en marcha.
+ * - Ningún tope cambia. Una subida de precio no se cobra hasta 30 días después del aviso.
+ */
+import { CambioServicio, guardarSustitucion, modeloVigente, PLAZO_SUBIDA_MS, setSustitucionAutomatica, Sustitucion, sustitucionAutomatica, sustituciones } from './aialias';
+import type { AvisoCiclo } from './aiciclofuentes';
+import type { ModeloVigilado } from './aiciclo';
+import { costPlusPrice, getAllowedModels, setAllowedModels, workspaceBillingMode } from './aigateway';
+import { allowAvailableModels, getAvailableModels, getListUsd, ListPrice } from './aiprices';
+import { AiProvider, getProviderApiKey, modeloEnProveedor, providerOf, providerVendor } from './aiproviders';
+import { fireAlert } from './alerts';
+import { auditSystem } from './audit';
+import { BrandMail, canSendMail, saludoCorreo, sendBrandMail } from './brandmail';
+import { destinatarioDe } from './clientaccounts';
+import {
+  activeDeploymentIdsForServices, appliedConfigRevs, bumpConfigRev, getEnv, getProject, getService, getWorkspace,
+  lastSuccessfulImage, latestDeployment, negocioAll, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
+} from './db';
+import { triggerDeploy } from './deploy/deployer';
+import { imageExists } from './docker/containers';
+import { fechaLargaMadrid } from './fechamadrid';
+import { markManualAction } from './monitor';
+
+const DIA = 86_400_000;
+/** «Un poco más caro» (Eduardo, 25-12-2026): lo máximo que puede subir sin preguntar. */
+export const MAX_SUBIDA_PCT = 25;
+/** Antes de la retirada: si el sustituto falla, el anterior aún responde. */
+const ANTELACION_MS = 7 * DIA;
+/** Los servicios se despliegan de uno en uno y a esta hora (Madrid): sin copias ni actualizaciones en marcha. */
+const HORA_DESDE = 5;
+const HORA_HASTA = 8;
+const horaMadrid = (ms: number): number => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', hourCycle: 'h23' }).format(ms));
+
+/** Variables que nombran el modelo que usa un programa (sin `SKYWAY_WATCHDOG_MODELS`, que solo informa). */
+export const VARIABLES_MODELO = [
+  'OPENAI_MODEL', 'ANTHROPIC_MODEL', 'GEMINI_MODEL', 'GOOGLE_GEMINI_MODEL', 'AI_MODEL', 'SKYWAY_AI_MODEL',
+  'GEMINI_TRANSLATION_MODEL', 'GEMINI_SOCIAL_MODEL', 'GEMINI_VIDEO_MODEL', 'NUBIMIO_CHAT_MODELO',
+];
+
+// ---------- elegir ----------
+
+/** Precio comparable: tres partes de entrada por una de salida, lo habitual en un chat. */
+const precioMedio = (p: ListPrice): number => (3 * p.in + p.out) / 4;
+const variacion = (antes: ListPrice, despues: ListPrice): number => Math.round((precioMedio(despues) / precioMedio(antes) - 1) * 1000) / 10;
+/** La gama dentro de su familia: es lo que dice para qué sirve el modelo. */
+const gama = (m: string): string => /flash-lite|nano|mini|luna|terra|sol|astra|flash|pro|haiku|sonnet|opus|fable/.exec(m)?.[0] ?? '';
+/** Versiones de prueba, de un sector o de una tarea: no son el equivalente de un modelo general. */
+const ESPECIAL = /preview|healthcare|codex|customtools|cyber|latest|mythos|audio|realtime|image|tts/;
+
+export interface Candidatos {
+  tarifas: Record<string, ListPrice>;
+  /** Modelos que se pueden usar hoy: permitidos o disponibles para la clave del operador. */
+  utilizables: Set<string>;
+  /** Modelos que el proveedor retira, ha retirado o sustituye. */
+  salientes: Map<string, AvisoCiclo>;
+}
+
+/** El sustituto de un modelo, de mejor a peor candidato. Pura. */
+export function candidatosDe(aviso: AvisoCiclo, c: Candidatos): { model: string; variacionPct: number | null }[] {
+  const provider = providerOf(aviso.model);
+  const antes = c.tarifas[aviso.model];
+  const vale = (m: string) => m !== aviso.model && providerOf(m) === provider && !!c.tarifas[m] && precioMedio(c.tarifas[m]) > 0 && c.utilizables.has(m) && !c.salientes.has(m);
+  // El recomendado puede retirarse también: se sigue hasta uno que se quede.
+  const oficiales: string[] = [];
+  const cola = [...aviso.reemplazos];
+  const vistos = new Set<string>();
+  while (cola.length && vistos.size < 20) {
+    const m = cola.shift()!;
+    if (vistos.has(m)) continue;
+    vistos.add(m);
+    const sale = c.salientes.get(m);
+    if (sale) cola.push(...sale.reemplazos);
+    else if (vale(m)) oficiales.push(m);
+  }
+  const conVariacion = (m: string) => ({ model: m, variacionPct: antes ? variacion(antes, c.tarifas[m]) : null });
+  // Si el proveedor ya responde con otro, ese es el que se está usando y pagando.
+  if (aviso.estado === 'redirigido') return oficiales.map(conVariacion);
+  // Sin el precio anterior no se puede saber si el nuevo sube: lo decide una persona.
+  if (!antes || precioMedio(antes) <= 0) return [];
+  const cabe = (x: { variacionPct: number | null }) => x.variacionPct !== null && x.variacionPct <= MAX_SUBIDA_PCT;
+  const parecidos = Object.keys(c.tarifas)
+    .filter((m) => vale(m) && !oficiales.includes(m) && !ESPECIAL.test(m))
+    .map(conVariacion)
+    // Mucho más barato es otra categoría de modelo, no un equivalente.
+    .filter((x) => cabe(x) && x.variacionPct! >= -60)
+    .sort((a, b) => Number(gama(b.model) === gama(aviso.model)) - Number(gama(a.model) === gama(aviso.model)) || Math.abs(a.variacionPct!) - Math.abs(b.variacionPct!) || b.model.localeCompare(a.model));
+  return [...oficiales.map(conVariacion).filter(cabe), ...parecidos].slice(0, 5);
+}
+
+/** Cuándo se cambia uno que alguien usa: 7 días antes de la retirada, o ya si ha ocurrido. */
+export function cuandoAplicar(aviso: AvisoCiclo, now: number): number {
+  if (aviso.estado !== 'anunciado' || !aviso.fecha) return now;
+  return Math.max(now, Date.parse(`${aviso.fecha}T00:00:00Z`) - ANTELACION_MS);
+}
+
+// ---------- aviso a las cuentas ----------
+
+const cuentasDe = (m: ModeloVigilado): string[] => [
+  ...new Set([...m.cuentas, ...m.proyectos.map((id) => getProject(id)?.workspace_id)].filter((id): id is string => !!id && !!getWorkspace(id))),
+];
+
+/** Texto del aviso. Pura, para probarla sin correo. */
+export function textoCambioDeModelo(o: {
+  proveedor: string; antes: string; despues: string; aplicarAt: number; retirada: string | null; precio: 'igual' | 'sube' | 'proveedor'; subeDesde: number;
+}): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
+  const precio = {
+    igual: 'El precio que pagas no sube.',
+    sube: `El precio por uso del modelo nuevo es algo mayor. **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, puedes darte de baja de la IA sin coste antes de esa fecha: responde a este correo.`,
+    proveedor: `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`,
+  }[o.precio];
+  return {
+    subject: 'Cambio del modelo de IA de tu servicio',
+    label: 'Inteligencia artificial',
+    preheader: 'El cambio es automático y no tienes que hacer nada.',
+    heading: 'Cambio del modelo de IA',
+    paragraphs: [
+      `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
+      precio,
+      'Si después del cambio notas algo distinto en las respuestas, contesta a este correo y lo revisaremos.',
+    ],
+    details: [
+      { label: 'Modelo actual', value: o.antes },
+      { label: 'Modelo nuevo', value: o.despues },
+      { label: 'Fecha del cambio', value: fechaLargaMadrid(o.aplicarAt) },
+      ...(o.retirada ? [{ label: `Retirada de ${o.proveedor}`, value: fechaLargaMadrid(Date.parse(`${o.retirada}T12:00:00Z`)) }] : []),
+    ],
+  };
+}
+
+/** Avisa a cada cuenta una sola vez. Si un correo falla, se repite al día siguiente. */
+async function avisarCuentas(s: Sustitucion, m: ModeloVigilado, now: number): Promise<void> {
+  if (!s.sustituto || !canSendMail()) return;
+  for (const id of cuentasDe(m)) {
+    if (s.avisadas[id] !== undefined) continue;
+    const ws = getWorkspace(id)!;
+    const destino = destinatarioDe(ws)?.correo;
+    if (!destino) continue;
+    const porGateway = negocioAll<{ incluida: number }>("SELECT incluida FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked'", id);
+    const pagaPorModelo = porGateway.some((k) => !k.incluida) && (s.provider !== 'gemini' || workspaceBillingMode(ws) === 'cost_plus');
+    const precio = porGateway.length === 0 ? 'proveedor' : pagaPorModelo && (s.variacionPct ?? 1) > 0 ? 'sube' : 'igual';
+    const texto = textoCambioDeModelo({ proveedor: providerVendor(s.provider), antes: s.model, despues: s.sustituto, aplicarAt: s.aplicarAt, retirada: s.fecha, precio, subeDesde: now + PLAZO_SUBIDA_MS });
+    const r = await sendBrandMail({
+      ...texto,
+      paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
+      to: destino,
+      kind: 'ai_model_change',
+      workspaceId: id,
+      idempotencyKey: `cambio-modelo:${id}:${s.model}:${s.sustituto}`,
+    });
+    if (!r.ok) continue;
+    s.avisadas[id] = now;
+    // Tras una espera: lo que una persona haya decidido mientras tanto se conserva.
+    const actual = sustituciones()[s.model];
+    if (actual) guardarSustitucion({ ...actual, avisadas: { ...actual.avisadas, [id]: now } });
+  }
+}
+
+// ---------- aplicar ----------
+
+const claveAlerta = (model: string) => `ai:sustitucion:${model}`;
+
+/** Deja de ofrecer el modelo y ofrece su sustituto, con precio. Lanza si no se le puede poner precio. */
+async function cambiarPermitidos(model: string, sustituto: string | null): Promise<void> {
+  if (sustituto && !getAllowedModels().includes(sustituto)) await allowAvailableModels([sustituto]);
+  if (sustituto && !costPlusPrice(sustituto)) throw new Error('El sustituto no tiene precio configurado.');
+  const permitidos = getAllowedModels();
+  if (permitidos.includes(model)) setAllowedModels(permitidos.filter((x) => x !== model));
+}
+
+async function aplicar(s: Sustitucion, now: number): Promise<void> {
+  // Lo que no se ofrecía no estrena un modelo nuevo en la lista: solo cambia quien lo nombra.
+  if (s.permitido || getAllowedModels().includes(s.model)) await cambiarPermitidos(s.model, s.sustituto);
+  const actual = sustituciones()[s.model] ?? s;
+  if (actual.estado === 'deshecha') return;
+  guardarSustitucion({ ...actual, estado: 'aplicada', aplicadaAt: now });
+  auditSystem('ai_model_replaced', s.sustituto ? `${s.model} → ${s.sustituto}` : `${s.model} deja de ofrecerse (sin uso)`, { type: 'system', id: 'ai-gateway' });
+}
+
+/**
+ * Una pasada tras leer las fuentes. Devuelve los modelos ya resueltos, de los
+ * que la vigilancia no tiene que avisar a nadie.
+ */
+export async function sustituirRetirados(
+  modelos: ModeloVigilado[],
+  avisos: AvisoCiclo[],
+  urgente: (a: AvisoCiclo) => boolean,
+  enUso: (m: ModeloVigilado) => boolean,
+  now: number,
+): Promise<Set<string>> {
+  const resueltos = new Set<string>();
+  if (!sustitucionAutomatica()) return resueltos;
+  const salientes = new Map(avisos.filter((a) => a.estado === 'retirado' || a.estado === 'redirigido' || a.estado === 'anunciado').map((a) => [a.model, a]));
+  const c: Candidatos = { tarifas: getListUsd(), salientes, utilizables: new Set([...getAllowedModels(), ...getAvailableModels().filter((m) => m.listed !== false).map((m) => m.model)]) };
+  for (const m of modelos) {
+    const aviso = avisos.find((a) => a.model === m.model);
+    if (!aviso) continue;
+    // Una fecha mínima o un modelo antiguo no son una retirada: cuando se anuncie, se cambiará.
+    if (!salientes.has(m.model)) {
+      resueltos.add(m.model);
+      continue;
+    }
+    if (!urgente(aviso)) continue;
+    let s: Sustitucion | undefined = sustituciones()[m.model];
+    if (s?.estado === 'deshecha') continue;
+    const usado = enUso(m);
+    if (!s || s.estado === 'sin_sustituto') {
+      const elegido = await primeroDisponible(m.provider, candidatosDe(aviso, c));
+      if (elegido === 'sin_respuesta') continue;
+      if (!elegido && usado) {
+        guardarSustitucion({ ...nueva(m, aviso, now), estado: 'sin_sustituto' });
+        continue;
+      }
+      s = { ...nueva(m, aviso, now), sustituto: elegido?.model ?? null, variacionPct: elegido?.variacionPct ?? null, aplicarAt: usado ? cuandoAplicar(aviso, now) : now };
+      guardarSustitucion(s);
+    }
+    // Escrito en el código del programa: no hay variable que cambiar y lo tiene que ver una persona.
+    const conVariable = new Set(serviciosQueNombran(m.model).map((d) => d.serviceId));
+    if (!(m.servicios ?? []).some((id) => !conVariable.has(id))) resueltos.add(m.model);
+    if (usado) await avisarCuentas(s, m, now).catch(() => undefined);
+    try {
+      // Aplicada pero vuelta a permitir a mano: se retira otra vez, porque ya no responde.
+      if (s.estado === 'aplicada') {
+        if (m.permitido) await cambiarPermitidos(s.model, s.sustituto);
+      } else if (now >= s.aplicarAt) await aplicar(s, now);
+      resolveAlertsByDedupe(claveAlerta(m.model));
+    } catch {
+      fireAlert({ severity: 'warning', type: 'ai_lifecycle', title: `No se ha podido cambiar el modelo ${m.model}`, message: 'Falta el precio del modelo nuevo. Se volverá a intentar automáticamente.', dedupeKey: claveAlerta(m.model), repetirTrasMs: 7 * DIA });
+    }
+  }
+  return resueltos;
+}
+
+const nueva = (m: ModeloVigilado, aviso: AvisoCiclo, now: number): Sustitucion => ({
+  model: m.model, provider: m.provider, sustituto: null, estado: 'programada', fecha: aviso.fecha, detectadaAt: now, aplicarAt: now, aplicadaAt: null,
+  variacionPct: null, permitido: m.permitido, avisadas: {}, servicios: [],
+});
+
+/** El primero que la clave del operador puede usar de verdad (consulta la ficha del modelo: no gasta). */
+async function primeroDisponible(p: AiProvider, candidatos: { model: string; variacionPct: number | null }[]) {
+  if (!getProviderApiKey(p)) return candidatos[0] ?? null;
+  for (const c of candidatos) {
+    const hay = await modeloEnProveedor(p, c.model);
+    if (hay === null) return 'sin_respuesta' as const;
+    if (hay) return c;
+  }
+  return null;
+}
+
+// ---------- los servicios que nombran el modelo ----------
+
+type Destino = Pick<CambioServicio, 'serviceId' | 'clave'>;
+
+/** Servicios cuya configuración nombra el modelo. La variable del servicio gana a la del proyecto. */
+function serviciosQueNombran(model: string): Destino[] {
+  const marcas = VARIABLES_MODELO.map(() => '?').join(',');
+  const propias = negocioAll<{ id: string; key: string }>(
+    `SELECT s.id, e.key FROM env_vars e JOIN services s ON s.id = e.service_id WHERE e.key IN (${marcas}) AND TRIM(e.value) = ? AND s.type <> 'database'`, ...VARIABLES_MODELO, model);
+  const compartidas = negocioAll<{ id: string; key: string }>(
+    `SELECT s.id, p.key FROM project_vars p JOIN services s ON s.project_id = p.project_id WHERE p.key IN (${marcas}) AND TRIM(p.value) = ? AND s.type <> 'database'
+      AND NOT EXISTS (SELECT 1 FROM env_vars x WHERE x.service_id = s.id AND x.key = p.key)`, ...VARIABLES_MODELO, model);
+  return [...propias.map((v) => ({ serviceId: v.id, clave: v.key })), ...compartidas.map((v) => ({ serviceId: v.id, clave: v.key }))];
+}
+
+/**
+ * Siempre en el servicio, también si la heredaba del proyecto: cambiar la
+ * compartida dejaría a los demás con cambios sin desplegar. Gana a la compartida.
+ */
+function escribirVariable(d: Destino, valor: string): void {
+  patchEnv(d.serviceId, { [d.clave]: valor }, []);
+  bumpConfigRev([d.serviceId]);
+}
+
+function guardarServicio(model: string, cambio: CambioServicio): void {
+  const s = sustituciones()[model];
+  if (!s) return;
+  guardarSustitucion({ ...s, servicios: [...s.servicios.filter((x) => x.serviceId !== cambio.serviceId || x.clave !== cambio.clave), cambio] });
+}
+
+const alertaServicio = (id: string) => `ai:sustitucion:servicio:${id}`;
+
+function avisarServicio(serviceId: string, model: string, porque: string): void {
+  fireAlert({ severity: 'warning', type: 'ai_lifecycle', serviceId, title: `«${getService(serviceId)?.name ?? serviceId}» sigue con el modelo ${model}`, message: porque,
+    explanation: 'Cambia el modelo en las variables del servicio y despliega.', dedupeKey: alertaServicio(serviceId), repetirTrasMs: 7 * DIA });
+}
+
+/** Quien ya no nombra un modelo retirado (lo ha cambiado una persona) no tiene nada pendiente. */
+function cerrarAvisosResueltos(): void {
+  const abiertos = negocioAll<{ clave: string }>("SELECT dedupe_key AS clave FROM alerts WHERE resolved_at IS NULL AND dedupe_key LIKE 'ai:sustitucion:servicio:%'");
+  if (abiertos.length === 0) return;
+  const siguen = new Set(Object.values(sustituciones()).filter((s) => s.estado === 'aplicada').flatMap((s) => serviciosQueNombran(s.model)).map((d) => alertaServicio(d.serviceId)));
+  for (const { clave } of abiertos) if (!siguen.has(clave)) resolveAlertsByDedupe(clave);
+}
+
+/** Sigue el despliegue en marcha. Devuelve si hay que esperar. */
+function seguirDespliegues(): boolean {
+  let esperando = false;
+  for (const s of Object.values(sustituciones())) {
+    for (const c of s.servicios) {
+      if (c.estado !== 'desplegando') continue;
+      // El último: si alguien ha desplegado después, manda ese, que ya lleva la variable nueva.
+      const dep = latestDeployment(c.serviceId);
+      if (dep && ['queued', 'building', 'deploying'].includes(dep.status)) {
+        esperando = true;
+        continue;
+      }
+      if (dep?.status === 'success') {
+        guardarServicio(s.model, { ...c, estado: 'hecho' });
+        resolveAlertsByDedupe(alertaServicio(c.serviceId));
+        continue;
+      }
+      // La versión anterior sigue en marcha con su variable: se deja como estaba.
+      guardarServicio(s.model, { ...c, estado: 'fallido' });
+      if (!getService(c.serviceId)) continue; // eliminado mientras tanto
+      if (getEnv(c.serviceId)[c.clave] === modeloVigente(s.model)) escribirVariable(c, s.model);
+      avisarServicio(c.serviceId, s.model, 'El despliegue con el modelo nuevo ha fallado y se ha restablecido el anterior.');
+    }
+  }
+  return esperando;
+}
+
+let ocupado = false;
+/** Cada minuto, del planificador: cambia un servicio cada vez. */
+export async function serviciosSustitutosTick(now = Date.now(), existe: (tag: string) => Promise<boolean> = imageExists): Promise<void> {
+  if (ocupado) return;
+  ocupado = true;
+  try {
+    if (seguirDespliegues() || !sustitucionAutomatica()) return;
+    const hora = horaMadrid(now);
+    if (hora < HORA_DESDE || hora >= HORA_HASTA) return;
+    cerrarAvisosResueltos();
+    for (const s of Object.values(sustituciones())) {
+      if (s.estado !== 'aplicada' || !s.sustituto) continue;
+      for (const d of serviciosQueNombran(s.model)) {
+        if (s.servicios.some((x) => x.serviceId === d.serviceId && x.clave === d.clave && x.estado === 'fallido')) continue;
+        if (await cambiarServicio(s, d, existe)) return;
+      }
+    }
+  } finally {
+    ocupado = false;
+  }
+}
+
+/** Devuelve si ha empezado un despliegue: el siguiente servicio espera a que termine. */
+async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string) => Promise<boolean>): Promise<boolean> {
+  const service = getService(d.serviceId)!;
+  // El sustituto puede haberse retirado también: se pone el que responde hoy.
+  const nuevo = modeloVigente(s.model);
+  if (!appliedConfigRevs([service.id]).has(service.id)) return false;
+  if (activeDeploymentIdsForServices([service.id]).length > 0) return false;
+  if (servicesWithPendingChanges([service]).size > 0) {
+    avisarServicio(service.id, s.model, 'Tiene otros cambios sin desplegar y no se ha tocado.');
+    return false;
+  }
+  // Parado a mano: un despliegue lo pondría en marcha. Toma la variable en el próximo.
+  if (service.stopped_at) {
+    escribirVariable(d, nuevo);
+    guardarServicio(s.model, { ...d, despliegue: null, estado: 'hecho' });
+    return false;
+  }
+  const imagen = service.type === 'git' ? lastSuccessfulImage(service.id) : undefined;
+  if (service.type === 'git' && (!imagen || !(await existe(imagen).catch(() => false)))) {
+    avisarServicio(service.id, s.model, 'No se conserva la versión en marcha para desplegarla con el modelo nuevo.');
+    return false;
+  }
+  escribirVariable(d, nuevo);
+  markManualAction(service.id);
+  const dep = triggerDeploy(service.id, 'modelo-ia', imagen ? { imageTag: imagen } : {});
+  guardarServicio(s.model, { ...d, despliegue: dep.id, estado: 'desplegando' });
+  auditSystem('ai_model_replaced', `${service.name}: ${d.clave} ${s.model} → ${nuevo}`, { type: 'service', id: service.id });
+  return true;
+}
+
+/** El proveedor no reconoce el sustituto: las peticiones fallan y lo tiene que ver una persona. */
+export function avisarSustitutoCaido(pedido: string, model: string): void {
+  fireAlert({ severity: 'critical', type: 'ai_lifecycle', title: `El modelo ${model} no responde`, message: `Sustituye a ${pedido} y las peticiones están fallando.`,
+    explanation: 'Deshaz el cambio en «Cambios de modelo» o permite otro modelo.', dedupeKey: `${claveAlerta(pedido)}:caido`, repetirTrasMs: DIA });
+}
+
+// ---------- panel ----------
+
+export function vistaSustituciones() {
+  return {
+    activas: sustitucionAutomatica(),
+    maxSubidaPct: MAX_SUBIDA_PCT,
+    cambios: Object.values(sustituciones())
+      .sort((a, b) => b.detectadaAt - a.detectadaAt)
+      .map(({ avisadas, ...s }) => ({ ...s, cuentasAvisadas: Object.keys(avisadas).length })),
+  };
+}
+
+export { setSustitucionAutomatica };
+
+/** Vuelve al modelo anterior en el gateway; no se repite automáticamente. Las variables ya cambiadas no se tocan. */
+export function deshacerSustitucion(model: string): boolean {
+  const s = Object.hasOwn(sustituciones(), model) ? sustituciones()[model] : undefined;
+  if (!s || s.estado === 'deshecha') return false;
+  guardarSustitucion({ ...s, estado: 'deshecha' });
+  resolveAlertsByDedupe(claveAlerta(model));
+  resolveAlertsByDedupe(`${claveAlerta(model)}:caido`);
+  if (s.permitido && s.estado === 'aplicada' && !getAllowedModels().includes(model)) setAllowedModels([...getAllowedModels(), model]);
+  return true;
+}

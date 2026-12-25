@@ -477,15 +477,15 @@ export async function awaitDeployment(
 const TRIGGER_SIN_CONTENEDOR = 'sin-contenedor';
 
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'modelo-ia', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
- * que tome otras variables (el usuario o la credencial de correo) u otra red
+ * que tome otras variables (el usuario o la credencial de correo, o el modelo de IA) u otra red
  * de borde (`aislamientored.ts`), o porque su contenedor ya no existe: no son una vuelta atrás y el registro no
  * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'modelo-ia', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el

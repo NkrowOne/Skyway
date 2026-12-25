@@ -3,6 +3,7 @@ import { interpretarCiclo, leerFuenteCiclo } from '../src/aiciclofuentes';
 import { cicloIaTick, combinarAvisos, estadoCicloIa, evaluarCiclo, inventarioCiclo, resumenCicloIa } from '../src/aiciclo';
 import { setAllowedModels, setGeminiApiKey } from '../src/aigateway';
 import { setProviderApiKey } from '../src/aiproviders';
+import { setSustitucionAutomatica } from '../src/aialias';
 import { closeDb, createProject, createService, setEnv, setProjectVars, createWorkspaceApiKey, createWorkspaceRow, createUser, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
@@ -31,7 +32,7 @@ describe('fuentes de ciclo de vida',()=>{
     expect(interpretarCiclo('openai',md)?.find(a=>a.model==='gpt-4o-mini-transcribe')).toMatchObject({fecha:'2027-01-20',estado:'anunciado'});
   });
   it('Anthropic no trata un plazo mínimo de un modelo activo como retirada',()=>{
-    expect(interpretarCiclo('anthropic',anthropic)?.filter(a=>a.estado!=='vigente')).toEqual([{model:'claude-opus-4-5-20251101',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']}]);
+    expect(interpretarCiclo('anthropic',anthropic)?.filter(a=>a.estado!=='vigente')).toEqual([{model:'claude-opus-4-5-20251101',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']},{model:'claude-opus-4-5',estado:'anunciado',fecha:'2027-01-22',reemplazos:['claude-opus-5-6']}]);
   });
   it('Gemini distingue redirección, retirada y un mínimo posible',()=>{
     const r=interpretarCiclo('gemini',gemini)!;
@@ -60,7 +61,8 @@ describe('fuentes de ciclo de vida',()=>{
 });
 
 describe('watchdog en base de datos real aislada',()=>{
-  beforeAll(()=>{initDb();}); afterAll(()=>{closeDb();});
+  // El cambio automático se prueba en `aisustitutos.test.ts`; aquí, lo que se avisa cuando no actúa.
+  beforeAll(()=>{initDb(); setSustitucionAutomatica(false);}); afterAll(()=>{closeDb();});
   it('agrupa proyecto y cuenta, ignora historial antiguo y no devuelve secretos',()=>{
     setGeminiApiKey('test-fake-key-not-a-secret'); setAllowedModels(['gemini-2.5-flash']);
     const ws=createWorkspaceRow('Cuenta de prueba');

@@ -20,6 +20,7 @@
  * proveedor con la tarifa en el formato común `ListPrice`. Lo único propio de
  * cada uno es cómo se lee su página y qué catálogo tiene (`FUENTES`).
  */
+import { estaSustituido, sustituciones } from './aialias';
 import { auditSystem } from './audit';
 import { getModelPrice, getSetting, listModelPrices, setModelPrice, setModelPriceExtras, setSetting } from './db';
 import {
@@ -896,6 +897,7 @@ export interface ModeloDisponible {
 export function getAvailableModels(): ModeloDisponible[] {
   const lectura = lecturaGuardada();
   const permitidos = new Set(getAllowedModels());
+  const cambiados = sustituciones();
   const out: ModeloDisponible[] = [];
   for (const provider of AI_PROVIDERS) {
     const f = FUENTES[provider];
@@ -905,7 +907,7 @@ export function getAvailableModels(): ModeloDisponible[] {
     const condicionados = new Set(l?.condicionados ?? []);
     const listados = l?.listados ? new Set(l.listados) : null;
     const ofrecer = (model: string, usd: ListPrice, source: PriceSource, date: string, condicionado: boolean) => {
-      if (permitidos.has(model)) return;
+      if (permitidos.has(model) || estaSustituido(model, cambiados)) return;
       // Un modelo condicionado puede no estar al alcance de esta clave: se ofrece solo si la clave lo lista.
       if (condicionado && !listados?.has(model)) return;
       out.push({ provider, model, usd, source, date, listed: listados ? listados.has(model) : null });
@@ -1095,7 +1097,8 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
   // facturar a ciegas).
   const allowed = getAllowedModels();
   const conTarifa = (m: string) => tarifas[providerOf(m)].byModel.has(m);
-  base.discovered = [...new Set(AI_PROVIDERS.flatMap((p) => listados[p] ?? []))].filter((m) => !allowed.includes(m) && conTarifa(m)).sort();
+  const cambiados = sustituciones();
+  base.discovered = [...new Set(AI_PROVIDERS.flatMap((p) => listados[p] ?? []))].filter((m) => !allowed.includes(m) && conTarifa(m) && !estaSustituido(m, cambiados)).sort();
   if (cfg.autoAllow && base.discovered.length) {
     setAllowedModels([...allowed, ...base.discovered]);
     for (const model of base.discovered) {

@@ -27,7 +27,7 @@ const PESTANA_DEL_SERVICIO: Record<string, string> = {
 };
 
 const POR_TIPO: Record<string, string> = {
-  ai_lifecycle: '/accounting?tab=ia#gateway',
+  ai_lifecycle: '/accounting?tab=ia#cambios-modelo',
   ai_lifecycle_source: '/accounting?tab=ia#gateway',
   resumen_diario: '/settings#correo',
   whatsapp_envio_incierto: '/whatsapp',
