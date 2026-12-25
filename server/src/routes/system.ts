@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import { currentUser, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { pideAprobacion } from '../borradosintoken';
 import { conToken, exigeSesion, sesionOToken } from '../sinsesion';
 import { tapaSecretos, VALOR_TAPADO } from '../valorestapados';
 import { config } from '../config';
@@ -35,7 +36,7 @@ import {
 } from '../sysbackup';
 
 /** Palabra que hay que escribir para eliminar datos sin proyecto. */
-const ORPHAN_CONFIRM_WORD = 'eliminar';
+export const ORPHAN_CONFIRM_WORD = 'eliminar';
 
 /** Tope de cada `docker … prune`: liberar espacio no debería llevar más. */
 const PRUNE_TIMEOUT_MS = 5 * 60_000;
@@ -431,6 +432,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
 
     secured.delete('/api/system/backups/:file', { preHandler: requireAdmin }, async (req, reply) => {
       const { file } = req.params as { file: string };
+      if (pideAprobacion(req, reply, 'borrar_copia_panel')) return reply;
       if (!deleteSystemBackup(file)) return reply.code(404).send({ error: 'Backup no encontrado' });
       audit(req, 'system_backup_deleted', { type: 'system', id: 'skyway-db', detail: file });
       return { ok: true };

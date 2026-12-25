@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { pideAprobacion } from '../borradosintoken';
 import { accessibleProjectRows, assertProjectAccess, assertProjectManage, currentUser, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { rechazarProyectoCortado } from '../cortado';
@@ -246,9 +247,12 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         workspace = getWorkspace(body.workspaceId);
         if (!workspace) return reply.code(400).send({ error: 'Cuenta desconocida' });
       } else if (body.client && body.client.trim()) {
+        // Antes de buscarla: si no existe, buscarla la crea.
+        if (body.client.trim() !== project.client && pideAprobacion(req, reply, 'cuenta_de_proyecto')) return reply;
         workspace = getOrCreateWorkspaceByName(body.client.trim());
       }
       const changingWorkspace = (workspace?.id ?? null) !== project.workspace_id;
+      if (changingWorkspace && pideAprobacion(req, reply, 'cuenta_de_proyecto')) return reply;
       if (workspace && changingWorkspace) {
         const quota = effectiveQuota(workspace, workspacePlan(workspace));
         if (countWorkspaceProjects(workspace.id) >= quota.maxProjects) {
@@ -325,6 +329,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(id);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectManage(req, reply, id)) return reply;
+    if (pideAprobacion(req, reply, 'borrar_proyecto')) return reply;
     if (!confirmsDeletion(confirm, project)) {
       return reply.code(400).send({
         error:

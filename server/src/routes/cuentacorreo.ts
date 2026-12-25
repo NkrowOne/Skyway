@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireManager, requireSession } from '../auth';
 import { audit } from '../audit';
 import { esCuentaPropia } from '../cuentapropia';
+import { pideAprobacion } from '../borradosintoken';
 import { avisarSinSesion, conToken, exigeSesion, sesionOToken } from '../sinsesion';
 import { getPortalSettings } from '../brandmail';
 import {
@@ -186,6 +187,7 @@ export async function cuentaCorreoRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/workspaces/:id/mail/mailboxes/:mailboxId', async (req, reply) => {
     const ws = cuentaParaEscribir(req, reply);
     if (!ws) return reply;
+    if (pideAprobacion(req, reply, 'borrar_buzon')) return reply;
     const body = parse(confirmSchema, req.body, reply);
     if (!body) return reply;
     const r = await eliminarBuzon(ws, mbId(req), body.confirm);

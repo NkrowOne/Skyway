@@ -43,7 +43,7 @@ function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
   throw err;
 }
 
-function correoDeCuenta(workspaceId: string): string | null {
+export function correoDeCuenta(workspaceId: string): string | null {
   const owner = listWorkspaceUsers(workspaceId).find((u) => u.role === 'owner');
   const email = owner?.email || getWorkspace(workspaceId)?.billing_email || '';
   return EMAIL_RE.test(email) ? email : null;

@@ -6,6 +6,7 @@ import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
+import { crearEsquemaAprobaciones } from './aprobacionesesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
@@ -1300,6 +1301,8 @@ export function initDb(): void {
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
   crearEsquemaCorreosPreparados(db);
+  // Lo que espera el «sí» de una persona (esquema en `aprobacionesesquema.ts`).
+  crearEsquemaAprobaciones(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
@@ -6225,6 +6228,8 @@ function ensureProvisionSchema(): void {
   // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
   ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  // A quién confirmó una persona dar acceso al enviarlo (`accesoConfirmado`, quotes.ts).
+  ensureColumn('quotes', 'acceso_confirmado', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (
       id TEXT PRIMARY KEY,

@@ -52,6 +52,7 @@ import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
 import { getRequest, solicitudDelCorreo } from './requests';
+import { algunaConSoportePrioritario, MARCA_PRIORITARIO } from './soporteprioritario';
 import { reservaDeTexto } from './respuestasia';
 import { CredencialesJmap, Respuesta, descargarJmap, direccionDe, dmarcCorrecto, llamarJmap, quitarCita, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway, esBuzonPropio } from './respuestasmailway';
@@ -812,9 +813,10 @@ export function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick
 }
 
 /** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
-function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'solicitud_id'>>): void {
+function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'> & Partial<Pick<FilaRespuesta, 'solicitud_id' | 'cuentas'>>): void {
   const { titulo, mensaje } = textoAviso(f);
-  insertAlert({ severity: 'info', type: 'captacion_respuesta', title: titulo, message: mensaje, dedupe_key: claveAviso(f) });
+  const marca = algunaConSoportePrioritario(f.cuentas ?? null) ? MARCA_PRIORITARIO : '';
+  insertAlert({ severity: 'info', type: 'captacion_respuesta', title: `${marca}${titulo}`, message: mensaje, dedupe_key: claveAviso(f) });
 }
 
 /** Si la IA no ha podido leer un mensaje en este tiempo, se avisa sin decir qué quiere. */
@@ -850,7 +852,7 @@ export async function avisarNuevas(ahora: number): Promise<void> {
     familia: 'respuestas',
     ids: filas.map((f) => f.id),
     correo: {
-      subject: titulo,
+      subject: `${filas.some((f) => algunaConSoportePrioritario(f.cuentas)) ? MARCA_PRIORITARIO : ''}${titulo}`,
       heading: titulo,
       label: 'Respuesta',
       preheader: mensaje,
@@ -1047,7 +1049,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
     de && !nuestra && !c.automatico ? cuentasDe(de) : null,
   );
   if (solicitud && nuevas > 0) anotarFotografias(solicitud, c.imagenes.length);
-  if (!cerrada) avisar({ uso, slug, solicitud_id: solicitud });
+  if (!cerrada) avisar({ uso, slug, solicitud_id: solicitud, cuentas: de && !nuestra && !c.automatico ? cuentasDe(de) : null });
 }
 
 /** Un aviso interno de Skyway o una devolución reconocida nacen atendidos: sin alerta, sin mirar si piden datos y sin IA. */

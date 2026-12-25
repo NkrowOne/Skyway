@@ -22,6 +22,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   correo_incidencia: 'Incidencia del correo',
   ia_interna: 'IA interna',
   ia_sin_sesion: 'IA activada o cambiada por un agente',
+  por_aprobar: 'Por aprobar',
   cambio_sin_sesion: 'Ajuste cambiado por un agente',
   ai_lifecycle: 'Cambio en un modelo de IA',
   ai_lifecycle_source: 'Retiradas de IA sin comprobar',
