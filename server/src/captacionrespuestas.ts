@@ -51,6 +51,7 @@ import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
+import { datosDelInforme, ParteInforme, partesDelInforme } from './informesabuso';
 import { getRequest, solicitudDelCorreo } from './requests';
 import { algunaConSoportePrioritario, MARCA_PRIORITARIO } from './soporteprioritario';
 import { reservaDeTexto } from './respuestasia';
@@ -259,6 +260,8 @@ export interface Correo {
   para: string[];
   /** Sin recortar, para reconocer los avisos de Skyway. */
   crudo: CorreoCrudo;
+  /** Las partes de un informe de abuso (`informesabuso.ts`); null si no lo es. */
+  informe: ParteInforme[] | null;
 }
 
 const PROPIEDADES = [
@@ -279,6 +282,7 @@ const PROPIEDADES = [
   'header:Auto-Submitted:asText',
   `header:${CABECERA_AVISO}:asText`,
   'header:Precedence:asText',
+  'header:Content-Type:asText',
   'header:X-Autoreply:asText',
   'header:X-Autorespond:asText',
   'inReplyTo',
@@ -353,6 +357,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     references: ids(e.references).slice(-20),
     enRespuestaA: ids(e.inReplyTo).slice(-5),
     crudo: crudoDeJmap(e),
+    informe: partesDelInforme(e),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
 }
@@ -397,18 +402,15 @@ function credencialesDe(a: AjusteBuzon): CredencialesJmap {
   return { sessionUrl: a.sessionUrl, usuario: a.usuario, clave };
 }
 
-/** Correos de la bandeja de entrada recibidos desde `desde`, del más antiguo al más reciente. */
-export async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
-  const c = credencialesDe(a);
-  const inbox = (await leer(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
-  if (typeof inbox !== 'string') throw new Error('No se encuentra la bandeja de entrada del buzón.');
+/** Lo recibido desde `desde` en una carpeta, del más antiguo al más reciente. */
+async function correosDeCarpeta(c: CredencialesJmap, carpeta: string, desde: number): Promise<Correo[]> {
   const out: Correo[] = [];
   for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
     const r = await leer(c, [
       [
         'Email/query',
         {
-          filter: { inMailbox: inbox, after: new Date(desde).toISOString().replace(/\.\d+Z$/, 'Z') },
+          filter: { inMailbox: carpeta, after: new Date(desde).toISOString().replace(/\.\d+Z$/, 'Z') },
           sort: [{ property: 'receivedAt', isAscending: true }],
           position: pagina * POR_PAGINA,
           limit: POR_PAGINA,
@@ -422,6 +424,22 @@ export async function correosDesde(a: AjusteBuzon, desde: number): Promise<Corre
     out.push(...lista.map((e) => correoDeJmap(e, c.sessionUrl)));
     if (lista.length < POR_PAGINA) break;
   }
+  return out;
+}
+
+/**
+ * Correos de la bandeja de entrada recibidos desde `desde`, del más antiguo al más reciente. De la carpeta de
+ * no deseados, solo los informes de abuso: llevan copia de nuestro correo y un filtro puede apartarlos allí.
+ */
+export async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
+  const c = credencialesDe(a);
+  const carpeta = async (role: 'inbox' | 'junk') =>
+    (await leer(c, [['Mailbox/query', { filter: { role } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
+  const inbox = await carpeta('inbox');
+  if (typeof inbox !== 'string') throw new Error('No se encuentra la bandeja de entrada del buzón.');
+  const out = await correosDeCarpeta(c, inbox, desde);
+  const junk = await carpeta('junk');
+  if (typeof junk === 'string' && junk !== inbox) out.push(...(await correosDeCarpeta(c, junk, desde)).filter((x) => x.informe));
   return out.sort((x, y) => x.recibidaAt - y.recibidaAt);
 }
 
@@ -963,7 +981,8 @@ export const sinRespuestaPosible = (c: Correo): boolean => c.automatico || (c.ma
  * la revisión de lo ya guardado. Una solicitud de datos de una persona nunca entra.
  */
 function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud: string | null): boolean {
-  if (deAdministracion(c.de)) return false;
+  // Una queja la mira una persona, aunque el informe lo envíe un programa.
+  if (c.informe || deAdministracion(c.de)) return false;
   if (uso === 'captacion' && c.automatico) return true;
   // Sus boletines sí se apartan.
   if (!c.masivo && deProveedor(c.de)) return false;
@@ -976,9 +995,41 @@ function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud
   return c.lista || (uso === 'captacion' && !slug && !NOS_NOMBRA.test(enLlano(c)));
 }
 
+/** Ni un informe ni el original que copia pasan de aquí: solo interesan sus cabeceras. */
+const MAX_INFORME = 5 * 1024 * 1024;
+
+const yaApuntado = (uso: UsoBuzon, id: string): boolean => !!negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, id);
+
+/** ¿Se le ha escrito? Un informe de otro negocio no puede ser suyo. */
+function escrito(slug: string): boolean {
+  const o = getCaptacionOportunidad(slug);
+  return !!o && (o.presentada_at !== null || !!negocioGet('SELECT 1 AS n FROM envio_comercial_permisos WHERE slug = ?', slug));
+}
+
+/**
+ * Alguien ha marcado un correo como no deseado: se detiene el envío y, si el informe permite saber de qué
+ * negocio es, queda de baja. Devuelve el negocio. Si la descarga falla, lanza: la pasada siguiente lo repite.
+ */
+async function atenderInforme(uso: UsoBuzon, c: Correo, partes: ParteInforme[]): Promise<string | null> {
+  // La parada, antes de descargar nada.
+  vigilarCorreo(uso, c, false);
+  const textos: string[] = [];
+  for (const p of partes) textos.push((await descargarAdjunto(uso, p.blobId, MAX_INFORME))?.toString('utf8') ?? '');
+  const { referencia, correos } = datosDelInforme(textos);
+  // «…-2» puede ser el segundo intento o el final del nombre del negocio: primero, tal cual.
+  const slug =
+    (referencia ? [referencia, referencia.replace(/-\d+$/, '')].find(escrito) : undefined) ??
+    correos.map(oportunidadDe).find((s): s is string => s !== null && escrito(s)) ??
+    null;
+  if (!slug) return null;
+  registrarBajaDe(slug, null);
+  auditSystem('captacion_baja', 'queja al proveedor de correo (informe de abuso)', { type: 'captacion_baja', id: slug });
+  return slug;
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
-  if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>, delInforme: string | null = null): void {
+  if (yaApuntado(uso, c.id)) return;
   if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
@@ -987,7 +1038,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
   if (uso !== 'captacion' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
   let tipo: TipoRespuesta = 'soporte';
-  let slug: string | null = null;
+  let slug: string | null = delInforme;
   const solicitud = !nuestra && !c.automatico ? solicitudDelCorreo(c) : null;
   const de = normalizarCorreo(c.de);
   if (uso === 'captacion') {
@@ -1151,7 +1202,8 @@ async function leerBuzones(now: number): Promise<void> {
         await apartarAutomaticos(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) {
-          tratar(uso, c, enCaptacion);
+          const delInforme = c.informe && !yaApuntado(uso, c.id) ? await atenderInforme(uso, c, c.informe) : null;
+          tratar(uso, c, enCaptacion, delInforme);
           if (!c.messageId) continue;
           if (uso === 'captacion') enCaptacion.set(c.messageId, c.id);
           // El mismo mensaje está en el general, donde lo lee una persona: no se avisa de él. Se comprueba que haya

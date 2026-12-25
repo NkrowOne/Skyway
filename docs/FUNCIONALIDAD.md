@@ -4129,6 +4129,11 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
 - Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
   pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
+- De la carpeta de no deseados solo se leen los informes de abuso (ARF, RFC 5965), que
+  envía el proveedor cuando alguien marca un correo (Microsoft: JMRP, a `abuse@`). Un
+  informe detiene el envío y queda pendiente. Si nombra a un negocio al que se ha
+  escrito (`X-Envio-Ref`, que pone el servidor de envío y Microsoft conserva, o la
+  dirección cuando el proveedor la da), ese negocio queda de baja (`informesabuso.ts`).
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
@@ -4277,6 +4282,8 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
   saludo, ni las gracias) se registra igual y espera a que se lea, porque puede ser una
   queja sin ninguna palabra conocida (Auditoría, A-34). A soporte también escriben los
   clientes: lo que la IA deja a una persona solo cuenta si es de un negocio con propuesta.
+- Desde el 25-12-2026 los correos a negocios salen solo del servidor aparte (`nuevo`):
+  el tope del principal es cero y su motivo, `solo_aparte`.
 - Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
   (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
   un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no
@@ -4287,7 +4294,7 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 
 | Lo que ocurre | Qué se detiene | Quién lo reanuda |
 |---|---|---|
-| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo; ante la duda, no es el pie) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
+| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo; ante la duda, no es el pie), por su formato (ARF) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
 | Aviso de netcup, el proveedor del servidor principal: lo apunta una persona con su sesión (`causa: 'netcup'`, con `confirmado`) | Todo. **El principal queda cerrado para siempre** a los correos a negocios (Legal) | Solo el servidor aparte: una persona, con la conformidad de Legal. No hay ninguna ruta que abra el principal |
 | Un correo de netcup que habla de abuso o de bloqueo, el mismo aviso apuntado por una clave, o uno sobre el servidor aparte | Todo | Una persona, con la conformidad de Legal |
 | Una dirección o el dominio en una lista; un rechazo por reputación, también el de un correo a un cliente; una prueba en correo no deseado; retrasos en dos días de catorce | Todo | Una persona, con la conformidad de Ciberseguridad |
@@ -4297,7 +4304,7 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/envio?comprobar=1` | El estado, las paradas, las listas y, por servidor, si puede enviar, por qué no y cuántos quedan. `comprobar=1` lee y consulta ahora. Sin lo que ha escrito una persona. |
-| `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
+| `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `solo_aparte`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
 | `POST /api/captacion/envio/detener` | `{ causa, detalle?, confirmado? }`; `netcup` sin confirmar, `409 confirmar`; desde una clave, se apunta como `proveedor` y el cierre definitivo lo confirma una persona. Devuelve la `causa` apuntada. La clave de captación, la de los agentes o el panel de Nubimio; 10 por minuto. |
 | `GET /api/captacion-admin/envio` | Lo mismo que la primera, sin comprobar y completo. |
 | `POST /api/captacion-admin/envio/reanudar` | Solo una persona con su sesión: `{ paradas, nota, conformes }`. Levanta las que ha visto; si entretanto llega otra, `409 parada_nueva`. Las que tienen fecha no se acortan. |

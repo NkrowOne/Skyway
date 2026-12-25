@@ -60,12 +60,12 @@ interface Enviado {
   at: number;
 }
 
-/** Cada correo permitido o ya enviado. El que salió sin pedir permiso, por una orden anterior, cuenta en el principal. */
+/** Cada correo permitido o ya enviado. El que salió sin pedir permiso, por una orden anterior, cuenta en el servidor aparte, que es el único que envía. */
 const enviados = (desde: number): Enviado[] =>
   negocioAll<Enviado>(
     `SELECT slug, servidor, proveedor, at FROM envio_comercial_permisos WHERE at >= ?
      UNION ALL
-     SELECT o.slug, 'principal' AS servidor, NULL AS proveedor, o.presentada_at AS at FROM captacion_oportunidades o
+     SELECT o.slug, 'nuevo' AS servidor, NULL AS proveedor, o.presentada_at AS at FROM captacion_oportunidades o
       WHERE o.presentada_at >= ? AND NOT EXISTS (SELECT 1 FROM envio_comercial_permisos p WHERE p.slug = o.slug)
       ORDER BY at ASC`,
     desde,
@@ -253,6 +253,7 @@ function estadoServidores(now: number, para?: string): Record<Servidor, EstadoSe
     if (servidor === 'principal' && principalCerrado()) motivos.push({ code: 'cerrado', texto: 'El servidor principal ya no puede enviar correos a negocios, porque su proveedor envió un aviso.' });
     if (servidor === 'nuevo' && !servidorNuevo()) motivos.push({ code: 'sin_servidor', texto: 'El servidor de correos comerciales no está en marcha.' });
     if (!topes) motivos.push({ code: 'sin_envio', texto: 'Hoy no hay ningún envío previsto en el calendario.' });
+    else if (servidor === 'principal' && !tope!.semana) motivos.push({ code: 'solo_aparte', texto: 'Los correos a negocios salen solo del servidor de correos comerciales.' });
     else if (!caben) motivos.push({ code: 'tope', texto: `Se ha alcanzado el límite: ${enviadosYa.dia} de ${tope!.dia} hoy y ${enviadosYa.semana} de ${tope!.semana} esta semana.` });
     const iguales = para ? suyos.filter((e) => e.dia === hoy && e.proveedor === para).length : 0;
     if (tope && iguales >= maximoPorProveedor(tope.dia)) motivos.push({ code: 'reparto', texto: `Hoy ya ${iguales === 1 ? 'se ha enviado 1 correo' : `se han enviado ${iguales} correos`} al mismo servicio (${para}), el máximo permitido. Envía antes a otros negocios o continúa mañana.` });
