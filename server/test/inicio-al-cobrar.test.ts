@@ -842,3 +842,33 @@ describe('reconciliación', () => {
     expect((await detalle(q.id)).recurringActivatedAt).toBeTruthy();
   });
 });
+
+describe('Integración: moneda incompatible no bloquea la recuperación de cobros válidos',()=>{
+  it('más de 200 discrepancias no ocupan la cola; se anotan sin atribuir cobro',async()=>{
+    const q=await presupuesto();await aceptarPorEnlace(q);
+    const actual=getQuote(q.id)!;
+    const viejo=(actual.accepted_at??Date.now())-DIA;
+    updateInvoice(actual.deposit_invoice_id!,{status:'paid',paid_at:Date.now()});
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+      INSERT INTO workspace_invoices (id,workspace_id,period_start,period_end,status,currency,subtotal_cents,total_cents,paid_at,created_at)
+      SELECT 'int_moneda_inv_'||i,?,i,i,'paid','USD',10,10,?,? FROM n`,actual.workspace_id,viejo,viejo);
+    negocioRun(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+      INSERT INTO quotes (id,number,status,workspace_id,customer_name,title,currency,recurring_start,lines,accepted_at,deposit_invoice_id,created_at,updated_at)
+      SELECT 'int_moneda_quote_'||i,'PRUEBA-MONEDA-'||i,'accepted',?,'Ficticio','Prueba','EUR','on_payment',?,?,'int_moneda_inv_'||i,?,? FROM n`,actual.workspace_id,actual.lines,viejo,viejo,viejo);
+    try{
+      await quotesTick();
+      expect(getQuote(q.id)?.paid_at).not.toBeNull();
+      expect(iniciado(q.id)).toEqual({subs:2,jobs:1,planId:plan.id});
+      expect(negocioAll("SELECT id FROM quotes WHERE id LIKE 'int_moneda_quote_%' AND (paid_at IS NOT NULL OR recurring_activated_at IS NOT NULL)")).toHaveLength(0);
+      await quotesTick();
+      const avisos=negocioAll("SELECT id FROM alerts WHERE type='quote_paid_invoice_mismatch' AND message LIKE '%PRUEBA-MONEDA-%' AND resolved_at IS NULL");
+      expect(avisos).toHaveLength(205);
+      await quotesTick();
+      expect(negocioAll("SELECT id FROM alerts WHERE type='quote_paid_invoice_mismatch' AND message LIKE '%PRUEBA-MONEDA-%' AND resolved_at IS NULL")).toHaveLength(205);
+    }finally{
+      negocioRun("DELETE FROM quotes WHERE id LIKE 'int_moneda_quote_%'");
+      negocioRun("DELETE FROM workspace_invoices WHERE id LIKE 'int_moneda_inv_%'");
+    }
+  });
+});
+
