@@ -968,10 +968,10 @@ export async function avisarCliente(docId: string, actor: Actor, correo?: string
     preheader: `${d.titulo}, referencia ${d.referencia}.`,
     paragraphs: [
       saludoCorreo(ws?.contact_name),
-      `El documento **${d.titulo}** está listo para tu firma.`,
+      `El documento **${d.titulo}** está disponible para que lo firmes.`,
       ...(mensaje?.split(/\n\s*\n/) ?? []),
-      `El botón abre el documento para leerlo y firmarlo. Para firmar en línea, recibirás un código en este correo. El enlace es personal y es válido durante ${DIAS_ENLACE_FIRMA} días.`,
-      `También puedes firmar con tu certificado electrónico o en papel y subir el PDF. Para ello, accede a tu Área de clientes con este correo, ${owner.email}, y abre «Documentos».`,
+      `El botón abre el documento para leerlo y firmarlo. Para firmar en línea, recibirás un código en esta misma dirección de correo. El enlace es personal y es válido durante ${DIAS_ENLACE_FIRMA} días.`,
+      `También puedes firmar con tu certificado electrónico o en papel y subir el PDF. Para ello, accede a tu Área de clientes con esta dirección de correo, ${owner.email}, y abre «Documentos».`,
     ],
     details: [
       { label: 'Documento', value: d.titulo },

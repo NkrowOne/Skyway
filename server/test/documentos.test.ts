@@ -196,7 +196,7 @@ describe('firma en línea', () => {
     expect(correo.enviados).toHaveLength(0);
     // El botón abre el documento y el texto dice cómo acceder al Área para las otras formas de firma.
     expect((await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {})).json.avisado).toBe(true);
-    expect(JSON.stringify(ultimo())).toContain('con este correo, ana@cliente.test');
+    expect(JSON.stringify(ultimo())).toContain('con esta dirección de correo, ana@cliente.test');
 
     const ver = await call('GET', `${base()}/${id}`, portal());
     expect(ver.status).toBe(200);
