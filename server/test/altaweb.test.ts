@@ -8,7 +8,7 @@
  * secretos. Registrador, DNS, despliegue y SMTP están simulados: nunca hay red.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const smtp = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; html: string; text: string; replyTo?: string }[] }));
 vi.mock('../src/mailer', async (importOriginal) => {
@@ -50,8 +50,30 @@ vi.mock('../src/registrador', async (importOriginal) => {
       reg.compras.push({ dominio: i.dominio, maxCents: i.maxCents });
       return { registrador: i.dominio.endsWith('.com') ? 'cloudflare' : 'dondominio', referencia: 'ref-1', precioCents: reg.precios.get(i.dominio) ?? 900, zonaId: 'zona-1' };
     },
+    abrirZonaCliente: async (_d: string, i: { zonaId: string | null; anotar: (p: boolean) => void }) => {
+      if (suDns.zonaAjena && !i.zonaId) return null;
+      i.anotar(true);
+      return { id: suDns.zona, nameServers: suDns.nuestros };
+    },
+    comprobarZonaCliente: async () => undefined,
+    eliminarZonaPendiente: async (d: string) => void suDns.eliminadas.push(d),
     obtenerCodigoTraslado: async () => ({ codigo: reg.codigo, motivo: reg.motivoCodigo }),
     panelRegistradorUrl: (d: string) => `https://dash.cloudflare.com/cuenta/${d}`,
+  };
+});
+
+// El DNS que tiene hoy el dominio del cliente: nunca se pregunta de verdad.
+const suDns = vi.hoisted(() => ({ ns: [] as string[], nuestros: ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'], registros: [] as any[], dnssec: false, falla: false, zonaAjena: false, zona: '', eliminadas: [] as string[] }));
+vi.mock('../src/dnspropio', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/dnspropio')>();
+  return {
+    ...real,
+    servidoresActuales: async () => suDns.ns,
+    tieneDnssec: async () => suDns.dnssec,
+    leerRegistros: async () => {
+      if (suDns.falla) throw new real.DnsPropioError('sin respuesta');
+      return suDns.registros;
+    },
   };
 });
 
@@ -95,7 +117,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, cancelarAlta, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { vistaCorreoCuenta } from '../src/cuentacorreo';
 import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
@@ -132,6 +154,9 @@ import { guardarClave, guardarFicha, quitarFicha } from '../src/resenasgoogle';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
+import { guardarSecreto } from '../src/ajustessecretos';
+import { CLOUDFLARE_SETTING } from '../src/cloudflareconfig';
+import { CF_HOST, cf, cloudflareFetch, reiniciarCloudflare, zona } from './cloudflarefake';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -218,7 +243,10 @@ const confirmarAviso = (token: string, body: unknown = AVISO) => call('POST', `/
 beforeAll(async () => {
   initDb();
   configurarLegal();
-  vi.stubGlobal('fetch', vi.fn(fakeFetch));
+  vi.stubGlobal('fetch', vi.fn((u: Parameters<typeof fakeFetch>[0], i?: RequestInit) => {
+    const url = new URL(String(u));
+    return url.host === CF_HOST ? cloudflareFetch(url, i) : fakeFetch(u, i);
+  }));
   adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
@@ -558,6 +586,181 @@ describe('página del dominio (portal)', () => {
     expect(a).toMatchObject({ registrador: null, buzon: `pedidos@${d}` });
     expect(a.buzones_creados).not.toContain('enlace_enc');
     expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
+  });
+
+  describe('con sus servidores DNS en Nubimio', () => {
+    const CF = 'token-de-cloudflare-de-prueba-0002';
+    const TXT = { tipo: 'TXT', valor: 'v=spf1 include:_spf-eu.ionos.com ~all' };
+    const preparar = async (d: string, negocio: string) => {
+      reiniciarCloudflare();
+      const z = zona(d);
+      cf.tokens.set(CF, { kind: 'user', accountId: 'cuenta1', zoneIds: [z.id], status: 'active' });
+      guardarSecreto(CLOUDFLARE_SETTING.token, CF);
+      Object.assign(suDns, {
+        ns: ['ns1045.ui-dns.org'], dnssec: false, falla: false, zonaAjena: false, zona: z.id, eliminadas: [],
+        registros: [{ tipo: 'A', nombre: d, valor: '198.51.100.7' }, { tipo: 'CNAME', nombre: `www.${d}`, valor: d }, { tipo: 'MX', nombre: d, valor: 'mx00.ionos.es', prioridad: 10 }, { ...TXT, nombre: d }],
+      });
+      const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio });
+      const token = tokenDe(email);
+      mw.requireOwnership = true;
+      mw.dnsDelDominio.set(d, {});
+      const r = await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+      mw.requireOwnership = false;
+      return { quoteId, email, workspaceId, token, vista: r.json.alta, enviar: (ruta: string, body: unknown = {}) => call('POST', `/api/portal/altas/${token}/${ruta}`, portal, body) };
+    };
+    afterEach(() => {
+      mw.calls.length = 0;
+      suDns.ns = [];
+      setSetting(CLOUDFLARE_SETTING.token, null);
+    });
+
+    it('copia sus registros, no toca el correo al cambiarlos y lo pasa solo cuando él lo pide', async () => {
+      const d = 'floristeriasol.net';
+      const x = await preparar(d, 'Floristería Sol');
+      expect(x.vista).toMatchObject({ proveedor: 'ionos', maquetaUrl: 'https://panaderia-ruiz.propuestas.example.com', servidores: { nameServers: [], activos: false } });
+
+      const r = await x.enviar('servidores');
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json.alta.servidores).toMatchObject({ nameServers: suDns.nuestros, activos: false, puedePasarCorreo: false });
+      expect(r.json.alta.servidores.copiados).toHaveLength(4);
+      // Hasta que los cambie, la guía sigue a la vista.
+      expect(r.json.alta.registros.length).toBeGreaterThan(0);
+      expect(cf.records.map((c) => c.type).sort()).toEqual(['A', 'CNAME', 'MX', 'TXT']);
+      expect((await call('GET', `/api/portal/accounts/${x.workspaceId}/dominios`, { ...portal, 'x-portal-user': negocioAll<{ id: string }>("SELECT id FROM users WHERE workspace_id = ? AND role = 'owner'", x.workspaceId)[0].id })).json.dominios).toEqual([]);
+
+      // Los cambia: el TXT de la propiedad lo ponemos nosotros y ya no se le piden registros.
+      suDns.ns = [...suDns.nuestros].reverse();
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
+      const prueba = cf.records.filter((c) => c.type === 'TXT' && c.comment === 'Skyway');
+      expect(prueba).toHaveLength(1);
+      expect((await verAlta(x.token)).registros).toEqual([]);
+      mw.dnsDelDominio.set(d, { txt: true });
+
+      // Con los buzones creados, el MX sigue siendo el de antes hasta que confirme.
+      expect((await confirmarAviso(x.token)).status).toBe(200);
+      const b = await x.enviar('buzones', { buzones: ['info'] });
+      expect(b.json.alta).toMatchObject({ fase: 'cambiar', servidores: { activos: true, puedePasarCorreo: true }, registros: [] });
+      expect(cf.records.find((c) => c.type === 'MX')!.content).toBe('mx00.ionos.es');
+      expect(mw.calls.some((c) => c.path.endsWith('/cloudflare/apply'))).toBe(false);
+      const correo = correosA(x.email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
+      expect(correo.text).toContain('Cuando confirmes el cambio');
+      expect(correo.text).not.toContain('mail.example.com');
+      // La web nueva ocupa el sitio de la anterior, que era una copia.
+      expect(cf.records.filter((c) => c.type === 'A' && c.name === d).map((c) => c.content)).toEqual(['203.0.113.10']);
+
+      const c = await x.enviar('correo');
+      expect(c.status, JSON.stringify(c.json)).toBe(200);
+      const aplicado = mw.calls.filter((k) => k.path.endsWith('/cloudflare/apply'));
+      expect(aplicado).toHaveLength(1);
+      expect(aplicado[0].body).toMatchObject({ replaceConflicts: true });
+      expect((await x.enviar('correo')).json.code).toBe('correo_no_disponible');
+
+      dns.ok.add(d);
+      mw.dnsDelDominio.set(d, { txt: true, mx: true });
+      await altasTick(Date.now() + 40 * 60_000);
+      const a = altaDe(x.quoteId);
+      expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+
+      // Ya lo administra desde su Área; el de otra cuenta, no. Un dominio que no registramos no tiene código de traslado.
+      const dueno = { ...portal, 'x-portal-user': negocioAll<{ id: string }>("SELECT id FROM users WHERE workspace_id = ? AND role = 'owner'", x.workspaceId)[0].id };
+      const ruta = `/api/portal/accounts/${x.workspaceId}/dominios`;
+      expect((await call('GET', ruta, dueno)).json.dominios).toMatchObject([{ id: a.id, dominio: d, externo: true }]);
+      expect((await call('GET', `${ruta}/${a.id}/dns`, dueno)).json.registros.length).toBeGreaterThan(0);
+      expect((await call('POST', `${ruta}/${a.id}/codigo-traslado`, dueno, { confirmar: d })).status).toBe(404);
+      const { dominioConDns } = await import('../src/altaservidores');
+      expect(dominioConDns('otra', a.id)).toBeUndefined();
+    });
+
+    it('no da los servidores si no puede copiarlo todo, si tiene DNSSEC, si la zona es de otro o con Cloudflare', async () => {
+      const x = await preparar('talleresnorte.net', 'Talleres Norte');
+      suDns.falla = true;
+      expect((await x.enviar('servidores')).json.code).toBe('dns_sin_respuesta');
+      Object.assign(suDns, { falla: false, dnssec: true });
+      expect((await x.enviar('servidores')).json.code).toBe('dominio_con_dnssec');
+      Object.assign(suDns, { dnssec: false, zonaAjena: true });
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+      expect(cf.records).toEqual([]);
+      expect(altaDe(x.quoteId).servidores).toBeNull();
+      suDns.zonaAjena = false;
+      suDns.ns = ['eva.ns.cloudflare.com'];
+      await altasTick(Date.now() + 20 * 60_000);
+      expect((await verAlta(x.token)).servidores).toBeNull();
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+    });
+
+    it('si corrige el dominio, se olvida todo lo del anterior', async () => {
+      const x = await preparar('barsur.net', 'Bar Sur');
+      expect((await x.enviar('servidores')).status).toBe(200);
+      const r = await x.enviar('propio', { dominio: 'bar-sur.net' });
+      expect(r.json.alta).toMatchObject({ dominio: 'bar-sur.net', servidores: { nameServers: [], copiados: [] } });
+      expect(altaDe(x.quoteId)).toMatchObject({ zona_id: null, servidores: null });
+      expect(suDns.eliminadas).toEqual(['barsur.net']);
+    });
+
+    it('si otra cuenta tiene el dominio o lo ha pedido, ni da los servidores ni pone nada: lo decide una persona', async () => {
+      const d = 'libreriamar.net';
+      const x = await preparar(d, 'Librería Mar');
+      const avisos = () => listWorkspaceAlerts(x.workspaceId).filter((n) => n.title.includes('puede ser de otro'));
+      const registrar = (id: string, ws: string) =>
+        negocioRun("INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 1, 1)", id, d, ws);
+      registrar('dom_ajeno', 'ws_ajena');
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+      expect(altaDe(x.quoteId)).toMatchObject({ zona_id: null, zona_pedida: null });
+      expect(avisos()).toHaveLength(1);
+      negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_ajeno'");
+
+      // Lo pide antes que nadie; cuando apunta aquí, ya lo ha pedido también otra.
+      expect((await x.enviar('servidores')).status).toBe(200);
+      const otra = await contratarYCobrar({ conDominio: false, negocio: 'Librería Mar de verdad' });
+      expect((await call('POST', `/api/portal/altas/${tokenDe(otra.email)}/propio`, portal, { dominio: d })).status).toBe(200);
+      suDns.ns = suDns.nuestros;
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).toBeNull();
+      expect(cf.records.filter((c) => c.comment === 'Skyway')).toEqual([]);
+      negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", otra.quoteId);
+      await altasTick(Date.now() + 40 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
+
+      // Conectado, y después pasa a otra cuenta: deja de administrar su DNS, también si esa se lo lleva.
+      const { dominioConDns, dominiosConDns, servidoresActivos } = await import('../src/altaservidores');
+      const { retirarDeOtrasCuentas } = await import('../src/dominiodeotra');
+      negocioRun("UPDATE altas_web SET mail_domain_id = 'dom_correo' WHERE quote_id = ?", x.quoteId);
+      expect(dominiosConDns(x.workspaceId).map((c) => c.dominio)).toEqual([d]);
+      registrar('dom_vendido', 'ws_ajena');
+      expect(dominiosConDns(x.workspaceId)).toEqual([]);
+      expect(dominioConDns(x.workspaceId, altaDe(x.quoteId).id)).toBeUndefined();
+      expect(servidoresActivos(altaDe(x.quoteId))).toBe(false);
+      retirarDeOtrasCuentas(d, 'ws_ajena');
+      negocioRun("UPDATE registros_dominio SET trasladado_at = 1 WHERE id = 'dom_vendido'");
+      expect(dominiosConDns(x.workspaceId)).toEqual([]);
+      negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_vendido'");
+    });
+
+    it('al cancelar el alta o pedir un dominio nuevo se elimina la zona, salvo que ya la esté utilizando', async () => {
+      const cancelar = async (d: string, ns: string[]) => {
+        const x = await preparar(d, d);
+        expect((await x.enviar('servidores')).status).toBe(200);
+        suDns.ns = ns;
+        cancelarAlta(altaDe(x.quoteId).id);
+        await new Promise((r) => setTimeout(r, 5));
+        return suDns.eliminadas;
+      };
+      expect(await cancelar('cierra.net', ['ns1045.ui-dns.org'])).toEqual(['cierra.net']);
+      expect(await cancelar('yacambiado.net', suDns.nuestros)).toEqual([]);
+    });
+
+    it('un alta no abre zonas sin límite', async () => {
+      const x = await preparar('uno.net', 'Muchos Nombres');
+      mw.requireOwnership = true;
+      for (let i = 0; i < 5; i++) {
+        mw.dnsDelDominio.set(`nombre${i}.net`, {});
+        expect((await x.enviar('servidores')).status).toBe(200);
+        expect((await x.enviar('propio', { dominio: `nombre${i}.net` })).status).toBe(200);
+      }
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+      mw.requireOwnership = false;
+    });
   });
 
   it('dominio propio: el TXT y el MX que dejó publicados otro cliente no demuestran que sea de este', async () => {

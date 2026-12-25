@@ -31,6 +31,8 @@ import {
   reintentarAlta,
   vistaAdmin,
   vistaPortal,
+  cambiarServidores,
+  recibirCorreoAqui,
 } from '../altaweb';
 import { audit } from '../audit';
 import { requireAdmin, requireAuth } from '../auth';
@@ -208,6 +210,19 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
       return enviarError(reply, err);
     }
   });
+
+  // Cambiar los servidores DNS en lugar de añadir los registros, y pasar después el correo (`altaservidores.ts`).
+  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui]] as const) {
+    app.post(`${base}/${ruta}`, { preHandler: limiteAcciones() }, async (req, reply) => {
+      const a = cargar((req.params as { token: string }).token, reply);
+      if (!a) return reply;
+      try {
+        return { alta: vistaPortal(await hacer(a)) };
+      } catch (err) {
+        return enviarError(reply, err);
+      }
+    });
+  }
 
   app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);

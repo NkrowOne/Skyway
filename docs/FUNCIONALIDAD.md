@@ -4927,7 +4927,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
     dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
     administración lo sabe, por si no fuera un traslado. Se sigue preguntando 30
-    días: si vuelve a aparecer, el traslado se anula y continúan los avisos.
+    días: si vuelve a aparecer y es el mismo registro, el traslado se anula y continúan
+    los avisos; si puede haberlo traído otra cuenta, lo decide una persona.
   - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
     periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
     de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.

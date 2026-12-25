@@ -303,6 +303,9 @@ export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
+  hosting: boolean;
+  domains: boolean;
+  transfers: boolean;
 }
 
 export interface PortalKey {

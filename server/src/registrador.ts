@@ -30,6 +30,8 @@ import {
   CfRegistrarError,
   RegistroDs,
   asegurarZonaCf,
+  comprobarActivacionCf,
+  eliminarZonaPendienteCf,
   buscarZonaCf,
   caducidadCf,
   cambiarDnssecCf,
@@ -52,6 +54,8 @@ import {
   dominioEnCuentaDd,
   estaEnCuentaDd,
   registrarDd,
+  trasladableDd,
+  trasladarDd,
   renovacionManualDd,
   nameserversDd,
   ponerNameserversDd,
@@ -842,6 +846,30 @@ export async function buscarEnRegistradores(dominio: string): Promise<DominioEnC
   }
 }
 
+/**
+ * Pide a Dondominio el traslado de un .es del cliente, a su nombre y con sus
+ * servidores DNS actuales. No se repite: si no contesta después de pedirlo, lanza
+ * `en_curso`, porque puede estar hecho. El código no se guarda ni sale en un error.
+ */
+export async function trasladarADondominio(i: { dominio: string; codigo: string; titular: Titular }): Promise<{ costeCents: number | null; referencia: string | null }> {
+  const d = limpiar(i.dominio);
+  if (extensionDe(d) !== 'es' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .es.', 'no_disponible', false);
+  const dd = ddConfigurado();
+  let trasladable: boolean;
+  try {
+    trasladable = await trasladableDd(dd, d);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+  if (!trasladable) throw new RegistradorError('El registrador no admite el traslado de este dominio.', 'no_disponible', false);
+  try {
+    return await trasladarDd(dd, { dominio: d, codigo: i.codigo, titular: aTitularDd(i.titular) });
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha pedido.', 'en_curso', false);
+    throw errorDeProveedor(e);
+  }
+}
+
 /** Dónde se gestiona el dominio en el panel del registrador (para la administración). */
 export function panelRegistradorUrl(dominio: string): string | null {
   const f = fila(limpiar(dominio));
@@ -868,6 +896,42 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<v
   try {
     if (f.registrador === 'cloudflare') await renovacionAutomaticaCf(cfConfigurado(), f.dominio, false);
     else await renovacionManualDd(ddConfigurado(), f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * La zona del dominio propio de un cliente. null: ya había una que no es suya. `pedida` dice que esta alta ya
+ * empezó a crearla y se cortó sin saber si llegó a existir; `anotar` lo guarda antes de crearla y lo quita si
+ * Cloudflare la rechaza. `ajena` dice si esa zona ya es de otra alta u otro dominio.
+ */
+export async function abrirZonaCliente(
+  dominio: string,
+  i: { zonaId: string | null; pedida: boolean; anotar: (pedida: boolean) => void; ajena: (zonaId: string) => boolean },
+): Promise<{ id: string; nameServers: string[] } | null> {
+  const cf = cfConfigurado();
+  try {
+    const ya = await buscarZonaCf(cf, dominio);
+    // Una activa la utiliza alguien: la que se cortó al crearla todavía no la conoce nadie.
+    if (ya && (i.ajena(ya.id) || (ya.id !== i.zonaId && (!i.pedida || ya.activa)))) return null;
+    i.anotar(true);
+    return await asegurarZonaCf(cf, dominio, true);
+  } catch (e) {
+    const err = errorDeProveedor(e);
+    // Con un corte de red puede haberse creado; con un rechazo, la que aparezca después es de otro.
+    if (err.code !== 'red' && !i.zonaId) i.anotar(false);
+    throw err;
+  }
+}
+
+export const comprobarZonaCliente = (zonaId: string): Promise<void> => comprobarActivacionCf(cfConfigurado(), zonaId);
+export const eliminarZonaPendiente = (dominio: string, zonaId: string): Promise<void> => eliminarZonaPendienteCf(cfConfigurado(), dominio, zonaId);
+
+/** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
+export async function renovacionManualDondominio(dominio: string): Promise<void> {
+  try {
+    await renovacionManualDd(ddConfigurado(), limpiar(dominio));
   } catch (e) {
     throw errorDeProveedor(e);
   }

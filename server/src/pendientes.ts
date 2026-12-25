@@ -1646,8 +1646,8 @@ function recogerPuestaEnMarcha(): Borrador[] {
   if (!presupuestos.autoQuoteUpgrades) {
     paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area#presupuestos', 'Activar');
   }
-  if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
-    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, sus claves de IA y su equipo.', '/client-area#autoservicio', 'Activar');
+  if (portal.publicUrl && !Object.values(portal.selfService).some(Boolean)) {
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, su web, sus dominios y su equipo.', '/client-area#autoservicio', 'Activar');
   }
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.

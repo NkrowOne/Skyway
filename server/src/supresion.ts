@@ -528,6 +528,8 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM alojamiento_keys WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM traslados_entrada WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alerts WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM avisos_buzon WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM buzones_cuenta WHERE workspace_id = ?', ws);
@@ -561,7 +563,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
   // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
   negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
