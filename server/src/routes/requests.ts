@@ -6,6 +6,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
+import { pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quotes';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
@@ -15,7 +16,7 @@ import { requirePersona } from './captacion';
 import { ImagenError, leerImagen, vistaImagenes } from '../imagenessolicitud';
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
-import { negocioErrorHandler, parseBody } from './quotes';
+import { exigeDuenoOSesion, negocioErrorHandler, parseBody } from './quotes';
 import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
 import { getProduct, getWorkspace } from '../db';
 import { QuoteLineInput } from '../quotes';
@@ -98,8 +99,9 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     return { request: next };
   });
 
-  app.delete('/api/requests/:id', async (req) => {
+  app.delete('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
+    if (pideAprobacion(req, reply, 'borrar_solicitud')) return reply;
     deleteRequest(r.id);
     audit(req, 'request_deleted', { type: 'request', id: r.id });
     return { ok: true };
@@ -111,6 +113,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     const r = load((req.params as { id: string }).id);
     const existente = r.quoteId ? getQuote(r.quoteId) : null;
     if (existente && existente.status !== 'cancelled') return { quote: quoteAdminView(existente), created: false };
+    exigeDuenoOSesion(req, r.workspaceId);
     const u = currentUser(req);
     const settings = getQuoteSettings();
     // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como

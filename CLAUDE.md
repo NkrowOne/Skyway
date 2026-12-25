@@ -94,6 +94,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
   se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
   Abrir algo más pasa por Ciberseguridad.
+- **Por aprobar** (`aprobaciones.ts`, `aprobacionesacciones.ts`, §7.2.3): lo que exige a una persona lo
+  prepara un token y lo aprueba ella con su sesión. La lista es cerrada, el texto lo escribe Skyway y nunca
+  el agente, y la acción va por la ruta que ya usa el panel. Una acción nueva pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
