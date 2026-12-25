@@ -133,6 +133,7 @@ export function initDb(): void {
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_revoked_browser_sessions_expiry ON revoked_browser_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_revoked_browser_sessions_user ON revoked_browser_sessions(user_id);
     CREATE TABLE IF NOT EXISTS user_projects (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
