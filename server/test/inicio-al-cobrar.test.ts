@@ -468,7 +468,7 @@ describe('recordatorio de pago al cliente', () => {
     await quotesTick(t0 + 3 * DIA + 1000);
     expect(recordatorios(q.id)).toBe(1);
     const [m] = enviadosA(email);
-    expect(String(m.msg.text)).toContain('Activaremos tus servicios en cuanto recibamos el pago.');
+    expect(String(m.msg.text)).toContain('Los servicios comienzan al recibir el pago inicial.');
     expect(String(m.msg.text)).toContain('ES0000000000000000000000');
     expect(String(m.msg.text)).toContain(q.number);
     await quotesTick(t0 + 4 * DIA);

@@ -53,13 +53,15 @@ import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
-import { portalDocumentosRoutes } from './documentos';
+import { portalDocumentosRoutes, portalEnlaceFirmaRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, finDeContrato, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { contratosAutomaticosTick } from '../firmaautomatica';
 import { dominiosConDns } from '../altaservidores';
 import { elegirDnssec } from '../dnssec';
+import { anotarSinOfertas, estadoOfertas, retirarSinOfertas } from '../ofertas';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
+import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen } from '../imagenessolicitud';
 import { portalRequestSummaries, createRequest } from '../requests';
 import { leerGestion } from '../gestioncontrato';
 import { leerCambioWeb } from '../cambiowebportal';
@@ -68,6 +70,7 @@ import {
   QuoteError,
   acceptQuote,
   commentQuote,
+  documentosDelPresupuesto,
   fmtEur,
   getPortalQuoteForWorkspace,
   getQuoteByPublicToken,
@@ -79,6 +82,7 @@ import {
   quotePdf,
   quotePublicUrl,
   rejectQuote,
+  sentContent,
 } from '../quotes';
 import { vistaCliente, vistaPublica } from '../recomendaciones';
 import { claseDeServicio } from '../servicioclase';
@@ -387,6 +391,21 @@ const requestSchema = z.object({
   userId: z.string().max(80).optional(),
 });
 
+const imagenSchema = z
+  .object({ permiso: z.string().min(1).max(200), datos: z.string().min(1).max(MAX_PETICION_IMAGEN).regex(/^[A-Za-z0-9+/]+={0,2}$/) })
+  .strict();
+
+/** Pocas imágenes en memoria a la vez: el sitio se libera al terminar la respuesta o si se corta la conexión. */
+async function turnoDeImagen(_req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
+  const liberar = pedirTurno();
+  if (!liberar) {
+    reply.header('Retry-After', '5');
+    return portalError(reply, 503, 'imagenes_ocupado', 'Se están recibiendo otras imágenes. Vuelve a intentarlo en unos segundos.');
+  }
+  reply.raw.once('finish', liberar);
+  reply.raw.once('close', liberar);
+}
+
 const profileSchema = z
   .object({
     billingEmail: z.union([z.literal(''), z.string().trim().email('El correo electrónico no es válido.').max(200)]).optional(),
@@ -448,6 +467,8 @@ const accessRequestSchema = z.object({
   next: z.string().regex(PORTAL_NEXT).optional().catch(undefined),
 });
 const dnssecSchema = z.object({ activado: z.boolean() }).strict();
+/** Recomendaciones de otros servicios por correo (LSSI, art. 21): el cliente las activa o las desactiva. */
+const ofertasSchema = z.object({ receive: z.boolean() }).strict();
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
 const stripeLinkSchema = z.object({
@@ -615,7 +636,7 @@ function quoteActionRoutes(
     if (!body) return reply;
     try {
       await confirmarLegalConLaWeb();
-      comprobarHuellasVistas(body.legalHashes);
+      comprobarHuellasVistas(body.legalHashes, documentosDelPresupuesto(sentContent(q).lines));
     } catch (err) {
       if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
       throw err;
@@ -785,7 +806,23 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;
       portalAudit(req, 'portal_request_created', { type: 'request', id: r.id, detail: body.kind }, owner?.user ?? null);
     }
-    return { id: r.id, created: r.created };
+    // Una solicitud de web admite imágenes durante una hora: la web las reenvía con este permiso.
+    const conImagenes = !workspaceId && body.kind === 'quote' && !!body.meta?.vistaPrevia;
+    return { id: r.id, created: r.created, ...(conImagenes ? { imagenes: { permiso: permisoImagenes(r.id) } } : {}) };
+  });
+
+  // Logotipo y fotografías de esa solicitud, una por petición. El sitio se reserva antes de leer el cuerpo.
+  app.post('/api/portal/requests/imagenes', { bodyLimit: MAX_PETICION_IMAGEN, onRequest: turnoDeImagen }, async (req, reply) => {
+    const body = parseBody(imagenSchema, req.body, reply);
+    if (!body) return reply;
+    try {
+      const r = await subirImagen(body.permiso, Buffer.from(body.datos, 'base64'));
+      portalAudit(req, 'portal_request_image', { type: 'request', id: r.solicitudId });
+      return reply.code(201).send({ total: r.total });
+    } catch (err) {
+      if (err instanceof ImagenError) return portalError(reply, err.status, err.code, err.message);
+      throw err;
+    }
   });
 
   // 3.3 Acceso por enlace de correo
@@ -819,6 +856,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   quoteActionRoutes(app, '/api/portal/quotes/by-token/:token', 'client_link', (req) =>
     quoteByToken((req.params as { token: string }).token),
   );
+
+  // Documento por el enlace del aviso de firma (`/firmar` en la web)
+  await portalEnlaceFirmaRoutes(app);
 
   // 3.4 La cuenta del cliente: siempre con X-Portal-User propietario de :ws.
   await app.register(async (cuenta) => {
@@ -889,6 +929,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         },
         // La tarjeta de las renovaciones anuales: cuál es, lo que se autoriza y el próximo cargo avisado.
         autopay: portalAutopay(ws, ahora),
+        // Si recibe recomendaciones de otros servicios por correo (desactivadas mientras no las active).
+        offers: { receive: estadoOfertas(ws).state === 'informado' },
         quotes: portalQuoteSummaries(ws.id).slice(0, 50),
         invoices,
         subscriptions,
@@ -919,6 +961,22 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
 
     // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
     // dio de alta el administrador, o una versión nueva, se acepta aquí.
+    // Activarlas es un consentimiento: la cuenta guarda cuándo y la auditoría, quién y desde qué IP.
+    cuenta.put('/api/portal/accounts/:ws/offers', async (req, reply) => {
+      const body = parseBody(ofertasSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      // Repetir lo que ya está no cambia la fecha.
+      if (!body.receive) anotarSinOfertas(ws.id);
+      else if (estadoOfertas(ws).state !== 'informado') retirarSinOfertas(ws.id);
+      portalAudit(req, 'portal_offers_changed', {
+        type: 'workspace',
+        id: ws.id,
+        detail: body.receive ? 'Recomendaciones por correo activadas' : 'Recomendaciones por correo desactivadas',
+      });
+      return { offers: { receive: estadoOfertas(getWorkspace(ws.id)!).state === 'informado' } };
+    });
+
     cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
 
     cuenta.post('/api/portal/accounts/:ws/legal/accept', async (req, reply) => {

@@ -22,6 +22,7 @@ import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } 
 import { BillingError, enviarFacturasPendientes, generateCycleDraft, issueInvoice, pendingPeriods, programarEnvioFactura } from './routes/billing';
 import {
   deleteInvoice,
+  skippedBillingPeriodEnd,
   getInvoice,
   getWorkspace,
   invoiceExistsForCycle,
@@ -476,6 +477,7 @@ export function renovacionDominioTick(nowMs: number): void {
   const auto = getBillingAutomation();
   if (!auto.autoGenerate) return;
   for (const { ws, cuotas } of cuentasConDominio()) {
+    if (ws.billing_exempt) continue;
     try {
       facturar(ws, auto, 'borrador de la renovación del dominio', () => borradorRenovacionDominio(ws, cuotas, nowMs));
     } catch (err) {
@@ -501,12 +503,20 @@ export function billingCycleTick(now: Date): void {
   if (!auto.autoGenerate) return; // generación automática desactivada por el operador
   for (const ws of listWorkspaces()) {
     try {
-      if (ws.status !== 'active') continue;
+      if (ws.status !== 'active' || ws.billing_exempt) continue;
       // Los periodos pendientes se facturan de UNO EN UNO. Si el ancla se ha
       // quedado varios meses atrás (servidor parado, cuenta suspendida, un ciclo
       // bloqueado por un error de negocio), facturar el hueco entero de una vez
       // cobraría una sola cuota por todos los meses servidos.
       for (const cycle of pendingPeriods(ws, now)) {
+        // El operador eliminó su borrador con «No facturar este periodo».
+        const sinFacturar = skippedBillingPeriodEnd(ws.id, cycle.start);
+        if (sinFacturar !== null) {
+          cerrarAncla(ws.id, { start: cycle.start, end: Math.min(sinFacturar, cycle.end) });
+          // El tramo acaba a mitad del periodo (cambió el día de facturación): el resto se calcula en la pasada siguiente.
+          if (sinFacturar < cycle.end) break;
+          continue;
+        }
         // Idempotencia sobre el ciclo YA CERRADO: un borrador creado a mitad de mes
         // (una previsión del operador) no cuenta como facturado, porque le falta el
         // consumo del resto del periodo. Se sustituye por el definitivo.

@@ -160,6 +160,8 @@ const SEGMENTOS: Record<string, string> = {
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
   'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'aprobaciones', 'visitors', 'redes', ':lote', 'imagenes',
+  // La fecha de un periodo sin facturar: se busca siempre dentro de la cuenta de la ruta.
+  'skipped-periods',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

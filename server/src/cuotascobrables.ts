@@ -53,6 +53,8 @@ export function tieneCuotaMensual(ws: Pick<WorkspaceRow, 'id' | 'plan_id'>): boo
 
 /** `conFacturadas`: también los dominios cuya próxima anualidad ya tiene factura. */
 export function cuotasPorRenovar(ws: WorkspaceRow, nowMs: number, conFacturadas = false): CuotaPorRenovar[] {
+  // Sin facturación no hay renovación que anunciar ni que cobrar.
+  if (ws.billing_exempt) return [];
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   const mensual = tieneCuotaMensual(ws);
   const cuota = !!tarjetaActiva(ws.id)?.cuota;
@@ -143,6 +145,7 @@ export function baseAnualCobrable(ws: WorkspaceRow, nowMs = Date.now(), soloDomi
  * sin cuota mensual en euros, o con una anualidad del plan: esa no se cobra así.
  */
 export function cuotaMensual(ws: WorkspaceRow): Permiso['cuota'] {
+  if (ws.billing_exempt) return null;
   const plan = ws.plan_id ? getPlan(ws.plan_id) : undefined;
   if (plan && (plan.interval === 'yearly' || plan.currency.toUpperCase() !== 'EUR')) return null;
   const descuento = ws.discount_pct ?? plan?.discount_pct ?? 0;

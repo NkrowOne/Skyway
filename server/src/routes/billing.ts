@@ -6,10 +6,15 @@ import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
 import { anotarRebaja, nombreFactura, rebajaDeFactura, rebajaDeRectificativa } from '../avisoprecios';
+import { avisarSinSesion } from '../sinsesion';
 import {
   assignSeriesNumber,
   createInvoice,
   deleteInvoice,
+  skipBillingPeriod,
+  skippedBillingPeriodEnd,
+  listSkippedBillingPeriods,
+  deleteSkippedBillingPeriod,
   getInvoice,
   InvoiceQuoteRef,
   markInvoiceEmailed,
@@ -68,6 +73,7 @@ import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } fro
 import { importe as importeStripe } from '../stripeavisos';
 import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
+import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
 import { Permiso, QuienPermite, apuntarPermiso, enlaceSinGuardar, guardadaAlPagar, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
@@ -451,7 +457,7 @@ function fiscalBlocker(inv: InvoiceRow, profile: BillingProfile, ws: WorkspaceRo
  * salta los que ya tienen factura viva (`invoiceExistsForCycle`) y vuelve a
  * empujar el ancla al pasar por ellos.
  */
-function rewindAnchorIfLast(inv: InvoiceRow): void {
+function rewindAnchorIfLast(inv: Pick<InvoiceRow, 'id' | 'workspace_id' | 'period_start' | 'period_end'>): void {
   const ws = getWorkspace(inv.workspace_id);
   if (!ws || ws.last_billed_period_end == null) return;
   // El ancla solo retrocede: si ya está en el inicio del periodo (o antes), ese
@@ -836,6 +842,28 @@ function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
   };
 }
 
+/** Por qué se deja un periodo sin facturar (lista acordada con Finanzas). */
+const MOTIVOS_SIN_FACTURAR = {
+  mes_regalo: 'Mes de regalo',
+  no_prestado: 'Servicio no prestado o suspendido',
+  error: 'Error o duplicado',
+  personal: 'Cuenta personal, sin precio pactado',
+} as const;
+/** Los que anota Skyway, no se eligen al eliminar un borrador. */
+const MOTIVOS_DE_SKYWAY: Record<string, string> = { sin_facturacion: 'Cuenta marcada «Sin facturación»' };
+const motivoSinFacturar = z.enum(Object.keys(MOTIVOS_SIN_FACTURAR) as [keyof typeof MOTIVOS_SIN_FACTURAR, ...(keyof typeof MOTIVOS_SIN_FACTURAR)[]]);
+
+/** Base que se deja de facturar: la del borrador sin los cargos puntuales, que vuelven a quedar pendientes. */
+function baseSinFacturar(inv: InvoiceRow): number {
+  const sueltos = parseLines(inv.lines).filter((l) => l.chargeId);
+  return inv.subtotal_cents - sueltos.reduce((suma, l) => suma + l.amountCents, 0);
+}
+
+/** Borrador que calcula el ciclo: el único que vuelve a aparecer al eliminarlo. */
+function esBorradorDelCiclo(inv: InvoiceRow): boolean {
+  return inv.status === 'draft' && inv.origin === 'cycle' && inv.invoice_type === 'normal';
+}
+
 function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>, pendiente = pendienteDeFactura(inv)) {
   return {
     id: inv.id,
@@ -864,6 +892,7 @@ function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>, pen
     pending_cents: pendiente,
     lines: parseLines(inv.lines),
     plan_name: inv.plan_name,
+    cycle_draft: esBorradorDelCiclo(inv),
     issuer_snapshot: safeParse<IssuerSnapshot | null>(inv.issuer_snapshot, null),
     client_name: inv.client_name,
     client_tax_id: inv.client_tax_id,
@@ -1021,15 +1050,7 @@ function annualDueInCycle(sinceMs: number, cycle: { start: number; end: number }
   return false;
 }
 
-/**
- * Corte de facturación más reciente YA VENCIDO, anclado al día de facturación.
- * Es el fin del último periodo cerrado.
- */
-export function lastCutoff(billingDay: number, now = new Date()): number {
-  let cut = new Date(now.getFullYear(), now.getMonth(), billingDay);
-  if (cut.getTime() > now.getTime()) cut = new Date(now.getFullYear(), now.getMonth() - 1, billingDay);
-  return cut.getTime();
-}
+export { cycleAnchor, lastCutoff };
 
 /** Próximo corte de facturación (fin del periodo en curso). */
 function nextCutoff(billingDay: number, now = new Date()): number {
@@ -1069,20 +1090,6 @@ export function pendingPeriods(ws: WorkspaceRow, now = new Date()): { start: num
     inicio = fin;
   }
   return periodos;
-}
-
-/**
- * Inicio del periodo a facturar: el ANCLA persistente (fin de lo último
- * facturado). Derivarlo de `billing_day` como se hacía antes refacturaba el tramo
- * solapado al cambiar el día de facturación y perdía el ciclo entero si el
- * servidor estaba caído justo el día de cierre. Sin ancla (cuentas anteriores a
- * la columna) se cae al comportamiento previo.
- */
-export function cycleAnchor(ws: WorkspaceRow, now = new Date()): number {
-  if (ws.last_billed_period_end != null) return ws.last_billed_period_end;
-  const cut = lastCutoff(ws.billing_day, now);
-  const prev = new Date(cut);
-  return new Date(prev.getFullYear(), prev.getMonth() - 1, ws.billing_day).getTime();
 }
 
 /** Periodo EN CURSO del workspace: desde lo último facturado hasta el próximo corte. */
@@ -2253,6 +2260,19 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
             overdue: pendiente > 0 && isOverdue(inv, dias, ahora),
           };
         }),
+      // Periodos que se decidió no facturar: solo para la administración.
+      skipped: esAdmin
+        ? listSkippedBillingPeriods(id).map((p) => ({
+            start: p.period_start,
+            end: p.period_end,
+            reason: p.reason,
+            reason_text: MOTIVOS_SIN_FACTURAR[p.reason as keyof typeof MOTIVOS_SIN_FACTURAR] ?? MOTIVOS_DE_SKYWAY[p.reason] ?? p.reason,
+            base_cents: p.base_cents,
+            currency: p.currency,
+            created_by: p.created_by,
+            created_at: p.created_at,
+          }))
+        : [],
       issuer: getBillingProfile(),
       client: {
         name: ws.name,
@@ -2277,7 +2297,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // periodo pendiente más antiguo, de UNO EN UNO como el tick: facturar de golpe
     // un hueco de varios meses prorrateaba la cuota contra un solo mes nominal y
     // sumaba el consumo de todos en una única línea.
-    const cycle = pendingPeriods(ws)[0] ?? currentCycle(ws);
+    if (ws.billing_exempt) {
+      return reply.code(409).send({ error: 'La cuenta está marcada «Sin facturación». Quita la marca para generar sus facturas.' });
+    }
+    const cycle = pendingPeriods(ws).find((c) => skippedBillingPeriodEnd(id, c.start) === null) ?? currentCycle(ws);
+    if (skippedBillingPeriodEnd(id, cycle.start) !== null) {
+      return reply.code(409).send({ error: 'Este periodo está marcado para no facturarse.' });
+    }
     // Idempotencia: sin esto, dos pulsaciones seguidas crean dos facturas del
     // mismo periodo (con el plan y los cargos duplicados en la segunda).
     if (invoiceExistsForCycle(id, cycle.start)) {
@@ -2550,11 +2576,62 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (inv.status !== 'draft') {
       return reply.code(409).send({ error: 'Solo se pueden eliminar borradores. Una factura emitida debe anularse o rectificarse, nunca eliminarse.' });
     }
-    deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
-    rewindAnchorIfLast(inv);
+    // Un borrador del ciclo se vuelve a calcular salvo que se pida no facturar su periodo.
+    const opciones = z
+      .object({ periodo: z.enum(['recalcular', 'no_facturar']).default('recalcular'), motivo: motivoSinFacturar.optional() })
+      .safeParse(req.query);
+    if (!opciones.success) return reply.code(400).send({ error: 'Opción no válida.' });
+    const { periodo, motivo } = opciones.data;
+    const noFacturar = periodo === 'no_facturar';
+    if (noFacturar) {
+      if (!esBorradorDelCiclo(inv)) return reply.code(400).send({ error: 'Solo un borrador del ciclo tiene un periodo que dejar sin facturar.' });
+      if (!motivo) return reply.code(400).send({ error: 'Indica el motivo por el que no se factura el periodo.' });
+      if (inv.stripe_session_id || inv.paid_at || esCobroConTarjeta(inv)) {
+        return reply.code(409).send({ error: 'Este borrador tiene un cobro en marcha. Anula el cargo antes de dejar el periodo sin facturar.' });
+      }
+    }
+    const base = baseSinFacturar(inv);
+    // De una vez: un borrado sin su marca volvería a calcular el periodo.
+    transaction(() => {
+      deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
+      if (!noFacturar) return rewindAnchorIfLast(inv);
+      skipBillingPeriod({
+        workspace_id: inv.workspace_id,
+        period_start: inv.period_start,
+        period_end: inv.period_end,
+        reason: motivo!,
+        base_cents: base,
+        currency: inv.currency,
+        created_by: req.authActor ?? currentUser(req)?.email ?? 'sin identificar',
+      });
+    });
     audit(req, 'invoice_deleted', { type: 'invoice', id });
-    anotarRebaja(req, nombreFactura(inv), rebajaDeFactura(inv, null), { type: 'invoice', id });
+    if (noFacturar) {
+      const detalle = `${nombreFactura(inv)} · ${diaMadrid(inv.period_start)} a ${diaMadrid(inv.period_end)} · base ${enMoneda(base, inv.currency)} · ${MOTIVOS_SIN_FACTURAR[motivo!]}`;
+      audit(req, 'billing_period_skipped', { type: 'workspace', id: inv.workspace_id, detail: detalle });
+      avisarSinSesion(req, nombreFactura(inv), `periodo: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
+    }
+    const partes = rebajaDeFactura(inv, null);
+    if (noFacturar) partes.push(`periodo sin facturar (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
+    anotarRebaja(req, nombreFactura(inv), partes, { type: 'invoice', id });
     return { ok: true };
+  });
+
+  // Deshace «No facturar este periodo»: el ciclo vuelve a calcular su borrador.
+  app.delete('/api/workspaces/:id/skipped-periods/:start', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, start } = req.params as { id: string; start: string };
+    const fila = getWorkspace(id) ? listSkippedBillingPeriods(id).find((p) => String(p.period_start) === start) : undefined;
+    if (!fila) return reply.code(404).send({ error: 'Periodo no encontrado' });
+    transaction(() => {
+      deleteSkippedBillingPeriod(id, fila.period_start);
+      rewindAnchorIfLast({ id: '', workspace_id: id, period_start: fila.period_start, period_end: fila.period_end });
+    });
+    const tramo = `${diaMadrid(fila.period_start)} a ${diaMadrid(fila.period_end)}`;
+    audit(req, 'billing_period_reopened', { type: 'workspace', id, detail: `${getWorkspace(id)!.name} · ${tramo}` });
+    avisarSinSesion(req, `Facturación de «${getWorkspace(id)!.name}»`, `periodo ${tramo}: no se facturaba → se vuelve a facturar`);
+    // Un trimestre terminado puede estar declarado: antes de emitir, se consulta.
+    const terminado = trimestreFiscal(diaMadrid(fila.period_end - 1)) < trimestreFiscal(diaMadrid(Date.now()));
+    return { ok: true, warning: terminado ? 'El trimestre de este periodo ya ha terminado: consúltalo con Finanzas antes de emitir la factura.' : null };
   });
 
   // Documento PDF de la factura. Lo puede descargar la propia cuenta, no solo el

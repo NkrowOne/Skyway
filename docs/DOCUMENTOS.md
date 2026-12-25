@@ -25,6 +25,18 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
   que puede firmar. Es una **firma electrónica simple** (Reglamento eIDAS, art. 25.1), suficiente para el
   contrato del art. 28.9 del RGPD. El código vale 10 minutos y 5 intentos, para ese documento, esa huella
   y esa persona. Se guarda su HMAC, nunca el código.
+- **En línea, por el enlace del aviso.** El correo «Documento para firmar» lleva un enlace (`/firmar?t=…` en
+  la web) que abre ese documento, sin sesión, para leerlo y firmarlo con el código que llega a la misma
+  dirección (Legal y Ciberseguridad, 25-12-2026). Es la misma firma simple. El secreto son 32 bytes y en la
+  base solo queda su huella (`documento_enlaces`); hay uno por documento, vale 30 días y el aviso siguiente
+  deja sin valor el anterior (solo si el correo sale). Deja de valer al salir de «pendiente», y se borra si
+  cambia el correo de quien firma o si la cuenta se suspende o pide la baja, así que no revive si se deshace.
+  La respuesta es la misma que con un enlace inventado (`404 link_invalid`). Cada enlace admite 10 códigos y
+  20 códigos incorrectos en total: al pasar el tope se borra y se avisa a la administración. El historial
+  dice si la descarga o el código incorrecto llegaron por el enlace. Abrirlo no firma ni envía el código: los antivirus del correo abren los enlaces. No
+  abre nada más de la cuenta, ni permite rechazar ni subir un PDF. La prueba dice que se entró por el enlace
+  y a qué dirección se envió. Rutas: `GET /api/portal/documentos/by-token/:token`, `GET …/original`,
+  `POST …/codigo` y `POST …/firmar`, con la clave de la web y freno por IP y por enlace.
 - **Con certificado o en papel.** El cliente dice cómo lo ha firmado, acepta la declaración de esa vía, sube el
   PDF y una persona lo revisa. Skyway solo
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).

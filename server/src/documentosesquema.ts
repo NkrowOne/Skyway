@@ -35,6 +35,8 @@ const TABLA_FIRMAS = `CREATE TABLE IF NOT EXISTS documento_firmas (
     at INTEGER NOT NULL,
     -- La autorización (firma_autorizaciones) o la aceptación (aceptaciones_legales) en que se apoya.
     prueba_id TEXT,
+    -- Firma por el enlace del aviso: cuándo se envió ese aviso (a la dirección de correo). NULL, con la sesión iniciada.
+    enlace_at INTEGER,
     UNIQUE (documento_id, parte)
   );`;
 
@@ -110,6 +112,18 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
       expira_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_documento_codigos_user ON documento_codigos(user_id);
+    -- El enlace del aviso «Documento para firmar»: uno por documento, para su firmante. Solo su huella.
+    CREATE TABLE IF NOT EXISTS documento_enlaces (
+      documento_id TEXT PRIMARY KEY REFERENCES documentos(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      correo TEXT NOT NULL,
+      huella TEXT NOT NULL UNIQUE,
+      creado_at INTEGER NOT NULL,
+      expira_at INTEGER NOT NULL,
+      -- Tope por enlace: códigos pedidos y códigos erróneos desde él.
+      codigos INTEGER NOT NULL DEFAULT 0,
+      errores INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS documento_eventos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       documento_id TEXT NOT NULL REFERENCES documentos(id) ON DELETE CASCADE,
@@ -200,4 +214,26 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
   // Lo que se escribirá al enviar un borrador: el motivo de los subencargados y el mensaje para el cliente.
   if (!columnas.has('envio_motivo')) db.exec("ALTER TABLE documentos ADD COLUMN envio_motivo TEXT NOT NULL DEFAULT ''");
   if (!columnas.has('envio_mensaje')) db.exec("ALTER TABLE documentos ADD COLUMN envio_mensaje TEXT NOT NULL DEFAULT ''");
+  const deFirmas = new Set((db.pragma('table_info(documento_firmas)') as { name: string }[]).map((c) => c.name));
+  if (!deFirmas.has('enlace_at')) db.exec('ALTER TABLE documento_firmas ADD COLUMN enlace_at INTEGER');
+}
+
+/**
+ * El enlace del aviso se borra, no solo deja de valer, cuando cambia quien firma o su cuenta deja de estar en
+ * marcha: así no revive si después se deshace. Va en disparadores para que valga por cualquier camino que
+ * cambie esos datos. Se llama cuando ya existen las tablas de las bajas.
+ */
+export function crearDisparadoresEnlaceFirma(db: Database.Database): void {
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_persona AFTER UPDATE OF email, role, workspace_id ON users
+      WHEN OLD.email IS NOT NEW.email OR OLD.role IS NOT NEW.role OR OLD.workspace_id IS NOT NEW.workspace_id
+      BEGIN DELETE FROM documento_enlaces WHERE user_id = NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_cuenta AFTER UPDATE OF status ON workspaces
+      WHEN NEW.status IS NOT 'active'
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_baja AFTER INSERT ON contratos_fin
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.workspace_id); END;
+    CREATE TRIGGER IF NOT EXISTS documento_enlaces_baja_prevista AFTER INSERT ON contratos_fin_previsto
+      BEGIN DELETE FROM documento_enlaces WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = NEW.workspace_id); END;
+  `);
 }

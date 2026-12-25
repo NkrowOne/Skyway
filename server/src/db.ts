@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaCobrosRetirados } from './cobroretiradoesquema';
 import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
-import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearDisparadoresEnlaceFirma, crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
@@ -67,7 +67,7 @@ import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
-import { id, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
+import { id, nombreBaseDocker, nombresDockerChocan, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -773,6 +773,24 @@ export function initDb(): void {
   ensureColumn('workspaces', 'dunning_since', 'INTEGER');
   ensureColumn('workspaces', 'last_dunning_action_at', 'INTEGER');
   ensureColumn('workspaces', 'dunning_exempt', 'INTEGER NOT NULL DEFAULT 0');
+  // «Sin facturación» (cuentas propias o personales): no se generan facturas
+  // automáticas. No toca límites ni servicios.
+  ensureColumn('workspaces', 'billing_exempt', 'INTEGER NOT NULL DEFAULT 0');
+  // Periodos que el operador decidió no facturar al eliminar su borrador: sin
+  // esta marca, el ciclo lo volvería a calcular en la pasada siguiente.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_skipped_periods (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      period_start INTEGER NOT NULL,
+      period_end   INTEGER NOT NULL,
+      reason       TEXT NOT NULL,
+      base_cents   INTEGER NOT NULL,
+      currency     TEXT NOT NULL,
+      created_by   TEXT NOT NULL,
+      created_at   INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, period_start)
+    )
+  `);
   // Fecha de contratación del plan actual: ancla el aniversario de las cuotas
   // ANUALES (una cuota anual solo se factura en el ciclo que contiene su
   // aniversario, no en cada ciclo mensual). Se refresca al cambiar de plan, así
@@ -1309,6 +1327,8 @@ export function initDb(): void {
 
   // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
   ensureSupresionesSchema();
+  // El enlace del aviso de firma se borra al cambiar quien firma o la cuenta (necesita las tablas de las bajas).
+  crearDisparadoresEnlaceFirma(db);
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
@@ -2191,6 +2211,9 @@ export function createService(
   identidad: Identidad = { id: id('svc'), created_at: now() },
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
+  if (nombreDockerOcupado(projectId, slug)) {
+    throw Object.assign(new Error('Ya hay un servicio con un nombre equivalente en el servidor. Elige otro nombre.'), { statusCode: 409 });
+  }
   // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
   if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
   const row = { ...identidad, project_id: projectId, name, slug, type, config: cfg };
@@ -2232,12 +2255,25 @@ export function serviceSlugExists(projectId: string, slug: string): boolean {
   return !!stmt('SELECT 1 FROM services WHERE project_id = ? AND slug = ?').get(projectId, slug);
 }
 
+/**
+ * ¿Otro servicio, de cualquier proyecto, usaría ese nombre en Docker? Sin esto, el despliegue de uno
+ * sustituye el contenedor del otro y comparten volumen, aunque sean de cuentas distintas.
+ */
+export function nombreDockerOcupado(projectId: string, slug: string): boolean {
+  const proyecto = getProject(projectId);
+  if (!proyecto) return false;
+  const base = nombreBaseDocker(proyecto.slug, slug);
+  const filas = stmt('SELECT s.project_id AS id, p.slug AS p, s.slug AS s FROM services s JOIN projects p ON p.id = s.project_id')
+    .all() as { id: string; p: string; s: string }[];
+  return filas.some((f) => !(f.id === projectId && f.s === slug) && nombresDockerChocan(base, nombreBaseDocker(f.p, f.s)));
+}
+
 /** Slug libre en el proyecto para un servicio con ese nombre (`web`, `web-2`…). */
 export function uniqueServiceSlug(projectId: string, name: string): string {
   const base = slugify(name);
   let slug = base;
   let i = 2;
-  while (serviceSlugExists(projectId, slug)) slug = `${base}-${i++}`;
+  while (serviceSlugExists(projectId, slug) || nombreDockerOcupado(projectId, slug)) slug = `${base}-${i++}`;
   return slug;
 }
 
@@ -4364,6 +4400,7 @@ export function createWorkspaceRow(name: string, init: WorkspaceInit = {}): Work
     dunning_since: null,
     last_dunning_action_at: null,
     dunning_exempt: 0,
+    billing_exempt: 0,
     ai_suspended: 0,
     notes: init.notes ?? null,
     // Sin modo propio: la cuenta nueva hereda el modo de consumo de su plan.
@@ -4410,7 +4447,7 @@ const WORKSPACE_COLUMNS = new Set([
   'name', 'plan_id', 'cpu_cores', 'memory_mb', 'disk_mb', 'max_projects', 'max_services',
   'max_members', 'modules_override', 'owner_disabled_modules', 'status', 'billing_email',
   'billing_tax_id', 'billing_address', 'billing_country', 'billing_day', 'discount_pct', 'notes',
-  'ai_suspended', 'dunning_stage', 'dunning_since', 'last_dunning_action_at', 'dunning_exempt',
+  'ai_suspended', 'dunning_stage', 'dunning_since', 'last_dunning_action_at', 'dunning_exempt', 'billing_exempt',
   'plan_since', 'last_billed_period_end',
   // Presupuestos y solicitudes: persona de contacto de la cuenta.
   'contact_name', 'contact_phone',
@@ -5151,6 +5188,42 @@ export function openDraftForCycle(workspaceId: string, periodStart: number): Inv
        ORDER BY created_at DESC LIMIT 1`,
     )
     .get(workspaceId, periodStart) as InvoiceRow | undefined;
+}
+
+/** Periodo que se decidió no facturar, con lo que pide Finanzas para justificarlo. */
+export interface SkippedPeriodRow {
+  workspace_id: string;
+  period_start: number;
+  period_end: number;
+  reason: string;
+  /** Base que se deja sin facturar (sin IVA). */
+  base_cents: number;
+  currency: string;
+  created_by: string;
+  created_at: number;
+}
+
+export function skipBillingPeriod(row: Omit<SkippedPeriodRow, 'created_at'>): void {
+  stmt(
+    `INSERT OR REPLACE INTO billing_skipped_periods (workspace_id, period_start, period_end, reason, base_cents, currency, created_by, created_at)
+     VALUES (@workspace_id, @period_start, @period_end, @reason, @base_cents, @currency, @created_by, @created_at)`,
+  ).run({ ...row, created_at: now() });
+}
+
+export function listSkippedBillingPeriods(workspaceId: string): SkippedPeriodRow[] {
+  return stmt('SELECT * FROM billing_skipped_periods WHERE workspace_id = ? ORDER BY period_start ASC').all(workspaceId) as SkippedPeriodRow[];
+}
+
+export function deleteSkippedBillingPeriod(workspaceId: string, periodStart: number): void {
+  stmt('DELETE FROM billing_skipped_periods WHERE workspace_id = ? AND period_start = ?').run(workspaceId, periodStart);
+}
+
+/** ¿El inicio de ese periodo cae en uno que no se factura? Devuelve el fin del tramo sin facturar. */
+export function skippedBillingPeriodEnd(workspaceId: string, periodStart: number): number | null {
+  const row = stmt(
+    'SELECT MAX(period_end) AS fin FROM billing_skipped_periods WHERE workspace_id = ? AND period_start <= ? AND period_end > ?',
+  ).get(workspaceId, periodStart, periodStart) as { fin: number | null };
+  return row.fin;
 }
 
 /** Rectificativas vivas (no anuladas) que corrigen una factura dada. */
@@ -6382,10 +6455,12 @@ function ensureCobroEnCursoSchema(): void {
  * - `workspaces.stripe_customer_id`: el cliente de Stripe de la cuenta (la
  *   transferencia de Stripe lo exige y le da siempre el mismo IBAN).
  * - `quotes.propuesta_slug`: la maqueta que acompaña al presupuesto.
+ * - `quotes.preview_url`: la vista previa de la web, si no es esa maqueta.
  */
 function ensureAltaWebSchema(): void {
   ensureColumn('workspaces', 'stripe_customer_id', 'TEXT');
   ensureColumn('quotes', 'propuesta_slug', 'TEXT');
+  ensureColumn('quotes', 'preview_url', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS altas_web (
       id TEXT PRIMARY KEY,
@@ -7316,6 +7391,8 @@ function ensureAceptacionesLegalesSchema(): void {
   ensureColumn('aceptaciones_legales', 'casilla', "casilla TEXT NOT NULL DEFAULT ''");
   // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
   ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
+  // El documento con sus títulos y párrafos: la copia que va en el correo de aceptación.
+  ensureColumn('textos_legales', 'cuerpo', "cuerpo TEXT NOT NULL DEFAULT ''");
 }
 // ---------- fin de Documentos legales ----------
 // ---------- Exportaciones de los datos de una cuenta ----------

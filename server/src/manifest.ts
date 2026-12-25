@@ -27,15 +27,36 @@ export function reservedManifestVar(name: string): boolean {
   return name === 'PORT' || name.toUpperCase().startsWith('SKYWAY_');
 }
 
-const DB_SOURCES = ['postgres.url', 'redis.url'] as const;
-export type DbSource = (typeof DB_SOURCES)[number];
-const SOURCES = [...DB_SOURCES, 'self.public_url', ...MAIL_ROLES.map((r) => `mail.${r}` as const)] as const;
+/** MySQL también por partes: WordPress y otras aplicaciones de PHP no leen una URL. */
+export const DB_SOURCES = {
+  'postgres.url': { engine: 'postgres', role: 'main' },
+  'redis.url': { engine: 'redis', role: 'main' },
+  'mysql.url': { engine: 'mysql', role: 'main' },
+  'mysql.host': { engine: 'mysql', role: 'host' },
+  'mysql.port': { engine: 'mysql', role: 'port' },
+  'mysql.user': { engine: 'mysql', role: 'user' },
+  'mysql.password': { engine: 'mysql', role: 'password' },
+  'mysql.database': { engine: 'mysql', role: 'database' },
+} as const;
+export type DbSource = keyof typeof DB_SOURCES;
+const ENGINES = ['postgres', 'redis', 'mysql'] as const;
+type ManifestEngine = (typeof ENGINES)[number];
+
+const MAX_VOLUMES = 4;
+/** Carpetas del sistema del contenedor: un volumen encima lo dejaría sin arrancar o taparía sus ficheros. */
+const SYSTEM_DIRS = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib64', 'proc', 'root', 'run', 'sbin', 'sys', 'usr']);
+const volumePathSchema = z
+  .string()
+  .max(200, 'Una carpeta admite como máximo 200 caracteres')
+  .regex(/^(\/[A-Za-z0-9_][A-Za-z0-9._-]*)+$/, 'Carpeta no válida: usa una ruta absoluta sin espacios ni «..», por ejemplo «/app/uploads»')
+  .refine((p) => !SYSTEM_DIRS.has(p.split('/')[1]) && !p.startsWith('/var/run'), 'No se puede usar una carpeta del sistema');
+const SOURCES = [...Object.keys(DB_SOURCES), 'self.public_url', ...MAIL_ROLES.map((r) => `mail.${r}` as const)] as const;
 
 const fromSchema = z
   .object({
     from: z.enum(SOURCES as unknown as [string, ...string[]], {
       errorMap: () => ({
-        message: `Origen desconocido: usa postgres.url, redis.url, self.public_url o mail.<papel> (${MAIL_ROLES.join(', ')}).`,
+        message: `Origen desconocido: usa postgres.url, redis.url, mysql.<parte> (url, host, port, user, password, database), self.public_url o mail.<papel> (${MAIL_ROLES.join(', ')}).`,
       }),
     }),
   })
@@ -109,6 +130,14 @@ const manifestSchema = z
           .optional(),
         postgres: z.object({}).strict().optional(),
         redis: z.object({}).strict().optional(),
+        mysql: z.object({}).strict().optional(),
+        /** Carpetas del contenedor que se conservan entre despliegues. Solo su ruta: el volumen lo nombra Skyway. */
+        volumes: z
+          .array(volumePathSchema)
+          .min(1, 'Indica al menos una carpeta')
+          .max(MAX_VOLUMES, `Como máximo ${MAX_VOLUMES} carpetas`)
+          .refine((l) => !l.some((a, i) => l.some((b, j) => i !== j && (a === b || a.startsWith(`${b}/`)))), 'Hay una carpeta repetida o dentro de otra')
+          .optional(),
       })
       .strict()
       .optional(),
@@ -162,10 +191,10 @@ export function manifestWantsMail(m: SkywayManifest): boolean {
 }
 
 /** Motores de base de datos que pide el manifiesto, en `integrations` o por una variable. */
-export function manifestEngines(m: SkywayManifest): ('postgres' | 'redis')[] {
-  const out: ('postgres' | 'redis')[] = [];
-  for (const engine of ['postgres', 'redis'] as const) {
-    const byVar = Object.values(m.env ?? {}).some((e) => 'from' in e && e.from === `${engine}.url`);
+export function manifestEngines(m: SkywayManifest): ManifestEngine[] {
+  const out: ManifestEngine[] = [];
+  for (const engine of ENGINES) {
+    const byVar = Object.values(m.env ?? {}).some((e) => 'from' in e && e.from.startsWith(`${engine}.`));
     if (m.integrations?.[engine] || byVar) out.push(engine);
   }
   return out;

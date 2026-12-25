@@ -158,7 +158,9 @@ export interface PlanResource {
   status: PlanStatus;
   reason: string | null;
   evidence: string | null;
-  /** Quien mira puede aprobarlo: las bases, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
+  /** Solo en `volumes`: carpetas que faltan por conservar. */
+  folders?: string[];
+  /** Quien mira puede aprobarlo: las bases y las carpetas, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
   canApprove: boolean;
   /** Lo que hay que confirmar expresamente para aprobarlo (reutilizar un buzón que ya existe), o null. */
   confirmation: string | null;
@@ -357,6 +359,7 @@ export interface Workspace {
   ai_suspended: number;
   /** Cuenta exenta del corte automático por impago. */
   dunning_exempt?: number;
+  billing_exempt?: number;
   /** El aviso de impago ha vuelto sin entregar y el paso siguiente espera (solo para la administración). */
   overdue_notice_issue?: 'devuelto' | 'buzon_cerrado' | null;
   /** Fin del contrato: ya terminado o con fecha. */
@@ -501,6 +504,8 @@ export interface Invoice {
   number: string | null;
   invoice_type: InvoiceType;
   rectifies_invoice_id: string | null;
+  /** Borrador que calcula el ciclo: al eliminarlo se puede dejar su periodo sin facturar. */
+  cycle_draft?: boolean;
   rectify_reason: string | null;
   /** Causa para el libro registro: devolución o descuento, impagada o error en los datos. */
   rectify_cause: 'R1' | 'R3' | 'R4' | null;
@@ -562,8 +567,21 @@ export interface BillingProfile {
   footer: string;
 }
 
+/** Periodo que se decidió no facturar al eliminar su borrador. */
+export interface PeriodoSinFacturar {
+  start: number;
+  end: number;
+  reason: string;
+  reason_text: string;
+  base_cents: number;
+  currency: string;
+  created_by: string;
+  created_at: number;
+}
+
 export interface InvoicesResponse {
   invoices: Invoice[];
+  skipped?: PeriodoSinFacturar[];
   issuer: BillingProfile;
   client: { name: string; billing_email: string | null; billing_tax_id: string | null; billing_address: string | null; billing_country?: string };
   stripeEnabled: boolean;

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { domainClaimError } from '../domainguard';
 import {
+  nombreDockerOcupado,
   createProject,
   createService,
   getEnv,
@@ -16,7 +17,7 @@ import { completarParejasWww, dominioPrincipal } from '../dominioprincipal';
 import { rootDirImportado } from '../paths';
 import { getTemplate } from '../templates';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, VolumeMount } from '../types';
-import { slugify, randomToken } from '../util';
+import { slugify, randomToken, nombreBaseDocker, nombresDockerChocan } from '../util';
 import { getRailwayProject, getRailwayVariables, RailwayServiceRaw } from './client';
 import { guardarInformeImportacion } from './report';
 
@@ -671,7 +672,9 @@ export async function runRailwayImport(
     const base = slugify(svcName);
     let s = base;
     let n = 2;
-    while (usedSlugs.has(s)) s = `${base}-${n++}`;
+    const chocaConLoNuevo = (slug: string) =>
+      [...usedSlugs].some((u) => nombresDockerChocan(nombreBaseDocker(project.slug, slug), nombreBaseDocker(project.slug, u)));
+    while (chocaConLoNuevo(s) || nombreDockerOcupado(project.id, s)) s = `${base}-${n++}`;
     usedSlugs.add(s);
     return s;
   };

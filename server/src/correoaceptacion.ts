@@ -16,7 +16,9 @@ import { auditSystem } from './audit';
 import { EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { sendPortalWelcome } from './clientaccounts';
 import { getInvoice, getUser, getWorkspace, markInvoiceEmailed } from './db';
+import { renderDocumentoPdf } from './contratopdf';
 import { versionesAceptadas } from './legal';
+import { copiaLegal } from './legalweb';
 import {
   QuoteRow,
   acceptedContent,
@@ -47,6 +49,35 @@ const mismoCorreo = (a: string | null | undefined, b: string | null | undefined)
   !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const pdfAdjunto = (filename: string, content: Buffer): Adjunto => ({ filename, content, contentType: 'application/pdf' });
+
+/**
+ * La copia de las condiciones aceptadas, para que el cliente las conserve (LSSI
+ * art. 27.4): un PDF con el texto de cada documento. Sin texto guardado (una web
+ * anterior o una versión puesta a mano) quedan la versión y la dirección.
+ */
+async function adjuntoCondiciones(q: QuoteRow, versiones: ReturnType<typeof versionesAceptadas>): Promise<Adjunto | null> {
+  const textos = versiones.flatMap((v) => {
+    const cuerpo = copiaLegal(v.huella);
+    return cuerpo ? [`# ${v.titulo} · versión ${v.version}\n\n${cuerpo}`] : [];
+  });
+  if (!textos.length) return null;
+  try {
+    const creado = q.accepted_at ?? Date.now();
+    const pdf = await renderDocumentoPdf({
+      referencia: q.number,
+      titulo: 'Condiciones aceptadas',
+      datos: [`Presupuesto ${q.number}`, `Aceptado el ${fechaCorreo(creado)}`],
+      cuerpo: textos.join('\n\n'),
+      pie: `${brandName()} · Condiciones aceptadas`,
+      autor: brandName(),
+      creado,
+    });
+    return pdfAdjunto(`condiciones-aceptadas-${q.number}.pdf`, pdf);
+  } catch {
+    auditSystem('quote_email_failed', `${q.number} (aceptado): no se ha podido generar la copia de las condiciones`, { type: 'quote', id: q.id });
+    return null;
+  }
+}
 
 /** La factura en PDF, o null si no se puede generar (saldrá en su propio correo, que avisa del fallo). */
 async function adjuntoFactura(inv: InvoiceRow): Promise<Adjunto | null> {
@@ -122,12 +153,14 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
       parrafos.push('En breve te enviaremos los datos para realizar el pago.');
     }
     // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-    if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
+    if (awaitsPayment(q)) parrafos.push('Los servicios comienzan al recibir el pago inicial.');
   }
 
   const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
   if (versiones.length) {
-    parrafos.push('Con el presupuesto has aceptado las versiones de los documentos que figuran a continuación.');
+    const copia = await adjuntoCondiciones(q, versiones);
+    if (copia) adjuntos.push(copia);
+    parrafos.push(`Con el presupuesto has aceptado las versiones de los documentos que figuran a continuación.${copia ? ' Te adjuntamos una copia en PDF.' : ''}`);
     for (const v of versiones) detalles.push({ label: v.titulo, value: `Versión ${v.version} · ${v.url}` });
   }
 

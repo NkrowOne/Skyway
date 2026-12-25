@@ -428,7 +428,7 @@ async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
     try {
       const ws = getWorkspace(r.workspaceId);
       // Una cuenta cancelada o en baja no renueva nada; tampoco se le recuerda.
-      if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3) continue;
+      if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3 || ws.billing_exempt) continue;
       const faltan = r.venceMs - nowMs;
       const dias = faltan <= 7 * DAY ? 7 : faltan <= 30 * DAY ? 30 : null;
       if (dias === null) continue;

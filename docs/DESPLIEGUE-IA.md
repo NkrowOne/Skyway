@@ -320,13 +320,14 @@ completo: [MANIFIESTO.md](MANIFIESTO.md).
 - En la raíz del repositorio o de `rootDir` (este manda). Máximo 64 KB y 100 variables.
 - Esquema estricto: una clave desconocida (por ejemplo `$schema`) invalida el manifiesto entero, y
   uno no válido no aplica nada.
-- `integrations`: solo `postgres`, `redis` y `mail`.
-- `from`: `postgres.url`, `redis.url`, `self.public_url` o `mail.<papel>` (papeles en
+- `integrations`: solo `postgres`, `redis`, `mysql`, `mail` y `volumes` (carpetas que se conservan:
+  `["/app/uploads"]`, hasta 4).
+- `from`: `postgres.url`, `redis.url`, `mysql.url` (o `host`, `port`, `user`, `password`, `database`), `self.public_url` o `mail.<papel>` (papeles en
   MANIFIESTO.md). `generate.bytes`: 16–64 (def. 32), hexadecimal, nunca se regenera. `value`: texto
   no secreto, hasta 1000 caracteres, sin `${{…}}`.
 - Prohibidas: `PORT` y cualquier `SKYWAY_*`.
 - Lo inofensivo (secretos generados, URL propia, literales) se aplica solo. Lo privilegiado (crear o
-  conectar una base, el correo) exige aprobación con la huella del plan: `expect` =
+  conectar una base, conservar una carpeta, el correo) exige aprobación con la huella del plan: `expect` =
   `plan.fingerprint` (§9).
 
 ## 8. Dominios y TLS
