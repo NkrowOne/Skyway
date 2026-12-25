@@ -983,9 +983,11 @@ const loHanPedido = (d: FilaDominio): boolean =>
  */
 async function esElMismo(d: FilaDominio, expiraMs: number | null): Promise<boolean> {
   if (loHanPedido(d) || (d.expira_at !== null && expiraMs !== null && Math.abs(expiraMs - d.expira_at) > DAY)) return false;
-  if (!d.referencia) return true;
+  // Un .es conserva su caducidad al cambiar de manos: sin las dos referencias, no se sabe.
+  const sinReferencia = !d.dominio.endsWith('.es');
+  if (!d.referencia) return sinReferencia;
   const actual = await buscarEnRegistradores(d.dominio);
-  return !actual?.referencia || actual.referencia === d.referencia;
+  return actual?.referencia ? actual.referencia === d.referencia : sinReferencia;
 }
 
 /**

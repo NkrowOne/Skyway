@@ -47,10 +47,11 @@ vi.mock('../src/docker/containers', async (o) => ({
 import { MAX_CLAVES_ALOJAMIENTO, RUTAS_ALOJAMIENTO } from '../src/alojamientoauth';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
+import { pedirCodigoTraslado } from '../src/codigotraslado';
 import { COMENTARIO_CLIENTE } from '../src/cloudflare';
 import { CLOUDFLARE_SETTING } from '../src/cloudflareconfig';
 import { guardarSecreto } from '../src/ajustessecretos';
-import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, deleteUser, initDb, listAudit, negocioAll, negocioRun, revocarCredencialesDeUsuario, setEnv, updateDeployment, updateWorkspace } from '../src/db';
+import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, deleteUser, getWorkspace, initDb, listAudit, negocioAll, negocioRun, revocarCredencialesDeUsuario, setEnv, updateDeployment, updateWorkspace } from '../src/db';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
 import { cf, cloudflareFetch, registro, reiniciarCloudflare, zona } from './cloudflarefake';
@@ -315,6 +316,13 @@ describe('llevarse el dominio', () => {
     expect(JSON.stringify(falso.correos)).not.toContain('ES-CODIGO-3');
     expect(falso.correos).toHaveLength(2);
     expect(JSON.stringify(falso.avisos)).not.toMatch(/ladron|ES-CODIGO-3/);
+    // Ni en uno de otra empresa con el DNS aquí, que se cambia desde la misma sesión.
+    negocioRun("UPDATE users SET email = 'info@conectado.net' WHERE id = ?", ownerA.id);
+    negocioRun(
+      `INSERT INTO altas_web (id, workspace_id, quote_id, negocio, modo, estado, dominio, token_hash, mail_domain_id, servidores_at, created_at, updated_at)
+       VALUES ('alta_con', ?, 'q_con', 'Alfa', 'propio', 'hecho', 'conectado.net', 'hash_con', 'md_con', 1, 1, 1)`, wsA.id);
+    expect(await pedirCodigoTraslado(getWorkspace(wsA.id)!, 'dom_a')).toEqual({ estado: 'en_preparacion' });
+    negocioRun("DELETE FROM altas_web WHERE id = 'alta_con'");
     negocioRun('UPDATE users SET email = ? WHERE id = ?', ownerA.email, ownerA.id);
     updateWorkspace(wsA.id, { billing_email: null });
     deleteUser(socio.id);

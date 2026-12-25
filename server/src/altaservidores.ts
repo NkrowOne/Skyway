@@ -13,10 +13,11 @@ import { notifyAdmin } from './brandmail';
 import { COMENTARIO_SKYWAY, CloudflareClient, CloudflareError } from './cloudflare';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import { DnsPropioError, ProveedorDns, RegistroCopiado, asegurarTxt, copiarEnZona, leerRegistros, quitarWebAnterior, servidoresActuales, tieneDnssec, usaServidores } from './dnspropio';
+import { REGISTRADO_POR_OTRA, constaEnOtraCuenta, registradoPorOtra, zonaAsignada } from './dominiodeotra';
 import { DominioDeCuenta, dominioDeCuenta, dominiosDeCuenta } from './dnssec';
-import { negocioAll, negocioGet } from './db';
+import { alertaAbierta, negocioAll, negocioGet } from './db';
 import { MailwayError, applyCloudflare } from './mailway';
-import { abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado } from './registrador';
+import { RegistradorError, abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado } from './registrador';
 import { safeParse } from './util';
 
 interface Servidores {
@@ -28,8 +29,30 @@ interface Servidores {
 const DIA = 86_400_000;
 const servidoresDe = (a: AltaRow): Servidores | null => (a.servidores ? safeParse<Servidores | null>(a.servidores, null) : null);
 
-/** El dominio ya usa los servidores de Nubimio: los registros los ponemos nosotros. */
-export const servidoresActivos = (a: AltaRow): boolean => a.servidores_at !== null;
+/** Veces que un alta puede preparar una zona, contando los dominios que corrige. */
+const MAX_ZONAS = 5;
+const zonasPedidas = (a: AltaRow): number => negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'servidores_pedidos'", a.id)!.n;
+
+/** El dominio ya usa los servidores de Nubimio y es de esta cuenta: los registros los ponemos nosotros. */
+export const servidoresActivos = (a: AltaRow): boolean => a.servidores_at !== null && !registradoPorOtra(a.id);
+
+const noDisponibles = (): AltaError => new AltaError(409, 'servidores_no_disponibles', 'En este dominio no se pueden cambiar los servidores DNS. Añade los registros uno a uno.');
+
+/** Lo decide una persona. Un aviso por dominio y alta mientras siga abierto. */
+function avisarDominioDudoso(a: AltaRow, dominio: string, motivo: string): void {
+  const dedupeKey = `dominio_dudoso:${a.id}:${dominio}`;
+  if (alertaAbierta(dedupeKey)) return;
+  void notifyAdmin({
+    subject: `Alta de ${a.negocio}: comprueba de quién es ${dominio}`,
+    label: 'Alta web',
+    heading: 'Un cliente quiere usar un dominio que puede ser de otro',
+    paragraphs: [motivo, 'Skyway no ha añadido ningún registro. Comprueba de quién es el dominio antes de dar a nadie los servidores DNS.'],
+    details: [{ label: 'Negocio', value: a.negocio }, { label: 'Dominio', value: dominio }],
+    workspaceId: a.workspace_id,
+    type: 'alta_web',
+    dedupeKey,
+  });
+}
 
 /** No se ofrece con el DNS en Cloudflare: allí se ven direcciones de su proxy, y copiarlas dejaría la web sin servicio. */
 const puedePedirlos = (a: AltaRow, proveedor: ProveedorDns | null): boolean =>
@@ -54,37 +77,39 @@ const preparando = new Set<string>();
 
 /** Prepara la zona con la copia de sus registros y devuelve el alta con los servidores que tiene que poner. */
 export async function pedirServidores(a: AltaRow, proveedor: ProveedorDns | null): Promise<AltaRow> {
-  if (!puedePedirlos(a, proveedor)) throw new AltaError(409, 'servidores_no_disponibles', 'En este dominio no se pueden cambiar los servidores DNS. Añade los registros uno a uno.');
+  if (!puedePedirlos(a, proveedor)) throw noDisponibles();
   if (servidoresDe(a)) return a;
   if (preparando.has(a.id)) throw new AltaError(409, 'servidores_en_curso', 'Se están copiando tus registros. Actualiza la página en un minuto.');
   preparando.add(a.id);
   const dominio = a.dominio!;
   try {
+    if (constaEnOtraCuenta(dominio, a.workspace_id)) {
+      avisarDominioDudoso(a, dominio, 'Ha pedido cambiar los servidores DNS, y otra cuenta tiene ese dominio o lo ha pedido.');
+      throw noDisponibles();
+    }
+    if (zonasPedidas(a) >= MAX_ZONAS) throw noDisponibles();
     const cf = clienteCf();
     if (await tieneDnssec(dominio)) {
       throw new AltaError(409, 'dominio_con_dnssec', `${dominio} tiene DNSSEC activado. Desactívalo en tu proveedor, espera 48 horas y vuelve a intentarlo: si cambias antes los servidores, el dominio dejaría de funcionar.`);
     }
     const registros = await leerRegistros(dominio);
     // Una zona que ya existe y que no abrió esta alta es de otro: nunca se toca.
-    const zona = await abrirZonaCliente(dominio, a.zona_id, a.zona_pedida === dominio, () => void actualizarAlta(a.id, { zona_pedida: dominio }));
+    const zona = await abrirZonaCliente(dominio, {
+      zonaId: a.zona_id,
+      pedida: a.zona_pedida === dominio,
+      anotar: (pedida) => void actualizarAlta(a.id, { zona_pedida: pedida ? dominio : null }),
+      ajena: (zonaId) => zonaAsignada(zonaId, a.id),
+    });
     if (!zona) {
-      void notifyAdmin({
-        subject: `Alta de ${a.negocio}: ${dominio} ya tiene una zona en Cloudflare`,
-        label: 'Alta web',
-        heading: 'Un cliente quiere usar un dominio que ya está en Cloudflare',
-        paragraphs: ['Ha pedido cambiar los servidores DNS y ya existe una zona con ese nombre en la cuenta de Nubimio. No se ha tocado. Comprueba de quién es el dominio.'],
-        details: [{ label: 'Negocio', value: a.negocio }, { label: 'Dominio', value: dominio }],
-        workspaceId: a.workspace_id,
-        type: 'alta_web',
-        dedupeKey: `zona_ajena:${dominio}`,
-      });
-      throw new AltaError(409, 'servidores_no_disponibles', 'En este dominio no se pueden cambiar los servidores DNS. Añade los registros uno a uno.');
+      avisarDominioDudoso(a, dominio, 'Ha pedido cambiar los servidores DNS, y ya existe una zona con ese nombre en la cuenta de Cloudflare de Nubimio.');
+      throw noDisponibles();
     }
     // Corrigió el dominio mientras se copiaba: esta zona ya no vale.
     if (getAlta(a.id)?.dominio !== dominio) {
       await eliminarZonaPendiente(dominio, zona.id).catch(() => undefined);
       throw new AltaError(409, 'servidores_en_curso', 'El dominio ha cambiado. Vuelve a intentarlo.');
     }
+    if (!a.zona_id) registrarEventoAlta(a.id, 'servidores_pedidos', `Zona creada en Cloudflare para ${dominio}.`);
     actualizarAlta(a.id, { zona_id: zona.id });
     await copiarEnZona(cf, zona.id, registros);
     registrarEventoAlta(a.id, 'servidores', `El cliente elige cambiar los servidores DNS de ${dominio}. Copiados ${registros.length} registros.`);
@@ -102,6 +127,11 @@ export async function pedirServidores(a: AltaRow, proveedor: ProveedorDns | null
 export async function comprobarServidores(a: AltaRow): Promise<AltaRow> {
   const s = servidoresDe(a);
   if (!s || !a.zona_id || servidoresActivos(a)) return a;
+  // Otra cuenta lo ha pedido o lo ha registrado después: apuntar aquí no dice de cuál de las dos es.
+  if (constaEnOtraCuenta(a.dominio!, a.workspace_id)) {
+    avisarDominioDudoso(a, a.dominio!, 'Tiene preparado el cambio de servidores DNS, y ahora otra cuenta tiene ese dominio o lo ha pedido.');
+    return a;
+  }
   if (usaServidores(await servidoresActuales(a.dominio!), s.nameServers)) {
     // Cloudflare da la zona por activa cuando lo comprueba: se le pide ahora.
     await comprobarZonaCliente(a.zona_id).catch(() => undefined);
@@ -162,9 +192,15 @@ export function pasarCorreo(a: AltaRow): AltaRow {
   return actualizarAlta(a.id, { correo_cambio_at: Date.now() });
 }
 
+/** Si ya ha cambiado los servidores y Cloudflare aún no lo sabe, eliminarla dejaría su dominio sin servicio. */
+async function quitarZona(dominio: string, zonaId: string, nameServers: string[]): Promise<void> {
+  if (nameServers.length > 0 && usaServidores(await servidoresActuales(dominio), nameServers)) return;
+  await eliminarZonaPendiente(dominio, zonaId);
+}
+
 /** Otro dominio: la zona del anterior sobra, si nadie ha llegado a usarla. */
 export function olvidarServidores(a: AltaRow): Partial<AltaRow> {
-  if (a.zona_id && a.dominio) void eliminarZonaPendiente(a.dominio, a.zona_id).catch(() => undefined);
+  if (a.zona_id && a.dominio) void quitarZona(a.dominio, a.zona_id, servidoresDe(a)?.nameServers ?? []).catch(() => undefined);
   return { zona_id: null, zona_pedida: null, servidores: null, servidores_at: null, correo_cambio_at: null };
 }
 
@@ -182,7 +218,7 @@ export function vistaServidores(a: AltaRow, proveedor: ProveedorDns | null) {
 // ---------- el Área de clientes ----------
 
 type FilaConectado = Pick<AltaRow, 'id' | 'dominio'>;
-const CONECTADOS = "SELECT id, dominio FROM altas_web WHERE workspace_id = ? AND modo = 'propio' AND servidores_at IS NOT NULL AND mail_domain_id IS NOT NULL AND estado <> 'cancelada'";
+const CONECTADOS = `SELECT id, dominio FROM altas_web WHERE workspace_id = ? AND modo = 'propio' AND servidores_at IS NOT NULL AND mail_domain_id IS NOT NULL AND estado <> 'cancelada' AND NOT ${REGISTRADO_POR_OTRA}`;
 const comoDominio = (f: FilaConectado) => ({ id: f.id, dominio: f.dominio!, dnssec: { activado: false, estado: 'no_disponible' as const }, externo: true });
 
 /** Los dominios de la cuenta: los registrados con Nubimio y los propios con el DNS aquí (`externo`), cuya propiedad se comprobó. */

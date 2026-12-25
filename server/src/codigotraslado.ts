@@ -5,6 +5,7 @@
  * en una respuesta de la API: quien robe una sesión no se lleva el dominio.
  */
 import { BrandMail, canSendMail, notifyAdmin, saludoCorreo, sendBrandMail } from './brandmail';
+import { dominiosConDns } from './altaservidores';
 import { seguiraAbierta } from './direccionaviso';
 import { listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import { dominioDeCuenta, prepararSalidaDnssec } from './dnssec';
@@ -56,7 +57,7 @@ async function destinoDelCodigo(ws: WorkspaceRow, titular: string | null | undef
   if (!to) return null;
   // También las de un dominio suyo con el correo en otro sitio: su DNS se cambia desde la misma sesión.
   const host = to.slice(to.lastIndexOf('@') + 1).toLowerCase();
-  const suyos = negocioAll<{ dominio: string }>('SELECT dominio FROM registros_dominio WHERE workspace_id = ?', ws.id);
+  const suyos = [...negocioAll<{ dominio: string }>('SELECT dominio FROM registros_dominio WHERE workspace_id = ?', ws.id), ...dominiosConDns(ws.id)];
   if (suyos.some(({ dominio }) => host === dominio || host.endsWith(`.${dominio}`))) return null;
   return (await seguiraAbierta(ws.id, to)) ? to : null;
 }

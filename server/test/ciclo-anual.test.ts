@@ -85,7 +85,7 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     if (registro.responde === 'red_tras_renovar') throw new TypeError('fetch failed');
     return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual) }] });
   }
-  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true }) : mal('No existe');
+  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, domainID: 77 }) : mal('No existe');
   return ok({ name: p.domain, nameservers: [] });
 }
 
@@ -152,8 +152,8 @@ function cliente(opciones: { registrador?: 'dondominio' | 'cloudflare' } = {}) {
   if (opciones.registrador === 'cloudflare') registro.enCloudflare.add(dominio);
   cuentaActual = { expira };
   negocioRun(
-    "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, expira_at, ns_comprobado_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, ?, ?, ?)",
-    `dom_${nombre}`, dominio, `alta_${nombre}`, ws.id, opciones.registrador ?? 'dondominio', expira, alta, alta, alta,
+    "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, referencia, expira_at, ns_comprobado_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, ?, ?, ?, ?)",
+    `dom_${nombre}`, dominio, `alta_${nombre}`, ws.id, opciones.registrador ?? 'dondominio', opciones.registrador === 'cloudflare' ? null : '77', expira, alta, alta, alta,
   );
   const proyecto = createProject(`Web ${nombre}`, `web-${nombre}`, null, ws.id);
   const web = createService(proyecto.id, 'web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: [] });

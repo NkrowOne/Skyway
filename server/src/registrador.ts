@@ -903,17 +903,25 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<v
 
 /**
  * La zona del dominio propio de un cliente. null: ya había una que no es suya. `pedida` dice que esta alta ya
- * empezó a crearla y se cortó; `anotar` lo guarda antes de crearla.
+ * empezó a crearla y se cortó sin saber si llegó a existir; `anotar` lo guarda antes de crearla y lo quita si
+ * Cloudflare la rechaza. `ajena` dice si esa zona ya es de otra alta u otro dominio.
  */
-export async function abrirZonaCliente(dominio: string, zonaId: string | null, pedida: boolean, anotar: () => void): Promise<{ id: string; nameServers: string[] } | null> {
+export async function abrirZonaCliente(
+  dominio: string,
+  i: { zonaId: string | null; pedida: boolean; anotar: (pedida: boolean) => void; ajena: (zonaId: string) => boolean },
+): Promise<{ id: string; nameServers: string[] } | null> {
   const cf = cfConfigurado();
   try {
     const ya = await buscarZonaCf(cf, dominio);
-    if (ya && ya.id !== zonaId && !pedida) return null;
-    anotar();
-    return await asegurarZonaCf(cf, dominio);
+    // Una activa la utiliza alguien: la que se cortó al crearla todavía no la conoce nadie.
+    if (ya && (i.ajena(ya.id) || (ya.id !== i.zonaId && (!i.pedida || ya.activa)))) return null;
+    i.anotar(true);
+    return await asegurarZonaCf(cf, dominio, true);
   } catch (e) {
-    throw errorDeProveedor(e);
+    const err = errorDeProveedor(e);
+    // Con un corte de red puede haberse creado; con un rechazo, la que aparezca después es de otro.
+    if (err.code !== 'red' && !i.zonaId) i.anotar(false);
+    throw err;
   }
 }
 

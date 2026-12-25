@@ -50,9 +50,9 @@ vi.mock('../src/registrador', async (importOriginal) => {
       reg.compras.push({ dominio: i.dominio, maxCents: i.maxCents });
       return { registrador: i.dominio.endsWith('.com') ? 'cloudflare' : 'dondominio', referencia: 'ref-1', precioCents: reg.precios.get(i.dominio) ?? 900, zonaId: 'zona-1' };
     },
-    abrirZonaCliente: async (_d: string, zonaId: string | null, _p: boolean, anotar: () => void) => {
-      if (suDns.zonaAjena && !zonaId) return null;
-      anotar();
+    abrirZonaCliente: async (_d: string, i: { zonaId: string | null; anotar: (p: boolean) => void }) => {
+      if (suDns.zonaAjena && !i.zonaId) return null;
+      i.anotar(true);
       return { id: suDns.zona, nameServers: suDns.nuestros };
     },
     comprobarZonaCliente: async () => undefined,
@@ -117,7 +117,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, cancelarAlta, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { vistaCorreoCuenta } from '../src/cuentacorreo';
 import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
@@ -696,6 +696,70 @@ describe('página del dominio (portal)', () => {
       expect(r.json.alta).toMatchObject({ dominio: 'bar-sur.net', servidores: { nameServers: [], copiados: [] } });
       expect(altaDe(x.quoteId)).toMatchObject({ zona_id: null, servidores: null });
       expect(suDns.eliminadas).toEqual(['barsur.net']);
+    });
+
+    it('si otra cuenta tiene el dominio o lo ha pedido, ni da los servidores ni pone nada: lo decide una persona', async () => {
+      const d = 'libreriamar.net';
+      const x = await preparar(d, 'Librería Mar');
+      const avisos = () => listWorkspaceAlerts(x.workspaceId).filter((n) => n.title.includes('puede ser de otro'));
+      const registrar = (id: string, ws: string) =>
+        negocioRun("INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, created_at, updated_at) VALUES (?, ?, ?, 'cloudflare', 'hecho', 1, 1)", id, d, ws);
+      registrar('dom_ajeno', 'ws_ajena');
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+      expect(altaDe(x.quoteId)).toMatchObject({ zona_id: null, zona_pedida: null });
+      expect(avisos()).toHaveLength(1);
+      negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_ajeno'");
+
+      // Lo pide antes que nadie; cuando apunta aquí, ya lo ha pedido también otra.
+      expect((await x.enviar('servidores')).status).toBe(200);
+      const otra = await contratarYCobrar({ conDominio: false, negocio: 'Librería Mar de verdad' });
+      expect((await call('POST', `/api/portal/altas/${tokenDe(otra.email)}/propio`, portal, { dominio: d })).status).toBe(200);
+      suDns.ns = suDns.nuestros;
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).toBeNull();
+      expect(cf.records.filter((c) => c.comment === 'Skyway')).toEqual([]);
+      negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", otra.quoteId);
+      await altasTick(Date.now() + 40 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
+
+      // Conectado, y después pasa a otra cuenta: deja de administrar su DNS, también si esa se lo lleva.
+      const { dominioConDns, dominiosConDns, servidoresActivos } = await import('../src/altaservidores');
+      const { retirarDeOtrasCuentas } = await import('../src/dominiodeotra');
+      negocioRun("UPDATE altas_web SET mail_domain_id = 'dom_correo' WHERE quote_id = ?", x.quoteId);
+      expect(dominiosConDns(x.workspaceId).map((c) => c.dominio)).toEqual([d]);
+      registrar('dom_vendido', 'ws_ajena');
+      expect(dominiosConDns(x.workspaceId)).toEqual([]);
+      expect(dominioConDns(x.workspaceId, altaDe(x.quoteId).id)).toBeUndefined();
+      expect(servidoresActivos(altaDe(x.quoteId))).toBe(false);
+      retirarDeOtrasCuentas(d, 'ws_ajena');
+      negocioRun("UPDATE registros_dominio SET trasladado_at = 1 WHERE id = 'dom_vendido'");
+      expect(dominiosConDns(x.workspaceId)).toEqual([]);
+      negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_vendido'");
+    });
+
+    it('al cancelar el alta o pedir un dominio nuevo se elimina la zona, salvo que ya la esté utilizando', async () => {
+      const cancelar = async (d: string, ns: string[]) => {
+        const x = await preparar(d, d);
+        expect((await x.enviar('servidores')).status).toBe(200);
+        suDns.ns = ns;
+        cancelarAlta(altaDe(x.quoteId).id);
+        await new Promise((r) => setTimeout(r, 5));
+        return suDns.eliminadas;
+      };
+      expect(await cancelar('cierra.net', ['ns1045.ui-dns.org'])).toEqual(['cierra.net']);
+      expect(await cancelar('yacambiado.net', suDns.nuestros)).toEqual([]);
+    });
+
+    it('un alta no abre zonas sin límite', async () => {
+      const x = await preparar('uno.net', 'Muchos Nombres');
+      mw.requireOwnership = true;
+      for (let i = 0; i < 5; i++) {
+        mw.dnsDelDominio.set(`nombre${i}.net`, {});
+        expect((await x.enviar('servidores')).status).toBe(200);
+        expect((await x.enviar('propio', { dominio: `nombre${i}.net` })).status).toBe(200);
+      }
+      expect((await x.enviar('servidores')).json.code).toBe('servidores_no_disponibles');
+      mw.requireOwnership = false;
     });
   });
 

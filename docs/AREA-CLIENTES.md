@@ -644,7 +644,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
       `dns_sin_respuesta` (no se han podido leer todos sus registros: no se prepara una
       copia a medias), `servidores_sin_respuesta` y `correo_no_disponible`. No se ofrece con
       el DNS en Cloudflare: allí se ven direcciones de su proxy. Una zona que ya existía y
-      que no abrió esta alta nunca se toca.
+      que no abrió esta alta nunca se toca. Tampoco se ofrece, ni se da por conectado, si
+      otra cuenta tiene el dominio o lo ha pedido: lo decide una persona
+      (`dominiodeotra.ts`). Si después entra en otra cuenta, esta deja de administrarlo.
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se

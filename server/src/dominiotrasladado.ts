@@ -13,6 +13,7 @@
  */
 import { cuotaDelDominio } from './cuotadominio';
 import { createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
+import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { cuentaConContrato } from './legal';
 import { MOTIVO_SIN_CONTRATO, productoDominio } from './provision';
 import { NombreRegistrador, RegistradorError, buscarEnRegistradores, extensionDe } from './registrador';
@@ -101,6 +102,7 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
        VALUES (?, ?, ?, ?, 'hecho', 'EUR', ?, ?, ?, ?, ?)`,
       newId('dom'), dominio, ws.id, registrador, r.referencia, expiraMs, ahora, ahora, ahora,
     );
+    retirarDeOtrasCuentas(dominio, ws.id);
     const sub = createSubscription({
       workspace_id: ws.id,
       product_id: product.id,

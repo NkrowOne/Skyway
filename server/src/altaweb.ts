@@ -47,6 +47,7 @@
  */
 import { correoCodigoTraslado } from './codigotraslado';
 import { prepararSalidaDnssec } from './dnssec';
+import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { comprobarServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, servidoresActivos, vistaServidores } from './altaservidores';
 import { ProveedorDns, proveedorDe, servidoresActuales } from './dnspropio';
 import { urlMaqueta } from './captacioncircuito';
@@ -923,6 +924,7 @@ async function pasoRegistrando(a: AltaRow): Promise<void> {
     throw err;
   }
   actualizar(a.id, { registrador: compra.registrador, estado: 'publicando', siguiente_at: Date.now() });
+  retirarDeOtrasCuentas(a.dominio, a.workspace_id);
   evento(a.id, 'registrado', `Dominio ${a.dominio} registrado en ${compra.registrador === 'cloudflare' ? 'Cloudflare' : 'Dondominio'} a nombre del cliente.`);
 }
 
@@ -2013,6 +2015,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
     a.id,
   );
   if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está pedido.');
+  actualizar(a.id, olvidarServidores(a));
   const extra = await conReserva(a, () => presupuestoExtra(getAlta(a.id)!, { label: producto.name, unitCents: producto.price_cents }));
   evento(a.id, 'pago_extra', 'El cliente pide un dominio nuevo: enviado su presupuesto.');
   return { alta: getAlta(a.id)!, presupuestoUrl: extra.url };
@@ -2047,7 +2050,7 @@ export function cancelarAlta(altaId: string): AltaRow {
   evento(a.id, 'cancelada', 'Alta cancelada desde el panel. No se ha borrado nada de lo creado.');
   cerrarRetraso(a.id);
   resolveAlertsByDedupe(claveAlerta(a.id));
-  return actualizar(a.id, { estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
+  return actualizar(a.id, { ...(a.servidores_at === null ? olvidarServidores(a) : {}), estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
 }
 
 /** El cliente no quiere el correo de primeros pasos, o cambia de idea antes de que toque. */

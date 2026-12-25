@@ -345,7 +345,7 @@ describe('aislado', () => {
   });
 
   it('si reaparece con otra referencia o con otra caducidad, lo decide una persona', async () => {
-    for (const [dominio, cambio] of [['otraref.es', "referencia = '99'"], ['otrafecha.es', `expira_at = expira_at + ${90 * DAY}`]]) {
+    for (const [dominio, cambio] of [['otraref.es', "referencia = '99'"], ['sinref.es', 'referencia = NULL'], ['otrafecha.es', `expira_at = expira_at + ${90 * DAY}`]]) {
       const c = cuenta();
       await pedir(c, dominio);
       dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(200) });
