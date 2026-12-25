@@ -10,7 +10,6 @@ import {
   projectSlugExists,
   setEnv,
   setProjectVars,
-  setSetting,
 } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
 import { completarParejasWww, dominioPrincipal } from '../dominioprincipal';
@@ -19,6 +18,7 @@ import { getTemplate } from '../templates';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, VolumeMount } from '../types';
 import { slugify, randomToken } from '../util';
 import { getRailwayProject, getRailwayVariables, RailwayServiceRaw } from './client';
+import { guardarInformeImportacion } from './report';
 
 // ---------- análisis ----------
 
@@ -814,7 +814,9 @@ export async function runRailwayImport(
   );
   report.nextSteps.push('Cuando todo funcione correctamente, pausa o elimina el proyecto en Railway.');
 
-  setSetting(`importReport:${project.id}`, JSON.stringify(report));
+  if (!guardarInformeImportacion(project.id, report)) {
+    report.warnings.push('No se ha podido guardar el informe de importación. Consúltalo ahora y revisa el almacenamiento del servidor.');
+  }
   return { project, report };
 }
 
@@ -893,7 +895,7 @@ function buildDataCopyEntry(
       entry.command = `docker run --rm --network ${network} mysql:${version} sh -c 'mysqldump --single-transaction -h ${u.hostname} -P ${u.port || '3306'} -u ${user} -p"${password}" ${db} | mysql -h ${svcSlug} -u skyway -p"${localEnv.MYSQL_PASSWORD}" skyway'`;
       entry.note = 'Pulsa «Copiar datos ahora» para realizarlo desde el panel, o ejecuta el comando en el servidor.';
     } else {
-      entry.note = `No se pudo interpretar la URL pública (${publicUrl.slice(0, 40)}…): exporta los datos con mysqldump manualmente.`;
+      entry.note = 'No se pudo interpretar la URL pública: exporta los datos con mysqldump manualmente.';
     }
   } else if (templateKey === 'mongo') {
     if (!shellSafe(publicUrl, version, localEnv.MONGO_INITDB_ROOT_PASSWORD)) {

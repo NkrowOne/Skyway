@@ -386,7 +386,7 @@ export default function ProjectPage() {
   const importReport = useQuery({
     queryKey: ['importReport', projectId],
     queryFn: () => api.get<{ report: ImportReport | null }>(`/projects/${projectId}/import-report`),
-    enabled: !!projectId,
+    enabled: !!projectId && isAdmin,
     staleTime: 60_000,
   });
 
@@ -772,7 +772,7 @@ export default function ProjectPage() {
           </div>
         )}
 
-        {importReport.data?.report && (
+        {isAdmin && importReport.data?.report && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-acc/40 bg-acc/10 px-4 py-2.5 text-sm">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-acc-soft">
               <FileText size={15} className="shrink-0" />
@@ -1020,7 +1020,7 @@ export default function ProjectPage() {
         </Suspense>
       )}
 
-      {importReport.data?.report && (
+      {isAdmin && importReport.data?.report && (
         <Modal open={reportOpen} onClose={() => setReportOpen(false)} title="Informe de importación de Railway" wide>
           <Suspense fallback={<Skeleton className="h-40 w-full" />}>
             <ImportReportView report={importReport.data.report} />

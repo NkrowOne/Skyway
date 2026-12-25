@@ -1,12 +1,13 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertProjectAccess, requireAdmin, requireAuth } from '../auth';
+import { requireAdmin } from '../auth';
 import { audit } from '../audit';
 import { dnsAutomaticoAdmin } from '../cloudflaredns';
-import { getProject, getSetting, listServices, setSetting } from '../db';
+import { getProject, listServices, setSetting } from '../db';
 import { listRailwayProjects } from '../railway/client';
 import { analyzeRailwayProject, runRailwayImport } from '../railway/importer';
-import { safeParse, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
+import { VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
+import { leerInformeImportacion } from '../railway/report';
 
 const tokenSchema = z.string().trim().min(10, 'Token de Railway requerido');
 
@@ -15,22 +16,21 @@ const tokenSchema = z.string().trim().min(10, 'Token de Railway requerido');
  * se usa en memoria y NO se guarda en ningún sitio (ni en la auditoría).
  */
 export async function importRoutes(app: FastifyInstance): Promise<void> {
-  // El informe de importación de un proyecto lo ve quien tiene acceso al workspace.
+  // El informe de importación forma parte del trabajo de administración de la migración.
   app.register(async (scoped) => {
-    scoped.addHook('preHandler', requireAuth);
+    scoped.addHook('preHandler', requireAdmin);
 
     scoped.get('/api/projects/:id/import-report', async (req, reply) => {
       const { id } = req.params as { id: string };
       if (!getProject(id)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
-      if (!assertProjectAccess(req, reply, id)) return reply;
       // Un informe corrupto en la BD equivale a no tener informe, no a un 500.
-      return { report: safeParse<Record<string, unknown> | null>(getSetting(`importReport:${id}`), null) };
+      reply.header('Cache-Control', 'no-store');
+      return { report: leerInformeImportacion(id) };
     });
 
     scoped.delete('/api/projects/:id/import-report', async (req, reply) => {
       const { id } = req.params as { id: string };
       if (!getProject(id)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
-      if (!assertProjectAccess(req, reply, id)) return reply;
       setSetting(`importReport:${id}`, null);
       audit(req, 'import_report_deleted', { type: 'project', id });
       return { ok: true };
@@ -101,6 +101,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
         .flatMap((s) => (s.config as { domains?: string[] }).domains ?? [])
         .filter((d) => marcados.has(d.trim().toLowerCase()));
       const dns = dominios.length > 0 ? await dnsAutomaticoAdmin(req, dominios, { type: 'project', id: project.id }, project.id) : undefined;
+      reply.header('Cache-Control', 'no-store');
       reply.code(201);
       return { project, report, ...(dns ? { dns } : {}) };
     });
