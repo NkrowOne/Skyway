@@ -250,7 +250,7 @@ export function textoRecordatorioRenovacion(
   const varios = r.conceptos.length > 1;
   const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
-    `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
+    `${varios ? 'Los servicios del resumen se renuevan' : 'El servicio del resumen se renueva'} por un año el ${fecha}.`,
     r.facturaDominio !== 'emitida'
       ? 'Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.'
       : r.otrosServicios

@@ -24,7 +24,7 @@
  */
 import { auditSystem } from './audit';
 import { repetirAvisoConFecha } from './avisosimpago';
-import { portalPublicUrl, sendBrandMail } from './brandmail';
+import { portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { mailReady } from './correo';
 import { type EstadoRecepcion, cerrarSiRecibeFuera, levantarCorteDeContrato, programarCorte, programarRecepcion, recepcionDe } from './corteimpago';
 import { corteDeCuenta } from './cortado';
@@ -307,12 +307,17 @@ const avisarDelFin = unaVez(async function fin(ws) {
     workspaceId: ws.id,
     subject: 'Fin de los servicios y tus datos',
     heading: 'Fin de los servicios',
-    paragraphs: textoFinDeServicios({
-      finAt: fila.fin_at,
-      hasta: Date.now() + DIAS_DESCARGA * DIA_MS,
-      retirada: await serviciosDeCuenta(ws.id),
-      dominios: dominiosDeCuenta(ws.id),
-    }),
+    label: 'Servicios',
+    preheader: 'Tus datos se pueden descargar desde el Área de clientes durante 30 días.',
+    paragraphs: [
+      saludoCorreo(ws.contact_name || ws.name),
+      ...textoFinDeServicios({
+        finAt: fila.fin_at,
+        hasta: Date.now() + DIAS_DESCARGA * DIA_MS,
+        retirada: await serviciosDeCuenta(ws.id),
+        dominios: dominiosDeCuenta(ws.id),
+      }),
+    ],
     action: areaDeDatos(),
     footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
     idempotencyKey: `fin-contrato:${ws.id}:${fila.fin_at}`,
@@ -482,7 +487,12 @@ const avisarDeLaFecha = unaVez(async function previsto(ws) {
     workspaceId: ws.id,
     subject: 'Fecha de fin de tus servicios',
     heading: `Tus servicios terminan el ${fechaEs(fila.fin_at)}`,
-    paragraphs: textoFinPrevisto({ finAt: fila.fin_at, retirada: await serviciosDeCuenta(ws.id), dominios: dominiosDeCuenta(ws.id).length, ampliaciones: ampliaciones(ws.id, fila.fin_at, fila.pedido_at) }),
+    label: 'Servicios',
+    preheader: 'No borraremos tus datos ese día: podrás descargar una copia.',
+    paragraphs: [
+      saludoCorreo(ws.contact_name || ws.name),
+      ...textoFinPrevisto({ finAt: fila.fin_at, retirada: await serviciosDeCuenta(ws.id), dominios: dominiosDeCuenta(ws.id).length, ampliaciones: ampliaciones(ws.id, fila.fin_at, fila.pedido_at) }),
+    ],
     action: areaDeDatos(),
     idempotencyKey: `fin-previsto:${ws.id}:${fila.fin_at}`,
   });
@@ -619,7 +629,9 @@ const avisarAnulado = unaVez(async function anulado(ws) {
     workspaceId: ws.id,
     subject: 'Tus servicios continúan',
     heading: 'Tus servicios continúan',
-    paragraphs: textoFinAnulado({ terminado: !!fila.terminado, conDeuda: (ws.dunning_stage ?? 0) >= 2 }),
+    label: 'Servicios',
+    preheader: 'Hemos anulado el fin de tus servicios.',
+    paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...textoFinAnulado({ terminado: !!fila.terminado, conDeuda: (ws.dunning_stage ?? 0) >= 2 })],
     idempotencyKey: `fin-anulado:${ws.id}:${fila.fin_at}:${fila.created_at}`,
   });
   if (r.ok) negocioRun('DELETE FROM contratos_fin_anulado WHERE workspace_id = ? AND created_at = ?', ws.id, fila.created_at);
