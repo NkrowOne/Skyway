@@ -1,0 +1,117 @@
+name: Revisión de seguridad
+
+# Solo sobre la rama principal: los informes detallados nunca se adjuntan a
+# PRs públicos. La CI habitual sigue verificando cada cambio.
+on:
+  schedule:
+    - cron: '17 3 * * *'  # dependencias, diario (UTC)
+    - cron: '29 4 * * 1'  # imágenes y código, semanal (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seguridad-${{ github.event.schedule || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  dependencias:
+    if: github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * *')
+    name: Dependencias npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Analizar lockfile sin instalar
+        id: analizar
+        run: |
+          set -euo pipefail
+          umask 077
+          rm -f "$RUNNER_TEMP/skyway-npm.sarif"
+          estado=0
+          node scripts/seguridad/informes.mjs npm "$RUNNER_TEMP/skyway-npm.sarif" || estado=$?
+          case "$estado" in
+            0|2) test -s "$RUNNER_TEMP/skyway-npm.sarif"; echo "estado=$estado" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Registrar informe autorizado
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/skyway-npm.sarif
+          category: skyway-npm
+      - name: Marcar revisión prioritaria
+        if: steps.analizar.outputs.estado == '2'
+        run: |
+          echo "Hay avisos prioritarios: revisar su estado en Security. El análisis se completó."
+      - name: Eliminar informe temporal
+        if: always()
+        run: rm -f "$RUNNER_TEMP/skyway-npm.sarif"
+
+  imagenes:
+    if: github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || github.event.schedule == '29 4 * * 1')
+    name: Imágenes de la plataforma
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Analizar imágenes sin arrancar servicios
+        id: analizar
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/skyway-imagenes/imagenes.sarif"
+          estado=0
+          bash scripts/seguridad/imagenes.sh "$RUNNER_TEMP/skyway-imagenes" || estado=$?
+          case "$estado" in
+            0|2) test -s "$RUNNER_TEMP/skyway-imagenes/imagenes.sarif"; echo "estado=$estado" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Registrar informe autorizado
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/skyway-imagenes/imagenes.sarif
+          category: skyway-imagenes
+      - name: Marcar revisión prioritaria
+        if: steps.analizar.outputs.estado == '2'
+        run: |
+          echo "Hay avisos prioritarios: revisar su estado en Security. El análisis se completó."
+      - name: Eliminar informes temporales
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/skyway-imagenes"
+
+  codigo:
+    if: github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || github.event.schedule == '29 4 * * 1')
+    name: Análisis estático JavaScript y TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: skyway-codigo
+          upload-database: false

@@ -33,6 +33,8 @@ jobs:
       - name: Número de versión
         if: github.event_name == 'pull_request'
         run: node scripts/version.mjs comprobar --base HEAD^1
+      - name: Pruebas del informe de revisión automática
+        run: node --test scripts/seguridad/informes.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
