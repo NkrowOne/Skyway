@@ -842,7 +842,8 @@ Copias externas.
   nombre para no mover el de la que está en marcha, y se le pide su ruta de
   comprobación. Arranca sin sus variables, sin su base y sin sus ficheros: una
   web que no responde sin ellos da el ensayo por fallido. Que la web lea sus
-  datos lo comprueba la restauración completa (§8.3).
+  datos lo comprueba la restauración completa (§8.3). Si la copia lleva su
+  código (§2.4), se recupera y se comprueba igual, arranque o no la web.
 - Si la copia lleva el código de esa web (§2.4), lo recupera como repositorio y
   comprueba que incluye el commit publicado.
 - Usa siempre un proyecto, un buzón, una web y un documento **propios**, nunca los de un
