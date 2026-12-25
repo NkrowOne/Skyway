@@ -950,6 +950,9 @@ const ESTADO_LEGIBLE: Record<EstadoAlta, string> = {
 /** Lo único que hace que confirmar el aviso reanude un alta detenida: se compara con `ultimo_error`. */
 const MOTIVO_SIN_AVISO = 'El cliente no ha revisado el aviso legal de su web en 14 días: la web no está publicada.';
 
+/** El dominio está pagado y solo faltan los datos: al completarlos, el alta continúa. */
+const MOTIVO_SIN_TITULAR = 'El cliente no ha completado los datos del titular en 14 días: su dominio está pagado y sin registrar.';
+
 function pasarAAtencion(a: AltaRow, motivo: string): void {
   if (a.estado === 'atencion') return;
   actualizar(a.id, { estado: 'atencion', ultimo_error: motivo.slice(0, 1000), siguiente_at: null });
@@ -1019,12 +1022,20 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
   }
 }
 
+/** ¿Está cobrado el presupuesto aparte de esta alta? */
+const extraCobrado = (a: Pick<AltaRow, 'extra_quote_id'>): boolean => !!a.extra_quote_id && getQuote(a.extra_quote_id)?.paid_at != null;
+
 /**
  * Ya está pagado el dominio que solicitó con su nombre: se registra ese. Si
  * mientras tanto se ha ocupado o ha subido de precio, vuelve a elegir.
  */
 async function registrarPedido(a: AltaRow): Promise<void> {
   const dominio = a.dominio_pedido!;
+  // Solicitarlo no lo paga: sin el cobro no se registra, se llegue aquí por donde se llegue.
+  if (!extraCobrado(a)) {
+    actualizar(a.id, { estado: 'esperando_pago_extra', siguiente_at: null });
+    return;
+  }
   const c = await comprobarNombre(a, dominio);
   if (!c.libre || c.precioCents == null || c.sobrecosteCents > 0) {
     perderNombre({ ...a, dominio }, c.libre ? 'precio' : 'ocupado');
@@ -1811,7 +1822,7 @@ function dominioPropioValido(texto: string): string | null {
 const SEGUNDO_NIVEL = new Set(['com.es', 'org.es', 'nom.es', 'gob.es', 'edu.es', 'co.uk', 'org.uk', 'com.ar', 'com.mx', 'com.co', 'com.pe', 'com.br']);
 
 /** Precio y sobrecoste de un nombre que escribe el cliente. */
-export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dominio: string; libre: boolean; precioCents: number | null; sobrecosteCents: number; motivo?: string }> {
+export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dominio: string; libre: boolean; precioCents: number | null; sobrecosteCents: number; premium?: true; motivo?: string }> {
   asegurarAbierta(a);
   // Un nombre suelto («panaderiaruiz») se completa con la terminación contratada.
   const dominio = normalizarDominio(nombre) ?? (/[./]/.test(nombre) ? null : normalizarDominio(`${nombre}.${a.extension ?? 'es'}`));
@@ -1830,6 +1841,7 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
     libre: !!d?.libre,
     precioCents: precio,
     sobrecosteCents: precio != null && precio > tope ? Math.ceil((precio - tope) / 100) * 100 : 0,
+    ...(d?.premium ? { premium: true as const } : {}),
     ...(d?.motivo ? { motivo: d.motivo } : {}),
   };
 }
@@ -1886,7 +1898,8 @@ async function conReserva<T>(antes: AltaRow, enviar: () => Promise<T>): Promise<
 export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp', direcciones?: string[]): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
-  if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
+  // Con un nombre ya solicitado y pagado, el que se registra es ese.
+  if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio' || a.dominio_pedido) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
   // Antes de reservar nada: con la compra en marcha, el alta se detendría.
   if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, completa los datos del titular del dominio.');
   const dominio = normalizarDominio(texto);
@@ -1980,7 +1993,7 @@ export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<A
   // Los datos no van en el evento: están en la cuenta.
   evento(a.id, 'titular', `El cliente ha completado los datos del titular (${faltan.map((f) => (f === 'telefono' ? 'teléfono' : 'domicilio')).join(' y ')}).`);
   // Si se paró por otra cosa, la decide una persona.
-  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO)) {
+  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO || a.ultimo_error === MOTIVO_SIN_TITULAR)) {
     return reintentarAlta(a.id, 'El alta continúa: el cliente ha completado los datos del titular.');
   }
   // Su nombre ya está solicitado y pagado: solo faltaban estos datos.
@@ -2178,6 +2191,7 @@ export interface Propuesta {
 const MAX_PROPUESTAS = 6;
 const MAX_COMPROBADAS = 16;
 const PROPUESTAS_MS = 10 * 60_000;
+const PROPUESTAS_FALLO_MS = 60_000;
 const propuestasGuardadas = new Map<string, { hasta: number; lista: Promise<Propuesta[]> }>();
 
 /** El precio del catálogo para un dominio con esa terminación, o null si no se ofrece. */
@@ -2210,8 +2224,8 @@ export async function proponerDominios(a: AltaRow): Promise<Propuesta[]> {
   if (guardada) return guardada.lista;
   const lista = buscarPropuestas(a);
   propuestasGuardadas.set(a.id, { hasta: ahora + PROPUESTAS_MS, lista });
-  // Un fallo no se guarda.
-  lista.catch(() => propuestasGuardadas.delete(a.id));
+  // Un fallo se guarda solo un minuto: recargar la página no repite las consultas al registrador.
+  lista.catch(() => propuestasGuardadas.set(a.id, { hasta: Date.now() + PROPUESTAS_FALLO_MS, lista }));
   return lista;
 }
 
@@ -2222,7 +2236,7 @@ async function buscarPropuestas(a: AltaRow): Promise<Propuesta[]> {
     return !!ext && registradorConfigurado(ext) && !!precioDominio(ext);
   };
   const disp = await comprobarDominios(candidatosDominio(nombre, zona).filter(seOfrece).slice(0, MAX_COMPROBADAS));
-  const libres = elegirOpciones(disp, topeDominioCents()).filter((o) => o.sobrecosteCents === 0);
+  const libres = elegirOpciones(disp.filter((d) => !d.premium), topeDominioCents()).filter((o) => o.sobrecosteCents === 0);
   if (libres.length === 0 && disp.some((d) => d.motivo === 'error')) throw new RegistradorError('No se ha podido comprobar la disponibilidad de los nombres.', 'red', true);
   return libres.slice(0, MAX_PROPUESTAS).map((o) => ({ dominio: o.dominio, extension: o.extension, ...precioDominio(o.extension)! }));
 }
@@ -2240,8 +2254,8 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (nombre) {
     const c = await comprobarNombre(a, nombre);
     if (!c.libre || c.precioCents == null) throw new AltaError(409, 'dominio_ocupado', `${c.dominio} ya no está disponible. Elige otro nombre.`);
-    // Su precio no es el del catálogo: no se cobra uno para pedir después la diferencia.
-    if (c.sobrecosteCents > 0) throw new AltaError(409, 'dominio_caro', `${c.dominio} tiene un precio superior al habitual. Elige otro nombre.`);
+    // Su precio no es el del catálogo (o es premium, y el de renovarlo no se sabe): no se cobra uno para pedir después la diferencia.
+    if (c.sobrecosteCents > 0 || c.premium) throw new AltaError(409, 'dominio_caro', `${c.dominio} tiene un precio superior al habitual. Elige otro nombre.`);
     pedido = c.dominio;
     extension = extensionDe(pedido);
   }
@@ -2280,7 +2294,9 @@ export async function reintentarAlta(altaId: string, motivo = 'Reintento solicit
   asegurarAbierta(a);
   if (a.estado === 'atencion') {
     // Vuelve al paso que corresponde a lo que ya se tiene.
-    const estado: EstadoAlta = a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
+    // Con su presupuesto aparte sin cobrar, reintentar no puede acabar en una compra: vuelve a esperar el pago.
+    const sinCobrar = a.modo === 'nuevo' && !a.registrador && !!a.extra_quote_id && !extraCobrado(a);
+    const estado: EstadoAlta = sinCobrar ? 'esperando_pago_extra' : a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
     actualizar(a.id, { estado, intentos: 0, siguiente_at: Date.now() });
     resolveAlertsByDedupe(claveAlerta(a.id));
   } else {
@@ -2887,6 +2903,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
   tickEnCurso = true;
   try {
     liberarPagosExtra(now);
+    reanudarPedidos(now);
     const listas = negocioAll<{ id: string }>(
       `SELECT id FROM altas_web WHERE estado IN ('esperando_dominio', 'registrando', 'esperando_dns', 'publicando') AND siguiente_at IS NOT NULL AND siguiente_at <= ? ORDER BY siguiente_at ASC LIMIT 50`,
       now,
@@ -2903,6 +2920,15 @@ export async function altasTick(now = Date.now()): Promise<void> {
   } finally {
     tickEnCurso = false;
   }
+}
+
+/**
+ * Dominios pagados que solo esperaban los datos del titular. El cliente también los puede completar en su
+ * perfil, y la administración en la cuenta: ahí nadie avisa al alta, así que se mira en cada pasada.
+ */
+function reanudarPedidos(now: number): void {
+  const parados = negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio_pedido IS NOT NULL AND siguiente_at IS NULL");
+  for (const a of parados) if (faltaTitular(a).length === 0) actualizar(a.id, { siguiente_at: now });
 }
 
 /** Avisos de cookies que se quedaron a medias (un reinicio, un disco lleno): se terminan aquí. */
@@ -2927,7 +2953,7 @@ async function recordatorios(now: number): Promise<void> {
     // Cada fase cuenta sus propios plazos: no se reclama hoy lo que se ha pedido hoy.
     const primero = a.fase_at ?? a.created_at;
     if (now - primero >= ATENCION_DIAS * DIA && a.recordatorios >= RECORDATORIOS_DIAS.length) {
-      pasarAAtencion(a, a.estado === 'publicando' ? MOTIVO_SIN_AVISO : a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha añadido los registros del correo o de la web en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : 'El cliente no ha elegido dominio en 14 días.');
+      pasarAAtencion(a, a.estado === 'publicando' ? MOTIVO_SIN_AVISO : a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha añadido los registros del correo o de la web en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : a.dominio_pedido ? MOTIVO_SIN_TITULAR : 'El cliente no ha elegido dominio en 14 días.');
       continue;
     }
     const toca = RECORDATORIOS_DIAS[a.recordatorios];

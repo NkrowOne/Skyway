@@ -837,7 +837,7 @@ describe('sin dominio: nombres propuestos antes de pagar', () => {
     for (const id of ids) updateProduct(id, { active: 0 });
   });
 
-  it('propone nombres libres con el precio del catálogo y sin reservar nada; un fallo no se guarda', async () => {
+  it('propone nombres libres con el precio del catálogo y sin reservar nada', async () => {
     reg.ocupados.add('merceriaalba.es');
     reg.precios.set('merceriaalba.com', 9000);
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Mercería Alba' });
@@ -904,7 +904,7 @@ describe('sin dominio: nombres propuestos antes de pagar', () => {
     await call('POST', `${url}/nuevo`, portal, { dominio: 'sastreriagil.es' });
     negocioRun("UPDATE quotes SET status = 'rejected' WHERE id = ?", altaDe(quoteId).extra_quote_id);
     await altasTick();
-    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'pendiente', dominio_pedido: null });
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'pendiente', dominio_pedido: null, extension: null });
     expect((await call('GET', url, portal)).json.alta).toMatchObject({ puedeIndicarPropio: true, puedeElegir: false, dominioPedido: null });
   });
 
@@ -923,6 +923,40 @@ describe('sin dominio: nombres propuestos antes de pagar', () => {
     const r = await call('POST', `${url}/titular`, portal, { telefono: '600 11 22 33' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(reg.compras.slice(compras).map((c) => c.dominio)).toEqual(['tintoreriapaz.es']);
+  });
+
+  it('pagado y sin teléfono: si lo completa en su perfil o en administración, también se registra', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Río' });
+    await call('POST', `/api/portal/altas/${tokenDe(email)}/nuevo`, portal, { dominio: 'zapateriario.es' });
+    const extra = altaDe(quoteId).extra_quote_id!;
+    const compras = reg.compras.length;
+    negocioRun("UPDATE quotes SET phone = '' WHERE id = ?", extra);
+    negocioRun('UPDATE workspaces SET contact_phone = NULL WHERE id = ?', workspaceId);
+    await pagar(extra);
+    await altasTick();
+    expect(reg.compras.length).toBe(compras);
+    // Con un nombre ya pagado, no se elige otro.
+    const otro = await call('POST', `/api/portal/altas/${tokenDe(email)}/elegir`, portal, { dominio: 'otrozapato.es' });
+    expect([otro.status, otro.json.code]).toEqual([409, 'ya_elegido']);
+    negocioRun("UPDATE workspaces SET contact_phone = '600 11 22 33' WHERE id = ?", workspaceId);
+    await altasTick();
+    expect(reg.compras.slice(compras).map((c) => c.dominio)).toEqual(['zapateriario.es']);
+  });
+
+  it('sin cobrar no se compra, aunque el alta se detenga y alguien pulse «Reintentar»', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Relojería Sol' });
+    await call('POST', `/api/portal/altas/${tokenDe(email)}/nuevo`, portal, { dominio: 'relojeriasol.es' });
+    const { id, extra_quote_id: extra } = altaDe(quoteId);
+    const compras = reg.compras.length;
+    for (const estado of ['atencion', 'esperando_dominio']) {
+      negocioRun('UPDATE altas_web SET estado = ?, siguiente_at = NULL WHERE id = ?', estado, id);
+      const r = await call('POST', `/api/altas-web/${id}/reintentar`, admin, {});
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_pago_extra', dominio: null, dominio_pedido: 'relojeriasol.es' });
+    }
+    expect(reg.compras.length).toBe(compras);
+    await pagar(extra!);
+    expect(reg.compras.slice(compras).map((c) => c.dominio)).toEqual(['relojeriasol.es']);
   });
 });
 
