@@ -19,6 +19,23 @@ vi.mock('../src/mailer', async (importOriginal) => {
   };
 });
 
+/** El PDF de la factura tarda lo que tarde la máquina, y el correo que anuncia el cargo sale después. */
+const pdf = vi.hoisted(() => ({ enCurso: 0 }));
+vi.mock('../src/invoicepdf', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/invoicepdf')>();
+  return {
+    ...real,
+    renderInvoicePdf: async (datos: Parameters<typeof real.renderInvoicePdf>[0]) => {
+      pdf.enCurso++;
+      try {
+        return await real.renderInvoicePdf(datos);
+      } finally {
+        pdf.enCurso--;
+      }
+    },
+  };
+});
+
 import { buildApp } from '../src/app';
 import { conservarMarcas } from '../src/lineaseditadas';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -151,8 +168,11 @@ async function api(method: 'GET' | 'POST' | 'DELETE', url: string, usuario?: str
   const r = await app.inject({ method, url, headers: body ? { ...headers, 'content-type': 'application/json' } : headers, ...(body ? { payload: JSON.stringify(body) } : {}) });
   return { status: r.statusCode, json: r.json() as Json };
 }
+/** Con un PDF a medias, los días simulados pasarían antes de que saliera su correo y el cargo cambiaría de fecha. */
 const segundoPlano = async () => {
-  for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
+  do {
+    for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
+  } while (pdf.enCurso > 0);
 };
 
 /** Una cuenta con la renovación de su web (39 €) dentro de `dias` y, si se pide, un dominio que caduca dentro de `dominio`. */
@@ -1422,7 +1442,9 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     await vivir(1);
     expect(facturas(c)[0].status).toBe('paid');
     await vivir(25);
-    expect(stripe.intentos.filter((i) => i.amount === f.total_cents).length).toBe(facturas(c).filter((x) => cobroDeFactura(x.id)).length);
+    // Cada factura, un solo cargo: el de la primera y el del mes siguiente, que tiene otro importe.
+    expect(stripe.intentos.map((i) => [i.cobroId, i.amount])).toEqual(facturas(c).map((x) => [cobroDeFactura(x.id)?.id, x.total_cents]));
+    expect(stripe.intentos).toHaveLength(2);
   });
 
   it('con la cuenta suspendida o la baja pedida no se carga la cuota', async () => {
