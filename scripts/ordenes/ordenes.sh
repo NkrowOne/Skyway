@@ -239,11 +239,15 @@ comprobar_main() {
   [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { NO_APTO="No se ha podido consultar «main» en GitHub: no se actualiza."; return 0; }
   ci="$(curl -fsS --max-time 30 -H 'Accept: application/vnd.github+json' \
     "$API_GITHUB/repos/$repo/commits/$COMMIT/check-runs?per_page=100" 2>/dev/null \
-    | jq -r 'if (.total_count > (.check_runs | length)) then "desconocida"
-        elif any(.check_runs[]; .status != "completed") then "en curso"
+    | jq -r 'if (.total_count > (.check_runs | length)) then "desconocida" else
+        # La revisión de seguridad programada (seguridad.yml) informa en Security: si su escaneo
+        # falla, no debe dejar sin actualizar el servidor.
+        .check_runs |= map(select((.app.slug // "") != "github-advanced-security"
+          and ((.name // "") | IN("Dependencias npm", "Imágenes de la plataforma", "Análisis estático JavaScript y TypeScript") | not)))
+        | if any(.check_runs[]; .status != "completed") then "en curso"
         elif any(.check_runs[]; .conclusion | IN("success", "skipped", "neutral") | not) then "con fallos"
         elif any(.check_runs[]; .conclusion == "success") then "verde"
-        else "desconocida" end' 2>/dev/null || true)"
+        else "desconocida" end end' 2>/dev/null || true)"
   case "$ci" in
     verde) ;;
     'en curso') NO_APTO="La CI de «main» (${COMMIT:0:7}) no ha terminado: repite la orden cuando esté en verde.";;
