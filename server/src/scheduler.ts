@@ -27,6 +27,7 @@ import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { enOtroServidor } from './enotroservidor';
 import { siActivo } from './esperavigia';
+import { abrirEncargosPendientes } from './encargosagentes';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
@@ -190,6 +191,12 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     recomendacionesTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
+  }
+  try {
+    // Cada web a medida aceptada abre su encargo, sin esperar a que nadie lo dé de alta.
+    abrirEncargosPendientes();
+  } catch (err: any) {
+    log.warn(`Encargos web pendientes: ${err?.message || err}`);
   }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());

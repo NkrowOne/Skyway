@@ -54,7 +54,9 @@ recibido sigue siendo de una persona.
 - Aprobar, cancelar, desbloquear y dar la conformidad siguen cerrados.
 
 El alta (`encargosagentes.ts`) tiene sus dos rutas, porque la de la administración responde con el
-cliente:
+cliente. El planificador abre ya el encargo de cada presupuesto cobrado que lo espera, con
+`datos_personales` y el tipo según lo comprado; quien construye añade los demás rasgos (`salud`,
+`pagos`, `cuentas`) al anotar la versión. Las rutas sirven para abrirlo antes:
 
 - `GET /api/agentes/encargos`: los presupuestos aceptados en los últimos 180 días que no tienen
   encargo. De cada uno, su código, la fecha y los tipos que admite, según lo que se ha comprado.
