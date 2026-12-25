@@ -47,6 +47,7 @@ const POR_TIPO: Record<string, string> = {
   host_disk: '/monitor',
   ia_interna: '/accounting?tab=ia#ia-interna',
   ia_sin_sesion: '/accounting?tab=ia',
+  cambio_sin_sesion: '/security',
   ia_tope_total: '/accounting?tab=ia#proveedores',
   invoice_archive_failed: '/accounting?tab=facturas',
   legal_emisor: '/client-area#documentos-legales',

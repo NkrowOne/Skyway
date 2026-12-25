@@ -9,18 +9,18 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AJUSTES_SECRETOS, AjusteSecreto, guardarSecreto, leerSecreto, prepararSecretos } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import { avisarSecretosIlegibles } from '../src/avisosecretos';
 import { tokenCloudflareGuardado } from '../src/cloudflareconfig';
 import { getSmtpSettings, getStripeKeyMode, getStripeSecretKey } from '../src/company';
 import { config } from '../src/config';
-import { closeDb, createUser, getSetting, initDb, insertApiToken, negocioAll, setSetting } from '../src/db';
+import { closeDb, createUser, getSetting, initDb, negocioAll, setSetting } from '../src/db';
 import { clearGithubApp, githubAppConfig } from '../src/github/app';
 import { readMailwayConfig } from '../src/mailway';
 import { guardarConfigMailway } from '../src/mailwayconfig';
 import { channelsConfigured } from '../src/notify';
 import { cifrarSecreto } from '../src/registrador';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 
 const GITHUB = 'ghp_secretoDePrueba0123456789';
 const TELEGRAM = '123456:secreto-de-telegram';
@@ -34,9 +34,7 @@ beforeAll(async () => {
   app = buildApp();
   await app.ready();
   const admin = createUser('admin-secretos@ejemplo.com', hashPassword('secreta'), 'admin');
-  const token = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: admin.id, name: 'prueba', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
-  headers = { authorization: `Bearer ${token}` };
+  headers = { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' };
 });
 
 afterAll(async () => {

@@ -23,7 +23,7 @@ import {
   validarLogo,
 } from '../brandmail';
 import { cuentaTick } from '../cuentanubimio';
-import { fijarCuentaPropia } from '../cuentapropia';
+import { fijarCuentaPropia, hayCuentaPropia } from '../cuentapropia';
 import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { generatePortalKey } from '../portalauth';
@@ -91,8 +91,10 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
         return exigirSesionDeSkyway(reply, 'La dirección de la web y la del panel se cambian en Skyway, con la sesión iniciada.');
       }
     }
-    savePortalSettings(rest);
-    if (rest.publicUrl !== undefined && req.authMethod === 'cookie') fijarCuentaPropia();
+    const webAntes = getPortalSettings().publicUrl;
+    const webAhora = savePortalSettings(rest).publicUrl;
+    // Guardar otra cosa no la vuelve a deducir: los dominios sí los puede mover un token.
+    if (req.authMethod === 'cookie' && (webAhora !== webAntes || (rest.publicUrl !== undefined && !hayCuentaPropia()))) fijarCuentaPropia();
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
     // La marca y la dirección del panel son lo que Skyway presenta a Mailway
     // para la cuenta única: si llegan en el cambio, se le dicen ya, sin esperar

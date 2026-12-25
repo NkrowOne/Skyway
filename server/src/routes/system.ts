@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import { currentUser, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { conToken, exigeSesion, sesionOToken } from '../sinsesion';
+import { tapaSecretos, VALOR_TAPADO } from '../valorestapados';
 import { config } from '../config';
 import { getProject, getSetting, setSetting } from '../db';
 import { dockerDiskTotals, hostDisk } from '../disk';
@@ -238,10 +240,9 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
      * Volúmenes y copias de seguridad que dejaron proyectos o servicios ya
      * borrados (ver la regla en `purge.ts`). Solo el administrador y con
      * sesión de navegador: borrar datos no es algo que deba poder hacer un
-     * token de API, ni siquiera el de un administrador; listarlos tampoco hace
-     * falta fuera del panel.
+     * token de API, ni siquiera el de un administrador. Listarlos, sí.
      */
-    secured.get('/api/system/orphans', { preHandler: [requireAdmin, requireSession] }, async () => {
+    secured.get('/api/system/orphans', { preHandler: [requireAdmin, sesionOToken] }, async () => {
       const docker = await dockerAvailable();
       let volumes: OrphanVolume[] = [];
       let volumesError: string | null = null;
@@ -287,9 +288,11 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       return result;
     });
 
-    secured.get('/api/settings', { preHandler: requireAdmin }, async () => {
+    secured.get('/api/settings', { preHandler: requireAdmin }, async (req) => {
       const out: Record<string, string | boolean | null> = {};
       for (const key of SETTINGS_KEYS) out[key] = getSetting(key);
+      // La dirección de estos dos canales es su clave: quien la tiene escribe en ellos.
+      if (tapaSecretos(req)) for (const key of ['alertWebhookUrl', 'alertDiscordUrl']) if (out[key]) out[key] = VALOR_TAPADO;
       out.hasGithubToken = !!leerSecreto('githubToken');
       out.hasTelegramToken = !!leerSecreto('alertTelegramToken');
       // La clave de las incidencias nunca sale: solo si está puesta.
@@ -338,6 +341,8 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
           keepImages: z.union([z.string(), z.number()]).optional(),
         })
         .parse(req.body);
+      // Quien cambia los canales deja de avisar a la administración de lo que hace.
+      if (conToken(req) && Object.keys(body).some((k) => k.startsWith('alert'))) return exigeSesion(reply, 'Cambiar los avisos');
       const keepImages = body.keepImages === undefined ? undefined : String(body.keepImages).trim();
       if (keepImages !== undefined && keepImages !== '' && !(/^\d{1,2}$/.test(keepImages) && Number(keepImages) >= 1 && Number(keepImages) <= 50)) {
         return reply.code(400).send({ error: 'Las versiones conservadas por servicio deben ser un número entre 1 y 50.', code: 'invalid_keep_images' });

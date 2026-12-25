@@ -91,6 +91,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
+- **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
+  se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
+  Abrir algo más pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
@@ -387,7 +390,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
   Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
   reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
-- **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
+- **Secretos**: nunca los registres ni los devuelvas en claro (las variables, sin la
+  sesión del navegador, pasan por `valorestapados.ts`; los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
   los PR abiertos chocan siempre en las mismas líneas. Se pone al publicar, con
