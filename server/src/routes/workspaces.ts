@@ -6,6 +6,7 @@ import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireM
 import { audit, auditSystem } from '../audit';
 import { aplazarCorte, avisoSinRecibir, confirmarAvisado } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
+import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { resolverGestion } from '../gestionauth';
 import {
   countWorkspaceMembers,
@@ -546,6 +547,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       for (const m of members) deleteUser(m.id);
       deleteWorkspace(id); // desasigna proyectos y borra el workspace
     });
+    for (const m of members) void cerrarSesionesDeCorreo(m.email);
     audit(req, 'workspace_deleted', { type: 'workspace', id, detail: `${ws.name} (${members.length} usuarios)` });
     // Su cliente de correo en Mailway deja de ser el de una cuenta que ya no
     // existe (solo si todavía lleva su referencia). En segundo plano: el
@@ -747,6 +749,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         detail: `${target.email}: ${revocadas.tokens} tokens, ${revocadas.llaves} llaves de acceso y ${revocadas.codigos} códigos de recuperación`,
       });
     }
+    // Igual que en Usuarios: con otra contraseña u otro rol, las sesiones del correo
+    // abiertas con la cuenta no pueden seguir.
+    if ((passwordHash && target.id !== me.id) || (requestedRole && requestedRole !== target.role)) {
+      void cerrarSesionesDeCorreo(target.email);
+    }
     return { member: publicMember(getUser(userId)!) };
   });
 
@@ -766,6 +773,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: 'Solo un administrador puede eliminar a otro propietario.' });
     }
     deleteUser(userId);
+    void cerrarSesionesDeCorreo(target.email);
     audit(req, 'workspace_member_deleted', { type: 'user', id: userId, detail: `${target.email} de ${ws.name}` });
     return { ok: true };
   });

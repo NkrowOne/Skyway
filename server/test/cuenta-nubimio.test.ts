@@ -458,4 +458,30 @@ describe('salida encadenada', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email)).toContain('cambia@correo.test');
   });
+
+  it('cambiar el rol o la contraseña de un propietario desde su cuenta, o quitarlo, cierra sus sesiones del correo', async () => {
+    const ws = createWorkspaceRow('Cuenta con dos propietarios');
+    const clave = createUser('clave@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const rol = createUser('rol@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const baja = createUser('baja@correo.test', hashPassword('secreto123'), 'owner', ws.id);
+    const cerradas = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const correos = rutas('POST', '/cuenta-nubimio/salida').map((l) => l.cuerpo.email);
+      reiniciarMailway();
+      return correos;
+    };
+    const ruta = (id: string) => `/api/workspaces/${ws.id}/members/${id}`;
+
+    // Un cambio que no toca ni rol ni contraseña no cierra nada.
+    expect((await call('PATCH', ruta(clave.id), conSesion(adminCookie), { projectIds: [] })).status).toBe(200);
+    expect(await cerradas()).toEqual([]);
+    expect((await call('PATCH', ruta(clave.id), conSesion(adminCookie), { password: 'otra-clave-456' })).status).toBe(200);
+    expect(await cerradas()).toEqual(['clave@correo.test']);
+    expect((await call('PATCH', ruta(rol.id), conSesion(adminCookie), { role: 'member' })).status).toBe(200);
+    expect(await cerradas()).toEqual(['rol@correo.test']);
+    expect((await call('DELETE', ruta(baja.id), conSesion(adminCookie))).status).toBe(200);
+    expect(await cerradas()).toEqual(['baja@correo.test']);
+    expect((await call('DELETE', `/api/workspaces/${ws.id}`, conSesion(adminCookie))).status).toBe(200);
+    expect((await cerradas()).sort()).toEqual(['clave@correo.test', 'rol@correo.test']);
+  });
 });
