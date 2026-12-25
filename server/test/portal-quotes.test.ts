@@ -7,13 +7,13 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { setBillingProfile, DEFAULT_PROFILE } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getUserByEmail, initDb, insertPortalKey } from '../src/db';
-import { hashApiToken } from '../src/auth';
+import { closeDb, createUser, createWorkspaceRow, getUserByEmail, initDb, insertPortalKey, createProject, createService, getWorkspace, negocioGet, negocioRun, insertApiToken } from '../src/db';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, createQuote, getQuote, quoteAdminView, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
-import { hashPassword } from '../src/util';
+import { hashPassword, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -245,5 +245,58 @@ describe('solicitudes', () => {
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('validation');
     expect(Object.keys(r.json.errors)).toEqual(expect.arrayContaining(['externalId', 'email']));
+  });
+});
+
+describe('gestión contractual estructurada, solo revisión', () => {
+  const base = (n: number) => ({
+    externalId: 'gestion-' + n.toString(16).padStart(64,'0'), kind:'support', name:'Nombre enviado', email:'otro@cliente.test', subject:'Asunto enviado',
+    message:'Solicito revisar condiciones.', workspaceId:wsB.id, userId:ownerB.id,
+    meta:{gestionPortal:'finalizar', objetivoTipo:'cuenta'},
+  });
+  const peticion = (b: unknown) => call('POST','/api/portal/requests',portal(),b);
+  it('requiere propietario, esquema exacto y no interpreta meta ajena como orden', async () => {
+    const b = base(1);
+    expect((await peticion({...b, workspaceId:undefined,userId:undefined})).status).toBe(403);
+    expect((await peticion({...b, userId:'usr_no'})).status).toBe(403);
+    for(const parcial of [{kind:'change'}, {meta:{...b.meta, items:['x']}}, {meta:{...b.meta, objetivoId:'otro'}}, {meta:{gestionPortal:'trasladar',objetivoTipo:'cuenta'}}, {meta:{gestionPortal:['finalizar'],objetivoTipo:'cuenta'}}, {externalId:'web-12345678'}, {meta:{' gestionPortal ':'finalizar',objetivoTipo:'cuenta'}}]) {
+      expect((await peticion({...b,...parcial})).status).toBe(400);
+    }
+    expect(negocioGet("SELECT COUNT(*) AS n FROM requests WHERE external_id = ?",b.externalId)).toMatchObject({n:0});
+  });
+  it('comprueba recurso propio y no existencia ajena; rechazo no crea solicitud', async () => {
+    const ajena=createWorkspaceRow('Cuenta aislada gestion');
+    const proyecto=createProject('Otro','otro-gestion',null,ajena.id);
+    const servicio=createService(proyecto.id,'Otro servicio','otro-servicio','image',{image:'nginx:1.27.0',port:80,domains:[]});
+    const b=base(2);
+    const resp=await peticion({...b,meta:{gestionPortal:'cambiar',objetivoTipo:'servicio',objetivoId:servicio.id}});
+    expect(resp.status).toBe(409);
+    expect((await peticion({...b,meta:{gestionPortal:'cambiar',objetivoTipo:'servicio',objetivoId:'svc_no_existe'}})).status).toBe(409);
+    expect(negocioGet("SELECT COUNT(*) AS n FROM requests WHERE external_id = ?",b.externalId)).toMatchObject({n:0});
+  });
+  it('acepta servicio propio, no cuotas inexistentes ni un plan sin contratar', async () => {
+    const p=createProject('Propio','propio-gestion',null,wsB.id);
+    const servicio=createService(p.id,'Mi servicio','mi-servicio','image',{image:'nginx:1.27.0',port:80,domains:[]});
+    const b=base(4);
+    expect((await peticion({...b,meta:{gestionPortal:'cambiar',objetivoTipo:'servicio',objetivoId:servicio.id}})).status).toBe(200);
+    expect((await peticion({...base(5),meta:{gestionPortal:'no_renovar',objetivoTipo:'cuota',objetivoId:'sub_no'}})).status).toBe(409);
+    expect((await peticion({...base(6),meta:{gestionPortal:'no_renovar',objetivoTipo:'plan'}})).status).toBe(409);
+    expect((await peticion({...base(7),meta:{gestionPortal:'trasladar',objetivoTipo:'dominio',objetivoId:'dom_no'}})).status).toBe(409);
+  });
+  it('identidad autoritativa, replay exacto, estado administrativo y sin efecto contractual', async () => {
+    const b=base(3);const antes=getWorkspace(wsB.id);
+    const ok=await peticion(b);
+    expect(ok.status).toBe(200);
+    expect((await peticion(b)).json).toEqual({id:ok.json.id,created:false});
+    expect((await peticion({...b,message:'Otra petición'})).status).toBe(409);
+    const guardada=negocioGet<{email:string;subject:string;kind:string}>("SELECT email, subject, kind FROM requests WHERE id=?",ok.json.id);
+    expect(guardada).toMatchObject({email:ownerB.email,subject:expect.stringMatching(/^Gestión de contrato: /),kind:'support'});
+    const admin=getUserByEmail('admin@test.local')!;
+    const cred=API_TOKEN_PREFIX+randomToken(24);
+    insertApiToken({user_id:admin.id,name:'gestion test',token_hash:hashApiToken(cred),prefix:cred.slice(0,12),expires_at:null});
+    const v=await call('GET','/api/requests/'+ok.json.id,{authorization:'Bearer '+cred});
+    expect(v.status).toBe(200);
+    expect(v.json.gestion).toMatchObject({estado:'pendiente_revision',solicitudVerificada:true,objetivo:'vigente',impacto:'sin_calcular',ejecutada:false,requiereConfirmacion:true});
+    expect(getWorkspace(wsB.id)).toEqual(antes);
   });
 });

@@ -19,6 +19,7 @@ import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from
 import { getProduct, getWorkspace } from '../db';
 import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
+import { gestionAdministrativa } from '../gestioncontrato';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -44,7 +45,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/requests/:id', async (req) => {
     const r = load((req.params as { id: string }).id);
-    return { request: r, respuesta: respuestaInicial(r) };
+    return { request: r, respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r) };
   });
 
   // El correo como lo recibirá quien la envió. Sin `texto`, el inicial.
