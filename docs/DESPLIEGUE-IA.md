@@ -215,7 +215,8 @@ consumo al final): para acotar el gasto, limita la salida con `max_output_tokens
 `max_completion_tokens`. El consumo se mide por proyecto y se factura a su
 cuenta. Activarla crea una credencial y exige **sesión de navegador** (opción «Activar la IA en
 este proyecto» al crearlo, o botón «IA» del proyecto): con un token `sky_`, `POST /api/projects`
-con `ai: true` crea el proyecto y responde `ai: {ok: false, code: "session_required"}`. Consultar
+con `ai: true` crea el proyecto y responde `ai: {ok: false, code: "session_required"}`. En los proyectos de la empresa, `POST /api/projects/:id/ai` admite el token de un administrador, con
+presupuesto obligatorio (FUNCIONALIDAD §7.2.3). Consultar
 el estado (`GET /api/projects/:id/ai`) y desactivarla (`DELETE`) sí funcionan con token. Las
 variables llegan a cada servicio en su siguiente despliegue.
 

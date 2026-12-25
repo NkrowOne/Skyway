@@ -15,7 +15,7 @@ import {
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
 import { actividad, estadoDeConexiones, resultadosCaptacion, visitasPropias } from '../agentesempresa';
-import { ensayoPropio, enviosParaAgentes, erroresDeServicio, esProyectoPropio, exigirSinBaja, minutosParaAgentes, pendientesParaAgentes, vistaCorreoPreparado } from '../agentesoperacion';
+import { ensayoPropio, enviosParaAgentes, erroresDeServicio, exigirSinBaja, minutosParaAgentes, pendientesParaAgentes, vistaCorreoPreparado } from '../agentesoperacion';
 import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, RedesError, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
@@ -39,6 +39,7 @@ import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
 import { CorreoPreparadoError, estadoCorreoPreparado } from '../correospreparados';
 import { corteDeCuenta } from '../cortado';
+import { esProyectoPropio } from '../cuentapropia';
 import {
   createService,
   deploymentSummary,

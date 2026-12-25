@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
+import { esCuentaPropia } from '../cuentapropia';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeTarifaIa } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
@@ -73,7 +74,7 @@ import {
   workspaceBillingMode,
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
-import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
+import { ProjectAiError, SIN_PRESUPUESTO, disableProjectAi, exigirTopeSinSesion } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { estadoCicloIa, resumenCicloIa } from '../aiciclo';
@@ -530,6 +531,39 @@ function proveedoresConfigurados(): { geminiConfigured: boolean; anthropicConfig
     anthropicConfigured: !!getProviderApiKey('anthropic'),
     openaiConfigured: !!getProviderApiKey('openai'),
   };
+}
+
+const CON_SESION = { error: 'Este cambio exige la sesión del navegador, no un token de API.', code: 'session_required' };
+
+/** Si el valor nuevo de un límite permite más que el actual (`null` es sin límite; sin valor, no cambia). */
+const subeLimite = (nuevo: number | null | undefined, actual: number | null): boolean => nuevo !== undefined && actual !== null && (nuevo === null || nuevo > actual);
+
+/**
+ * Por qué un token `sky_` no puede hacer este cambio en una clave (null si puede).
+ * Sin una persona delante, una clave solo se restringe: menos modelos, menos ritmo
+ * o antes su caducidad. El presupuesto se sube solo en la cuenta de la empresa y
+ * dentro de su tope (`TOPE_SIN_SESION_CENTS`). El panel de Nubimio no pasa por aquí:
+ * su clave de gestión lleva la sesión de una persona.
+ */
+function rechazoConToken(
+  key: WorkspaceApiKeyRow,
+  body: { allowedModels?: string[]; budgetCentsMonth?: number | null; rateLimitRpm?: number | null; expiresDays?: number | null },
+): { status: number; message: string; code: string } | null {
+  const conSesion = { status: 403, message: CON_SESION.error, code: CON_SESION.code };
+  // Una lista vacía son todos los modelos permitidos.
+  const modelos = safeParse<string[]>(key.allowed_models, []);
+  const amplia = modelos.length > 0 && !!body.allowedModels && (body.allowedModels.length === 0 || body.allowedModels.some((m) => !modelos.includes(m)));
+  const caduca = body.expiresDays == null ? body.expiresDays : Date.now() + body.expiresDays * 24 * 3600 * 1000;
+  if (amplia || subeLimite(body.rateLimitRpm, key.rate_limit_rpm) || subeLimite(caduca, key.expires_at)) return conSesion;
+  if (!subeLimite(body.budgetCentsMonth, key.budget_cents_month)) return null;
+  if (!esCuentaPropia(key.workspace_id)) return conSesion;
+  try {
+    exigirTopeSinSesion(key.project_id ?? key.id, body.budgetCentsMonth);
+    return null;
+  } catch (err) {
+    if (err instanceof ProjectAiError) return { status: err.status, message: err.message, code: err.code };
+    throw err;
+  }
 }
 
 export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
@@ -1091,6 +1125,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         })
         .parse(req.body);
       if (key.incluida && body.budgetCentsMonth === null) return reply.code(409).send({ error: SIN_PRESUPUESTO, code: 'included_needs_budget' });
+      if (req.authMethod === 'token') {
+        const rechazo = rechazoConToken(key, body);
+        if (rechazo) return reply.code(rechazo.status).send({ error: rechazo.message, code: rechazo.code });
+      }
       const fields: Record<string, unknown> = {};
       if (body.name !== undefined) fields.name = body.name;
       if (body.allowedModels !== undefined) fields.allowed_models = JSON.stringify(body.allowedModels);
@@ -1108,6 +1146,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const key = getWorkspaceApiKey(keyId);
       if (!key || key.workspace_id !== id) return reply.code(404).send({ error: 'Clave no encontrada' });
       if (key.status === 'revoked') return reply.code(409).send({ error: 'La clave está revocada.' });
+      if (status === 'active' && req.authMethod === 'token' && !esCuentaPropia(id)) return reply.code(403).send(CON_SESION);
       // El actor se reescribe SIEMPRE: un corte manual queda marcado como tal (y no
       // revive al pagar), y un desbloqueo manual limpia la marca de morosidad para
       // que un bloqueo posterior no herede el 'dunning' de hace meses.
@@ -1163,7 +1202,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
 
-    mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req) => {
+    mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req, reply) => {
       const body = z
         .object({
           // Una clave por proveedor; vacía la elimina y sin el campo no cambia.
@@ -1195,6 +1234,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .optional(),
         })
         .parse(req.body ?? {});
+      // Con un token no se cambia a dónde van la clave del operador y las preguntas, ni cuánto se puede gastar.
+      const reservado = [body.geminiApiKey, body.anthropicApiKey, body.openaiApiKey, body.baseUrl, body.topeTotalCents, body.accountDefaults];
+      if (req.authMethod !== 'cookie' && reservado.some((v) => v !== undefined)) return reply.code(403).send(CON_SESION);
       const claves = { gemini: body.geminiApiKey, anthropic: body.anthropicApiKey, openai: body.openaiApiKey };
       for (const p of AI_PROVIDERS) if (claves[p] !== undefined) setProviderApiKey(p, claves[p] || null);
       if (body.anthropicBetas !== undefined) setAnthropicBetas(body.anthropicBetas);
@@ -1508,6 +1550,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           rateLimitRpm: z.coerce.number().int().min(1).max(100_000).nullable().optional(),
         })
         .parse(req.body ?? {});
+      // Con un token, en la cuenta de un cliente solo se restringe (como en las claves, `rechazoConToken`).
+      if (req.authMethod === 'token' && !esCuentaPropia(id)) {
+        const amplia =
+          (body.enabled === true && !ws.ai_enabled) ||
+          (body.billingMode !== undefined && body.billingMode !== ws.ai_billing_mode) ||
+          subeLimite(body.budgetCentsMonth, ws.ai_budget_cents_month ?? null) ||
+          subeLimite(body.rateLimitRpm, ws.ai_rate_limit_rpm ?? null);
+        if (amplia) return reply.code(403).send(CON_SESION);
+      }
       const fields: Record<string, unknown> = {};
       if (body.enabled !== undefined) fields.ai_enabled = body.enabled ? 1 : 0;
       if (body.billingMode !== undefined) fields.ai_billing_mode = body.billingMode;
