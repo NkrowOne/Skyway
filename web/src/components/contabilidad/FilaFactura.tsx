@@ -7,7 +7,7 @@ import { CabeceraLista, ColumnaOrden, descargar } from '../listas';
 import { Button, Chip, Menu, MenuItem, StatusBadge } from '../ui';
 import { AccionesFactura } from './AccionesFactura';
 import { admiteCobroRetirado } from './CobroRetirado';
-import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento } from './contabilidad';
+import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento, venceEnBreve } from './contabilidad';
 
 /** Columnas de la lista en escritorio; la cabecera y cada fila usan la misma rejilla. */
 const REJILLA_FACTURAS = 'lg:grid-cols-[minmax(0,1fr)_140px_172px_116px_164px_68px] lg:gap-x-4';
@@ -100,7 +100,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
       </div>
 
       <div className="flex min-w-0 flex-col items-start max-lg:order-5 max-lg:justify-self-end">
-        <StatusBadge tone={ESTADO_TONE[estado]} label={ESTADO_LABEL[estado]} />
+        <StatusBadge tone={estado === 'issued' && venceEnBreve(inv.effective_due_at) ? 'warn' : ESTADO_TONE[estado]} label={ESTADO_LABEL[estado]} />
         {detalle && <p className={cx('text-xs max-lg:hidden', estado === 'overdue' ? 'text-sub' : 'text-subtle')}>{detalle}</p>}
       </div>
 

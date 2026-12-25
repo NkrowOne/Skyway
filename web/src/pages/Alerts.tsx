@@ -407,7 +407,7 @@ export default function AlertsPage() {
       {!current.isLoading && !current.isError && list.length === 0 && (
         <div className="card flex flex-col items-center gap-3 py-16 text-center text-sm text-sub">
           {/* Verde solo cuando de verdad se sabe que no hay nada que mirar. */}
-          <span aria-hidden className="pulse-soft h-2.5 w-2.5 rounded-full bg-ok" />
+          <StatusBadge tone="ok" label="Sin alertas" />
           {openOnly ? 'No hay alertas activas.' : 'Todavía no hay alertas registradas.'}
         </div>
       )}

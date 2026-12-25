@@ -520,6 +520,9 @@ export interface Invoice {
   total_cents: number;
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
+  /** Solo en la lista de una cuenta: vencimiento que cuenta y si ya pasó. */
+  effective_due_at?: number | null;
+  overdue?: boolean;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;
@@ -1517,6 +1520,8 @@ export interface WebsiteEntry {
   hostPort: number | null;
   state: ContainerState;
   startedAt: string | null;
+  stoppedAt?: number | null;
+  exitCode?: number | null;
   replicas: { running: number; total: number };
   alerts: number;
   lastDeploy: { status: DeploymentStatus; created_at: number; finished_at: number | null } | null;

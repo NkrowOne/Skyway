@@ -47,6 +47,7 @@ export async function websiteRoutes(app: FastifyInstance): Promise<void> {
         let running = 0;
         const states: ContainerState[] = [];
         let startedAt: string | null = null;
+        let exitCode: number | null = null;
         if (dockerUp) {
           for (const replica of snap.byService.get(service.id)?.perReplica ?? []) {
             if (replica.unreachable) continue; // réplica ilocalizable
@@ -54,6 +55,8 @@ export async function websiteRoutes(app: FastifyInstance): Promise<void> {
             if (replica.runtime.state === 'running') {
               running += 1;
               if (!startedAt) startedAt = replica.runtime.startedAt;
+            } else if (exitCode === null) {
+              exitCode = replica.runtime.exitCode;
             }
           }
         }
@@ -73,6 +76,9 @@ export async function websiteRoutes(app: FastifyInstance): Promise<void> {
           hostPort: cfg.hostPort ?? null,
           state: aggregateReplicaState(states),
           startedAt,
+          // Para decir «Detenido» (lo paró una persona) o «Interrumpido» (se cayó).
+          stoppedAt: service.stopped_at ?? null,
+          exitCode,
           replicas: { running, total },
           alerts: alertCounts[service.id] ?? 0,
           lastDeploy: lastDeploy

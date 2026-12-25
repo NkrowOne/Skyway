@@ -74,7 +74,7 @@ export function AiUsageByModel({ data, showCost = true }: { data: AiUsageSummary
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="break-all font-mono text-sm">{m.model}</span>
               <Chip size="sm">{PROVIDER_LABEL[m.provider]}</Chip>
-              <Chip size="sm" tone={m.billing === 'cost_plus' ? 'info' : undefined}>{BILLING_MODE_LABEL[m.billing]}</Chip>
+              <Chip size="sm">{BILLING_MODE_LABEL[m.billing]}</Chip>
             </div>
             <p className="mt-0.5 text-xs text-subtle tnum">
               Entrada {tokens(m.tokensIn)} · caché leída {tokens(m.tokensCached)} · caché escrita {tokens(m.tokensCacheWrite)} · salida {tokens(m.tokensOut)}

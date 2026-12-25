@@ -313,3 +313,8 @@ export function recortarTexto(texto: string, max: number): string {
   }
   return texto.slice(0, n);
 }
+
+/** Fecha y hora de Madrid, con los segundos y la zona: es una prueba. */
+export function fechaPrueba(ms: number): string {
+  return new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
+}

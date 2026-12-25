@@ -5,13 +5,13 @@ import { api, ApiError } from '../api';
 import { IntegrationPlan, PlanApplyResult, PlanResource, PlanStatus, PlanVar } from '../types';
 import { cx, Tone } from '../utils';
 import { isModuleKind, ModuleLogo, moduleFg } from './ModuleIcon';
-import { Button, Chip, useToast } from './ui';
+import { Button, StatusBadge, useToast } from './ui';
 
 /** Estado de un elemento del plan, en palabras y con su tono. */
 function statusChip(status: PlanStatus, privileged: boolean, canApprove: boolean): { label: string; tone: Tone } {
   if (status === 'apply') return privileged && !canApprove ? { label: 'Requiere aprobación', tone: 'warn' } : { label: 'Se aplicará', tone: 'info' };
   if (status === 'done') return { label: 'Aplicada', tone: 'ok' };
-  if (status === 'manual') return { label: 'Configurada manualmente', tone: 'neutral' };
+  if (status === 'manual') return { label: 'Configurada manualmente', tone: 'ok' };
   return { label: 'Pendiente', tone: 'warn' };
 }
 
@@ -97,9 +97,7 @@ export function IntegrationPlanView({
                     {kind ? <ModuleLogo kind={kind} size={13} /> : <Mail size={13} className="text-acc-soft" aria-hidden />}
                   </span>
                   <span className="text-txt">{resourceText(r)}</span>
-                  <Chip size="sm" tone={chip.tone}>
-                    {chip.label}
-                  </Chip>
+                  <StatusBadge size="sm" tone={chip.tone} label={chip.label} />
                 </span>
                 {r.reason && <span className="text-subtle">{r.reason}</span>}
                 <span className="break-words font-mono text-subtle">
@@ -157,9 +155,7 @@ export function IntegrationPlanView({
                 <span className="font-mono font-semibold text-txt">{v.name}</span>
                 <span className="text-subtle">{originLabel(v)}</span>
                 {v.detail && v.from !== 'empty' && <span className="break-all font-mono text-info">{v.detail}</span>}
-                <Chip size="sm" tone={chip.tone}>
-                  {chip.label}
-                </Chip>
+                <StatusBadge size="sm" tone={chip.tone} label={chip.label} />
                 {v.status === 'blocked' && v.reason && <span className="w-full text-subtle">{v.reason}</span>}
               </div>
             );

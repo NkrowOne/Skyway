@@ -4,6 +4,7 @@
  * son las que devuelve el servidor; el estado del correo es el de Mailway
  * (`CambioDominioVista`), que Skyway enseña tal cual.
  */
+import type { Tone } from './utils';
 import { api } from './api';
 
 export type ModoHost = 'redirigir' | 'servir' | 'no_cambiar';
@@ -278,6 +279,18 @@ export const ESTADO_CAMBIO_LABEL: Record<EstadoMigracion, string> = {
   dando_de_baja: 'Dando de baja',
   terminada: 'Terminado',
   cancelada: 'Cancelado',
+};
+
+/** Color de cada estado: «lista» espera a quien la mira; lo demás avanza. */
+export const ESTADO_CAMBIO_TONE: Record<EstadoMigracion, Tone> = {
+  preparando: 'info',
+  lista: 'warn',
+  pasando: 'info',
+  pasada: 'info',
+  volviendo: 'info',
+  dando_de_baja: 'info',
+  terminada: 'ok',
+  cancelada: 'neutral',
 };
 
 /** Estados en los que el asistente espera a que termine una acción. */

@@ -403,7 +403,6 @@ export default function ServiceDrawer({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-base font-semibold">{service.name}</h2>
                 <StatusBadge
-                  pill
                   tone={status.tone}
                   label={status.label}
                   pulse={status.pulse}
@@ -411,10 +410,7 @@ export default function ServiceDrawer({
                   replicas={replicas}
                 />
                 {activeDeployment && (
-                  <span className="badge-in inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-warn/35 bg-warn/[.1] px-2 py-0.5 text-xs font-medium text-warn">
-                    <span className="pulse-soft h-[5px] w-[5px] rounded-full bg-warn" />
-                    {DEPLOY_STATUS_LABEL[activeDeployment.status]}
-                  </span>
+                  <StatusBadge tone="info" pulse className="badge-in" label={DEPLOY_STATUS_LABEL[activeDeployment.status]} />
                 )}
               </div>
               {/* Si no caben en una línea bajan a la siguiente; una rama o un host muy largos se recortan. */}

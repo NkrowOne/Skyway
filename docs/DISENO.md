@@ -123,6 +123,27 @@ El texto más pequeño es `micro` (11 px); lo secundario de una fila va en `xs`
 `fmtCores` (`web/src/utils.ts`): coma decimal, sin ceros de relleno y «50 %» con
 su espacio. Nunca `toFixed` en un texto.
 
+### Estados
+
+Una sola escala para todo (decisión de Eduardo, 25-12: «es necesario que todo tenga un
+estado CLARO Y CONCISO»). Siempre una cápsula con fondo y texto del color, un icono y una
+palabra: nunca un punto solo ni texto suelto, tampoco en las tablas ni en el móvil. Un
+dato que no es un estado (rol, tipo, filtro, contador) va con `Chip`, sin color de estado.
+
+| Tono (`Tone`) | Cuándo | Texto / fondo | Contraste | Icono |
+|---|---|---|---|---|
+| `warn` | Espera algo de quien lo lee | `#ebb143` / `#383636` | 6,23 | triángulo |
+| `err` | Vencido, suspendido, rechazado, con errores | `#ff7a6e` / `#3b2e3c` | 5,03 | octógono |
+| `info` | Avanza o espera a otra persona | `#8ad9ec` / `#2b3c4e` | 7,11 | reloj |
+| `ok` | Terminado o funcionando | `#54c57a` / `#23393e` | 5,59 | círculo con marca |
+| `neutral` | Solo inactivo, archivado, anulado o sin empezar | `#a7aebe` / `#2f3647` | 5,43 | círculo con guion |
+
+El tono depende de quién lo lee: un presupuesto enviado es `info` para la administración
+y «Por aprobar», `warn`, para el cliente. Una parada a propósito es `neutral` («Detenido»);
+una que no debía ocurrir, `err` («Interrumpido»). «Sin configurar» es `neutral` solo si es
+opcional; si hace falta, «Falta configurar», `warn`. Un estado nuevo necesita su tono:
+`web/test/estados.test.ts` lo comprueba.
+
 ### Listas
 
 Una lista es una tarjeta con su barra (`BarraLista`), su cabecera (`CabeceraLista`
@@ -131,9 +152,8 @@ con `ColumnaOrden`, desde `lg`) y sus filas. Las piezas están en
 
 - **Primero el quién.** La fila empieza por el nombre (el cliente, el negocio, el
   correo) en `txt`; el número, la fecha y el plan van en gris.
-- **El estado normal no llama.** Punto de color y texto gris; solo se tiñe el texto
-  de lo que hay que mirar (vencida, suspendida, pendiente de cobro). En el móvil,
-  «Activa» ni siquiera se escribe.
+- **El estado se ve siempre.** Cápsula con color, icono y palabra (`StatusBadge`),
+  también en el móvil. Ver «Estados».
 - **Filtros** con `FiltroUnico`: la cifra en gris, y la opción que no tiene nada
   no se ofrece.
 - **Los datos seguidos** van con `EnLinea`: cada uno baja entero y ninguna línea

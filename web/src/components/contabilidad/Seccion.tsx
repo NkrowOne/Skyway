@@ -39,7 +39,7 @@ export function Seccion({
           <h2 className="text-base font-semibold text-txt">{titulo}</h2>
           {descripcion && <p className="mt-0.5 max-w-2xl text-xs leading-5 text-subtle">{descripcion}</p>}
         </div>
-        {estado && <StatusBadge pill tone={estado.tone} label={estado.label} className="mt-0.5" />}
+        {estado && <StatusBadge tone={estado.tone} label={estado.label} className="mt-0.5" />}
       </div>
       {children}
     </section>

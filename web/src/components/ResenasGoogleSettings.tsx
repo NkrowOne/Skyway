@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { safeHref } from '../utils';
 import { useSinGuardar } from './ajustes/PaginaPestanas';
-import { Button, Chip, ConfirmModal, ErrorState, Skeleton, useToast } from './ui';
+import { Button, ConfirmModal, ErrorState, Skeleton, StatusBadge, useToast } from './ui';
 
 interface Web {
   id: string;
@@ -80,9 +80,7 @@ function FilaWeb({ web }: { web: Web }) {
         <Link to={`/projects/${web.projectId}`} className="min-w-0 break-all text-sm text-txt hover:underline">
           {nombre}
         </Link>
-        <Chip size="sm" tone={web.hasKey ? 'ok' : 'warn'} dot>
-          {web.hasKey ? 'Con clave' : 'Sin clave'}
-        </Chip>
+        <StatusBadge size="sm" tone={web.hasKey ? 'ok' : 'warn'} label={web.hasKey ? 'Con clave' : 'Sin clave'} />
         {ficha ? (
           <a href={ficha} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-acc-soft hover:underline">
             Ver el negocio en Google <ExternalLink size={11} aria-hidden />

@@ -152,7 +152,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
                 {b.displayName && <p className="truncate text-xs text-subtle">{b.displayName}</p>}
               </div>
               <div className="w-24 shrink-0 max-sm:order-3">
-                <StatusBadge tone={b.status === 'active' ? 'ok' : 'warn'} label={b.status === 'active' ? 'Activo' : 'Suspendido'} />
+                <StatusBadge tone={b.status === 'active' ? 'ok' : 'err'} label={b.status === 'active' ? 'Activo' : 'Suspendido'} />
               </div>
               <div className="shrink-0 max-sm:order-4 max-sm:flex-1">
                 <Ocupacion buzon={b} />

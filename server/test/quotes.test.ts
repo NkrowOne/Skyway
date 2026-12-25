@@ -18,6 +18,7 @@ import { getWorkspace } from '../src/db';
 import { QuoteActor, QuoteError, acceptQuote, commentQuote, createQuote, getQuote, getQuoteByPublicToken, registrarEnvio, quotesTick, updateQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
+import { textoPdf } from './textopdf';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -320,6 +321,25 @@ describe('enlace público y correo', () => {
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('application/pdf');
     expect(r.headers['content-disposition']).toContain(q.number);
+  });
+
+  it('aceptado, el PDF dice quién aceptó, cuándo y dónde; lo que registra la administración no es del cliente', async () => {
+    const pdf = async (id: string) => textoPdf((await app.inject({ method: 'GET', url: `/api/quotes/${id}/pdf`, headers })).rawPayload);
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    expect(await pdf(q.id)).toContain('(Importante)');
+    acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const hecho = (await pdf(q.id)).replace(/\) Tj[\s\S]*?Td \(/g, ' ');
+    expect(hecho).toContain('Presupuesto aceptado');
+    expect(hecho).toContain('Ana Garc');
+    expect(hecho).toContain('en nombre de Cliente SL');
+    expect(hecho).toContain('en el enlace del presupuesto');
+    expect(hecho).not.toContain('(Importante)');
+
+    const b = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    acceptQuote(getQuote(b.id)!, datosAceptacion(1), { via: 'admin', userId: null } as QuoteActor);
+    const delAdmin = await pdf(b.id);
+    expect(delAdmin).toContain('Nubimio registr');
+    expect(delAdmin).not.toContain('en el enlace del presupuesto');
   });
 
   it('numera PRE-<año>-<nnnn> y solo deja borrar borradores', async () => {

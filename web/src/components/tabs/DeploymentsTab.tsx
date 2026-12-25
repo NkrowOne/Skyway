@@ -4,10 +4,10 @@ import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
 import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA, Me } from '../../types';
-import { AVISO_NO_PUBLICADO, cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, esFalloDelServidor, fmtDuration, isActiveDeploy, leerDiagnostico, ServiceStatusKind, timeAgo } from '../../utils';
+import { AVISO_NO_PUBLICADO, cx, DEPLOY_STATUS_LABEL, DEPLOY_STATUS_TONE, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, esFalloDelServidor, fmtDuration, isActiveDeploy, leerDiagnostico, ServiceStatusKind, timeAgo, Tone } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
-import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 
 /**
  * Acordeón mantequilla: crece y se pliega animando grid-template-rows
@@ -82,7 +82,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       <div className="flex items-center justify-between gap-2 pb-1.5">
         <div className="flex items-center gap-2">
           <div className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-            <svg className="h-3.5 w-3.5 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <svg className="h-3.5 w-3.5 animate-spin text-info" viewBox="0 0 24 24" fill="none" aria-hidden>
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
             </svg>
@@ -95,7 +95,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
                 : 'Iniciando el contenedor y comprobando su estado…'}
           </span>
         </div>
-        <span className="text-micro font-semibold tabular-nums text-warn">
+        <span className="text-micro font-semibold tabular-nums text-info">
           Etapa {currentStep} de 4
         </span>
       </div>
@@ -111,7 +111,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
         aria-label={`Etapa ${currentStep} de 4`}
       >
         <div
-          className="h-full w-full origin-left rounded-full bg-warn transition-transform duration-[--dur-3]"
+          className="h-full w-full origin-left rounded-full bg-info transition-transform duration-[--dur-3]"
           style={{ transform: `scaleX(${currentStep / 4})` }}
         />
       </div>
@@ -119,13 +119,13 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       {/* Mini etapas compactas. En el drawer de un móvil (~330px) las cuatro no
           caben en una línea sin pisarse: se envuelven con un poco de aire. */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-subtle">
-        <span className={cx(currentStep >= 1 ? (currentStep === 1 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 1 ? (currentStep === 1 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           1. Cola
         </span>
-        <span className={cx(currentStep >= 2 ? (currentStep === 2 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 2 ? (currentStep === 2 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           2. Compilación
         </span>
-        <span className={cx(currentStep >= 3 ? (currentStep === 3 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 3 ? (currentStep === 3 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           3. Despliegue
         </span>
         <span className={cx(currentStep >= 4 ? 'text-ok' : 'text-subtle')}>
@@ -408,16 +408,16 @@ function DeploymentLogs({
  * «En producción» en verde con el servicio parado era mentir dos veces: la
  * versión estará lista, pero no está sirviendo nada.
  */
-function currentPill(kind: ServiceStatusKind | undefined): { label: string; cls: string; dot: string } {
+function currentPill(kind: ServiceStatusKind | undefined): { label: string; tone: Tone } {
   switch (kind) {
     case 'stopped':
-      return { label: 'Detenido', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
+      return { label: 'Detenido', tone: 'neutral' };
     case 'down':
-      return { label: 'Interrumpido', cls: 'border-err/25 bg-err/10 text-err', dot: 'bg-err' };
+      return { label: 'Interrumpido', tone: 'err' };
     case 'none':
-      return { label: 'Sin contenedor', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
+      return { label: 'Sin contenedor', tone: 'neutral' };
     default:
-      return { label: 'En producción', cls: 'border-ok/25 bg-ok/10 text-ok', dot: 'bg-ok' };
+      return { label: 'En producción', tone: 'ok' };
   }
 }
 
@@ -436,40 +436,8 @@ function DeployPill({
   // que esta es la versión que se está sirviendo (o la que se serviría).
   const current = isCurrent ? currentPill(serviceKind) : null;
   const label = current ? current.label : DEPLOY_STATUS_LABEL[deployment.status];
-  const dot = active
-    ? 'bg-warn'
-    : current
-      ? current.dot
-      : deployment.status === 'failed'
-        ? 'bg-err'
-        : 'bg-subtle';
-  return (
-    <span
-      key={label}
-      className={cx(
-        'badge-in inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium transition-colors',
-        // El estado es lo que se viene a mirar a esta lista: «Completado»,
-        // «Fallido» y «Cancelado» compartían el mismo gris.
-        active
-          ? 'border-warn/25 bg-warn/10 text-warn'
-          : current
-            ? current.cls
-            : deployment.status === 'failed'
-              ? 'border-err/25 bg-err/10 text-err'
-              : 'border-line bg-surface2 text-sub',
-      )}
-    >
-      {active ? (
-        <svg className="h-3 w-3 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-        </svg>
-      ) : (
-        <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', dot)} />
-      )}
-      {label}
-    </span>
-  );
+  const tone = active || !current ? DEPLOY_STATUS_TONE[deployment.status] : current.tone;
+  return <StatusBadge key={label} tone={tone} label={label} pulse={active} className="badge-in" />;
 }
 
 export default function DeploymentsTab({

@@ -6,7 +6,7 @@ import { cx, fmtBytes, timeAgo, Tone } from '../utils';
 import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { ContrasenaParaGuardar, generarContrasena, SECRETO } from './ContrasenaCopias';
 import { SegundaContrasena, type EstadoSegundaContrasena } from './SegundaContrasena';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
+import { Button, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, StatusBadge, useToast } from './ui';
 
 // ---------- lo que devuelve /system/copias-externas ----------
 
@@ -350,9 +350,7 @@ function LineaHoraria({ etiqueta, ultima }: { etiqueta: string; ultima?: UltimaH
 function ChipResultado({ resultado }: { resultado: string | null }) {
   const r = resultadoDe(resultado);
   return (
-    <Chip size="sm" tone={r.tono} dot>
-      {r.texto}
-    </Chip>
+    <StatusBadge size="sm" tone={r.tono} label={r.texto} />
   );
 }
 
@@ -752,9 +750,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-sub">Vigilante externo</span>
-          <Chip size="sm" tone={estado?.avisoExterno ? 'ok' : 'neutral'} dot>
-            {estado?.avisoExterno ? 'Configurado' : 'Sin configurar'}
-          </Chip>
+          <StatusBadge size="sm" tone={estado?.avisoExterno ? 'ok' : 'neutral'} label={estado?.avisoExterno ? 'Configurado' : 'Sin configurar'} />
           {estado?.avisoExterno && (
             <Button
               type="button"
@@ -788,9 +784,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-sub">Borrado completo del correo eliminado</span>
-            <Chip size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} dot>
-              {estado.borradoCorreo ? 'Activado' : 'Desactivado'}
-            </Chip>
+            <StatusBadge size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} label={estado.borradoCorreo ? 'Activado' : 'Desactivado'} />
             <Button
               type="button"
               size="sm"
@@ -1466,13 +1460,9 @@ export default function CopiasExternas() {
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {programacion?.activa ? (
-          <Chip size="sm" tone="ok" dot>
-            Copia diaria{programacion.hora ? ` a las ${programacion.hora}` : ' activada'}
-          </Chip>
+          <StatusBadge size="sm" tone="ok" label={<>Copia diaria{programacion.hora ? ` a las ${programacion.hora}` : ' activada'}</>} />
         ) : desactivada ? (
-          <Chip size="sm" tone="warn" dot>
-            Copia diaria desactivada
-          </Chip>
+          <StatusBadge size="sm" tone="warn" label="Copia diaria desactivada" />
         ) : null}
         {destinoTexto && (
           <span className="min-w-0 break-all font-mono text-xs text-subtle" title="Destino de las copias">

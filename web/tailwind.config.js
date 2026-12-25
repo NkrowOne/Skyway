@@ -35,6 +35,16 @@ export default {
         warn: '#ebb143',
         err: '#ff7a6e',
         info: '#8ad9ec', // informativo = el mismo cian aclarado: una familia, no dos
+        /*
+         * Fondo de la cápsula de estado: el tono al 14 % sobre una tarjeta, ya
+         * mezclado. Opaco para que el texto conserve 4,5:1 también en una fila
+         * señalada o pulsada.
+         */
+        'ok-fondo': '#23393e',
+        'warn-fondo': '#383636',
+        'err-fondo': '#3b2e3c',
+        'info-fondo': '#2b3c4e',
+        'neutro-fondo': '#2f3647',
         term: '#0d1220', // fondo de terminales/logs: más hondo que la noche
         term2: '#131928', // cromo de la consola (cabecera, canalón, barra)
         cursor: '#0bb5d8', // cian de marca: guion del logo, foco y entrada activa. Nada más.
