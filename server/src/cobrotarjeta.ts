@@ -1,5 +1,6 @@
 /**
- * Cobro de las renovaciones anuales con la tarjeta guardada.
+ * Cobro automático de las renovaciones anuales y de las facturas del mes, con la
+ * tarjeta guardada o por domiciliación.
  *
  * Una factura se intenta cobrar una sola vez. Antes de hablar con Stripe se guarda
  * la fila de `cobros_tarjeta` (una por factura) y se marca el cobro en curso, así
@@ -15,6 +16,7 @@ import { importeAviso } from './avisorenovacion';
 import { buzonDeClientes, correoSinAtender } from './captacionrespuestas';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { lecturaDeCobros, pagoPorConfirmar } from './cobroporconfirmar';
+import { esFacturaDelMes } from './cargocuota';
 import { CobroTarjetaRow, cobroDeFactura, cobroPrevisto } from './cobroprevisto';
 import { getBillingProfile, getStripeKeyMode, getStripeSecretKey } from './company';
 import { mailReady } from './correo';
@@ -22,14 +24,15 @@ import { getInvoice, getWorkspace, listUnpaidIssuedInvoices, negocioAll, negocio
 import { cerrarEnlaceParaCobrar, conciliarCobroStripe } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { CobroDeStripe, buscarCobroGuardado, cobrarTarjetaGuardada } from './stripe';
-import { getTarjeta, nombreTarjeta, retirarTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { TipoPago, esDomiciliacion, getTarjeta, nombreTarjeta, retirarDomiciliacionDevuelta, retirarTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { ingresosPorResolver } from './transferencias';
 import type { InvoiceRow } from './types';
 import { id as newId } from './util';
 
 const HORA = 3_600_000;
 const DAY = 86_400_000;
-const AVISAR_ATASCO_MS = 3 * DAY;
+/** Un adeudo SEPA tarda unos seis días hábiles en confirmarse. */
+const AVISAR_ATASCO_DIAS: Record<TipoPago, number> = { card: 3, sepa_debit: 14 };
 const MAX_INTENTOS_CORREO = 24;
 /** Lo que vale una lectura del buzón de clientes. Se lee cada pocos minutos. */
 const BUZON_LEIDO_MS = 2 * HORA;
@@ -39,6 +42,9 @@ const claveAlerta = (cobro: Pick<CobroTarjetaRow, 'invoice_id'>): string => `cob
 function alertar(cobro: Pick<CobroTarjetaRow, 'invoice_id' | 'workspace_id'>, title: string, message: string, explanation: string): void {
   fireWorkspaceAlert({ severity: 'warning', workspaceId: cobro.workspace_id, type: 'stripe_cobro_tarjeta', title, message, explanation, dedupeKey: claveAlerta(cobro) });
 }
+
+/** «La renovación 2027-0012» o, si es la del mes, «La factura 2027-0012». */
+const queEs = (inv: InvoiceRow, conCuota: boolean): string => `${conCuota && esFacturaDelMes(inv) ? 'La factura' : 'La renovación'} ${inv.number ?? inv.id}`;
 
 const nombreDe = (inv: InvoiceRow | undefined, id: string): string => inv?.number ?? id;
 
@@ -129,6 +135,7 @@ function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
         const pagada = getInvoice(cobro.invoice_id)?.status !== 'issued';
         if (!cerrar(r.estado, r.id, r.motivo, !pagada)) return;
         soltarFactura();
+        if (r.estado === 'rechazado') retirarDomiciliacionDevuelta(cobro.tarjeta_id);
         auditSystem('card_charge_failed', `${numero} · ${r.motivo}`, objetivo);
         resolveAlertsByDedupe(claveAlerta(cobro));
       });
@@ -139,7 +146,7 @@ function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
         negocioRun("DELETE FROM cobros_tarjeta WHERE id = ? AND estado = 'en_curso'", cobro.id);
         soltarFactura();
       });
-      alertar(cobro, `No se ha podido cobrar la renovación ${numero}`, r.motivo, 'No se ha cobrado nada. Revisa la clave de Stripe en Contabilidad → Ajustes: el cobro se repite automáticamente.');
+      alertar(cobro, `No se ha podido cobrar la factura ${numero}`, r.motivo, 'No se ha cobrado nada. Revisa la clave de Stripe en Contabilidad → Ajustes: el cobro se repite automáticamente.');
       return;
     case 'en_curso':
       negocioRun('UPDATE cobros_tarjeta SET payment_intent_id = ?, updated_at = ? WHERE id = ?', r.id, Date.now(), cobro.id);
@@ -148,8 +155,9 @@ function aplicar(cobro: CobroTarjetaRow, r: CobroDeStripe): void {
       negocioRun('UPDATE cobros_tarjeta SET motivo = ?, updated_at = ? WHERE id = ?', r.motivo, Date.now(), cobro.id);
       break;
   }
-  if (Date.now() - cobro.created_at > AVISAR_ATASCO_MS) {
-    alertar(cobro, `Cobro sin confirmar de la factura ${numero}`, `El cobro lleva más de tres días sin resolverse. Motivo: ${r.estado === 'incierto' ? r.motivo.replace(/\.$/, '') : 'Stripe lo está tramitando'}.`, 'Compruébalo en el panel de Stripe. Mientras tanto no se ofrece otro pago con tarjeta, para no cobrar dos veces.');
+  const dias = AVISAR_ATASCO_DIAS[(cobro.tarjeta_id && getTarjeta(cobro.tarjeta_id)?.tipo) || 'card'];
+  if (Date.now() - cobro.created_at > dias * DAY) {
+    alertar(cobro, `Cobro sin confirmar de la factura ${numero}`, `El cobro lleva más de ${dias} días sin resolverse. Motivo: ${r.estado === 'incierto' ? r.motivo.replace(/\.$/, '') : 'Stripe lo está tramitando'}.`, 'Compruébalo en el panel de Stripe. Mientras tanto no se ofrece otro pago con tarjeta, para no cobrar dos veces.');
   }
 }
 
@@ -164,6 +172,7 @@ async function pedir(secret: string, cobro: CobroTarjetaRow, inv: InvoiceRow): P
       invoiceNumber: nombreDe(inv, inv.id),
       customer: t.customer_id,
       paymentMethodId: t.payment_method_id,
+      tipo: t.tipo,
       amountCents: cobro.importe_cents,
       currency: cobro.currency,
     }),
@@ -189,7 +198,7 @@ async function retomar(secret: string, cobro: CobroTarjetaRow): Promise<void> {
     transaction(() => {
       const porPagar = !!inv && inv.status === 'issued' && pendienteDeFactura(inv) > 0;
       const baja = p?.estado === 'retenido' && p.baja;
-      const motivo = p?.estado === 'retenido' ? p.motivo : getTarjeta(t.id)?.estado !== 'activa' ? 'tarjeta_quitada' : 'la factura ha cambiado';
+      const motivo = p?.estado === 'retenido' ? p.motivo : getTarjeta(t.id)?.estado === 'activa' ? 'la factura ha cambiado' : getTarjeta(t.id)?.retirada_por === 'cliente' ? 'tarjeta_quitada' : 'la forma de pago ya no está guardada';
       negocioRun(
         "UPDATE cobros_tarjeta SET estado = ?, motivo = ?, cliente_por_avisar = ?, updated_at = ? WHERE id = ? AND estado = 'en_curso'",
         porPagar ? 'retenido' : 'anulado',
@@ -215,7 +224,7 @@ async function cobrar(secret: string, id: string, ahora: number): Promise<void> 
   if (espera) {
     const p = cobroPrevisto(inicial, ahora);
     // Una lectura que llega en la pasada siguiente no se avisa.
-    if (p?.estado === 'previsto' && ahora - p.at > DAY) alertar({ invoice_id: id, workspace_id: inicial.workspace_id }, `La renovación ${nombreDe(inicial, id)} espera para cobrarse`, `Motivo: ${espera}.`, 'No se ha cobrado nada. Se cobra al resolverlo y, si pasan 15 días desde la fecha avisada, ya no se cobra con la tarjeta.');
+    if (p?.estado === 'previsto' && ahora - p.at > DAY) alertar({ invoice_id: id, workspace_id: inicial.workspace_id }, `${queEs(inicial, !!p.tarjeta.cuota)} espera para cobrarse`, `Motivo: ${espera}.`, 'No se ha cobrado nada. Se cobra al resolverlo y, si pasan 15 días desde la fecha avisada, ya no se cobra automáticamente.');
     return;
   }
   if (!(await cerrarEnlaceParaCobrar(inicial))) return;
@@ -245,19 +254,20 @@ async function cobrar(secret: string, id: string, ahora: number): Promise<void> 
   if (cobro) await pedir(secret, cobro, getInvoice(id)!);
 }
 
-/** El correo al cliente cuando la renovación no se ha cobrado con su tarjeta. */
-export function textoCobroFallido(c: Pick<CobroTarjetaRow, 'estado' | 'motivo'>, d: { numero: string; importe: string; tarjeta: string | null; vence: string }): { subject: string; paragraphs: string[] } {
+/** El correo al cliente cuando el cobro automático no ha salido. */
+export function textoCobroFallido(c: Pick<CobroTarjetaRow, 'estado' | 'motivo'>, d: { numero: string; importe: string; tarjeta: string | null; vence: string; delMes?: boolean; domiciliacion?: boolean }): { subject: string; paragraphs: string[] } {
+  const asunto = d.delMes ? `factura ${d.numero}` : `tu renovación: factura ${d.numero}`;
   const en = d.tarjeta ? ` en ${d.tarjeta}` : '';
   const pagar = `Puedes pagarla${d.vence ? ` hasta el ${d.vence}` : ''} desde tu Área de clientes, con tarjeta o por transferencia.`;
   if (c.estado === 'confirmar') {
-    return { subject: `Confirma el pago de tu renovación: factura ${d.numero}`, paragraphs: [`Tu banco solicita que confirmes el pago de ${d.importe}${en}. La factura ${d.numero} sigue pendiente de cobro.`, `${pagar} El banco solicitará la confirmación al pagar.`] };
+    return { subject: `Confirma el pago de ${d.delMes ? 'la ' : ''}${asunto}`, paragraphs: [`Tu banco solicita que confirmes el pago de ${d.importe}${en}. La factura ${d.numero} sigue pendiente de cobro.`, `${pagar} El banco solicitará la confirmación al pagar.`] };
   }
   if (c.estado === 'rechazado') {
-    return { subject: `No se ha podido cobrar tu renovación: factura ${d.numero}`, paragraphs: [`Tu banco no ha aceptado el cobro de ${d.importe}${en}, por la factura ${d.numero}.`, `${pagar} No volveremos a intentar el cobro de esta factura en tu tarjeta.`] };
+    return { subject: `No se ha podido cobrar ${d.delMes ? 'la ' : ''}${asunto}`, paragraphs: [`Tu banco no ha aceptado el cobro de ${d.importe}${en}, por la factura ${d.numero}.`, `${pagar} No volveremos a intentar el cobro de esta factura ${d.domiciliacion ? 'por domiciliación' : 'en tu tarjeta'}.`] };
   }
   return {
     subject: `Factura ${d.numero}: pago pendiente`,
-    paragraphs: [c.motivo === 'tarjeta_quitada' ? `Has quitado tu tarjeta. La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente en tu tarjeta.`, pagar],
+    paragraphs: [c.motivo === 'tarjeta_quitada' ? `${d.domiciliacion ? 'Has anulado la domiciliación' : 'Has eliminado tu tarjeta'}. La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente.` : `La factura ${d.numero}, de ${d.importe}, no se cobrará automáticamente ${d.domiciliacion ? 'en tu cuenta bancaria' : 'en tu tarjeta'}.`, pagar],
   };
 }
 
@@ -270,14 +280,14 @@ async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
     return;
   }
   if (!ws || !destino || !mailReady()) {
-    alertar(c, `Falta avisar a ${ws?.name ?? 'un cliente'} de que su renovación no se ha cobrado`, destino ? 'No hay correo saliente configurado.' : 'La cuenta no tiene correo de facturación.', 'La factura sigue pendiente y el cliente no lo sabe.');
+    alertar(c, `Falta avisar a ${ws?.name ?? 'un cliente'} de que una factura no se ha cobrado`, destino ? 'No hay correo saliente configurado.' : 'La cuenta no tiene correo de facturación.', 'La factura sigue pendiente y el cliente no lo sabe.');
     return;
   }
   // Uno cada hora, y nunca dos a la vez: se apunta antes de enviarlo.
   if (negocioRun('UPDATE cobros_tarjeta SET cliente_intentos = cliente_intentos + 1, updated_at = ? WHERE id = ? AND cliente_intentos = ? AND (cliente_intentos = 0 OR updated_at < ?)', Date.now(), c.id, c.cliente_intentos, Date.now() - HORA) !== 1) return;
   const tarjeta = c.tarjeta_id ? getTarjeta(c.tarjeta_id) : null;
   const vence = Math.max(inv.due_at ?? 0, Date.now() + 7 * DAY);
-  const texto = textoCobroFallido(c, { numero: nombreDe(inv, inv.id), importe: importeAviso(pendienteDeFactura(inv), inv.currency), tarjeta: tarjeta?.ultimos4 ? nombreTarjeta(tarjeta) : null, vence: fechaCorreo(vence) });
+  const texto = textoCobroFallido(c, { numero: nombreDe(inv, inv.id), importe: importeAviso(pendienteDeFactura(inv), inv.currency), tarjeta: tarjeta?.ultimos4 ? nombreTarjeta(tarjeta) : null, vence: fechaCorreo(vence), delMes: !!tarjeta?.cuota && esFacturaDelMes(inv), domiciliacion: !!tarjeta && esDomiciliacion(tarjeta) });
   const base = portalPublicUrl();
   const r = await sendBrandMail({
     to: destino,
@@ -295,7 +305,7 @@ async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
     antesDeEnviar: () => void negocioRun('UPDATE cobros_tarjeta SET updated_at = ? WHERE id = ?', Date.now(), c.id),
   });
   // Sin confirmar no se repite: mejor uno de menos que dos.
-  if (!r.ok && r.incierto) alertar(c, `Correo sin confirmar a ${ws.name}`, 'No consta si ha salido el correo que dice que su renovación no se ha cobrado.', 'Compruébalo en el registro de correos. No se envía otra vez.');
+  if (!r.ok && r.incierto) alertar(c, `Correo sin confirmar a ${ws.name}`, 'No consta si ha salido el correo que dice que la factura no se ha cobrado.', 'Compruébalo en el registro de correos. No se envía otra vez.');
   const fin = r.ok || r.incierto || c.cliente_intentos + 1 >= MAX_INTENTOS_CORREO;
   if (fin) negocioRun('UPDATE cobros_tarjeta SET cliente_por_avisar = 0, cliente_avisado_at = ? WHERE id = ?', r.ok ? Date.now() : null, c.id);
 }
@@ -322,7 +332,7 @@ export async function cobrosTarjetaTick(ahora = Date.now()): Promise<void> {
       if (p?.estado === 'retenido') {
         await aislar(inv.id, async () => {
           anotarRetenido(inv, p.motivo, !p.baja);
-          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `La renovación ${nombreDe(inv, inv.id)} no se cobra con la tarjeta`, `Motivo: ${p.motivo}.`, p.baja ? 'Al cliente no se le escribe. Anula la factura si no procede o acuerda con él cómo pagarla.' : 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
+          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `${queEs(inv, !!tarjetaActiva(inv.workspace_id)?.cuota)} no se cobra automáticamente`, `Motivo: ${p.motivo}.`, p.baja ? 'Al cliente no se le escribe. Anula la factura si no procede o acuerda con él cómo pagarla.' : 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
         });
       } else if (secret && p && p.at <= ahora) await aislar(inv.id, () => cobrar(secret, inv.id, ahora));
     }

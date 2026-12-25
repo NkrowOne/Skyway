@@ -226,6 +226,7 @@ export function crearCargoMinutos(workspaceId: string, mes: string, moneda: stri
       unit_cents: hora.price_cents,
       tax_rate: hora.tax_exempt ? 0 : hora.tax_rate,
       irpf_rate: hora.irpf_rate,
+      aceptado: 1,
     });
     negocioRun('INSERT INTO minutos_cargos (charge_id, workspace_id, mes, tramos) VALUES (?, ?, ?, ?)', cargo.id, workspaceId, mes, tramos);
     return { cargo, tramos };

@@ -65,9 +65,11 @@ import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { importe as importeStripe } from '../stripeavisos';
-import { cobroPrevisto } from '../cobroprevisto';
+import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
+import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
+import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
-import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
+import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -158,7 +160,9 @@ export function cuota(base: number, rate: number): number {
  * Se fija en el bucle de suscripciones porque en `rawLines` ya se ha perdido el
  * vínculo con la suscripción (tramos y cuota fija comparten kind:'subscription').
  */
-export type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
+export type LineDraft = LineaConMarcas & { discountable?: boolean };
+/** Lo que decide si la factura se carga automáticamente lo pone el servidor: no se admite del editor (`lineaseditadas.ts`). */
+type LineaConMarcas = z.infer<typeof lineSchema> & Pick<InvoiceLine, 'monthlyFee' | 'annualPlan' | 'noAceptada'>;
 
 /**
  * Aplica el descuento comercial de la cuenta/plan (%) empujando UNA línea de
@@ -308,7 +312,7 @@ export interface Totals {
  * es base + IVA − retención. Todo se recomputa siempre en el servidor.
  */
 export function computeTotals(
-  rawLines: z.infer<typeof lineSchema>[],
+  rawLines: LineaConMarcas[],
   opts: { defaultTaxRate: number; irpfRate: number; regime: VatRegime },
 ): Totals {
   const zeroVat = isZeroVatRegime(opts.regime);
@@ -326,6 +330,9 @@ export function computeTotals(
     irpfRate: l.irpfRate ?? opts.irpfRate,
     ...(l.chargeId ? { chargeId: l.chargeId } : {}),
     ...(l.annualFee ? { annualFee: l.annualFee } : {}),
+    ...(l.monthlyFee ? { monthlyFee: l.monthlyFee } : {}),
+    ...(l.annualPlan ? { annualPlan: true } : {}),
+    ...(l.noAceptada ? { noAceptada: true } : {}),
     ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
@@ -462,6 +469,8 @@ function rewindAnchorIfLast(inv: InvoiceRow): void {
   updateWorkspace(ws.id, { last_billed_period_end: inv.period_start });
 }
 
+const DOMICILIACION = 'Domiciliación bancaria';
+
 /** Cómo se pagó, dicho para el cliente. «Otro» no le dice nada: solo sale la fecha. */
 const FORMA_PAGO_PDF: Record<PaymentMethod, string> = {
   bank_transfer: 'Transferencia bancaria',
@@ -472,7 +481,7 @@ const FORMA_PAGO_PDF: Record<PaymentMethod, string> = {
 };
 
 function formaPagoPdf(inv: InvoiceRow): string | null {
-  const forma = inv.payment_method ? FORMA_PAGO_PDF[inv.payment_method] : '';
+  const forma = pagadaPorDomiciliacion(inv.id) ? DOMICILIACION : inv.payment_method ? FORMA_PAGO_PDF[inv.payment_method] : '';
   const fecha = inv.status === 'paid' && inv.paid_at ? `Pagada el ${fechaCorreo(inv.paid_at)}` : '';
   return [forma, fecha].filter(Boolean).join('. ') || null;
 }
@@ -655,8 +664,8 @@ const FORMA_DE_PAGO: Partial<Record<NonNullable<InvoiceRow['payment_method']>, s
 };
 
 /** « (transferencia)», para decir en un aviso cómo estaba cobrada. Vacío si no consta. */
-export function formaDeCobro(inv: Pick<InvoiceRow, 'payment_method'>): string {
-  const forma = inv.payment_method && FORMA_DE_PAGO[inv.payment_method];
+export function formaDeCobro(inv: Pick<InvoiceRow, 'id' | 'payment_method'>): string {
+  const forma = pagadaPorDomiciliacion(inv.id) ? DOMICILIACION : inv.payment_method && FORMA_DE_PAGO[inv.payment_method];
   return forma ? ` (${forma.toLowerCase()})` : '';
 }
 
@@ -674,7 +683,10 @@ interface EnvioFactura {
  * del correo NUNCA debe tumbar la emisión, que ya es un hecho legal consumado; se
  * audita y se alerta para que el operador la reenvíe a mano.
  */
-export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {}): Promise<{ ok: true } | { ok: false; error: string; definitivo?: boolean }> {
+export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura = {}): Promise<{ ok: true } | { ok: false; error: string; definitivo?: boolean }> {
+  // El correo es el aviso del cargo: si ha tardado en salir, el día se recalcula antes de escribirlo.
+  if (!opts.pago) prepararCargo(factura.id, Date.now(), true);
+  const inv = getInvoice(factura.id) ?? factura;
   const ws = getWorkspace(inv.workspace_id);
   const destino = ws?.billing_email?.trim();
   const numero = inv.number ?? inv.id;
@@ -713,6 +725,9 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
   // Si se va a cobrar con la tarjeta guardada, no se le pide que pague.
   const prevision = aPagar ? cobroPrevisto(getInvoice(inv.id) ?? inv) : null;
   const cargo = prevision?.estado === 'previsto' ? prevision : null;
+  const cobrarAt = cargo ? cargoDeCuota(inv.id)?.cobrar_at : undefined;
+  // Tiene autorizado el cobro de sus facturas y esta no se puede cargar así (una subida sin avisar, por ejemplo): se dice (Legal).
+  const sinCargo = aPagar && !cargo && esFacturaDelMes(inv) && !!tarjetaActiva(inv.workspace_id)?.cuota;
   const transferencia = aPagar && !cargo && !!profile.iban;
   const retirado = aPagar ? cobrosRetiradosDe(inv.id).at(-1) : undefined;
   // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
@@ -721,7 +736,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
   const corregida = !!opts.pago && !!negocioGet("SELECT 1 FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status IN ('issued', 'paid') LIMIT 1", inv.id);
-  const forma = opts.pago && inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
+  const forma = !opts.pago ? undefined : pagadaPorDomiciliacion(inv.id) ? DOMICILIACION : inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
   const facturas = opts.pago && portalPublicUrl() ? `${portalPublicUrl()}/clientes/facturas` : '';
   const asunto = opts.pago ? `Pago recibido: factura ${numero}` : retirado ? `Pago devuelto de tu factura ${numero}` : titulo;
   try {
@@ -741,6 +756,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
           ? textoCobroRetirado(inv, retirado, dinero(pendiente), vencimiento, transferencia ? 'transferencia' : tarjeta ? 'tarjeta' : null)
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
+              sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
                 ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No tienes que hacer nada.`
                 : tarjeta && transferencia
@@ -772,6 +788,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: EnvioFactura = {})
       idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${opts.pago ? 'pago' : (inv.number ?? '')}`,
     });
     if (!r.ok) return fallo(r.error);
+    if (cobrarAt) anotarAnuncio(inv.id, cobrarAt);
     markInvoiceEmailed(inv.id);
     resolveAlertsByDedupe(claveAlerta);
     auditSystem('invoice_emailed', `${numero} → ${destino}${opts.pago ? ' (confirmación del pago)' : ''}`);
@@ -793,9 +810,10 @@ function textoCobroRetirado(inv: InvoiceRow, retirado: CobroRetiradoRow, importe
   const servicio = conceptos.length > 0 ? `, correspondiente a «${conceptos[0].label}»${conceptos.length > 1 ? ' y otros conceptos' : ''}` : '';
   const factura = `la factura ${inv.number ?? inv.id}, de ${importe}${servicio}`;
   const conTarjeta = retirado.motivo === 'reclamacion';
+  const domiciliada = conTarjeta && pagadaPorDomiciliacion(inv.id);
   const plazos = plazosDeImpago(inv);
   return [
-    `${conTarjeta ? `Tu banco nos ha retirado el pago con tarjeta de ${factura}` : `El banco nos ha retirado la transferencia con la que pagaste ${factura}`}. El servicio se ha prestado, así que la factura vuelve a estar pendiente.`,
+    `${domiciliada ? `Tu banco nos ha devuelto el cobro domiciliado de ${factura}` : conTarjeta ? `Tu banco nos ha retirado el pago con tarjeta de ${factura}` : `El banco nos ha retirado la transferencia con la que pagaste ${factura}`}. El servicio se ha prestado, así que la factura vuelve a estar pendiente.`,
     `Puedes pagarla ${forma === 'transferencia' ? 'por transferencia ' : forma === 'tarjeta' ? 'con tarjeta ' : ''}hasta el ${vencimiento}${forma === 'transferencia' ? ' con los datos del resumen' : forma === 'tarjeta' ? ' desde el enlace de pago' : ''}.`,
     `Si ${conTarjeta ? 'no reconoces el cobro o ' : ''}no estás de acuerdo con la factura, responde a este correo. Mientras lo revisamos, tu servicio seguirá activo.`,
     plazos
@@ -1223,6 +1241,7 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
       if (original?.status === 'issued') cerrarSesionStripe(original);
     }
     if (target === 'issued' && inv.status === 'draft') {
+      prepararCargo(emitida.id);
       // Se cargará en la tarjeta guardada después del vencimiento habitual: la factura no puede pedir el pago antes.
       const cargo = cobroPrevisto(emitida);
       if (cargo?.estado === 'previsto' && cargo.at > (emitida.due_at ?? 0)) updateInvoice(emitida.id, { due_at: cargo.at });
@@ -1569,6 +1588,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     return true;
   };
 
+  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   const rawLines: LineDraft[] = [];
   // Denominador del prorrateo: el mes completo que cierra este ciclo.
   const nominalMs = nominalPeriodMs(cycle.end, ws.billing_day);
@@ -1627,6 +1647,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       unitCents: importe,
       taxRate: profile.vatRate,
       irpfRate: 0, // la cuota de un plan no está sujeta a retención
+      ...(anual ? { annualPlan: true } : { monthlyFee: { key: `plan:${seg.planId}`, cents: seg.priceCents - cuota(seg.priceCents, Math.min(100, discountPct)) } }),
       discountable: true,
     });
   }
@@ -1635,7 +1656,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
-  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   // Descuento por recomendación sin utilizar: se gasta en la primera renovación
   // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
   // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
@@ -1684,6 +1704,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
       // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
+      const mes = roundCents(sub.qty * unitPrice);
       const renovacion = vence !== null ? precioDeRenovacion(sub, precioDeHoy(sub, product.price_cents, discountPct), vence) : null;
       const retenido = !!renovacion?.retenido;
       const precio = retenido ? renovacion.unitCents : unitPrice;
@@ -1700,6 +1721,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         taxRate: rate,
         irpfRate: irpf,
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
+        ...(anual ? {} : { monthlyFee: { key: `sub:${sub.id}`, cents: mes - (negotiated ? 0 : cuota(mes, Math.min(100, discountPct))) } }),
         discountable: conDescuento,
       });
       // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
@@ -1734,7 +1756,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
-    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true });
+    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
   }
   if (otherCurrencies.size > 0) {
     throw new BillingError(
@@ -1944,6 +1966,7 @@ function cobroDiferidoFallido(sesion: StripeCheckoutSession): boolean {
   return sesion.paymentIntentStatus === 'requires_payment_method' || sesion.paymentIntentStatus === 'canceled';
 }
 
+const ERROR_COBRANDOSE = 'El banco está tramitando el cobro automático de esta factura. Espera al resultado, que puede tardar varios días, antes de cambiarla.';
 const ERROR_COBRO_EN_CURSO = 'Stripe tiene un pago de esta factura en curso o pendiente de conciliar: no se crea otro enlace hasta que se resuelva. Revísalo en Stripe.';
 
 /**
@@ -2373,6 +2396,10 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (target !== inv.status && !ALLOWED_TRANSITIONS[inv.status].includes(target)) {
       return reply.code(409).send({ error: `Transición de estado no permitida (${inv.status} → ${target}).` });
     }
+    // Con el cobro pedido al banco (una domiciliación tarda días), anularla o darla por cobrada
+    // reabriría el mes o la deuda y se podría cobrar dos veces. Tampoco se cambia lo que se debe.
+    const cobrandose = [target !== inv.status && (target === 'void' || target === 'paid') ? inv.id : null, target !== inv.status ? inv.rectifies_invoice_id : null].some((f) => f && cobroDeFactura(f)?.estado === 'en_curso');
+    if (cobrandose) return reply.code(409).send({ error: ERROR_COBRANDOSE, code: 'cobro_en_curso' });
     // Una factura ya revertida por una rectificativa viva no se anula además: el
     // cliente quedaría abonado dos veces (la anulación y la rectificativa) y el
     // periodo constaría como sin facturar. Primero se anula la rectificativa.
@@ -2423,7 +2450,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           const regime = body.vatRegime ?? inv.vat_regime;
           const defaultTaxRate = body.taxRate ?? inv.tax_rate;
           const irpfRate = body.irpfRate ?? inv.irpf_rate;
-          const raw = (body.lines ?? parseLines(inv.lines)) as z.infer<typeof lineSchema>[];
+          const raw: LineaConMarcas[] = body.lines ? conservarMarcas(parseLines(inv.lines), body.lines) : (parseLines(inv.lines) as LineaConMarcas[]);
           const totals = computeTotals(raw, { defaultTaxRate, irpfRate, regime });
           fields.lines = JSON.stringify(totals.lines);
           fields.subtotal_cents = totals.subtotal;
@@ -2554,6 +2581,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (original.status !== 'issued' && original.status !== 'paid') {
       return reply.code(409).send({ error: 'Solo se rectifican facturas emitidas; un borrador se edita directamente.' });
     }
+    if (cobroDeFactura(id)?.estado === 'en_curso') return reply.code(409).send({ error: ERROR_COBRANDOSE, code: 'cobro_en_curso' });
     if (original.invoice_type === 'rectificativa') {
       return reply.code(409).send({ error: 'Una rectificativa no se rectifica; corrige la factura original.' });
     }
