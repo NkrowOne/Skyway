@@ -327,6 +327,12 @@ clientes (`portal`).
 
 ## Solicitudes
 
+**Soporte prioritario** (`soporteprioritario.ts`): si la cuenta tiene al corriente la
+cuota «Soporte prioritario, cuota», el asunto de sus solicitudes (salvo las de
+presupuesto) empieza por «Prioritario · », igual que el aviso y el correo de aviso.
+Los correos que escriben desde una dirección de esa cuenta también se marcan en el
+aviso. La marca la pone Skyway: la que escriba quien envía se quita.
+
 `createRequest` (lo usa la API del portal) es idempotente por `externalId`
 (8–80 caracteres `[A-Za-z0-9._:-]`) dentro de la misma cuenta; un identificador
 ya usado por otra cuenta responde `409 conflict` sin datos. Límites: textos acotados (mensaje, 5000

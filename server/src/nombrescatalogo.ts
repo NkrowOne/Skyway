@@ -7,6 +7,8 @@ export const PRODUCTO_WEB = 'Web de una página';
 export const PRODUCTO_WEB_RENOVACION = 'Renovación de la web de una página';
 export const PRODUCTO_CORREO_ALTA = 'Solo correo Básico: alta';
 export const PRODUCTO_CORREO_BUZON = 'Solo correo Básico: buzón al año';
+/** La cuota que da soporte prioritario: sus peticiones y sus avisos salen marcados. */
+export const PRODUCTO_SOPORTE_PRIORITARIO = 'Soporte prioritario, cuota';
 export const NOMBRES_WEB: readonly string[] = [PRODUCTO_WEB, 'Pack Arranque'];
 export const NOMBRES_RENOVACION: readonly string[] = [PRODUCTO_WEB_RENOVACION, 'Renovación Pack Arranque'];
 export const NOMBRES_CORREO_ALTA: readonly string[] = [PRODUCTO_CORREO_ALTA, 'Solo correo: alta'];
