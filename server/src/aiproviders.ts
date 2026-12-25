@@ -115,6 +115,20 @@ export async function probarProveedor(p: AiProvider): Promise<void> {
   if (key) await probarClave(DEFS[p].label, `${getProviderBaseUrl(p)}${ruta}`, { headers: cabeceras(key), ...respuesta });
 }
 
+/** ¿Puede la clave del operador usar este modelo? Lee su ficha, sin gastar. null si no se ha podido saber. */
+export async function modeloEnProveedor(p: AiProvider, model: string): Promise<boolean | null> {
+  const key = getProviderApiKey(p);
+  if (!key) return null;
+  const ruta = DEFS[p].modelos.ruta.split('?')[0];
+  try {
+    const r = await fetch(`${getProviderBaseUrl(p)}${ruta}/${encodeURIComponent(model)}`, { headers: DEFS[p].modelos.cabeceras(key), signal: AbortSignal.timeout(10_000) });
+    await r.body?.cancel().catch(() => undefined);
+    return r.ok ? true : r.status === 404 ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Proveedores con clave del operador. */
 export const configuredProviders = (): AiProvider[] => AI_PROVIDERS.filter((p) => !!getProviderApiKey(p));
 /** Hay gateway utilizable: algún proveedor tiene clave. */
