@@ -107,7 +107,11 @@ export function ServiciosCuenta({
               {d.mail.error ? (
                 <p className="text-xs text-warn">No se ha podido consultar el correo en este momento.</p>
               ) : !d.mail.configured ? (
-                <p className="text-xs text-subtle">{isAdmin ? 'Mailway no está conectado.' : 'No disponible.'}</p>
+                isAdmin ? (
+                  <p className="text-xs text-subtle">Mailway no está conectado.</p>
+                ) : (
+                  <StatusBadge size="sm" tone="neutral" label="Sin datos" />
+                )
               ) : !d.mail.clientId ? (
                 <p className="text-xs text-subtle">No contratado.</p>
               ) : (

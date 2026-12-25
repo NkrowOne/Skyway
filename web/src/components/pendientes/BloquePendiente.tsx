@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
-import { Chip, ErrorState, IconoEstado, Skeleton, StatusBadge, useToast } from '../ui';
+import { Chip, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
 /** Asuntos que se enseñan de entrada: lo que cabe sin empujar los proyectos fuera de la pantalla. */
@@ -19,36 +19,28 @@ const BOTON_TEXTO = 'tap press text-xs font-medium text-subtle transition-colors
 const BOTON_ENLACE = 'tap press text-xs font-semibold text-acc-soft hover:underline';
 
 const GRAVEDAD = {
-  urgente: { tone: 'err', label: 'Urgente', color: 'text-err' },
-  atencion: { tone: 'warn', label: 'Atención', color: 'text-warn' },
-  info: { tone: 'neutral', label: 'Información', color: 'text-sub' },
+  urgente: { tone: 'err', label: 'Urgente' },
+  atencion: { tone: 'warn', label: 'Atención' },
+  info: { tone: 'neutral', label: 'Información' },
 } as const;
 
 /**
  * Un asunto: qué pasa, qué hay que hacer y el enlace a donde se hace. La
- * gravedad se dice con el icono de la escala de estados (no solo con el color)
- * y, en lo urgente, con su etiqueta; nada de fondos teñidos, que con cinco filas
- * seguidas dejan de distinguirse.
+ * gravedad se dice en una cápsula con su color, su icono y su palabra; nada de
+ * fondos teñidos, que con cinco filas seguidas dejan de distinguirse.
  */
 function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente) => void; ocupado: boolean }) {
   const g = GRAVEDAD[p.gravedad] ?? GRAVEDAD.info;
   return (
     <li className={cx('flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-5', p.omitido && 'opacity-60')}>
-      <div className="flex min-w-0 flex-1 gap-3">
-        <span role="img" aria-label={g.label} className={cx('mt-0.5 shrink-0', g.color)}>
-          <IconoEstado tone={g.tone} size={16} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
-            {p.gravedad === 'urgente' && (
-              <StatusBadge size="sm" tone="err" label="Urgente" />
-            )}
-          </p>
-          <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
-        </div>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
+          <StatusBadge size="sm" tone={g.tone} label={g.label} />
+        </p>
+        <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-4 pl-5 sm:pl-0">
+      <div className="flex shrink-0 items-center gap-4">
         {p.omitible && (
           <button type="button" className={BOTON_TEXTO} onClick={() => onOmitir(p)} disabled={ocupado}>
             {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}

@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { BellRing, Globe } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import { dominioPrincipal } from '../dominios';
 import { useRootDomain } from '../hooks';
 import { useServiceLive } from '../livemetrics';
@@ -8,7 +8,7 @@ import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, fmtNucleos, fmtNum,
 import { esWebSubida } from '../webEstatica';
 import { DeploySweep } from './DeployBadge';
 import { ModuleChip, moduleKind } from './ModuleIcon';
-import { Chip, StatusBadge } from './ui';
+import { StatusBadge } from './ui';
 
 const TEMPLATE_LABEL: Record<string, string> = {
   postgres: 'PostgreSQL',
@@ -117,9 +117,12 @@ const ServiceCard = memo(function ServiceCard({
             columna más estrecha el título llegaba a quedarse en cuatro letras. */}
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {alertCount > 0 && (
-            <Chip tone="err" icon={<BellRing size={10} />} title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}>
-              {alertCount}
-            </Chip>
+            <StatusBadge
+              size="sm"
+              tone="err"
+              title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}
+              label={<><span className="tnum">{alertCount}</span> {alertCount === 1 ? 'alerta' : 'alertas'}</>}
+            />
           )}
           {/*
            * La fase del despliegue se suma al estado, no lo sustituye: mientras

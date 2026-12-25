@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, BellRing, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
+import { ArrowUpRight, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { ModuleChip, moduleKind } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
@@ -72,9 +72,12 @@ const SiteCard = memo(function SiteCard({
             >
               <span className="truncate text-sm font-semibold">{site.name}</span>
               {site.alerts > 0 && (
-                <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>
-                  {site.alerts}
-                </Chip>
+                <StatusBadge
+                  size="sm"
+                  tone="err"
+                  title={site.alerts === 1 ? '1 alerta abierta' : `${site.alerts} alertas abiertas`}
+                  label={<><span className="tnum">{site.alerts}</span> {site.alerts === 1 ? 'alerta' : 'alertas'}</>}
+                />
               )}
             </button>
             {/* El proyecto es un enlace propio: un salto directo a su canvas. */}

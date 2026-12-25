@@ -13,7 +13,7 @@ const STATE_META: Record<PublicServiceState, { label: string; tone: Tone }> = {
   operational: { label: 'Operativo', tone: 'ok' },
   degraded: { label: 'Rendimiento degradado', tone: 'warn' },
   down: { label: 'Interrumpido', tone: 'err' },
-  unknown: { label: 'Desconocido', tone: 'neutral' },
+  unknown: { label: 'Sin datos', tone: 'neutral' },
 };
 
 const OVERALL_META: Record<PublicServiceState, { label: string; icon: React.ReactNode; cls: string }> = {

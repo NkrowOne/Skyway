@@ -226,7 +226,7 @@ export function serviceStatus(
     case 'not_created':
       return { kind: 'none', tone: 'neutral', label: 'Sin desplegar' };
     default:
-      return { kind: 'none', tone: 'neutral', label: 'Desconocido' };
+      return { kind: 'none', tone: 'neutral', label: 'Sin datos' };
   }
 }
 

@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
+import { Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
 import { FilaFiltros } from '../components/listas';
@@ -85,9 +85,12 @@ const ProjectCard = memo(function ProjectCard({ project }: { project: Project })
               <StatusBadge tone="info" pulse label={deploying === 1 ? 'desplegando' : `${deploying} desplegando`} />
             )}
             {alerts > 0 && (
-              <Chip tone="err" icon={<BellRing size={10} />} title={alerts === 1 ? '1 alerta abierta' : `${alerts} alertas abiertas`}>
-                {alerts}
-              </Chip>
+              <StatusBadge
+                size="sm"
+                tone="err"
+                title={alerts === 1 ? '1 alerta abierta' : `${alerts} alertas abiertas`}
+                label={<><span className="tnum">{alerts}</span> {alerts === 1 ? 'alerta' : 'alertas'}</>}
+              />
             )}
             <span className="tnum font-mono text-xs text-subtle">
               {project.serviceCount === 1 ? '1 servicio' : `${project.serviceCount ?? 0} servicios`}
