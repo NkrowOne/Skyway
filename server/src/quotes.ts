@@ -38,6 +38,7 @@ import {
   quitarPorConfirmar,
   reservarPorConfirmar,
 } from './confirmaciones';
+import { maquetas, urlMaqueta } from './captacioncircuito';
 import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
 import { lecturaDeCobros } from './cobroporconfirmar';
 import { cobrosRetiradosDe } from './cobroretirado';
@@ -240,6 +241,8 @@ export interface QuoteRow {
   updated_at: number;
   /** Maqueta que acompaña al presupuesto (servicio `maqueta-<slug>` del proyecto de maquetas). */
   propuesta_slug?: string | null;
+  /** Dirección de la vista previa que recibe el cliente con el presupuesto. */
+  preview_url?: string | null;
 }
 
 /** Lo que se congela en cada versión enviada: exactamente lo que ve y acepta el cliente. */
@@ -260,6 +263,8 @@ export interface QuoteContent {
   recurringStart: RecurringStart;
   planId: string | null;
   currency: string;
+  /** Vista previa de la web que se propone. Ausente, y no vacía, para no cambiar la huella de los que no la llevan. */
+  previewUrl?: string;
 }
 
 export interface QuoteInput {
@@ -285,6 +290,8 @@ export interface QuoteInput {
   currency?: string;
   /** Maqueta que se convierte en la web del cliente al cobrar (alta automática). */
   propuestaSlug?: string | null;
+  /** Vista previa de su web (https). */
+  previewUrl?: string | null;
 }
 
 export interface QuoteAcceptance {
@@ -403,6 +410,8 @@ export interface PortalQuote {
   title: string;
   intro: string;
   terms: string;
+  /** Dirección de la vista previa de su web, o null. */
+  previewUrl: string | null;
   customer: { name: string; contactName: string; email: string; taxId: string; address: string; country: string };
   /** `tradeName`: nombre comercial que encabeza el presupuesto ('' = la razón social). */
   issuer: { tradeName: string; companyName: string; taxId: string; address: string; email: string; phone: string };
@@ -850,6 +859,7 @@ export function quoteContent(q: QuoteRow): QuoteContent {
     recurringStart: q.recurring_start,
     planId: q.plan_id,
     currency: q.currency,
+    ...(q.preview_url ? { previewUrl: q.preview_url } : {}),
   };
 }
 
@@ -1036,6 +1046,9 @@ export function quoteAdminView(q: QuoteRow) {
     terms: q.terms,
     notesInternal: q.notes_internal,
     propuestaSlug: q.propuesta_slug ?? null,
+    previewUrl: q.preview_url ?? null,
+    // La solicitud pidió una web: no se puede enviar sin su vista previa.
+    previewRequired: exigeVistaPrevia(q, c),
     lines: c.lines,
     discountPct: q.discount_pct,
     depositPct: q.deposit_pct,
@@ -1251,6 +1264,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     title: c.title,
     intro: c.intro,
     terms: c.terms,
+    previewUrl: vistaPreviaDe(q, c),
     customer: { name: c.customerName, contactName: c.contactName, email: c.email, taxId: c.taxId, address: c.address, country: c.country },
     issuer: issuerOf(),
     // La condición de consumo va también dentro de la descripción: quien pinta
@@ -1404,6 +1418,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
       t,
     );
     if (input.propuestaSlug) negocioRun('UPDATE quotes SET propuesta_slug = ? WHERE id = ?', input.propuestaSlug, id);
+    if (input.previewUrl) negocioRun('UPDATE quotes SET preview_url = ? WHERE id = ?', input.previewUrl, id);
     addEvent(id, 'created', actor);
     if (input.requestId) {
       vincularDesdeSolicitud(id, input.requestId);
@@ -1451,6 +1466,7 @@ export function updateQuote(q: QuoteRow, patch: Partial<QuoteInput>, actor: stri
   if (patch.validUntil !== undefined) fields.valid_until = patch.validUntil;
   if (patch.currency !== undefined) fields.currency = patch.currency.toUpperCase();
   if (patch.propuestaSlug !== undefined) fields.propuesta_slug = patch.propuestaSlug || null;
+  if (patch.previewUrl !== undefined) fields.preview_url = patch.previewUrl || null;
   const keys = Object.keys(fields);
   if (keys.length === 0) return q;
   fields.updated_at = Date.now();
@@ -1474,6 +1490,23 @@ function expectedCurrency(workspaceId: string | null): string {
 }
 
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+
+/**
+ * Quien solicita una web en el formulario recibe siempre su vista previa con el
+ * presupuesto (decisión del usuario, 25-12-2026; condición de Legal). Lo dice la
+ * solicitud (`meta.vistaPrevia`). Si al final solo se le presupuesta correo o un
+ * dominio, no hay web que enseñar.
+ */
+function exigeVistaPrevia(q: Pick<QuoteRow, 'request_id'>, c: QuoteContent): boolean {
+  if (!q.request_id) return false;
+  const meta = safeParse<Record<string, unknown>>(negocioGet<{ meta: string }>('SELECT meta FROM requests WHERE id = ?', q.request_id)?.meta ?? '', {});
+  return !!meta.vistaPrevia && c.lines.some((l) => !['mail', 'mailboxes', 'domain'].includes(parseProvision(l.provision).kind));
+}
+
+/** La dirección indicada o, sin ella, la de la maqueta que acompaña al presupuesto mientras esté publicada. */
+function vistaPreviaDe(q: QuoteRow, c: QuoteContent): string | null {
+  return c.previewUrl ?? (q.propuesta_slug ? urlMaqueta(maquetas(q.propuesta_slug).get(q.propuesta_slug)) : null);
+}
 
 /** Lo que tiene que cumplir un presupuesto para enviarse (y, después, aceptarse). */
 /**
@@ -1499,6 +1532,9 @@ function assertSendable(q: QuoteRow, c: QuoteContent): void {
   if (!EMAIL_RE.test(c.email)) errors.email = 'Indica un correo electrónico válido para enviar el presupuesto.';
   if (c.lines.length === 0) errors.lines = 'Añade al menos una línea.';
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Completa el presupuesto antes de enviarlo.', errors);
+  if (exigeVistaPrevia(q, c) && !vistaPreviaDe(q, c)) {
+    throw new QuoteError(409, 'falta_vista_previa', 'Falta la vista previa de la web. Añade su dirección antes de enviar el presupuesto.');
+  }
   if (faltaRenovacionWeb(c.lines)) {
     throw new QuoteError(409, 'falta_renovacion', `Falta la renovación de la web. Añade la línea «${PRODUCTO_WEB_RENOVACION}», con la primera cuota aplazada, antes de enviar el presupuesto.`);
   }
@@ -1763,7 +1799,9 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensa
   const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
     saludo(c.contactName || c.customerName),
-    `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
+    vistaPreviaDe(q, c)
+      ? `Te enviamos tu presupuesto con la vista previa de tu web. Puedes ver la web, aceptar el presupuesto en línea o solicitar cambios desde la misma página.${pdf ? ' También te adjuntamos el presupuesto en PDF.' : ''}`
+      : `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
   const anulado = avisoDescuentoAnulado(q);
@@ -1812,6 +1850,7 @@ export function duplicateQuote(q: QuoteRow, actor: string, createdBy: string | n
       planId: c.planId,
       validUntil: null,
       currency: c.currency,
+      previewUrl: c.previewUrl,
     },
     actor,
     createdBy,

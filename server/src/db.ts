@@ -6382,10 +6382,12 @@ function ensureCobroEnCursoSchema(): void {
  * - `workspaces.stripe_customer_id`: el cliente de Stripe de la cuenta (la
  *   transferencia de Stripe lo exige y le da siempre el mismo IBAN).
  * - `quotes.propuesta_slug`: la maqueta que acompaña al presupuesto.
+ * - `quotes.preview_url`: la vista previa de la web, si no es esa maqueta.
  */
 function ensureAltaWebSchema(): void {
   ensureColumn('workspaces', 'stripe_customer_id', 'TEXT');
   ensureColumn('quotes', 'propuesta_slug', 'TEXT');
+  ensureColumn('quotes', 'preview_url', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS altas_web (
       id TEXT PRIMARY KEY,
