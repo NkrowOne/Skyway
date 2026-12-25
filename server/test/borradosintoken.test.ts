@@ -239,7 +239,7 @@ it('la ficha lleva lo que no se puede imitar y no lleva caracteres invisibles', 
   for (const x of [p.id, ws.id, 'luna@cliente.test', 'creado el', 'Bar Luna', 'Web luna']) expect(deProyecto).toContain(x);
   expect(deProyecto).not.toMatch(/[\u200b\u202e\u2060]/);
   const deCuenta = await ficha('borrar_cuenta', { workspaceId: ws.id });
-  for (const x of ['Cuotas en vigor que se borran', 'Cobros pendientes que se borran', 'Claves de IA que se borran']) expect(deCuenta).toContain(x);
+  for (const x of ['Cuotas en vigor que se eliminan', 'Cobros pendientes que se eliminan', 'Claves de IA que se eliminan']) expect(deCuenta).toContain(x);
 });
 
 it('un buzón se borra solo si lo aprueba una persona, desde la cuenta y desde el proyecto', async () => {

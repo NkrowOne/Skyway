@@ -186,10 +186,10 @@ function Detalle({ id, onVolver }: { id: string; onVolver: (() => void) | null }
 
 function Ficha({ f }: { f: FichaAprobacion }) {
   const claves: [string, string][] = [
-    ['Qué va a pasar', f.efecto],
-    ['A quién afecta', f.afecta],
-    ['Cuánto cuesta', f.coste],
-    ['¿Se puede deshacer?', f.deshacer],
+    ['Efecto', f.efecto],
+    ['Alcance', f.afecta],
+    ['Coste', f.coste],
+    ['Reversibilidad', f.deshacer],
   ];
   return (
     <>
