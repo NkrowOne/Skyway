@@ -16,6 +16,7 @@ import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { lecturaDeCobros, pagoPorConfirmar } from './cobroporconfirmar';
 import { programarCorte } from './corteimpago';
+import { esperaCobroConTarjeta } from './cobroprevisto';
 import { corteDeCuenta } from './cortado';
 import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
 import { BillingError, enviarFacturasPendientes, generateCycleDraft, issueInvoice, pendingPeriods, programarEnvioFactura } from './routes/billing';
@@ -203,8 +204,9 @@ function facturasSinServicio(): Set<string> {
 /** Facturas emitidas y sin cobrar que cuentan para la morosidad. */
 function facturasDeMora(): InvoiceRow[] {
   const sinServicio = facturasSinServicio();
+  // La que se va a cobrar con la tarjeta guardada no está impagada.
   // Un dominio sin pagar no se renueva (`renovaciones.ts`), pero no suspende la web ni el correo.
-  const noSuspende = (i: InvoiceRow): boolean => sinServicio.has(i.id) || esFacturaSoloDeDominio(i);
+  const noSuspende = (i: InvoiceRow): boolean => sinServicio.has(i.id) || esFacturaSoloDeDominio(i) || esperaCobroConTarjeta(i);
   // El abono de una de esas facturas sale con ella: si contase solo, su saldo a
   // favor taparía una deuda de la cuenta que sí está vencida. Si la factura se
   // cobró, el abono es dinero que se debe al cliente y sí cuenta.

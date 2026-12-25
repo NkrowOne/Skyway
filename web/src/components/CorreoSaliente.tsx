@@ -37,6 +37,8 @@ const TIPO_CORREO: Record<string, string> = {
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',
+  renewal_notice: 'Aviso previo de renovación',
+  card_charge_failed: 'Renovación sin cobrar con la tarjeta',
   mailbox_full: 'Buzón próximo a su límite',
   assistant_usage: 'Uso del asistente',
   alta_web: 'Alta de servicios',

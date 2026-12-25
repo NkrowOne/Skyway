@@ -50,6 +50,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   portal_invoice_transfer_notified: 'Transferencia comunicada por el cliente',
   invoice_auto_issued: 'Factura emitida',
   invoice_email_failed: 'Factura sin enviar',
+  stripe_cobro_tarjeta: 'Renovación con tarjeta por revisar',
   ws_invoice_overdue: 'Factura vencida',
   ws_ai_suspended: 'Servicio suspendido por impago',
   ws_cancelled: 'Cuenta cancelada por impago',

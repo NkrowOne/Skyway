@@ -975,7 +975,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
   const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
     `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
-            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
+            SUM(m.kind IN ('renewal_reminder', 'renewal_notice', 'card_charge_failed', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        LEFT JOIN avisos_impago a ON a.correo_id = m.id AND a.workspace_id = m.workspace_id AND a.etapa = w.dunning_stage AND a.limite_en IS NOT NULL
       WHERE m.devuelto_at > ? AND m.to_addr <> ''
