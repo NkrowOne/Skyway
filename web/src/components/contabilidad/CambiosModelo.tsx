@@ -118,9 +118,11 @@ export function CambiosModelo() {
         onClose={() => setDeshacer(null)}
         onConfirm={() => deshacer && volver.mutate(deshacer.model)}
         title={deshacer?.estado === 'programada' ? 'Cancelar el cambio de modelo' : 'Deshacer el cambio de modelo'}
-        message={`${deshacer?.model ?? ''} ${
-          deshacer?.estado === 'aplicada' ? 'volverá a estar disponible. Si su proveedor ya lo ha retirado, las peticiones fallarán.' : 'dejará de funcionar cuando lo retire su proveedor.'
-        } Este cambio no se repetirá automáticamente.`}
+        message={
+          deshacer?.estado === 'aplicada'
+            ? `Se volverá a ofrecer ${deshacer.model}. Los servicios ya cambiados seguirán con el modelo nuevo. Si su proveedor ya lo ha retirado, las peticiones fallarán. Este cambio no se repetirá automáticamente.`
+            : `${deshacer?.model ?? ''} dejará de funcionar cuando lo retire su proveedor. Este cambio no se repetirá automáticamente.`
+        }
         confirmLabel={deshacer?.estado === 'programada' ? 'Cancelar el cambio' : 'Deshacer'}
         cancelLabel={deshacer?.estado === 'programada' ? 'Volver' : undefined}
         confirmVariant="primary"
