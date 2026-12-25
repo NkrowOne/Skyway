@@ -10,6 +10,8 @@ import {
   getClaveAgentes,
   listarClavesAgentes,
   ordenDeAgentes,
+  PERFILES_AGENTES,
+  rutasDeAgente,
   revocarClaveAgentes,
   TODAS_LAS_RUTAS,
 } from '../agentesauth';
@@ -201,9 +203,9 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
 
     /** Qué puede hacer esta clave: lo primero que pide una herramienta. */
     scope.get('/api/agentes', async (req) => ({
-      clave: { nombre: req.agente!.name, caduca: req.agente!.expires_at },
+      clave: { nombre: req.agente!.name, caduca: req.agente!.expires_at, perfil: req.agente!.perfil },
       webs: { proyecto: proyectoDeWebs(req.agente!.project_id)?.id ?? null, dominio: req.agente!.dominio },
-      rutas: TODAS_LAS_RUTAS,
+      rutas: rutasDeAgente(req.agente!.perfil),
     }));
 
     scope.get('/api/agentes/estado', async () => {
@@ -279,20 +281,79 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     scope.get('/api/agentes/correos/:id', async (req) => ({ correo: vistaCorreoPreparado(estadoCorreoPreparado(idDe(req))) }));
 
     /** Los ajustes del negocio que comparan las herramientas. Sin claves, destinos del dinero ni datos del titular. */
-    scope.get('/api/agentes/configuracion', async () => ajustesParaAgentes());
+    scope.get('/api/agentes/configuracion', async (req) => {
+      const a = ajustesParaAgentes();
+      if (req.agente!.perfil !== 'consulta') return a;
+      // Una integración de consulta solo necesita comprobar la configuración,
+      // no leer los contactos, destinos, condiciones en texto ni URLs.
+      return {
+        titular: a.titular,
+        facturacion: a.facturacion,
+        plazoDePagoDias: a.plazoDePagoDias,
+        topeDeDominioCents: a.topeDeDominioCents,
+        presupuestos: {
+          diasDeValidez: a.presupuestos.diasDeValidez,
+          alAceptar: a.presupuestos.alAceptar,
+          recordatorioDias: a.presupuestos.recordatorioDias,
+          inicioDeCuotas: a.presupuestos.inicioDeCuotas,
+          recordatorioDePagoDias: a.presupuestos.recordatorioDePagoDias,
+          cancelarSinPagoDias: a.presupuestos.cancelarSinPagoDias,
+          presupuestoDeAmpliacion: a.presupuestos.presupuestoDeAmpliacion,
+        },
+        textosLegales: a.textosLegales.map(({ id, version }) => ({ id, version })),
+        plantillas: a.plantillas.map(({ tipo, version, alDia }) => ({ tipo, version, alDia })),
+        conexiones: {
+          correo: { lista: a.conexiones.correo.lista, via: a.conexiones.correo.via },
+          respuestas: a.conexiones.respuestas,
+          cloudflare: a.conexiones.cloudflare,
+          dondominio: a.conexiones.dondominio,
+          stripe: a.conexiones.stripe,
+        },
+      };
+    });
 
     // Los resultados de la empresa (`agentesempresa.ts`): sus webs y su captación, solo en cifras.
     scope.get('/api/agentes/visitas', async (req) => {
       const { dias } = z.object({ dias: z.coerce.number().int().min(1).max(MAX_DIAS_CONSULTA).default(30) }).parse(req.query);
       return visitasPropias(dias);
     });
-    scope.get('/api/agentes/captacion', async () => resultadosCaptacion());
+    scope.get('/api/agentes/captacion', async (req) => {
+      const r = resultadosCaptacion();
+      if (req.agente!.perfil !== 'consulta') return r;
+      const { total, semana, ampliaciones } = r.solicitudes;
+      return { pasos: r.pasos, estados: r.estados, bajas: r.bajas, solicitudes: { total, semana, ampliaciones } };
+    });
     scope.get('/api/agentes/conexiones', async () => ({ conexiones: estadoDeConexiones() }));
 
-    scope.get('/api/agentes/planes', async () => ({ planes: listPlans().map(publicPlan), planesDeCorreo: await planesDeCorreo() }));
+    scope.get('/api/agentes/planes', async (req) => {
+      if (req.agente!.perfil !== 'consulta') return { planes: listPlans().map(publicPlan), planesDeCorreo: await planesDeCorreo() };
+      return {
+        planes: listPlans(false).map((p) => ({
+          id: p.id, price_cents: p.price_cents, currency: p.currency, interval: p.interval,
+          cpu_cores: p.cpu_cores, memory_mb: p.memory_mb, disk_mb: p.disk_mb,
+          max_projects: p.max_projects, max_services: p.max_services, max_members: p.max_members,
+          consumption_mode: p.consumption_mode, discount_pct: p.discount_pct,
+        })),
+        planesDeCorreo: (await planesDeCorreo())?.map(({ id, dominios, buzones, mbPorBuzon }) => ({ id, dominios, buzones, mbPorBuzon })) ?? null,
+      };
+    });
 
     // El catálogo es de Nubimio y público en su mayor parte: mismas funciones que el panel.
-    scope.get('/api/agentes/catalogo', async () => ({ productos: listProducts(true).map((p) => publicProduct(p, listTiers(p.id))) }));
+    scope.get('/api/agentes/catalogo', async (req) => {
+      if (req.agente!.perfil !== 'consulta') return { productos: listProducts(true).map((p) => publicProduct(p, listTiers(p.id))) };
+      return {
+        productos: listProducts(false).filter((p) => p.active).map((p) => {
+          const v = publicProduct(p, listTiers(p.id));
+          return {
+            id: v.id, category: v.category, billing_model: v.billing_model,
+            price_cents: v.price_cents, currency: v.currency, interval: v.interval, unit_size: v.unit_size,
+            meter: v.meter, tier_mode: v.tier_mode, tax_rate: v.tax_rate, irpf_rate: v.irpf_rate,
+            tax_exempt: v.tax_exempt, portal_offer: v.portal_offer, first_charge_months: v.first_charge_months,
+            mailboxes: v.mailboxes, change_minutes: v.change_minutes, tiers: v.tiers,
+          };
+        }),
+      };
+    });
     scope.post('/api/agentes/catalogo', crearProducto);
     scope.patch('/api/agentes/catalogo/:id', cambiarProducto);
 
@@ -506,10 +567,11 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       return anotado === null ? reply : reply.code(anotado ? 201 : 200).send({ anotado, ...minutosParaAgentes(cuenta) });
     });
 
-    scope.get('/api/agentes/servicios', async (req) => {
+    scope.get('/api/agentes/servicios', async (req, reply) => {
       const { cuenta, repo } = z
         .object({ cuenta: z.string().max(60).optional(), repo: z.string().max(200).toLowerCase().optional() })
         .parse(req.query);
+      if (repo && req.agente!.perfil === 'consulta') return reply.code(403).send({ error: 'Una clave de consulta no busca servicios por repositorio.', code: 'agentes_route_forbidden' });
       const cuentas = cuentasPorProyecto();
       const proyectos = [...cuentas].filter(([, ws]) => !cuenta || ws === cuenta).map(([id]) => id);
       const servicios = [...listServicesForProjects(proyectos).values()].flat().filter((s) => !repo || esDelRepo(s, repo));
@@ -680,6 +742,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         .filter((p) => proyectoDeWebs(p.id))
         .map((p) => ({ id: p.id, nombre: p.name, webs: listServices(p.id).length, dominio: dominioComun(listServices(p.id)) })),
       rutas: Object.entries(TODAS_LAS_RUTAS).map(([ruta, clase]) => ({ ruta, clase })),
+      rutasConsulta: Object.entries(rutasDeAgente('consulta')).map(([ruta, clase]) => ({ ruta, clase })),
       // Lo que se sustituye: los tokens de quien crea la clave y lo que aún se usa con uno de administrador.
       convivenciaDias: CONVIVENCIA_DIAS,
       tokens: tokensVigentes(currentUser(req)!.id).map((t) => ({ id: t.id, nombre: t.name, prefijo: t.prefix, caduca: t.expires_at, ultimoUso: t.last_used_at })),
@@ -690,12 +753,16 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       const body = z
         .object({
           name: z.string().trim().min(1, 'Escribe un nombre para la clave.').max(80),
+          perfil: z.enum(PERFILES_AGENTES).default('operacion'),
           projectId: z.string().max(60).nullable().default(null),
           dominio: z.string().trim().toLowerCase().max(190).nullable().default(null),
           /** El token `sky_` al que releva: desde hoy le queda una semana. */
           sustituye: z.string().max(60).nullable().default(null),
         })
         .parse(req.body);
+      if (body.perfil === 'consulta' && (body.projectId || body.dominio || body.sustituye)) {
+        return reply.code(400).send({ error: 'Una clave de consulta no publica webs ni sustituye tokens de operación.', code: 'perfil_consulta' });
+      }
       if (body.projectId) {
         if (!proyectoDeWebs(body.projectId)) {
           return reply.code(400).send({ error: 'El proyecto debe ser propio, sin cuenta de cliente, y contener solo webs subidas.', code: 'proyecto_no_admitido' });
@@ -712,6 +779,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       }
       const { key, secret } = crearClaveAgentes({
         name: body.name,
+        perfil: body.perfil,
         projectId: body.projectId,
         dominio: body.projectId ? body.dominio : null,
         createdBy: currentUser(req)?.id ?? null,
@@ -759,6 +827,7 @@ function vistaClave(k: AgentesKeyRow) {
     id: k.id,
     name: k.name,
     prefix: k.prefix,
+    perfil: k.perfil,
     status: estadoClave(k),
     projectId: k.project_id,
     dominio: k.dominio,

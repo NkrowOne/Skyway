@@ -40,6 +40,8 @@ interface Opciones<K extends ClaveGuardada> {
   /** Para los mensajes: «La clave de encargos no es válida». */
   nombre: string;
   rutas: ReadonlySet<string>;
+  /** Restricción adicional de una clave concreta, nunca amplía la lista general. */
+  permite?: (key: K, ruta: string) => boolean;
   porMinuto: number;
   /** La clave con ese hash si no está revocada ni caducada. */
   buscar: (hash: string, ahora: number) => K | undefined;
@@ -102,7 +104,8 @@ export function claveCerrada<K extends ClaveGuardada>(o: Opciones<K>) {
       reply.code(429).send({ error: 'Demasiadas peticiones. Espera unos instantes.', code: 'rate_limited' });
       return null;
     }
-    if (!o.rutas.has(`${req.method} ${req.routeOptions?.url ?? ''}`)) {
+    const ruta = `${req.method} ${req.routeOptions?.url ?? ''}`;
+    if (!o.rutas.has(ruta) || (o.permite && !o.permite(key, ruta))) {
       reply.code(403).send({ error: `La clave ${o.nombre} no abre esta ruta.`, code: `${o.codigo}_route_forbidden` });
       return null;
     }

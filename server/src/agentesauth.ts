@@ -125,6 +125,50 @@ export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
   ...conClase(RUTAS_ENCARGOS, 'encargos'),
 };
 
+export const PERFILES_AGENTES = ['operacion', 'consulta'] as const;
+export type PerfilAgente = (typeof PERFILES_AGENTES)[number];
+
+/** Lista POSITIVA de GET para integraciones que solo observan. Una nueva ruta de
+ * operación no se abre automáticamente, aunque sea GET. No hay correos, logs,
+ * ficheros, imágenes, URLs de clientes ni listas de captación/encargos con texto.
+ */
+export const RUTAS_CONSULTA = [
+  'GET /api/health',
+  'GET /api/agentes',
+  'GET /api/agentes/estado',
+  'GET /api/agentes/metricas',
+  'GET /api/agentes/copias',
+  'GET /api/agentes/configuracion',
+  'GET /api/agentes/conexiones',
+  'GET /api/agentes/captacion',
+  'GET /api/agentes/planes',
+  'GET /api/agentes/catalogo',
+  'GET /api/agentes/servicios',
+  'GET /api/agentes/servicios/:id',
+  'GET /api/agentes/servicios/:id/despliegues',
+  'GET /api/agentes/despliegues/:id',
+  'GET /api/agentes/alertas',
+  'GET /api/agentes/pendientes',
+  'GET /api/agentes/envios',
+  'GET /api/agentes/cuentas',
+  'GET /api/agentes/cuentas/:id/minutos',
+  'GET /api/agentes/presupuestos',
+  'GET /api/agentes/facturas',
+  'GET /api/agentes/solicitudes',
+  'GET /api/agentes/altas',
+  'GET /api/agentes/trabajos',
+  'GET /api/agentes/actividad',
+  'GET /api/agentes/encargos',
+] as const satisfies readonly Extract<keyof typeof RUTAS_AGENTES, `GET ${string}`>[];
+const rutasConsulta: Readonly<Record<string, ClaseRuta>> = Object.fromEntries(RUTAS_CONSULTA.map((r) => [r, RUTAS_AGENTES[r]]));
+
+/** Lista efectiva: los valores desconocidos no abren ninguna ruta. */
+export function rutasDeAgente(perfil: PerfilAgente): Readonly<Record<string, ClaseRuta>> {
+  if (perfil === 'consulta') return rutasConsulta;
+  if (perfil === 'operacion') return TODAS_LAS_RUTAS;
+  return {};
+}
+
 /**
  * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`
  * (`ordenes.ts`): una orden nueva del panel no se abre sola a los agentes.
@@ -143,6 +187,7 @@ export function ordenDeAgentes(cuerpo: unknown): boolean {
 export interface AgentesKeyRow extends ClaveGuardada {
   key_hash: string;
   prefix: string;
+  perfil: PerfilAgente;
   /** Proyecto cuyas webs publica; null = ninguno (o se eliminó). */
   project_id: string | null;
   /** Las webs que crea son `<nombre>.<dominio>`. */
@@ -163,6 +208,7 @@ export const claveAgentes = claveCerrada<AgentesKeyRow>({
   codigo: 'agentes',
   nombre: 'de los agentes',
   rutas: new Set(Object.keys(TODAS_LAS_RUTAS)),
+  permite: (key, ruta) => Object.hasOwn(rutasDeAgente(key.perfil), ruta),
   // Publicar una web sube sus archivos uno a uno: unos cien en ráfaga.
   porMinuto: 1200,
   buscar: (hash, ahora) =>
@@ -172,21 +218,23 @@ export const claveAgentes = claveCerrada<AgentesKeyRow>({
   },
 });
 
-export function crearClaveAgentes(input: { name: string; projectId: string | null; dominio: string | null; createdBy: string | null }): {
+export function crearClaveAgentes(input: { name: string; projectId: string | null; dominio: string | null; createdBy: string | null; perfil?: PerfilAgente }): {
   key: AgentesKeyRow;
   secret: string;
 } {
   const t = Date.now();
   const s = nuevoSecreto(PREFIJO, AGENTES_DIAS, t);
   const id = newId('akey');
+  const perfil = input.perfil ?? 'operacion';
   negocioRun(
-    'INSERT INTO agentes_keys (id, name, key_hash, prefix, project_id, dominio, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO agentes_keys (id, name, key_hash, prefix, project_id, dominio, perfil, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id,
     input.name,
     s.hash,
     s.prefijoVisible,
-    input.projectId,
-    input.dominio,
+    perfil === 'consulta' ? null : input.projectId,
+    perfil === 'consulta' ? null : input.dominio,
+    perfil,
     input.createdBy,
     t,
     s.caduca,
