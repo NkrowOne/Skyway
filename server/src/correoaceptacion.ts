@@ -122,7 +122,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
       parrafos.push('En breve te enviaremos los datos para realizar el pago.');
     }
     // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-    if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
+    if (awaitsPayment(q)) parrafos.push('Los servicios comienzan al recibir el pago inicial.');
   }
 
   const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];

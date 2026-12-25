@@ -1892,9 +1892,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   }
   const hayCuotas = !!(t.monthly.subtotalCents || t.yearly.subtotalCents);
   if (c.recurringStart === 'on_payment' && !startsOnAccept(c, q.number) && hasSomethingToStart(c)) {
-    resumen.push(hayCuotas ? 'Los servicios y las cuotas empiezan al recibir el pago.' : 'Los servicios se activan al recibir el pago.');
+    // Frase del usuario (25-12-2026), la misma que en la web.
+    resumen.push('Los servicios comienzan al recibir el pago inicial.');
   } else if (hayCuotas) {
-    resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
+    resumen.push(c.recurringStart === 'manual' ? 'Las cuotas comienzan al activar el servicio.' : 'Las cuotas comienzan al aceptar el presupuesto.');
   }
   const aceptacion = q.status === 'accepted' ? acceptanceOf(q) : null;
   const blocks: { rotulo: string; texto: string }[] = [];
@@ -2858,7 +2859,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
           saludo(c.contactName || c.customerName),
           'Tu presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
-          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto recibamos el pago.'] : []),
+          ...(awaitsPayment(q) ? ['Los servicios comienzan al recibir el pago inicial.'] : []),
           `Si ya has realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puedes notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],

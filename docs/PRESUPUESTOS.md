@@ -24,14 +24,15 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
 | `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
-**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): la web
-muestra una nota al aceptar («Si prefieres no recibirlas, escríbenos…») y envía
-su versión en `offersNotice`, que queda en la prueba de la aceptación. La cuenta
-tiene tres estados (`offers.state`): `informado` (vio la nota: se le puede
+**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): por correo
+están desactivadas y el cliente las activa en «Mis datos»
+(`PUT /api/portal/accounts/:ws/offers`; decisión de Legal, 25-12-2026). Una web
+anterior enseñaba una nota al aceptar y enviaba su versión en `offersNotice`,
+que sigue admitido y queda en la prueba de la aceptación. La cuenta tiene tres
+estados (`offers.state`): `informado` (las activó, o vio la nota: se le puede
 recomendar), `sin_ofertas` (se ha opuesto: se mantiene en todos sus
-presupuestos) y `sin_informar` (cuenta anterior, o aceptó la administración:
-solo si pregunta). Si un cliente pide no recibir propuestas de otros
-servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
+presupuestos) y `sin_informar` (no las ha activado: solo si pregunta). Si un
+cliente pide no recibir propuestas de otros servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
 (`offers_rejected_at`) y la etiqueta sale de ella: no ocupa una de las diez y no
 se quita al editarlas. Volver a admitirlas se anota en la cuenta, pestaña
 «Datos», con la sesión del navegador (`PUT /api/workspaces/:id/offers`). No
