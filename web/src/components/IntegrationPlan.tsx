@@ -32,7 +32,7 @@ function resourceText(r: PlanResource): string {
     if (r.action === 'reuse') return `Correo (${modo}): credencial del buzón ${r.target}`;
     return `Correo (${modo})`;
   }
-  if (r.key === 'volumes') return `${r.label}: conservar su contenido entre despliegues`;
+  if (r.key === 'volumes') return `${r.label}: conservar su contenido`;
   return r.action === 'reuse' ? `${r.label}: conectar a «${r.target}» del proyecto` : `${r.label}: crear la base en el proyecto`;
 }
 
@@ -97,10 +97,13 @@ export function IntegrationPlanView({
             const body = (
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="shrink-0" style={kind ? { color: moduleFg(kind) } : undefined}>
-                    {kind ? <ModuleLogo kind={kind} size={13} /> : r.key === 'volumes' ? <HardDrive size={13} className="text-acc-soft" aria-hidden /> : <Mail size={13} className="text-acc-soft" aria-hidden />}
+                  {/* El icono va con su texto: si la línea se parte, no se queda aparte. */}
+                  <span className="flex min-w-0 items-start gap-1.5">
+                    <span className="mt-px shrink-0" style={kind ? { color: moduleFg(kind) } : undefined}>
+                      {kind ? <ModuleLogo kind={kind} size={13} /> : r.key === 'volumes' ? <HardDrive size={13} className="text-acc-soft" aria-hidden /> : <Mail size={13} className="text-acc-soft" aria-hidden />}
+                    </span>
+                    <span className="text-txt">{resourceText(r)}</span>
                   </span>
-                  <span className="text-txt">{resourceText(r)}</span>
                   <StatusBadge size="sm" tone={chip.tone} label={chip.label} />
                 </span>
                 {r.reason && <span className="text-subtle">{r.reason}</span>}
