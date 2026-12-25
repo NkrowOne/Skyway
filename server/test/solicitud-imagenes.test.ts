@@ -8,7 +8,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { config } from '../src/config';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAlerts, negocioAll, negocioGet, negocioRun } from '../src/db';
 import { DIAS_IMAGENES, MAX_IMAGEN_BYTES, VIDA_PERMISO_MS, pedirTurno, permisoImagenes, purgarImagenesDeSolicitudes, subirImagen, suprimirImagenesDeSolicitudes } from '../src/imagenessolicitud';
@@ -34,6 +34,8 @@ function jpeg(o: { ancho?: number; alto?: number; relleno?: number } = {}): Buff
 let app: FastifyInstance;
 let admin: Record<string, string>;
 let portal: Record<string, string>;
+/** Eliminar pide la sesión de una persona (`borradosintoken.ts`). */
+let sesion: Record<string, string>;
 let n = 0;
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -67,6 +69,7 @@ beforeAll(async () => {
   const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: u.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
   admin = { authorization: `Bearer ${secreto}` };
+  sesion = { cookie: `skyway_token=${signToken(u.id)}`, 'sec-fetch-site': 'same-origin' };
   const clave = generatePortalKey();
   insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(clave), prefix: clave.slice(0, 12), created_by: null });
   portal = { authorization: `Bearer ${clave}`, 'x-portal-client-ip': '203.0.113.9' };
@@ -228,7 +231,7 @@ describe('eliminación', () => {
   it('con la solicitud', async () => {
     const s = await solicitud();
     await subir(s.permiso, jpeg());
-    await call('DELETE', `/api/requests/${s.id}`, admin);
+    expect((await call('DELETE', `/api/requests/${s.id}`, sesion)).status).toBe(200);
     expect(enDisco()).toHaveLength(0);
     expect(negocioAll('SELECT * FROM solicitud_imagenes')).toHaveLength(0);
     expect((await subir(s.permiso, jpeg())).status).toBe(403);
