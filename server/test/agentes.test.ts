@@ -215,12 +215,12 @@ describe('perfil de solo consulta', () => {
         const x = await pedir(m, url.replace(/:\w+/g, 'x'), consulta, m === 'GET' || m === 'DELETE' ? undefined : {});
         expect([x.status, x.json.code], ruta).toEqual([403, 'agentes_route_forbidden']);
       }
-      for (const url of ['/api/projects', '/api/agentes-admin/keys', '/api/users', '/api/auth/me', `/api/services/${servicioAjeno}/env`]) {
+      for (const url of ['/api/projects', '/api/agentes-admin/keys', '/api/users', '/api/auth/me', '/api/ai/gateway/lifecycle', '/api/ai/gateway/config', `/api/services/${servicioAjeno}/env`]) {
         expect((await pedir('GET', url, consulta)).json.code, url).toBe('agentes_route_forbidden');
       }
       expect((await app.inject({ method: 'HEAD', url: '/api/agentes/estado', headers: consulta })).statusCode).toBe(403);
       expect((await pedir('GET', '/api/agentes/servicios?repo=Nubimio/Cliente', consulta)).json.code).toBe('agentes_route_forbidden');
-      for (const url of ['/api/health', '/api/agentes/estado', '/api/agentes/conexiones', '/api/agentes/configuracion', '/api/agentes/planes', '/api/agentes/catalogo', '/api/agentes/pendientes', '/api/agentes/presupuestos', '/api/agentes/facturas', '/api/agentes/servicios', '/api/agentes/solicitudes', '/api/agentes/altas', '/api/agentes/trabajos', '/api/agentes/actividad']) {
+      for (const url of ['/api/health', '/api/ai/gateway/lifecycle/summary', '/api/agentes/estado', '/api/agentes/conexiones', '/api/agentes/configuracion', '/api/agentes/planes', '/api/agentes/catalogo', '/api/agentes/pendientes', '/api/agentes/presupuestos', '/api/agentes/facturas', '/api/agentes/servicios', '/api/agentes/solicitudes', '/api/agentes/altas', '/api/agentes/trabajos', '/api/agentes/actividad']) {
         expect((await pedir('GET', url, consulta)).status, url).toBe(200);
       }
     } finally {
