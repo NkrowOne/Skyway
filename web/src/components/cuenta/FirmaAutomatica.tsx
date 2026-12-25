@@ -156,7 +156,7 @@ export function FirmaAutomatica() {
         onConfirm={() => quitar.mutate()}
         loading={quitar.isPending}
         title="Retirar la autorización"
-        message="Los contratos nuevos no llevarán tu firma hasta que vuelvas a autorizarla. Los que ya ha aceptado un cliente no cambian."
+        message="Los contratos nuevos no incluirán tu firma hasta que vuelvas a autorizarla. Los que ya ha aceptado un cliente no cambian."
         confirmLabel="Retirar la autorización"
       />
     </section>

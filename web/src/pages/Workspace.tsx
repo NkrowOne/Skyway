@@ -420,7 +420,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         message={
           previa?.error
             ? 'El cambio no se puede aplicar así.'
-            : 'Con el tope activo, todos los servicios llevan límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
+            : 'Con el tope activo, todos los servicios tienen límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
         }
         confirmLabel={previa?.error ? 'Entendido' : previa?.requiereForzar ? 'Aplicar de todos modos' : 'Aplicar'}
         confirmVariant={previa?.requiereForzar && !previa.error ? 'danger' : 'primary'}
@@ -464,7 +464,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         {previa?.reparto && !previa.error && (
           <p className="mt-2 text-xs text-subtle">
             Suma: {round2(previa.reparto.total.cpuCores)} de {round2(previa.reparto.cap.cpuCores)} núcleos y {fmtMb(previa.reparto.total.memoryMb)} de {fmtMb(previa.reparto.cap.memoryMb)}.
-            {previa.requiereForzar && ' Los servicios marcados pueden caerse por falta de memoria al aplicar el límite.'}
+            {previa.requiereForzar && ' Los servicios marcados pueden detenerse por falta de memoria al aplicar el límite.'}
           </p>
         )}
       </ConfirmModal>
@@ -2282,9 +2282,11 @@ export default function WorkspacePage() {
   if (detail.isError || !detail.data) {
     return (
       <div className="mx-auto max-w-[900px] px-4 py-8 sm:px-6">
-        <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
-          <ArrowLeft size={13} /> Cuentas y clientes
-        </Link>
+        {isAdmin && (
+          <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
+            <ArrowLeft size={13} /> Cuentas y clientes
+          </Link>
+        )}
         <div className="card">
           <ErrorState
             title="No se ha podido cargar la cuenta"
@@ -2317,9 +2319,11 @@ export default function WorkspacePage() {
 
   return (
     <div className="mx-auto max-w-[900px] px-4 py-7 sm:px-6 sm:py-9">
-      <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
-        <ArrowLeft size={13} /> Cuentas y clientes
-      </Link>
+      {isAdmin && (
+        <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
+          <ArrowLeft size={13} /> Cuentas y clientes
+        </Link>
+      )}
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">

@@ -406,7 +406,7 @@ const patchSchema = z.object({
       // caracteres que no puedan salirse de ella.
       visitas: z.boolean().optional(),
       visitasSolo: z
-        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
+        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo admite letras, números, guiones, puntos y barras.'))
         .max(20, 'Se pueden indicar 20 rutas como máximo.')
         .optional(),
       // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
@@ -1121,7 +1121,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (falta) {
           return reply.code(409).send({
             code: 'limit_required',
-            error: `En esta cuenta todos los servicios llevan límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
+            error: `En esta cuenta todos los servicios tienen límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
           });
         }
       }

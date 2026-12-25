@@ -958,7 +958,7 @@ describe('se avisa antes de contestar', () => {
   it.each([
     ['pregunta', '¿Qué incluye?', 'pide información'],
     ['interesado', 'Adelante', 'quiere seguir adelante'],
-    ['cambio', '¿Podéis poner otra foto?', 'pide cambios en su propuesta'],
+    ['cambio', '¿Podéis poner otra foto?', 'solicita cambios en su propuesta'],
     ['otro', 'Ya hablaremos', 'ha respondido a la propuesta'],
   ])('%s: dice qué quiere, sin el texto ni la dirección', async (categoria, texto, dice) => {
     ia.salida = { categoria, resumen: 'RESUMEN PRIVADO.', borrador: 'Hola:\n\nBORRADOR PRIVADO.' };

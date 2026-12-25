@@ -87,7 +87,7 @@ export function contextoDe(f: FilaRespuesta, c: Pick<Correo, 'de'>): string[] {
 const GENERICO: Record<Categoria, string> = {
   interesado: 'Le interesa la propuesta.',
   pregunta: 'Hace una pregunta.',
-  cambio: 'Pide cambios.',
+  cambio: 'Solicita cambios.',
   incidencia: 'Comunica una incidencia.',
   baja: 'No quiere recibir más mensajes o no le interesa.',
   datos: 'Pregunta por sus datos personales.',

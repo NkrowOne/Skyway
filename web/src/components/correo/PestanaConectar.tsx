@@ -351,7 +351,7 @@ export function ConnectTab({
           <p className="mt-1.5">
             Se conservan sin cambios: <span className="font-mono text-txt">{kept.join(', ')}</span>.
             {preview.data && !preview.data.secretPlaced && (
-              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor configurado manualmente.</span>
+              <span className="text-warn"> La credencial no se puede guardar en ninguna variable: elimina o vacía la que tiene un valor configurado manualmente.</span>
             )}
           </p>
         )}

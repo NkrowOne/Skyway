@@ -660,6 +660,13 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
     terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+    Con `{ dominio }`, el presupuesto lleva ese nombre y se registra al cobrarlo, sin volver a
+    preguntar (`dominioPedido` en la vista). Si está ocupado, `409 dominio_ocupado`; si cuesta más
+    que el tope, `409 dominio_caro`. Si se ocupa antes del pago, el cliente elige otro.
+  - `GET …/propuestas` (20/min): mientras no ha dicho si tiene dominio, hasta seis nombres libres
+    con lo que pagaría (`{ dominio, extension, priceCents, anual }`). Salen del nombre de su ficha
+    de captación, si le escribimos nosotros, o del de su cuenta, y nunca llevan la marca de otro
+    (`MARCAS`). No reserva nada. Skyway los guarda diez minutos.
     Con un dominio nuevo, la vista trae en `direccionesAlElegir` los nombres
     propuestos para sus buzones (`['info']`), y `elegir` admite en `buzones` los que
     quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre

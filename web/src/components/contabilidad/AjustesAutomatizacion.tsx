@@ -243,7 +243,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 onChange={(v) => set(v ? { tarjeta: v } : { tarjeta: v, cuota: false, domiciliacion: false })}
                 desactivada={(sinCorreo || !perfil.data?.stripe.hasSecretKey) && !d.tarjeta}
               >
-                Al pagar, el cliente puede guardar su tarjeta. Cada año recibe un correo 30 días antes del cobro, y puede quitarla cuando quiera. Actívalo solo cuando la política de privacidad publicada
+                Al pagar, el cliente puede guardar su tarjeta. Cada año recibe un correo 30 días antes del cobro, y puede eliminarla cuando quiera. Actívalo solo cuando la política de privacidad publicada
                 ya lo diga. Si el banco rechaza el cobro, el cliente paga con el enlace.
               </Opcion>
               <Opcion

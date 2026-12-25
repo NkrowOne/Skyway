@@ -189,7 +189,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               key: 'a-workspaces',
               group: 'Acciones rápidas' as const,
               icon: <Building2 size={15} className="text-subtle" />,
-              label: 'Cuentas y clientes',
+              label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta',
               keywords: 'cuentas clientes workspaces cuota recursos facturacion planes empresa',
               to: '/workspaces',
             },
@@ -788,7 +788,7 @@ function MainMenu({
   // El panel de la web pública, donde se lleva el negocio con esta misma cuenta.
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
   if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
-  if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
+  if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta' });
   // Las secciones que también están en el panel de Nubimio.
   const compartidas: MenuItem[] = isAdmin
     ? [
@@ -979,11 +979,15 @@ export default function Layout() {
     enabled: false,
   });
 
+  // Para un cliente, la pantalla de cuentas es la suya.
+  const enCuentas = location.pathname === '/workspaces' || location.pathname.startsWith('/workspaces/');
   const pageLabel =
-    PAGE_LABEL[location.pathname] ??
-    (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
-    (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
-    (projectId ? projectData.data?.project.name ?? '…' : null);
+    enCuentas && !isAdmin
+      ? 'Tu cuenta'
+      : PAGE_LABEL[location.pathname] ??
+        (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+        (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
+        (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';
 
@@ -1112,7 +1116,8 @@ export default function Layout() {
               <Search size={16} />
             </button>
           )}
-          {sys && (
+          {/* Carga y memoria del servidor: solo para quien lo administra. */}
+          {isAdmin && sys && (
             <div className="mr-2 hidden items-center gap-3 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-subtle nav:flex">
               <span title={`Carga media: ${fmtNum(sys.host.load[0])} de ${sys.host.cpus} núcleos`}>
                 CPU <span className="tnum font-medium text-txt">{fmtNum(sys.host.load[0], 2, true)}</span>
@@ -1151,7 +1156,9 @@ export default function Layout() {
       {sys && !sys.docker && (
         <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
           <AlertTriangle size={14} />
-          Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.
+          {isAdmin
+            ? 'Docker no está disponible: los despliegues fallarán hasta que el servicio de Docker vuelva a ser accesible.'
+            : 'No es posible publicar cambios ahora. Nubimio está revisando la incidencia.'}
         </div>
       )}
 
