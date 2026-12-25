@@ -496,8 +496,24 @@ async function leerMaqueta(maquetaId: string): Promise<Map<string, Buffer>> {
   return ficheros;
 }
 
-/** La revisión completa consta: la web ya puede salir. La marca quien revisa, desde el panel o con un token. */
-export async function marcarRevisada(altaId: string, quien: string): Promise<AltaRow> {
+/** La huella de lo que hay ahora en la maqueta de un alta que espera revisión; null si no hay nada que revisar. */
+export async function huellaPorRevisar(a: AltaRow): Promise<string | null> {
+  const maqueta = esperaRevision(a) && a.propuesta_slug ? servicioMaqueta(a.propuesta_slug) : null;
+  if (!maqueta) return null;
+  try {
+    return huellaDeSitio(await leerMaqueta(maqueta.id));
+  } catch {
+    // La ficha se tiene que poder abrir igual: sin huella, la marca cubre lo que haya al pulsar.
+    return null;
+  }
+}
+
+/**
+ * La revisión completa consta: la web ya puede salir. La marca quien revisa,
+ * desde el panel o con un token. Con `vista` (la huella que se revisó) se
+ * rechaza si la maqueta ya no es esa.
+ */
+export async function marcarRevisada(altaId: string, quien: string, vista?: string): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   asegurarAbierta(a);
@@ -506,6 +522,7 @@ export async function marcarRevisada(altaId: string, quien: string): Promise<Alt
   const maqueta = a.propuesta_slug ? servicioMaqueta(a.propuesta_slug) : null;
   if (!maqueta) throw new AltaError(409, 'sin_maqueta', 'El alta no tiene una maqueta que revisar.');
   const huella = huellaDeSitio(await leerMaqueta(maqueta.id));
+  if (vista && vista !== huella) throw new AltaError(409, 'maqueta_cambiada', 'La propuesta ha cambiado desde que se abrió. Revísala otra vez.');
   const ahora = Date.now();
   // Los plazos de retraso de la publicación empiezan ahora: la espera anterior era la revisión.
   actualizar(a.id, { revisada_at: ahora, revisada_por: quien, revisada_huella: huella, intentos: 0, siguiente_at: ahora, ...(a.estado === 'publicando' ? { publicando_at: ahora } : {}) });

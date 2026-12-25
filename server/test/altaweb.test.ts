@@ -1806,9 +1806,13 @@ describe('revisión completa antes de publicar', () => {
     await vi.waitFor(() => expect(conAsunto(/Sin Revisar: la web sigue sin revisar/)).toHaveLength(1));
     expect(altaDe(quoteId).web_at).toBeNull();
 
-    const r = await revisarAlta(a.id);
+    // La marca vale para lo que se ha mirado: con otra huella se rechaza.
+    const huella = (await call('GET', `/api/altas-web/${a.id}`, admin)).json.alta.maquetaHuella;
+    expect(huella).toMatch(/^[0-9a-f]{64}$/);
+    expect((await call('POST', `/api/altas-web/${a.id}/revisada`, admin, { huella: '0'.repeat(64) })).json.code).toBe('maqueta_cambiada');
+    const r = await call('POST', `/api/altas-web/${a.id}/revisada`, admin, { huella });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.alta).toMatchObject({ esperaRevision: false });
+    expect(r.json.alta).toMatchObject({ esperaRevision: false, revisadaPor: expect.stringContaining('@') });
     await enHoras(50);
     a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');

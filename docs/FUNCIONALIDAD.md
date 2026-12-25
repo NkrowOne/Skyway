@@ -4771,6 +4771,9 @@ seguir: repetir no duplica nada.
   web** hasta que consta su revisión completa (`POST /api/altas-web/:id/revisada`,
   panel o token de administración). El dominio, el DNS, los buzones y los correos al
   cliente no esperan; su página dice que la web está en preparación (`enRevision`).
+  La ficha del alta da `maquetaHuella`; si la marca la envía (`{huella}`) y la maqueta
+  ya es otra, se rechaza con `maqueta_cambiada`. Queda registrado quién la marcó (la
+  persona o el token).
   La marca va atada a los ficheros de la maqueta (`revisada_huella`): si cambian antes
   de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
   cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
