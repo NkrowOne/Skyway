@@ -517,7 +517,7 @@ export function buildPlan(opts: {
     // La misma regla que al guardar los ajustes: varias copias no pueden escribir en el mismo volumen.
     const block =
       folders.length > 0 && (cfg.replicas ?? 1) > 1
-        ? 'El servicio tiene varias réplicas y no pueden compartir una carpeta persistente: deja una sola réplica y vuelve a aplicar el plan.'
+        ? 'El servicio tiene varias réplicas y no pueden compartir una carpeta persistente: reduce el servicio a una sola réplica y vuelve a aplicar el plan.'
         : null;
     plan.resources.push({
       key: 'volumes',
@@ -1009,7 +1009,7 @@ export function reconcileOnDeploy(service: ServiceRow, cfg: GitConfig, log: (lin
     const recursos = plan.resources.filter((r) => r.status === 'apply').map((r) => r.label);
     log(
       `⚠ ${needs.manifestFile} solicita cambios que requieren aprobación (${recursos.join(', ')}: ${pending.join(', ')}). ` +
-        'El despliegue continúa con los elementos ya aprobados. Apruébalos en Variables → Integraciones: las bases de datos y las carpetas, cualquiera con ' +
+        'El despliegue continúa con los elementos ya aprobados. Apruébalos en Variables → Integraciones: las bases de datos y las carpetas, cualquier persona con ' +
         'acceso al proyecto; el correo, quien gestiona el proyecto.',
     );
   }
