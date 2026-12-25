@@ -157,7 +157,7 @@ export function textoCambioDeModelo(o: {
         ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No tienes que hacer nada.**`
         : `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
       precio,
-      `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, contesta a este correo y lo revisaremos.`,
+      `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, responde a este correo y lo revisaremos.`,
     ],
     details: [
       { label: o.hecho ? 'Modelo anterior' : 'Modelo actual', value: o.antes },
@@ -446,7 +446,7 @@ async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string)
   // Una imagen pública se descarga otra vez al desplegar y puede traer otra versión: lo decide una persona.
   const propia = service.type === 'git' || esWebSubida(service);
   if (!propia) {
-    avisarServicio(service.id, s.model, 'Es un servicio de imagen: al desplegarlo se descarga de nuevo y podría cambiar de versión.');
+    avisarServicio(service.id, s.model, 'El servicio utiliza una imagen: al desplegarlo se descarga de nuevo y podría cambiar de versión.');
     return false;
   }
   // Parado a mano: un despliegue lo pondría en marcha. Toma la variable en el próximo.
