@@ -195,3 +195,7 @@ it('el enlace de configuración y la contraseña de un buzón no salen por un to
   await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/password`, {});
   await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/setup-link`, {});
 });
+
+it('un token no devuelve a uso un modelo de IA que se ha sustituido', async () => {
+  await cerrado('POST', '/api/ai/gateway/sustituciones/deshacer', { model: 'gpt-4.1' });
+});

@@ -8,7 +8,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import {
@@ -98,7 +98,7 @@ beforeAll(async () => {
   configurarLegal();
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
-  admin = bearerFor(adminUser);
+  admin = { cookie: `skyway_token=${signToken(adminUser.id)}`, 'sec-fetch-site': 'same-origin' };
   setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
   savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
   setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);

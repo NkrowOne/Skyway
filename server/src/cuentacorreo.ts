@@ -519,6 +519,11 @@ export async function eliminarBuzon(ws: WorkspaceRow, mailboxId: string, confirm
   return { email: m.email };
 }
 
+/** El buzón de una cuenta, leído ahora de Mailway. */
+export async function buzonActual(workspaceId: string, mailboxId: string): Promise<MailwayMailbox> {
+  return buzonDeCuenta((await contexto(workspaceId)).summary, mailboxId);
+}
+
 export async function crearAlias(
   ws: WorkspaceRow,
   input: { domainId: string; localPart: string; destinations: string[] },
