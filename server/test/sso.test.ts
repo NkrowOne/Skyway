@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
-import { closeDb, createUser, createWorkspaceRow, initDb, insertSsoTicket, listAudit, updateUserRole } from '../src/db';
+import { closeDb, consumeGestionTicket, consumePortalLoginToken, consumeSsoTicket, countPortalLoginTokensSince, getLivePasswordLinkByHash, createUser, createWorkspaceRow, initDb, insertGestionTicket, insertPortalLoginToken, insertPasswordLink, insertSsoTicket, listAudit, updateUserPassword, updateUserRole } from '../src/db';
 import { createSkywaySsoTicket } from '../src/sso';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -63,6 +63,37 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   closeDb();
+});
+
+describe('ciclo de acceso', () => {
+  it('actualiza accesos de una persona, mantiene límites y no afecta a otras', () => {
+    const u = createUser('ciclo@sso.test', hashPassword('secreto123'), 'owner', ws.id);
+    const otro = createUser('otrociclo@sso.test', hashPassword('secreto123'), 'owner', ws.id);
+    const t = Date.now();
+    const datos = (user: UserRow, sufijo: string) => {
+      const row = { user_id: user.id, expires_at: t + 60_000 };
+      insertSsoTicket({ ...row, workspace_id: ws.id, ticket_hash: hashApiToken('sso-' + sufijo) });
+      insertPortalLoginToken({ ...row, workspace_id: ws.id, key_id: null, token_hash: hashApiToken('portal-' + sufijo) });
+      insertGestionTicket({ ...row, ticket_hash: hashApiToken('gestion-' + sufijo) });
+      insertPasswordLink({ ...row, token_hash: hashApiToken('clave-' + sufijo), purpose: 'reset', created_by: null, created_at: t });
+    };
+    datos(u, 'antes');
+    datos(otro, 'otro');
+    updateUserPassword(u.id, hashPassword('otra-clave-456'));
+    const verificar = (sufijo: string, uid: string | null) => {
+      expect(consumeSsoTicket(hashApiToken('sso-' + sufijo))?.user_id ?? null).toBe(uid);
+      expect(consumePortalLoginToken(hashApiToken('portal-' + sufijo))?.user_id ?? null).toBe(uid);
+      expect(consumeGestionTicket(hashApiToken('gestion-' + sufijo))?.user_id ?? null).toBe(uid);
+    };
+    verificar('antes', null);
+    expect(getLivePasswordLinkByHash(hashApiToken('clave-antes'), t)).toBeUndefined();
+    expect(getLivePasswordLinkByHash(hashApiToken('clave-otro'), t)).toBeTruthy();
+    expect(countPortalLoginTokensSince(u.id, t - 1000)).toBe(1);
+    verificar('otro', otro.id);
+    datos(u, 'despues');
+    verificar('despues', u.id);
+    verificar('despues', null);
+  });
 });
 
 describe('salto al panel de Skyway', () => {
