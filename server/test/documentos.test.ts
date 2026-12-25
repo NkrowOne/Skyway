@@ -713,6 +713,8 @@ describe('aceptación en línea con el contrato por firmar', () => {
     const [encargo, dominios] = estadoLegalDe(ws.id).map((x) => x.version);
     const aceptar = (versions: Record<string, string>) => call('POST', `/api/portal/accounts/${ws.id}/legal/accept`, portal(), { name: 'Ana García', accept: true, versions });
     expect((await aceptar({})).status).toBe(400);
+    expect((await aceptar({ dominios, desconocido: '1' })).status).toBe(400);
+    expect(negocioAll("SELECT documento FROM aceptaciones_legales WHERE workspace_id = ?", ws.id)).toEqual([]);
     const r = await aceptar({ encargo, dominios });
     expect([r.status, r.json.code]).toEqual([409, 'contract_pending_signature']);
     expect((await aceptar({ dominios: '0' })).json.code).toBe('legal_changed');

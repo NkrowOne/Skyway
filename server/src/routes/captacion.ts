@@ -201,7 +201,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           idFuente: z.string().trim().min(1).max(200).nullable().optional(),
           nombre: z.string().trim().min(1, 'Indica el nombre del negocio.').max(200),
           estado: z.enum(ESTADOS_CAPTACION),
-          datos: z.record(z.unknown()),
+          datos: z.record(z.string(), z.unknown()),
           // Los contactos de la ficha (`datos` es opaco para Skyway): si alguno
           // ya está de baja, la oportunidad nace o queda como «no contactar».
           correos: listaCorreos,

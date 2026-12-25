@@ -375,7 +375,7 @@ const patchSchema = z.object({
       version: z.string().trim().optional(),
       image: z.string().trim().min(1).optional(),
       healthcheckPath: z.string().trim().max(200).nullable().optional(),
-      buildArgs: z.record(z.string()).optional(),
+      buildArgs: z.record(z.string(), z.string()).optional(),
       alertsMuted: z.boolean().optional(),
       autoDeploy: z.boolean().optional(),
       autoImportEnv: z.boolean().optional(),
@@ -393,7 +393,7 @@ const patchSchema = z.object({
         .preprocess(
           (v) => (v === '' ? null : typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v),
           z
-            .number({ invalid_type_error: 'La gracia de parada es un número entero de segundos, de 0 a 600.' })
+            .number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La gracia de parada es un número entero de segundos, de 0 a 600.') : undefined })
             .int('La gracia de parada es un número entero de segundos, de 0 a 600.')
             .min(0, 'La gracia de parada es un número entero de segundos, de 0 a 600.')
             .max(GRACIA_PARADA_MAXIMA, 'La gracia de parada admite hasta 600 segundos.')
@@ -474,7 +474,7 @@ const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * otros habían escrito entretanto (ver `patchEnv`).
  */
 export const envPatchSchema = z.object({
-  set: z.record(z.string()).default({}),
+  set: z.record(z.string(), z.string()).default({}),
   unset: z.array(z.string().max(200)).max(1000).default([]),
 });
 
@@ -1539,7 +1539,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const found = loadService(id);
     if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
     if (!assertProjectAccess(req, reply, found.project.id)) return reply;
-    const body = z.object({ vars: z.record(z.string()) }).parse(req.body);
+    const body = z.object({ vars: z.record(z.string(), z.string()) }).parse(req.body);
     const mala = invalidEnvKey(Object.keys(body.vars));
     if (mala !== null) return reply.code(400).send({ error: `Nombre de variable inválido: ${mala}`, code: 'invalid_key' });
     setEnv(id, body.vars);

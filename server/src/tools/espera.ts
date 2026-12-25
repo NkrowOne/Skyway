@@ -33,12 +33,12 @@ const USO = [
 ].join('\n');
 
 const ponerSchema = z.object({
-  motivo: z.enum(['restauracion', 'mudanza'], { errorMap: () => ({ message: 'Indica el motivo con --motivo: «restauracion» o «mudanza».' }) }),
+  motivo: z.enum(['restauracion', 'mudanza'], { error: () => ({ message: 'Indica el motivo con --motivo: «restauracion» o «mudanza».' }) }),
   copia: z.string().regex(COPIA_RE, 'La ejecución de --copia no es válida.').optional(),
 });
 
 const activarSchema = z.object({
-  'sin-comprobar': z.literal('si', { errorMap: () => ({ message: 'El único valor de --sin-comprobar es «si».' }) }).optional(),
+  'sin-comprobar': z.literal('si', { error: () => ({ message: 'El único valor de --sin-comprobar es «si».' }) }).optional(),
 });
 
 function estado(io: EntradaSalida): void {

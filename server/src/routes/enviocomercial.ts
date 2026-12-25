@@ -110,7 +110,7 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
 
     // La dirección del servidor aparte, para consultarla en las listas de bloqueo. Vacía, ese servidor no envía.
     admin.put('/api/captacion-admin/envio/servidor-nuevo', { preHandler: requireAdmin }, async (req, reply) => {
-      const b = z.object({ ip: z.string().ip({ version: 'v4' }).nullable() }).strict().safeParse(req.body ?? {});
+      const b = z.object({ ip: z.string().pipe(z.ipv4()).nullable() }).strict().safeParse(req.body ?? {});
       if (!b.success) return reply.code(400).send({ error: 'La dirección IP no es válida.', code: 'validation' });
       guardarServidorNuevo(b.data.ip);
       audit(req, 'envio_comercial_servidor', { type: 'envio_comercial', id: 'servidor_nuevo', detail: b.data.ip ?? 'quitado' });

@@ -264,7 +264,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
      */
     const limiteCopias = rateLimit({ max: 12, windowMs: DIA_MS, key: () => 'agentes', code: 'rate_limited', message: 'Los agentes ya han pedido hoy las copias que se admiten.' });
     scope.post('/api/agentes/copias', async (req, reply) => {
-      const { accion } = z.object({ accion: z.enum(['copia', 'comprobar', 'ensayo']) }).strict('La petición solo lleva «accion».').parse(req.body ?? {});
+      const { accion } = z.strictObject({ accion: z.enum(['copia', 'comprobar', 'ensayo']) }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'La petición solo lleva «accion».' : undefined }).parse(req.body ?? {});
       const peticion = accion === 'ensayo' ? ensayoPropio() : { accion };
       if (!(await dentroDelLimite(req, reply, limiteCopias))) return reply;
       return pedirCopias(req, reply, peticion, claveAgentes.actor(req.agente!));
@@ -379,16 +379,14 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       const project = proyectoDeWebs(req.agente!.project_id);
       const base = req.agente!.dominio;
       if (!project || !base) return reply.code(403).send({ error: 'Esta clave no tiene un proyecto de webs.', code: 'agentes_sin_proyecto' });
-      const body = z
-        .object({
+      const body = z.strictObject({
           nombre: z.string().regex(NOMBRE_WEB, 'El nombre solo admite minúsculas, cifras y guiones.'),
           subdominio: z
             .string()
             .regex(NOMBRE_WEB, 'El subdominio es una sola palabra: minúsculas, cifras y guiones.')
             // Con «www», la pareja sería el propio dominio de la clave.
             .refine((s) => s !== 'www', '«www» no se admite como subdominio.'),
-        })
-        .strict('Una web nueva solo lleva nombre y subdominio.')
+        }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Una web nueva solo lleva nombre y subdominio.' : undefined })
         .parse(req.body);
       if (listServices(project.id).some((s) => s.name === body.nombre)) {
         return reply.code(409).send({ error: 'Ya hay una web con ese nombre en el proyecto.', code: 'nombre_ocupado' });
@@ -491,13 +489,12 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       const cuenta = cuentaDe(req, reply);
       return cuenta ? minutosParaAgentes(cuenta) : reply;
     });
-    const minutosDeAgente = apunteSchema
+    const minutosDeAgente = z.strictObject(apunteSchema
       .pick({ concepto: true, motivo: true, dia: true })
       .extend({
         minutos: z.number().int().min(1).max(480),
         referencia: z.string().regex(/^[A-Za-z0-9_-]{8,80}$/, 'La referencia es el código del trabajo: letras, cifras y guiones.'),
-      })
-      .strict('Una anotación no lleva texto: solo concepto, minutos, motivo, dia y referencia.');
+      }).shape, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Una anotación no lleva texto: solo concepto, minutos, motivo, dia y referencia.' : undefined });
     scope.post('/api/agentes/cuentas/:id/minutos', async (req, reply) => {
       const b = minutosDeAgente.parse(req.body);
       const cuenta = cuentaDe(req, reply);
@@ -533,7 +530,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
      * commit a elegir, que permitiría desplegar uno de una rama sin revisar.
      */
     scope.post('/api/agentes/servicios/:id/desplegar', async (req, reply) => {
-      const { forzar } = z.object({ forzar: z.boolean().default(false) }).strict('Desplegar solo admite «forzar».').parse(req.body ?? {});
+      const { forzar } = z.strictObject({ forzar: z.boolean().default(false) }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Desplegar solo admite «forzar».' : undefined }).parse(req.body ?? {});
       const found = servicioDe(req, reply);
       if (!found) return reply;
       if (found.service.type !== 'git') {

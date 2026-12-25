@@ -1269,14 +1269,14 @@ const linkSchema = z.discriminatedUnion('mode', [
 /** Enlace de bienvenida: los mismos límites que Mailway (validez de 1 hora a 30 días; 7 días si no se indica). */
 const inviteSchema = z.object({
   email: z
-    .string({ required_error: 'Indica el correo electrónico de la persona de contacto.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el correo electrónico de la persona de contacto.' : undefined) : undefined })
     .trim()
     .toLowerCase()
     .email('El correo electrónico de la persona de contacto no es válido')
     .max(254, 'El correo electrónico admite como máximo 254 caracteres'),
   name: z.string().trim().max(80, 'El nombre admite como máximo 80 caracteres').optional(),
   ttlHours: z
-    .number({ invalid_type_error: 'La validez del enlace debe indicarse en horas.' })
+    .number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La validez del enlace debe indicarse en horas.') : undefined })
     .int('La validez del enlace debe indicarse en horas enteras')
     .min(1, 'La validez mínima del enlace es de 1 hora')
     .max(720, 'La validez máxima del enlace es de 30 días (720 horas)')
@@ -2076,7 +2076,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
         const { nivel } = z
           .object({
             nivel: z
-              .enum(ZONE_LEVELS, { errorMap: () => ({ message: 'Nivel no válido: usa obligatorios, recomendados o completo.' }) })
+              .enum(ZONE_LEVELS, { error: () => ({ message: 'Nivel no válido: usa obligatorios, recomendados o completo.' }) })
               .default('recomendados'),
           })
           .parse(req.query ?? {});
@@ -2274,10 +2274,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
         if (!ctx) return reply;
         const body = z
           .object({
-            activo: z.boolean({
-              required_error: 'Indica si el webmail automático debe estar activado.',
-              invalid_type_error: 'Indica si el webmail automático debe estar activado (true o false).',
-            }),
+            activo: z.boolean({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica si el webmail automático debe estar activado.' : 'Indica si el webmail automático debe estar activado (true o false).') : undefined }),
           })
           .parse(req.body ?? {});
         const link = requireLink(ctx.project);

@@ -69,7 +69,7 @@ const USO = [
 ].join('\n');
 
 const piezaSchema = z
-  .string({ required_error: 'Indica qué se traslada con --pieza.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica qué se traslada con --pieza.' : undefined) : undefined })
   .trim()
   .regex(PIEZA_RE, 'La opción --pieza admite «todo», «correo», «skyway» o «proyecto:<slug>».')
   .transform((v) => v as Pieza);
@@ -101,7 +101,7 @@ const vista = ({ accion, tipo, zona, nombre, antes, despues, proxied, estado, er
 });
 
 const aplicarSchema = z
-  .literal('si', { errorMap: () => ({ message: 'La opción --aplicar solo admite «si». Sin ella, la orden solo simula los cambios.' }) })
+  .literal('si', { error: () => ({ message: 'La opción --aplicar solo admite «si». Sin ella, la orden solo simula los cambios.' }) })
   .optional();
 
 const dnsSchema = z
@@ -169,7 +169,7 @@ const deProyecto = ({ id, slug, name }: ProjectRow) => ({ id, slug, nombre: name
 function cerrar(argv: readonly string[], io: EntradaSalida): number {
   const { pieza, servidor } = leerOpciones(argv, ['pieza', 'servidor']);
   const proyecto = proyectoDePieza(piezaSchema.parse(pieza));
-  const ip = z.string().ip({ version: 'v4', message: 'La opción --servidor es una dirección IPv4.' }).optional().parse(servidor);
+  const ip = z.string().pipe(z.ipv4({ error: 'La opción --servidor es una dirección IPv4.' })).optional().parse(servidor);
   // Entre «avisos» y este paso puede haber pasado una hora esperando al otro servidor.
   if (ip && pieza !== 'correo') comprobarProyectoTrasladable(proyecto);
   io.out(JSON.stringify({ proyecto: deProyecto(proyecto), servicios: cerrarProyecto(proyecto, ip ?? null) }));
@@ -195,8 +195,8 @@ function avisos(argv: readonly string[], io: EntradaSalida): number {
 }
 
 const puertosSchema = z.object({
-  nombre: z.string({ required_error: 'Indica el nombre del servidor de correo con --nombre.' }).regex(/^[a-z0-9.-]+$/i, 'La opción --nombre es un nombre de servidor.'),
-  ip: z.string({ required_error: 'No se conoce la dirección de este servidor: indícala con --ip.' }).ip({ version: 'v4', message: 'La opción --ip es una dirección IPv4.' }),
+  nombre: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el nombre del servidor de correo con --nombre.' : undefined) : undefined }).regex(/^[a-z0-9.-]+$/i, 'La opción --nombre es un nombre de servidor.'),
+  ip: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'No se conoce la dirección de este servidor: indícala con --ip.' : undefined) : undefined }).pipe(z.ipv4({ error: 'La opción --ip es una dirección IPv4.' })),
 });
 
 async function puertos(argv: readonly string[], io: EntradaSalida): Promise<number> {
@@ -248,11 +248,11 @@ async function importar(argv: readonly string[], io: EntradaSalidaMudanza): Prom
 
 const certificadosSchema = z.object({
   nombres: z
-    .string({ required_error: 'Indica los nombres con --nombres, separados por comas.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica los nombres con --nombres, separados por comas.' : undefined) : undefined })
     .transform((v) => v.split(',').map((n) => n.trim().toLowerCase()).filter(Boolean))
     .pipe(z.array(z.string().regex(/^[a-z0-9*.-]+$/, 'La opción --nombres solo admite nombres de dominio.')).min(1, 'Indica al menos un nombre.')),
-  origen: z.string({ required_error: 'Indica el fichero de origen con --origen.' }).min(1),
-  destino: z.string({ required_error: 'Indica el fichero de destino con --destino.' }).min(1),
+  origen: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el fichero de origen con --origen.' : undefined) : undefined }).min(1),
+  destino: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el fichero de destino con --destino.' : undefined) : undefined }).min(1),
   aplicar: aplicarSchema,
 });
 

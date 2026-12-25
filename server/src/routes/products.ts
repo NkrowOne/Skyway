@@ -73,6 +73,25 @@ const productSchema = z.object({
   changeMinutes: z.coerce.number().int().min(0).max(6000).optional(),
 });
 
+// Un PATCH no aplica los valores por defecto de un alta a los campos que faltan.
+const productPatchSchema = productSchema.extend({
+  category: productSchema.shape.category.removeDefault(),
+  billingModel: productSchema.shape.billingModel.removeDefault(),
+  priceCents: productSchema.shape.priceCents.removeDefault(),
+  currency: productSchema.shape.currency.removeDefault(),
+  interval: productSchema.shape.interval.removeDefault(),
+  unit: productSchema.shape.unit.removeDefault(),
+  unitSize: productSchema.shape.unitSize.removeDefault(),
+  meter: productSchema.shape.meter.removeDefault(),
+  tierMode: productSchema.shape.tierMode.removeDefault(),
+  taxRate: productSchema.shape.taxRate.removeDefault(),
+  irpfRate: productSchema.shape.irpfRate.removeDefault(),
+  taxExempt: productSchema.shape.taxExempt.removeDefault(),
+  modules: productSchema.shape.modules.removeDefault(),
+  description: productSchema.shape.description.removeDefault(),
+  active: productSchema.shape.active.removeDefault(),
+}).partial();
+
 /**
  * Los buzones se cuentan mientras se paga una cuota: en un pago único no habría
  * hasta cuándo. Y el adicional tiene que poder venderse suelto. Mira solo lo que
@@ -277,7 +296,7 @@ export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) 
   const p = getProduct(id);
   if (!p) return reply.code(404).send({ error: 'Producto no encontrado' });
   // `archived: false` recupera un producto archivado (se archiva con DELETE cuando está contratado).
-  const body = productSchema.partial().extend({ archived: z.literal(false).optional() }).parse(req.body);
+  const body = productPatchSchema.extend({ archived: z.literal(false).optional() }).parse(req.body);
   const tiersBad = body.tiers ? tiersError(body.tiers) : null;
   if (tiersBad) return reply.code(400).send({ error: tiersBad });
   const meterBad = meterError({ billingModel: body.billingModel ?? p.billing_model, meter: body.meter === undefined ? p.meter : body.meter });

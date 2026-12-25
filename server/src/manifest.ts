@@ -34,7 +34,7 @@ const SOURCES = [...DB_SOURCES, 'self.public_url', ...MAIL_ROLES.map((r) => `mai
 const fromSchema = z
   .object({
     from: z.enum(SOURCES as unknown as [string, ...string[]], {
-      errorMap: () => ({
+      error: () => ({
         message: `Origen desconocido: usa postgres.url, redis.url, self.public_url o mail.<papel> (${MAIL_ROLES.join(', ')}).`,
       }),
     }),
@@ -46,7 +46,7 @@ const generateSchema = z
     generate: z
       .object({
         bytes: z
-          .number({ invalid_type_error: 'bytes debe ser un número' })
+          .number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'bytes debe ser un número') : undefined })
           .int('bytes debe ser un número entero')
           .min(16, 'Un secreto generado necesita al menos 16 bytes')
           .max(64, 'Un secreto generado admite como máximo 64 bytes')
@@ -92,7 +92,7 @@ const envEntrySchema = z.unknown().transform((v, ctx): EnvEntry => {
 
 const manifestSchema = z
   .object({
-    version: z.literal(1, { errorMap: () => ({ message: 'Versión no admitida: este Skyway entiende la versión 1.' }) }),
+    version: z.literal(1, { error: () => ({ message: 'Versión no admitida: este Skyway entiende la versión 1.' }) }),
     integrations: z
       .object({
         mail: z
@@ -172,7 +172,7 @@ export function manifestEngines(m: SkywayManifest): ('postgres' | 'redis')[] {
 }
 
 /** Ruta de un error de zod en texto: `env.SESSION_SECRET.generate.bytes`. */
-function issuePath(path: (string | number)[]): string {
+function issuePath(path: PropertyKey[]): string {
   return path.map(String).join('.');
 }
 

@@ -95,6 +95,11 @@ const quoteInputSchema = z.object({
   propuestaSlug: z.string().trim().max(63).regex(/^[a-z0-9-]+$/, 'Solo minúsculas, cifras y guiones.').nullable().optional(),
 });
 
+// Un PATCH no aplica los valores por defecto de un alta a los campos que faltan.
+const quotePatchSchema = quoteInputSchema.extend({
+  lines: quoteInputSchema.shape.lines.removeDefault(),
+}).partial();
+
 const settingsSchema = z.object({
   validDays: z.coerce.number().int().min(1).max(365).optional(),
   defaultIntro: textoLibre(4000).optional(),
@@ -211,7 +216,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch('/api/quotes/:id', async (req) => {
     const q = load((req.params as { id: string }).id);
-    const body = parseBody(quoteInputSchema.partial(), req.body) as Partial<QuoteInput>;
+    const body = parseBody(quotePatchSchema, req.body) as Partial<QuoteInput>;
     const r = updateQuote(q, body, actorOf(req));
     audit(req, 'quote_updated', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r) };

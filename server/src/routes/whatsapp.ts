@@ -370,7 +370,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/acciones', async (req) => {
-      const b = parse(z.object({ ...conPrueba, tipo: z.enum(TIPOS_ACCION), params: z.record(z.unknown()).default({}) }).strict(), req.body);
+      const b = parse(z.object({ ...conPrueba, tipo: z.enum(TIPOS_ACCION), params: z.record(z.string(), z.unknown()).default({}) }).strict(), req.body);
       // Proponer no ejecuta nada, pero el resumen lleva datos de la cuenta: solo para quien escribió.
       probar(b);
       const r = await proponerAccion(b.waId, b.tipo, b.params);

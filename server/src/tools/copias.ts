@@ -229,10 +229,10 @@ const repuntarSchema = z
   .object({
     ...direccionesShape,
     nombres: z
-      .literal('ninguno', { errorMap: () => ({ message: 'La opción --nombres solo admite «ninguno», que cambia la IP de Ajustes sin tocar el DNS.' }) })
+      .literal('ninguno', { error: () => ({ message: 'La opción --nombres solo admite «ninguno», que cambia la IP de Ajustes sin tocar el DNS.' }) })
       .optional(),
     aplicar: z
-      .literal('si', { errorMap: () => ({ message: 'La opción --aplicar solo admite «si». Sin ella, la orden solo simula los cambios.' }) })
+      .literal('si', { error: () => ({ message: 'La opción --aplicar solo admite «si». Sin ella, la orden solo simula los cambios.' }) })
       .optional(),
   })
   .refine(...ipsDistintas);

@@ -1,14 +1,8 @@
 /**
  * Tope de elementos del cuerpo de una petición.
  *
- * zod 3 está congelado (zod 4 es una versión mayor que no se adopta) y tiene
- * el aviso GHSA-mrhx-c7xc-m3w5: `z.array()` valida todos los elementos aunque
- * la lista pase de `.max()`, y crea un issue por cada uno que no vale
- * (`z.record()` hace lo mismo con cada clave). Un JSON de 1 MB con medio
- * millón de ceros en un campo de lista costaba unos 200 MB de memoria y más de
- * medio segundo de CPU por petición, y no todos los esquemas llevan `.max()`.
- * Contar los elementos antes de que corra ningún esquema corta el ataque en
- * un solo sitio, sin depender de que cada esquema esté bien acotado.
+ * Acota el coste de las operaciones de validación y conserva una defensa
+ * independiente de la versión de la biblioteca de esquemas.
  *
  * Sin dependencias a propósito: `app.ts` lo usa en un hook global y las
  * pruebas lo llaman directamente.

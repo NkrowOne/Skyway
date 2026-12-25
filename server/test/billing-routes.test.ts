@@ -93,6 +93,7 @@ describe('rutas de facturación', () => {
     expect(r.status, 'moneda de plan contratado').toBe(409);
     r = await call('PATCH', `/api/plans/${archivadoId}`, { currency: 'USD' });
     expect(r.status, 'moneda de plan libre').toBe(200);
+    expect(r.json.plan).toMatchObject({ price_cents: 5000, archived: true, interval: 'monthly', currency: 'USD' });
   });
 
   it('un producto por uso sin medidor se rechaza al crear y al cambiar el modelo', async () => {

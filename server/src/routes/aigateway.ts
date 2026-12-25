@@ -1432,7 +1432,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const body = z
         .object({
           fxRate: z.coerce
-            .number({ invalid_type_error: 'El tipo de cambio debe ser un número: cuántas unidades de tu moneda vale 1 USD.' })
+            .number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'El tipo de cambio debe ser un número: cuántas unidades de tu moneda vale 1 USD.') : undefined })
             .positive('El tipo de cambio debe ser mayor que cero.')
             .max(1000, 'El tipo de cambio no puede pasar de 1000.')
             .optional(),

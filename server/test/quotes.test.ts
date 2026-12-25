@@ -121,6 +121,17 @@ describe('totales y vista previa', () => {
 });
 
 describe('ciclo de vida y aceptación', () => {
+  it('cambiar solo el título de un borrador conserva sus líneas e importes', async () => {
+    const r = await call('POST', '/api/quotes', { customerName: 'Cliente de prueba', title: 'Original', lines: [{ label: 'Servicio mensual', qty: 2, unitCents: 1200, period: 'monthly' }] });
+    expect(r.status).toBe(201);
+    const antes = r.json.quote;
+    const cambio = await call('PATCH', `/api/quotes/${antes.id}`, { title: 'Nuevo título' });
+    expect(cambio.status).toBe(200);
+    expect(cambio.json.quote.title).toBe('Nuevo título');
+    expect(cambio.json.quote.lines).toEqual(antes.lines);
+    expect(cambio.json.quote.totals).toEqual(antes.totals);
+  });
+
   it('pago único al 100 %: la factura cuadra al céntimo con el presupuesto', async () => {
     const email = nuevoEmail();
     const q = await crearYEnviar({
