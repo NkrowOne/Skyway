@@ -1873,11 +1873,11 @@ export function deleteQuote(q: QuoteRow): void {
 function textoAceptacion(a: QuoteAcceptance): string {
   const cuando = fechaPrueba(a.at);
   if (a.via === 'admin') return `Nubimio registró este presupuesto como aceptado el ${cuando}, a nombre de ${a.name}. No es una factura.`;
-  const nif = a.taxId ? ` (NIF ${a.taxId})` : '';
-  const quien = a.companyName && a.companyName !== a.name ? `${a.name}, en nombre de ${a.companyName}${nif},` : `${a.name}${nif}`;
+  // Sin el NIF: el PDF también se descarga desde el enlace público. El dato queda guardado con la aceptación.
+  const quien = a.companyName && a.companyName !== a.name ? `${a.name}, en nombre de ${a.companyName},` : a.name;
   const donde = a.via === 'client_portal' ? 'en el Área de clientes' : 'en el enlace del presupuesto';
   const documentos = DOCUMENTOS_LEGALES.flatMap((d) => (a.legal?.[d.id] ? [`${d.titulo}, versión ${a.legal[d.id]}`] : []));
-  return [`${quien} aceptó este presupuesto el ${cuando}, ${donde}.`, ...(documentos.length ? [`También aceptó: ${documentos.join('; ')}.`] : []), 'No es una factura.'].join(' ');
+  return [`${quien} aceptó este presupuesto el ${cuando}, ${donde}, según los datos indicados al aceptar.`, ...(documentos.length ? [`También aceptó: ${documentos.join('; ')}.`] : []), 'No es una factura.'].join(' ');
 }
 
 /** PDF de la última versión enviada (o del borrador si nunca se envió). */
