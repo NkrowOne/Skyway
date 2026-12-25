@@ -278,10 +278,19 @@ describe('envío por Mailway', () => {
     expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'sent' });
   });
 
+  it('un aviso durable con error de Mailway repite con la misma clave y sale por SMTP', async () => {
+    const clave = 'aviso-sintetico-motor-caido';
+    envio.respuesta = () => jsonResp(503, { error: 'Motor caído' });
+    expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: () => undefined })).toEqual({ ok: true, transport: 'smtp' });
+    expect(envio.llamadas).toHaveLength(2);
+    expect(envio.llamadas[0].headers.get('idempotency-key')).toBe(envio.llamadas[1].headers.get('idempotency-key'));
+    expect(smtp.enviados).toHaveLength(1);
+  });
+
   it('un aviso durable no cambia a SMTP ante respuesta ambigua, ni registra aceptación falsa', async () => {
     const inicio = vi.fn();
     const clave = 'aviso-sintetico-incierto';
-    envio.respuesta = () => jsonResp(503, { error: 'Sin confirmación' });
+    envio.respuesta = () => jsonResp(200, { id: 'm', status: 'failed', code: 'delivery_unknown', error: 'Sin confirmación' });
     expect(await deliverMail(mensaje, { kind: 'test', idempotencyKey: clave, antesDeEnviar: inicio })).toMatchObject({ ok: false, incierto: true });
     expect(inicio).toHaveBeenCalledTimes(1);
     expect(envio.llamadas).toHaveLength(1);

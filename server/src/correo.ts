@@ -477,7 +477,9 @@ async function unIntentoMailway(
     };
   }
   if (res.status >= 500) {
-    return { ok: false, reintentable: true, incierto: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+    // Sin «incierto»: un aviso de renovación no se puede perder. Se repite con la misma clave y,
+    // si Mailway sigue fallando, sale por SMTP, como cualquier otro correo.
+    return { ok: false, reintentable: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
   }
   if (!res.ok) {
     // Un conflicto de idempotencia puede ser un intento anterior en curso o
