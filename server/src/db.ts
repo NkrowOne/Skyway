@@ -127,6 +127,12 @@ export function initDb(): void {
       session_epoch INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS revoked_browser_sessions (
+      session_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_revoked_browser_sessions_expiry ON revoked_browser_sessions(expires_at);
     CREATE TABLE IF NOT EXISTS user_projects (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1685,6 +1691,23 @@ export function deleteUser(userId: string): void {
   stmt('DELETE FROM users WHERE id = ?').run(userId);
 }
 
+/** La revocación dura lo mismo que la sesión; no se guarda su credencial. */
+export function revokeBrowserSession(sessionHash: string, userId: string, expiresAt: number): void {
+  transaction(() => {
+    pruneRevokedBrowserSessions();
+    stmt('INSERT OR IGNORE INTO revoked_browser_sessions (session_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(sessionHash, userId, expiresAt);
+  });
+}
+
+export function browserSessionRevoked(sessionHash: string): boolean {
+  return Boolean(stmt('SELECT 1 FROM revoked_browser_sessions WHERE session_hash = ? AND expires_at > ?').get(sessionHash, now()));
+}
+
+export function pruneRevokedBrowserSessions(): void {
+  stmt('DELETE FROM revoked_browser_sessions WHERE expires_at <= ?').run(now());
+}
+
 // ---------- workspaces por usuario ----------
 export function listUserProjectIds(userId: string): string[] {
   return (stmt('SELECT project_id FROM user_projects WHERE user_id = ?').all(userId) as any[])
@@ -2094,6 +2117,7 @@ export function pruneMetrics(keepDays = 90): void {
   stmt('DELETE FROM usage_events WHERE ts < ?').run(cutoff * 3_600_000);
   stmt('DELETE FROM ai_usage_events WHERE ts < ?').run(cutoff * 3_600_000);
   pruneResolvedAlerts();
+  pruneRevokedBrowserSessions();
 }
 
 /**

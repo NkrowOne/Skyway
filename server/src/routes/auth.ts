@@ -7,6 +7,7 @@ import {
   loginBlocked,
   recordLoginFailure,
   requireSession,
+  revokeCurrentBrowserSession,
   setAuthCookie,
   signToken,
 } from '../auth';
@@ -270,6 +271,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/logout', async (req, reply) => {
     const user = currentUser(req);
     audit(req, 'logout');
+    revokeCurrentBrowserSession(req);
     clearAuthCookie(reply);
     // Cuenta única: lo que se abrió en el correo con esta cuenta se cierra con
     // ella. Espera como mucho unos segundos y nunca impide salir.
