@@ -211,7 +211,7 @@ async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): P
       { label: 'Cuota anual', value: `${importe(f.cuota_cents, accountCurrency(ws).toUpperCase())} + IVA` },
       { label: 'Desde', value: new Date(caducaMs).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
     ],
-    action: web ? { label: 'Ver tus dominios', url: `${web}/clientes/dominios` } : undefined,
+    action: web ? { label: 'Gestionar dominio', url: `${web}/clientes/dominios` } : undefined,
     kind: 'domain_transfer_requested',
     workspaceId: ws.id,
   });
