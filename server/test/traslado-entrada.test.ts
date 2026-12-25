@@ -127,11 +127,25 @@ describe('.es automático', () => {
     await trasladosEntradaTick(Date.now(), true);
     expect(filas('panaderia.es')[0].estado).toBe('hecho');
     expect(listSubscriptions(c.ws.id)).toMatchObject([{ unit_cents: 1200, interval: 'yearly', started_at: Date.parse(fecha(200)) }]);
-    expect(falso.correos).toHaveLength(1);
-    expect(JSON.stringify(falso.correos[0])).toMatch(/12,00/);
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_requested', 'domain_transferred_in']);
+    expect(JSON.stringify(falso.correos[1])).toMatch(/12,00/);
     await trasladosEntradaTick(Date.now(), true);
-    expect(falso.correos).toHaveLength(1);
+    expect(falso.correos).toHaveLength(2);
     expect(pedidos()).toHaveLength(1);
+  });
+
+  it('al pedirlo, el cliente recibe lo que ha aceptado: cuota, desde cuándo, cómo dejarlo y las condiciones', async () => {
+    const c = cuenta();
+    await pedir(c, 'confirmado.es');
+    expect(falso.correos).toHaveLength(1);
+    const correo = JSON.stringify(falso.correos[0]);
+    expect(falso.correos[0]).toMatchObject({ kind: 'domain_transfer_requested', workspaceId: c.ws.id });
+    for (const dato of ['confirmado.es', '12,00', new Date(fecha(200)).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }), 'darte de baja', 'https://nubimio.test/dominios', 'versión 1.0', 'no se cobra']) expect(correo).toContain(dato);
+    expect(correo).not.toContain(CODIGO);
+    falso.correos.length = 0;
+    dd.fallo = 'codigo';
+    await pedir(c, 'rechazado.es');
+    expect(falso.correos).toHaveLength(0);
   });
 
   it('dos pulsaciones no piden dos traslados', async () => {
@@ -173,11 +187,11 @@ describe('.es automático', () => {
     dd.fallo = 'todo';
     await trasladosEntradaTick(Date.now() + 16 * DAY, true);
     expect(filas('tarde.es')[0].estado).toBe('en_curso');
-    expect(falso.correos).toHaveLength(0);
+    expect(falso.correos).toHaveLength(1);
     dd.fallo = '';
     await trasladosEntradaTick(Date.now() + 16 * DAY, true);
     expect(filas('tarde.es')[0].estado).toBe('fallido');
-    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_failed']);
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_requested', 'domain_transfer_failed']);
   });
 
   it('si el registrador cobra algo, se avisa', async () => {

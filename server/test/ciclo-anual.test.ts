@@ -525,6 +525,28 @@ describe('baja', () => {
     expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio trasladado a otro proveedor: ${c.dominio}`]);
   });
 
+  it('con los servicios contratados, un dominio que se va no se vuelve a cobrar; si reaparece, sigue su cuota', async () => {
+    const c = cliente();
+    const cuota = () => negocioGet<{ status: string }>('SELECT status FROM workspace_subscriptions WHERE id = ?', c.cuotaDominio)!.status;
+    await vivirHasta(c.alta + 200 * DAY);
+    expect(cuota()).toBe('active');
+    const suyo = registro.caducidad.get(c.dominio)!;
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(Date.now() + 5 * DAY);
+    expect(cuota()).toBe('cancelled');
+    registro.caducidad.set(c.dominio, suyo);
+    await vivirHasta(Date.now() + 3 * DAY);
+    expect(fila(c)?.trasladado_at).toBeNull();
+    expect(cuota()).toBe('active');
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(c.expira + 40 * DAY);
+    expect(cuota()).toBe('cancelled');
+    expect(facturas(c).filter(esDominio)).toHaveLength(0);
+    expect(facturas(c).length).toBeGreaterThan(0);
+    expect(avisosDominio(c)).toHaveLength(0);
+    expect(alAdmin(c).some((e) => e.subject.startsWith('Dominio trasladado a otro proveedor'))).toBe(true);
+  });
+
   it.each([
     ['solo de ese dominio', 5, true],
     ['de toda la cuenta de Dondominio', 12, false],

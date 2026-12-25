@@ -20,7 +20,7 @@ import { workspaceOverdueCents } from './billingauto';
 import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace } from './db';
 import { direccionDeAviso } from './direccionaviso';
 import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
-import { cuentaConContrato, finDeContrato } from './legal';
+import { cuentaConContrato, documentoLegal, finDeContrato } from './legal';
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
@@ -175,7 +175,40 @@ async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension,
   return vista(fila);
 }
 
-async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, correo: string): Promise<TrasladoDeCuenta> {
+/**
+ * La confirmación en soporte duradero que pide Legal (25-12-2026) cuando no hay presupuesto: qué se ha
+ * aceptado, desde cuándo se cobra y cómo dejarlo. Que no salga no anula un traslado ya pedido.
+ */
+async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): Promise<void> {
+  const { correo } = await direccionDeAviso(ws);
+  const condiciones = documentoLegal('dominios');
+  const web = getPortalSettings().publicUrl;
+  const r = !correo ? null : await sendBrandMail({
+    to: correo,
+    subject: `Has pedido el traslado de ${f.dominio}`,
+    label: 'Dominio',
+    preheader: 'Confírmalo en el correo de Dominios.es.',
+    heading: 'Has pedido el traslado de tu dominio',
+    paragraphs: [
+      saludoCorreo(ws.contact_name?.trim() || ws.name),
+      'Dominios.es enviará un correo al contacto administrativo del dominio. Acéptalo antes de 10 días: si no, el traslado se cancela.',
+      'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
+      'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
+      `Al pedirlo has aceptado las condiciones de dominios, versión ${condiciones.version}: ${condiciones.url}`,
+    ],
+    details: [
+      { label: 'Dominio', value: f.dominio },
+      { label: 'Cuota anual', value: `${importe(f.cuota_cents, accountCurrency(ws).toUpperCase())} + IVA` },
+      { label: 'Desde', value: new Date(caducaMs).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
+    ],
+    action: web ? { label: 'Ver tus dominios', url: `${web}/clientes/dominios` } : undefined,
+    kind: 'domain_transfer_requested',
+    workspaceId: ws.id,
+  });
+  if (!r?.ok) auditSystem('domain_transfer_unconfirmed_mail', f.dominio, { type: 'workspace', id: ws.id });
+}
+
+async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, correo: string, caducaMs: number): Promise<TrasladoDeCuenta> {
   let titular: Titular;
   try {
     titular = titularDeCuenta(ws, correo);
@@ -211,6 +244,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
         workspaceId: ws.id,
         dedupeKey: `traslado-sin-confirmar:${fila.id}`,
       });
+      await confirmarPeticion(fila, ws, caducaMs);
       return vista(fila);
     }
     negocioRun('DELETE FROM traslados_entrada WHERE id = ?', fila.id);
@@ -219,6 +253,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
     if (e.code === 'no_disponible') throw noAdmitido();
     throw new TrasladoError(409, 'transfer_rejected', 'El registrador no ha aceptado el traslado. Comprueba el código y que el dominio esté desbloqueado.');
   }
+  await confirmarPeticion(fila, ws, caducaMs);
   return vista(fila);
 }
 
@@ -251,7 +286,7 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   if (ext === 'es' && conMargen && automatico(ws)) {
     const codigo = (p.codigo ?? '').trim();
     if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te da tu proveedor.');
-    return automaticamente(ws, dominio, codigo, p.cuotaCents, correo);
+    return automaticamente(ws, dominio, codigo, p.cuotaCents, correo, p.caducaMs);
   }
   return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents);
 }

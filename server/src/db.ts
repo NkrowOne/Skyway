@@ -6826,6 +6826,8 @@ function ensureRenovacionesSchema(): void {
   // Desde cuándo dice el registrador que el dominio no está en la cuenta y cuándo se dio por trasladado.
   ensureColumn('registros_dominio', 'fuera_desde', 'INTEGER');
   ensureColumn('registros_dominio', 'trasladado_at', 'INTEGER');
+  // La cuota que terminó al irse el dominio: si resulta que no se había ido, vuelve a estar activa.
+  ensureColumn('registros_dominio', 'cuota_terminada', 'TEXT');
   // DNSSEC (`dnssec.ts`): si el cliente lo quiere (activado mientras no diga lo contrario), cómo está, cuándo se miró, desde cuándo está activo y desde cuándo se está activando.
   ensureColumn('registros_dominio', 'dnssec_quiere', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('registros_dominio', 'dnssec_estado', 'TEXT');

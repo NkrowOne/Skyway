@@ -269,10 +269,15 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida
   (responde lo mismo que uno bloqueado, para no revelar los de otros clientes), y solo
   se añade sin una persona lo que el registrador aceptó con el código de esa cuenta.
+  Sin presupuesto, el cliente recibe al pedirlo un correo con la cuota, desde cuándo se
+  cobra, cómo darse de baja y las condiciones aceptadas (Legal).
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
   interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
-  Cloudflare), avisa a la administración. Hasta 3 peticiones al día por dominio.
+  Cloudflare), avisa a la administración. Hasta 3 peticiones al día por dominio. Se
+  pregunta al registrador una vez al día: tras tres días sin estar en la cuenta, el dominio
+  consta como trasladado y su cuota termina, también con servicios contratados
+  (`renovaciones.ts`). Si reaparece antes de 30 días, la cuota vuelve a estar activa.
 - **Clave de alojamiento** (`alojamientoauth.ts`, `routes/alojamiento.ts`). Un programa
   del cliente consulta sus servicios y, si la clave lleva el permiso, los reinicia:
   `GET /api/alojamiento/servicios` y `POST /api/alojamiento/servicios/:id/reiniciar`, con

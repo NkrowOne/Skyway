@@ -50,6 +50,7 @@ const TIPO_CORREO: Record<string, string> = {
   legal_supresion: 'Certificado de supresión',
   access_export: 'Descarga de datos',
   access_alojamiento: 'Clave de alojamiento',
+  domain_transfer_requested: 'Traslado de dominio pedido',
   domain_transferred_in: 'Dominio trasladado a Nubimio',
   domain_transfer_failed: 'Traslado de dominio sin completar',
   whatsapp_codigo: 'Código de WhatsApp',
