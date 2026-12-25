@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAdmin, requireAuth, requireSession } from '../auth';
+import { requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import {
   borrarTokenCloudflare,
@@ -8,9 +8,11 @@ import {
   cloudflareTokenSchema,
   guardarTokenCloudflare,
   probarTokenCloudflare,
+  tokenCloudflareGuardado,
 } from '../cloudflareconfig';
 import { borrarRegistroCreado, registrosCreados, restaurarReemplazo } from '../cloudflaredns';
 import { rateLimit } from '../ratelimit';
+import { diagnosticoCloudflare } from '../cloudflarediagnostic';
 
 /**
  * Ajustes → Cloudflare: el token del administrador con el que Skyway crea el
@@ -23,6 +25,14 @@ import { rateLimit } from '../ratelimit';
 export async function cloudflareRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);
+
+    /** Solo zona explícita del operador; token de gestión y perfiles de consulta no tienen acceso. */
+    secured.get('/api/cloudflare/diagnostic/summary', {
+      preHandler: [requireAdminSinGestion, rateLimit({ max: 6, windowMs: 60_000 })],
+    }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return diagnosticoCloudflare(process.env.SKYWAY_CLOUDFLARE_DIAGNOSTIC_ZONE, tokenCloudflareGuardado());
+    });
 
     secured.get('/api/cloudflare/config', { preHandler: requireAdmin }, async () => cloudflareConfigView());
 
