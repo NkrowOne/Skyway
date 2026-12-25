@@ -1316,7 +1316,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
               ]}
             />
             {periodo === 'recalcular' ? (
-              <p className="text-xs text-subtle">El borrador se crea de nuevo en la pasada siguiente.</p>
+              <p className="text-xs text-subtle">El borrador se generará de nuevo en la siguiente ejecución.</p>
             ) : (
               <>
                 <Field label="Motivo">
@@ -1328,7 +1328,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                     <option value="personal">Cuenta personal, sin precio pactado</option>
                   </select>
                 </Field>
-                <p className="text-xs text-subtle">No quita el IVA de un servicio prestado y ya exigible.</p>
+                <p className="text-xs text-subtle">No elimina el IVA de un servicio prestado y ya exigible.</p>
               </>
             )}
           </div>
