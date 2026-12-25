@@ -93,7 +93,8 @@ export function preciosRespetados(workspaceId: string, pedido: string, servido: 
   const todas = sustituciones();
   const enPlazo = (s: Sustitucion): boolean => {
     const aviso = s.avisadas[workspaceId];
-    return aviso === undefined || now - aviso < PLAZO_SUBIDA_MS;
+    // Sin aviso solo espera quien ya lo usaba: quien empieza después a pedir el nombre antiguo paga el precio de hoy.
+    return aviso === undefined ? s.afectadas.includes(workspaceId) : now - aviso < PLAZO_SUBIDA_MS;
   };
   const out = new Set<string>();
   let m = pedido;

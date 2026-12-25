@@ -28,8 +28,8 @@ import { candidatosDe, Candidatos, cuandoAplicar, MAX_SUBIDA_PCT, serviciosSusti
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
 import {
-  aiUsageAggregate, closeDb, createDeployment, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, getEnv, getProjectVars, getService, initDb, latestDeployment,
-  listAlerts, negocioRun, servicesWithPendingChanges, setEnv, setProjectVars, setSetting, updateDeployment, updateWorkspaceAi,
+  aiUsageAggregate, closeDb, createDeployment, createProject, createService, createUser, createWorkspaceApiKey, createWorkspaceRow, deleteModelPrice, getEnv, getModelPrice, getProjectVars, getService, initDb, latestDeployment,
+  listAlerts, negocioRun, servicesWithPendingChanges, setEnv, setModelPrice, setProjectVars, setSetting, updateDeployment, updateWorkspaceAi,
 } from '../src/db';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -181,6 +181,18 @@ describe('los cuatro modelos de OpenAI que se retiran el 14 de enero', () => {
     expect(lista.json().data.map((m: Json) => m.id)).toEqual(['gpt-6-luna']);
   });
 
+  it('el sustituto nace con el margen del modelo que releva, y uno que ya tenía el suyo lo conserva', async () => {
+    deleteModelPrice('gpt-6-luna');
+    setModelPrice({ ...getModelPrice('gpt-4.1')!, margin_pct: 40 });
+    setModelPrice({ ...getModelPrice('gpt-6.2-sol')!, margin_pct: 15 });
+    setAllowedModels(['gpt-4.1', 'gpt-5.1']);
+    cuenta('Margen', ['gpt-4.1', 'gpt-5.1']);
+    await pasada(hoy, [anuncio('gpt-4.1'), anuncio('gpt-5.1', '2027-01-14', ['gpt-6.2-sol'])]);
+    expect(getModelPrice('gpt-6-luna')!.margin_pct).toBe(40);
+    expect(getModelPrice('gpt-6.2-sol')!.margin_pct).toBe(15);
+    for (const m of ['gpt-6-luna', 'gpt-4.1', 'gpt-6.2-sol']) deleteModelPrice(m);
+  });
+
   it('un correo que falla se repite al día siguiente', async () => {
     cuenta('Correo caído', ['gpt-4.1']);
     correoFalla = true;
@@ -239,17 +251,25 @@ describe('el gateway con un sustituto', () => {
     const venta = async (avisadaHace: number | null) => {
       const { id, clave } = cuenta(`Venta ${avisadaHace}`);
       updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
-      aplicada({ avisadas: avisadaHace === null ? {} : { [id]: Date.now() - avisadaHace } });
+      aplicada({ afectadas: [id], avisadas: avisadaHace === null ? {} : { [id]: Date.now() - avisadaHace } });
       expect((await pedir(clave, { model: 'gpt-5.1', messages: [] })).statusCode).toBe(200);
       const [f] = aiUsageAggregate(id, 0, Number.MAX_SAFE_INTEGER) as Json[];
       return f;
     };
+    // Quien empieza a pedir el nombre antiguo cuando ya se ha cambiado no tiene nada que respetar.
+    const nueva = cuenta('Llega después');
+    updateWorkspaceAi(nueva.id, { ai_billing_mode: 'cost_plus' });
+    aplicada();
+    await pedir(nueva.clave, { model: 'gpt-5.1', messages: [] });
+    const llegaDespues = (aiUsageAggregate(nueva.id, 0, Number.MAX_SAFE_INTEGER) as Json[])[0];
+    negocioRun('DELETE FROM ai_usage_hourly');
     const sinAviso = await venta(null);
     const enPlazo = await venta(10 * DIA);
     const pasado = await venta(31 * DIA);
     expect(sinAviso.sale_micros).toBe(enPlazo.sale_micros);
     expect(pasado.sale_micros).toBeGreaterThan(enPlazo.sale_micros);
     expect(enPlazo.cost_micros).toBe(pasado.cost_micros);
+    expect(llegaDespues.sale_micros).toBe(pasado.sale_micros);
   });
 
   it('tampoco se cobra si el servicio ya pide el modelo nuevo, avisada la cuenta o no', async () => {
@@ -268,12 +288,13 @@ describe('el gateway con un sustituto', () => {
   });
 
   it('en una cadena de cambios manda el primero que sigue en plazo', () => {
-    aplicada({ avisadas: { a: 0 } });
+    aplicada({ afectadas: ['a', 'b'], avisadas: { a: 0 } });
     guardarSustitucion({ ...sustituciones()['gpt-5.1'], model: 'gpt-6.2-sol', sustituto: 'gpt-7', avisadas: { a: 40 * DIA } });
     expect(modeloVigente('gpt-5.1')).toBe('gpt-7');
     expect(preciosRespetados('a', 'gpt-5.1', 'gpt-7', 50 * DIA)).toEqual(['gpt-6.2-sol']);
     expect(preciosRespetados('a', 'gpt-5.1', 'gpt-7', 80 * DIA)).toEqual([]);
     expect(preciosRespetados('b', 'gpt-5.1', 'gpt-7', 80 * DIA)).toEqual(['gpt-5.1', 'gpt-6.2-sol']);
+    expect(preciosRespetados('c', 'gpt-5.1', 'gpt-7', 80 * DIA)).toEqual([]);
   });
 
   it('si el proveedor no reconoce el sustituto, avisa; deshacer devuelve el anterior y no se repite', async () => {
@@ -311,10 +332,10 @@ describe('los servicios que nombran el modelo', () => {
   const madrugada = Date.parse('2026-12-27T04:30:00Z'); // 05:30 en Madrid
   const existe = async () => true;
   /** Un servicio desplegado, con la revisión de configuración al día. */
-  function servicio(projectId: string, nombre: string, env: Record<string, string> = {}) {
-    const s = createService(projectId, nombre, nombre.toLowerCase(), 'image', { image: 'alpine' } as any);
+  function servicio(projectId: string, nombre: string, env: Record<string, string> = {}, tipo: 'git' | 'image' = 'git', config: Json = { repoUrl: 'https://github.com/x/y', branch: 'main', port: 3000, domains: [] }) {
+    const s = createService(projectId, nombre, nombre.toLowerCase(), tipo, config as any);
     setEnv(s.id, env);
-    const d = createDeployment(s.id, 'manual');
+    const d = createDeployment(s.id, 'manual', 'skyway/propia:1');
     updateDeployment(d.id, { status: 'success', finished_at: Date.now() });
     return s;
   }
@@ -376,6 +397,42 @@ describe('los servicios que nombran el modelo', () => {
     expect(getEnv(parado.id).OPENAI_MODEL).toBe('gpt-6-luna');
     expect(latestDeployment(parado.id)!.trigger).toBe('manual');
     expect(abiertas()).toHaveLength(1);
+  });
+
+  it('despliega siempre la imagen en marcha, también en una web subida; un servicio de imagen no se toca', async () => {
+    const p = proyecto();
+    const subida = servicio(p.id, 'Subida', { OPENAI_MODEL: 'gpt-4.1' }, 'image', { image: '', staticSite: {} });
+    const imagen = servicio(p.id, 'Imagen', { OPENAI_MODEL: 'gpt-4.1' }, 'image', { image: 'alpine:latest' });
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(latestDeployment(subida.id)).toMatchObject({ trigger: 'modelo-ia', image_tag: 'skyway/propia:1' });
+    updateDeployment(latestDeployment(subida.id)!.id, { status: 'success' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(imagen.id).OPENAI_MODEL).toBe('gpt-4.1');
+    expect(latestDeployment(imagen.id)!.trigger).toBe('manual');
+    expect(abiertas().map((a) => a.title)).toEqual(['«Imagen» sigue con el modelo gpt-4.1']);
+  });
+
+  it('mira su despliegue: si salió bien, el fallo de otro posterior no lo deshace; si se cortó, vale el que lo repite', async () => {
+    const p = proyecto();
+    const s = servicio(p.id, 'Posterior', { OPENAI_MODEL: 'gpt-4.1' });
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    updateDeployment(latestDeployment(s.id)!.id, { status: 'success' });
+    updateDeployment(createDeployment(s.id, 'manual').id, { status: 'failed' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    expect(sustituciones()['gpt-4.1'].servicios[0].estado).toBe('hecho');
+
+    const cortado = servicio(p.id, 'Cortado', { OPENAI_MODEL: 'gpt-4.1' });
+    await serviciosSustitutosTick(madrugada, existe);
+    updateDeployment(latestDeployment(cortado.id)!.id, { status: 'failed' });
+    const repetido = createDeployment(cortado.id, 'reintento');
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(cortado.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    updateDeployment(repetido.id, { status: 'success' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(sustituciones()['gpt-4.1'].servicios.map((x) => x.estado)).toEqual(['hecho', 'hecho']);
   });
 
   it('una variable compartida se cambia servicio a servicio, sin dejar a los demás con cambios a medias', async () => {

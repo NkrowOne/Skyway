@@ -1126,9 +1126,10 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
  * añade a los permitidos. En ese orden y sin esperar al pase diario: un modelo
  * permitido sin precio no se sirve. Solo acepta modelos con tarifa (para el
  * resto está «Modelos permitidos», con el coste escrito a mano) y respeta un
- * coste que ya estuviera fijado a mano.
+ * coste que ya estuviera fijado a mano. `margenNuevo`: el margen de los que aún
+ * no tienen fila (un sustituto hereda el del modelo que releva).
  */
-export async function allowAvailableModels(models: string[]): Promise<{ allowed: string[]; currency: string; fxRate: number }> {
+export async function allowAvailableModels(models: string[], margenNuevo?: number): Promise<{ allowed: string[]; currency: string; fxRate: number }> {
   const yaPermitidos = getAllowedModels();
   const pedidos = [...new Set(models)].filter((m) => !yaPermitidos.includes(m));
   const disponibles = new Map(getAvailableModels().map((m) => [m.model, m]));
@@ -1147,7 +1148,7 @@ export async function allowAvailableModels(models: string[]): Promise<{ allowed:
     const row = getModelPrice(model);
     if (row && row.source === 'manual' && !anthropicRowIsLegacyAuto(row)) continue;
     const d = disponibles.get(model)!;
-    escribirPrecio(d.provider, model, { price: d.usd, source: d.source, date: d.date }, { fxRate, currency: cfg.currency, marginPct: row?.margin_pct ?? cfg.defaultMarginPct, at });
+    escribirPrecio(d.provider, model, { price: d.usd, source: d.source, date: d.date }, { fxRate, currency: cfg.currency, marginPct: row?.margin_pct ?? margenNuevo ?? cfg.defaultMarginPct, at });
   }
   if (pedidos.length) setAllowedModels([...yaPermitidos, ...pedidos]);
   return { allowed: pedidos, currency: cfg.currency, fxRate };

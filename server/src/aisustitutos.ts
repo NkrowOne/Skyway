@@ -28,13 +28,14 @@ import { BrandMail, canSendMail, saludoCorreo, sendBrandMail } from './brandmail
 import { destinatarioDe } from './clientaccounts';
 import {
   activeDeploymentIdsForServices, appliedConfigRevs, bumpConfigRev, getEnv, getProject, getService, getWorkspace,
-  lastSuccessfulImage, latestDeployment, negocioAll, negocioRun, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
+  getModelPrice, lastSuccessfulImage, negocioAll, negocioRun, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { imageExists } from './docker/containers';
 import { fechaLargaMadrid } from './fechamadrid';
 import { markManualAction } from './monitor';
 import type { AiModelPriceRow } from './types';
+import { esWebSubida } from './webestatica';
 
 const DIA = 86_400_000;
 /** «Un poco más caro» (Eduardo, 25-12-2026): lo máximo que puede subir sin preguntar. */
@@ -221,9 +222,12 @@ async function avisarCuentas(s: Sustitucion, m: ModeloVigilado, now: number): Pr
 
 const claveAlerta = (model: string) => `ai:sustitucion:${model}`;
 
+/** Ofrece el sustituto con el margen del que releva: el de fábrica cambiaría lo que se gana sin que nadie lo decida. */
+const ofrecerSustituto = (model: string, sustituto: string) => allowAvailableModels([sustituto], getModelPrice(model)?.margin_pct);
+
 /** Deja de ofrecer el modelo y ofrece su sustituto, con precio. Lanza si no se le puede poner precio. */
 async function cambiarPermitidos(model: string, sustituto: string | null): Promise<void> {
-  if (sustituto && !getAllowedModels().includes(sustituto)) await allowAvailableModels([sustituto]);
+  if (sustituto && !getAllowedModels().includes(sustituto)) await ofrecerSustituto(model, sustituto);
   if (sustituto && !costPlusPrice(sustituto)) throw new Error('El sustituto no tiene precio configurado.');
   const permitidos = getAllowedModels();
   if (permitidos.includes(model)) setAllowedModels(permitidos.filter((x) => x !== model));
@@ -287,7 +291,7 @@ export async function sustituirRetirados(
         if (m.permitido) await cambiarPermitidos(s.model, s.sustituto);
       } else if (now >= s.aplicarAt) await aplicar(s, now);
       // Con fecha: el nuevo se ofrece ya, con su precio, para poder decirlo en el aviso.
-      else if (m.permitido && s.sustituto && !getAllowedModels().includes(s.sustituto)) await allowAvailableModels([s.sustituto]);
+      else if (m.permitido && s.sustituto && !getAllowedModels().includes(s.sustituto)) await ofrecerSustituto(s.model, s.sustituto);
       const guardada = sustituciones()[m.model];
       const afectadas = guardada ? [...new Set([...guardada.afectadas, ...cuentasDe(m)])] : [];
       if (guardada && afectadas.length > guardada.afectadas.length) guardarSustitucion({ ...guardada, afectadas });
@@ -362,19 +366,31 @@ function cerrarAvisosResueltos(): void {
   for (const { clave } of abiertos) if (!siguen.has(clave)) resolveAlertsByDedupe(clave);
 }
 
+/**
+ * Cómo acabó el despliegue del cambio. Manda el suyo: si salió bien, da igual que
+ * falle otro posterior. Si no terminó (un reinicio lo corta y se repite con otra
+ * fila, o alguien desplegó encima), deciden los que vinieron después, que ya
+ * llevan la variable nueva.
+ */
+function estadoDelCambio(c: CambioServicio): 'en marcha' | 'hecho' | 'fallido' {
+  const filas = negocioAll<{ status: string }>(
+    'SELECT status FROM deployments WHERE service_id = ? AND rowid >= (SELECT rowid FROM deployments WHERE id = ?)', c.serviceId, c.despliegue);
+  if (filas.some((f) => f.status === 'success')) return 'hecho';
+  return filas.some((f) => ['queued', 'building', 'deploying'].includes(f.status)) ? 'en marcha' : 'fallido';
+}
+
 /** Sigue el despliegue en marcha. Devuelve si hay que esperar. */
 function seguirDespliegues(): boolean {
   let esperando = false;
   for (const s of Object.values(sustituciones())) {
     for (const c of s.servicios) {
       if (c.estado !== 'desplegando') continue;
-      // El último: si alguien ha desplegado después, manda ese, que ya lleva la variable nueva.
-      const dep = latestDeployment(c.serviceId);
-      if (dep && ['queued', 'building', 'deploying'].includes(dep.status)) {
+      const estado = estadoDelCambio(c);
+      if (estado === 'en marcha') {
         esperando = true;
         continue;
       }
-      if (dep?.status === 'success') {
+      if (estado === 'hecho') {
         guardarServicio(s.model, { ...c, estado: 'hecho' });
         resolveAlertsByDedupe(alertaServicio(c.serviceId));
         continue;
@@ -427,20 +443,27 @@ async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string)
     avisarServicio(service.id, s.model, 'Tiene otros cambios sin desplegar y no se ha tocado.');
     return false;
   }
+  // Una imagen pública se descarga otra vez al desplegar y puede traer otra versión: lo decide una persona.
+  const propia = service.type === 'git' || esWebSubida(service);
+  if (!propia) {
+    avisarServicio(service.id, s.model, 'Es un servicio de imagen: al desplegarlo se descarga de nuevo y podría cambiar de versión.');
+    return false;
+  }
   // Parado a mano: un despliegue lo pondría en marcha. Toma la variable en el próximo.
   if (service.stopped_at) {
     escribirVariable(d, nuevo);
     guardarServicio(s.model, { ...d, despliegue: null, estado: 'hecho' });
     return false;
   }
-  const imagen = service.type === 'git' ? lastSuccessfulImage(service.id) : undefined;
-  if (service.type === 'git' && (!imagen || !(await existe(imagen).catch(() => false)))) {
+  // Siempre la imagen en marcha: compilar publicaría cambios que nadie ha publicado.
+  const imagen = lastSuccessfulImage(service.id);
+  if (!imagen || !(await existe(imagen).catch(() => false))) {
     avisarServicio(service.id, s.model, 'No se conserva la versión en marcha para desplegarla con el modelo nuevo.');
     return false;
   }
   escribirVariable(d, nuevo);
   markManualAction(service.id);
-  const dep = triggerDeploy(service.id, 'modelo-ia', imagen ? { imageTag: imagen } : {});
+  const dep = triggerDeploy(service.id, 'modelo-ia', { imageTag: imagen });
   guardarServicio(s.model, { ...d, despliegue: dep.id, rev: getService(service.id)?.config_rev, estado: 'desplegando' });
   auditSystem('ai_model_replaced', `${service.name}: ${d.clave} ${s.model} → ${nuevo}`, { type: 'service', id: service.id });
   return true;
