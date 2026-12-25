@@ -356,6 +356,34 @@ son varios, en un solo correo.
 indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
 sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
 
+### Vista previa e imágenes
+
+Quien solicita una web en el formulario de Nubimio recibe siempre una vista previa
+de la suya con el presupuesto (decisión del usuario, 25-12-2026). La web lo indica
+con `meta.vistaPrevia` y de ahí salen dos cosas:
+
+- **El presupuesto no se envía sin ella.** `previewUrl` (https, columna
+  `quotes.preview_url`) forma parte del contenido: cambiarla crea otra versión. Sin
+  ella vale la maqueta publicada de `propuestaSlug`; sin ninguna de las dos,
+  `409 falta_vista_previa`. No se exige si solo se presupuesta correo o un dominio.
+  La ven el cliente (`previewUrl` en su presupuesto) y el correo de envío, y
+  `previewRequired` dice al panel si hace falta.
+- **Admite imágenes durante una hora** (`imagenessolicitud.ts`). La respuesta de
+  `POST /api/portal/requests` lleva `imagenes.permiso`, firmado por Skyway con la
+  solicitud, la finalidad y la caducidad. La web lo devuelve en
+  `POST /api/portal/requests/imagenes` (`{ permiso, datos }`, una imagen en base64):
+  `201 { total }`. Errores: `403 permiso_no_valido`, `413 imagen_grande`,
+  `415 imagen_no_valida`, `409 imagenes_tope`, `503 imagenes_cerrado` (tope del día
+  o del total) y `503 imagenes_ocupado` (`Retry-After`).
+
+Cada solicitud admite 5 imágenes JPG, PNG o WebP fijas, de 5 MB cada una y 10 MB en
+total; entre todas, 200 MB en 24 horas y 2 GB guardados. Se comprueban por su
+contenido, se guardan sin datos ocultos y cifradas en `DATA_DIR/solicitudes`
+(`solicitudes.key`), sin el nombre original y sin dirección pública. La clave de la
+web solo puede subir. Se ven en `GET /api/requests/:id` (`imagenes`) y se descargan
+en `GET /api/requests/:id/imagenes/:imagen`, auditado. Se eliminan con la solicitud y
+a los 90 días de recibirlas o, si se contrata, de aceptar el presupuesto.
+
 ## Lanzar cliente
 
 «Lanzar cliente» (`/launch` en el panel) elige productos del catálogo para un cliente

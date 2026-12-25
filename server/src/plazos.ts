@@ -48,6 +48,7 @@
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
 import { purgarImagenesDeCambios } from './declaracioncambio';
+import { purgarImagenesDeSolicitudes } from './imagenessolicitud';
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
@@ -177,6 +178,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const declaraciones = purgarPruebas('declaraciones_contenidos');
   const contenidos = purgarContenidos(ahora);
   purgarImagenesDeCambios(ahora);
+  purgarImagenesDeSolicitudes(ahora);
   const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)

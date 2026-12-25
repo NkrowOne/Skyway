@@ -60,6 +60,7 @@ import { contratosAutomaticosTick } from '../firmaautomatica';
 import { dominiosConDns } from '../altaservidores';
 import { elegirDnssec } from '../dnssec';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
+import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen } from '../imagenessolicitud';
 import { portalRequestSummaries, createRequest } from '../requests';
 import { leerGestion } from '../gestioncontrato';
 import { leerCambioWeb } from '../cambiowebportal';
@@ -386,6 +387,21 @@ const requestSchema = z.object({
   workspaceId: z.string().max(80).optional(),
   userId: z.string().max(80).optional(),
 });
+
+const imagenSchema = z
+  .object({ permiso: z.string().min(1).max(200), datos: z.string().min(1).max(MAX_PETICION_IMAGEN).regex(/^[A-Za-z0-9+/]+={0,2}$/) })
+  .strict();
+
+/** Pocas imágenes en memoria a la vez: el sitio se libera al terminar la respuesta o si se corta la conexión. */
+async function turnoDeImagen(_req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
+  const liberar = pedirTurno();
+  if (!liberar) {
+    reply.header('Retry-After', '5');
+    return portalError(reply, 503, 'imagenes_ocupado', 'Se están recibiendo otras imágenes. Vuelve a intentarlo en unos segundos.');
+  }
+  reply.raw.once('finish', liberar);
+  reply.raw.once('close', liberar);
+}
 
 const profileSchema = z
   .object({
@@ -785,7 +801,23 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;
       portalAudit(req, 'portal_request_created', { type: 'request', id: r.id, detail: body.kind }, owner?.user ?? null);
     }
-    return { id: r.id, created: r.created };
+    // Una solicitud de web admite imágenes durante una hora: la web las reenvía con este permiso.
+    const conImagenes = !workspaceId && body.kind === 'quote' && !!body.meta?.vistaPrevia;
+    return { id: r.id, created: r.created, ...(conImagenes ? { imagenes: { permiso: permisoImagenes(r.id) } } : {}) };
+  });
+
+  // Logotipo y fotografías de esa solicitud, una por petición. El sitio se reserva antes de leer el cuerpo.
+  app.post('/api/portal/requests/imagenes', { bodyLimit: MAX_PETICION_IMAGEN, onRequest: turnoDeImagen }, async (req, reply) => {
+    const body = parseBody(imagenSchema, req.body, reply);
+    if (!body) return reply;
+    try {
+      const r = await subirImagen(body.permiso, Buffer.from(body.datos, 'base64'));
+      portalAudit(req, 'portal_request_image', { type: 'request', id: r.solicitudId });
+      return reply.code(201).send({ total: r.total });
+    } catch (err) {
+      if (err instanceof ImagenError) return portalError(reply, err.status, err.code, err.message);
+      throw err;
+    }
   });
 
   // 3.3 Acceso por enlace de correo

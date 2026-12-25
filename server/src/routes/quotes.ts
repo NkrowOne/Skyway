@@ -70,6 +70,16 @@ export const quoteLineSchema = z.object({
 const pct = z.coerce.number().min(0).max(100);
 const emailOVacio = z.union([z.string().trim().toLowerCase().email('El correo electrónico no es válido.').max(200), z.literal('')]);
 
+/** https, con un dominio de verdad y sin usuario ni contraseña: el cliente la abre desde su presupuesto. */
+function esUrlPublica(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && !u.username && !u.password && /^[a-z\d-]+(\.[a-z\d-]+)*\.[a-z][a-z\d-]+$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const quoteInputSchema = z.object({
   workspaceId: z.string().trim().max(60).nullable().optional(),
   requestId: z.string().trim().max(60).nullable().optional(),
@@ -93,6 +103,8 @@ const quoteInputSchema = z.object({
   currency: z.string().trim().length(3).toUpperCase().optional(),
   // Slug de la maqueta (`maqueta-<slug>` en Skyway) que pasa a ser la web del cliente al cobrar.
   propuestaSlug: z.string().trim().max(63).regex(/^[a-z0-9-]+$/, 'Solo minúsculas, cifras y guiones.').nullable().optional(),
+  // Vista previa de la web, que se enseña al cliente con el presupuesto.
+  previewUrl: z.union([z.literal('').transform(() => null), z.string().trim().max(300).refine(esUrlPublica, 'Indica una dirección que empiece por https://.')]).nullable().optional(),
 });
 
 const settingsSchema = z.object({

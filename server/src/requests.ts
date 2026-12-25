@@ -16,6 +16,7 @@ import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioR
 import { QuoteError } from './quotes';
 import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
 import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
+import { borrarImagenesDeSolicitud } from './imagenessolicitud';
 import { id as newId, safeParse } from './util';
 
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
@@ -423,6 +424,7 @@ export function deleteRequest(requestId: string): boolean {
     negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
     negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
     negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id = ?', requestId);
+    borrarImagenesDeSolicitud(requestId);
   }
   return borradas > 0;
 }

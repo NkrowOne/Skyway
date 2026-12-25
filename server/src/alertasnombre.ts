@@ -77,6 +77,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   sistema: 'Aviso del sistema',
   alta_web: 'Alta de servicios detenida',
   alta_contenidos: 'Contenidos recibidos para una web',
+  solicitud_imagenes: 'Imágenes de solicitudes detenidas',
   encargo_web_bloqueado: 'Encargo web bloqueado',
   encargo_web_factura: 'Web entregada sin facturación preparada',
   captacion_respuesta: 'Respuestas de los negocios',
