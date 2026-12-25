@@ -7102,9 +7102,9 @@ misma vuelta atrás. Dependabot (`.github/dependabot.yml`) abre cada semana, por
 ecosistema, un PR con los parches (`x.y.Z`) agrupados (`parches-npm`,
 `parches-imagenes` del `Dockerfile`, `parches-compose` de `docker-compose.yml`,
 `parches-acciones`) y, con las alertas de seguridad de npm, otro con las
-correcciones que son parche (`seguridad-npm`). Cada ecosistema tiene su día
+correcciones que son parche o versión menor (`seguridad-npm`). Cada ecosistema tiene su día
 (de lunes a jueves, a las 04:00, hora de Madrid), para que no haya dos PR de
-parches abiertos a la vez. Las versiones menores y mayores llegan en PR sueltos
+parches abiertos a la vez. Las demás versiones menores llegan en PR sueltos
 que revisa una persona; un salto mayor de las imágenes (Node 24, Traefik 4) ni
 siquiera se propone. Las imágenes llevan versión exacta
 (`node:22.24.0-alpine` en las tres etapas del `Dockerfile`, `traefik:v3.7.20`
@@ -7116,8 +7116,9 @@ sería sin pasar por la CI.
 la CI de un PR (`workflow_run`) cuya rama empieza por `dependabot/`, el flujo,
 solo con `gh` y sin descargar ni ejecutar el código del PR, busca el único PR
 abierto desde esa rama en el propio repositorio y exige: que su autor sea
-Dependabot (`app/dependabot`), que vaya contra la rama principal y que su
-último commit sea el que probó la CI; que el título sea de un grupo
+Dependabot (`app/dependabot`), que vaya contra la rama principal, que su
+último commit sea el que probó la CI y que todos sus commits sean de Dependabot
+y estén firmados por GitHub; que el título sea de un grupo
 `parches-…` o `seguridad-…` y que no modifique `.github/workflows` (GitHub no
 deja que el token de un flujo lo haga, así que los parches de las acciones de
 la CI, que no llegan al servidor, los fusiona una persona); que todas las
