@@ -8,7 +8,8 @@
 #
 # Solo fusiona si:
 #   1. hay un único PR abierto desde esa rama, es de Dependabot, va contra la
-#      rama principal y su último commit es el que ha probado la CI;
+#      rama principal y su último commit es el que ha probado la CI; todos sus
+#      commits son de Dependabot y están firmados por GitHub;
 #   2. el título dice que es uno de los grupos de parches y no toca
 #      .github/workflows (el token del flujo no puede fusionar eso);
 #   3. todas las comprobaciones de ese commit han terminado bien;
@@ -88,6 +89,15 @@ jobs:
           # con el prefijo de commit delante («dependencias: bump …»).
           grep -Eiq '(^|[[:space:]])the (parches|seguridad)-[a-z0-9_-]+ group([[:space:]]|$)' <<<"$titulo" \
             || saltar "no es un grupo de parches («parches-…» o «seguridad-…»): lo revisa una persona."
+
+          # Todos los commits, de Dependabot y firmados por GitHub. Solo el autor no
+          # basta: cualquiera puede escribir otro nombre en el suyo.
+          commits="$(gh api --paginate "repos/$REPO/pulls/$numero/commits?per_page=100" \
+            --jq '.[] | "\(.author.login // "-") \(.committer.login // "-") \(.commit.verification.verified)"')"
+          [ -n "$commits" ] || saltar "no se han podido leer los commits del PR."
+          if grep -Fxvq 'dependabot[bot] web-flow true' <<<"$commits"; then
+            saltar "el PR tiene algún commit que no es de Dependabot o no está firmado por GitHub: lo revisa una persona."
+          fi
 
           # GitHub no deja que el token de un flujo cambie los flujos
           # (.github/workflows): esa fusión fallaría. Son los parches de las
