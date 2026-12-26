@@ -782,8 +782,14 @@ describe('página del dominio (portal)', () => {
       await altasTick(Date.now() + 6 * 60_000);
       await altasTick(Date.now() + 12 * 60_000);
       expect(avisos()).toEqual([expect.stringMatching(new RegExp(`^Contraseña solicitada: info@${d} `))]);
-      // No consta que se haya creado: puede repetirla.
+      // No consta que se haya creado: puede repetirla, y de esa también se le avisa.
       expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+      await altasTick(Date.now() + 6 * 60_000);
+      await altasTick(Date.now() + 12 * 60_000);
+      expect(avisos()).toHaveLength(2);
+      expect(avisos()).toContainEqual(expect.stringMatching(new RegExp(`^Contraseña creada: info@${d} `)));
+      // La versión anterior mira esta marca: si hubiera que volver a ella, no cambiaría la contraseña.
+      expect(JSON.parse(altaDe(quoteId).buzones_creados)).toMatchObject([{ email: `info@${d}`, nuevo: true, yaExistia: true }]);
     });
 
     it('con el contrato terminado no se crea ni se configura nada', async () => {

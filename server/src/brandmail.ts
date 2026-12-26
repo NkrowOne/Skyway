@@ -42,6 +42,11 @@ export interface PortalSettings {
    * DNS). Llevarse un dominio no depende de esto: siempre se puede.
    */
   selfService: PortalSelfService;
+  /**
+   * Dominios .es cuyo traslado se pide a Dondominio aunque `selfService.transfers` esté apagado, para
+   * probarlo con uno. Cada uno sale de la lista en cuanto se solicita: vale una vez.
+   */
+  transferDomains: string[];
 }
 
 export interface PortalSelfService {
@@ -67,7 +72,13 @@ const DEFAULT_PORTAL: PortalSettings = {
   loginEnabled: true,
   ssoEnabled: true,
   selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
+  transferDomains: [],
 };
+
+const DOMINIO_ES_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.es$/;
+const MAX_DOMINIOS_TRASLADO = 10;
+const leerDominiosTraslado = (raw: unknown): string[] =>
+  Array.isArray(raw) ? [...new Set(raw.filter((d): d is string => typeof d === 'string').map((d) => d.trim().toLowerCase()))].filter((d) => DOMINIO_ES_RE.test(d)).slice(0, MAX_DOMINIOS_TRASLADO) : [];
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PortalSelfService, unknown>>;
@@ -122,6 +133,7 @@ export function getPortalSettings(): PortalSettings {
     loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
     ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
     selfService: leerAutoservicio(raw.selfService),
+    transferDomains: leerDominiosTraslado(raw.transferDomains),
   };
 }
 
@@ -138,6 +150,7 @@ export function savePortalSettings(patch: PortalSettingsPatch): PortalSettings {
   if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
   if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
   if (patch.selfService !== undefined) next.selfService = leerAutoservicio({ ...next.selfService, ...patch.selfService });
+  if (patch.transferDomains !== undefined) next.transferDomains = leerDominiosTraslado(patch.transferDomains);
   setSetting(PORTAL_SETTING, JSON.stringify(next));
   return next;
 }

@@ -284,6 +284,8 @@ interface EstadoDns {
   sinRespuesta?: boolean;
   /** La empresa en la que se cambia hoy su DNS, para darle sus pasos; null = no se conoce. */
   proveedor?: ProveedorDns | null;
+  /** La última que se conoció antes de pasar el DNS a Nubimio o a Cloudflare: ahí suele estar contratado el dominio (`empresadominio.ts`). */
+  origen?: ProveedorDns;
   /** El registro dice que ese dominio no existe: está mal escrito o acaba de comprarlo. */
   sinRegistrar?: true;
 }
@@ -1536,7 +1538,9 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   }
   const corregirDesde = registros.some((r) => r.aviso) ? (estadoDnsDe(a)?.corregirDesde ?? Date.now()) : undefined;
   const actuales = a.modo === 'propio' ? await leerServidores(dominio) : null;
-  const estado: EstadoDns = { proveedor: proveedorDe(actuales ?? []), ...(actuales?.length === 0 ? { sinRegistrar: true as const } : {}), web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
+  const proveedor = proveedorDe(actuales ?? []);
+  const origen = proveedor && proveedor !== 'cloudflare' ? proveedor : estadoDnsDe(a)?.origen;
+  const estado: EstadoDns = { proveedor, ...(origen ? { origen } : {}), ...(actuales?.length === 0 ? { sinRegistrar: true as const } : {}), web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
   actualizar(a.id, { estado_dns: JSON.stringify(estado) });
   return estado;
 }

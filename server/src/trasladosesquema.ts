@@ -26,5 +26,19 @@ export function crearEsquemaTraslados(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_traslados_entrada_ws ON traslados_entrada(workspace_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_traslados_en_curso ON traslados_entrada(dominio) WHERE estado = 'en_curso';
     CREATE UNIQUE INDEX IF NOT EXISTS idx_traslados_cuenta ON traslados_entrada(workspace_id, dominio) WHERE estado IN ('presupuesto', 'en_curso');
+
+    -- Los que el cliente ha empezado a preparar en la guía y todavía no ha solicitado, para continuar otro día. Sin el código.
+    CREATE TABLE IF NOT EXISTS traslados_preparados (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      dominio TEXT NOT NULL,
+      -- La empresa en la que está contratado: la que se ha detectado o la que ha elegido el cliente.
+      empresa TEXT,
+      elegida INTEGER NOT NULL DEFAULT 0,
+      -- Lo que dice el registro (JSON de DatosDominio).
+      datos TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, dominio)
+    );
   `);
 }
