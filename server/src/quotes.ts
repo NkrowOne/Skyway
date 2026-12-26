@@ -16,7 +16,7 @@
  *   esperar y sin deshacer nada si fallan.
  */
 import { fireAlert } from './alerts';
-import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, conMargenVigente } from './condicionescorreo';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
 import { Permiso, anotarPreciosAutorizados, casilla, enlaceSinGuardar, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
 import { clausulaDeCobro, conClausulasDeRenovacion } from './condicionesrenovacion';
@@ -535,9 +535,9 @@ export function getQuoteSettings(): QuoteSettings {
     defaultTerms: conClausulas(typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : ''),
     mailOnlyTerms: conClausulas(condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms)),
     mailDomainTerms: conClausulas(condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms)),
-    mailTransferTerms: conClausulas(condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms)),
+    mailTransferTerms: conClausulas(conMargenVigente(condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms))),
     domainTerms: conClausulas(condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms)),
-    transferTerms: conClausulas(condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms)),
+    transferTerms: conClausulas(conMargenVigente(condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms))),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,

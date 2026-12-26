@@ -31,7 +31,7 @@ import {
   listWorkspaces,
   negocioAll,
 } from './db';
-import { comoEnElTexto } from './condicionescorreo';
+import { MARGEN_TRASLADO_DIAS, comoEnElTexto } from './condicionescorreo';
 import { dockerAvailable } from './docker/client';
 import {
   LINEA_TRASLADO,
@@ -237,7 +237,7 @@ export function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio
 }
 
 const NOTA_TRASLADO: Record<ExtensionDominio, string> = {
-  es: 'Traslado de un .es: comprueba su caducidad antes de enviar el presupuesto. Si faltan 30 días o menos, el traslado incluye la renovación y se paga ahora: pon en su línea el precio del año.',
+  es: `Traslado de un .es: comprueba su caducidad antes de enviar el presupuesto. Si faltan ${MARGEN_TRASLADO_DIAS} días o menos, se paga ahora con un año de renovación: pon en su línea el precio del año.`,
   com: 'Traslado de un .com: comprueba antes de enviar el presupuesto que hayan pasado 60 días desde su registro o su último traslado.',
 };
 

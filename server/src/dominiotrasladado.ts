@@ -2,7 +2,7 @@
  * Dominio que el cliente ya tenía y ha trasladado a Nubimio (Eduardo,
  * 22-12-2026: paga la misma cuota anual que uno nuevo).
  *
- * El traslado se hace a mano en el registrador. Aquí empieza lo que viene
+ * Aquí empieza lo que viene
  * después: el dominio pasa a `registros_dominio` con la caducidad REAL y nace su
  * cuota en esa fecha. Desde ahí sigue el camino de los demás: factura 30 días
  * antes y renovación solo tras cobrar (`cuotadominio.ts`, `renovaciones.ts`).
@@ -12,13 +12,13 @@
  * año que paga Nubimio al trasladar un .com se cobra antes, aparte.
  */
 import { cuotaDelDominio } from './cuotadominio';
-import { createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
+import { createPendingCharge, createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { cuentaConContrato } from './legal';
 import { MOTIVO_SIN_CONTRATO, productoDominio } from './provision';
 import { NombreRegistrador, RegistradorError, buscarEnRegistradores, extensionDe } from './registrador';
 import type { ProductRow, SubscriptionRow, WorkspaceRow } from './types';
-import { id as newId } from './util';
+import { id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
 /**
@@ -26,6 +26,12 @@ const DAY = 86_400_000;
  * y la factura no saldría a tiempo.
  */
 export const MARGEN_CADUCIDAD_DIAS = 31;
+/** Lo que hace falta para cobrar la factura y renovarlo, si se solicitó con margen y lo ha gastado el traslado. */
+const MINIMO_DIAS = 10;
+/** Con esto por delante desde que se solicitó, el registrador lo renovó al trasladarlo. */
+const RENOVADO_DIAS = 350;
+/** Con menos al llegar, no está renovado. Más bajo: un .com puede caducar mientras se paga y se traslada. */
+const SIN_RENOVAR_DIAS = 300;
 
 export class DominioTrasladadoError extends Error {
   constructor(
@@ -43,9 +49,31 @@ export interface DominioIncorporado {
   expiraMs: number;
   subscription: SubscriptionRow;
   product: ProductRow;
+  /** El registrador lo renovó al trasladarlo, y ese año va en su próxima factura. */
+  anioCargado: boolean;
 }
 
-export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string; referencia?: string | null }): Promise<DominioIncorporado> {
+interface Opciones {
+  unitCents?: number;
+  moneda: string;
+  referencia?: string | null;
+  /** Cuándo lo solicitó, si no es ahora: la cuota está contratada desde ese día. */
+  desde?: number;
+  /** El registrador cobró por trasladarlo: quedaban 30 días o menos y lo ha renovado. Ese año lo paga el cliente. */
+  conCoste?: boolean;
+}
+
+/** ¿Pagó un año con el presupuesto de su traslado? */
+const pagoUnAnio = (workspaceId: string, dominio: string): boolean => {
+  const q = negocioGet<{ lines: string }>(
+    `SELECT q.lines FROM traslados_entrada t JOIN quotes q ON q.id = t.quote_id
+      WHERE t.workspace_id = ? AND t.dominio = ? AND t.estado = 'presupuesto' AND q.status = 'accepted' ORDER BY t.created_at DESC LIMIT 1`,
+    workspaceId, dominio,
+  );
+  return safeParse<{ unitCents?: number }[]>(q?.lines, []).some((l) => (l.unitCents ?? 0) > 0);
+};
+
+export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: Opciones): Promise<DominioIncorporado> {
   const dominio = texto.trim().toLowerCase().replace(/\.$/, '');
   const ext = extensionDe(dominio);
   if (!ext) throw new DominioTrasladadoError(400, 'dominio_no_valido', 'Solo se admiten dominios .es y .com.');
@@ -83,9 +111,16 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
   }
   const expiraMs = r.expiraMs;
   const ahora = Date.now();
-  if (expiraMs < ahora + MARGEN_CADUCIDAD_DIAS * DAY) {
+  // Un .es con 31 a 45 días no se renueva al trasladarlo: sin renovar, se le facturaría otra vez el año que ha pagado.
+  if (expiraMs < ahora + SIN_RENOVAR_DIAS * DAY && pagoUnAnio(ws.id, dominio)) {
+    throw new DominioTrasladadoError(409, 'sin_renovar', `El cliente ya ha pagado un año de ${dominio} con el traslado y el registrador no lo ha renovado. Renuévalo antes de añadirlo.`);
+  }
+  // Solicitado con margen y gastado por el traslado: contratado desde aquel día, su factura sale hoy y no el año que viene.
+  const contratado = expiraMs < ahora + MARGEN_CADUCIDAD_DIAS * DAY && o.desde !== undefined ? o.desde : ahora;
+  if (expiraMs < contratado + MARGEN_CADUCIDAD_DIAS * DAY || expiraMs < ahora + MINIMO_DIAS * DAY) {
     throw new DominioTrasladadoError(409, 'caducidad_proxima', `${dominio} caduca en ${MARGEN_CADUCIDAD_DIAS} días o menos. Cobra y renueva este año antes de añadirlo.`);
   }
+  const anioCargado = o.conCoste === true && o.desde !== undefined && expiraMs >= o.desde + RENOVADO_DIAS * DAY;
 
   const { registrador } = r;
   const subscription = transaction(() => {
@@ -100,7 +135,7 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
     negocioRun(
       `INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, referencia, expira_at, ns_comprobado_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'hecho', 'EUR', ?, ?, ?, ?, ?)`,
-      newId('dom'), dominio, ws.id, registrador, r.referencia, expiraMs, ahora, ahora, ahora,
+      newId('dom'), dominio, ws.id, registrador, r.referencia, expiraMs, ahora, contratado, ahora,
     );
     retirarDeOtrasCuentas(dominio, ws.id);
     const sub = createSubscription({
@@ -116,11 +151,26 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
       started_at: expiraMs,
       cancelled_at: null,
     });
+    if (contratado !== ahora) negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', contratado, sub.id);
+    if (anioCargado) {
+      // Sin su producto, que compraría otro dominio.
+      createPendingCharge({
+        workspace_id: ws.id,
+        product_id: null,
+        label: `Dominio ${dominio}: año de renovación incluido en el traslado`,
+        kind: 'custom',
+        qty: 1,
+        unit_cents: o.unitCents ?? product.price_cents,
+        tax_rate: product.tax_exempt ? 0 : product.tax_rate,
+        irpf_rate: product.irpf_rate ?? 0,
+        aceptado: 1,
+      });
+    }
     // El vínculo se deduce contando: si no cuadra, el dominio no se renovaría al cobrar.
     if (cuotaDelDominio(ws.id, dominio)?.id !== sub.id) {
       throw new DominioTrasladadoError(409, 'cuotas_sin_cuadrar', `La cuenta tiene cuotas de dominio .${ext} sin su dominio, o al revés. Revísalas antes de añadir ${dominio}.`);
     }
     return sub;
   });
-  return { dominio, registrador, expiraMs, subscription, product };
+  return { dominio, registrador, expiraMs, subscription, product, anioCargado };
 }

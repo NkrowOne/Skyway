@@ -28,8 +28,9 @@ import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
 import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace, yaAvisado } from './db';
 import { direccionDeAviso, direccionesDelCliente, esDelDominio } from './direccionaviso';
+import { MARGEN_TRASLADO_DIAS } from './condicionescorreo';
 import { DnsPropioError } from './dnspropio';
-import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
+import { DominioIncorporado, DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
 import { DatosDominio, EMPRESAS_DOMINIO, EmpresaDominio, NOMBRE_EMPRESA, SinRegistrarError, datosDelDominio } from './empresadominio';
 import { diaMadrid, fechaLargaMadrid, inicioDiaMadrid } from './fechamadrid';
 import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptacionesLegales } from './legal';
@@ -43,8 +44,6 @@ import type { ProductRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
 const DIA = 86_400_000;
-/** 31 días para añadirlo con su cuota y 10 que puede tardar el traslado: con menos, se cobra antes la renovación. */
-export const MARGEN_TRASLADO_DIAS = 41;
 /** Lo que da Dominios.es para aceptar un .es (guía de traslados de Red.es): pasados, lo cancela. */
 const ACEPTAR_DIAS = 10;
 /** Cuándo se da por perdido uno que no ha llegado. */
@@ -95,6 +94,8 @@ interface Fila {
   caduca_ms: number | null;
   /** La hora, según el registrador, de lo último que se ha copiado de su historial a la actividad. */
   historial_hasta: string | null;
+  /** Lo que ha cobrado el registrador por el traslado: con 30 días o menos por delante, incluye renovarlo. */
+  coste_cents: number;
 }
 
 export class TrasladoError extends Error {
@@ -111,7 +112,9 @@ export class TrasladoError extends Error {
 
 export interface PeticionTrasladoEntrada {
   dominio: string;
-  /** Caducidad que indica el cliente, en milisegundos. En un .com la dice el registro. */
+  /** Si caduca en `MARGEN_TRASLADO_DIAS`, según el cliente. Solo se le pregunta en un .es: de un .com lo dice el registro. */
+  caducaPronto?: boolean;
+  /** La fecha, en milisegundos, si la envía una web anterior a esa pregunta. */
   caducaMs?: number;
   codigo?: string;
   /** La cuota anual que ha visto: si ha cambiado, no vale su «sí». */
@@ -412,6 +415,7 @@ async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension,
           title: `Traslado del dominio ${dominio}`,
           terms: getQuoteSettings().transferTerms,
           notesInternal: 'Creado automáticamente desde el Área de clientes. Comprueba en el registro la caducidad y el titular antes de trasladar. Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado.'
+            + (ext === 'es' && conRenovacion ? ' El cliente dice que caduca pronto y paga un año: si al trasladarlo le quedan más de 30 días, Dondominio no lo renueva, y hay que renovarlo antes de añadirlo a la cuenta.' : '')
             + (dnsAparte ? '' : ' Su DNS puede estar en la empresa del dominio: copia antes sus registros a Cloudflare, desactiva DNSSEC allí y cambia los servidores DNS, o la web y el correo pueden dejar de funcionar al trasladarlo.'),
           lines: [lineaTraslado(listProducts(false).filter((p) => p.active), ext, conRenovacion)],
           currency: accountCurrency(ws),
@@ -498,7 +502,7 @@ async function avisarAceptar(f: Fila, ws: WorkspaceRow): Promise<void> {
       { label: 'Fecha límite', value: hasta },
       { label: 'Dominio', value: f.dominio },
       { label: 'Cuota anual', value: `${importe(f.cuota_cents, accountCurrency(ws).toUpperCase())} + IVA` },
-      ...(f.caduca_ms === null ? [] : [{ label: 'Desde', value: new Date(f.caduca_ms).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) }]),
+      { label: 'Desde', value: f.caduca_ms === null ? 'La fecha de caducidad que ya tiene' : new Date(f.caduca_ms).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
     ],
     action: url ? { label: 'Ver el estado del traslado', url } : undefined,
     kind: 'domain_transfer_requested',
@@ -605,7 +609,7 @@ async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise
     porEntregar.delete(f.id);
     auditSystem('domain_transfer_code_sent', entregado(f.dominio, estado), { type: 'workspace', id: ws.id });
     negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE id = ? AND estado = 'en_curso' AND codigo_at IS ?", ahora, f.id, f.codigo_at);
-    if (costeCents !== 0) await avisarCoste(ws, f.dominio, costeCents, `traslado-coste:${f.id}:${ahora}`);
+    if (costeCents !== 0) await anotarCoste(ws, f, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (err) {
     e.enviando = false;
     if (!(err instanceof RegistradorError)) throw err;
@@ -685,14 +689,18 @@ async function conRespuesta(id: string, ws: WorkspaceRow): Promise<TrasladoDeCue
   return vista(fila());
 }
 
-/** El cliente no paga nada por trasladar un .es: si a Nubimio le cobran algo, lo mira una persona. */
-async function avisarCoste(ws: WorkspaceRow, dominio: string, costeCents: number | null, dedupeKey: string): Promise<void> {
+/**
+ * Trasladar un .es no cuesta nada, salvo que le queden 30 días o menos: Dondominio lo renueva y lo cobra (su página
+ * de precios, 26-12-2026). Es quien respondió «No» sin ser así: al llegar se le carga ese año (`incorporarDominio`).
+ */
+async function anotarCoste(ws: WorkspaceRow, f: Fila, costeCents: number | null, dedupeKey: string): Promise<void> {
+  negocioRun('UPDATE traslados_entrada SET coste_cents = coste_cents + ? WHERE id = ?', costeCents ?? 0, f.id);
   await notifyAdmin({
-    subject: `Traslado con coste: ${dominio}`,
+    subject: `Traslado con coste: ${f.dominio}`,
     label: 'Dominio',
     heading: 'Un traslado de entrada ha tenido coste',
-    paragraphs: ['El traslado de un .es no debía costar nada. Revisa en Dondominio lo que se ha cobrado y la caducidad del dominio.'],
-    details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: dominio }, { label: 'Importe', value: costeCents === null ? 'Desconocido' : importe(costeCents, 'EUR') }],
+    paragraphs: ['Dondominio solo cobra el traslado de un .es si le quedan 30 días o menos, y entonces lo renueva. Si al terminar consta un año más, se añade a la próxima factura del cliente. Si no, revisa en Dondominio lo que se ha cobrado.'],
+    details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }, { label: 'Importe', value: costeCents === null ? 'Desconocido' : importe(costeCents, 'EUR') }],
     workspaceId: ws.id,
     dedupeKey,
   });
@@ -718,7 +726,7 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
   try {
     const { costeCents, estado } = await cambiarCodigoEnDondominio(dominio, codigo);
     auditSystem('domain_transfer_code_sent', entregado(dominio, estado), { type: 'workspace', id: ws.id });
-    if (costeCents !== 0) await avisarCoste(ws, dominio, costeCents, `traslado-coste:${f.id}:${ahora}`);
+    if (costeCents !== 0) await anotarCoste(ws, f, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (e) {
     // Sin respuesta puede haberle llegado: si no es así, se le entrega en una pasada.
     sinRespuesta = e instanceof RegistradorError && e.code === 'en_curso';
@@ -739,7 +747,7 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
   return t;
 }
 
-async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, quien: QuienPide, caducaMs: number): Promise<TrasladoDeCuenta> {
+async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, quien: QuienPide, caducaMs: number | null): Promise<TrasladoDeCuenta> {
   const correo = correoDelTitular(ws, dominio, quien.correo);
   if (!correo) throw new TrasladoError(409, 'transfer_holder_email', `El correo del titular no puede ser de ${dominio}. Añade otra dirección de correo en «Mis datos».`);
   let titular: Titular;
@@ -758,7 +766,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   try {
     const { costeCents, referencia } = await trasladarADondominio({ dominio, codigo, titular });
     negocioRun('UPDATE traslados_entrada SET confirmado = 1, referencia = ? WHERE id = ?', referencia, fila.id);
-    if (costeCents !== 0) await avisarCoste(ws, dominio, costeCents, `traslado-coste:${dominio}`);
+    if (costeCents !== 0) await anotarCoste(ws, fila, costeCents, `traslado-coste:${dominio}`);
   } catch (e) {
     // Sin respuesta no se sabe si se pidió, y repetirlo podría pedirlo dos veces: lo comprueba una persona.
     if (e instanceof RegistradorError && e.code === 'en_curso') {
@@ -808,22 +816,25 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   }
   // Se lee ahora, y no lo que se guardó al prepararlo: puede haber cambiado sus servidores DNS.
   const datos = await leerDelRegistro(ws, dominio);
-  const caducaMs = datos.caducaMs ?? p.caducaMs;
-  if (caducaMs === undefined) throw new TrasladoError(400, 'transfer_expiry', 'Introduce la fecha de caducidad.');
-  if (caducaMs < ahora) throw caducado();
+  const caducaMs = datos.caducaMs ?? p.caducaMs ?? null;
+  if (caducaMs !== null && caducaMs < ahora) throw caducado();
   if (datos.desdeMs !== null) throw demasiadoReciente(datos.desdeMs);
-  const conMargen = caducaMs > ahora + MARGEN_TRASLADO_DIAS * DIA;
-  if (ext === 'es' && conMargen && datos.dnsAparte && automatico(ws, dominio)) {
+  const pronto = caducaMs === null ? p.caducaPronto : caducaMs <= ahora + MARGEN_TRASLADO_DIAS * DIA;
+  // Un .com paga siempre el año que suma: no hay nada que preguntar aunque el registro no diga su fecha.
+  if (ext === 'es' && pronto === undefined) throw new TrasladoError(400, 'transfer_expiry', `Indica si el dominio caduca en los próximos ${MARGEN_TRASLADO_DIAS} días.`);
+  if (ext === 'es' && !pronto && datos.dnsAparte && automatico(ws, dominio)) {
     const codigo = (p.codigo ?? '').trim();
     if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te facilite tu proveedor.');
     return automaticamente(ws, dominio, codigo, p.cuotaCents, quien, caducaMs);
   }
-  return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents, datos.dnsAparte);
+  return conPresupuesto(ws, dominio, ext, ext === 'com' || pronto === true, p.cuotaCents, datos.dnsAparte);
 }
 
 // ---------- la pasada periódica ----------
 
-async function terminado(f: Fila, ws: WorkspaceRow, expiraMs: number, cuotaCents: number, moneda: string): Promise<void> {
+async function terminado(f: Fila, ws: WorkspaceRow, { expiraMs, anioCargado }: DominioIncorporado, moneda: string): Promise<void> {
+  const cuota = `${importe(f.cuota_cents, moneda)} + IVA`;
+  const caduca = new Date(expiraMs).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' });
   const { correo } = await direccionDeAviso(ws);
   if (!correo) return;
   await sendBrandMail({
@@ -835,14 +846,16 @@ async function terminado(f: Fila, ws: WorkspaceRow, expiraMs: number, cuotaCents
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       `El dominio ya está en ${brandName()}, a tu nombre. Conserva los servidores DNS que tenía: tu web y tu correo no cambian.`,
-      'La factura de cada año se emite 30 días antes de la caducidad. El dominio se renueva cuando está pagada.',
+      anioCargado
+        ? `Cuando se trasladó le quedaban 30 días o menos, así que el traslado ha incluido su renovación hasta el ${caduca}. Ese año cuesta ${cuota} y va en tu próxima factura. La del siguiente se emite 30 días antes de esa fecha.`
+        : `La factura de cada año se emite 30 días antes de la caducidad${expiraMs < Date.now() + 30 * DIA ? ': la de este año se emite ahora' : ''}. El dominio se renueva cuando está pagada.`,
       // Ha llegado antes de que saliera el correo que lo dice.
       ...(f.quote_id === null && f.avisado !== 'aceptar' ? renovacionYCondiciones() : []),
     ],
     details: [
       { label: 'Dominio', value: f.dominio },
-      { label: 'Caducidad', value: new Date(expiraMs).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
-      { label: 'Cuota anual', value: `${importe(cuotaCents, moneda)} + IVA` },
+      { label: 'Caducidad', value: caduca },
+      { label: 'Cuota anual', value: cuota },
     ],
     kind: 'domain_transferred_in',
     workspaceId: ws.id,
@@ -897,11 +910,11 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
     }
     // Sin la referencia que dio el registrador al pedirlo (`''`), no se sabe si es el suyo: lo añade una persona.
     // El precio que aceptó en el Área, aunque el catálogo haya cambiado mientras tanto.
-    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '' });
+    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '', desde: f.created_at, conCoste: f.coste_cents > 0 });
     marcar(f.id, 'hecho');
     auditSystem('domain_transferred_in', `${f.dominio} (${r.registrador satisfies NombreRegistrador})`, { type: 'workspace', id: ws.id });
     await desactivarRenovacionAutomatica(f.dominio).catch(() => undefined);
-    await terminado(f, ws, r.expiraMs, f.cuota_cents, moneda);
+    await terminado(f, ws, r, moneda);
   } catch (e) {
     // El registrador no contesta al mirar si ha llegado: se vuelve a mirar en la pasada siguiente.
     if (e instanceof RegistradorError && !vencido) return;
