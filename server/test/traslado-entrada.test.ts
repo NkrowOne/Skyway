@@ -43,6 +43,7 @@ const dd = {
   otroCodigo: '' as '' | 'red' | 'no' | 'cuenta',
   /** El estado que da al recibir el código aparte ('': no cambia). */
   trasEntrega: '',
+  historial: [] as { ts: string; title: string; message: string }[],
   /** Lo que ocurre, una vez, mientras contesta por un dominio: su respuesta es la de antes. */
   alMirar: null as (() => Promise<unknown>) | null,
   rdap: null as object | null,
@@ -79,8 +80,9 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
     if (dd.otroCodigo === 'red') throw new TypeError('fetch failed');
     if (dd.trasEntrega && dd.otroCodigo === '') dd.estado = dd.trasEntrega;
     if (dd.otroCodigo === 'cuenta') return responder({ success: false, errorCode: 1100, errorCodeMsg: 'Insufficient balance' });
-    return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, ...(dd.coste === '0.00' ? {} : { billing: { total: dd.coste, currency: 'EUR' } }) } });
+    return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, status: 'transfer-init', ...(dd.coste === '0.00' ? {} : { billing: { total: dd.coste, currency: 'EUR' } }) } });
   }
+  if (orden === 'domain/gethistory') return responder({ success: true, errorCode: 0, responseData: { name: params.domain, history: dd.historial } });
   const d = dd.enCuenta.get(params.domain) ?? (dd.enCamino.has(params.domain) && dd.estado ? { status: 'transfer-init', transferStatus: dd.estado } : undefined);
   const entretanto = dd.alMirar;
   dd.alMirar = null;
@@ -139,7 +141,7 @@ afterAll(async () => {
   closeDb();
 });
 beforeEach(() => {
-  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', trasEntrega: '', alMirar: null });
+  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', trasEntrega: '', historial: [], alMirar: null });
   falso.ns = CF;
   negocioRun('DELETE FROM traslados_preparados');
   dd.enCuenta.clear();
@@ -376,8 +378,27 @@ describe('qué ha sido del código', () => {
     dd.estado = 'pending-auth';
     await trasladosEntradaTick(Date.now() + 5 * MIN, true);
     expect(entregas('aparte.es')).toHaveLength(1);
-    expect(listAudit({ limit: 100 }).filter((a) => a.action === 'domain_transfer_code_sent' && a.detail === 'aparte.es')).toHaveLength(1);
+    expect(listAudit({ limit: 100 }).filter((a) => a.action === 'domain_transfer_code_sent' && a.detail === 'aparte.es: Dondominio contesta «transfer-init»')).toHaveLength(1);
     for (const x of [r.raw, JSON.stringify([filas('aparte.es'), falso.correos, falso.avisos, listAudit({ limit: 100 })])]) expect(x).not.toContain(CODIGO);
+  });
+
+  it('lo que anota Dondominio queda en la actividad, una vez y sin el código ni direcciones', async () => {
+    const c = cuenta();
+    dd.estado = 'pending-auth';
+    const linea = (hora: string, message: string) => ({ ts: `2026-12-26 ${hora}`, title: 'Transferencia', ip: '1.1.1.1', user: 'nubimio', message });
+    dd.historial = [linea('20:41:00', `El AuthCode "${CODIGO}" de anotado.es no es correcto.`), linea('20:40:00', 'Solicitada por ana@cliente.test el 26/12')];
+    await pedir(c, 'anotado.es');
+    const copiado = () => listAudit({ limit: 100 }).filter((a) => a.detail?.startsWith('anotado.es (historial')).map((a) => a.detail).sort();
+    const primeras = [
+      'anotado.es (historial, 2026-12-26 20:40:00): Transferencia: Solicitada por ··· el ···',
+      'anotado.es (historial, 2026-12-26 20:41:00): Transferencia: El AuthCode "···" de anotado.es no es correcto.',
+    ];
+    expect(copiado()).toEqual(primeras);
+    dd.historial.unshift(linea('20:50:00', 'Pendiente de authcode'));
+    await trasladosEntradaTick(Date.now() + 5 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 7 * MIN, true);
+    expect(copiado()).toEqual([...primeras, 'anotado.es (historial, 2026-12-26 20:50:00): Transferencia: Pendiente de authcode']);
+    expect(JSON.stringify(listAudit({ limit: 100 }))).not.toContain(CODIGO);
   });
 
   it('si lo pide más tarde o falla la red, se entrega en una pasada; a la media hora se olvida', async () => {
