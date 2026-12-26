@@ -910,7 +910,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
     }
     // Sin la referencia que dio el registrador al pedirlo (`''`), no se sabe si es el suyo: lo añade una persona.
     // El precio que aceptó en el Área, aunque el catálogo haya cambiado mientras tanto.
-    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '', desde: f.created_at, conCoste: f.coste_cents > 0 });
+    const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '' });
     marcar(f.id, 'hecho');
     auditSystem('domain_transferred_in', `${f.dominio} (${r.registrador satisfies NombreRegistrador})`, { type: 'workspace', id: ws.id });
     await desactivarRenovacionAutomatica(f.dominio).catch(() => undefined);

@@ -21,9 +21,11 @@ import { renovacionDominioTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listProducts, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
-import { getQuote, getQuoteSettings } from '../src/quotes';
+import { lineaTraslado } from '../src/captacioncircuito';
+import { createQuote, getQuote, getQuoteSettings } from '../src/quotes';
+import { customerFromWorkspace } from '../src/routes/launch';
 import { guardarAjustesRegistrador, sinDatosReservados } from '../src/registrador';
 import { facturaDeRenovacion, renovacionesDominioTick } from '../src/renovaciones';
 import { esFacturaSoloDeDominio } from '../src/cuotadominio';
@@ -707,6 +709,41 @@ describe('«¿Caduca en los próximos 45 días?»', () => {
     expect((await anadir()).json().code).toBe('sin_renovar');
     dd.enCuenta.set('pagado.es', { status: 'active', tsExpir: fecha(400) });
     expect((await anadir()).statusCode).toBe(201);
+  });
+
+  it('tampoco si lo pagó con un presupuesto que no dice el dominio (correo y traslado): vale para uno solo', async () => {
+    const c = cuenta();
+    const anadir = async (dominio: string, quedan: number) => {
+      dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(quedan) });
+      const r = await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio } });
+      return r.statusCode === 201 ? 'añadido' : r.json().code;
+    };
+    // El que ya tenía no lo pagó ese presupuesto.
+    expect(await anadir('primero.es', 200)).toBe('añadido');
+    negocioRun('UPDATE registros_dominio SET created_at = created_at - 1000 WHERE dominio = ?', 'primero.es');
+    const q = createQuote({ ...customerFromWorkspace(c.ws), title: 'Correo profesional', lines: [lineaTraslado(listProducts(false), 'es', true)], currency: 'EUR' }, 'Prueba');
+    expect(await anadir('borrador.es', 200)).toBe('añadido');
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.now() + 1, q.id);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await anadir('correo.es', 35)).toBe('sin_renovar');
+    // Lo que se pide desde el Área se sabe si se ha pagado: no lo retiene el presupuesto de otro.
+    await pedir(c, 'aparte.es', no);
+    await llega('aparte.es', 5, 200);
+    expect(filas('aparte.es')[0].estado).toBe('hecho');
+    expect(await anadir('correo.es', 400)).toBe('añadido');
+    expect(await anadir('segundo.es', 200)).toBe('añadido');
+  });
+
+  it('si lo añade una persona, el año renovado al trasladar se factura igual', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    dd.coste = '6.95';
+    await pedir(c, 'amano.es', no);
+    dd.enCuenta.set('amano.es', { status: 'active', tsExpir: fecha(380) });
+    expect((await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio: 'amano.es' } })).statusCode).toBe(201);
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200 }]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
   });
 
   it('las condiciones dicen lo mismo, también si se guardaron con el límite anterior', () => {

@@ -12,13 +12,15 @@
  * año que paga Nubimio al trasladar un .com se cobra antes, aparte.
  */
 import { cuotaDelDominio } from './cuotadominio';
-import { createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
+import { createSubscription, listProducts, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { cuentaConContrato } from './legal';
+import { LINEA_TRASLADO } from './nombrescatalogo';
 import { MOTIVO_SIN_CONTRATO, productoDominio } from './provision';
+import { QuoteRow, acceptedContent, getQuote } from './quotes';
 import { NombreRegistrador, RegistradorError, buscarEnRegistradores, extensionDe } from './registrador';
 import type { ProductRow, SubscriptionRow, WorkspaceRow } from './types';
-import { id as newId, safeParse } from './util';
+import { id as newId } from './util';
 
 const DAY = 86_400_000;
 /**
@@ -53,27 +55,42 @@ export interface DominioIncorporado {
   anioCargado: boolean;
 }
 
-interface Opciones {
-  unitCents?: number;
-  moneda: string;
-  referencia?: string | null;
-  /** Cuándo lo solicitó, si no es ahora: la cuota está contratada desde ese día. */
-  desde?: number;
-  /** El registrador cobró por trasladarlo: quedaban 30 días o menos y lo ha renovado. Ese año lo paga el cliente. */
-  conCoste?: boolean;
+/**
+ * ¿Pagó ya un año de este dominio con el presupuesto de su traslado? El del Área de clientes dice cuál es. Los
+ * demás (correo y traslado) solo dicen la terminación: cada uno paga el primer dominio que se añade después de aceptarlo.
+ */
+function pagoUnAnio(workspaceId: string, dominio: string, ext: string): boolean {
+  const lineas = (q: QuoteRow) => acceptedContent(q).lines.filter((l) => l.label.startsWith(LINEA_TRASLADO));
+  const suyo = negocioGet<{ quote_id: string | null }>('SELECT quote_id FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', workspaceId, dominio);
+  if (suyo) {
+    const q = suyo.quote_id ? getQuote(suyo.quote_id) : undefined;
+    return q?.status === 'accepted' && lineas(q).some((l) => l.unitCents > 0);
+  }
+  const anadidos = negocioAll<{ created_at: number }>(
+    `SELECT d.created_at FROM registros_dominio d
+      WHERE d.workspace_id = ? AND d.alta_id IS NULL AND d.estado = 'hecho' AND d.dominio LIKE ?
+        AND NOT EXISTS (SELECT 1 FROM traslados_entrada t WHERE t.workspace_id = d.workspace_id AND t.dominio = d.dominio)
+      ORDER BY d.created_at`,
+    workspaceId, `%.${ext}`,
+  );
+  const aceptados = negocioAll<QuoteRow>(
+    `SELECT * FROM quotes q WHERE q.workspace_id = ? AND q.status = 'accepted'
+        AND NOT EXISTS (SELECT 1 FROM traslados_entrada t WHERE t.quote_id = q.id) ORDER BY q.accepted_at`,
+    workspaceId,
+  );
+  for (const q of aceptados) {
+    for (const l of lineas(q).filter((x) => (/\.(es|com)\b/i.exec(x.label)?.[1].toLowerCase() ?? ext) === ext)) {
+      for (let i = 0; i < l.qty; i++) {
+        const ya = anadidos.findIndex((d) => d.created_at >= (q.accepted_at ?? 0));
+        if (ya >= 0) anadidos.splice(ya, 1);
+        else if (l.unitCents > 0) return true;
+      }
+    }
+  }
+  return false;
 }
 
-/** ¿Pagó un año con el presupuesto de su traslado? */
-const pagoUnAnio = (workspaceId: string, dominio: string): boolean => {
-  const q = negocioGet<{ lines: string }>(
-    `SELECT q.lines FROM traslados_entrada t JOIN quotes q ON q.id = t.quote_id
-      WHERE t.workspace_id = ? AND t.dominio = ? AND t.estado = 'presupuesto' AND q.status = 'accepted' ORDER BY t.created_at DESC LIMIT 1`,
-    workspaceId, dominio,
-  );
-  return safeParse<{ unitCents?: number }[]>(q?.lines, []).some((l) => (l.unitCents ?? 0) > 0);
-};
-
-export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: Opciones): Promise<DominioIncorporado> {
+export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string; referencia?: string | null }): Promise<DominioIncorporado> {
   const dominio = texto.trim().toLowerCase().replace(/\.$/, '');
   const ext = extensionDe(dominio);
   if (!ext) throw new DominioTrasladadoError(400, 'dominio_no_valido', 'Solo se admiten dominios .es y .com.');
@@ -112,15 +129,18 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: Opci
   const expiraMs = r.expiraMs;
   const ahora = Date.now();
   // Un .es con 31 a 45 días no se renueva al trasladarlo: sin renovar, se le facturaría otra vez el año que ha pagado.
-  if (expiraMs < ahora + SIN_RENOVAR_DIAS * DAY && pagoUnAnio(ws.id, dominio)) {
+  if (expiraMs < ahora + SIN_RENOVAR_DIAS * DAY && pagoUnAnio(ws.id, dominio, ext)) {
     throw new DominioTrasladadoError(409, 'sin_renovar', `El cliente ya ha pagado un año de ${dominio} con el traslado y el registrador no lo ha renovado. Renuévalo antes de añadirlo.`);
   }
+  // El que ha solicitado en el Área de clientes, lo añada la pasada periódica o una persona.
+  const suyo = negocioGet<{ created_at: number; coste_cents: number }>("SELECT created_at, coste_cents FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado = 'en_curso'", ws.id, dominio);
   // Solicitado con margen y gastado por el traslado: contratado desde aquel día, su factura sale hoy y no el año que viene.
-  const contratado = expiraMs < ahora + MARGEN_CADUCIDAD_DIAS * DAY && o.desde !== undefined ? o.desde : ahora;
+  const contratado = suyo && expiraMs < ahora + MARGEN_CADUCIDAD_DIAS * DAY ? suyo.created_at : ahora;
   if (expiraMs < contratado + MARGEN_CADUCIDAD_DIAS * DAY || expiraMs < ahora + MINIMO_DIAS * DAY) {
     throw new DominioTrasladadoError(409, 'caducidad_proxima', `${dominio} caduca en ${MARGEN_CADUCIDAD_DIAS} días o menos. Cobra y renueva este año antes de añadirlo.`);
   }
-  const anioCargado = o.conCoste === true && o.desde !== undefined && expiraMs >= o.desde + RENOVADO_DIAS * DAY;
+  // El registrador cobró por trasladarlo (le quedaban 30 días o menos) y lo ha renovado: ese año lo paga el cliente.
+  const anioCargado = !!suyo && suyo.coste_cents > 0 && expiraMs >= suyo.created_at + RENOVADO_DIAS * DAY;
 
   const { registrador } = r;
   const subscription = transaction(() => {
