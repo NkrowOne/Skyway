@@ -4823,13 +4823,28 @@ seguir: repetir no duplica nada.
   de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
   cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
   plazo. La espera no cuenta como retraso.
+- **Maqueta del alta** (`POST /api/altas-web/:id/maqueta` `{ slug }`, panel o token de
+  administración): un presupuesto aceptado ya no se edita, así que la maqueta que falta o
+  está mal se asigna en la ficha mientras la web no esté publicada. Solo vale una
+  maqueta publicada del proyecto «Maquetas» (`maqueta-<slug>`, web estática) que no sea
+  la de un alta o la de un presupuesto vivo de otra cuenta. Borra la
+  revisión (hay que revisar la nueva), retira lo que se copió a medias, queda en el
+  historial y en la auditoría con quién lo hizo, y continúa sola un alta parada por la
+  maqueta. Sin maqueta, el aviso del cobro y el de las 24 horas lo dicen. La ficha da
+  `faltaMaqueta`, `puedeAsignarMaqueta`, `propuestaSlug` y `maquetas`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
   host de la sesión JMAP), y solo si eligen una de las opciones propuestas.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
-  del dominio propio empieza su propia cuenta.
+  del dominio propio empieza su propia cuenta. Un alta parada así continúa sin
+  intervención cuando el cliente vuelve: su página enseña las mismas opciones
+  y lo que haga (en la web, por correo o por WhatsApp) la reanuda. También
+  continúa si añade sus registros en su proveedor o completa sus datos en su
+  perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe
+  otra vez y le da otros 14 días. El dominio no se compra con la cuenta suspendida ni con
+  la factura del coste adicional anulada, devuelta o rectificada.
 - **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.
@@ -4857,7 +4872,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/maqueta|revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 

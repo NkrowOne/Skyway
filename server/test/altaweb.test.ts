@@ -140,6 +140,7 @@ import {
   insertApiToken,
   insertGestionKey,
   insertPortalKey,
+  listAudit,
   listWorkspaceAlerts,
   negocioAll,
   negocioRun,
@@ -1450,6 +1451,39 @@ describe('«Solo correo»', () => {
     return (await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).json.alta;
   }
 
+  it('con la cuenta suspendida no se compra el dominio, aunque el cliente lo elija', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Bazar Suspendido' });
+    const a = altaDe(quoteId);
+    const nombre = JSON.parse(a.opciones)[0].dominio;
+    negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", a.workspace_id);
+    await call('POST', `/api/portal/altas/${tokenDe(email)}/elegir`, portal, { dominio: nombre });
+    expect(altaDe(quoteId)).toMatchObject({ registrador: null });
+    expect(altaDe(quoteId).ultimo_error).toContain('La cuenta está suspendida');
+    negocioRun("UPDATE workspaces SET status = 'active' WHERE id = ?", a.workspace_id);
+    await altasTick(Date.now() + 24 * 60 * 60_000);
+    expect(altaDe(quoteId).registrador).toBeTruthy();
+  });
+
+  it('parada por tardar: si el cliente añade el registro en su proveedor, continúa sola', async () => {
+    const { quoteId, email } = await contratarCorreo(1);
+    const d = 'rezagada-propio.es';
+    const token = tokenDe(email);
+    mw.requireOwnership = true;
+    mw.dnsDelDominio.set(d, {});
+    expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).status).toBe(200);
+    mw.requireOwnership = false;
+    const t0 = Date.now() - 20 * DIA;
+    negocioRun('UPDATE altas_web SET created_at = ?, fase_at = ?, recordatorio_at = ?, recordatorios = 2, siguiente_at = NULL WHERE id = ?', t0, t0, t0, altaDe(quoteId).id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // Sin cambios en su dominio, sigue detenida.
+    await altasTick(Date.now() + 1000);
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    mw.dnsDelDominio.set(d, { txt: true });
+    await altasTick(Date.now() + 7 * 60 * 60_000);
+    expect(altaDe(quoteId).estado).toBe('esperando_dns');
+  });
+
   it('tras el cobro pide el dominio, crea los buzones, da los registros y termina, sin web y sin tocar su DNS', async () => {
     const { quoteId, email } = await contratarCorreo(2);
     expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
@@ -1719,6 +1753,21 @@ describe('«Solo correo»', () => {
       expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.localPart).sort()).toEqual(['ana', 'info', 'luis']);
       const correo = correosA(email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
       expect((correo.html.match(/\/conectar\//g) ?? []).length).toBeGreaterThanOrEqual(3);
+    });
+
+    it('si el alta había parado por tardar, al pagar los que faltan continúa sin recordarle nada', async () => {
+      const d = 'tardeypaga.es';
+      const { quoteId, email } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, d);
+      await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      const a = altaDe(quoteId);
+      negocioRun("UPDATE altas_web SET estado = 'atencion', ultimo_error = ? WHERE id = ?", 'El cliente no ha contratado los buzones que le faltan ni ha elegido con cuáles seguir en 14 días.', a.id);
+      await pagar(a.buzones_quote_id!);
+      expect(altaDe(quoteId)).toMatchObject({ fase: 'cambiar', buzones_max: 2 });
+      expect(altaDe(quoteId).estado).not.toBe('atencion');
+      const { negocioGet } = await import('../src/db');
+      expect(negocioGet("SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'recordatorio'", a.id)).toBeUndefined();
     });
 
     it('prefiere seguir con el contratado: se retira el presupuesto y el alta continúa', async () => {
@@ -1991,6 +2040,42 @@ describe('recordatorios y respuestas por correo', () => {
     expect(recordatorios()).toBe(2);
   });
 
+  it('el cliente que vuelve tarde ve sus opciones y elige sin que nadie tenga que reanudar nada', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Mercería Rezagada' });
+    const a = altaDe(quoteId);
+    const token = tokenDe(email);
+    const t0 = Date.now() - 20 * DIA;
+    negocioRun('UPDATE altas_web SET created_at = ?, fase_at = ?, recordatorio_at = ?, recordatorios = 2 WHERE id = ?', t0, t0, t0, a.id);
+    await altasTick(Date.now());
+    expect(getAlta(a.id)!.estado).toBe('atencion');
+    // Abrir la página no reanuda nada: solo enseña lo que puede hacer.
+    expect(await verAlta(token)).toMatchObject({ estado: 'esperando_dominio', puedeElegir: true });
+    expect(getAlta(a.id)!.estado).toBe('atencion');
+    const antes = correosA(email).length;
+    const r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: JSON.parse(a.opciones)[0].dominio });
+    expect(r.status).toBe(200);
+    expect(getAlta(a.id)!.estado).not.toBe('atencion');
+    expect(correosA(email).slice(antes).filter((c) => c.subject.startsWith('Recordatorio:'))).toHaveLength(0);
+  });
+
+  it('«Reintentar» a un cliente que no contestó le escribe otra vez y le da otros 14 días', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Ferretería Tardona' });
+    const a = altaDe(quoteId);
+    const t0 = Date.now() - 20 * DIA;
+    negocioRun('UPDATE altas_web SET created_at = ?, fase_at = ?, recordatorio_at = ?, recordatorios = 2 WHERE id = ?', t0, t0, t0, a.id);
+    await altasTick(Date.now());
+    expect(getAlta(a.id)!.estado).toBe('atencion');
+    const antes = correosA(email).length;
+    expect((await call('POST', `/api/altas-web/${a.id}/reintentar`, admin, {})).status).toBe(200);
+    expect(getAlta(a.id)).toMatchObject({ estado: 'esperando_dominio', recordatorios: 0 });
+    const nuevos = correosA(email).slice(antes);
+    expect(nuevos).toHaveLength(1);
+    expect(nuevos[0].subject).toMatch(/^Recordatorio:/);
+    // La pasada siguiente no la devuelve a «atención».
+    await altasTick(Date.now() + 1000);
+    expect(getAlta(a.id)!.estado).toBe('esperando_dominio');
+  });
+
   it('el número que responde el cliente elige; otro remitente no cuenta', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Peluquería Marta' });
     const a = altaDe(quoteId);
@@ -2257,6 +2342,88 @@ describe('revisión completa antes de publicar', () => {
     expect((await confirmarAviso(token)).status).toBe(200);
     await enHoras(3);
     expect(altaDe(quoteId).estado, altaDe(quoteId).ultimo_error ?? '').toBe('hecho');
+  });
+
+  /** Otra maqueta publicada, copia de la primera: cada negocio tiene la suya. */
+  async function crearMaqueta(slug: string, fuera = false): Promise<string> {
+    // La del proyecto «Maquetas»; `fuera` la pone en otro proyecto, como la de un cliente.
+    const proyecto = fuera ? createProject(`Otra web ${slug}`, `otra-${slug}`) : getProject(getService(maquetaId)!.project_id)!;
+    const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: [`${slug}.propuestas.example.com`] };
+    const id = createService(proyecto.id, `maqueta-${slug}`, `maqueta-${slug}`, 'image', cfg).id;
+    for (const f of (await listarSitio(maquetaId)).files) await escribirArchivo(id, f.path, await leerArchivo(maquetaId, f.path, MAX_BYTES_SITIO), { bytesSitio: MAX_BYTES_SITIO });
+    return id;
+  }
+  const asignar = (id: string, slug: string) => call('POST', `/api/altas-web/${id}/maqueta`, admin, { slug });
+  const ficha = async (id: string) => (await call('GET', `/api/altas-web/${id}`, admin)).json.alta;
+
+  it('solo admite maquetas del proyecto «Maquetas» y nunca la de un presupuesto vivo de otra cuenta', async () => {
+    const { quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Frutería Sola', maqueta: null, sinRevisar: true });
+    const id = altaDe(quoteId).id;
+    await crearMaqueta('fuera-del-proyecto', true);
+    expect((await asignar(id, 'fuera-del-proyecto')).json.code).toBe('maqueta_no_encontrada');
+    await crearMaqueta('propuesta-ajena');
+    const otra = await contratarYCobrar({ conDominio: false, negocio: 'Otro Negocio', maqueta: null, sinRevisar: true });
+    negocioRun("UPDATE quotes SET propuesta_slug = 'propuesta-ajena', status = 'sent' WHERE id = ?", otra.quoteId);
+    expect((await asignar(id, 'propuesta-ajena')).json.code).toBe('maqueta_de_otra_cuenta');
+    expect((await ficha(id)).maquetas).not.toContain('propuesta-ajena');
+    expect((await ficha(id)).maquetas).not.toContain('fuera-del-proyecto');
+  });
+
+  it('sin maqueta: se avisa, se asigna en la ficha y el alta continúa hasta publicar', async () => {
+    await contratarYCobrar({ conDominio: false, negocio: 'Otra Panadería' });
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Maqueta', maqueta: null, sinRevisar: true });
+    await vi.waitFor(() => expect(conAsunto(/Sin Maqueta: falta la maqueta/).length).toBeGreaterThan(0));
+    const token = tokenDe(email);
+    dns.ok.add('faltamaqueta.es');
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'faltamaqueta.es' })).status).toBe(200);
+    await enHoras(1);
+    let a = altaDe(quoteId);
+    expect(a.estado).toBe('atencion');
+    expect(await ficha(a.id)).toMatchObject({ faltaMaqueta: true, puedeAsignarMaqueta: true, propuestaSlug: null });
+    expect((await revisarAlta(a.id)).json.code).toBe('sin_maqueta');
+
+    await crearMaqueta('sin-maqueta');
+    expect((await ficha(a.id)).maquetas).toContain('sin-maqueta');
+    expect((await asignar(a.id, 'Mal Nombre')).status).toBe(400);
+    expect((await asignar(a.id, 'no-existe')).json.code).toBe('maqueta_no_encontrada');
+    // La de otro cliente no puede acabar en su dominio.
+    expect((await ficha(a.id)).maquetas).not.toContain('panaderia-ruiz');
+    expect((await asignar(a.id, 'panaderia-ruiz')).json.code).toBe('maqueta_de_otra_cuenta');
+
+    const r = await asignar(a.id, 'sin-maqueta');
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ faltaMaqueta: false, propuestaSlug: 'sin-maqueta', esperaRevision: true });
+    expect(r.json.alta.estado).not.toBe('atencion');
+    expect(r.json.alta.eventos.map((e: Json) => e.mensaje)).toContainEqual(expect.stringMatching(/Maqueta «sin-maqueta» asignada por .+@/));
+    expect(listAudit({ limit: 20 }).map((x) => x.action)).toContain('alta_web_maqueta');
+    await vi.waitFor(() => expect(conAsunto(/Sin Maqueta: revisar la web/)).toHaveLength(1));
+
+    expect((await confirmarAviso(token)).status).toBe(200);
+    expect((await revisarAlta(a.id)).status).toBe(200);
+    await enHoras(2);
+    a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect((await asignar(a.id, 'sin-maqueta')).json.code).toBe('alta_cerrada');
+  });
+
+  it('cambiar la maqueta anula la revisión y retira lo que se copió a medias', async () => {
+    const { quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Cambio De Maqueta', sinRevisar: false });
+    let a = altaDe(quoteId);
+    expect(a.revisada_at).toBeTruthy();
+    await crearMaqueta('cambio-de-maqueta');
+    // Un corte dejó la web creada con archivos de la anterior, sin publicar.
+    const proyecto = createProject('A medias', 'a-medias');
+    const medias = createService(proyecto.id, 'web-a-medias', 'web-a-medias', 'image', { image: 'nginx:stable-alpine', port: 80, staticSite: {} } as ImageConfig).id;
+    await escribirArchivo(medias, 'sobra.html', Buffer.from('<!DOCTYPE html><p>de la anterior</p>'), { bytesSitio: MAX_BYTES_SITIO });
+    negocioRun('UPDATE altas_web SET servicio_id = ? WHERE id = ?', medias, a.id);
+
+    const r = await asignar(a.id, 'cambio-de-maqueta');
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ propuestaSlug: 'cambio-de-maqueta', esperaRevision: true, revisadaAt: null });
+    expect((await listarSitio(medias)).files).toHaveLength(0);
+    await vi.waitFor(() => expect(conAsunto(/Cambio De Maqueta: revisar otra vez/)).toHaveLength(1));
+    a = altaDe(quoteId);
+    expect(a.web_at).toBeNull();
   });
 
   it('si la maqueta cambia después de revisarla, hay que revisarla otra vez', async () => {

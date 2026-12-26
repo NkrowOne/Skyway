@@ -211,6 +211,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/altas-web/:id',
   'POST /api/altas-web/:id/reintentar',
   'POST /api/altas-web/:id/revisada',
+  'POST /api/altas-web/:id/maqueta',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
   'POST /api/altas-web/:id/primeros-pasos',

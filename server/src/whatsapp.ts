@@ -23,7 +23,7 @@
  */
 import crypto from 'crypto';
 import { z } from 'zod';
-import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
+import { AltaError, AltaRow, comoLaVeElCliente, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { pedirAmpliacion } from './ampliaciones';
 import { auditSystem } from './audit';
 import { fireAlert } from './alerts';
@@ -623,6 +623,7 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
   const altas = listAltas({ workspaceId: ws.id })
     .filter((a) => a.estado !== 'cancelada')
     .slice(0, 10)
+    .map(comoLaVeElCliente)
     .map((a) => {
       const puedeElegir = a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio;
       return {
@@ -806,7 +807,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       return `¿Te envío el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
     }
     case 'elegir_dominio': {
-      const a = altaDeCuenta(ws, String(params.altaId));
+      const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       const opcion = opcionesDe(a).find((o) => o.dominio === params.dominio);
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
@@ -815,7 +816,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
         : `¿Elegimos ${opcion.dominio} para tu web y tu correo? El dominio quedará registrado a tu nombre.`;
     }
     case 'dominio_propio': {
-      const a = altaDeCuenta(ws, String(params.altaId));
+      const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
       return `¿Usamos ${String(params.dominio)}, el dominio que ya tienes? Después te explicaremos qué registros DNS debes configurar.`;
     }

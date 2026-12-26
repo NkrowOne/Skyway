@@ -430,6 +430,7 @@ describe('lista cerrada', () => {
 
   it('la revisión completa de un alta se marca desde el panel', async () => {
     expect(RUTAS_GESTION.has('POST /api/altas-web/:id/revisada')).toBe(true);
+    expect(RUTAS_GESTION.has('POST /api/altas-web/:id/maqueta')).toBe(true);
     // Pasa la lista y llega al manejador: lo que falta es el alta, no el permiso.
     const r = await call('POST', '/api/altas-web/no-existe/revisada', gestion(), {});
     expect(r.json.code).toBe('not_found');
