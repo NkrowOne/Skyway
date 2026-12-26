@@ -230,8 +230,9 @@ function registrar(fila: {
       fila.error ? sinSecretos(fila.error).slice(0, 500) : null,
       fila.messageId ? fila.messageId.slice(0, 300) : null,
       fila.operacionHash ?? null,
-      // El certificado de supresión no deja copia: lo de esa persona se acaba de borrar.
-      fila.texto && fila.kind !== 'legal_supresion' ? copiaDeCorreo(fila.texto) : null,
+      // Sin copia el certificado de supresión (lo de esa persona se acaba de borrar) ni los avisos a la
+      // administración: llevan datos de quien escribe, sin cuenta con la que suprimirlos, y ya llegan a su buzón.
+      fila.texto && fila.kind !== 'legal_supresion' && fila.kind !== 'admin_notice' ? copiaDeCorreo(fila.texto) : null,
     );
   } catch {
     /* el registro nunca debe romper el envío */

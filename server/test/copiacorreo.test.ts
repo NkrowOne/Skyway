@@ -7,6 +7,13 @@ describe('copia del texto de un correo', () => {
     expect(copiaDeCorreo(t)).toBe(t);
   });
 
+  it('tapa lo que sigue a una ruta con enlace secreto y no se bloquea', () => {
+    expect(copiaDeCorreo('https://nubimio.com/presupuesto/abc-def')).toBe('https://nubimio.com/presupuesto/[oculto]');
+    const t0 = Date.now();
+    copiaDeCorreo(`https://${'.'.repeat(2_000_000)}a`);
+    expect(Date.now() - t0).toBeLessThan(1_500);
+  });
+
   it('no guarda lo que abre una cuenta', () => {
     const casos: [string, string][] = [
       ['Acceder: https://nubimio.com/clientes/acceso?t=Zm9vYmFyMTIzNDU2', 'Zm9v'],

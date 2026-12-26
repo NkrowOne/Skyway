@@ -14,18 +14,21 @@ const esSecreto = (s: string): boolean =>
 
 /** El sitio y la página se ven; los parámetros, el ancla y los identificadores, no. */
 function taparEnlace(url: string): string {
-  const final = /[.,;:)»]+$/.exec(url)?.[0] ?? '';
+  const final = /(?<![.,;:)»])[.,;:)»]+$/.exec(url)?.[0] ?? '';
   const limpia = url.slice(0, url.length - final.length);
   const corte = limpia.search(/[?#]/);
   const base = corte < 0 ? limpia : limpia.slice(0, corte);
   const [esquema, resto] = base.split('://');
-  const tramos = resto.split('/').map((t, i) => (i === 0 ? t.replace(/^[^@]*@/, '') : esSecreto(t) ? '[oculto]' : t));
+  const partes = resto.split('/');
+  // Lo que sigue a estas tres rutas es un enlace secreto, tenga la forma que tenga.
+  const tramos = partes.map((t, i) => (i === 0 ? t.slice(t.lastIndexOf('@') + 1) : t && (esSecreto(t) || /^(?:presupuesto|dominio|conectar)$/.test(partes[i - 1])) ? '[oculto]' : t));
   return `${esquema}://${tramos.join('/')}${corte < 0 ? '' : `${limpia[corte]}[oculto]`}${final}`;
 }
 
 export function copiaDeCorreo(texto: string): string {
-  return taparClaves(texto)
-    .replace(/\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s<>"«]+/gi, taparEnlace)
+  // Se recorta antes de buscar nada: ninguna expresión recorre una entrada de megas.
+  return taparClaves(texto.slice(0, MAX_COPIA))
+    .replace(/(?<![a-z\d+.-])[a-z][a-z\d+.-]{1,20}:\/\/[^\s<>"«]+/gi, taparEnlace)
     // «Código: ABC123», «Contraseña: lo que sea». El código de cliente no abre nada.
     .replace(/^([^\n:]{0,60}?(?<!\p{L})(?:c[oó]digo|contrase[ñn]a|clave|pin)(?!\p{L})(?![ \t]+de[ \t]+cliente)[^\n:]{0,40}:[ \t]*)(?![a-z]+:\/\/)\S.*$/gimu, '$1[oculto]')
     // «Tu contraseña es girasol».

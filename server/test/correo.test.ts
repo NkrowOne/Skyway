@@ -392,6 +392,14 @@ describe('envío por SMTP y registro', () => {
     expect((await call('GET', '/api/mail/log/ml_no_existe', admin())).status).toBe(404);
   });
 
+  it('no guarda los avisos a la administración y un token no lee el texto', async () => {
+    await deliverMail({ ...mensaje, subject: 'Aviso copia', text: 'Nombre y teléfono de quien escribe' }, { kind: 'admin_notice' });
+    const fila = (await call('GET', '/api/mail/log?limit=1', admin())).json.items[0];
+    expect(fila.hasText).toBe(false);
+    const token = (await call('POST', '/api/tokens', admin(), { name: 'agente' })).json.token as string;
+    expect((await call('GET', `/api/mail/log/${fila.id}`, { authorization: `Bearer ${token}` })).status).toBe(403);
+  });
+
   it('el motivo de un fallo se lee en español y el original se conserva', async () => {
     const original = "No se ha podido entregar al servidor SMTP: Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.";
     const ws = createWorkspaceRow('Cliente Sin Buzón');
