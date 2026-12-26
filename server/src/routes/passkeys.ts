@@ -180,10 +180,10 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
           supportedAlgorithmIDs: ALGORITMOS,
         });
       } catch (err: any) {
-        return reply.code(400).send({ error: `No se pudo verificar la passkey: ${err?.message ?? 'error'}` });
+        return reply.code(400).send({ error: `No se pudo verificar la llave de acceso: ${err?.message ?? 'error'}` });
       }
       if (!verification.verified || !verification.registrationInfo) {
-        return reply.code(400).send({ error: 'La verificación de la passkey falló' });
+        return reply.code(400).send({ error: 'La verificación de la llave de acceso falló' });
       }
       const info = verification.registrationInfo;
       // Desde SimpleWebAuthn 11 el id llega ya en base64url sin relleno (lo que
@@ -208,7 +208,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
         // `credential_id` es UNIQUE: la misma llave ya registrada (por este u otro
         // usuario) daba un 500 opaco en vez de explicar qué pasa.
         if ((err as { code?: unknown })?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-          return reply.code(409).send({ error: 'Esta passkey ya está registrada en Skyway' });
+          return reply.code(409).send({ error: 'Esta llave de acceso ya está registrada en Skyway' });
         }
         throw err;
       }
@@ -222,7 +222,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
     secured.delete('/api/auth/passkeys/:id', { preHandler: requireSession }, async (req, reply) => {
       const user = currentUser(req)!;
       const { id } = req.params as { id: string };
-      if (!deletePasskey(id, user.id)) return reply.code(404).send({ error: 'Passkey no encontrada' });
+      if (!deletePasskey(id, user.id)) return reply.code(404).send({ error: 'Llave de acceso no encontrada' });
       audit(req, 'passkey_deleted', { type: 'passkey', id });
       return { ok: true };
     });
@@ -263,7 +263,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
     if (!passkey) {
       recordLoginFailure(req.ip);
       audit(req, 'login_failed', { type: 'passkey', id: response?.id ?? '?' });
-      return reply.code(401).send({ error: 'Passkey no reconocida' });
+      return reply.code(401).send({ error: 'Llave de acceso no reconocida' });
     }
     // Columna JSON almacenada: una fila corrupta no debe tumbar el login con un 500.
     const transports = safeParse<string[]>(passkey.transports, []);
@@ -287,12 +287,12 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
     } catch (err: any) {
       recordLoginFailure(req.ip);
       audit(req, 'login_failed', { type: 'passkey', id: passkey.id });
-      return reply.code(401).send({ error: `Passkey inválida: ${err?.message ?? 'error'}` });
+      return reply.code(401).send({ error: `Llave de acceso no válida: ${err?.message ?? 'error'}` });
     }
     if (!verification.verified) {
       recordLoginFailure(req.ip);
       audit(req, 'login_failed', { type: 'passkey', id: passkey.id });
-      return reply.code(401).send({ error: 'La verificación de la passkey falló' });
+      return reply.code(401).send({ error: 'La verificación de la llave de acceso falló' });
     }
     const user = getUser(passkey.user_id);
     if (!user) return reply.code(401).send({ error: 'Usuario no encontrado' });
