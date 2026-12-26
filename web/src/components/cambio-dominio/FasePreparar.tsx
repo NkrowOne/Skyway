@@ -131,7 +131,7 @@ export default function FasePreparar({
             <a
               href={cambioDominioApi.ficheroDeZonaUrl(projectId, m.id)}
               download
-              className="press inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
+              className="press inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
             >
               <Download size={13} aria-hidden /> Descargar fichero de zona
             </a>
@@ -262,10 +262,10 @@ export default function FasePreparar({
           </Button>
         </p>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
-          <Button variant="ghost" onClick={() => setCancelarAbierto(true)} disabled={!m.puedeCancelar} className="max-sm:h-11">
+          <Button variant="ghost" onClick={() => setCancelarAbierto(true)} disabled={!m.puedeCancelar}>
             Cancelar el cambio
           </Button>
-          <Button onClick={() => setPasarAbierto(true)} disabled={!m.puedePasar || !m.variables} className="max-sm:h-11">
+          <Button onClick={() => setPasarAbierto(true)} disabled={!m.puedePasar || !m.variables}>
             Pasar a {m.toDomain}
           </Button>
         </div>

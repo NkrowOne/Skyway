@@ -12,7 +12,7 @@ const VISIBLES = 6;
 
 /** Enlace con aspecto de botón secundario: es navegación, no una acción sobre la fila. */
 const ENLACE =
-  'press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-3 text-xs font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 max-sm:h-10';
+  'press inline-flex h-mini items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-3 text-xs font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 max-sm:h-10';
 const BOTON_TEXTO = 'tap press text-xs font-medium text-subtle transition-colors duration-[--dur-1] hover:text-txt disabled:opacity-50';
 // Aparte y no sobre BOTON_TEXTO: dos colores de texto en la misma lista de clases
 // los resuelve el orden de la hoja de estilos, no el de escritura.

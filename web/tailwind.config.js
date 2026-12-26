@@ -55,11 +55,21 @@ export default {
          * desincronicen.
          */
       },
+      height: {
+        // Lo que se rellena y se pulsa: src/medidas.css, la misma escala que la web y Mailway.
+        campo: 'var(--alto-campo)',
+        mini: 'var(--alto-mini)',
+      },
+      minHeight: {
+        campo: 'var(--alto-campo)',
+        mini: 'var(--alto-mini)',
+        fila: 'var(--alto-fila)',
+      },
       borderRadius: {
         // Radios de Nubimio con la densidad del panel: piezas pequeñas 8px,
         // controles 10px, tarjetas 16px, overlays 20px. Chips y pastillas, full.
         md: '8px',
-        lg: '10px',
+        lg: 'var(--radio-campo)',
         xl: '16px',
         '2xl': '20px',
       },
@@ -79,6 +89,7 @@ export default {
         micro: ['11px', { lineHeight: '14px', letterSpacing: '0.01em' }],
         xs: ['12px', { lineHeight: '17px', letterSpacing: '0' }],
         sm: ['13px', { lineHeight: '18px', letterSpacing: '0' }],
+        campo: ['var(--letra-campo)', { lineHeight: '1.4', letterSpacing: '0' }],
         base: ['14px', { lineHeight: '21px', letterSpacing: '0' }],
         lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.005em' }],
         xl: ['20px', { lineHeight: '27px', letterSpacing: '-0.01em' }],

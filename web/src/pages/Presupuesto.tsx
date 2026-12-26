@@ -311,7 +311,7 @@ export default function PresupuestoPage() {
             href={`/api/quotes/${quote.id}/pdf`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
+            className="inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
           >
             <Download size={13} /> PDF
           </a>

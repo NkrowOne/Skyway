@@ -157,7 +157,7 @@ function LogSearchPanel({ projects }: { projects: { id: string; name: string }[]
           />
         </div>
         {projects.length > 1 && (
-          <select className="input w-auto max-w-[180px] text-xs" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <select className="input w-auto max-w-[180px]" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">Todos los proyectos</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>

@@ -41,13 +41,13 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
     ghost: 'bg-transparent text-sub hover:bg-surface2 hover:text-txt disabled:opacity-45',
     danger: 'border border-err/30 bg-err/10 text-err hover:border-err/50 hover:bg-err/20 disabled:opacity-45',
   };
-  // Alturas que casan con .input (h-9): un botón y un campo en la misma fila
-  // deben alinearse sin ajustes puntuales. `lg` llega a 44px, el objetivo
-  // táctil mínimo recomendado.
+  // Las alturas salen de medidas.css, como la de .input: un botón y un campo en
+  // la misma fila se alinean sin ajustes puntuales, y con el dedo todos llegan
+  // a 44px. `lg` solo da más aire a los lados.
   const sizes = {
-    sm: 'h-8 px-3 text-xs',
-    md: 'h-9 px-4 text-sm',
-    lg: 'h-11 px-5 text-base',
+    sm: 'h-mini px-3 text-xs',
+    md: 'h-campo px-4 text-base',
+    lg: 'h-campo px-5 text-base',
   };
   return (
     // `type="button"` por defecto: dentro de un <form>, un botón sin tipo
@@ -664,7 +664,7 @@ export function EditorBar({
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
         {dirty && onDiscard && (
-          <Button variant="ghost" size="sm" onClick={onDiscard} className="h-8 text-xs text-sub hover:text-txt">
+          <Button variant="ghost" size="sm" onClick={onDiscard} className="text-xs text-sub hover:text-txt">
             Descartar
           </Button>
         )}
@@ -675,7 +675,7 @@ export function EditorBar({
           loading={saving}
           disabled={!dirty}
           success={saved && !dirty}
-          className="h-8 px-3.5 text-xs"
+          className="px-3.5"
         >
           {saveLabel}
         </Button>

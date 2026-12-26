@@ -127,7 +127,7 @@ export default function StatusPageModal({
                 >
                   <div className="flex flex-col gap-2">
                     <textarea
-                      className="input min-h-[64px] resize-y py-2 text-sm leading-relaxed"
+                      className="input min-h-[64px] resize-y py-2 leading-relaxed"
                       maxLength={500}
                       placeholder="Ejemplo: Mantenimiento programado el sábado de 02:00 a 03:00. Pueden producirse interrupciones breves."
                       value={notice}

@@ -624,7 +624,7 @@ export default function ProjectPage() {
               )}
             </div>
 
-            <Button size="sm" className="max-sm:h-11 max-sm:flex-1" onClick={() => setNewOpen(true)}>
+            <Button size="sm" className="max-sm:flex-1" onClick={() => setNewOpen(true)}>
               <Plus size={14} /> Nuevo servicio
             </Button>
 

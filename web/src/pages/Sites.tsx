@@ -271,7 +271,7 @@ export default function SitesPage() {
           <div className="relative w-full sm:w-auto">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
-              className="input h-9 w-full pl-8 sm:w-56 sm:text-xs"
+              className="input w-full pl-8 sm:w-56"
               placeholder="Buscar servicio, dominio o proyecto"
               value={text}
               onChange={(e) => setText(e.target.value)}

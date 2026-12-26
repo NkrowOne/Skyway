@@ -162,7 +162,7 @@ body.mw-body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--tactil);
   padding: 0 18px;
   border: 1px solid var(--mw-raya-2);
   border-radius: 999px;
@@ -497,14 +497,14 @@ body.mw-body {
 
 .mw-input {
   width: 100%;
-  min-height: 44px;
+  min-height: var(--alto-campo);
   padding: 9px 12px;
   border: 1px solid var(--mw-borde-campo);
   border-radius: var(--mw-radio-campo);
   background: var(--mw-blanco);
   color: var(--mw-tinta);
   font-family: inherit;
-  font-size: 16px;
+  font-size: var(--letra-campo);
   line-height: 1.4;
 }
 

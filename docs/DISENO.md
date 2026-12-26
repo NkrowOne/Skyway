@@ -166,6 +166,22 @@ con `ColumnaOrden`, desde `lg`) y sus filas. Las piezas están en
 - Al dinero se le llama igual en todas partes: «Cobrada» para la administración y
   «Pagada» para el cliente.
 
+### Medidas de casillas y botones
+
+Los altos, la letra y el radio salen de `web/src/medidas.css`, con los mismos
+valores que la web de Nubimio y el panel de Mailway (decisión de Eduardo,
+26-12-2026: una sola escala). Si cambia uno, cambian los tres ficheros.
+
+| Clase | Con el dedo | Con el ratón | Para qué |
+|---|---|---|---|
+| `h-campo` (ya en `.input` y `Button`) | 44 px | 40 px | casillas y botones |
+| `text-campo` (ya en `.input`) | 16 px | 15 px | lo que se escribe |
+| `h-mini` (ya en `Button size="sm"`) | 44 px | 32 px | filtros y acciones de una fila |
+| `min-h-fila` | 48 px | 48 px | filas que se abren o se eligen |
+
+Ninguna pantalla escribe un alto propio en una casilla o en un `Button`: lo
+comprueba `web/test/medidas.test.ts`.
+
 ### Radios
 
 | Pieza | Radio | Clase |
@@ -180,7 +196,7 @@ Los botones del panel son de 10 px, no pastilla: se probó la pastilla y en las
 pantallas convivía con decenas de botones de icono y controles propios de las
 páginas que son de 10 px, junto a los campos; la mezcla se leía como descuido.
 En «Skyway Web», que tiene un solo juego de botones (`.mw-btn`), sí son
-pastilla, como en la web de Nubimio: campos 12 px, filas 16 px, tarjetas y
+pastilla, como en la web de Nubimio: campos 10 px, filas 16 px, tarjetas y
 ventanas 20 px.
 
 ## Cómo se firma

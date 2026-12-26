@@ -67,7 +67,7 @@ export function ResumenDiarioAjuste() {
           <label className="flex items-center gap-2 text-xs text-sub">
             Hora
             <select
-              className="input h-8 w-[92px] py-0 text-xs max-sm:h-10"
+              className="input h-mini w-[92px] py-0"
               value={r.hora}
               disabled={!r.activado || guardar.isPending}
               onChange={(e) => guardar.mutate({ hora: Number(e.target.value) })}
@@ -81,7 +81,7 @@ export function ResumenDiarioAjuste() {
               ))}
             </select>
           </label>
-          <Button size="sm" variant="secondary" className="max-sm:h-10" onClick={() => enviar.mutate()} loading={enviar.isPending} disabled={!puede}>
+          <Button size="sm" variant="secondary" onClick={() => enviar.mutate()} loading={enviar.isPending} disabled={!puede}>
             Enviar ahora
           </Button>
           <Toggle checked={r.activado} onChange={(v) => guardar.mutate({ activado: v })} disabled={guardar.isPending} label="Resumen diario por correo" />
