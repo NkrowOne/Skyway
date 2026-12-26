@@ -488,8 +488,8 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
           autorizar.mutate();
         }}
       >
-        <input className="input min-w-0 flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.es" aria-label="Dominio .es" autoCapitalize="none" autoComplete="off" spellCheck={false} />
-        <select className="input min-w-0 flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
+        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.es" aria-label="Dominio .es" autoCapitalize="none" autoComplete="off" spellCheck={false} />
+        <select className="input min-w-0 sm:flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
           <option value="">Selecciona la cuenta</option>
           {cuentas.data?.workspaces.map((w) => (
             <option key={w.id} value={w.id}>
