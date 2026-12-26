@@ -410,9 +410,9 @@ export function borrarNota(id: string, notaId: string): void {
  * dentro de la plantilla `aviso_nubimio`.
  */
 export const PLANTILLAS_MENSAJE = {
-  novedades: { titulo: 'Novedades de una consulta', texto: 'Tenemos novedades sobre tu consulta. Responde a este mensaje y te las contamos.' },
-  falta_dato: { titulo: 'Falta un dato', texto: 'Necesitamos un dato para continuar con tu solicitud. Responde a este mensaje y te decimos cuál es.' },
-  trabajo_terminado: { titulo: 'Trabajo terminado', texto: 'Hemos terminado el cambio que solicitaste. Revísalo y dinos si todo está correcto.' },
+  novedades: { titulo: 'Novedades de una consulta', texto: 'Tenemos novedades sobre tu consulta. Responde a este mensaje y te las indicamos.' },
+  falta_dato: { titulo: 'Falta un dato', texto: 'Necesitamos un dato para continuar con tu solicitud. Responde a este mensaje y te indicamos cuál es.' },
+  trabajo_terminado: { titulo: 'Trabajo terminado', texto: 'Hemos terminado el cambio que solicitaste. Revísalo e indícanos si todo es correcto.' },
 } as const;
 export type PlantillaMensaje = keyof typeof PLANTILLAS_MENSAJE;
 export const CLAVES_PLANTILLA = Object.keys(PLANTILLAS_MENSAJE) as [PlantillaMensaje, ...PlantillaMensaje[]];

@@ -159,7 +159,7 @@ describe('recordatorio y cierre automáticos', () => {
     expect(bandejaTick(T0 + 22 * HORA + 1)).toEqual({ recordadas: 0, cerradas: 0 });
     const salen = enviarCola(T0 + 22 * HORA + 1000);
     expect(salen).toHaveLength(1);
-    expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas algo más/);
+    expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas ayuda con algo más/);
     expect(salen[0].plantilla).toBeUndefined();
     expect(vista(id, T0 + 23 * HORA)).toMatchObject({ monton: 'en_espera', recordatorioEnviado: T0 + 22 * HORA, recordatorioPrevisto: null, cierrePrevisto: T0 + 49 * HORA });
     expect(bandejaTick(T0 + 48 * HORA).cerradas).toBe(0);

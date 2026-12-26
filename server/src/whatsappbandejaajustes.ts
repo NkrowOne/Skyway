@@ -13,7 +13,7 @@ const AJUSTE_RAPIDAS = 'whatsapp.respuestasRapidas';
 
 /** El texto lo ha visto Legal: si se cambia, vuelve a verlo. */
 export const TEXTO_RECORDATORIO =
-  'Hola, {nombre}. ¿Necesitas algo más sobre tu consulta? Si no recibimos respuesta, cerraremos la conversación. Puedes volver a escribirnos cuando quieras.';
+  'Hola, {nombre}. ¿Necesitas ayuda con algo más de tu consulta? Si no recibimos respuesta, cerraremos la conversación. Puedes volver a escribirnos cuando quieras.';
 
 const sinDatosReservados = (t: string) => retirarDatos(t) === t;
 const DATO_NO_ADMITIDO = 'El texto contiene un dato que no se puede enviar por WhatsApp.';
@@ -65,9 +65,9 @@ export const respuestasRapidasSchema = z
 export type RespuestaRapida = z.infer<typeof respuestasRapidasSchema>[number];
 
 const RAPIDAS_POR_DEFECTO: RespuestaRapida[] = [
-  { atajo: 'revisando', titulo: 'Lo estamos revisando', texto: 'Gracias por escribirnos. Estamos revisando tu consulta y te respondemos en cuanto tengamos una respuesta.' },
+  { atajo: 'revisando', titulo: 'Lo estamos revisando', texto: 'Gracias por escribirnos. Estamos revisando tu consulta y te responderemos cuando tengamos novedades.' },
   { atajo: 'detalles', titulo: 'Pedir más detalles', texto: '¿Puedes darnos algún detalle más? Si aparece un mensaje de error, copia aquí el texto exacto.' },
-  { atajo: 'hecho', titulo: 'El cambio está hecho', texto: 'El cambio que solicitaste ya está hecho. Revísalo y dinos si todo está correcto.' },
+  { atajo: 'hecho', titulo: 'El cambio está hecho', texto: 'El cambio que solicitaste ya está realizado. Revísalo e indícanos si todo es correcto.' },
   { atajo: 'area', titulo: 'Área de clientes', texto: 'Puedes consultarlo en tu Área de clientes. Si necesitas ayuda para acceder, responde a este mensaje.' },
 ];
 
