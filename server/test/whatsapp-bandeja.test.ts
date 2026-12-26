@@ -10,13 +10,17 @@ const ia = vi.hoisted(() => ({ preguntas: [] as string[], respuesta: { resumen: 
 vi.mock('../src/iainterna', async (o) => ({
   ...(await o<typeof import('../src/iainterna')>()),
   paradaIaInterna: () => null,
-  preguntarJson: async (p: { mensaje: string }) => (ia.preguntas.push(p.mensaje), ia.respuesta),
+  preguntarJson: async (p: { mensaje: string }) => {
+    ia.preguntas.push(p.mensaje);
+    if (ia.respuesta instanceof Error) throw ia.respuesta;
+    return ia.respuesta;
+  },
 }));
 
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { RUTAS_AGENTES } from '../src/agentesauth';
-import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
+import { closeDb, createUser, createWorkspaceRow, deleteWorkspace, initDb, insertApiToken, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -56,7 +60,7 @@ function enviarCola(at: number): { waId: string; texto: string; plantilla?: unkn
 
 function cliente(waId: string, avisos = false): WorkspaceRow {
   const cuenta = createWorkspaceRow(`Panadería ${waId.slice(-3)}`);
-  updateWorkspace(cuenta.id, { contact_name: 'Ana Ruiz' });
+  updateWorkspace(cuenta.id, { contact_name: 'Ana Ruiz', contact_phone: waId });
   negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, 'telefono', 1, 1)", `wan_${waId}`, cuenta.id, waId);
   if (avisos) {
     escribe(waId, 'Hola', T0 - 30 * DIA);
@@ -336,6 +340,23 @@ describe('lo que hace una persona', () => {
     updateWorkspace(ws.id, { contact_phone: waId });
     await verificarNumero(waId, ws.client_code!);
     expect((await ve()).notas.map((x: Json) => x.texto)).toEqual(['De la primera', 'Sin cuenta']);
+
+    // Al eliminar la cuenta, quien tenga después el número tampoco recibe nada suyo.
+    await call('PUT', `/api/whatsapp/bandeja/${id}/etiquetas`, { etiquetas: ['Horario'] });
+    deleteWorkspace(ws.id);
+    expect(await ve()).toMatchObject({ notas: [], conversacion: { etiquetas: [] } });
+  });
+
+  it('a los 30 días, lo de quien no es cliente se elimina con sus notas; una petición sobre sus datos, no', async () => {
+    const [normal, fija, datos] = [['34600000006', 'Hola'], ['34600000007', 'Buenas'], ['34600000008', 'Quiero que borréis mis datos personales']].map(([w, t]) => escribe(w, t, T0));
+    for (const id of [normal, fija, datos]) await call('POST', `/api/whatsapp/bandeja/${id}/notas`, { texto: 'Nota' });
+    negocioRun('UPDATE whatsapp_conversations SET persona_fija = 1 WHERE id = ?', fija);
+    purgarWhatsapp(T0 + 31 * DIA);
+    expect(negocioAll<{ id: string }>('SELECT id FROM whatsapp_conversations ORDER BY wa_id').map((c) => c.id)).toEqual([fija, datos]);
+    expect(negocioAll<{ conversation_id: string }>('SELECT conversation_id FROM whatsapp_notas').map((x) => x.conversation_id)).toEqual([datos]);
+    cambiarEstado(datos, 'resuelta', T0 + 31 * DIA);
+    purgarWhatsapp(T0 + 32 * DIA);
+    expect(negocioAll('SELECT id FROM whatsapp_notas')).toEqual([]);
   });
 
   it('la ficha lleva el teléfono y los datos del cliente; sin cuenta, solo el teléfono', async () => {
@@ -465,7 +486,7 @@ describe('resumen con IA', () => {
 
   it('si la IA falla, no se repite hasta el siguiente mensaje', async () => {
     const antes = ia.respuesta;
-    ia.respuesta = Promise.reject(new Error('caída'));
+    ia.respuesta = new Error('caída');
     pide('34600000001', 'Hola');
     for (const min of [5, 6, 7]) await bandejaWhatsappTick(T0 + min * 60_000);
     ia.respuesta = antes;

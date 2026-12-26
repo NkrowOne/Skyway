@@ -5228,7 +5228,7 @@ cuadran solos.
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
 
-### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
+### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappgestiones.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
 
 Los clientes hablan con Nubimio por WhatsApp. El bot (un servicio aparte,
 desplegado en Skyway, que recibe el webhook de Meta y llama a la IA) no guarda
@@ -5260,7 +5260,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
 - **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
   nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
-  confirmar el código, ficha, historial, servicios, visitas, documento, IA,
+  confirmar el código, ficha, historial, servicios, visitas, estado de la web, documento, IA,
   proponer y confirmar acciones, derivar,
   avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
   firma } }`: el cuerpo crudo del webhook en base64 y su
@@ -5280,7 +5280,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   La prueba nunca se guarda ni se registra (puede llevar el PIN).
 - Acciones (`enlace_pago`, `elegir_dominio`,
   `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
-  `contratar`, `cambio_web`, `aviso_transferencia`):
+  `contratar`, `cambio_web`, `aviso_transferencia`, `soporte`, `cambio_tienda`, `baja`):
   se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
   los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
   estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
@@ -5298,10 +5298,30 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   origen WhatsApp. Si todos se ofrecen en el Área y los presupuestos
   automáticos están activados, devuelve el enlace del presupuesto; si no, lo
   prepara una persona. `cambio_web {texto}` registra una solicitud de cambio
-  con las palabras del cliente. Entre las dos, 5 confirmadas por cuenta y día
-  (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
+  con las palabras del cliente. Entre estas, `soporte` y `cambio_tienda`, 5 confirmadas por
+  cuenta y día (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
+- **Más gestiones** (`whatsappgestiones.ts`). `gestion`, en la ficha del bot: cuotas, facturas que
+  se cobrarán con la forma de pago guardada, minutos de cambios, tienda, traslados, fin del contrato y si
+  la baja está solicitada. `POST /estado-web` dice si responden las webs de la cuenta, hasta 5 y
+  6 veces por hora: solo sus dominios, a nuestro Traefik y sin el detalle del fallo. Ninguna de estas
+  acciones ejecuta nada, y todas acaban en una persona:
+  - `soporte {texto}`: una solicitud de ayuda.
+  - `cambio_tienda {texto}`: solo con «Gestión de tienda» en vigor. Cuenta los cambios como el Área y
+    enseña el precio de los que superan los incluidos; `aceptado` lo pone Skyway. Si al confirmar la
+    cuenta o el precio son otros, no se registra.
+  - `baja {}`: la misma gestión que en el Área (`gestionPortal: 'finalizar'`), con el texto de Legal y
+    sin el tope de solicitudes. No interrumpe nada; sí detiene los cobros automáticos.
+  - De cada solicitud, y de `cambio_web`, se avisa al correo de la cuenta (`request_whatsapp`), sin el
+    texto: si alguien usa el teléfono del titular, se entera.
+- **Vigencia del número**: el que se vinculó por ser el teléfono de la ficha deja de valer en cuanto
+  ese teléfono cambia (`sigueVinculado`); el vinculado con el código del correo, no. El planificador lo
+  retira con lo que tuviera en la cola, y lo que habló la cuenta no lo lee quien use después el número
+  (`historial_desde`).
+- **Sin cuenta**: la IA también contesta, con otro tope (10 por número y 100 entre todos al día,
+  `sin:` en `whatsapp_ia_usos`) y sin ningún dato de una cuenta. La conversación de quien nunca ha sido
+  cliente ni es un negocio con propuesta se elimina a los 30 días de su último mensaje.
 - **Fotografías de un cambio**: el mensaje que se confirma en `cambio_web` termina
   con la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
   recorta el cambio. Al confirmar, y no antes, el cliente recibe un código
@@ -5369,7 +5389,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   la cuenta). Si da un motivo, responde `motivo: 'persona'`, no gasta un uso y el
   bot deriva la conversación.
 - **Historial** para la IA: los 10 últimos mensajes de las últimas 24 horas y
-  posteriores a la vinculación del número, sin los que solo llevan cifras
+  posteriores a la vinculación del número (o, sin cuenta, a la última que tuvo), sin los que solo llevan cifras
   (códigos).
 - **Visitas**: totales de 30 días de las webs de la cuenta que miden visitas;
   nunca direcciones ni nada de una persona.
@@ -5377,7 +5397,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
   (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
   `{ permitido, texto }` (`texto`, el mensaje que puede leer la IA) o `{ permitido:
-  false, motivo }` (`numero`, `global`, `no_verificado` o `persona`); al
+  false, motivo }` (`numero`, `global` o `persona`); al
   agotar el global, un aviso a la administración al día.
 - PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
   redactado («pin ······») y Skyway redacta además cualquier texto del número
@@ -5405,7 +5425,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   la lee una persona. Un número que no consta va también a una persona si menciona la
   propuesta, rechaza de entrada o pregunta por sus datos. Solo le atiende el bot si lo
   elige («menú») o da su código de cliente.
-- Mensajes purgados a los 12 meses. Teléfonos en E.164 sin `+` (España por
+- Mensajes purgados a los 12 meses (los de quien nunca ha sido cliente, a los 30 días, con sus notas; una petición sobre sus datos o una reclamación, cuando una persona la resuelve). Teléfonos en E.164 sin `+` (España por
   defecto). Secretos comparados en tiempo constante. Todo lo que cambia algo
   queda en la auditoría (`whatsapp_*`).
 
@@ -5470,10 +5490,11 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
 | `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
 | `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
-| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo. |
-| `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo y `gestion`. |
+| `POST /historial` | Con prueba; también sin cuenta. `{ mensajes: [{ autor, texto }] }`, para la IA. |
 | `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
 | `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, porDia: [{ dia, visitas }], masVistas }] }`. |
+| `POST /estado-web` | Con prueba, una vez por mensaje. `{ webs: [{ dominio, estado: 'responde'\|'no_responde'\|'sin_comprobar' }] }`; `409 tope_estado_web`. |
 | `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', como: 'correo'\|'enlace', id }` → `{ texto, url?, boton? }`. |
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |

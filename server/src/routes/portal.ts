@@ -106,7 +106,7 @@ import { suspendidaPorImpago } from '../cargocuota';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from '../cuotascobrables';
-import { avisosEnviados, dadaDeBaja } from '../cuotavigente';
+import { META_BAJA, avisosEnviados, dadaDeBaja } from '../cuotavigente';
 import { StripeError, crearSesionGuardarTarjeta } from '../stripe';
 import { Permiso, QuienPermite, TEXTO_QUITAR, TEXTO_QUITAR_CUOTA, apuntarPermiso, casilla, enlaceSinGuardar, getTarjeta, guardarDisponible, marcaLegible, permisoTarjeta, permisosCuota, tarjetaActiva, tarjetaPorLeer } from '../tarjetaguardada';
 import { altaPortalRoutes } from './altaweb';
@@ -798,7 +798,11 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     if (body.meta && 'canal' in body.meta && !(workspaceId && body.meta.canal === CANAL_NUBI)) delete body.meta.canal;
     // Productos, precios u ofertas de su tienda: incluidos solo con la cuota en vigor. La web lo solicita y se comprueba aquí.
     const deTienda = !!body.meta && 'tienda' in body.meta && !!workspaceId && body.kind === 'change';
-    if (body.meta) delete body.meta.tienda;
+    if (body.meta) {
+      delete body.meta.tienda;
+      // Solo la pone Skyway: detiene los cobros de la cuenta.
+      delete body.meta[META_BAJA];
+    }
     const correoComprobado = gestion?.tipo === 'correo' && workspaceId ? !!(await mailClientFor(workspaceId)) : undefined;
     // Desde aquí hasta crearla no se espera a nada: dos envíos a la vez no se reparten los mismos cambios incluidos.
     const tienda = deTienda ? tiendaDeCuenta(workspaceId!, accountCurrency(getWorkspace(workspaceId!)!)) : null;

@@ -312,7 +312,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
   `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
   una propuesta le atiende una persona y el bot no le escribe (`whatsappnegocios.ts`): ante
-  la duda, una persona. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
+  la duda, una persona. Lo que se solicita por ahí (`whatsappgestiones.ts`) no ejecuta nada y se
+  avisa al correo de la cuenta. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
 - **Bandeja de WhatsApp** (`whatsappbandeja.ts`, `routes/whatsappbandeja.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
   nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el

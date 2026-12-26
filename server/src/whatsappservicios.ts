@@ -19,7 +19,7 @@ import { sendInvoiceEmail } from './routes/billing';
 import { accountCurrency, quotableProduct } from './routes/launch';
 import { ProductRow, WorkspaceRow } from './types';
 import { detalleDeWeb, registroDeVisitasActivo, websQueMiden } from './visitas';
-import { WhatsappError, contarIntentos, correoEnmascarado, registrarIntento } from './whatsapp';
+import { WhatsappError, contarIntentos, correoEnmascarado, cuentaDeNumero, registrarIntento } from './whatsapp';
 import { motivoReservado, retirarDatos } from './whatsappprivacidad';
 
 const DIA = 86_400_000;
@@ -218,20 +218,23 @@ const SOLO_CIFRAS = /^\D{0,6}\d(?:[\s-]?\d){3,11}\D{0,3}$/;
 /**
  * Los últimos mensajes de la conversación, para que la IA entienda «sí, esa».
  * Solo los de las últimas 24 horas y posteriores a la vinculación del número:
- * lo que se dijo antes de verificarse, o con el número en otra cuenta, no sale.
+ * lo que se dijo antes de verificarse, o con el número en otra cuenta, no sale. Sin
+ * cuenta, los posteriores a la última que tuvo: puede leerlos otra persona.
  * Tampoco lo reservado que escribió una persona del equipo. `escrito`: lo escribió
  * el cliente (un mensaje o el formulario, que llega como `otro` con texto), no es
  * el título de un botón.
  */
 export function historialDe(waId: string, wamid: string, ahora = Date.now()): { autor: 'cliente' | 'bot' | 'persona'; texto: string; escrito: boolean }[] {
   const numero = negocioGet<{ verified_at: number }>('SELECT verified_at FROM whatsapp_numbers WHERE wa_id = ?', waId);
-  if (!numero) return [];
+  // Un vínculo que ha dejado de valer y aún no se ha retirado: nada.
+  if (numero && !cuentaDeNumero(waId)) return [];
+  const desde = numero?.verified_at ?? negocioGet<{ desde: number | null }>('SELECT historial_desde AS desde FROM whatsapp_conversations WHERE wa_id = ?', waId)?.desde ?? 0;
   return negocioAll<{ autor: 'cliente' | 'bot' | 'persona'; tipo: string; texto: string }>(
     `SELECT autor, tipo, texto FROM whatsapp_messages
       WHERE wa_id = ? AND created_at >= ? AND autor IN ('cliente', 'bot', 'persona') AND texto <> '' AND (wamid IS NULL OR wamid <> ?)
       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
     waId,
-    Math.max(ahora - DIA, numero.verified_at),
+    Math.max(ahora - DIA, desde),
     wamid,
     MAX_HISTORIAL,
   )

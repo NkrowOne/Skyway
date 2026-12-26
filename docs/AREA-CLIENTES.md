@@ -145,7 +145,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/documentos/by-token/:token/original` | el PDF por firmar, como adjunto |
 | `POST /api/portal/documentos/by-token/:token/codigo` | envía el código a la dirección del enlace → `{ correo, expiraEn }` |
 | `POST /api/portal/documentos/by-token/:token/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
-| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, dnssec: { activado, estado } }] }`. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
+| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, caduca?, dnssec: { activado, estado } }] }`. `caduca`: la fecha del registrador, si se conoce. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
@@ -332,8 +332,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
     traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
     envía el código de un .es a la dirección de contacto del dominio (guía de traslados de Red.es, 2024). El último
-    código enviado se compara con una huella que solo está en memoria. Con ella se anota también, una
-    vez por código, si Dondominio lo tiene guardado (`domain/getauthcode`): coincide, es otro o no hay ninguno, nunca cuál. Si Dondominio lo da por cancelado,
+    código enviado se compara con una huella que solo está en memoria. Si Dondominio lo
+    tiene guardado no se puede saber: con el traslado pendiente, `domain/getauthcode` responde error 300 (26-12-2026). Si Dondominio lo da por cancelado,
     se le dice ese día y puede volver a solicitarlo.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el

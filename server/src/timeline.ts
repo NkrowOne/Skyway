@@ -595,6 +595,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   whatsapp_ajustes: 'Ajustes de WhatsApp modificados',
   whatsapp_meta_registro: 'Registro del número de WhatsApp en Meta',
   whatsapp_meta_retirada: 'Retirada del número de WhatsApp en Meta',
+  whatsapp_numero_sin_vigencia: 'Número de WhatsApp desvinculado al cambiar el teléfono de la cuenta',
   whatsapp_meta_preparado: 'Conexión de WhatsApp preparada en Meta',
   whatsapp_pin: 'PIN de WhatsApp de la administración cambiado',
   whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
@@ -1286,6 +1287,7 @@ export const TIPO_CORREO: Record<string, string> = {
   request_done: 'solicitud resuelta',
   test: 'correo de prueba',
   alta_web: 'alta de la web',
+  request_whatsapp: 'solicitud recibida por WhatsApp',
   whatsapp_codigo: 'código de verificación de WhatsApp',
   whatsapp_vinculado: 'número de WhatsApp vinculado',
 };

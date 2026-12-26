@@ -6,7 +6,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createProject, createService, createProduct, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listPendingCharges, markChargesInvoiced, negocioRun, setEnv, updateProduct, updateSubscription } from '../src/db';
+import { closeDb, createProject, createService, createProduct, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listPendingCharges, markChargesInvoiced, negocioGet, negocioRun, setEnv, updateProduct, updateSubscription } from '../src/db';
+import { META_BAJA, bajaDeCuentaPedida } from '../src/cuotavigente';
 import { MAX_IMAGENES, MAX_IMAGENES_TIENDA, topesDe } from '../src/imagenessolicitud';
 import { generatePortalKey } from '../src/portalauth';
 import { getQuote, sendQuote } from '../src/quotes';
@@ -79,6 +80,14 @@ describe('gestión de tienda', () => {
     expect((await resumen(cuenta())).store).toBeNull();
     expect((await resumen(cuenta(tienda))).store).toEqual({ managed: false, url: null, changes: null, offer: { priceCents: 8990, currency: 'EUR' } });
     expect((await resumen(cuenta(tienda, gestion))).store).toEqual({ managed: true, url: null, changes: { included: 30, used: 0, left: 30, extraCents: 599, currency: 'EUR' }, offer: null });
+  });
+
+  it('una solicitud del Área no puede marcarse como baja del contrato: eso detiene los cobros', async () => {
+    const c = cuenta(tienda);
+    const r = await solicitar(c, { kind: 'support', meta: { [META_BAJA]: 'completo', nota: 'Sí' } });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(negocioGet<{ meta: string }>('SELECT meta FROM requests WHERE id = ?', r.json.id)!.meta).not.toContain(META_BAJA);
+    expect(bajaDeCuentaPedida(c.ws, Date.now())).toBe(false);
   });
 
   it('retirada del catálogo no se ofrece, y a quien la tiene no se le quita', async () => {
