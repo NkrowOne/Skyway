@@ -4839,8 +4839,9 @@ seguir: repetir no duplica nada.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
   del dominio propio empieza su propia cuenta. Un alta parada así continúa sin
   intervención cuando el cliente vuelve: su página enseña las mismas opciones
-  y lo que haga (en la web, por correo o por WhatsApp) la reanuda. Abrir la
-  página no cambia nada. «Reintentar» le escribe otra vez y le da otros 14 días.
+  y lo que haga (en la web, por correo o por WhatsApp) la reanuda. También
+  continúa si añade sus registros en su proveedor o completa sus datos en su
+  perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe otra vez y le da otros 14 días.
 - **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.

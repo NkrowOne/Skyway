@@ -3038,6 +3038,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
   try {
     liberarPagosExtra(now);
     reanudarPedidos(now);
+    await rezagadas(now);
     const listas = negocioAll<{ id: string }>(
       `SELECT id FROM altas_web WHERE estado IN ('esperando_dominio', 'registrando', 'esperando_dns', 'publicando') AND siguiente_at IS NOT NULL AND siguiente_at <= ? ORDER BY siguiente_at ASC LIMIT 50`,
       now,
@@ -3063,6 +3064,38 @@ export async function altasTick(now = Date.now()): Promise<void> {
 function reanudarPedidos(now: number): void {
   const parados = negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio_pedido IS NOT NULL AND siguiente_at IS NULL");
   for (const a of parados) if (faltaTitular(a).length === 0) actualizar(a.id, { siguiente_at: now });
+}
+
+/** Cada cuánto se mira si quien tardó ha hecho su parte fuera de su página. */
+const ESPERA_REZAGADAS_MS = 6 * 60 * 60_000;
+
+/**
+ * Detenidas porque el cliente tardaba, pero puede hacer su parte sin entrar en su
+ * página: añadir los registros en su proveedor o completar sus datos en su
+ * perfil. Si la ha hecho, el alta continúa.
+ */
+async function rezagadas(now: number): Promise<void> {
+  const paradas = negocioAll<AltaRow>(
+    "SELECT * FROM altas_web WHERE estado = 'atencion' AND ultimo_error LIKE 'El cliente no ha %en 14 días%' AND created_at > ? AND (siguiente_at IS NULL OR siguiente_at <= ?) ORDER BY siguiente_at LIMIT 20",
+    now - ENLACE_MAXIMO_MS,
+    now,
+  );
+  for (const a of paradas) {
+    if (detenidaPorFin(a)) continue;
+    if (a.dominio_pedido && faltaTitular(a).length === 0) {
+      haVuelto(a, 'El alta continúa: los datos del titular ya están completos.');
+      continue;
+    }
+    if (a.modo !== 'propio' || !a.dominio) continue;
+    actualizar(a.id, { siguiente_at: now + ESPERA_REZAGADAS_MS });
+    try {
+      const puestos = (d: EstadoDns | null) => d?.registros.filter((r) => r.listo).length ?? 0;
+      const antes = puestos(estadoDnsDe(a));
+      if (puestos(await comprobarDns(a)) > antes) haVuelto(getAlta(a.id)!, 'El alta continúa: el cliente ha añadido registros en su dominio.');
+    } catch {
+      /* Mailway o el DNS no contestan: se mira en la siguiente vuelta */
+    }
+  }
 }
 
 /** Avisos de cookies que se quedaron a medias (un reinicio, un disco lleno): se terminan aquí. */

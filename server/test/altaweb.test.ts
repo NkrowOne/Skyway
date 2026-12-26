@@ -1341,6 +1341,26 @@ describe('«Solo correo»', () => {
     return (await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).json.alta;
   }
 
+  it('parada por tardar: si el cliente añade el registro en su proveedor, continúa sola', async () => {
+    const { quoteId, email } = await contratarCorreo(1);
+    const d = 'rezagada-propio.es';
+    const token = tokenDe(email);
+    mw.requireOwnership = true;
+    mw.dnsDelDominio.set(d, {});
+    expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).status).toBe(200);
+    mw.requireOwnership = false;
+    const t0 = Date.now() - 20 * DIA;
+    negocioRun('UPDATE altas_web SET created_at = ?, fase_at = ?, recordatorio_at = ?, recordatorios = 2, siguiente_at = NULL WHERE id = ?', t0, t0, t0, altaDe(quoteId).id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // Sin cambios en su dominio, sigue detenida.
+    await altasTick(Date.now() + 1000);
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    mw.dnsDelDominio.set(d, { txt: true });
+    await altasTick(Date.now() + 7 * 60 * 60_000);
+    expect(altaDe(quoteId).estado).toBe('esperando_dns');
+  });
+
   it('tras el cobro pide el dominio, crea los buzones, da los registros y termina, sin web y sin tocar su DNS', async () => {
     const { quoteId, email } = await contratarCorreo(2);
     expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
