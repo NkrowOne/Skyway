@@ -103,7 +103,7 @@ async function abrir(webhookUrl: string | null): Promise<{ puntos: Punto[]; ctx:
       sin.length
         ? { id: 'token', titulo: 'Token de acceso', estado: 'falta', detalle: `Le falta el permiso ${sin.join(' y ')}.` }
         : caduca && dias < 30
-          ? { id: 'token', titulo: 'Token de acceso', estado: 'aviso', detalle: dias < 1 ? 'Caduca en menos de un día. Sirve para probar; después, cámbialo por el de un usuario del sistema.' : `Caduca dentro de ${dias} ${dias === 1 ? 'día' : 'días'}.` }
+          ? { id: 'token', titulo: 'Token de acceso', estado: 'aviso', detalle: dias < 1 ? 'Caduca en menos de un día. Es válido para pruebas; después, sustitúyelo por el de un usuario del sistema.' : `Caduca dentro de ${dias} ${dias === 1 ? 'día' : 'días'}.` }
           : { id: 'token', titulo: 'Token de acceso', estado: 'bien', detalle: 'Válido y con los permisos necesarios.' },
       { id: 'secreto', titulo: 'Secreto de la aplicación', estado: 'bien', detalle: 'Corresponde a la aplicación del token.' },
     );
@@ -142,7 +142,7 @@ async function mirarNumero(c: Contexto): Promise<Punto[]> {
   } else if (estado === 'CONNECTED') {
     puntos.push({ id: 'numero', titulo, estado: 'bien', detalle: 'Registrado y listo para enviar y recibir.' });
   } else {
-    puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está listo para usarse (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });
+    puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está preparado para su uso (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });
   }
   const base = { id: 'almacenamiento', titulo: 'Almacenamiento' } as const;
   if (guardado.si === null) puntos.push({ ...base, estado: 'aviso', detalle: `No se ha podido leer. ${fallo(guardado)}` });

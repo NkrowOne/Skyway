@@ -681,7 +681,7 @@ function ConexionMeta() {
     onSuccess: (r) => {
       setPuntos(r.puntos);
       if (r.errores.length) toast(r.errores.join(' '), 'err');
-      else toast(r.hechos.length ? 'Conexión preparada en Meta' : 'No había nada que cambiar en Meta', 'ok');
+      else toast(r.hechos.length ? 'Conexión preparada en Meta' : 'No ha sido necesario ningún cambio en Meta', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
