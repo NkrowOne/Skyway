@@ -33,6 +33,7 @@ import {
   consultaAdmin,
   conversacionCitada,
   derivar,
+  volverAlAsistente,
   esNumeroAdmin,
   escucharPagosWhatsapp,
   fichaComun,
@@ -417,6 +418,15 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       probar(b, 'derivar');
       derivar(b.waId, b.motivo);
       anotar(req, 'whatsapp_derivar', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
+      return { ok: true };
+    });
+
+    bot.post('/api/whatsapp/bot/volver', async (req) => {
+      const b = parse(z.object({ ...conPrueba }).strict(), req.body);
+      // Solo lo que escribió o pulsó el propio número: el bot no saca a nadie de una conversación atendida.
+      probar(b, 'volver', (m) => (esTexto(m) && /^\s*men[uú]\s*$/i.test(m.texto)) || esBoton('volver')(m));
+      volverAlAsistente(b.waId);
+      anotar(req, 'whatsapp_volver', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
       return { ok: true };
     });
 

@@ -314,7 +314,9 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` diez minutos
     después de enviarlo). `lento`: más de dos horas sin saberse. `hasta`: el último día para aceptar el
     correo de Dominios.es, diez días después de enviar el código. Cada estado de Dondominio queda en la
-    actividad con su palabra (`domain_transfer_status`).
+    actividad con su palabra (`domain_transfer_status`), igual que lo que contesta al entregarle un código
+    (`domain_transfer_code_sent`) y las líneas nuevas de su historial (`domain/gethistory`), sin el código, correos
+    ni cifras largas (`sinDatosReservados`). Solo lo ve la administración.
   - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: primero, qué hacer con el de
     Dominios.es (quién lo envía, a qué dirección llega y la fecha límite) y, debajo, la cuota, desde
     cuándo se cobra, cómo darse de baja y las condiciones aceptadas (Legal). A las dos horas sin

@@ -36,7 +36,7 @@ import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptaciones
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
-import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
+import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, historialEnDondominio, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
@@ -57,6 +57,8 @@ const CODIGO_DE_CAMINO_MS = 10 * 60_000;
 /** Cuánto se recuerda un código que Dondominio todavía no ha recogido, y cuántas veces puede rechazarlo. */
 const ENTREGA_MS = 30 * 60_000;
 const ENTREGA_INTENTOS = 3;
+/** Cuántas líneas nuevas del historial del registrador se copian de una vez. */
+const HISTORIAL_LINEAS = 6;
 /** Sin respuesta en este tiempo, el cliente ve que está tardando y se avisa a la administración. */
 const CODIGO_LENTO_MS = 2 * 3_600_000;
 /** Lo que se guarda un traslado a medio preparar, y cuántos por cuenta. */
@@ -91,6 +93,8 @@ interface Fila {
   /** Lo que se le ha escrito al cliente sobre el código que hay ahora. */
   avisado: 'aceptar' | 'codigo' | null;
   caduca_ms: number | null;
+  /** La hora, según el registrador, de lo último que se ha copiado de su historial a la actividad. */
+  historial_hasta: string | null;
 }
 
 export class TrasladoError extends Error {
@@ -552,8 +556,26 @@ function olvidarCodigos(ahora: number): void {
 
 const enCursoTodavia = (id: string): boolean => !!negocioGet("SELECT 1 FROM traslados_entrada WHERE id = ? AND estado = 'en_curso'", id);
 
+const entregado = (dominio: string, estado: string): string => `${dominio}${estado ? `: Dondominio contesta «${estado}»` : ''}`;
+
+/**
+ * Copia a la actividad lo que Dondominio ha anotado desde la última vez: es lo único que explica por qué un
+ * código entregado sigue pendiente (nbmio.es, 26-12-2026). El cliente no lo ve, y si falla no impide seguir.
+ */
+async function copiarHistorial(f: Fila, ws: WorkspaceRow): Promise<void> {
+  try {
+    const lineas = await historialEnDondominio(f.dominio, f.historial_hasta, HISTORIAL_LINEAS);
+    const ultima = lineas.at(-1);
+    if (!ultima || negocioRun('UPDATE traslados_entrada SET historial_hasta = ? WHERE id = ? AND historial_hasta IS ?', ultima.cuando, f.id, f.historial_hasta) === 0) return;
+    for (const l of lineas) auditSystem('domain_transfer_status', `${f.dominio} (historial, ${l.cuando}): ${l.texto}`, { type: 'workspace', id: ws.id });
+  } catch (e) {
+    if (!(e instanceof RegistradorError)) throw e;
+    console.error('[traslados] No se ha podido leer el historial de un dominio:', e.message);
+  }
+}
+
 /** Dondominio no recoge el código por algo de nuestra cuenta (acceso, saldo, mantenimiento): el cliente no puede arreglarlo. */
-async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorError): Promise<void> {
+async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorError, seRepite: boolean): Promise<void> {
   const clave = `traslado-codigo-fallo:${f.id}:${codigoEnviado(f)}`;
   if (yaAvisado(clave)) return;
   auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
@@ -561,7 +583,7 @@ async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorErr
     subject: `Código de traslado sin entregar: ${f.dominio}`,
     label: 'Dominio',
     heading: 'Dondominio no recoge un código de traslado',
-    paragraphs: [`${err.message} No es por el código del cliente: suele ser el acceso a la API, el saldo de la cuenta o un mantenimiento. Se vuelve a intentar cada dos minutos durante media hora; después, el cliente tendrá que escribir otro.`],
+    paragraphs: [`${err.message} No es por el código del cliente: suele ser el acceso a la API, el saldo de la cuenta o un mantenimiento. ${seRepite ? 'Se vuelve a intentar cada dos minutos durante media hora; después, el cliente tendrá que escribir otro.' : 'No se vuelve a intentar automáticamente: el cliente tiene que escribirlo otra vez cuando esté resuelto.'}`],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }],
     workspaceId: ws.id,
     dedupeKey: clave,
@@ -579,16 +601,16 @@ async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise
   }
   e.enviando = true;
   try {
-    const { costeCents } = await cambiarCodigoEnDondominio(f.dominio, e.codigo);
+    const { costeCents, estado } = await cambiarCodigoEnDondominio(f.dominio, e.codigo);
     porEntregar.delete(f.id);
-    auditSystem('domain_transfer_code_sent', f.dominio, { type: 'workspace', id: ws.id });
+    auditSystem('domain_transfer_code_sent', entregado(f.dominio, estado), { type: 'workspace', id: ws.id });
     negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE id = ? AND estado = 'en_curso' AND codigo_at IS ?", ahora, f.id, f.codigo_at);
     if (costeCents !== 0) await avisarCoste(ws, f.dominio, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (err) {
     e.enviando = false;
     if (!(err instanceof RegistradorError)) throw err;
     // Sin respuesta puede haberle llegado: en la pasada siguiente se mira antes de repetirlo.
-    if (err.code === 'red') await avisarFalloNuestro(ws, f, err);
+    if (err.code === 'red') await avisarFalloNuestro(ws, f, err, true);
     if (err.code !== 'proveedor') return;
     auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
     e.rechazos += 1;
@@ -613,6 +635,7 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
     auditSystem('domain_transfer_status', `${f.dominio}: ${dice}`, { type: 'workspace', id: ws.id });
   }
   if (dice === 'pending-auth' && r?.estado !== CANCELADO && porEntregar.has(f.id)) return entregarCodigo(f, ws, ahora);
+  if (dice) await copiarHistorial(f, ws);
   const esperando = ahora - codigoEnviado(f);
   // Recién enviado, el registrador puede contestar todavía con lo de antes: un código sin tramitar o un intento anterior cancelado.
   const reciente = esperando < CODIGO_DE_CAMINO_MS;
@@ -693,16 +716,18 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
   }
   let sinRespuesta = false;
   try {
-    const { costeCents } = await cambiarCodigoEnDondominio(dominio, codigo);
+    const { costeCents, estado } = await cambiarCodigoEnDondominio(dominio, codigo);
+    auditSystem('domain_transfer_code_sent', entregado(dominio, estado), { type: 'workspace', id: ws.id });
     if (costeCents !== 0) await avisarCoste(ws, dominio, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (e) {
     // Sin respuesta puede haberle llegado: si no es así, se le entrega en una pasada.
     sinRespuesta = e instanceof RegistradorError && e.code === 'en_curso';
-    if (!sinRespuesta) {
+    if (sinRespuesta) auditSystem('domain_transfer_status', `${dominio}: Dondominio no ha contestado al enviarle el código`, { type: 'workspace', id: ws.id });
+    else {
       negocioRun("UPDATE traslados_entrada SET codigo_estado = 'no_valido', codigo_at = ?, avisado = ? WHERE id = ?", f.codigo_at, f.avisado, f.id);
       if (!(e instanceof RegistradorError)) throw e;
       if (e.code === 'red') {
-        await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e);
+        await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e, false);
         throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
       }
       auditSystem('domain_transfer_status', `${dominio}: ${e.message}`, { type: 'workspace', id: ws.id });

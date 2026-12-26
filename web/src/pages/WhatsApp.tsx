@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { FilaFiltros } from '../components/listas';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { useMediaQuery } from '../hooks';
 import type { Project } from '../types';
 import { cx, timeAgo } from '../utils';
@@ -244,7 +244,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
     mutationFn: () => api.post(`/whatsapp/conversaciones/${encodeURIComponent(id)}/cerrar`),
     onSuccess: () => {
       setCerrar(false);
-      toast('Conversación cerrada', 'ok');
+      toast('Devuelta al asistente', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -296,7 +296,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
           {c.estado !== 'cerrada' && (
             <Button size="sm" variant="secondary" onClick={() => setCerrar(true)}>
-              <X size={13} /> Cerrar
+              <X size={13} /> Devolver al asistente
             </Button>
           )}
         </div>
@@ -360,9 +360,9 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
       <ConfirmModal
         open={cerrar}
-        title="Cerrar la conversación"
-        message="El próximo mensaje del cliente la volverá a abrir con la atención automática."
-        confirmLabel="Cerrar"
+        title="Devolver al asistente"
+        message="El asistente vuelve a contestar desde el próximo mensaje del cliente."
+        confirmLabel="Devolver"
         confirmVariant="primary"
         onConfirm={() => cierre.mutate()}
         onClose={() => setCerrar(false)}
@@ -408,6 +408,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     topeAccionesDiario: String(ajustes.topeAccionesDiario),
     correoCambios: ajustes.correoCambios,
   }));
+  // Comprobar y preparar usan lo guardado: con cambios pendientes dirían que falta lo que ya está escrito.
+  const [guardado, setGuardado] = useState(f);
   const [token, setToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [pin, setPin] = useState('');
@@ -436,6 +438,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         ...(appSecret ? { appSecret } : {}),
       }),
     onSuccess: (r) => {
+      setGuardado(f);
       setToken('');
       setAppSecret('');
       toast(avisoVariables(r.variables), 'ok');
@@ -481,6 +484,13 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+
+  const pendiente = JSON.stringify(f) !== JSON.stringify(guardado) || !!token || !!appSecret;
+  const descartar = () => {
+    setF(guardado);
+    setToken('');
+    setAppSecret('');
+  };
 
   const servicios = proyectos.flatMap((p) => (p.services ?? []).filter((s) => s.type !== 'database').map((s) => ({ id: s.id, label: `${p.name} / ${s.name}` })));
 
@@ -566,12 +576,12 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </div>
       </section>
 
-      <ConexionMeta />
+      <ConexionMeta pendiente={pendiente} />
 
       <section className="card flex flex-col gap-4 p-5">
         <div>
           <h2 className="text-base font-semibold">Avisos y topes</h2>
-          <p className="mt-0.5 text-sm text-sub">Fuera del horario de silencio solo llegan los avisos urgentes.</p>
+          <p className="mt-0.5 text-sm text-sub">Durante el horario de silencio solo llegan los avisos urgentes.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Aviso de saldo de Dondominio por debajo de (€)">
@@ -598,11 +608,6 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>
-        <div className="flex justify-end">
-          <Button onClick={() => guardar.mutate()} loading={guardar.isPending}>
-            Guardar ajustes
-          </Button>
-        </div>
       </section>
 
       <section className="card flex flex-col gap-4 p-5">
@@ -624,7 +629,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
                 </span>
               </>
             ) : (
-              <span className="text-sub">Sin clave emitida.</span>
+              <span className="text-sub">{ajustes.serviceId ? 'Sin clave emitida.' : 'Para emitir la clave, elige antes el servicio del bot y guarda los ajustes.'}</span>
             )}
           </div>
           <div className="flex gap-2">
@@ -654,6 +659,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </form>
       </section>
 
+      <EditorBar dirty={pendiente} saving={guardar.isPending} onSave={() => guardar.mutate()} onDiscard={descartar} saveLabel="Guardar ajustes" />
+
       <ConfirmModal
         open={revocar}
         title="Revocar la clave del bot"
@@ -668,7 +675,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
 }
 
 /** Comprobar en Meta lo guardado y configurar lo que falte. */
-function ConexionMeta() {
+function ConexionMeta({ pendiente }: { pendiente: boolean }) {
   const toast = useToast();
   const [puntos, setPuntos] = useState<PuntoMeta[]>([]);
   const comprobar = useMutation({
@@ -702,12 +709,13 @@ function ConexionMeta() {
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Conexión con Meta</h2>
           <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y la plantilla.</p>
+          {pendiente && <p className="mt-1 text-sm text-warn">Hay cambios sin guardar. Guarda los ajustes para continuar.</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado}>
+          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado || pendiente}>
             Comprobar
           </Button>
-          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado}>
+          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado || pendiente}>
             Preparar en Meta
           </Button>
         </div>
@@ -737,7 +745,7 @@ function ConexionMeta() {
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
           </Field>
         </div>
-        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado}>
+        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado || pendiente}>
           Registrar número
         </Button>
       </form>
