@@ -76,7 +76,7 @@ interface PuntoMeta {
 }
 
 const PUNTO_LABEL: Record<PuntoMeta['estado'], string> = { bien: 'Correcto', falta: 'Falta', aviso: 'Revisar' };
-const PUNTO_TONE: Record<PuntoMeta['estado'], 'neutral' | 'err' | 'warn'> = { bien: 'neutral', falta: 'err', aviso: 'warn' };
+const PUNTO_TONE: Record<PuntoMeta['estado'], 'ok' | 'err' | 'warn'> = { bien: 'ok', falta: 'err', aviso: 'warn' };
 
 const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
 const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
