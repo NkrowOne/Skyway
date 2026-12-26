@@ -1303,6 +1303,7 @@ export function initDb(): void {
   ensureRenovacionesSchema();
   // WhatsApp de Nubimio: código de cliente, números, conversaciones, acciones y cola de salida (bloque propio al final).
   ensureWhatsappSchema();
+  ensureWhatsappBandejaSchema();
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
@@ -4540,6 +4541,15 @@ export function updateWorkspace(workspaceId: string, fields: Record<string, unkn
   }
 }
 
+/** El número deja su cuenta: lo que el equipo anotó sobre ella no pasa a la siguiente. Las notas se conservan con su cuenta. */
+export function vaciarBandejaWhatsapp(de: { waId: string } | { workspaceId: string }): void {
+  const [columna, valor] = 'waId' in de ? ['wa_id', de.waId] : ['workspace_id', de.workspaceId];
+  stmt(
+    `UPDATE whatsapp_bandeja SET etiquetas = '[]', tema = NULL, resumen = NULL, resumen_at = NULL, mantener_abierta = 0
+      WHERE conversation_id IN (SELECT id FROM whatsapp_conversations WHERE ${columna} = ?)`,
+  ).run(valor);
+}
+
 export function deleteWorkspace(workspaceId: string): void {
   // Lo hablado por WhatsApp es de quien ha sido cliente: no lo lee quien escriba después desde ese número.
   // Y su parte queda marcada como suya: la cuenta siguiente de ese número no la recibe en su copia.
@@ -4551,6 +4561,7 @@ export function deleteWorkspace(workspaceId: string): void {
        FROM whatsapp_conversations c WHERE c.workspace_id = ?`,
   ).run(now(), workspaceId);
   stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
+  vaciarBandejaWhatsapp({ workspaceId });
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
   // Los sub-usuarios del workspace se quedan huérfanos: se borran en cascada lógica desde la ruta.
@@ -7464,12 +7475,47 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
   // El negocio de captación que escribe, si se reconoce su teléfono.
   ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
+  // Lo que ha pedido el cliente y no puede depender de cuántos mensajes lleguen después.
+  ensureColumn('whatsapp_conversations', 'baja_at', 'INTEGER');
+  ensureColumn('whatsapp_conversations', 'prioritaria_at', 'INTEGER');
   // Desde cuándo se puede leer la conversación sin cuenta: lo anterior nombra a la cuenta que tuvo el número.
   ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
   crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);
+}
+
+/**
+ * Lo que la bandeja añade a cada conversación (`whatsappbandeja.ts`). Las notas
+ * llevan la cuenta que tenía el número; lo demás se vacía cuando la deja.
+ */
+function ensureWhatsappBandejaSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_bandeja (
+      conversation_id TEXT PRIMARY KEY REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      leida_at INTEGER NOT NULL DEFAULT 0,
+      atendida_at INTEGER NOT NULL DEFAULT 0,
+      mantener_abierta INTEGER NOT NULL DEFAULT 0,
+      recordatorio_at INTEGER,
+      cerrada_at INTEGER,
+      cerrada_por TEXT CHECK (cerrada_por IN ('persona', 'automatico')),
+      etiquetas TEXT NOT NULL DEFAULT '[]',
+      tema TEXT,
+      resumen TEXT,
+      resumen_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_notas (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      workspace_id TEXT,
+      texto TEXT NOT NULL,
+      autor TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_notas_conv ON whatsapp_notas(conversation_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_conv ON whatsapp_salida(conversation_id, created_at);
+  `);
 }
 
 /**

@@ -17,6 +17,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   whatsapp_verifications: ['se_borra', 'Códigos y números por verificar'],
   whatsapp_acciones: ['se_borra', 'Acciones pendientes del bot'],
   whatsapp_conversations: ['se_borra', 'Con sus mensajes'],
+  whatsapp_notas: ['se_borra', 'Notas del equipo sobre la conversación, también si el número es ya de otra cuenta'],
   whatsapp_tramos: ['se_borra', 'Lo hablado desde un número que ya no tiene, con sus mensajes'],
   workspace_api_keys: ['se_borra', 'Claves de IA'],
   alojamiento_keys: ['se_borra', 'Claves de alojamiento'],

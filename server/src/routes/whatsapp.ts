@@ -75,6 +75,7 @@ import {
   secretosWhatsapp,
   telefonoLegible,
 } from '../whatsappavisos';
+import { cambiarEstado } from '../whatsappbandeja';
 
 const DIA_MS = 86_400_000;
 
@@ -299,7 +300,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
-        const recibida = registrarEntrada(entrada);
+        const recibida = registrarEntrada({ ...entrada, textoFirmado: firmado.texto });
         // No depende del estado de la conversación, ni del texto remitido por
         // el bot: solo de lo escrito y firmado por el propio número.
         if (esBaja(firmado) && aplicarBaja(b)) anotar(req, 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
@@ -645,21 +646,27 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true, revocadas: n };
     });
 
-    // Bandeja
-    admin.get('/api/whatsapp/conversaciones', async (req) => {
+    // Bandeja. Con la sesión de una persona, aquí o en el panel de Nubimio: ningún
+    // agente lee ni contesta mensajes de clientes (Ciberseguridad, 26-12-2026).
+    const dePersona = {
+      preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
+        if (conToken(req)) return exigeSesion(reply, 'La bandeja de WhatsApp');
+      },
+    };
+    admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
       const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
       return { conversaciones: listarConversaciones(q), pendientes, salidasSinConfirmar: salidasSinConfirmar() };
     });
 
-    admin.get('/api/whatsapp/conversaciones/:id', async (req) => {
+    admin.get('/api/whatsapp/conversaciones/:id', dePersona, async (req) => {
       const { id } = req.params as { id: string };
       const conv = getConversacion(id);
       if (!conv) throw new WhatsappError(404, 'no_encontrado', 'La conversación no existe.');
       return { conversacion: vistaConversacion(conv), mensajes: mensajesDe(conv.id) };
     });
 
-    admin.post('/api/whatsapp/conversaciones/:id/responder', async (req) => {
+    admin.post('/api/whatsapp/conversaciones/:id/responder', dePersona, async (req) => {
       const { id } = req.params as { id: string };
       const b = parse(z.object({ texto: z.string().trim().min(1, 'Escribe la respuesta.').max(3500) }), req.body);
       const conv = responderACliente(id, b.texto);
@@ -667,9 +674,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       return { conversacion: vistaConversacion(conv) };
     });
 
-    admin.post('/api/whatsapp/conversaciones/:id/cerrar', async (req) => {
+    admin.post('/api/whatsapp/conversaciones/:id/cerrar', dePersona, async (req) => {
       const { id } = req.params as { id: string };
-      const conv = cerrarConversacion(id, 'cerrada');
+      cambiarEstado(id, 'resuelta');
+      const conv = getConversacion(id)!;
       audit(req, 'whatsapp_cerrar', { type: 'whatsapp_conversacion', id: conv.id });
       return { conversacion: vistaConversacion(conv) };
     });

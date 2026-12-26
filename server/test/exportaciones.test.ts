@@ -197,6 +197,10 @@ beforeAll(async () => {
   negocioRun(
     "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, created_at) VALUES ('wam_1', 'wac_1', '34600000000', 'in', 'cliente', 'text', 'Hola, ¿abrís mañana?', 2)",
   );
+  // Una nota de la cuenta y otra de cuando el número era de otra.
+  for (const [id, cuenta, texto] of [['wan_1', wsA.id, 'Prefiere las tardes'], ['wan_2', wsB.id, 'NOTA-DE-OTRA-CUENTA']]) {
+    negocioRun("INSERT INTO whatsapp_notas (id, conversation_id, workspace_id, texto, autor, created_at) VALUES (?, 'wac_1', ?, ?, 'admin@nubimio.test', 4)", id, cuenta, texto);
+  }
   // El código de verificación y un PIN que el cliente escribió en el chat.
   for (const [id, texto] of [['wam_2', '482 913'], ['wam_3', 'PIN: 77341']]) {
     negocioRun(
@@ -292,6 +296,7 @@ describe('exportación pedida por el propietario', () => {
     expect(zip.get('web/Web-de-la-panaderia/Tienda/REPOSITORIO.txt')!.toString()).toContain('https://github.com/ejemplo/tienda');
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });
     expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes[0].texto).toBe('Hola, ¿abrís mañana?');
+    expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].notas).toEqual([{ texto: 'Prefiere las tardes', fecha: 4 }]);
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
     const altas = zip.get('altas.json')!.toString();
     expect(JSON.parse(altas)).toMatchObject([{ negocio: 'Horno Ana', dominio: 'horno.test', direccionesIndicadas: ['info'], buzonesCreados: ['info@horno.test'], avisoLegal: { domicilio: 'Calle Mayor 1' } }]);

@@ -48,7 +48,7 @@ import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
-import { mensajesDeParte, partesDeCuenta } from './whatsapptramos';
+import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
 
@@ -441,6 +441,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     inicio: p.inicio,
     ...(p.hasta ? { hasta: p.hasta } : {}),
     mensajes: mensajesDeParte(p).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+    ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {
     numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
@@ -703,4 +704,22 @@ export async function exportacionesTick(ahora = Date.now()): Promise<void> {
       e.id,
     );
   }
+}
+
+/** Lo que el equipo ha anotado en esa parte de una conversación de WhatsApp: también son datos de esa persona. */
+function deLaBandeja(p: ParteDeCuenta, workspaceId: string) {
+  // Se vacían cuando el número deja la cuenta: solo las hay de la que lo tiene hoy.
+  const b = p.hasta === null ? negocioGet<{ etiquetas: string; tema: string | null; resumen: string | null }>('SELECT etiquetas, tema, resumen FROM whatsapp_bandeja WHERE conversation_id = ?', p.conversacionId) : undefined;
+  return {
+    etiquetas: safeParse<string[]>(b?.etiquetas, []),
+    tema: b?.tema ?? null,
+    resumen: b?.resumen ?? null,
+    notas: negocioAll<{ texto: string; fecha: number }>(
+      'SELECT texto, created_at AS fecha FROM whatsapp_notas WHERE conversation_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at',
+      p.conversacionId,
+      workspaceId,
+      p.desde,
+      p.hasta ?? Number.MAX_SAFE_INTEGER,
+    ),
+  };
 }

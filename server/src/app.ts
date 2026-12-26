@@ -99,6 +99,7 @@ import { alojamientoRoutes } from './routes/alojamiento';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
+import { whatsappBandejaRoutes } from './routes/whatsappbandeja';
 import { smsRoutes } from './routes/sms';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
@@ -197,9 +198,9 @@ function esErrorInterno(err: unknown): boolean {
   return typeof e?.errno === 'number';
 }
 
-/** Ruta para el registro, sin los tokens de los enlaces públicos (`by-token/<token>`, `altas/<token>`). */
+/** Ruta para el registro, sin los tokens de los enlaces públicos (`by-token/<token>`, `altas/<token>`) ni lo que se busca, que suele ser un nombre o un teléfono. */
 export function ocultarTokensDeRuta(url: string): string {
-  return url.replace(/\/(by-token|altas)\/[A-Za-z0-9_-]{20,}/g, '/$1/***');
+  return url.replace(/\/(by-token|altas)\/[A-Za-z0-9_-]{20,}/g, '/$1/***').replace(/([?&]buscar=)[^&]+/g, '$1***');
 }
 
 export function buildApp(): FastifyInstance {
@@ -536,6 +537,7 @@ export function buildApp(): FastifyInstance {
   app.register(minutosRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
+  app.register(whatsappBandejaRoutes);
   app.register(smsRoutes);
   app.register(legalRoutes);
   // Recomendaciones entre clientes: ajustes y premios.

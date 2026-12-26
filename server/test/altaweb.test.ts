@@ -2519,6 +2519,7 @@ describe('registro de peticiones', () => {
     expect(ocultarTokensDeRuta(`/api/portal/altas/${t}/elegir`)).toBe('/api/portal/altas/***/elegir');
     expect(ocultarTokensDeRuta(`/api/portal/quotes/by-token/${t}`)).toBe('/api/portal/quotes/by-token/***');
     expect(ocultarTokensDeRuta('/api/altas-web/alta_1')).toBe('/api/altas-web/alta_1');
+    expect(ocultarTokensDeRuta('/api/whatsapp/bandeja?buscar=Ana%20Ruiz&monton=resueltas')).toBe('/api/whatsapp/bandeja?buscar=***&monton=resueltas');
   });
 });
 

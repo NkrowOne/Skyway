@@ -6,7 +6,7 @@
  * hasta entonces sigue siendo de esa cuenta para entregárselo o suprimirlo, y
  * nunca se entrega con los datos de la siguiente.
  */
-import { negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { negocioAll, negocioGet, negocioRun, transaction, vaciarBandejaWhatsapp } from './db';
 import { id as newId } from './util';
 
 /** `hasta` null: lo último de una conversación que hoy es de la cuenta. */
@@ -80,6 +80,9 @@ export function suprimirConversaciones(workspaceId: string): void {
       negocioRun('DELETE FROM whatsapp_salida WHERE (conversation_id = ? OR wa_id = ?) AND created_at >= ? AND created_at < ?', p.conversacionId, p.waId, ...rango);
     }
     negocioRun('DELETE FROM whatsapp_tramos WHERE workspace_id = ?', workspaceId);
+    negocioRun('DELETE FROM whatsapp_notas WHERE workspace_id = ?', workspaceId);
+    // Etiquetas, tema y resumen son de la cuenta que hoy tiene el número: se vaciaron al dejar las anteriores.
+    vaciarBandejaWhatsapp({ workspaceId });
     for (const id of new Set(partes.map((p) => p.conversacionId))) {
       // Con el nombre y el motivo que pudo escribir la cuenta; el nombre vuelve a llegar con el próximo mensaje.
       negocioRun(

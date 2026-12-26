@@ -56,6 +56,23 @@ const DE_CLIENTE = /\b(?:facturas?|buzon(?:es)?|soy cliente|somos clientes|codig
 /** Pide que no se le escriba. No es un simple «no», que puede contestar a una pregunta. */
 export const pideQueNoSeLeEscriba = (texto: string): boolean => esBaja(null, { asunto: '', texto }, true);
 
+/** Como lo dice un cliente que recibe avisos por WhatsApp, y no quien contesta a un correo. */
+const NO_QUIERE_AVISOS = new RegExp(
+  [
+    'no (?:me|nos) (?:mande[ns]?|mandeis|envie[ns]?|envieis|pase[ns]?|paseis) (?:ningun[oa]? |mas |estos |esos |los )*(?:avisos?|mensajes|whatsapps?|notificaciones|recordatorios)',
+    'no (?:quiero|queremos|deseo|deseamos) (?:recibir )?(?:ningun[oa]? |mas |estos |esos |los |vuestros )*(?:avisos?|mensajes|whatsapps?|notificaciones|recordatorios)',
+    'no (?:quiero|queremos) que (?:me|nos) (?:avise[ns]?|aviseis|escriba[ns]?|escribais)',
+    '(?:quita(?:d|r)?|saca(?:d|r)?|borra(?:d|r)?)(?:me|nos) de (?:los|estos|esos|vuestros) (?:avisos|mensajes|whatsapps|envios)',
+    'derecho (?:de|a la) oposicion',
+    '(?:me opongo|nos oponemos) a (?:que|recibir|estos|vuestros|los)',
+  ]
+    .map((x) => `\\b(?:${x})\\b`)
+    .join('|'),
+);
+
+/** Un cliente retira su permiso para que se le escriba sin que pregunte antes. */
+export const retiraElPermiso = (texto: string): boolean => pideQueNoSeLeEscriba(texto) || NO_QUIERE_AVISOS.test(llano(texto));
+
 export type SinCuenta =
   /** Lo atiende el bot. */
   | { quien: 'bot' }
