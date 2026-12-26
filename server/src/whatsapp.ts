@@ -63,7 +63,7 @@ import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './whatsappprivacidad';
-import { nombreDeNegocio, quienAtiende } from './whatsappnegocios';
+import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
 import { PLANTILLA_AVISO, PLANTILLA_RESPUESTA } from './whatsappmeta';
@@ -546,7 +546,7 @@ const CITAR = 'Responde citando este mensaje.';
  * Aviso a la administración sobre una conversación, con freno por hora. De noche
  * solo suena por un cliente; lo demás espera al final del horario de silencio.
  */
-function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje', texto: string, ahora: number): void {
+function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje', texto: string, ahora: number, conRespuesta = true): void {
   const cliente = !!cuentaDeNumero(conv.wa_id);
   const deNegocio = !cliente && !!conv.negocio_slug;
   const tope = tipo === 'derivada' ? AVISOS_DERIVADA_HORA : AVISOS_MENSAJE_HORA;
@@ -559,8 +559,8 @@ function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje',
   avisarAdminWhatsapp({
     urgente: cliente,
     conversationId: conv.id,
-    texto: `${texto}\n\n${ultimo}${CITAR}`,
-    botones: [{ id: `cerrar:${conv.id}`, titulo: deNegocio ? 'Cerrar' : 'Volver al asistente' }],
+    texto: `${texto}\n\n${ultimo}${conRespuesta ? CITAR : ''}`.trim(),
+    botones: conRespuesta ? [{ id: `cerrar:${conv.id}`, titulo: deNegocio ? 'Cerrar' : 'Volver al asistente' }] : undefined,
   });
 }
 
@@ -571,7 +571,8 @@ const TRAE_CODIGO = /\bnb[\s-]?[a-hj-np-z2-9]{4}\b|^\D*\d{3}\s?\d{3}\D*$/i;
 /** Mensaje de un número sin cuenta. Devuelve si el bot tiene que callar. */
 function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, primeraVez: boolean, ahora: number): boolean {
   if (e.tipo === 'boton' || e.tipo === 'lista' || VUELVE_AL_MENU.test(texto)) return false;
-  if (TRAE_CODIGO.test(texto)) {
+  // «No me escribáis más. Expediente 123456» es una baja, no un código.
+  if (TRAE_CODIGO.test(texto) && !pideQueNoSeLeEscriba(texto)) {
     if (conv.estado === 'persona' && conv.persona_fija === 1) alAsistente(conv, ahora);
     return false;
   }
@@ -582,13 +583,18 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
   if (r.quien === 'nadie') {
     // Quien iba a contestarle tiene que saberlo antes de escribirle.
     if (conv.estado === 'persona') {
-      avisarAdminWhatsapp({ conversationId: conv.id, texto: `${quienEs(getConversacion(conv.id)!)} ha pedido que no se le escriba: «${texto.slice(0, 200)}». No le respondas.` });
+      avisarConversacion(getConversacion(conv.id)!, 'mensaje', `${quienEs(getConversacion(conv.id)!)} ha solicitado que no se le escriba: «${texto.slice(0, 200)}». No le respondas.`, ahora, false);
     }
     negocioRun("UPDATE whatsapp_conversations SET estado = 'cerrada', persona_fija = 1, motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
     return true;
   }
-  // Ya la lleva una persona: el mensaje se le reenvía como los demás.
-  if (conv.estado === 'persona') return false;
+  if (conv.estado === 'persona') {
+    // Ya la lleva una persona: el mensaje se le reenvía como los demás, salvo que tenga que registrar su baja.
+    if (!r.faltaBaja) return false;
+    anotarSistema(conv, r.motivo, ahora);
+    avisarConversacion(getConversacion(conv.id)!, 'mensaje', `${r.motivo}.\n\n${quienEs(getConversacion(conv.id)!)}: ${texto.slice(0, 1000)}`, ahora);
+    return true;
+  }
   negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', persona_fija = 1, motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", r.motivo, ahora, ahora, conv.id);
   anotarSistema(conv, `Atendida por una persona: ${r.motivo}`, ahora);
   avisarConversacion(getConversacion(conv.id)!, 'derivada', `${r.motivo}.\n\n${quienEs(getConversacion(conv.id)!)}: ${texto.slice(0, 1000) || SIN_TEXTO}`, ahora);

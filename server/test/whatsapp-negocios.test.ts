@@ -113,6 +113,28 @@ describe('un negocio contesta a su propuesta', () => {
     expect(avisos()[1].texto).toContain('No le respondas');
   });
 
+  it('una baja que lleva un número no se toma por un código', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'No me escribáis más. Expediente 123456');
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBe(1);
+    expect(escribe('34611000003', 'No me escribáis más. Expediente 123456').conversacion.estado).toBe('persona');
+    expect(avisos().at(-1)!.texto).toContain('falta registrar la baja');
+    expect(escribe('34611000004', '123 456').conversacion.estado).toBe('bot');
+  });
+
+  it('con el mismo teléfono en dos negocios, la baja la registra una persona y el aviso lo dice', () => {
+    negocio('lopez', '600112233');
+    negocio('perez', '600112233');
+    escribe('34600112233', 'Hola, ¿cuánto cuesta?');
+    escribe('34600112233', 'No me escribáis más', T0 + 60_000);
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBeFalsy();
+    expect(getCaptacionOportunidad('perez')?.no_contactar).toBeFalsy();
+    expect(avisos()).toHaveLength(2);
+    expect(avisos()[1].texto).toContain('varios negocios');
+    expect(avisos()[1].texto).toContain('falta registrarla');
+    expect(escribe('34600112233', 'Hola', T0 + 120_000).conversacion.estado).toBe('persona');
+  });
+
   it('tras volver al asistente, un «no» suelto no es una baja', () => {
     negocio('lopez', '600112233');
     escribe('34600112233', 'Buenas');
