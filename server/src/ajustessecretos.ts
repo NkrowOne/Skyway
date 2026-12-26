@@ -24,6 +24,7 @@ export const NOMBRE_SECRETO = {
   'ai.openaiApiKey': 'la clave de OpenAI',
   'listaRobinson.claveAcceso': 'la clave de acceso de la Lista Robinson',
   'listaRobinson.secreto': 'el secreto de la Lista Robinson',
+  'sms.labsmobileToken': 'el token de LabsMobile (SMS)',
 } as const;
 export type AjusteSecreto = keyof typeof NOMBRE_SECRETO;
 export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];

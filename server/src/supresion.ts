@@ -525,6 +525,8 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   borrarAvisosQueNombran(ws);
   for (const u of listWorkspaceUsers(ws)) deleteUser(u.id);
   negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM sms_envios WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM sms_moviles WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);

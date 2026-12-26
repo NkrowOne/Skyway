@@ -99,6 +99,7 @@ import { alojamientoRoutes } from './routes/alojamiento';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
+import { smsRoutes } from './routes/sms';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
 import { gastosRoutes } from './routes/gastos';
@@ -535,6 +536,7 @@ export function buildApp(): FastifyInstance {
   app.register(minutosRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
+  app.register(smsRoutes);
   app.register(legalRoutes);
   // Recomendaciones entre clientes: ajustes y premios.
   app.register(recomendacionesRoutes);

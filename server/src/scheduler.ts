@@ -1,6 +1,7 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { borrarEnviosViejos } from './verificacionmovil';
 import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
 import { cicloIaTick } from './aiciclo';
@@ -151,6 +152,7 @@ export async function leerCobros(observar = false): Promise<void> {
 
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
+  borrarEnviosViejos(nowDate.getTime());
   await registroScheduler.ejecutar('copia_panel', () => systemBackupTick(nowDate));
   try {
     // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.

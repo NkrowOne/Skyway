@@ -120,6 +120,9 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `changes` es lo que cuesta un cambio, sin IVA: `{ blockMinutes, blockCents, currency, minutesLeft, included, billing, card }`, o `null` si el catálogo no tiene la hora de cambios o la cuenta no se factura. `included` dice por qué no se cobra: `minutes` (le quedan minutos este mes), `build` (su web a medida está en construcción y lleva una ronda de ajustes) o `null`. `billing`: `invoice` si recibe una factura cada mes (va en la siguiente) y `once` si es un pago único; `card`, si Stripe puede cobrarle. `store` es `null` si no tiene tienda o `{ managed, url, changes, offer }`: si tiene en vigor «Gestión de tienda» (la cuota cuyo servicio, `service_group`, se llama así), la dirección de «Mi tienda» (`null` si no tiene dominio), los cambios de este mes (`{ included, used, left, extraCents, currency }`; `null` sin la gestión o en una cuenta que no se factura) y, si no la tiene, lo que cuesta (`{ priceCents, currency }`, sin IVA; `null` si no está a la venta). Ver [PRESUPUESTOS.md](PRESUPUESTOS.md), «Cambios de una tienda». `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
+| `GET /api/portal/accounts/:ws/movil` | → `{ movil: { disponible, valido, verificado, pendiente } }` del móvil de contacto |
+| `POST /api/portal/accounts/:ws/movil/codigo` | Envía un código por SMS al móvil de contacto → `{ movil }` |
+| `POST /api/portal/accounts/:ws/movil/comprobar` | `{ codigo }` → `{ movil }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
@@ -1056,3 +1059,16 @@ texto.
 `npm run capturas-correos -w server -- <carpeta> --capturas` pinta todos los tipos con las muestras de
 `server/scripts/correos/` a 600, 390 y 320 px, en claro, en modo oscuro, en el de Gmail para iPhone
 (`-gmail`) y en el de Android (`-android`), y falla si alguno es más ancho que la pantalla.
+
+## Verificación del móvil (`verificacionmovil.ts`)
+
+El cliente confirma su móvil de contacto con un código por SMS de LabsMobile. Está apagada
+de fábrica: se activa en Área de clientes → General → Verificación del móvil, con la sesión
+del navegador, y cada SMS se paga. Solo admite móviles españoles. Topes: 3 por hora y 6 al día por número; no se envía a un móvil ya verificado ni a cuentas suspendidas o terminadas; un envío por
+minuto, 3 por hora y 6 al día por cuenta, 50 al día en toda la plataforma y 5 intentos por
+código, que vale 10 minutos. La prueba de Ajustes usa `test=1`: no envía ni cobra.
+El remitente es un número, obligatorio para activarla; los envíos se borran a los 30 días.
+
+Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
+no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
+privacidad que nombra a LabsMobile como encargado (Nubimio #531).

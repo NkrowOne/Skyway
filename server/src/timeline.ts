@@ -322,6 +322,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     admin: 'Datos de la cuenta modificados desde el Área de clientes',
     cliente: fijo('Datos de la cuenta actualizados'),
   },
+  portal_movil_codigo: { cat: 'account', admin: 'Código de verificación del móvil solicitado', cliente: fijo('Código de verificación solicitado') },
+  portal_movil_verificado: { cat: 'account', admin: 'Móvil verificado desde el Área de clientes', cliente: fijo('Móvil verificado') },
   portal_whatsapp_number_removed: {
     cat: 'account',
     admin: 'Número de WhatsApp eliminado desde el Área de clientes',
@@ -591,6 +593,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   whatsapp_pin: 'PIN de WhatsApp de la administración cambiado',
   whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
   whatsapp_key_revoked: 'Clave del bot de WhatsApp revocada',
+  sms_ajustes: 'Ajustes de la verificación por SMS modificados',
   whatsapp_responder: 'Respuesta enviada por WhatsApp',
   whatsapp_cerrar: 'Conversación de WhatsApp cerrada',
   whatsapp_numero_bloqueado: 'Número de WhatsApp bloqueado por intentos de verificación',
