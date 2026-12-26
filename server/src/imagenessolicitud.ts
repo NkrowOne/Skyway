@@ -11,7 +11,9 @@
  *   (`imagenlimpia.ts`) y cifrada (`solicitudes.key`). No tiene dirección pública y no
  *   se conserva el nombre original.
  * - Se eliminan con la solicitud, y a los 90 días de recibirla o, si se contrata, de
- *   aceptar el presupuesto (Legal, 25-12-2026).
+ *   aceptar el presupuesto (Legal, 25-12-2026). Con el alta de su web en curso se
+ *   conservan, y se eliminan 90 días después de publicarla o de cancelarla, como las que
+ *   envía desde la página del alta (Legal, 26-12-2026).
  */
 import crypto from 'crypto';
 import { fireAlert } from './alerts';
@@ -196,6 +198,21 @@ const imagenesDe = (solicitudId: string): ImagenRow[] =>
 /** Lo que ve la administración en la ficha: nunca la huella ni la ruta. */
 export const vistaImagenes = (solicitudId: string) => imagenesDe(solicitudId).map((i) => ({ id: i.id, tipo: i.tipo, bytes: i.bytes, createdAt: i.created_at }));
 
+/**
+ * Las que ya envió quien ahora tiene un alta: con la solicitud de su presupuesto o con un
+ * cambio de su web. Las de la tienda son de sus productos y no cuentan.
+ */
+export function imagenesParaAlta(quoteId: string, workspaceId: string) {
+  return negocioAll<ImagenRow & { origen: 'presupuesto' | 'solicitud' }>(
+    `SELECT i.*, CASE WHEN r.id = q.request_id THEN 'presupuesto' ELSE 'solicitud' END AS origen
+       FROM solicitud_imagenes i JOIN requests r ON r.id = i.solicitud_id LEFT JOIN quotes q ON q.id = ?
+      WHERE r.id = q.request_id
+         OR (r.workspace_id = ? AND r.kind = 'change' AND r.source = 'portal' AND COALESCE(json_extract(r.meta, '$.tienda'), '') <> ?)
+      ORDER BY i.created_at, i.id`,
+    quoteId, workspaceId, META_TIENDA,
+  ).map((i) => ({ id: i.id, solicitudId: i.solicitud_id, tipo: i.tipo, bytes: i.bytes, createdAt: i.created_at, origen: i.origen }));
+}
+
 export async function leerImagen(solicitudId: string, imagenId: string): Promise<{ tipo: TipoImagen; nombre: string; datos: Buffer }> {
   const lista = imagenesDe(solicitudId);
   const n = lista.findIndex((i) => i.id === imagenId);
@@ -232,11 +249,15 @@ export const suprimirImagenesDeSolicitudes = (workspaceId: string): number =>
 
 /** Las que han cumplido su plazo, las que se han quedado sin solicitud y los ficheros que un corte dejó sin anotar. */
 export function purgarImagenesDeSolicitudes(ahora = Date.now()): number {
+  const limite = ahora - DIAS_IMAGENES * DIA_MS;
   const vencidas = negocioAll<ImagenRow>(
     `SELECT i.* FROM solicitud_imagenes i LEFT JOIN requests r ON r.id = i.solicitud_id
       WHERE r.id IS NULL
-         OR MAX(i.created_at, COALESCE((SELECT MAX(q.accepted_at) FROM quotes q WHERE q.request_id = i.solicitud_id), 0)) < ?`,
-    ahora - DIAS_IMAGENES * DIA_MS,
+         OR (MAX(i.created_at, COALESCE((SELECT MAX(q.accepted_at) FROM quotes q WHERE q.request_id = i.solicitud_id), 0)) < ?
+             AND NOT EXISTS (SELECT 1 FROM altas_web a JOIN quotes q ON q.id = a.quote_id
+                              WHERE q.request_id = i.solicitud_id AND a.tipo = 'web'
+                                AND (a.estado NOT IN ('hecho', 'cancelada') OR COALESCE(a.hecha_at, a.updated_at) >= ?)))`,
+    limite, limite,
   );
   const enUso = new Set(negocioAll<{ id: string }>('SELECT id FROM solicitud_imagenes').map((i) => i.id));
   return borrar(vencidas) + archivo.borrarSueltos(enUso, ahora - DIA_MS);

@@ -4782,6 +4782,10 @@ seguir: repetir no duplica nada.
   administración los descarga desde el alta (`GET
   /api/altas-web/:id/contenidos/:contenido`, auditado) y el cliente puede
   eliminarlos en el enlace o en su cuenta. Un aviso interno dice que han llegado.
+  Lo que ya envió no se le vuelve a pedir: la ficha lleva `imagenes` (las de la
+  solicitud de su presupuesto y las de sus cambios, que se descargan con la ruta de la
+  solicitud) y `contenidosDonde`, lo que anota una persona cuando llegan por correo o por
+  WhatsApp (`POST /api/altas-web/:id/contenidos-recibidos` `{ donde }`; vacío, lo quita).
   Si Skyway se detiene durante una subida, la limpieza diaria borra, pasado un
   día, los ficheros que quedaron sin apuntar.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se

@@ -757,7 +757,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     (JPEG, PNG o WebP, 10 MB cada una, 10 por envío) y `declaracion`, la versión
     del texto de la casilla que ha marcado. Se guarda todo el envío o nada.
     `DELETE …/contenidos/:id` elimina uno. La vista lleva `contenidos`
-    (`puedeSubir`, `declaracion` y `archivos`, sin huella ni dirección), o `null`
+    (`puedeSubir`, `declaracion`, `archivos`, sin huella ni dirección, y `recibidas`
+    `{ imagenes, otraVia }`: cuántas envió con su presupuesto o con un cambio, y si
+    constan por otra vía; nunca cuáles ni dónde están), o `null`
     si la cuenta no ha aceptado el contrato de encargo 1.2 o posterior.
     `400 contenidos_vacio`, `foto_grande` o `foto_invalida`; `409
     contenidos_cerrado`, `declaracion_cambiada` o `contenidos_tope`.

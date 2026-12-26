@@ -6637,6 +6637,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'buzones_extra', 'TEXT');
   ensureColumn('altas_web', 'buzones_quote_id', 'TEXT');
   ensureColumn('altas_web', 'correo_fuera_at', 'INTEGER');
+  // Dónde están las fotografías que el cliente envió por otra vía (`contenidos.ts`); null = no consta.
+  ensureColumn('altas_web', 'contenidos_donde', 'TEXT');
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');

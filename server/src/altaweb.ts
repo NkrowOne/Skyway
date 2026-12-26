@@ -231,6 +231,8 @@ export interface AltaRow {
   buzones_quote_id: string | null;
   /** Prefiere dejar el correo en su proveedor: la web se publica igual. */
   correo_fuera_at: number | null;
+  /** Dónde están las fotografías que envió por otra vía; lo anota una persona. */
+  contenidos_donde: string | null;
   publicando_at: number | null;
   /** La administración ya sabe que este paso se retrasa. */
   retraso_avisado_at: number | null;
@@ -2571,6 +2573,16 @@ export function cancelarAlta(altaId: string): AltaRow {
   return actualizar(a.id, { ...(a.servidores_at === null ? olvidarServidores(a) : {}), estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
 }
 
+/** Anota dónde están las fotografías que llegaron por correo o por WhatsApp, para no volver a pedirlas. Vacío, lo quita. */
+export function anotarContenidosRecibidos(altaId: string, donde: string): AltaRow {
+  const a = getAlta(altaId);
+  if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
+  if (a.tipo !== 'web' || a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'La web de esta alta no está en curso.');
+  if ((a.contenidos_donde ?? '') === donde) return a;
+  evento(a.id, 'contenidos', donde ? `Consta que las fotografías ya se han recibido: ${donde}.` : 'Se ha retirado la nota de que las fotografías ya se han recibido.');
+  return actualizar(a.id, { contenidos_donde: donde || null });
+}
+
 /** El cliente no quiere el correo de primeros pasos, o cambia de idea antes de que toque. */
 export function elegirPrimerosPasos(altaId: string, enviarlo: boolean): AltaRow {
   const a = getAlta(altaId);
@@ -2756,6 +2768,7 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     puedeAsignarMaqueta: puedeAsignarMaqueta(a),
     maquetas: puedeAsignarMaqueta(a) ? maquetasDisponibles(a) : [],
     primerosPasos: a.primeros_pasos ?? 'pendiente',
+    contenidosDonde: a.contenidos_donde,
     eventos: eventosDeAlta(a.id),
   };
 }

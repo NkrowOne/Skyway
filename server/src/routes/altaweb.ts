@@ -17,6 +17,7 @@ import {
   AltaRow,
   asignarMaqueta,
   cancelarAlta,
+  anotarContenidosRecibidos,
   elegirPrimerosPasos,
   completarTitular,
   comprobarNombre,
@@ -55,6 +56,7 @@ import {
   vistaContenido,
   vistaContenidos,
 } from '../contenidos';
+import { imagenesParaAlta } from '../imagenessolicitud';
 import { portalAudit, portalClient, portalError, requirePortalOwner } from '../portalauth';
 import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
@@ -362,7 +364,7 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     const a = getAlta((req.params as { id: string }).id);
     if (!a) return reply.code(404).send({ error: 'El alta no existe.', code: 'not_found' });
     // La huella viaja con la ficha para que la marca de «revisada» valga para lo que se ha mirado.
-    return { alta: { ...vistaAdmin(a, true), maquetaHuella: await huellaPorRevisar(a), contenidos: contenidosDeAlta(a.id).map(vistaContenido) } };
+    return { alta: { ...vistaAdmin(a, true), maquetaHuella: await huellaPorRevisar(a), contenidos: contenidosDeAlta(a.id).map(vistaContenido), imagenes: imagenesParaAlta(a.quote_id, a.workspace_id) } };
   });
 
   app.get('/api/altas-web/:id/contenidos/:contenido', async (req, reply) => {
@@ -429,6 +431,19 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     try {
       const a = cancelarAlta((req.params as { id: string }).id);
       audit(req, 'alta_web_cancelar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  // Las fotografías llegaron por correo o por WhatsApp: al cliente no se le vuelven a pedir.
+  app.post('/api/altas-web/:id/contenidos-recibidos', async (req, reply) => {
+    const body = z.object({ donde: z.string().max(200).transform((t) => t.replace(/[\s\p{Cc}]+/gu, ' ').trim()) }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'Indica dónde están las fotografías, en 200 caracteres como máximo.', code: 'validation' });
+    try {
+      const a = anotarContenidosRecibidos((req.params as { id: string }).id, body.data.donde);
+      audit(req, 'alta_web_contenidos_recibidos', { type: 'alta_web', id: a.id, detail: body.data.donde ? 'constan' : 'retirado' });
       return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);
