@@ -37,6 +37,7 @@ import {
   vistaPortal,
   cambiarServidores,
   recibirCorreoAqui,
+  dejarCorreo,
 } from '../altaweb';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
@@ -60,7 +61,7 @@ import { RegistradorError } from '../registrador';
 import { avisarSinSesion } from '../sinsesion';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
-const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
+const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional(), correo: z.enum(['si', 'no']).optional(), anadir: z.boolean().optional() }).strict();
 const linea = (max: number) => z.string().trim().max(max);
 const avisoSchema = z
   .object({
@@ -231,7 +232,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Cambiar los servidores DNS en lugar de añadir los registros, y pasar después el correo (`altaservidores.ts`).
-  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui]] as const) {
+  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui], ['correo-fuera', dejarCorreo]] as const) {
     app.post(`${base}/${ruta}`, { preHandler: limiteAcciones() }, async (req, reply) => {
       const a = cargar((req.params as { token: string }).token, reply);
       if (!a) return reply;
@@ -249,7 +250,9 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const body = buzonesSchema.safeParse(req.body ?? {});
     if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
     try {
-      return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
+      const { buzones, ...opciones } = body.data;
+      const r = await indicarBuzones(a, buzones, opciones);
+      return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
     } catch (err) {
       return enviarError(reply, err);
     }

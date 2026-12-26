@@ -56,6 +56,7 @@ const TIPO_CORREO: Record<string, string> = {
   domain_transfer_requested: 'Traslado de dominio solicitado',
   domain_transfer_code_notice: 'Aviso de código de traslado solicitado',
   domain_transferred_in: 'Dominio trasladado a Nubimio',
+  domain_verification: 'Confirmación del correo de un dominio',
   domain_transfer_failed: 'Traslado de dominio sin completar',
   whatsapp_codigo: 'Código de WhatsApp',
   whatsapp_vinculado: 'Número de WhatsApp vinculado',

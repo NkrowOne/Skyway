@@ -48,6 +48,8 @@ import {
   DdTitular,
   caducidadDd,
   vigenciaDd,
+  verificacionTitularDd,
+  DdVerificacion,
   codigoTrasladoDd,
   comprobarDd,
   dnssecDd,
@@ -62,6 +64,7 @@ import {
   publicarDsDd,
   renovarDd,
   retirarDsDd,
+  reenviarVerificacionDd,
   saldoDd,
 } from './registradores/dondominio';
 import { fireAlert } from './alerts';
@@ -926,6 +929,11 @@ export async function abrirZonaCliente(
 }
 
 export const comprobarZonaCliente = (zonaId: string): Promise<void> => comprobarActivacionCf(cfConfigurado(), zonaId);
+/** ¿Ha dado Cloudflare la zona por activa? Solo lo hace cuando ve sus servidores en el registro del dominio. */
+export async function zonaClienteActiva(dominio: string, zonaId: string): Promise<boolean> {
+  const z = await buscarZonaCf(cfConfigurado(), dominio);
+  return z?.id === zonaId && z.activa === true;
+}
 export const eliminarZonaPendiente = (dominio: string, zonaId: string): Promise<void> => eliminarZonaPendienteCf(cfConfigurado(), dominio, zonaId);
 
 /** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
@@ -1070,6 +1078,32 @@ export async function caducidadEnRegistrador(dominio: string): Promise<number | 
       throw errorDeProveedor(acceso);
     }
     throw new RegistradorError(e.message, 'no_en_cuenta', false);
+  }
+}
+
+/** Si el titular de un dominio de Dondominio ha confirmado su correo, y cuál es. */
+export async function verificacionTitular(dominio: string): Promise<{ estado: DdVerificacion | null; correo: string | null }> {
+  try {
+    return await verificacionTitularDd(ddConfigurado(), limpiar(dominio));
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+export async function reenviarVerificacionTitular(dominio: string): Promise<void> {
+  try {
+    await reenviarVerificacionDd(ddConfigurado(), limpiar(dominio));
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Los servidores DNS que Cloudflare asignó al dominio; vacío si no tiene zona en la cuenta. */
+export async function servidoresDeSuZona(dominio: string): Promise<string[]> {
+  try {
+    return (await buscarZonaCf(cfConfigurado(), limpiar(dominio)))?.nameServers ?? [];
+  } catch (e) {
+    throw errorDeProveedor(e);
   }
 }
 

@@ -2,6 +2,7 @@ import dns from 'dns';
 import net from 'net';
 import { parse as parseDomain } from 'tldts';
 import { getSetting } from './db';
+import { servidoresEnRegistro } from './dnsregistro';
 import { CLOUDFLARE_IPV4 } from './cloudflarerangos';
 import { tlsEnabled } from './tls';
 
@@ -396,9 +397,10 @@ const MAX_SERVIDORES_DNS = 4;
 export async function servidoresDelDominio(nombre: string): Promise<string[]> {
   const zona = zonaDns(nombre)?.zone;
   if (!zona) throw new Error(`No se conoce la zona DNS de ${nombre}`);
-  // Los NS vienen de la caché, pero cambian muy de tarde en tarde (al mudar el
-  // dominio de proveedor), no al cambiar un registro.
-  const ns = await resolver.resolveNs(zona);
+  // Del registro, sin caché: quien acaba de cambiar los servidores DNS seguiría
+  // viendo hasta seis horas lo que dicen los anteriores.
+  const delRegistro = await servidoresEnRegistro(zona);
+  const ns = delRegistro?.length ? delRegistro : await resolver.resolveNs(zona);
   const ips = await Promise.all(
     ns.slice(0, MAX_SERVIDORES_DNS).map((h) => resolver.resolve4(h).catch(() => [] as string[])),
   );

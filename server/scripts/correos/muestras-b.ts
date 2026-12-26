@@ -91,7 +91,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: '2. clinicadentalejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinicadentalejemplo.es' },
         { label: '3. clinica-ejemplo.com', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.com' },
       ],
-      action: { label: 'Ver todas las opciones', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
       footnote: 'El dominio se registra a tu nombre en cuanto lo elijas.',
     },
   },
@@ -106,11 +106,11 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: '¿Tienes ya un dominio?',
       paragraphs: [
         'Hola, Laura Martín:',
-        'Hemos recibido tu pago. Para publicar tu web y activar tu correo profesional, necesitamos saber en qué dirección se publicarán.',
-        'Si ya tienes un dominio (por ejemplo, tunegocio.es), indícalo y te enviaremos los registros que debes añadir. Si no lo tienes, podemos registrar uno a tu nombre.',
+        'Hemos recibido tu pago. Falta la dirección de tu web y de tu correo.',
+        'Si ya tienes un dominio, como tunegocio.es, indícalo. Si no, podemos registrar uno a tu nombre.',
       ],
       details: [{ label: 'Negocio', value: 'Clínica Dental Ejemplo' }],
-      action: { label: 'Indicar el dominio', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
     },
   },
   {
@@ -133,7 +133,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'MX clinica-ejemplo.es', value: '10 mail.nubimio.com' },
         { label: 'TXT clinica-ejemplo.es', value: 'v=spf1 mx -all' },
       ],
-      action: { label: 'Ver los registros y su estado', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
     },
   },
   {
