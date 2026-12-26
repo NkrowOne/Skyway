@@ -14,6 +14,7 @@ import {
   saludoCorreo,
   hasCustomBrandLogo,
   medidasPng,
+  montarBrandMail,
   renderBrandMail,
   saveBrandLogo,
   separarDestacados,
@@ -25,6 +26,7 @@ import { closeDb, initDb, setSetting } from '../src/db';
 import { CID_CABECERA } from '../src/bandacorreo';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { construirMime } from '../src/mailer';
+import { pasosParaAceptar } from '../src/trasladoentrada';
 
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
 let app: FastifyInstance;
@@ -94,6 +96,23 @@ describe('renderBrandMail', () => {
       const c = renderBrandMail({ ...msg, ...extra }, contextoMarca());
       expect(c.html + c.text).not.toContain('El equipo de');
     }
+  });
+
+  it('pasos con dibujo y enlace: opacos, solo donde caben imágenes y sin pasar de las cinco que admite Mailway', () => {
+    const correo = { ...msg, to: 'ana@cliente.test', subject: 'Acepta', details: [], pasos: pasosParaAceptar('IONOS') };
+    const { html, htmlSinImagenes, text, imagenes } = montarBrandMail(correo);
+    expect(imagenes).toHaveLength(5);
+    expect(new Set(imagenes.map((i) => i.cid)).size).toBe(5);
+    for (const i of imagenes) expect(html).toContain(`src="cid:${i.cid}"`);
+    for (const { dibujo } of correo.pasos) {
+      expect(medidasPng(dibujo!.imagen.content)).toEqual({ width: dibujo!.ancho * 2, height: dibujo!.alto * 2 });
+      expect(dibujo!.imagen.content.length).toBeLessThan(20_000);
+      // Con paleta y sin transparencia: en modo oscuro se ve igual.
+      expect(dibujo!.imagen.content.includes('tRNS')).toBe(false);
+    }
+    expect(htmlSinImagenes).not.toMatch(/<img\b/i);
+    for (const h of [html, htmlSinImagenes]) expect(h).toMatch(/<a href="https:\/\/www\.nic\.es\/[^"]+"[^>]*>Crear la contraseña<\/a>/);
+    expect(text).toMatch(/2\. Crea tu contraseña.*\n   Crear la contraseña: https:\/\/www\.nic\.es\/.*\n3\. /);
   });
 
   it('logotipo por cid, etiqueta, preencabezado, negrita, móvil y modo oscuro', () => {

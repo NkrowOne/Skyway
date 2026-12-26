@@ -317,18 +317,22 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     de entregarlo, se le pide otro. Si Dondominio no lo recoge por algo de nuestra cuenta (acceso, saldo
     o mantenimiento), no cuenta como rechazo y se avisa a la administración.
   - *El código* (sin presupuesto). Dondominio admite la solicitud sin decir si el código vale. Se le
-    pregunta al momento, cada dos minutos mientras no contesta (dos horas y media) y después cada media
-    hora. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
-    `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` diez minutos
-    después de enviarlo, o antes si su historial ya anota «AuthCode is invalid»). `lento`: más de dos horas sin saberse. `hasta`: el último día para aceptar el
+    pregunta al momento, cada dos minutos mientras no contesta (seis horas y media) y después cada media
+    hora. Que tarde horas es lo normal: el de nbmio.es (26-12-2026) valía y estuvo cuatro horas en
+    `pending-auth`; lo rechazó con la solicitud y lo aprobó 1 h 43 min después del último envío. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
+    `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` un día
+    después de enviarlo, o antes si su historial anota «AuthCode is invalid» después de entregarlo). `lento`: más de seis horas sin saberse. `hasta`: el último día para aceptar el
     correo de Dominios.es, diez días después de enviar el código. Cada estado de Dondominio queda en la
     actividad con su palabra (`domain_transfer_status`), igual que lo que contesta al entregarle un código
     (`domain_transfer_code_sent`) y las líneas nuevas de su historial (`domain/gethistory`), sin el código, correos
     ni cifras largas (`sinDatosReservados`). Solo lo ve la administración.
-  - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: primero, qué hacer con el de
-    Dominios.es (quién lo envía, a qué dirección llega y la fecha límite) y, debajo, la cuota, desde
-    cuándo se cobra, cómo darse de baja y las condiciones aceptadas (Legal). A las dos horas sin
-    respuesta sale igualmente, sin decir que el código vale, y se avisa a la administración. Con
+  - Si al solicitarlo no se sabe del código, sale un correo que dice que tarda horas y que no hay que hacer nada
+    (`domain_transfer_waiting`). El primero que sale lleva la cuota, desde cuándo se cobra, cómo darse de baja
+    y las condiciones aceptadas (Legal); los demás no lo repiten.
+  - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: quién lo envía, a qué dirección
+    llega, la fecha límite y los pasos. Red.es exige iniciar sesión en su panel con el identificador que
+    aparece en su correo y volver después al correo para pulsar «Acepte» de nuevo (correo de nbmio.es,
+    26-12-2026). Lo hace el cliente: Nubimio no puede aceptarlo por él. A las seis horas sin respuesta se avisa a la administración. Con
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
     traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
     envía el código de un .es a la dirección de contacto del dominio (guía de traslados de Red.es, 2024). El último
@@ -1086,6 +1090,10 @@ Nubimio. El tipo se pinta con las letras de `letrascorreo.ts` y va también en e
 el pie, el nombre es el logotipo, transparente y en un tono medio que se lee en claro y en oscuro. Son
 dos imágenes y Mailway admite cinco adjuntos por mensaje: con cuatro propios, el pie lleva el nombre en
 texto.
+
+Un paso (`pasos`) puede llevar su dibujo y su enlace. Los de «Acepta el correo de Dominios.es» son los de la
+pantalla del traslado de la web, sin el dominio de nadie: `dibujostraslado.ts` lo genera
+`scripts/dibujos-traslado-correo.mjs` del repositorio de Nubimio. Si cambia un paso, cambia en los dos sitios.
 
 `letrascorreo.ts` y `dibujoscorreo.ts` son ficheros generados (`scripts/letras-correo.ts` y
 `scripts/dibujos-correo.ts`): se cambia el generador, no el fichero. Los tres son idénticos en Mailway
