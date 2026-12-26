@@ -63,7 +63,7 @@ const limiteTraer = rateLimit({ max: 5, windowMs: 24 * HORA_MS, key: (req) => `t
 const limitePreparar = rateLimit({ max: 30, windowMs: HORA_MS, key: (req) => `preparar:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
 
 const dominioSchema = z.string().trim().min(4).max(253);
-const prepararSchema = z.object({ dominio: dominioSchema, empresa: z.enum(EMPRESAS_DOMINIO).optional() }).strict();
+const prepararSchema = z.object({ dominio: dominioSchema, empresa: z.enum([...EMPRESAS_DOMINIO, 'otra']).optional() }).strict();
 
 const traerSchema = z
   .object({

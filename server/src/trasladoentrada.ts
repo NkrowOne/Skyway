@@ -116,6 +116,8 @@ export interface TrasladoPreparado {
   /** AAAA-MM-DD, solo si la dice el registro. */
   caduca: string | null;
   bloqueado: boolean;
+  /** El DNS no lo da la empresa del dominio: la web y el correo siguen igual sin tocar nada. */
+  dnsAparte: boolean;
   /** `directo`: se solicita con el código. `presupuesto`: antes hay que aceptarlo, y el código se pide después. */
   modo: 'directo' | 'presupuesto';
   faltan: FaltaDelTitular[];
@@ -184,6 +186,7 @@ function vistaPreparado(ws: WorkspaceRow, f: FilaPreparado, correo: string): Tra
     segura: f.elegida === 1 || d.segura === true,
     caduca: d.caducaMs ? new Date(d.caducaMs).toISOString().slice(0, 10) : null,
     bloqueado: d.bloqueado === true,
+    dnsAparte: d.dnsAparte === true,
     modo: directo ? 'directo' : 'presupuesto',
     faltan: directo ? faltanDelTitular(ws, f.dominio, correo) : [],
     desde: f.updated_at,
@@ -257,29 +260,31 @@ async function leerDelRegistro(ws: WorkspaceRow, dominio: string): Promise<Datos
 
 /**
  * El primer paso de la guía: comprueba que el dominio se puede trasladar y en qué empresa está,
- * y lo guarda para continuar. Con `empresa`, el cliente ha elegido la suya. No dice si otra
+ * y lo guarda para continuar. Con `empresa`, el cliente ha elegido la suya (`otra`, si no está en la lista). No dice si otra
  * cuenta lo tiene: eso solo responde, sin explicarlo, al solicitarlo (`noAdmitido`).
  */
-export async function prepararTraslado(ws: WorkspaceRow, escrito: string, correo: string, empresa?: EmpresaDominio): Promise<TrasladoPreparado> {
+export async function prepararTraslado(ws: WorkspaceRow, escrito: string, correo: string, empresa?: EmpresaDominio | 'otra'): Promise<TrasladoPreparado> {
   const { dominio, ext } = leerDominio(escrito);
   exigirCuenta(ws, ext);
   if (constaEnLaCuenta(ws, dominio)) throw yaEstaAqui();
   if (trasladosDeCuenta(ws, correo).traslados.some((t) => t.dominio === dominio && ABIERTO.includes(t.estado))) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.');
   const ahora = Date.now();
   const guardado = preparadoDe(ws.id, dominio);
-  if (empresa && guardado) {
-    negocioRun('UPDATE traslados_preparados SET empresa = ?, elegida = 1, updated_at = ? WHERE workspace_id = ? AND dominio = ?', empresa, ahora, ws.id, dominio);
+  const elegida = empresa === 'otra' ? null : empresa;
+  if (elegida !== undefined && guardado) {
+    negocioRun('UPDATE traslados_preparados SET empresa = ?, elegida = 1, updated_at = ? WHERE workspace_id = ? AND dominio = ?', elegida, ahora, ws.id, dominio);
     return vistaPreparado(ws, preparadoDe(ws.id, dominio)!, correo);
   }
   const datos = await leerDelRegistro(ws, dominio);
   if (datos.caducaMs !== null && datos.caducaMs < ahora) throw caducado();
   if (datos.desdeMs !== null) throw demasiadoReciente(datos.desdeMs);
-  const suya = empresa ?? (guardado?.elegida ? empresaDe(guardado) : null);
+  // Lo que ha elegido el cliente no lo cambia otra comprobación.
+  const suya = elegida !== undefined ? elegida : guardado?.elegida ? empresaDe(guardado) : undefined;
   transaction(() => {
     negocioRun(
       `INSERT INTO traslados_preparados (workspace_id, dominio, empresa, elegida, datos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (workspace_id, dominio) DO UPDATE SET empresa = excluded.empresa, elegida = excluded.elegida, datos = excluded.datos, updated_at = excluded.updated_at`,
-      ws.id, dominio, suya ?? datos.empresa, suya ? 1 : 0, JSON.stringify(datos), ahora, ahora,
+      ws.id, dominio, suya === undefined ? datos.empresa : suya, suya === undefined ? 0 : 1, JSON.stringify(datos), ahora, ahora,
     );
     negocioRun(
       'DELETE FROM traslados_preparados WHERE workspace_id = ? AND dominio NOT IN (SELECT dominio FROM traslados_preparados WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?)',

@@ -148,7 +148,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
 | `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
-| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
 | `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca?: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caduca`, obligatoria en un .es. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
@@ -275,10 +275,10 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   llamadas: `POST …/traslados/preparar` comprueba el dominio y recuerda en qué empresa está, y
   `POST …/traslados` lo solicita.
   - *Preparar* devuelve `empresa` (y `opciones`, si el registrador reúne varias marcas), si es
-    `segura`, `caduca`, `bloqueado`, el `modo` (`directo` o `presupuesto`) y qué datos `faltan` del
+    `segura`, `caduca`, `bloqueado`, `dnsAparte` (la web y el correo no dependen de esa empresa), el `modo` (`directo` o `presupuesto`) y qué datos `faltan` del
     titular. En un .com lo dice el registro (RDAP de Verisign); un .es no tiene consulta pública, así
     que se deduce de su DNS, de su correo o de lo que se sabía antes de conectarlo a Nubimio
-    (`EstadoDns.origen`), y el cliente la confirma con `{ dominio, empresa }`. Un dominio sin
+    (`EstadoDns.origen`), y el cliente la cambia con `{ dominio, empresa }` (`otra`, si no está en la lista). Un dominio sin
     registrar, caducado o demasiado reciente se rechaza aquí. Queda guardado 60 días en
     `traslados_preparados`, sin el código, y sale en `preparados` del `GET` hasta que se solicita;
     `DELETE …/preparar` lo quita. Límite: 30 comprobaciones por hora.

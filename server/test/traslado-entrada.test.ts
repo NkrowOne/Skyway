@@ -430,6 +430,9 @@ describe('la guía: preparar antes de solicitar', () => {
     expect((await preparar(c, { dominio: 'guiado.es', empresa: 'ionos' })).json.preparado).toMatchObject({ empresa: 'ionos', segura: true, modo: 'directo' });
     // Lo que ha elegido no lo cambia otra comprobación.
     expect((await preparar(c, { dominio: 'guiado.es' })).json.preparado).toMatchObject({ empresa: 'ionos', segura: true });
+    expect((await preparar(c, { dominio: 'guiado.es', empresa: 'otra' })).json.preparado).toMatchObject({ empresa: null, opciones: [], segura: true, dnsAparte: true });
+    expect((await preparar(c, { dominio: 'guiado.es' })).json.preparado).toMatchObject({ empresa: null, segura: true });
+    await preparar(c, { dominio: 'guiado.es', empresa: 'ionos' });
     expect((await llamar(c, 'GET')).json.preparados).toMatchObject([{ dominio: 'guiado.es', empresa: 'ionos' }]);
     expect((await llamar(cuenta(), 'GET')).json.preparados).toEqual([]);
     await pedir(c, 'guiado.es');
@@ -459,7 +462,7 @@ describe('la guía: preparar antes de solicitar', () => {
     expect((await preparar(c, { dominio: 'reciente.com' })).json).toMatchObject({ code: 'transfer_recent', desde: fecha(50) });
     expect((await pedir(c, 'reciente.com')).json.code).toBe('transfer_recent');
     expect((await preparar(c, { dominio: 'negocio.net' })).json.code).toBe('transfer_domain');
-    expect((await preparar(c, { dominio: 'negocio.es', empresa: 'otra' })).status).toBe(400);
+    expect((await preparar(c, { dominio: 'negocio.es', empresa: 'inventada' })).status).toBe(400);
     expect((await llamar(c, 'GET')).json.preparados).toEqual([]);
   });
 
