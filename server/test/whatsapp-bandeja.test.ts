@@ -22,7 +22,7 @@ import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, registrarEntrada, responderACliente, tomarSalida } from '../src/whatsapp';
 import { guardarAjustesWhatsapp, leerAjustesWhatsapp } from '../src/whatsappavisos';
-import { bandejaTick, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
+import { bandejaTick, cambiarEstado, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
 import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
 import { bandejaWhatsappTick } from '../src/whatsappresumen';
 
@@ -103,7 +103,7 @@ describe('montones', () => {
     const id = escribe('34600000001', 'Hola', T0);
     expect(vista(id, T0).monton).toBe('asistente');
     derivar('34600000001', 'Pide una persona', T0 + 1);
-    expect(vista(id, T0 + 2)).toMatchObject({ monton: 'por_responder', esperaDesde: T0, noLeida: true, cuenta: { nombre: ws.name } });
+    expect(vista(id, T0 + 2)).toMatchObject({ monton: 'por_responder', esperaDesde: T0 + 1, noLeida: true, cuenta: { nombre: ws.name } });
     responderACliente(id, 'Hola, Ana.', T0 + HORA);
     // Aún no ha salido hacia Meta: ya no está por responder.
     expect(vista(id, T0 + HORA).monton).toBe('en_espera');
@@ -244,6 +244,18 @@ describe('lo que hace una persona', () => {
     expect((await a('asistente')).json.conversacion.monton).toBe('asistente');
     expect((await a('otro')).status).toBe(400);
     expect((await call('POST', '/api/whatsapp/bandeja/wac_nada/estado', { estado: 'resuelta' })).status).toBe(404);
+  });
+
+  it('atender una del asistente sin escribir no la cierra: el cliente sigue esperando', () => {
+    escribe('34600000001', 'Hola', T0 - 10 * DIA);
+    const id = escribe('34600000001', '¿Podéis ayudarme con el correo?', T0);
+    cambiarEstado(id, 'persona', T0 + HORA);
+    // La espera cuenta desde que la atiende el equipo, no desde lo que ya contestó el asistente.
+    expect(vista(id, T0 + 2 * HORA)).toMatchObject({ monton: 'por_responder', esperaDesde: T0 + HORA, cierrePrevisto: null, recordatorioPrevisto: null });
+    expect(bandejaTick(T0 + 30 * DIA)).toEqual({ recordadas: 0, cerradas: 0 });
+    responderACliente(id, 'Claro, dinos qué ocurre.', T0 + 3 * HORA);
+    enviarCola(T0 + 3 * HORA);
+    expect(vista(id, T0 + 4 * HORA)).toMatchObject({ monton: 'en_espera', cierrePrevisto: T0 + 51 * HORA });
   });
 
   it('leída, etiquetas y notas; y todo se borra con la conversación', async () => {

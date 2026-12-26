@@ -5416,7 +5416,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - **Montones**: `por_responder` (el cliente ha escrito después de lo último que hizo el
   equipo), `en_espera`, `asistente` y `resueltas`. Se calculan con los mensajes, no se
   guardan. Una respuesta en la cola cuenta como contestada; si Meta la rechaza, la
-  conversación vuelve a `por_responder`. Orden: lo prioritario (reclamaciones y derechos sobre
+  conversación vuelve a `por_responder`. Atenderla sin escribir no cuenta: el cliente sigue
+  esperando y no se cierra. Orden: lo prioritario (reclamaciones y derechos sobre
   los datos) y después quien más tiempo espera.
 - **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
   último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del

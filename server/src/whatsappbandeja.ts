@@ -104,7 +104,7 @@ function anotar(id: string, cambios: Partial<BandejaRow>): void {
   );
 }
 
-/** Lo último que ha hecho una persona del equipo en la conversación: responder, atenderla o escribir primero. */
+/** Lo último que el equipo le ha escrito: una respuesta o un mensaje nuevo. Atenderla sin escribir no cuenta. */
 const atendidaHasta = (f: Fila): number => Math.max(f.persona_at ?? 0, f.enviando_at ?? 0, f.atendida_at);
 
 function montonDe(f: Fila): Monton {
@@ -165,11 +165,13 @@ function plazosDe(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number)
   const reserva = reservaDe(f, ahora);
   // Una reclamación o una petición sobre sus datos la cierra siempre una persona.
   if (esPrioritaria(reserva)) return nada;
+  // Una que se ha vuelto a abrir cuenta desde entonces: con la fecha de la respuesta se cerraría al momento.
+  const desde = Math.max(nuestra, f.derivada_at ?? 0);
   const cliente = f.last_inbound_at ?? 0;
   const recordada = (f.recordatorio_at ?? 0) > cliente;
   // Solo tras una respuesta: a quien se ha escrito primero no se le insiste.
   const cabe = a.recordatorio && !reserva && !recordada && (f.persona_at ?? 0) > cliente && nuestra === f.persona_at;
-  return { recordatorio: cabe ? horaDelRecordatorio(cliente, nuestra, a.recordatorioHoras, silencio) : null, cierre: nuestra + a.cierreHoras * HORA };
+  return { recordatorio: cabe ? horaDelRecordatorio(cliente, desde, a.recordatorioHoras, silencio) : null, cierre: desde + a.cierreHoras * HORA };
 }
 
 function textoDelRecordatorio(f: Fila, a: AjustesBandeja): string {
@@ -227,9 +229,10 @@ function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number
   const monton = montonDe(f);
   const reserva = f.estado === 'persona' ? reservaDe(f, ahora) : null;
   const plazos = plazosDe(f, a, silencio, ahora);
+  // Lo anterior a pasar al equipo ya lo contestó el asistente.
   const espera =
     monton === 'por_responder'
-      ? (negocioGet<{ at: number | null }>("SELECT MIN(created_at) AS at FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND created_at > ?", f.id, atendidaHasta(f))?.at ?? f.last_inbound_at)
+      ? Math.max(f.derivada_at ?? 0, negocioGet<{ at: number | null }>("SELECT MIN(created_at) AS at FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND created_at > ?", f.id, atendidaHasta(f))?.at ?? f.last_inbound_at ?? 0)
       : null;
   return {
     ...vistaConversacion(f),
@@ -362,8 +365,6 @@ export function cambiarEstado(id: string, a: 'resuelta' | 'asistente' | 'persona
     if (f.estado === 'persona') return;
     // Sin cuenta, la lleva una persona hasta que se devuelva al asistente (`registrarEntrada`).
     negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', derivada_at = ?, persona_fija = CASE WHEN workspace_id IS NULL THEN 1 ELSE persona_fija END, updated_at = ? WHERE id = ?", ahora, ahora, id);
-    // Desde aquí cuenta el plazo del cierre: con el de su último mensaje se cerraría al momento.
-    anotar(id, { atendida_at: ahora });
   });
 }
 
