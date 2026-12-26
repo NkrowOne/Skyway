@@ -58,6 +58,8 @@ export interface DominioDeCuenta {
   id: string;
   dominio: string;
   dnssec: { activado: boolean; estado: 'activo' | 'activando' | 'desactivando' | 'desactivado' | 'no_disponible' };
+  /** Cuándo caduca. Falta si el registrador aún no lo ha dicho o si el dominio es de otra empresa. */
+  caduca?: number;
 }
 
 function vista(f: FilaDnssec): DominioDeCuenta {
@@ -72,7 +74,7 @@ function vista(f: FilaDnssec): DominioDeCuenta {
     : e === 'quitado'
       ? 'desactivado'
       : 'desactivando';
-  return { id: f.id, dominio: f.dominio, dnssec: { activado, estado } };
+  return { id: f.id, dominio: f.dominio, dnssec: { activado, estado }, ...(f.expira_at ? { caduca: f.expira_at } : {}) };
 }
 
 export function dominiosDeCuenta(workspaceId: string): DominioDeCuenta[] {
