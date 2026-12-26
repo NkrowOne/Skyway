@@ -48,6 +48,7 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
+import { ALTA_TIENDA, WEBS_CON_DATOS } from '../nombrescatalogo';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
@@ -740,11 +741,15 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
   // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
   const enlace = enlaceSinGuardar(inv);
   const tarjeta = aPagar && !cargo && !!enlace && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
+  // Sin un enlace abierto, la tarjeta se ofrece donde se crea: en su Área de clientes.
+  const enArea = aPagar && !cargo && !tarjeta && !retirado && !!portalPublicUrl() && stripeDisponible(inv.workspace_id) ? `${portalPublicUrl()}/clientes/facturas` : '';
   const rectificativa = inv.invoice_type === 'rectificativa';
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
   const corregida = !!opts.pago && !!negocioGet("SELECT 1 FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status IN ('issued', 'paid') LIMIT 1", inv.id);
   const forma = !opts.pago ? undefined : pagadaPorDomiciliacion(inv.id) ? DOMICILIACION : inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
+  // Paga una web que prepara el equipo: el correo le dice qué falta por su parte, como su Área de clientes.
+  const pideDatos = opts.pago && portalPublicUrl() ? altaConDatos(inv) : null;
   const facturas = opts.pago && portalPublicUrl() ? `${portalPublicUrl()}/clientes/facturas` : '';
   const asunto = opts.pago ? `Pago recibido: factura ${numero}` : retirado ? `Pago devuelto de tu factura ${numero}` : titulo;
   try {
@@ -765,9 +770,12 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
               opts.pago && guardadaAlPagar(inv.id) ? 'La tarjeta se ha guardado para los próximos cobros. Puedes eliminarla desde el Área de clientes.' : '',
+              pideDatos ? SIGUIENTE_PASO[pideDatos] : '',
               sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
                 ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No es necesaria ninguna gestión.`
+                : enArea
+                ? `Puedes pagarla con tarjeta desde tu Área de clientes${transferencia ? ' o por transferencia bancaria con los datos del resumen' : ''}.`
                 : tarjeta && transferencia
                 ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
                 : tarjeta
@@ -790,7 +798,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
         ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
       ],
-      action: tarjeta ? { label: 'Pagar con tarjeta', url: enlace! } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: enlace! } : enArea ? { label: 'Pagar la factura', url: enArea } : pideDatos ? { label: 'Enviar los datos', url: `${portalPublicUrl()}/clientes` } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
@@ -808,6 +816,24 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
     return fallo(err instanceof MailError ? err.message : err?.message || 'error desconocido');
   }
 }
+
+/**
+ * El alta que el equipo no puede empezar sin los datos del cliente, si la factura es su
+ * pago al aceptar. Se lee del presupuesto: la factura de un anticipo no nombra los servicios.
+ */
+function altaConDatos(inv: InvoiceRow): 'web' | 'tienda' | null {
+  const q = negocioGet<{ content: string }>("SELECT v.content FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.version WHERE q.status = 'accepted' AND q.deposit_invoice_id = ? LIMIT 1", inv.id);
+  const lineas = safeParse<{ lines?: { label: string; period: string; unitCents: number }[] }>(q?.content, {}).lines ?? [];
+  const altas = lineas.filter((l) => l.period === 'once' && l.unitCents > 0).map((l) => l.label);
+  const hay = (nombres: readonly string[]) => altas.some((l) => nombres.some((n) => l.startsWith(n)));
+  return hay(WEBS_CON_DATOS) ? 'web' : hay([ALTA_TIENDA]) ? 'tienda' : null;
+}
+
+/** Lo que falta por su parte, igual que en el resumen de su Área de clientes (Nubimio, `textos.ts`). */
+const SIGUIENTE_PASO = {
+  web: '**Siguiente paso:** envíanos el dominio, los textos, el logotipo y las fotografías de tu web. Si todavía te falta algo, envía lo demás.',
+  tienda: '**Siguiente paso:** envíanos el dominio, el nombre de la tienda, qué vendes y el correo de la persona que la va a gestionar.',
+};
 
 /**
  * Por qué se vuelve a pedir una factura que el cliente ya había pagado. El texto es

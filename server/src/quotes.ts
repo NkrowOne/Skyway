@@ -18,7 +18,7 @@
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
-import { Permiso, casilla, enlaceSinGuardar, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
+import { Permiso, anotarPreciosAutorizados, casilla, enlaceSinGuardar, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
 import { clausulaDeCobro, conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
@@ -181,6 +181,13 @@ export interface QuoteTotals {
   yearly: QuoteBucket;
   /** `firstYearCents`: lo que es de primeras anualidades, impuestos incluidos (parte de `totalCents`). */
   dueOnAccept: { baseCents: number; taxCents: number; irpfCents: number; totalCents: number; firstYearCents: number };
+  /**
+   * Lo que se paga cada mes durante el primer año, si alguna cuota mensual empieza en el segundo (la tienda en línea
+   * lleva el primero incluido). A cero, todas empiezan en el segundo: `monthly` no se paga hasta entonces.
+   */
+  monthlyFirstYear?: QuoteBucket;
+  /** Ninguna cuota anual se vuelve a pagar hasta el segundo año, y alguna no se ha pagado al aceptar. */
+  yearlyFromSecondYear?: true;
 }
 
 export interface QuoteRow {
@@ -443,6 +450,9 @@ export interface PortalQuoteSummary {
   onceTotalCents: number;
   monthlyTotalCents: number;
   yearlyTotalCents: number;
+  /** La cuota entera no se paga hasta el segundo año (con otra que empieza ya, el importe es el de entonces). */
+  monthlyFromSecondYear?: true;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -821,7 +831,20 @@ export function computeQuoteTotals(lines: QuoteLine[], discountPct: number, depo
   const t = computeTotals(acceptInvoiceLines(lines, discountPct, depositPct, number), totalsOpts());
   const firstYearCents = computeTotals(firstYearInvoiceLines(lines, discountPct), totalsOpts()).total;
   const dueOnAccept = { baseCents: t.subtotal, taxCents: t.tax, irpfCents: t.irpf, totalCents: t.total, firstYearCents };
-  return { once, monthly, yearly, dueOnAccept };
+  const cuotas = (period: QuotePeriod) => lines.filter((l) => l.period === period && lineAmount(l) !== 0);
+  const aplazada = (l: QuoteLine): boolean => l.firstChargeMonths === 12;
+  const primerAnio = lines.filter((l) => l.period === 'monthly' && !aplazada(l));
+  const anuales = cuotas('yearly');
+  return {
+    once,
+    monthly,
+    yearly,
+    dueOnAccept,
+    ...(cuotas('monthly').some(aplazada)
+      ? { monthlyFirstYear: bucketFrom(recurringDraftLines(primerAnio, 'monthly', discountPct), primerAnio.reduce((s, l) => s + lineAmount(l), 0)) }
+      : {}),
+    ...(anuales.some(aplazada) && anuales.every((l) => aplazada(l) || l.firstYearOnAccept) ? { yearlyFromSecondYear: true as const } : {}),
+  };
 }
 
 /** Líneas con su importe (sin descuento: el descuento va aparte en los totales). */
@@ -1355,6 +1378,8 @@ export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQu
       onceTotalCents: t.once.totalCents,
       monthlyTotalCents: t.monthly.totalCents,
       yearlyTotalCents: t.yearly.totalCents,
+      ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const } : {}),
+      ...(t.yearlyFromSecondYear ? { yearlyFromSecondYear: true as const } : {}),
       currency: c.currency,
       validUntil: q.valid_until,
       sentAt: q.sent_at,
@@ -1615,11 +1640,15 @@ function fmtFecha(ms: number | null): string {
   return ms == null ? '' : diaMadrid(ms).split('-').reverse().join('/');
 }
 
+/** Una cuota que no se paga el primer año lo dice junto a su importe: sin ello, se lee como si empezara ya. */
+const desdeSegundo = (aplazada: unknown, anual = false): string => (aplazada ? `, desde el segundo${anual ? '' : ' año'}` : '');
+
 export function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
   const d: { label: string; value: string }[] = [];
   if (t.once.subtotalCents !== 0) d.push({ label: 'Pago único', value: `${fmtEur(t.once.totalCents, currency)} (impuestos incluidos)` });
-  if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes (impuestos incluidos)` });
-  if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año (impuestos incluidos)` });
+  if (t.monthlyFirstYear?.subtotalCents) d.push({ label: 'Cuota mensual, primer año', value: `${fmtEur(t.monthlyFirstYear.totalCents, currency)} al mes (impuestos incluidos)` });
+  if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes${desdeSegundo(t.monthlyFirstYear)} (impuestos incluidos)` });
+  if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año${desdeSegundo(t.yearlyFromSecondYear, true)} (impuestos incluidos)` });
   const partes = [t.once.subtotalCents === 0 ? '' : depositPct < 100 ? `${fmtPct(depositPct)} % del pago único` : 'pago único', t.dueOnAccept.firstYearCents > 0 ? 'primera anualidad' : ''].filter(Boolean);
   if (t.dueOnAccept.firstYearCents > 0 || (depositPct < 100 && t.once.subtotalCents !== 0)) {
     d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${partes.join(' y ')})` });
@@ -1977,8 +2006,8 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     t.once.subtotalCents !== 0 || (t.monthly.subtotalCents === 0 && t.yearly.subtotalCents === 0)
       ? { bucket: t.once, label: 'Total' }
       : t.monthly.subtotalCents !== 0
-        ? { bucket: t.monthly, label: 'Total mensual' }
-        : { bucket: t.yearly, label: 'Total anual' };
+        ? { bucket: t.monthly, label: t.monthlyFirstYear ? 'Total mensual, desde el segundo año' : 'Total mensual' }
+        : { bucket: t.yearly, label: t.yearlyFromSecondYear ? 'Total anual, desde el segundo año' : 'Total anual' };
   const resumen: string[] = [];
   const resumenBucket = (nombre: string, b: QuoteBucket, sufijo: string): void => {
     if (b.subtotalCents === 0 || b === principal.bucket) return;
@@ -1987,8 +2016,9 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     resumen.push(`${nombre}: ${fmtEur(b.totalCents, c.currency)}${sufijo} (${partes.join(', ')}).`);
   };
   resumenBucket('Pago único', t.once, '');
-  resumenBucket('Cuota mensual', t.monthly, ' al mes');
-  resumenBucket('Cuota anual', t.yearly, ' al año');
+  if (t.monthlyFirstYear) resumenBucket('Cuota mensual, primer año', t.monthlyFirstYear, ' al mes');
+  resumenBucket('Cuota mensual', t.monthly, ` al mes${desdeSegundo(t.monthlyFirstYear)}`);
+  resumenBucket('Cuota anual', t.yearly, ` al año${desdeSegundo(t.yearlyFromSecondYear, true)}`);
   if (c.discountPct > 0) resumen.push(`Descuento del ${fmtPct(c.discountPct)} % aplicado a todas las líneas${t.monthly.subtotalCents || t.yearly.subtotalCents ? ' (en las cuotas, sobre el precio unitario)' : ''}.`);
   const conAnualidad = t.dueOnAccept.firstYearCents > 0;
   if (t.once.subtotalCents !== 0 || conAnualidad) {
@@ -2141,6 +2171,7 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
     throw new QuoteError(409, 'quote_currency_mismatch', `La cuenta factura en ${expectedCurrency(ws.id)} y el presupuesto está en ${moneda}.`);
   }
   const ahora = Date.now();
+  const autorizados: Record<string, number> = {};
   for (const l of recurrentes) {
     const period = l.period as 'monthly' | 'yearly';
     const prod = l.productId ? getProduct(l.productId) : undefined;
@@ -2180,7 +2211,7 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
     if (product !== prod && buzonesPorUnidad(prod) > 0) updateProduct(product.id, { mailboxes: buzonesPorUnidad(prod), extra_mailbox_product_id: prod!.extra_mailbox_product_id ?? null });
     // Igual con los minutos de cambios: sin ellos, todo lo que pida contaría como exceso (`minutoscuenta.ts`).
     if (product !== prod && prod?.billing_model === 'subscription' && prod.change_minutes) updateProduct(product.id, { change_minutes: prod.change_minutes });
-    createSubscription({
+    const cuotaNueva = createSubscription({
       workspace_id: ws.id,
       product_id: product.id,
       service_id: null,
@@ -2196,7 +2227,9 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       started_at: sumarMeses(ahora, l.firstYearOnAccept ? 12 : l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
+    if (period === 'monthly' && q.deposit_invoice_id) autorizados[`sub:${cuotaNueva.id}`] = Math.round(cuotaNueva.unit_cents! * l.qty);
   }
+  if (Object.keys(autorizados).length > 0) anotarPreciosAutorizados(q.deposit_invoice_id!, autorizados);
   const planNuevo = c.planId && ws.plan_id !== c.planId ? getPlan(c.planId) : undefined;
   if (planNuevo) {
     // Cuenta con tope real: si sus límites no caben en el plan nuevo, el plan
@@ -2978,7 +3011,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
           `Si ya has realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puedes notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],
-        action: url ? { label: 'Ver el presupuesto', url } : undefined,
+        action: url ? { label: 'Realizar el pago', url: `${url}#pago` } : undefined,
       });
       addEvent(q.id, 'payment_reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, null);
     }

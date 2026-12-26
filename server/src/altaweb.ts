@@ -1864,6 +1864,10 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
         customerName: a.negocio,
         contactName: getQuote(a.quote_id)?.contact_name?.trim() || ws.contact_name?.trim() || undefined,
         email: correoCliente(a) ?? undefined,
+        // Los dio al aceptar el primero: no se le piden otra vez.
+        taxId: ws.billing_tax_id ?? '',
+        address: ws.billing_address ?? '',
+        country: ws.billing_country || 'ES',
         title: linea.label,
         lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
         terms: getQuoteSettings().domainTerms,

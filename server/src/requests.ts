@@ -579,7 +579,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
-            .filter(([k]) => !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
+            // Los servicios de una ampliación ya van en el texto, con su nombre y su cantidad.
+            .filter(([k]) => k !== 'items' && !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
