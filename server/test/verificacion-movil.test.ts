@@ -82,6 +82,17 @@ describe('verificación del móvil', () => {
     await expect(pedirCodigo(ws, '644000002', t + 360_000)).rejects.toMatchObject({ code: 'sms_tope' });
   });
 
+  it('si no sale el SMS no queda un código pendiente ni espera, pero el envío cuenta', async () => {
+    simularLabsMobile();
+    activar();
+    const t = Date.now() + 6 * 86_400_000;
+    const ws = cuenta();
+    respuesta = '0';
+    for (let i = 0; i < 3; i++) await expect(pedirCodigo(ws, '633000001', t + i)).rejects.toMatchObject({ code: 'sms_no_enviado' });
+    expect(estadoMovil(ws, '633000001', t + 3).pendiente).toBe(false);
+    await expect(pedirCodigo(ws, '633000001', t + 4)).rejects.toMatchObject({ code: 'sms_tope' });
+  });
+
   it('no reenvía a un móvil verificado y cuenta los envíos también por número', async () => {
     simularLabsMobile();
     activar();

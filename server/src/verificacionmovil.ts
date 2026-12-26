@@ -170,7 +170,7 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   if (!numero) throw new SmsError(400, 'movil_no_valido', 'Guarda primero un móvil español (empieza por 6 o 7).');
   if (estadoMovil(ws, telefono, ahora).verificado) throw new SmsError(409, 'movil_ya_verificado', 'Este móvil ya está verificado.');
   const ultimo = ultimoEnvio(ws);
-  if (ultimo && ahora - ultimo.enviado_at < ESPERA_REENVIO_MS) throw new SmsError(429, 'sms_espera', 'Acabamos de enviar un código. Espera un minuto antes de solicitar otro.');
+  if (ultimo && !ultimo.cerrado && ahora - ultimo.enviado_at < ESPERA_REENVIO_MS) throw new SmsError(429, 'sms_espera', 'Acabamos de enviar un código. Espera un minuto antes de solicitar otro.');
   // También por número: varias cuentas con el mismo móvil no suman envíos.
   if (
     enviados(ahora - HORA, ws) >= TOPE_CUENTA_HORA ||
@@ -183,7 +183,20 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   if (enviados(ahora - DIA) >= TOPE_GLOBAL_DIA) throw new SmsError(429, 'sms_tope', 'En este momento no se pueden enviar más códigos. Inténtalo mañana.');
   // Se anota antes de llamar: dos peticiones a la vez no se saltan los topes.
   negocioRun('INSERT INTO sms_envios (workspace_id, numero, enviado_at, intentos, cerrado) VALUES (?, ?, ?, 0, 0)', ws, numero, ahora);
-  if (!(await enviarCodigo(numero, false))) throw new SmsError(502, 'sms_no_enviado', 'No se ha podido enviar el SMS. Comprueba el número.');
+  // Sin SMS no hay código que escribir ni espera; el envío sigue contando para los topes.
+  const descartar = () => negocioRun('UPDATE sms_envios SET cerrado = 1 WHERE workspace_id = ? AND enviado_at = ?', ws, ahora);
+  let enviado: boolean;
+  try {
+    enviado = await enviarCodigo(numero, false);
+  } catch (err) {
+    // Sin respuesta no se sabe si ha salido: el código se sigue admitiendo.
+    if (!(err instanceof SmsError && err.code === 'sms_sin_respuesta')) descartar();
+    throw err;
+  }
+  if (!enviado) {
+    descartar();
+    throw new SmsError(502, 'sms_no_enviado', 'No se ha podido enviar el SMS. Comprueba el número.');
+  }
 }
 
 export async function comprobarCodigo(ws: string, telefono: string | null | undefined, codigo: string, ahora = Date.now()): Promise<void> {
