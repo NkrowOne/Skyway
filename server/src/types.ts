@@ -1109,8 +1109,6 @@ export interface SubscriptionRow {
    * el corte masivo por impago cambia el estado sin escribir `cancelled_at`.
    */
   status_changed_at: number | null;
-  /** Última vez que volvió a estar activa tras una pausa o una baja. Se factura desde entonces. */
-  resumed_at: number | null;
   /** Quién la pausó/canceló: 'dunning' (impago) o 'manual' (el operador). */
   paused_by: 'dunning' | 'manual' | null;
   created_at: number;

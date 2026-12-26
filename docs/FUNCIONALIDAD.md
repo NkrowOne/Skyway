@@ -5068,7 +5068,8 @@ factura entera.
   una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
   paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
   baja pedida, nada. Suspendida incluye el impago (`suspendidaPorImpago`): ni cuotas nuevas ni
-  renovaciones avisadas, y ningún aviso ni pantalla anuncia un cargo. El cliente paga con el enlace o por transferencia y, al pagar, se reactiva.
+  renovaciones avisadas, y ningún aviso ni pantalla anuncia un cargo. El cliente paga con el enlace o por transferencia y, al pagar, se reactiva. El cargo
+  retenido de una factura no se retoma aunque se reactive ese mismo día: esa la paga el cliente.
 - **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
   (`409 cobro_en_curso`): se podría cobrar dos veces.
 - **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así

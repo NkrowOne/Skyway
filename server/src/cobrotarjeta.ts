@@ -16,7 +16,8 @@ import { importeAviso } from './avisorenovacion';
 import { buzonDeClientes, correoSinAtender } from './captacionrespuestas';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { lecturaDeCobros, pagoPorConfirmar } from './cobroporconfirmar';
-import { esFacturaDelMes } from './cargocuota';
+import { esFacturaDelMes, suspendidaPorImpago } from './cargocuota';
+import { direccionDeAviso } from './direccionaviso';
 import { CobroTarjetaRow, cobroDeFactura, cobroPrevisto } from './cobroprevisto';
 import { getBillingProfile, getStripeKeyMode, getStripeSecretKey } from './company';
 import { mailReady } from './correo';
@@ -274,7 +275,7 @@ export function textoCobroFallido(c: Pick<CobroTarjetaRow, 'estado' | 'motivo'>,
 async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
   const inv = getInvoice(c.invoice_id);
   const ws = getWorkspace(c.workspace_id);
-  const destino = ws?.billing_email?.trim();
+  const destino = ((ws && suspendidaPorImpago(ws.id) && (await direccionDeAviso(ws)).correo) || ws?.billing_email)?.trim();
   if (!inv || inv.status !== 'issued' || pendienteDeFactura(inv) <= 0) {
     negocioRun('UPDATE cobros_tarjeta SET cliente_por_avisar = 0 WHERE id = ?', c.id);
     return;

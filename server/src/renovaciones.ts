@@ -42,7 +42,7 @@ import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './dir
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
-import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
+import { getInvoice, getSubscription, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
 import { finDeContrato } from './legal';
 import { tieneDeuda } from './supresion';
 import { DIAS_TITULAR } from './titulardominio';
@@ -956,9 +956,10 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
   // Se mira antes de marcarlo: un dominio que se ha ido ya no se empareja con su cuota.
   const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
   // También la incluida en un plan (0 €): viva y sin su dominio, el siguiente de la cuenta no cuadraría con su cuota.
-  const termina = cuota?.status === 'active' ? cuota : null;
+  // También la que está en pausa por impago: su factura sale igual.
+  const termina = cuota && cuota.status !== 'cancelled' ? cuota : null;
   const extension = terminacion(d.dominio);
-  const sinIdentificar = !cuota && !!d.workspace_id && cuotasDeDominio(d.workspace_id).some((c) => c.status === 'active' && !estaIncluida(c) && (c.extension ?? extension) === extension);
+  const sinIdentificar = !cuota && !!d.workspace_id && cuotasDeDominio(d.workspace_id).some((c) => c.status !== 'cancelled' && !estaIncluida(c) && (c.extension ?? extension) === extension);
   const facturaId = d.workspace_id && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'issued');
   const factura = facturaId ? getInvoice(facturaId) : undefined;
   const pagadaId = d.workspace_id && !(cuota && estaIncluida(cuota)) && periodo(d.dominio, expiraMs)?.estado !== 'hecha' && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'paid');
@@ -1032,7 +1033,11 @@ async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
   d.cuota_terminada = null;
   transaction(() => {
     negocioRun('UPDATE registros_dominio SET trasladado_at = NULL, fuera_desde = NULL, cuota_terminada = NULL, updated_at = ? WHERE id = ?', nowMs, d.id);
-    if (cuota && d.workspace_id && finDeContrato(d.workspace_id) === null) updateSubscription(cuota, { status: 'active', cancelled_at: null });
+    if (cuota && d.workspace_id && finDeContrato(d.workspace_id) === null) {
+      // Vuelve como estaría sin el traslado: en pausa si lo estaba a mano o si la cuenta sigue suspendida.
+      const pausa = getSubscription(cuota)?.paused_by === 'manual' ? 'manual' : suspendidaPorImpago(d.workspace_id) ? 'dunning' : null;
+      updateSubscription(cuota, { status: pausa ? 'paused' : 'active', paused_by: pausa, cancelled_at: null });
+    }
   });
   if (d.expira_at) resolveAlertsByDedupe(avisoDeTraslado(d.dominio, d.expira_at));
   auditSystem('domain_transfer_undone', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);

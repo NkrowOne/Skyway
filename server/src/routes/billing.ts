@@ -46,6 +46,7 @@ import {
   workspaceMeterUsage,
   workspaceOverageRange,
   workspaceUsageRange,
+  pausasDeCuota,
 } from '../db';
 import { repasarCobros } from '../gestiontienda';
 import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
@@ -73,7 +74,8 @@ import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { importe as importeStripe } from '../stripeavisos';
-import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
+import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo, suspendidaPorImpago } from '../cargocuota';
+import { direccionDeAviso } from '../direccionaviso';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
@@ -697,7 +699,8 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
   if (!opts.pago) prepararCargo(factura.id, Date.now(), true);
   const inv = getInvoice(factura.id) ?? factura;
   const ws = getWorkspace(inv.workspace_id);
-  const destino = ws?.billing_email?.trim();
+  // Suspendida por impago, sus buzones están cerrados: se escribe a la dirección que pueda leer.
+  const destino = ((!opts.pago && ws && suspendidaPorImpago(ws.id) && (await direccionDeAviso(ws)).correo) || ws?.billing_email)?.trim();
   const numero = inv.number ?? inv.id;
   /**
    * Único camino de fallo. Antes los dos cortes de configuración salían ANTES del
@@ -1140,11 +1143,12 @@ function nominalPeriodMs(end: number, billingDay: number): number {
  * Fracción de MES realmente servida dentro del ciclo, para prorratear por días.
  * Devuelve 1 (sin prorrateo) cuando se cubre el mes entero, y 0 si no se sirvió nada.
  */
-function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalMs: number): number {
+function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalMs: number, pausas: { desde: number; hasta: number }[] = []): number {
   const desde = Math.max(from, cycle.start);
   const hasta = Math.min(to, cycle.end);
-  if (hasta <= desde) return 0;
-  const f = (hasta - desde) / nominalMs;
+  const enPausa = pausas.reduce((ms, p) => ms + Math.max(0, Math.min(p.hasta, hasta) - Math.max(p.desde, desde)), 0);
+  if (hasta - desde <= enPausa) return 0;
+  const f = (hasta - desde - enPausa) / nominalMs;
   // Tolerancia SOLO hacia arriba y solo cerca de 1: un mes completo no debe
   // marcarse como «prorrateado» por unos milisegundos. Ojo con capar a 1 sin más:
   // un periodo que abarca varios meses (ancla atrasada) daría factor 2,9 y se
@@ -1706,13 +1710,9 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     // del ciclo. `status_changed_at` cae de nuevo en `cancelled_at` para las
     // suscripciones anteriores a esa columna.
     const hasta = sub.status === 'active' ? cycle.end : sub.status_changed_at ?? sub.cancelled_at ?? cycle.end;
-    // Una suscripción reactivada dentro del ciclo (p. ej. al pagar tras un corte
-    // por impago) se cobra desde la reanudación, no desde el alta original: si no,
-    // se facturaba el mes entero por unos días de servicio. Vale también si después se
-    // pausa o se cancela: los días en pausa no se facturan. Limitación conocida: si
-    // la pausa y la reanudación caen en el MISMO ciclo, solo se cobra el tramo
-    // posterior a la reanudación (haría falta un historial de estados completo).
-    const desde = sub.status === 'active' ? Math.max(sub.started_at, sub.status_changed_at ?? 0) : Math.max(sub.started_at, sub.resumed_at ?? 0);
+    // Las pausas ya terminadas (p. ej. un corte por impago hasta el pago) se restan: se
+    // cobran los días servidos antes y después, y ninguno de los que estuvo en pausa.
+    const pausas = pausasDeCuota(sub.id);
     const negotiated = sub.unit_cents != null; // precio pactado por cliente: no se le suma el descuento
     const unitPrice = sub.unit_cents ?? product.price_cents;
     const rate = product.tax_exempt ? 0 : product.tax_rate;
@@ -1739,7 +1739,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       // servidos entre el alta (o el inicio del ciclo) y la baja (o su cierre).
       const anual = sub.interval === 'yearly';
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
-      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
+      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(sub.started_at, hasta, cycle, nominalMs, pausas);
       if (factor <= 0) continue;
       // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
       const mes = roundCents(sub.qty * unitPrice);

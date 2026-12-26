@@ -871,15 +871,11 @@ export function initDb(): void {
   // Momento del último cambio de estado de una suscripción: sin él, prorratear una
   // baja es imposible (`setWorkspaceSubscriptionsStatus` no escribe `cancelled_at`).
   ensureColumn('workspace_subscriptions', 'status_changed_at', 'INTEGER');
-  // Última reanudación: al cancelar, `status_changed_at` pasa a ser la fecha de la baja y
-  // sin esta se facturaban los días en pausa de ese mismo ciclo.
-  if (ensureColumn('workspace_subscriptions', 'resumed_at', 'INTEGER')) {
-    db.exec("UPDATE workspace_subscriptions SET resumed_at = status_changed_at WHERE status = 'active'");
-  }
   // Suspensión MANUAL del operador, distinta del corte por impago: al regularizar
   // el pago no debe revivir lo que se cortó a mano.
   ensureColumn('workspace_api_keys', 'suspended_by', 'TEXT');
   ensureColumn('workspace_subscriptions', 'paused_by', 'TEXT');
+  ensurePausasCuotaSchema();
   // 1 = las credenciales de envío con el nombre de antes (solo el slug del
   // servicio) que haya en el cliente de correo son de este proyecto: las creó
   // cuando el cliente era solo suyo. Ver `credentialNames` en mailconnect.ts.
@@ -1560,6 +1556,44 @@ function migrateClientsToWorkspaces(): void {
 }
 
 /** Añade la columna si falta. Devuelve true solo la vez que la crea. */
+/**
+ * Tiempo que cada cuota ha pasado sin prestarse (en pausa o cancelada) antes de volver:
+ * el ciclo lo resta de lo que factura. `status_changed_at` solo guarda el último cambio,
+ * y con él se cobraban días en pausa o se perdían días servidos.
+ *
+ * Lo anotan disparadores porque el estado se cambia desde varios sitios (impago,
+ * panel, fin de contrato) y una vía sin anotar facturaría mal sin que nadie lo viera.
+ */
+function ensurePausasCuotaSchema(): void {
+  const existe = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pausas_cuota'").get();
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pausas_cuota (
+      subscription_id TEXT NOT NULL REFERENCES workspace_subscriptions(id) ON DELETE CASCADE,
+      desde INTEGER NOT NULL,
+      hasta INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_pausas_cuota ON pausas_cuota(subscription_id);
+    CREATE TRIGGER IF NOT EXISTS pausas_cuota_abre AFTER UPDATE OF status ON workspace_subscriptions
+    WHEN OLD.status = 'active' AND NEW.status <> 'active' BEGIN
+      INSERT INTO pausas_cuota (subscription_id, desde) VALUES (NEW.id, COALESCE(NEW.status_changed_at, NEW.cancelled_at, NEW.started_at));
+    END;
+    CREATE TRIGGER IF NOT EXISTS pausas_cuota_cierra AFTER UPDATE OF status ON workspace_subscriptions
+    WHEN OLD.status <> 'active' AND NEW.status = 'active' BEGIN
+      UPDATE pausas_cuota SET hasta = COALESCE(NEW.status_changed_at, desde) WHERE subscription_id = NEW.id AND hasta IS NULL;
+      -- Un fin de contrato corregido en el momento conserva la fecha de antes: no ha habido pausa.
+      DELETE FROM pausas_cuota WHERE subscription_id = NEW.id AND hasta <= desde;
+    END;
+  `);
+  if (existe) return;
+  // Lo anterior a esta tabla. De una cuota reanudada solo se sabe cuándo volvió: se factura desde entonces, como hasta ahora.
+  db.exec(`
+    INSERT INTO pausas_cuota (subscription_id, desde, hasta)
+      SELECT id, started_at, status_changed_at FROM workspace_subscriptions WHERE status = 'active' AND status_changed_at > started_at;
+    INSERT INTO pausas_cuota (subscription_id, desde)
+      SELECT id, COALESCE(status_changed_at, cancelled_at, started_at) FROM workspace_subscriptions WHERE status <> 'active';
+  `);
+}
+
 function ensureColumn(table: string, column: string, ddl: string): boolean {
   const cols = db.pragma(`table_info(${table})`) as { name: string }[];
   if (cols.some((c) => c.name === column)) return false;
@@ -5109,7 +5143,7 @@ export function buzonesPorUnidad(p: ProductRow | undefined): number {
   return safeParse<{ kind?: unknown }>(p.provision ?? '', {})?.kind === 'mailboxes' ? 1 : 0;
 }
 
-type SubscriptionNueva = Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'resumed_at' | 'paused_by' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
+type SubscriptionNueva = Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
 
 export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
   exigirCuentaViva(row.workspace_id);
@@ -5117,7 +5151,6 @@ export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
     ...row,
     id: id('sub'),
     status_changed_at: row.started_at,
-    resumed_at: null,
     paused_by: null,
     created_at: now(),
     // Copiados al vender: cambiar después el catálogo no altera lo que ya se ha contratado.
@@ -5132,7 +5165,7 @@ export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
   return full;
 }
 
-const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'resumed_at', 'paused_by', 'mailboxes_extra', 'mailboxes_extra_until']);
+const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'paused_by', 'mailboxes_extra', 'mailboxes_extra_until']);
 
 export function updateSubscription(subId: string, fields: Record<string, unknown>): void {
   // Todo cambio de estado deja fecha: el prorrateo de la baja depende de saberla.
@@ -5140,7 +5173,6 @@ export function updateSubscription(subId: string, fields: Record<string, unknown
     const s = fields.status === 'cancelled' ? getSubscription(subId) : undefined;
     fields = { ...fields, status_changed_at: (s?.status === 'paused' && s.status_changed_at) || now() };
   }
-  if (fields.status === 'active') fields = { ...fields, resumed_at: fields.status_changed_at };
   const keys = Object.keys(fields).filter((k) => SUBSCRIPTION_COLUMNS.has(k));
   if (keys.length === 0) return;
   const sets = keys.map((k) => `${k} = ?`).join(', ');
@@ -5161,16 +5193,19 @@ export function setWorkspaceSubscriptionsStatus(workspaceId: string, from: strin
   // Cancelar lo que estaba en pausa no cambia su fecha: dejó de prestarse al pausarla, y los
   // días desde entonces no se facturan.
   const fecha = from === 'paused' && to === 'cancelled' ? 'COALESCE(status_changed_at, ?)' : '?';
-  const ahora = now();
-  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, resumed_at = COALESCE(?, resumed_at), paused_by = ? WHERE workspace_id = ? AND status = ?`)
-    .run(to, ahora, to === 'active' ? ahora : null, to === 'active' ? null : actor, workspaceId, from).changes;
+  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, paused_by = ? WHERE workspace_id = ? AND status = ?`)
+    .run(to, now(), to === 'active' ? null : actor, workspaceId, from).changes;
 }
 
 /** Reactiva solo las suscripciones que cortó la morosidad, no las pausadas a mano. */
 export function reviveDunningSubscriptions(workspaceId: string, from: string): number {
-  const ahora = now();
-  return stmt("UPDATE workspace_subscriptions SET status = 'active', status_changed_at = ?, resumed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status = ? AND paused_by = 'dunning'")
-    .run(ahora, ahora, workspaceId, from).changes;
+  return stmt("UPDATE workspace_subscriptions SET status = 'active', status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status = ? AND paused_by = 'dunning'")
+    .run(now(), workspaceId, from).changes;
+}
+
+/** Tramos ya terminados en los que la cuota no se prestó. El que sigue abierto lo da su estado. */
+export function pausasDeCuota(subId: string): { desde: number; hasta: number }[] {
+  return stmt('SELECT desde, hasta FROM pausas_cuota WHERE subscription_id = ? AND hasta IS NOT NULL').all(subId) as { desde: number; hasta: number }[];
 }
 
 /** Facturas emitidas y aún no cobradas (candidatas a morosidad). */

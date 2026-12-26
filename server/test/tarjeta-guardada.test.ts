@@ -19,6 +19,17 @@ vi.mock('../src/mailer', async (importOriginal) => {
   };
 });
 
+/** Dominios cuyo correo lleva la propia cuenta, según Mailway. */
+const mailway = vi.hoisted(() => ({ dominios: [] as string[] }));
+vi.mock('../src/cuentacorreo', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/cuentacorreo')>();
+  return {
+    ...real,
+    vistaCorreoCuenta: async (...a: Parameters<typeof real.vistaCorreoCuenta>) =>
+      mailway.dominios.length > 0 ? { enabled: true, domains: mailway.dominios.map((domain) => ({ domain })) } : real.vistaCorreoCuenta(...a),
+  };
+});
+
 /** El PDF de la factura tarda lo que tarde la máquina, y el correo que anuncia el cargo sale después. */
 const pdf = vi.hoisted(() => ({ enCurso: 0 }));
 vi.mock('../src/invoicepdf', async (importOriginal) => {
@@ -630,6 +641,20 @@ describe('lo que frena un cobro', () => {
     expect(correos(c, 'pago pendiente')).toHaveLength(1);
     expect(correos(c, 'pago pendiente')[0].text).toContain('no se cobrará automáticamente en tu tarjeta');
     expect(correos(c, 'pago pendiente')[0].text).toContain('/clientes/facturas');
+  });
+
+  it('suspendida, el correo de «pago pendiente» sale a una dirección que el cliente pueda leer', async () => {
+    const c = cliente({ dias: 20 });
+    // Su correo de facturación es un buzón de la propia cuenta, cerrado durante la suspensión.
+    updateWorkspace(c.ws, { billing_email: `hola@${c.nombre}.es` });
+    mailway.dominios = [`${c.nombre}.es`];
+    await guardar(c);
+    await vivir(24);
+    suspender(c);
+    await cobrosTarjetaTick(Date.now());
+    expect(correos(c, 'pago pendiente')).toHaveLength(1);
+    expect(smtp.enviados.filter((e) => e.to === `hola@${c.nombre}.es` && e.subject.includes('pago pendiente'))).toEqual([]);
+    mailway.dominios = [];
   });
 
   it('suspendida por impago, no se anuncia ni se enseña un cargo; al reactivarse, sí', async () => {

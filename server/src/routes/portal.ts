@@ -275,8 +275,8 @@ function permisosDeCuenta(ws: WorkspaceRow, ahora = Date.now()): Permiso[] {
 /** La tarjeta o la cuenta bancaria guardada, para el Área de clientes. */
 function portalAutopay(ws: WorkspaceRow, ahora: number) {
   const t = tarjetaActiva(ws.id);
-  // Suspendida por impago no se carga nada: no se enseña un próximo cobro.
-  const avisos = t && !suspendidaPorImpago(ws.id) ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
+  // Con la cuenta suspendida no se carga nada: no se enseña un próximo cobro.
+  const avisos = t && ws.status === 'active' && !suspendidaPorImpago(ws.id) ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
   const permisos = permisosDeCuenta(ws, ahora);
   const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
   return {

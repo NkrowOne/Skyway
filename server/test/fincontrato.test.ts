@@ -55,6 +55,7 @@ import {
   createWorkspaceRow,
   getService,
   getSubscription,
+  pausasDeCuota,
   getWorkspace,
   initDb,
   insertApiToken,
@@ -622,7 +623,9 @@ describe('deshacer', () => {
     expect(estado(c)).toEqual(EN_MARCHA);
     expect(getSubscription(pausada)).toMatchObject({ status: 'paused', paused_by: 'manual', status_changed_at: pausadaEl });
     expect(getSubscription(c.mensual)!.status_changed_at).toBeGreaterThan(Date.now() - DIA);
-    expect(getSubscription(c.mensual)!.resumed_at).toBe(getSubscription(c.mensual)!.status_changed_at);
+    // Los días sin contrato no se facturan; los de antes, sí.
+    expect(pausasDeCuota(c.mensual)).toEqual([{ desde: expect.any(Number), hasta: getSubscription(c.mensual)!.status_changed_at }]);
+    expect(pausasDeCuota(pausada)).toEqual([]);
     expect(finDeContrato(c.ws.id)).toBeNull();
     expect(correos(c, 'legal_fin_anulado')).toHaveLength(1);
   });
