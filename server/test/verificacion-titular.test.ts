@@ -140,7 +140,7 @@ describe('Dondominio', () => {
     const d = dominio('dondominio');
     await pasar(0);
     expect(reenvios).toEqual([d]);
-    expect(correos()[0].paragraphs.join(' ')).toContain('que te lo envíe de nuevo');
+    expect(correos()[0].paragraphs.join(' ')).toContain('que te envíe de nuevo el mensaje');
     expect(falso.admin).toHaveLength(1);
   });
 

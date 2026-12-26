@@ -93,9 +93,9 @@ interface TextoAviso {
 const enLista = (d: string[]): string => (d.length < 2 ? (d[0] ?? '') : `${d.slice(0, -1).join(', ')} y ${d[d.length - 1]}`);
 
 const comoReconocerlo = (dominios: string[]): string =>
-  `El mensaje auténtico ${dominios.length > 1 ? 'nombra uno de tus dominios' : `nombra ${dominios[0]}`} y solo pide confirmar tu dirección de correo. **Si te pide una contraseña, los datos de tu tarjeta o un pago, no es auténtico:** no pulses nada y contesta a este correo.`;
+  `El mensaje auténtico ${dominios.length > 1 ? 'menciona uno de tus dominios' : `menciona ${dominios[0]}`} y solo pide confirmar tu dirección de correo. **Si te pide una contraseña, los datos de tu tarjeta o un pago, no es auténtico:** no pulses ningún enlace y responde a este correo.`;
 
-const SIN_ENCONTRARLO = 'Mira también en la carpeta de correo no deseado. Si no lo encuentras, contesta a este correo.';
+const SIN_ENCONTRARLO = 'Revisa también la carpeta de correo no deseado. Si no lo encuentras, responde a este correo.';
 
 function pedirConfirmacion(cloudflare: boolean, quien: string, dominios: string[], a: Aviso): TextoAviso {
   const varios = dominios.length > 1;
@@ -107,11 +107,11 @@ function pedirConfirmacion(cloudflare: boolean, quien: string, dominios: string[
     titulo: varios ? 'Confirma el correo de tus dominios' : 'Confirma el correo de tu dominio',
     entradilla: `Busca el mensaje de ${quien} y pulsa su enlace.`,
     parrafos: [
-      `**Busca el mensaje de ${quien} y pulsa su enlace de confirmación.** ${a.reenviado ? `Hemos pedido a ${quien} que te lo envíe de nuevo. ` : ''}${SIN_ENCONTRARLO}`,
+      `**Busca el mensaje de ${quien} y pulsa su enlace de confirmación.** ${a.reenviado ? `Hemos solicitado a ${quien} que te envíe de nuevo el mensaje. ` : ''}${SIN_ENCONTRARLO}`,
       recordatorio
         ? `Si no lo confirmas, ${consecuencia} y tu web y tu correo dejarán de funcionar.`
         : `${a.plazoEntero ? `Confírmalo en un plazo de ${PLAZO_DIAS} días` : 'Confírmalo cuanto antes'}: si no, ${consecuencia} y tu web y tu correo dejarán de funcionar.`,
-      `${quien} es la empresa donde ${varios ? `están registrados ${enLista(dominios)}` : `está registrado ${dominios[0]}`}. Pide al titular que confirme su dirección de correo, y su mensaje puede llegar en inglés.`,
+      `${quien} es la empresa en la que ${varios ? `están registrados ${enLista(dominios)}` : `está registrado ${dominios[0]}`}. Solicita al titular que confirme su dirección de correo. El mensaje puede llegar en inglés.`,
       // Cloudflare no dice si ya está hecho ni si hacía falta.
       ...(cloudflare ? ['Si ya has confirmado esa dirección, ahora o con otro dominio, no tienes que hacer nada más.'] : []),
       comoReconocerlo(dominios),
@@ -129,7 +129,7 @@ function avisoSuspendido(quien: string, dominios: string[]): TextoAviso {
       `**Busca el mensaje de ${quien} y pulsa su enlace de confirmación.** Puede estar en inglés o en la carpeta de correo no deseado. Al confirmarlo, ${varios ? 'los dominios se recuperan' : 'el dominio se recupera'} automáticamente.`,
       `${enLista(dominios)} ${varios ? 'han dejado de usar sus' : 'ha dejado de usar sus'} servidores DNS. Suele ocurrir cuando ${quien}, la empresa donde ${varios ? 'están registrados' : 'está registrado'}, no ha recibido la confirmación del correo del titular. Mientras tanto, tu web y tu correo pueden no funcionar.`,
       comoReconocerlo(dominios),
-      'Si no encuentras el mensaje o ya lo habías confirmado, contesta a este correo. Ya lo estamos revisando.',
+      'Si no encuentras el mensaje o ya habías confirmado la dirección, responde a este correo. Ya estamos revisando la incidencia.',
     ],
   };
 }
