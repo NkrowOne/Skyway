@@ -474,6 +474,25 @@ export function textoSinPin(waId: string, texto: string): string {
   return esNumeroAdmin(waId) && PARECE_PIN.test(texto) ? PIN_REDACTADO : texto;
 }
 
+/** Sin mensajes de nadie durante este tiempo, la conversación derivada vuelve al asistente. */
+const VUELTA_AL_ASISTENTE_MS = 12 * 3_600_000;
+/** Desde aquí, a quien sigue escribiendo sin respuesta se le dice que está pendiente. */
+const PENDIENTE_MS = 30 * 60_000;
+
+/** ¿Derivada hace rato y sin que ninguna persona haya contestado? */
+function sinContestar(conv: ConversacionRow, ahora: number): boolean {
+  if (conv.estado !== 'persona' || !conv.derivada_at || ahora - conv.derivada_at < PENDIENTE_MS) return false;
+  return !negocioGet("SELECT 1 FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'persona' AND created_at >= ?", conv.id, conv.derivada_at);
+}
+
+/** El cliente vuelve al asistente desde el chat, con el botón o con «menú». */
+export function volverAlAsistente(waId: string, ahora = Date.now()): void {
+  const { conv } = asegurarConversacion(waId, ahora);
+  if (conv.estado !== 'persona') return;
+  cerrarConversacion(conv.id, 'bot', ahora);
+  anotarMensaje({ conversation_id: conv.id, wa_id: waId, direccion: 'out', autor: 'sistema', tipo: 'derivacion', texto: 'El cliente ha vuelto al asistente.', wamid: null, cita_wamid: null }, ahora);
+}
+
 /** Mensaje recibido por el bot. Idempotente por `wamid`. */
 export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   const { conv, nueva } = asegurarConversacion(e.waId, ahora, e.nombrePerfil);
@@ -481,6 +500,8 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   let primeraVez = false;
   if (!duplicado) {
     primeraVez = nueva || conv.estado === 'cerrada';
+    const abandonada = conv.estado === 'persona' && ahora - (conv.last_message_at ?? conv.updated_at) >= VUELTA_AL_ASISTENTE_MS;
+    if (abandonada) cerrarConversacion(conv.id, 'bot', ahora);
     if (conv.estado === 'cerrada') negocioRun("UPDATE whatsapp_conversations SET estado = 'bot', motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
     const texto = e.tipo === 'boton' || e.tipo === 'lista' ? (e.texto ?? e.botonId ?? '') : retirarDatos(textoSinPin(e.waId, e.texto ?? ''));
     anotarMensaje({ conversation_id: conv.id, wa_id: e.waId, direccion: 'in', autor: 'cliente', tipo: e.tipo, texto, wamid: e.wamid, cita_wamid: e.citaWamid ?? null }, ahora);
@@ -488,7 +509,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   const actual = getConversacion(conv.id)!;
   return {
     duplicado,
-    conversacion: { id: actual.id, estado: actual.estado },
+    conversacion: { id: actual.id, estado: actual.estado, pendiente: sinContestar(actual, ahora) },
     identidad: identidadDe(e.waId, ahora),
     primeraVez,
   };
@@ -512,6 +533,7 @@ export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()
     urgente: true,
     conversationId: conv.id,
     texto: `Cliente ${quien} pide hablar con una persona: ${motivo.slice(0, 500)}\n\nResponde citando este mensaje.`,
+    botones: [{ id: `cerrar:${conv.id}`, titulo: 'Volver al asistente' }],
   });
 }
 
@@ -812,8 +834,8 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
       return opcion.sobrecosteCents > 0
-        ? `¿Elegimos ${opcion.dominio} para tu web y tu correo? Tiene un coste adicional de ${euros(opcion.sobrecosteCents)} y te enviaré antes el presupuesto.`
-        : `¿Elegimos ${opcion.dominio} para tu web y tu correo? El dominio quedará registrado a tu nombre.`;
+        ? `¿Confirmas ${opcion.dominio} como dominio de tu web y tu correo? Tiene un coste adicional de ${euros(opcion.sobrecosteCents)} y te enviaré antes el presupuesto.`
+        : `¿Confirmas ${opcion.dominio} como dominio de tu web y tu correo? El dominio quedará registrado a tu nombre.`;
     }
     case 'dominio_propio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
@@ -911,8 +933,8 @@ function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
   const precio = `${euros(oferta.product.price_cents)} al año`;
   const iva = oferta.product.tax_exempt ? '' : ', más IVA';
   return faltan === 1
-    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}${iva}: puedes pedirlo en el Área de clientes, en «Correo».`
-    : `Tienes más buzones que los contratados. Para crear otro, contrata ${faltan} más por ${precio} cada uno${iva}. Puedes pedirlos en el Área de clientes, en «Correo».`;
+    ? `Ya has creado los buzones que tienes contratados. Otro buzón cuesta ${precio}${iva}: puedes solicitarlo en el Área de clientes, en «Correo».`
+    : `Tienes más buzones que los contratados. Para crear otro, contrata ${faltan} más por ${precio} cada uno${iva}. Puedes solicitarlos en el Área de clientes, en «Correo».`;
 }
 
 /** Propone una acción: la guarda con un id de un solo uso y devuelve el resumen. */
@@ -1003,7 +1025,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       if (!r.ok) return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo generar el enlace de pago. Una persona del equipo te lo enviará.' };
       return {
         resultado: 'hecho',
-        texto: `Aquí tienes el enlace para pagar con tarjeta ${textoFactura(inv)}:`,
+        texto: `Este es el enlace para pagar con tarjeta ${textoFactura(inv)}:`,
         url: r.url,
         boton: 'Pagar ahora',
       };
@@ -1021,7 +1043,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       }
       return r.presupuestoUrl
         ? { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Para continuar, acepta y paga el presupuesto del coste adicional:`, url: r.presupuestoUrl, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: `¡Perfecto! Vamos a registrar ${String(p.dominio)} a tu nombre y te avisaremos cuando tu web y tu correo estén listos.` };
+        : { resultado: 'hecho', texto: `Vamos a registrar ${String(p.dominio)} a tu nombre y te avisaremos cuando tu web y tu correo estén listos.` };
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(p.altaId));
@@ -1037,7 +1059,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       // La contraseña que devuelve el alta no sale de aquí: el titular la recibe dentro del enlace.
       const { mailbox } = await crearBuzon(ws, { domainId: d.id, localPart: String(p.usuario), ...(p.nombre ? { displayName: String(p.nombre) } : {}) });
       await enviarConfiguracionBuzon(ws, mailbox.id, { to: correo, includePassword: true });
-      return { resultado: 'hecho', texto: `¡Hecho! El buzón ${mailbox.email} ya está creado. Hemos enviado el enlace de configuración a ${correoEnmascarado(correo)}.` };
+      return { resultado: 'hecho', texto: `El buzón ${mailbox.email} se ha creado. Hemos enviado el enlace de configuración a ${correoEnmascarado(correo)}.` };
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -1045,7 +1067,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const destino = v.mailboxes.find((m) => m.email.toLowerCase() === p.destino);
       if (!d || !d.canCreate || !destino) throw noEncontrado();
       const alias = await crearAlias(ws, { domainId: d.id, localPart: String(p.alias), destinations: [destino.email] });
-      return { resultado: 'hecho', texto: `¡Hecho! El alias ${alias.address} ya está creado y sus mensajes llegarán a ${destino.email}.` };
+      return { resultado: 'hecho', texto: `El alias ${alias.address} se ha creado y sus mensajes llegarán a ${destino.email}.` };
     }
     case 'reenviar_configuracion': {
       const correo = correoDeCuenta(ws);
@@ -1055,7 +1077,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       if (!correo || !m) throw noEncontrado();
       // Nunca con contraseña: el enlace de configuración, tal cual.
       const r = await enviarConfiguracionBuzon(ws, m.id, { to: correo, includePassword: false });
-      return { resultado: 'hecho', texto: `¡Hecho! Hemos enviado a ${correoEnmascarado(correo)} el enlace de configuración de ${r.email}.` };
+      return { resultado: 'hecho', texto: `Hemos enviado a ${correoEnmascarado(correo)} el enlace de configuración de ${r.email}.` };
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(p.servicio));

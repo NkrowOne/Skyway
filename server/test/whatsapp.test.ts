@@ -581,7 +581,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('¡Hecho! El alias pedidos@ruiz.test ya está creado y sus mensajes llegarán a tienda@ruiz.test.');
+    expect(hecho.json.texto).toBe('El alias pedidos@ruiz.test se ha creado y sus mensajes llegarán a tienda@ruiz.test.');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -677,6 +677,18 @@ describe('derivación, cola de salida y PIN', () => {
     const m = s.json.mensajes[0];
     for (let i = 0; i < 3; i++) await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'fallido', error: 'Meta 131047' });
     expect(negocioGet('SELECT estado, error FROM whatsapp_salida WHERE id = ?', m.id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
+  });
+
+  it('volver: el cliente sale de «persona» con «menú», y solo con lo que él ha escrito', async () => {
+    const d = mensaje('34600119911', { texto: 'quiero una persona' });
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...d, tipo: 'texto', texto: 'quiero una persona' });
+    await call('POST', '/api/whatsapp/bot/derivar', bot(), { ...d, motivo: 'Pide una persona' });
+    const estado = async () => { const r = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje('34600119911', { texto: 'hola' }), tipo: 'texto', texto: 'hola' }); expect(r.json).toHaveProperty('conversacion'); return r.json.conversacion.estado; };
+    expect(await estado()).toBe('persona');
+    expect((await call('POST', '/api/whatsapp/bot/volver', bot(), mensaje('34600119911', { texto: 'hola' }))).status).not.toBe(200);
+    expect(await estado()).toBe('persona');
+    expect((await call('POST', '/api/whatsapp/bot/volver', bot(), mensaje('34600119911', { texto: 'menú' }))).status).toBe(200);
+    expect(await estado()).toBe('bot');
   });
 });
 

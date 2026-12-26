@@ -60,6 +60,7 @@ export const RUTAS_WHATSAPP: ReadonlySet<string> = new Set([
   'POST /api/whatsapp/bot/acciones',
   'POST /api/whatsapp/bot/acciones/:id/confirmar',
   'POST /api/whatsapp/bot/derivar',
+  'POST /api/whatsapp/bot/volver',
   'POST /api/whatsapp/bot/avisos',
   'GET /api/whatsapp/bot/salida',
   'POST /api/whatsapp/bot/salida/:id',

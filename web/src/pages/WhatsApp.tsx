@@ -244,7 +244,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
     mutationFn: () => api.post(`/whatsapp/conversaciones/${encodeURIComponent(id)}/cerrar`),
     onSuccess: () => {
       setCerrar(false);
-      toast('Conversación cerrada', 'ok');
+      toast('Devuelta al asistente', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -296,7 +296,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
           {c.estado !== 'cerrada' && (
             <Button size="sm" variant="secondary" onClick={() => setCerrar(true)}>
-              <X size={13} /> Cerrar
+              <X size={13} /> Devolver al asistente
             </Button>
           )}
         </div>
@@ -360,9 +360,9 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
       <ConfirmModal
         open={cerrar}
-        title="Cerrar la conversación"
-        message="El próximo mensaje del cliente la volverá a abrir con la atención automática."
-        confirmLabel="Cerrar"
+        title="Devolver al asistente"
+        message="El asistente vuelve a contestar desde el próximo mensaje del cliente."
+        confirmLabel="Devolver"
         confirmVariant="primary"
         onConfirm={() => cierre.mutate()}
         onClose={() => setCerrar(false)}
