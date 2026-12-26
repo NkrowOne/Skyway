@@ -310,8 +310,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
-  `whatsappservicios.ts`, siempre con el precio del catálogo. Si tocas la lista, actualiza
-  `server/test/whatsapp.test.ts`.
+  `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
+  una propuesta le atiende una persona y el bot no le escribe (`whatsappnegocios.ts`): ante
+  la duda, una persona. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios

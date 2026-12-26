@@ -925,8 +925,12 @@ function enConversacion(slug: string | null): boolean {
   );
 }
 
-/** ¿Se registra la baja al llegar? Pedir que no se le escriba, siempre; un simple «no», solo a la propuesta. */
-const esBaja = (slug: string | null, c: Correo): boolean => pideNoEscribir(c.asunto, c.texto) || (!enConversacion(slug) && rechaza(c.texto));
+/**
+ * ¿Se registra la baja al llegar? Pedir que no se le escriba, siempre; un simple «no», solo a la propuesta.
+ * `hablando`: una persona ya le ha contestado por otra vía (WhatsApp).
+ */
+export const esBaja = (slug: string | null, c: Pick<Correo, 'asunto' | 'texto'>, hablando = false): boolean =>
+  pideNoEscribir(c.asunto, c.texto) || (!hablando && !enConversacion(slug) && rechaza(c.texto));
 
 /** Se registra aunque no se pueda comprobar el remitente (DMARC): ante la duda, no se le vuelve a escribir. */
 function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
