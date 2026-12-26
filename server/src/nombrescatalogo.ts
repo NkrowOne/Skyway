@@ -9,6 +9,8 @@ export const PRODUCTO_CORREO_ALTA = 'Solo correo Básico: alta';
 export const PRODUCTO_CORREO_BUZON = 'Solo correo Básico: buzón al año';
 /** La cuota que da soporte prioritario: sus peticiones y sus avisos salen marcados. */
 export const PRODUCTO_SOPORTE_PRIORITARIO = 'Soporte prioritario, cuota';
+/** Lo que cuesta al año un .com para quien tiene un .es incluido en su plan. Sin él en el catálogo, no se le ofrece. */
+export const PRODUCTO_COM_EN_LUGAR_DE_ES = 'Dominio .com en lugar de .es, año';
 export const NOMBRES_WEB: readonly string[] = [PRODUCTO_WEB, 'Pack Arranque'];
 export const NOMBRES_RENOVACION: readonly string[] = [PRODUCTO_WEB_RENOVACION, 'Renovación Pack Arranque'];
 export const NOMBRES_CORREO_ALTA: readonly string[] = [PRODUCTO_CORREO_ALTA, 'Solo correo: alta'];

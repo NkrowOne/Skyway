@@ -51,13 +51,16 @@ vi.mock('../src/registrador', async (importOriginal) => {
       await reg.alComprobar?.();
       return dominios.map((dominio) => reg.caido ? { dominio, libre: false, precioCents: null, registrador: null, premium: false, motivo: 'error' } : ({ dominio, libre: !reg.ocupados.has(dominio), precioCents: reg.precios.get(dominio) ?? 900, registrador: dominio.endsWith('.com') ? 'cloudflare' : 'dondominio', premium: false }));
     },
-    registrarDominio: (i: { dominio: string; maxCents: number }) =>
-      corte.op('compra', () => {
+    registrarDominio: (i: { dominio: string; maxCents: number; altaId: string; workspaceId: string }) =>
+      corte.op('compra', async () => {
         reg.alComprar?.();
         if (reg.error) throw new real.RegistradorError(reg.error.mensaje, reg.error.code as never, reg.error.reintentable);
         // Idempotente, como el de verdad: el que ya es nuestro no se vuelve a pagar.
         if (!reg.compras.includes(i.dominio)) reg.compras.push(i.dominio);
         reg.maximos.push(i.maxCents);
+        const { negocioRun } = await import('../src/db');
+        negocioRun("INSERT OR IGNORE INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, created_at, updated_at) VALUES (?, ?, ?, ?, 'dondominio', 'hecho', ?, ?)",
+          `dom_${i.dominio}`, i.dominio, i.altaId, i.workspaceId, Date.now(), Date.now());
         return { registrador: 'dondominio', referencia: 'ref', precioCents: 900, zonaId: 'z' };
       }),
   };
@@ -126,8 +129,9 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, deleteService, getEnv, getService, getWorkspace, initDb, insertApiToken, insertPortalKey, listServices, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
+import { closeDb, createUser, deleteService, getEnv, getService, getWorkspace, initDb, insertApiToken, insertPortalKey, listServices, negocioAll, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
+import { PRODUCTO_COM_EN_LUGAR_DE_ES } from '../src/nombrescatalogo';
 import { generatePortalKey } from '../src/portalauth';
 import { runProvisionJobs } from '../src/provision';
 import { workspaceAllocation } from '../src/quota';
@@ -162,7 +166,7 @@ interface Cliente {
 }
 
 /** Un cliente que ha pagado su tienda: el alta con su primer año y la cuota desde el segundo. */
-async function cliente(terminacion: 'es' | 'net', nombre?: string): Promise<Cliente> {
+async function cliente(terminacion: 'es' | 'com' | 'net', nombre?: string): Promise<Cliente> {
   const n = ++serie;
   const email = `tienda${n}@negocio.test`;
   const lines = [
@@ -266,6 +270,7 @@ beforeAll(async () => {
   await alta('cuota', { name: 'Tienda online, cuota', priceCents: 1990, billingModel: 'subscription', interval: 'monthly', firstChargeMonths: 12, mailboxes: 3, serviceGroup: 'Tienda online' });
   await alta('es', { name: 'Dominio .es', priceCents: 1200, billingModel: 'subscription', interval: 'yearly', provision: { kind: 'domain', extension: 'es' } });
   await alta('com', { name: 'Dominio .com', priceCents: 2000, billingModel: 'subscription', interval: 'yearly', provision: { kind: 'domain', extension: 'com' } });
+  await alta('comEnLugar', { name: PRODUCTO_COM_EN_LUGAR_DE_ES, priceCents: 1000, billingModel: 'subscription', interval: 'yearly' });
 });
 
 afterAll(async () => {
@@ -295,6 +300,23 @@ afterEach(() => void vi.restoreAllMocks());
 /** Pide el .es que incluye su tienda. */
 const pedir = (c: Cliente) => post(`/api/portal/altas/${c.token}/nuevo`, portal, { dominio: c.dominio });
 
+/** Pide un .com en lugar del .es y contesta a su presupuesto. Devuelve el identificador, sin pagar. */
+async function pedirCom(c: Cliente, responde: 'accept' | 'reject' = 'accept'): Promise<string> {
+  // Si se corta, el cliente vuelve a pulsar.
+  let ultima: unknown;
+  for (let i = 0; i < 4 && !getAlta(c.altaId)!.extra_quote_id; i++) ultima = await pedir(c);
+  expect(getAlta(c.altaId)!.extra_quote_id, JSON.stringify(ultima)).toBeTruthy();
+  const q = getQuote(getAlta(c.altaId)!.extra_quote_id!)!;
+  const acepta = { version: q.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 41001 Sevilla', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL };
+  for (let i = 0; i < 4 && getQuote(q.id)!.status === 'sent'; i++) await post(`/api/portal/quotes/by-token/${quotePublicUrl(q)!.split('/presupuesto/')[1]}/${responde}`, portal, responde === 'accept' ? acepta : {});
+  return q.id;
+}
+/** Cobra ese presupuesto. */
+async function pagarCom(id: string): Promise<void> {
+  for (let i = 0; i < 4 && !getQuote(id)!.paid_at; i++) await post(`/api/quotes/${id}/paid`, admin);
+  await runProvisionJobs({ force: true });
+}
+
 /** Conecta el suyo: demuestra que es suyo, dice sus direcciones y, cuando se le piden, añade los registros. */
 async function conectar(c: Cliente): Promise<void> {
   mw.requireOwnership = true;
@@ -314,8 +336,7 @@ describe('del pago al acceso, sin que intervenga nadie', () => {
     expect(correosA(c.email, '¿Tienes ya un dominio para tu tienda?')).toHaveLength(1);
     // El correo del alta ya confirma el pago: no se le pide nada a mano.
     expect(correosA(c.email, 'Pago recibido')).toHaveLength(0);
-    expect((await vista(c)).preciosDominio).toEqual([{ extension: 'es', priceCents: 0, anual: true }]);
-    expect(await post(`/api/portal/altas/${c.token}/nuevo`, portal, { dominio: 'otra.com' })).toMatchObject({ status: 400, json: { code: 'otra_extension' } });
+    expect((await vista(c)).preciosDominio).toEqual([{ extension: 'es', priceCents: 0, anual: true }, { extension: 'com', priceCents: 1000, anual: true }]);
 
     const r = await pedir(c);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -343,9 +364,10 @@ describe('del pago al acceso, sin que intervenga nadie', () => {
       legal: { titular: getWorkspace(c.ws)!.name, nif: 'B12345674', domicilio: 'Calle Mayor 1, 41001 Sevilla' },
     });
     // La cuota del dominio va incluida, y es la que lo renueva.
-    const [cuota, ...otras] = negocioAll<Json>('SELECT unit_cents, interval, started_at, created_at FROM workspace_subscriptions WHERE workspace_id = ? AND product_id = ?', c.ws, prod.es);
+    const [cuota, ...otras] = negocioAll<Json>('SELECT id, unit_cents, interval, started_at, created_at FROM workspace_subscriptions WHERE workspace_id = ? AND product_id = ?', c.ws, prod.es);
     expect(otras).toEqual([]);
     expect(cuota).toMatchObject({ unit_cents: 0, interval: 'yearly' });
+    expect(negocioAll<Json>('SELECT cuota_id FROM registros_dominio WHERE dominio = ?', c.dominio)).toEqual([{ cuota_id: cuota.id }]);
     // Empieza al año: si empezara hoy, el cliente recibiría ahora una factura de 0 €.
     expect(cuota.started_at).toBeGreaterThan(cuota.created_at + 364 * 86_400_000);
     // El enlace de acceso no sale de la tienda.
@@ -358,6 +380,48 @@ describe('del pago al acceso, sin que intervenga nadie', () => {
     expect(eventosDeAlta(c.altaId).map((e: Json) => e.tipo).filter((t: string) => ['tienda_acceso', 'hecho'].includes(t)).sort()).toEqual(['hecho', 'tienda_acceso']);
     // Cabe en su cuenta, que se ha ampliado lo justo.
     expect(workspaceAllocation(c.ws)).toMatchObject({ projects: 1, services: 2 });
+  });
+
+  it('con un .com en lugar del .es: paga su diferencia y se registra sin que intervenga nadie', async () => {
+    const c = await cliente('com');
+    const id = await pedirCom(c);
+    const q = getQuote(id)!;
+    expect(JSON.parse(q.lines)[0]).toMatchObject({ label: `Dominio ${c.dominio}`, unitCents: 1000 });
+    expect(q.terms).toContain('1. Precio. Su plan incluye un dominio .es. Si elige un .com en su lugar, cuesta 10,00\u00a0€ + IVA al año. El precio es el mismo el primer año y en cada renovación.');
+    expect(q.terms).not.toContain('20 €');
+    // Sin pagarlo no se registra ni se monta nada.
+    await altasTick(Date.now() + 60 * MINUTO);
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_pago_extra', extension: 'com', servicio_id: null });
+    expect(reg.compras).not.toContain(c.dominio);
+    await pagarCom(id);
+    expect(reg.compras).toContain(c.dominio);
+    await pasadas(c.altaId);
+    expect(defectos(c)).toEqual([]);
+    // Su cuota renueva el .com cada año al mismo precio, y no queda ninguna de un .es.
+    const cuotas = negocioAll<Json>("SELECT product_id, unit_cents FROM workspace_subscriptions WHERE workspace_id = ? AND interval = 'yearly'", c.ws);
+    expect(cuotas).toEqual([{ product_id: prod.com, unit_cents: 1000 }]);
+  });
+
+  it('un .com que no se paga: puede elegir el .es incluido', async () => {
+    const c = await cliente('com');
+    expect(getQuote(await pedirCom(c, 'reject'))!.status).toBe('rejected');
+    await altasTick(Date.now() + 60 * MINUTO);
+    expect(getAlta(c.altaId)).toMatchObject({ modo: 'pendiente', estado: 'esperando_dominio', extension: null, extra_quote_id: null });
+    c.dominio = c.dominio.replace('.com', '.es');
+    expect((await pedir(c)).json.presupuestoUrl ?? null).toBeNull();
+    await pasadas(c.altaId);
+    expect(defectos(c)).toEqual([]);
+  });
+
+  it('sin su precio en el catálogo, el .com no se ofrece', async () => {
+    const c = await cliente('com');
+    updateProduct(prod.comEnLugar, { active: 0 });
+    try {
+      expect((await vista(c)).preciosDominio.map((p: Json) => p.extension)).toEqual(['es']);
+      expect(await pedir(c)).toMatchObject({ status: 400, json: { code: 'otra_extension' } });
+    } finally {
+      updateProduct(prod.comEnLugar, { active: 1 });
+    }
   });
 
   it('con su dominio: no se le dan los registros hasta que la tienda está montada', async () => {
@@ -442,6 +506,18 @@ describe('un corte en cada paso', () => {
       const c = await cliente('es');
       await desdeAqui(async () => {
         await pedir(c);
+        await pasadas(c.altaId);
+      });
+      return c;
+    });
+    expect(fallos).toEqual({});
+  });
+
+  it('un .com: siempre termina entera, y se compra una sola vez', { timeout: 240_000 }, async () => {
+    const fallos = await cortarTodo(async () => {
+      const c = await cliente('com');
+      await desdeAqui(async () => {
+        await pagarCom(await pedirCom(c));
         await pasadas(c.altaId);
       });
       return c;

@@ -13,11 +13,13 @@ vi.mock('../src/mailer', async (importOriginal) => ({
     smtp.enviados.push({ msg });
   },
 }));
-const registrador = vi.hoisted(() => ({ renovados: [] as string[], expira: new Map<string, number>() }));
+const registrador = vi.hoisted(() => ({ renovados: [] as string[], ajustes: [] as string[], expira: new Map<string, number>() }));
 vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/correo')>()), mailReady: () => true, deliverMail: async (msg: Record<string, unknown>) => (smtp.enviados.push({ msg }), { ok: true, transport: 'smtp' }) }));
 vi.mock('../src/registrador', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/registrador')>()),
-  desactivarRenovacionAutomatica: async () => 'desactivada',
+  desactivarRenovacionAutomatica: async (d: string) => (registrador.ajustes.push(`no ${d}`), 'desactivada'),
+  activarRenovacionAutomatica: async (d: string) => void registrador.ajustes.push(`sí ${d}`),
+  caducidadEnRegistrador: async (d: string) => registrador.expira.get(d) ?? null,
   renovacionAutomaticaEnRegistrador: async () => false,
   asegurarNameservers: async () => ({ estado: 'correctos' }),
   vigenciaEnRegistrador: async (d: string) => ({ expiraMs: registrador.expira.get(d) ?? null, renovable: true, estado: 'active', modo: 'manual', referencia: null }),
@@ -99,6 +101,7 @@ afterAll(() => closeDb());
 beforeEach(() => {
   smtp.enviados.length = 0;
   registrador.renovados.length = 0;
+  registrador.ajustes.length = 0;
 });
 
 describe('identidad persistente de la cuota de dominio', () => {
@@ -418,6 +421,8 @@ describe('revisión de no renovación: la autorización no ejecuta la baja', () 
     const leer=vi.fn(async()=>c.p);
     expect(await vistaRevisionNoRenovacion(c.r.id,c.op,leer)).toMatchObject({motivo:'facturacion'});
     expect(leer).not.toHaveBeenCalled();
+    // Ilegible a propósito: las pruebas siguientes recorren todas las cuentas.
+    negocioRun('DELETE FROM workspace_invoices WHERE workspace_id = ?',c.ws.id);
   });
 
   it('relee al confirmar: solicitud -35, timeout, renovada -30, confirmación -29',async()=>{
@@ -646,6 +651,94 @@ describe('qué factura renueva el dominio', () => {
     negocioRun('UPDATE workspace_invoices SET issued_at = ? WHERE id = ?', Date.now(), f.id);
     updateWorkspace(c.ws.id, { dunning_stage: 1 });
     expect(facturaDeRenovacion(c.ws.id, c.dominio, c.expira)).toBeNull();
+  });
+});
+
+describe('incluido en un plan de cuota mensual (Finanzas y Legal, 26-12-2026)', () => {
+  /** Tienda con su .es incluido que caduca en `dias`, el alta pagada hace un año y la primera cuota todavía sin facturar. */
+  function tienda(nombre: string, dias: number) {
+    const c = conDominio(nombre, dias);
+    negocioRun('UPDATE workspace_subscriptions SET unit_cents = 0 WHERE id = ?', c.subId);
+    // El producto con el que se vende el dominio: su precio es el que se le dice al cliente.
+    const plan = createProduct({ name: `Tienda ${++n}`, billing_model: 'subscription', interval: 'monthly', price_cents: 1990, tax_rate: 21, currency: 'EUR' });
+    updateProduct(plan.id, { mailboxes: 3 });
+    const cuotaPlan = createSubscription({ workspace_id: c.ws.id, product_id: plan.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: c.vence, cancelled_at: null });
+    const alta = createInvoice({ workspace_id: c.ws.id, period_start: 1, period_end: 2, status: 'paid', currency: 'EUR', subtotal_cents: 49900, tax_cents: 10479, tax_rate: 21, total_cents: 60379, lines: '[]', issued_at: c.expira - 366 * DAY });
+    return { ...c, plan: cuotaPlan.id, alta: alta.id };
+  }
+  const vencida = (wsId: string) =>
+    createInvoice({ workspace_id: wsId, number: `V-${++n}`, period_start: 1, period_end: 2, status: 'issued', currency: 'EUR', subtotal_cents: 1990, tax_cents: 418, tax_rate: 21, total_cents: 2408, lines: '[]', issued_at: Date.now() - 20 * DAY, due_at: Date.now() - 13 * DAY });
+  const pedirBaja = (wsId: string, meta: object) =>
+    negocioRun("INSERT INTO requests (id, kind, status, source, name, email, message, workspace_id, meta, created_at, updated_at) VALUES (?, 'support', 'new', 'portal', 'Ana', 'ana@cliente.test', '', ?, ?, ?, ?)", `req_${++n}`, wsId, JSON.stringify(meta), Date.now(), Date.now());
+
+  it('se renueva 15 días antes, sin esperar la factura de la primera cuota', async () => {
+    const pronto = tienda('Incluidouno', 20);
+    const c = tienda('Incluidodos', 11);
+    await renovacionesDominioTick(Date.now());
+    expect(registrador.renovados).toContain(c.dominio);
+    expect(registrador.renovados).not.toContain(pronto.dominio);
+    expect(correos(c.ws.id)).toHaveLength(0);
+    // Una sola vez.
+    await renovacionesDominioTick(Date.now() + DAY);
+    expect(registrador.renovados.filter((d) => d === c.dominio)).toHaveLength(1);
+  });
+
+  it('con una factura vencida avisa al cliente y, si paga después de caducar, se renueva', async () => {
+    const c = tienda('Incluidotres', 11);
+    const f = vencida(c.ws.id);
+    await renovacionesDominioTick(Date.now());
+    expect(registrador.renovados).not.toContain(c.dominio);
+    const [aviso, ...mas] = correos(c.ws.id);
+    expect(mas).toEqual([]);
+    expect(String(aviso.msg.text)).toContain('Tu plan incluye la renovación de tu dominio mientras esté al corriente de pago');
+    expect(String(aviso.msg.text)).toContain(f.number!);
+    expect(String(aviso.msg.text)).toMatch(/La cuota del dominio es de 12,00.€ \+ IVA al año/);
+    updateInvoice(f.id, { status: 'paid', paid_at: Date.now() });
+    await renovacionesDominioTick(c.expira + 5 * DAY);
+    expect(registrador.renovados).toContain(c.dominio);
+  });
+
+  it('con la baja solicitada, sin el plan o con solo un extra, no se renueva y se le dice', async () => {
+    const baja = tienda('Incluidocuatro', 11);
+    pedirBaja(baja.ws.id, { gestionPortal: 'no_renovar', objetivoTipo: 'cuota', objetivoId: baja.plan });
+    const sinPlan = tienda('Incluidocinco', 11);
+    negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", sinPlan.plan);
+    const extra = tienda('Incluidoseis', 11);
+    negocioRun('UPDATE catalog_products SET mailboxes = 0 WHERE id = (SELECT product_id FROM workspace_subscriptions WHERE id = ?)', extra.plan);
+    // Una petición sobre otra cosa no cuenta.
+    const otra = tienda('Incluidosiete', 11);
+    pedirBaja(otra.ws.id, { gestionPortal: 'no_renovar', objetivoTipo: 'ia' });
+    await renovacionesDominioTick(Date.now());
+    for (const c of [baja, sinPlan, extra]) expect(registrador.renovados).not.toContain(c.dominio);
+    expect(registrador.renovados).toContain(otra.dominio);
+    expect(String(correos(baja.ws.id)[0].msg.text)).toContain('Has solicitado la baja del plan');
+    expect(String(correos(sinPlan.ws.id)[0].msg.text)).toContain('no está activo');
+    expect(String(correos(extra.ws.id)[0].msg.text)).toContain('no está activo');
+  });
+
+  it('en Cloudflare queda encendida mientras el plan lo cubre y se apaga si deja de estar al corriente', async () => {
+    const c = tienda('Incluidonueve', 11);
+    const com = 'incluidonueve.com';
+    updateProduct(c.p.id, { provision: JSON.stringify({ kind: 'domain', extension: 'com' }) });
+    negocioRun("UPDATE registros_dominio SET dominio = ?, registrador = 'cloudflare' WHERE dominio = ?", com, c.dominio);
+    registrador.expira.set(com, c.expira);
+    const suyos = () => registrador.ajustes.filter((x) => x.endsWith(com));
+    await renovacionesDominioTick(Date.now());
+    expect(suyos()).toEqual([`sí ${com}`]);
+    // Sin factura propia no es un cobro retirado: ni se apaga ni se avisa.
+    await renovacionesDominioTick(Date.now() + DAY);
+    expect(suyos()).toEqual([`sí ${com}`]);
+    vencida(c.ws.id);
+    await renovacionesDominioTick(Date.now() + 2 * DAY);
+    expect(suyos()).toEqual([`sí ${com}`, `no ${com}`]);
+    expect(String(correos(c.ws.id)[0].msg.text)).toContain('hay una factura pendiente');
+  });
+
+  it('en un plan de pago anual sigue haciendo falta la factura del año nuevo', async () => {
+    const c = tienda('Incluidoocho', 11);
+    negocioRun("UPDATE workspace_subscriptions SET interval = 'yearly' WHERE id = ?", c.plan);
+    await renovacionesDominioTick(Date.now());
+    expect(registrador.renovados).not.toContain(c.dominio);
   });
 });
 

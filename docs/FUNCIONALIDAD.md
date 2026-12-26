@@ -110,6 +110,7 @@ server/src/
   cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
   direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
   fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
+  dominioincluido.ts    cuándo se renueva el dominio que va incluido en un plan, sin factura propia (§6.11.1)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
@@ -4815,6 +4816,9 @@ seguir: repetir no duplica nada.
     (`montar/acceso.php`, dentro del contenedor). Lo envía ella: el enlace no se devuelve, no se guarda y no se registra.
   - El dominio .es va incluido: se registra al elegir el nombre, con la factura de la tienda cobrada, y su
     cuota nace a 0 € y empieza a los 12 meses.
+  - Un .com en lugar del .es: el cliente lo elige en la misma página, acepta su presupuesto y se registra
+    con el cobro, como cualquier dominio con sobrecoste. El precio es el del producto «Dominio .com en
+    lugar de .es, año» (`PRODUCTO_COM_EN_LUGAR_DE_ES`); sin ese producto activo solo se ofrecen los .es.
   - Sin 1.536 MB de memoria libre en el servidor no se crea: espera y avisa.
   - Se monta una vez, y la cuenta se amplía solo entonces. Si el cliente la elimina antes de terminar el alta,
     esta pasa a `atencion`: otra tienda la decide una persona con «Reintentar», y tiene que caber en su cuota.
@@ -5036,9 +5040,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
   - Solo esa cuota renueva el dominio: la de la web no lo cubre. A 0 € (incluido
-    en un plan), se renueva si la cuenta está al corriente y ha pagado una
-    factura emitida en los 120 días anteriores a la caducidad o después: la del
-    primer año de un plan anual no cubre el segundo. El vínculo entre cuota y dominio se deduce por la terminación y el
+    en un plan), se aplica la regla de «Dominio incluido en un plan». El vínculo entre cuota y dominio se deduce por la terminación y el
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
@@ -5047,6 +5049,14 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     sigue sin cobrar. Si solo cobra ese dominio (`esFacturaDeUnDominio`), no se
     reclama: la administración emite su rectificativa, como dice el correo al cliente
     (Legal, 23-12-2026). Si se cobra después, se avisa para recuperarlo o devolverlo.
+- **Dominio incluido en un plan** (`dominioincluido.ts`; regla de Finanzas y Legal, 26-12-2026): se
+  comprueba cada día desde 15 días antes de caducar hasta que termina el plazo de recuperación.
+  - Con cuota mensual se renueva automáticamente si el plan sigue activo, se ha pagado alguna factura,
+    no hay ninguna vencida y no se ha solicitado la baja. Con cuota anual hace falta la factura del año
+    nuevo pagada: emitida en los 120 días anteriores a la caducidad o después.
+  - Si no se renueva por un impago, una baja o un plan que ya no está activo, el cliente recibe un aviso antes de
+    caducar, con la fecha, cómo conservarlo y la cuota del dominio, y otro después. La administración
+    recibe el motivo. Si paga lo vencido a tiempo, se renueva.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
