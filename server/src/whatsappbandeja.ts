@@ -14,17 +14,21 @@
  *   datos de esa persona. Se borran con la conversación y van en su exportación.
  */
 import { z } from 'zod';
+import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { pideBaja } from './captacionrespuestas';
-import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, yaAvisado } from './db';
+import { fechaLargaMadrid } from './fechamadrid';
 import type { MotivoAMano } from './respuestasia';
-import { id as newId, safeParse } from './util';
+import { id as newId, safeParse, sumarMeses } from './util';
 import {
   ConversacionRow,
+  DIAS_AVISO_PETICION,
   RETENCION_MENSAJES_MS,
   WhatsappError,
   avisosDelNumero,
   cerrarConversacion,
+  claveAvisoPeticion,
   contarIntentos,
   esNumeroAdmin,
   fichaComun,
@@ -198,6 +202,7 @@ function textoDelRecordatorio(f: Fila, a: AjustesBandeja): string {
 export function bandejaTick(ahora = Date.now()): { recordadas: number; cerradas: number } {
   const r = { recordadas: 0, cerradas: 0 };
   purgarBandeja(ahora);
+  avisarPeticiones(ahora);
   const wa = leerAjustesWhatsapp();
   const a = leerAjustesBandeja();
   if (!wa.activo || !a.cierreAutomatico) return r;
@@ -220,6 +225,28 @@ export function bandejaTick(ahora = Date.now()): { recordadas: number; cerradas:
     });
   }
   return r;
+}
+
+/**
+ * Una reclamación o una petición sobre sus datos que nadie ha resuelto se recuerda
+ * antes de que acabe el plazo (Legal, 26-12-2026), también con el cierre automático
+ * o el WhatsApp apagados. El aviso sale por correo: ni nombre, ni teléfono, ni texto.
+ */
+function avisarPeticiones(ahora: number): void {
+  for (const c of negocioAll<ConversacionRow>('SELECT * FROM whatsapp_conversations WHERE prioritaria_at IS NOT NULL')) {
+    const llego = c.prioritaria_at!;
+    const dias = DIAS_AVISO_PETICION.filter((d) => ahora - llego >= d * DIA).pop();
+    if (dias === undefined || yaAvisado(claveAvisoPeticion(c, dias))) continue;
+    for (const d of DIAS_AVISO_PETICION) resolveAlertsByDedupe(claveAvisoPeticion(c, d));
+    fireAlert({
+      severity: dias === DIAS_AVISO_PETICION.at(-1) ? 'critical' : 'warning',
+      type: 'whatsapp_peticion',
+      title: 'WhatsApp: una reclamación o una petición sobre datos sin resolver',
+      message: `Llegó el ${fechaLargaMadrid(llego)}. Si es una petición sobre sus datos, hay que contestar antes del ${fechaLargaMadrid(sumarMeses(llego, 1))}.`,
+      explanation: 'Está marcada como prioritaria en la bandeja de WhatsApp. El aviso termina al marcar la conversación como resuelta.',
+      dedupeKey: claveAvisoPeticion(c, dias),
+    });
+  }
 }
 
 function resolver(f: ConversacionRow, por: 'persona' | 'automatico', ahora: number): void {

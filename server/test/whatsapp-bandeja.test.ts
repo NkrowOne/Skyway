@@ -207,6 +207,12 @@ describe('recordatorio y cierre automáticos', () => {
     for (let i = 0; i < 25; i++) escribe('34600000001', `Mensaje ${i}`, (at += 60_000));
     responderACliente(id, 'Lo estamos revisando.', (at += HORA));
     enviarCola(at);
+    // Se avisa a los 3, 14 y 25 días, una vez cada uno, sin nada de la persona.
+    const avisos = () => negocioAll<{ message: string; severity: string; resolved_at: number | null }>("SELECT message, severity, resolved_at FROM alerts WHERE type = 'whatsapp_peticion' ORDER BY rowid");
+    const cuantos = [2, 3, 4, 14, 25, 26].map((d) => (bandejaTick(T0 + d * DIA + HORA), avisos().length));
+    expect(cuantos).toEqual([0, 1, 1, 2, 3, 3]);
+    expect(avisos().map((a) => [a.severity, a.resolved_at === null])).toEqual([['warning', false], ['warning', false], ['critical', true]]);
+    expect(avisos()[0].message).toBe('Llegó el 15 de diciembre de 2026. Si es una petición sobre sus datos, hay que contestar antes del 15 de enero de 2027.');
     // Ni a los 40 días, cuando ya no está entre lo reciente.
     expect(bandejaTick(at + 40 * DIA).cerradas).toBe(0);
     expect(vista(id, at + 40 * DIA)).toMatchObject({ monton: 'en_espera', prioritaria: true, cierrePrevisto: null });
@@ -214,6 +220,8 @@ describe('recordatorio y cierre automáticos', () => {
     escribe('34600000001', '¿Hay novedades?', at + 40 * DIA);
     expect(vista(id, at + 40 * DIA)).toMatchObject({ monton: 'por_responder', prioritaria: true });
     cambiarEstado(id, 'resuelta', at + 41 * DIA);
+    expect(avisos().every((a) => a.resolved_at !== null)).toBe(true);
+    expect(avisos().every((a) => a.resolved_at !== null)).toBe(true);
     expect(vista(id, at + 41 * DIA)).toMatchObject({ monton: 'resueltas', prioritaria: false });
   });
 

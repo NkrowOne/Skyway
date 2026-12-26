@@ -5451,7 +5451,8 @@ las etiquetas, el tema y el resumen se vacían.
 - **Sin recordatorio** (condición de Legal): lo reservado (`motivoReservado`) y quien ha pedido que
   no se le escriba. Tampoco se cierran automáticamente, ni vuelven al asistente si el cliente
   escribe, las reclamaciones y las peticiones sobre datos: la marca se guarda al llegar el
-  mensaje (`prioritaria_at`) y solo se quita al resolver la conversación. Ni se cierran las de un negocio con propuesta ni las marcadas «Mantener abierta».
+  mensaje (`prioritaria_at`) y solo se quita al resolver la conversación. A los 3, 14 y 25 días
+  sin resolver sale una alerta (`whatsapp_peticion`): el plazo para contestar es de un mes. Ni se cierran las de un negocio con propuesta ni las marcadas «Mantener abierta».
   Cerrar una conversación no cierra su solicitud.
 - **Escribir primero** (`escribirPrimero`): solo a un cliente que acepta los avisos, con un
   texto de `PLANTILLAS_MENSAJE` (avisos de su servicio, nunca una oferta). El número sale de la

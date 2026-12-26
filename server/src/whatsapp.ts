@@ -655,6 +655,10 @@ function anotarPeticion(conv: ConversacionRow, texto: string, ahora: number): vo
   });
 }
 
+/** Días que lleva sin resolver cuando se avisa: para contestar a una petición sobre los datos hay un mes desde que llega. */
+export const DIAS_AVISO_PETICION = [3, 14, 25];
+export const claveAvisoPeticion = (c: Pick<ConversacionRow, 'id' | 'prioritaria_at'>, dias: number): string => `whatsapp_peticion:${c.id}:${c.prioritaria_at}:${dias}`;
+
 const SIN_TEXTO = 'ha enviado un archivo que no se puede abrir desde aquí. Solicítaselo por correo.';
 
 /** Mensaje recibido por el bot. Idempotente por `wamid`. */
@@ -1566,6 +1570,7 @@ export function responderACliente(conversacionId: string, texto: string, ahora =
 export function cerrarConversacion(conversacionId: string, estado: 'bot' | 'cerrada', ahora = Date.now()): ConversacionRow {
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
+  if (estado === 'cerrada' && conv.prioritaria_at !== null) for (const dias of DIAS_AVISO_PETICION) resolveAlertsByDedupe(claveAvisoPeticion(conv, dias));
   negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, prioritaria_at = CASE WHEN ? = 'cerrada' THEN NULL ELSE prioritaria_at END, updated_at = ? WHERE id = ?", estado, estado, ahora, conv.id);
   return getConversacion(conv.id)!;
 }

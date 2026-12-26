@@ -28,6 +28,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   ai_lifecycle_source: 'Retiradas de IA sin comprobar',
   resumen_diario: 'Resumen diario',
   whatsapp_envio_incierto: 'WhatsApp sin confirmar',
+  whatsapp_peticion: 'Petición sobre datos por WhatsApp',
   portal_mail_failed: 'Correo a un cliente sin enviar',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',
