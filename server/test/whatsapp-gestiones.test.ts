@@ -17,7 +17,7 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
 }));
 
 import { savePortalSettings } from '../src/brandmail';
-import { bajaDeCuentaPedida } from '../src/cuotavigente';
+import { bajaDeCuentaPedida, dadaDeBaja } from '../src/cuotavigente';
 import { DECLARACION_CAMBIO } from '../src/declaracioncambio';
 import {
   createProduct,
@@ -163,7 +163,7 @@ describe('lo que se solicita', () => {
     // Lo que diga el bot sobre el precio no vale: lo pone Skyway.
     const treinta = Array.from({ length: 30 }, (_, i) => `Producto ${i + 1}, 5 €`).join('\n');
     const dos = await proponerAccion(wa, 'cambio_tienda', { texto: treinta, aceptado: { extra: 0, extraCents: 0 } });
-    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA, en tu próxima factura\./);
+    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA, y se incluirán en tu próxima factura\./);
     // Entre el resumen y el botón se han gastado más: no se cobra otra cosa.
     negocioRun('UPDATE requests SET tienda_cambios = 10 WHERE workspace_id = ?', ws.id);
     const cambiada = await confirmarAccion(dos.id, wa);
@@ -191,10 +191,16 @@ describe('lo que se solicita', () => {
     expect(gestionDeCuenta(ws).bajaSolicitada).toBe(true);
   });
 
-  it('baja sin un usuario del Área: llega igual, y la tramita una persona', async () => {
-    const { ws, wa } = cuenta({ titular: false });
+  it('baja sin un usuario del Área: vale igual, detiene los cobros y no se repite', async () => {
+    const { ws, wa } = cuenta({ titular: false, productos: [tienda] });
+    const cuota = negocioGet<{ id: string }>('SELECT id FROM workspace_subscriptions WHERE workspace_id = ?', ws.id)!.id;
+    const vence = Date.now() + 300 * 86_400_000;
+    expect(dadaDeBaja(cuota, vence)).toBe(false);
     await confirmarAccion((await proponerAccion(wa, 'baja', {})).id, wa);
     expect(solicitudes(ws)).toMatchObject([{ kind: 'support', subject: 'Baja del contrato' }]);
+    expect(dadaDeBaja(cuota, vence)).toBe(true);
+    expect(gestionDeCuenta(ws).bajaSolicitada).toBe(true);
+    expect(await codigoDe(proponerAccion(wa, 'baja', {}))).toBe('baja_ya_solicitada');
   });
 
   it('un tope al día por cuenta, que no afecta a la baja', async () => {

@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { cobroPrevisto } from './cobroprevisto';
-import { bajaDeCuentaPedida } from './cuotavigente';
+import { META_BAJA, bajaDeCuentaPedida } from './cuotavigente';
 import { getProduct, listInvoices, listServicesForProjects, listSubscriptions, listWorkspaceProjects, negocioGet } from './db';
 import { registrarDeclaracion } from './declaracioncambio';
 import { finParaCliente } from './fincontrato';
@@ -122,7 +122,7 @@ export async function estadoDeWebs(ws: WorkspaceRow, ahora = Date.now()): Promis
 
 export type TipoGestion = 'soporte' | 'cambio_tienda' | 'baja';
 
-/** El texto es de Legal (26-12-2026). */
+/** Aprobado por Legal (26-12-2026): qué cuenta como baja no se cambia solo aquí. */
 export const TEXTO_BAJA =
   '¿Quieres solicitar la baja de todo tu contrato? La solicitud cuenta desde hoy. El equipo te escribirá por correo con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos. De momento no se interrumpe ningún servicio.';
 
@@ -131,7 +131,7 @@ function cambiosDeTienda(ws: WorkspaceRow, texto: string, aceptado?: { extra: nu
   const t = tiendaDeCuenta(ws.id, accountCurrency(ws));
   if (!t) throw new WhatsappError(409, 'sin_tienda', 'Tu cuenta no tiene una tienda online.');
   if (!t.managed) {
-    const oferta = t.offer ? ` Si prefieres que lo hagamos nosotros, puedes contratar la gestión de la tienda por ${euros(t.offer.priceCents)} al mes, más IVA.` : '';
+    const oferta = t.offer ? ` Si prefieres que nos encarguemos nosotros, puedes contratar la gestión de la tienda por ${euros(t.offer.priceCents)} al mes, más IVA.` : '';
     throw new WhatsappError(409, 'tienda_sin_gestion', `Los productos y los precios se actualizan en «Mi tienda», el panel de tu tienda.${oferta}`);
   }
   // Sin límite de cambios: una cuenta que no se factura.
@@ -139,7 +139,7 @@ function cambiosDeTienda(ws: WorkspaceRow, texto: string, aceptado?: { extra: nu
   const visto = cambiosDeMensaje(t.changes, texto, aceptado);
   if (visto && !('error' in visto)) return { cambios: visto, extra: visto.extra, extraCents: visto.extraCents };
   if (!visto || visto.error === 'sin_precio' || t.changes.extraCents === null) {
-    throw new WhatsappError(409, 'tope_tienda', 'Esta solicitud supera los cambios incluidos este mes. Puedes enviar menos cambios o esperar al mes que viene.');
+    throw new WhatsappError(409, 'tope_tienda', 'Esta solicitud supera los cambios incluidos este mes. Puedes enviar menos cambios o esperar al mes siguiente.');
   }
   return { cambios: null, extra: visto.extra, extraCents: t.changes.extraCents };
 }
@@ -155,7 +155,7 @@ export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: stri
     const n = cambios?.cambios ?? 0;
     const cuenta =
       extra > 0
-        ? `${extra === 1 ? 'Un cambio supera' : `${extra} cambios superan`} los incluidos este mes: ${extra === 1 ? 'cuesta' : 'cada uno cuesta'} ${euros(extraCents)}, más IVA, en tu próxima factura.`
+        ? `${extra === 1 ? 'Un cambio supera' : `${extra} cambios superan`} los incluidos este mes: ${extra === 1 ? 'cuesta' : 'cada uno cuesta'} ${euros(extraCents)}, más IVA, y se ${extra === 1 ? 'incluirá' : 'incluirán'} en tu próxima factura.`
         : n > 0
           ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en la gestión de tu tienda.`
           : 'Estos cambios están incluidos en la gestión de tu tienda.';
@@ -186,7 +186,7 @@ export function registrarGestion(o: {
     prepararGestion(ws, tipo, '');
     const message = 'Solicitud de baja del contrato, enviada y confirmada por WhatsApp desde un número verificado de la cuenta.';
     const dueno = propietario(ws);
-    // Sin un usuario del Área no hay a nombre de quién registrarla como gestión: llega igual, y la tramita una persona.
+    // Sin un usuario del Área no hay a nombre de quién registrarla como gestión: vale igual y detiene los mismos cobros.
     return dueno
       ? createRequest({
           ...comun,
@@ -196,14 +196,14 @@ export function registrarGestion(o: {
           meta: { gestionPortal: 'finalizar', objetivoTipo: 'cuenta' },
           gestionOwnerId: dueno,
         })
-      : createRequest({ ...comun, kind: 'support', externalId: `whatsapp:${o.accionId}`, subject: 'Baja del contrato', message, meta: { canal: 'WhatsApp' } });
+      : createRequest({ ...comun, kind: 'support', externalId: `whatsapp:${o.accionId}`, subject: 'Baja del contrato', message, meta: { canal: 'WhatsApp', [META_BAJA]: 'completo' } });
   }
   if (tipo === 'soporte') {
     return createRequest({ ...comun, kind: 'support', externalId: `whatsapp:${o.accionId}`, subject: 'Consulta por WhatsApp', message: o.texto, meta: { canal: 'WhatsApp' } });
   }
   const { cambios, extra, extraCents } = cambiosDeTienda(ws, o.texto, o.aceptado);
   if (extra > 0 && (!cambios || o.aceptado?.extra !== extra || o.aceptado.extraCents !== extraCents)) {
-    throw new WhatsappError(409, 'tienda_ha_cambiado', 'Los cambios incluidos de este mes han variado desde que te enseñé el resumen. Vuelve a enviarme los cambios para ver el precio actual.');
+    throw new WhatsappError(409, 'tienda_ha_cambiado', 'Los cambios incluidos de este mes han variado desde que te mostré el resumen. Envíame de nuevo los cambios para ver el precio actual.');
   }
   const r = createRequest({ ...comun, kind: 'change', externalId: `whatsapp:${o.accionId}`, subject: 'Cambios en la tienda', message: o.texto, meta: { canal: 'WhatsApp', tienda: META_TIENDA }, tienda: cambios });
   registrarDeclaracion({ workspaceId: ws.id, solicitudId: r.id, numero: o.waId });
@@ -212,7 +212,7 @@ export function registrarGestion(o: {
 
 export const TEXTO_HECHA: Record<TipoGestion, (numero: string | null) => string> = {
   soporte: (n) => `¡Gracias! Hemos recibido tu consulta${conNumero(n)}. El equipo de Nubimio la revisará y te responderá por correo.`,
-  cambio_tienda: (n) => `¡Gracias! Hemos recibido los cambios de tu tienda${conNumero(n)}. El equipo de Nubimio los revisará y te avisaremos por correo cuando estén hechos.`,
+  cambio_tienda: (n) => `¡Gracias! Hemos recibido los cambios de tu tienda${conNumero(n)}. El equipo de Nubimio los revisará y te avisaremos por correo cuando estén realizados.`,
   baja: (n) => `Hemos recibido tu solicitud de baja${conNumero(n)}. Cuenta desde hoy, ${fecha(Date.now())}. El equipo te escribirá con la fecha en la que termina cada servicio. De momento no se interrumpe ningún servicio.`,
 };
 const conNumero = (n: string | null) => (n ? `, con el número *${n}*` : '');
@@ -237,7 +237,7 @@ export async function avisarAlTitular(ws: WorkspaceRow, correo: string, tipo: ke
       ...(tipo === 'baja'
         ? [
             'La solicitud cuenta desde hoy. Te escribiremos con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos. De momento no se interrumpe ningún servicio.',
-            'Si no la has enviado tú o has cambiado de idea, responde a este correo antes de esa fecha y la retiraremos.',
+            'Si no la has enviado tú, responde a este correo y la retiraremos. Si has cambiado de idea, puedes retirarla respondiendo antes de que termine cada servicio.',
           ]
         : ['Si no la has enviado tú, responde a este correo.']),
     ],
