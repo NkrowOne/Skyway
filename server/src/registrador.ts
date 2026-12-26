@@ -926,24 +926,6 @@ export async function historialEnDondominio(dominio: string, desde: string | nul
   return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300), rechazaCodigo: CODIGO_RECHAZADO.test(l.texto) }));
 }
 
-/**
- * ¿Guarda Dondominio el código que se le envió para un traslado pendiente? Distingue si no le llegó de si el registro
- * no lo admite. El código no sale de aquí: solo se dice si coincide. `esElEnviado` es null si ya no hay con qué compararlo.
- */
-export async function codigoGuardadoEnDondominio(dominio: string, esElEnviado: ((codigo: string) => boolean) | null): Promise<string | null> {
-  try {
-    const codigo = await codigoTrasladoDd(ddConfigurado(), limpiar(dominio));
-    if (!codigo) return 'no guarda ningún código';
-    if (!esElEnviado) return 'guarda un código';
-    return esElEnviado(codigo) ? 'guarda el código enviado' : 'guarda un código distinto del enviado';
-  } catch (e) {
-    // Solo el número: su mensaje puede repetir el código. Sin respuesta, no se sabe nada.
-    if (e instanceof DdError) return e.tipo === 'proveedor' ? `no dice qué código guarda (error ${e.errorCode ?? 'sin número'})` : null;
-    if (e instanceof RegistradorError) return null;
-    throw e;
-  }
-}
-
 /** Dónde se gestiona el dominio en el panel del registrador (para la administración). */
 export function panelRegistradorUrl(dominio: string): string | null {
   const f = fila(limpiar(dominio));

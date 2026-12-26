@@ -332,8 +332,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
     traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
     envía el código de un .es a la dirección de contacto del dominio (guía de traslados de Red.es, 2024). El último
-    código enviado se compara con una huella que solo está en memoria. Con ella se anota también, una
-    vez por código, si Dondominio lo tiene guardado (`domain/getauthcode`): coincide, es otro o no hay ninguno, nunca cuál. Si Dondominio lo da por cancelado,
+    código enviado se compara con una huella que solo está en memoria. Si Dondominio lo
+    tiene guardado no se puede saber: con el traslado pendiente, `domain/getauthcode` responde error 300 (26-12-2026). Si Dondominio lo da por cancelado,
     se le dice ese día y puede volver a solicitarlo.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el

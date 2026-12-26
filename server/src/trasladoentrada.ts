@@ -38,7 +38,7 @@ import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptaciones
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
-import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, codigoGuardadoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, historialEnDondominio, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
+import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, historialEnDondominio, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
@@ -529,7 +529,7 @@ async function avisarCodigoNoValido(f: Fila, ws: WorkspaceRow): Promise<void> {
       `Tu web y tu correo siguen funcionando igual, y el dominio permanece en ${enEmpresa(f)}. Escribir otro código no tiene coste ni inicia otro traslado.`,
     ],
     pasos: [
-      `Busca «AuthCode» en la dirección de contacto que tienes en ${enEmpresa(f)}. Si Dominios.es te lo ha enviado, utiliza ese.`,
+      `Busca «AuthCode» en el correo de contacto que tienes en ${enEmpresa(f)}. Si Dominios.es te lo ha enviado, utilízalo.`,
       `Si no lo encuentras, solicita uno nuevo en ${enEmpresa(f)}.`,
       'Escríbelo en tu Área de clientes.',
     ],
@@ -568,12 +568,9 @@ const enviados = new Map<string, string>();
 const CLAVE_HUELLA = randomBytes(32);
 const huellaDe = (id: string, codigo: string): string => createHmac('sha256', CLAVE_HUELLA).update(`${id}\n${codigo}`).digest('hex');
 
-/** El envío de cada traslado del que ya se ha mirado qué guarda Dondominio: una vez por código. */
-const mirados = new Map<string, number>();
-
 function olvidarCodigos(ahora: number): void {
   for (const [id, e] of porEntregar) if (e.hasta < ahora || !enCursoTodavia(id)) porEntregar.delete(id);
-  for (const m of [enviados, mirados]) for (const id of m.keys()) if (!enCursoTodavia(id)) m.delete(id);
+  for (const id of enviados.keys()) if (!enCursoTodavia(id)) enviados.delete(id);
 }
 
 const enCursoTodavia = (id: string): boolean => !!negocioGet("SELECT 1 FROM traslados_entrada WHERE id = ? AND estado = 'en_curso'", id);
@@ -598,17 +595,6 @@ async function copiarHistorial(f: Fila, ws: WorkspaceRow): Promise<boolean> {
     console.error('[traslados] No se ha podido leer el historial de un dominio:', e.message);
     return false;
   }
-}
-
-/** Sigue pendiente del código que se le envió: anota si lo tiene guardado, nunca cuál es. Si no contesta, se mira otra vez. */
-async function mirarGuardado(f: Fila, ws: WorkspaceRow): Promise<void> {
-  const envio = codigoEnviado(f);
-  if (mirados.get(f.id) === envio) return;
-  const huella = enviados.get(f.id);
-  const guardado = await codigoGuardadoEnDondominio(f.dominio, huella ? (codigo) => huellaDe(f.id, codigo) === huella : null);
-  if (!guardado || mirados.get(f.id) === envio) return;
-  mirados.set(f.id, envio);
-  auditSystem('domain_transfer_status', `${f.dominio}: Dondominio ${guardado}`, { type: 'workspace', id: ws.id });
 }
 
 /** Dondominio no recoge el código por algo de nuestra cuenta (acceso, saldo, mantenimiento): el cliente no puede arreglarlo. */
@@ -677,7 +663,6 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
   // Recién enviado, el registrador puede contestar todavía con lo de antes: un código sin tramitar o un intento anterior cancelado.
   const reciente = esperando < CODIGO_DE_CAMINO_MS;
   if (!reciente && (r?.estado === CANCELADO || dice === 'cancelled')) return cancelado(f, ws);
-  if (dice === 'pending-auth' && (!reciente || rechazado)) await mirarGuardado(f, ws);
   let estado = ESTADO_CODIGO[dice] ?? f.codigo_estado;
   // Salvo que ya haya anotado que no vale: el cliente lo sabe en ese momento.
   if (estado === 'no_valido' && reciente && !rechazado) estado = f.codigo_estado;
