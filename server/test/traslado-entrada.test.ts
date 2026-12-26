@@ -41,6 +41,8 @@ const dd = {
   enCamino: new Set<string>(),
   estado: '',
   otroCodigo: '' as '' | 'red' | 'no',
+  /** Lo que ocurre, una vez, mientras contesta por un dominio: su respuesta es la de antes. */
+  alMirar: null as (() => Promise<unknown>) | null,
   rdap: null as object | null,
   antes: (): void => undefined,
 };
@@ -73,9 +75,12 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
   }
   if (orden === 'domain/transferrestart') {
     if (dd.otroCodigo === 'red') throw new TypeError('fetch failed');
-    return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain } });
+    return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, ...(dd.coste === '0.00' ? {} : { billing: { total: dd.coste, currency: 'EUR' } }) } });
   }
   const d = dd.enCuenta.get(params.domain) ?? (dd.enCamino.has(params.domain) && dd.estado ? { status: 'transfer-init', transferStatus: dd.estado } : undefined);
+  const entretanto = dd.alMirar;
+  dd.alMirar = null;
+  await entretanto?.();
   return d ? responder({ success: true, errorCode: 0, responseData: { name: params.domain, domainID: 7, renewable: true, ...d } }) : responder({ success: false, errorCode: 2001, errorCodeMsg: 'Domain not found' });
 }
 
@@ -130,7 +135,7 @@ afterAll(async () => {
   closeDb();
 });
 beforeEach(() => {
-  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '' });
+  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', alMirar: null });
   falso.ns = CF;
   negocioRun('DELETE FROM traslados_preparados');
   dd.enCuenta.clear();
@@ -404,6 +409,50 @@ describe('qué ha sido del código', () => {
     // El registrador puede contestar aún con el intento anterior: no cancela el nuevo.
     expect((await pedir(c, 'cancelado.es')).json.traslado.codigo).toBe('comprobando');
     expect(filas('cancelado.es').map((f) => f.estado).sort()).toEqual(['en_curso', 'fallido']);
+  });
+
+  it('un «cancelado» o un plazo del intento anterior no cierran el traslado que se acaba de reenviar', async () => {
+    for (const [dominio, espera] of [['reenviado.es', 40 * MIN], ['vencido.es', 16 * DAY]] as const) {
+      const c = cuenta();
+      dd.estado = 'pending-auth';
+      await pedir(c, dominio);
+      await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+      falso.correos.length = 0;
+      if (dominio === 'reenviado.es') dd.enCuenta.set(dominio, { status: 'transfer-cancel', transferStatus: 'cancelled' });
+      else dd.enCamino.delete(dominio);
+      dd.alMirar = async () => {
+        dd.enCuenta.delete(dominio);
+        dd.enCamino.add(dominio);
+        dd.estado = 'set-auth';
+        expect((await otroCodigo(c, dominio)).json.traslado.codigo).toBe('comunicado');
+      };
+      await trasladosEntradaTick(Date.now() + espera, true);
+      expect(filas(dominio)).toMatchObject([{ estado: 'en_curso', codigo_estado: 'comunicado' }]);
+      expect(tipos()).toEqual(['domain_transfer_requested']);
+      expect(falso.avisos).toEqual([]);
+      negocioRun('DELETE FROM traslados_entrada');
+    }
+  });
+
+  it('otro código: no con la cuenta suspendida ni cerca de la caducidad, y si cuesta algo se avisa', async () => {
+    const c = cuenta();
+    dd.estado = 'pending-auth';
+    await pedir(c, 'limites.es');
+    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    updateWorkspace(c.ws.id, { status: 'suspended' });
+    expect((await otroCodigo(c, 'limites.es')).json.code).toBe('account_suspended');
+    updateWorkspace(c.ws.id, { status: 'active' });
+    for (const [dias, code] of [[20, 'transfer_not_available'], [-1, 'transfer_expired']] as const) {
+      negocioRun('UPDATE traslados_entrada SET caduca_ms = ?', Date.now() + dias * DAY);
+      expect((await otroCodigo(c, 'limites.es')).json.code).toBe(code);
+    }
+    expect(dd.ordenes.filter((o) => o.orden === 'domain/transferrestart')).toHaveLength(0);
+    expect((await suyo(c)).codigo).toBe('no_valido');
+    negocioRun('UPDATE traslados_entrada SET caduca_ms = ?', Date.now() + 200 * DAY);
+    falso.avisos.length = 0;
+    dd.coste = '9.50';
+    expect((await otroCodigo(c, 'limites.es')).json.traslado.estado).toBe('en_curso');
+    expect(falso.avisos).toMatchObject([{ subject: 'Traslado con coste: limites.es' }]);
   });
 
   it('con presupuesto no hay código del que hablar', async () => {

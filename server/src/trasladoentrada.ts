@@ -369,6 +369,13 @@ const marcar = (id: string, estado: Fila['estado']): void => {
   negocioRun('UPDATE traslados_entrada SET estado = ?, updated_at = ? WHERE id = ?', estado, Date.now(), id);
 };
 
+/**
+ * Lo da por fallido solo si sigue como se leyó: con otro código enviado mientras el registrador contestaba, lo
+ * que ha dicho es del anterior, y cerrarlo dejaría sin añadir ni cobrar un dominio que sí puede llegar.
+ */
+const darPorPerdido = (f: Fila): boolean =>
+  negocioRun("UPDATE traslados_entrada SET estado = 'fallido', updated_at = ? WHERE id = ? AND estado = 'en_curso' AND codigo_at IS ?", Date.now(), f.id, f.codigo_at) > 0;
+
 function apuntar(ws: WorkspaceRow, dominio: string, estado: 'presupuesto' | 'en_curso', cuotaCents: number, quoteId: string | null, caducaMs: number | null = null): Fila {
   const ahora = Date.now();
   const id = newId('tra');
@@ -562,7 +569,7 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
 
 /** Al registrador ya no le queda nada por hacer: el cliente lo sabe hoy, sin esperar a que venza el plazo. */
 async function cancelado(f: Fila, ws: WorkspaceRow): Promise<void> {
-  marcar(f.id, 'fallido');
+  if (!darPorPerdido(f)) return;
   await noHaLlegado(f, ws);
   await notifyAdmin({
     subject: `Traslado de dominio cancelado: ${f.dominio}`,
@@ -582,19 +589,38 @@ async function conRespuesta(id: string, ws: WorkspaceRow): Promise<TrasladoDeCue
   return vista(fila());
 }
 
+/** El cliente no paga nada por trasladar un .es: si a Nubimio le cobran algo, lo mira una persona. */
+async function avisarCoste(ws: WorkspaceRow, dominio: string, costeCents: number | null, dedupeKey: string): Promise<void> {
+  await notifyAdmin({
+    subject: `Traslado con coste: ${dominio}`,
+    label: 'Dominio',
+    heading: 'Un traslado de entrada ha tenido coste',
+    paragraphs: ['El traslado de un .es no debía costar nada. Revisa en Dondominio lo que se ha cobrado y la caducidad del dominio.'],
+    details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: dominio }, { label: 'Importe', value: costeCents === null ? 'Desconocido' : importe(costeCents, 'EUR') }],
+    workspaceId: ws.id,
+    dedupeKey,
+  });
+}
+
 /** Otro código para un traslado ya solicitado: ni otro traslado, ni otro presupuesto, ni otro cobro. */
 export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEscrito: string): Promise<TrasladoDeCuenta> {
-  const { dominio } = leerDominio(escrito);
+  const { dominio, ext } = leerDominio(escrito);
+  exigirCuenta(ws, ext);
   const codigo = codigoEscrito.trim();
   if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te facilite tu proveedor.');
   const f = negocioGet<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado = 'en_curso' AND quote_id IS NULL", ws.id, dominio);
   if (!f) throw new TrasladoError(404, 'transfer_not_found', 'No hay ningún traslado de ese dominio en curso.');
+  const ahora = Date.now();
+  // Lo mismo que al solicitarlo: cerca de la caducidad, su cuota se paga antes, y eso va con presupuesto.
+  if (f.caduca_ms !== null && f.caduca_ms < ahora) throw caducado();
+  if (f.caduca_ms !== null && f.caduca_ms <= ahora + MARGEN_TRASLADO_DIAS * DIA) throw new TrasladoError(409, 'transfer_not_available', 'El dominio caduca pronto y su traslado no se puede continuar en línea.');
   // Antes de enviarlo: dos pulsaciones no envían dos códigos.
-  if (negocioRun("UPDATE traslados_entrada SET codigo_estado = 'comprobando', codigo_at = ?, avisado = NULL WHERE id = ? AND codigo_estado = 'no_valido'", Date.now(), f.id) === 0) {
+  if (negocioRun("UPDATE traslados_entrada SET codigo_estado = 'comprobando', codigo_at = ?, avisado = NULL WHERE id = ? AND estado = 'en_curso' AND codigo_estado = 'no_valido'", ahora, f.id) === 0) {
     throw new TrasladoError(409, 'transfer_code_sent', 'El código ya se ha enviado.');
   }
   try {
-    await cambiarCodigoEnDondominio(dominio, codigo);
+    const { costeCents } = await cambiarCodigoEnDondominio(dominio, codigo);
+    if (costeCents !== 0) await avisarCoste(ws, dominio, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (e) {
     // Sin respuesta puede haberle llegado: si no es así, seguirá sin código válido y se le volverá a pedir.
     if (!(e instanceof RegistradorError && e.code === 'en_curso')) {
@@ -625,17 +651,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   try {
     const { costeCents, referencia } = await trasladarADondominio({ dominio, codigo, titular });
     negocioRun('UPDATE traslados_entrada SET confirmado = 1, referencia = ? WHERE id = ?', referencia, fila.id);
-    if (costeCents !== 0) {
-      await notifyAdmin({
-        subject: `Traslado con coste: ${dominio}`,
-        label: 'Dominio',
-        heading: 'Un traslado de entrada ha tenido coste',
-        paragraphs: ['El traslado de un .es no debía costar nada. Revisa en Dondominio lo que se ha cobrado y la caducidad del dominio.'],
-        details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: dominio }, { label: 'Importe', value: costeCents === null ? 'Desconocido' : importe(costeCents, 'EUR') }],
-        workspaceId: ws.id,
-        dedupeKey: `traslado-coste:${dominio}`,
-      });
-    }
+    if (costeCents !== 0) await avisarCoste(ws, dominio, costeCents, `traslado-coste:${dominio}`);
   } catch (e) {
     // Sin respuesta no se sabe si se pidió, y repetirlo podría pedirlo dos veces: lo comprueba una persona.
     if (e instanceof RegistradorError && e.code === 'en_curso') {
@@ -788,7 +804,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
     if (!esperando) await renovacionManualDondominio(f.dominio).catch(() => undefined);
     // Si el registrador no contesta, «no está» no es seguro: no se da por perdido.
     if (vencido && e.code === 'no_trasladado') {
-      marcar(f.id, 'fallido');
+      if (!darPorPerdido(f)) return;
       await noHaLlegado(f, ws);
     }
     // Se mira cada media hora: el mismo motivo se dice una vez.

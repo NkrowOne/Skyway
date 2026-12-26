@@ -877,9 +877,9 @@ export async function trasladarADondominio(i: { dominio: string; codigo: string;
 }
 
 /** Otro código para un traslado que Dondominio ya tiene. Sin respuesta, `en_curso`: puede haberle llegado. */
-export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<void> {
+export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<{ costeCents: number | null }> {
   try {
-    await reiniciarTrasladoDd(ddConfigurado(), limpiar(dominio), codigo);
+    return await reiniciarTrasladoDd(ddConfigurado(), limpiar(dominio), codigo);
   } catch (e) {
     if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el código ha llegado.', 'en_curso', false);
     throw errorDeProveedor(e);

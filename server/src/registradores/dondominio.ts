@@ -194,9 +194,13 @@ export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; co
   return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency), referencia: ref == null ? null : String(ref) };
 }
 
-/** Envía otro código para un traslado ya pedido (`domain/transferrestart`; consultado el 26-12-2026). No pide otro traslado. */
-export async function reiniciarTrasladoDd(cred: DdCredenciales, dominio: string, codigo: string): Promise<void> {
-  await llamar(cred, 'domain/transferrestart', { domain: dominio, authcode: codigo });
+/**
+ * Envía otro código para un traslado ya pedido (`domain/transferrestart`; consultado el 26-12-2026). No pide otro
+ * traslado, y su respuesta no trae cobro (`billing`). Si algún día lo trajera, se dice.
+ */
+export async function reiniciarTrasladoDd(cred: DdCredenciales, dominio: string, codigo: string): Promise<{ costeCents: number | null }> {
+  const data = await llamar(cred, 'domain/transferrestart', { domain: dominio, authcode: codigo });
+  return { costeCents: data.billing?.total == null ? 0 : centimosEur(data.billing.total, data.billing.currency) };
 }
 
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
