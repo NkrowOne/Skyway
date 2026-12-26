@@ -55,7 +55,7 @@ import { maquetas, urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
-import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
+import { type BrandMail, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { AjustesCookies } from './cookies/kit';
 import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos, tieneResenas } from './cookiesweb';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
@@ -2775,7 +2775,7 @@ interface CorreoAlta {
   heading: string;
   paragraphs: string[];
   action?: { label: string; url: string };
-  choices?: { label: string; url: string }[];
+  choices?: BrandMail['choices'];
   enlace?: { label: string; url: string };
   details?: { label: string; value: string }[];
   footnote?: string;
@@ -2905,11 +2905,15 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
             : []),
           ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
-        details: [
-          { label: 'Negocio', value: a.negocio },
-          ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
-        ],
-        choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
+        details: [{ label: 'Negocio', value: a.negocio }],
+        choices: opciones
+          .map((o, i) => ({
+            label: `${i + 1}. ${o.dominio}`,
+            url: enlaceAlta(a, o.dominio) ?? '',
+            detalle: o.sobrecosteCents > 0 ? `+${fmtEur(o.sobrecosteCents)} + IVA` : undefined,
+            boton: 'Elegir',
+          }))
+          .filter((c) => c.url),
         action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },

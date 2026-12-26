@@ -981,25 +981,45 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
-(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
-para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
-de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
-aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
-social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
-logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
-el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
-dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
-no puede invitar a responder.
+cabecera en tinta, preencabezado (`preheader`), título, la frase que explica el correo, los datos que
+importan en grande, **un botón**, el resto de los párrafos, los demás datos (`details`) en filas, la
+firma y el pie, fuera de la tarjeta. Lleva estilos para el móvil y el modo oscuro, y `**negrita**` en
+los párrafos. El pie de un correo a un cliente sale de los ajustes y del perfil fiscal (marca,
+actividad, dirección de la oficina, web, soporte, WhatsApp, aviso legal y privacidad) y nunca lleva la
+razón social ni el NIF; `brandName()` ya no cae en la razón social. Los avisos a la administración
+(`internal`) llevan su pie propio. El SMTP propio manda las imágenes en un `multipart/related`;
+Mailway, solo si anuncia `features.inlineImages` (1.13+); si no, el correo sale con la marca en texto.
+Un correo que sale de una dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el
+aviso al pie, y su texto no puede invitar a responder.
 
-La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
-tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
-relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
-textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
-tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
-también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
-texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
-en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
-adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
-las capturas `-gmail`.
+**Una sola acción principal.** El botón va detrás de la primera frase, para que se vea sin bajar, y su
+texto dice lo que hace. No añadas un segundo botón: lo secundario es un enlace dentro de un párrafo.
+Cuando el correo pide elegir (`choices`), cada opción lleva su botón (`boton`) y, si lo tiene, su
+recargo (`detalle`), y la acción general baja a enlace. En la respuesta que escribe una persona
+(`respuesta`), la dirección de un presupuesto sola en su línea sale como «Ver el presupuesto».
+
+El botón es `#007e9c` con el texto en blanco **en todos los modos**. No lo pases a tinta ni a blanco:
+Gmail para Android y Outlook solo cambian los fondos claros, y Bulwark oscurece los que ve claros, así
+que uno de los dos quedaba del color de la tarjeta (26-12-2026). Lo comprueba `correo-marca.test.ts`.
+
+Lo que va en grande lo decide `separarDestacados()` a partir de la etiqueta de cada dato: un código, un
+importe con su fecha o los precios de un presupuesto, dos como mucho. Una etiqueta nueva que lo merezca
+se apunta allí.
+
+La cabecera es **una sola imagen opaca** de 600×176 (al doble de tamaño), con la tinta dentro
+(`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo (`label`) y un
+dibujo de ese tipo. Gmail en el móvil, en modo oscuro, invierte los fondos y los textos pero no las
+imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. `dibujoDeTipo()` dice qué
+dibujo lleva cada tipo; uno sin apuntar lleva la carta. Con otra marca, el dibujo va sin el cian de
+Nubimio. El tipo se pinta con las letras de `letrascorreo.ts` y va también en el texto alternativo. En
+el pie, el nombre es el logotipo, transparente y en un tono medio que se lee en claro y en oscuro. Son
+dos imágenes y Mailway admite cinco adjuntos por mensaje: con cuatro propios, el pie lleva el nombre en
+texto.
+
+`letrascorreo.ts` y `dibujoscorreo.ts` son ficheros generados (`scripts/letras-correo.ts` y
+`scripts/dibujos-correo.ts`): se cambia el generador, no el fichero. Los tres son idénticos en Mailway
+(`server/src/core/`): si cambia uno, se copia en el otro repositorio en el mismo cambio.
+
+`npm run capturas-correos -w server -- <carpeta> --capturas` pinta todos los tipos con las muestras de
+`server/scripts/correos/` a 600, 390 y 320 px, en claro, en modo oscuro, en el de Gmail para iPhone
+(`-gmail`) y en el de Android (`-android`), y falla si alguno es más ancho que la pantalla.

@@ -82,14 +82,11 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       ],
       details: [
         { label: 'Negocio', value: 'Clínica Dental Ejemplo' },
-        { label: 'Opción 1', value: 'clinica-ejemplo.es' },
-        { label: 'Opción 2', value: 'clinicadentalejemplo.es' },
-        { label: 'Opción 3', value: 'clinica-ejemplo.com (+5,00 € + IVA)' },
       ],
       choices: [
-        { label: '1. clinica-ejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.es' },
-        { label: '2. clinicadentalejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinicadentalejemplo.es' },
-        { label: '3. clinica-ejemplo.com', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.com' },
+        { label: '1. clinica-ejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.es', boton: 'Elegir' },
+        { label: '2. clinicadentalejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinicadentalejemplo.es', boton: 'Elegir' },
+        { label: '3. clinica-ejemplo.com', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.com', detalle: '+5,00 € + IVA', boton: 'Elegir' },
       ],
       action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
       footnote: 'El dominio se registra a tu nombre en cuanto lo elijas.',

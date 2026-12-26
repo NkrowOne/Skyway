@@ -183,8 +183,8 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     heading: `Presupuesto ${q.number} aceptado`,
     paragraphs: parrafos,
     details: detalles,
-    // Con un pago pendiente, el botón lleva a pagar, que no necesita iniciar sesión; el acceso queda debajo.
-    ...(conPago ? { enlace: acceso } : { choices: acceso ? [acceso] : undefined }),
+    // Un solo botón. Con un pago pendiente lleva a pagar, que no necesita iniciar sesión; el acceso queda debajo.
+    enlace: acceso,
     action: url ? (conPago ? { label: 'Realizar el pago', url: `${url}#pago` } : { label: 'Ver el presupuesto aceptado', url }) : undefined,
     footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
