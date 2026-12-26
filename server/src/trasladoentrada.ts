@@ -499,12 +499,12 @@ async function avisarEspera(f: Fila, ws: WorkspaceRow): Promise<void> {
     to: correo,
     subject: `Estamos comprobando el código de ${f.dominio}`,
     label: 'Dominio',
-    preheader: 'Puede tardar varias horas. No tienes que hacer nada.',
+    preheader: 'Puede tardar varias horas. No es necesaria ninguna acción por tu parte.',
     heading: 'Hemos solicitado el traslado',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
-      `Estamos comprobando el código de ${f.dominio}. **Puede tardar varias horas y no tienes que hacer nada.** Tu web y tu correo siguen funcionando igual.`,
-      'Cuando se acepte, Dominios.es te enviará un correo para que confirmes el traslado. Te escribiremos también, con los pasos.',
+      `Estamos comprobando el código de ${f.dominio}. **Puede tardar varias horas y no es necesaria ninguna acción por tu parte.** Tu web y tu correo siguen funcionando igual.`,
+      'Cuando se acepte el código, Dominios.es te enviará un correo para que confirmes el traslado. También te escribiremos con los pasos.',
       ...aceptado.paragraphs,
     ],
     details: [{ label: 'Dominio', value: f.dominio }, ...aceptado.details],
@@ -533,7 +533,7 @@ export function pasosParaAceptar(empresa: string): PasoCorreo[] {
       url: CONTRASENA_DOMINIOS_ES,
     }),
     paso('sesion', 'Pulsa «Acepte» en el correo e inicia sesión con ese identificador y tu contraseña.'),
-    paso('confirmar', '**Vuelve al correo y pulsa «Acepte» otra vez** para confirmarlo.'),
+    paso('confirmar', '**Vuelve al correo y pulsa «Acepte» de nuevo** para confirmarlo.'),
   ];
 }
 

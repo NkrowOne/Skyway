@@ -209,7 +209,7 @@ describe('.es automático', () => {
     expect(m.subject).toBe('Falta un paso: acepta el traslado de aceptar.es');
     expect(m.pasos[0].texto).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
     // Red.es exige iniciar sesión y volver después al correo (26-12-2026): sin el segundo «Acepte» no se acepta.
-    expect(m.pasos.at(-1).texto).toMatch(/Vuelve al correo y pulsa «Acepte» otra vez/);
+    expect(m.pasos.at(-1).texto).toMatch(/Vuelve al correo y pulsa «Acepte» de nuevo/);
     expect(m.pasos[1].enlace.url).toMatch(/^https:\/\/www\.nic\.es\//);
     expect(m.pasos.every((p: any) => p.dibujo)).toBe(true);
     falso.correos.length = 0;

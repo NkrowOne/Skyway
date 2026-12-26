@@ -331,7 +331,7 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     y las condiciones aceptadas (Legal); los demás no lo repiten.
   - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: quién lo envía, a qué dirección
     llega, la fecha límite y los pasos. Red.es exige iniciar sesión en su panel con el identificador que
-    aparece en su correo y volver después al correo para pulsar «Acepte» otra vez (correo de nbmio.es,
+    aparece en su correo y volver después al correo para pulsar «Acepte» de nuevo (correo de nbmio.es,
     26-12-2026). Lo hace el cliente: Nubimio no puede aceptarlo por él. A las seis horas sin respuesta se avisa a la administración. Con
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
     traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
