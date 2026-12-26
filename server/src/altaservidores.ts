@@ -29,6 +29,9 @@ interface Servidores {
 const DIA = 86_400_000;
 const servidoresDe = (a: AltaRow): Servidores | null => (a.servidores ? safeParse<Servidores | null>(a.servidores, null) : null);
 
+/** Tiene los dos servidores que hay que poner, y falta que el cambio se vea. */
+export const esperaServidores = (a: AltaRow): boolean => a.estado === 'esperando_dns' && a.servidores_at === null && servidoresDe(a) !== null;
+
 /** Veces que un alta puede preparar una zona, contando los dominios que corrige. */
 const MAX_ZONAS = 5;
 const zonasPedidas = (a: AltaRow): number => negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'servidores_pedidos'", a.id)!.n;

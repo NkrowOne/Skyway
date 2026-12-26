@@ -49,7 +49,7 @@ import { correoCodigoTraslado } from './codigotraslado';
 import { prepararSalidaDnssec } from './dnssec';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { buzonesEnEspera, presupuestarBuzones, retirarPresupuestoBuzones, sePuedenOfrecer, vistaBuzonAdicional, vistaBuzonesEnEspera } from './altabuzones';
-import { comprobarServidores, dejarCorreoFuera, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, retirarZonasSinUsar, servidoresActivos, vistaServidores } from './altaservidores';
+import { comprobarServidores, dejarCorreoFuera, esperaServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, retirarZonasSinUsar, servidoresActivos, vistaServidores } from './altaservidores';
 import { ProveedorDns, proveedorDe, servidoresActuales } from './dnspropio';
 import { urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
@@ -2082,6 +2082,11 @@ export async function indicarDominioPropio(a: AltaRow, texto: string): Promise<A
 /** Prefiere cambiar los servidores DNS: se copian sus registros y se le dan los nuestros. */
 export async function cambiarServidores(a: AltaRow): Promise<AltaRow> {
   asegurarAbierta(a);
+  // Ya los tenía y dice que los ha cambiado: se mira ahora, sin esperar a la siguiente ronda ni hacerle esperar.
+  if (esperaServidores(a)) {
+    void avanzarAlta(a.id);
+    return a;
+  }
   return pedirServidores(a, estadoDnsDe(a)?.proveedor ?? null);
 }
 

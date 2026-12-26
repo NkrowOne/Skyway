@@ -653,10 +653,12 @@ describe('página del dominio (portal)', () => {
       expect(cf.records.map((c) => c.type).sort()).toEqual(['A', 'CNAME', 'MX', 'TXT']);
       expect((await call('GET', `/api/portal/accounts/${x.workspaceId}/dominios`, { ...portal, 'x-portal-user': negocioAll<{ id: string }>("SELECT id FROM users WHERE workspace_id = ? AND role = 'owner'", x.workspaceId)[0].id })).json.dominios).toEqual([]);
 
-      // Los cambia: el TXT de la propiedad lo ponemos nosotros y ya no se le piden registros.
+      // Los cambia y lo dice: se comprueba en ese momento, sin esperar a la siguiente ronda. El TXT de la
+      // propiedad lo ponemos nosotros y ya no se le piden registros.
       suDns.ns = [...suDns.nuestros].reverse();
+      expect((await x.enviar('servidores')).status).toBe(200);
+      await vi.waitFor(() => expect(altaDe(x.quoteId).servidores_at).not.toBeNull());
       await altasTick(Date.now() + 20 * 60_000);
-      expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
       const prueba = cf.records.filter((c) => c.type === 'TXT' && c.comment === 'Skyway');
       expect(prueba).toHaveLength(1);
       expect((await verAlta(x.token)).registros).toEqual([]);

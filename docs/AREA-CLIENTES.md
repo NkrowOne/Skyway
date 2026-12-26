@@ -694,6 +694,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
       devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
       copia se repasa cada día hasta que los cambia. Con sus servidores activos,
       `registros` llega vacío: los pone Skyway (`altaservidores.ts`).
+      Repetida con los servidores ya dados, comprueba el cambio en ese momento (el cliente dice que
+      los ha cambiado). Los servidores se leen del registro de la terminación, sin caché
+      (`dnsregistro.ts`): el resolutor puede guardar los anteriores hasta seis horas.
     - `POST …/correo` (`{}`), con `puedePasarCorreo`: recibir el correo en Nubimio. Quien
       ya recibe correo en otro sitio lo pide siempre; el MX no se cambia sin ese paso. Se
       cambia sin preguntar solo si nadie lo recibe hoy: no hay MX, o ha dicho que no tiene
