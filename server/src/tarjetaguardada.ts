@@ -250,6 +250,17 @@ export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invo
   );
 }
 
+/**
+ * El precio de las cuotas de un presupuesto, en el permiso que se dio al pagarlo. Al pagar
+ * se autorizan con su importe, pero nacen después, con el cobro: hasta entonces no tienen
+ * identificador con el que apuntarlas, y sin él su primera factura no se cobraría.
+ */
+export function anotarPreciosAutorizados(invoiceId: string, precios: Record<string, number>): void {
+  for (const t of negocioAll<TarjetaRow>("SELECT * FROM tarjetas_guardadas WHERE invoice_id = ? AND cuota = 1 AND estado <> 'retirada'", invoiceId)) {
+    negocioRun('UPDATE tarjetas_guardadas SET cuota_precios = ? WHERE id = ?', JSON.stringify({ ...preciosAutorizados(t), ...precios }), t.id);
+  }
+}
+
 /** Stripe da por completada la sesión: si el cliente marcó la casilla, su tarjeta se lee en segundo plano. */
 export function sesionCompletada(sessionId: string): void {
   if (negocioRun("UPDATE tarjetas_guardadas SET estado = 'por_leer' WHERE session_id = ? AND estado IN ('pendiente', 'por_leer')", sessionId) !== 1) return;

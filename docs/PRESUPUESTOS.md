@@ -239,6 +239,16 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).
+- Si alguna cuota mensual empieza el segundo año, los totales llevan
+  `monthlyFirstYear` (lo que se paga al mes durante el primero; a cero si son
+  todas) y, con una anual aplazada, `yearlyFromSecondYear: true`. El resumen
+  de la lista lleva `monthlyFromSecondYear` y `yearlyFromSecondYear`. Con ellos,
+  la web, los correos y el PDF dicen «desde el segundo año».
+- Las cuotas mensuales nacen con el cobro, después del permiso para guardar la
+  tarjeta: su precio se añade entonces a `cuota_precios`
+  (`anotarPreciosAutorizados`). Sin él, la primera factura no se cobraría.
+- Cancelar una cuota en pausa conserva `status_changed_at`: es el día en que
+  dejó de prestarse, y los días en pausa no se facturan.
 - Cambiar el dato en el catálogo no toca las suscripciones ni las versiones ya
   enviadas. La edición queda en la auditoría con el antes y el después
   (`product_updated`: «precio 30,00 EUR → 0,00 EUR · primera cuota 12 → 0

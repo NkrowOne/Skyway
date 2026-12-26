@@ -172,6 +172,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     );
   }
 
+  const acceso = conAcceso ? { label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` } : undefined;
   const res = await sendBrandMail({
     to: c.email,
     kind: 'quote_accepted',
@@ -182,8 +183,9 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     heading: `Presupuesto ${q.number} aceptado`,
     paragraphs: parrafos,
     details: detalles,
-    choices: conAcceso ? [{ label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` }] : undefined,
-    action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
+    // Con un pago pendiente, el botón lleva a pagar, que no necesita iniciar sesión; el acceso queda debajo.
+    ...(conPago ? { enlace: acceso } : { choices: acceso ? [acceso] : undefined }),
+    action: url ? (conPago ? { label: 'Realizar el pago', url: `${url}#pago` } : { label: 'Ver el presupuesto aceptado', url }) : undefined,
     footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
   });
