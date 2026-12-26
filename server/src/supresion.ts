@@ -109,6 +109,7 @@ import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCu
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
 import { suprimirImagenesDeSolicitudes } from './imagenessolicitud';
+import { suprimirConversaciones } from './whatsapptramos';
 
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
@@ -529,7 +530,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM sms_moviles WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
-  negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
+  suprimirConversaciones(ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alojamiento_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM traslados_entrada WHERE workspace_id = ?', ws);

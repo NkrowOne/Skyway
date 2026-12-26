@@ -56,6 +56,7 @@ import {
   vistaConversacion,
   vistaNumero,
 } from '../whatsapp';
+import { estadoDeWebs, gestionDeCuenta } from '../whatsappgestiones';
 import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } from '../whatsappservicios';
 import { admiteBuzones } from '../whatsappprivacidad';
 import { portalPublicUrl, supportEmail } from '../brandmail';
@@ -343,7 +344,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       // Los buzones son datos de los empleados del cliente: por aquí, solo con el contrato que lo recoge.
-      const delNumero = { ...ficha, avisosWhatsapp: avisosDelNumero(b.waId) };
+      const delNumero = { ...ficha, avisosWhatsapp: avisosDelNumero(b.waId), gestion: gestionDeCuenta(ws) };
       return admiteBuzones(ws.id) ? delNumero : { ...delNumero, correo: null, correoEnArea: true };
     });
 
@@ -357,7 +358,6 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     bot.post('/api/whatsapp/bot/historial', async (req) => {
       const b = parse(z.object(conPrueba).strict(), req.body);
       probar(b);
-      cuentaDe(b.waId);
       return { mensajes: historialDe(b.waId, b.wamid).map(({ autor, texto }) => ({ autor, texto })) };
     });
 
@@ -372,6 +372,13 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const b = parse(z.object(conPrueba).strict(), req.body);
       probar(b);
       return visitasDeCuenta(cuentaDe(b.waId));
+    });
+
+    bot.post('/api/whatsapp/bot/estado-web', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      // Una comprobación por mensaje del cliente.
+      probar(b, 'estado-web');
+      return estadoDeWebs(cuentaDe(b.waId));
     });
 
     bot.post('/api/whatsapp/bot/documento', async (req) => {

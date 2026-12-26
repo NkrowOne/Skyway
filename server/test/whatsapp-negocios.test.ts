@@ -204,7 +204,7 @@ describe('avisos a quien atiende', () => {
 
   it('vuelve al asistente a las 12 h sin atender, con aviso; atendida, a las 48 h', () => {
     const ws = createWorkspaceRow('Panadería', { billing_email: 'hola@panaderia.test' });
-    negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_1', ?, '34615000001', 'telefono', 0, 0)", ws.id);
+    negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_1', ?, '34615000001', 'correo', 0, 0)", ws.id);
     escribe('34615000001', 'Hola');
     derivar('34615000001', 'Pide una persona', T0);
     expect(escribe('34615000001', 'Hola', T0 + 13 * HORA).conversacion.estado).toBe('bot');
