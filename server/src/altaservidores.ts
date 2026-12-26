@@ -264,13 +264,13 @@ async function avisarRetirada(a: AltaRow, nameServers: string[]): Promise<void> 
   const avisado = await enviar(
     a,
     {
-      subject: `No utilices ya los servidores DNS de ${a.dominio}`,
+      subject: `Los servidores DNS de ${a.dominio} ya no están disponibles`,
       label: 'Dominio',
-      preheader: 'Los servidores DNS que te dimos ya no están disponibles.',
+      preheader: 'Los servidores DNS que te facilitamos ya no están disponibles.',
       heading: 'Los servidores DNS ya no están disponibles',
       paragraphs: [
-        `Los dos servidores DNS que te dimos para conectar ${a.dominio} ya no están disponibles. **No los indiques en tu proveedor:** tu web y tu correo dejarían de funcionar.`,
-        'Si no los has cambiado, tu dominio sigue igual que antes. Para conectarlo, responde a este correo y te daremos otros.',
+        `Los dos servidores DNS que te facilitamos para conectar ${a.dominio} ya no están disponibles. **No los indiques en tu proveedor:** tu web y tu correo dejarían de funcionar.`,
+        'Si no hiciste el cambio, tu dominio sigue como antes. Para conectarlo, responde a este correo y te facilitaremos otros.',
       ],
       details: [{ label: 'Dominio', value: a.dominio! }, ...nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1} (retirado)`, value: n }))],
     },
@@ -303,8 +303,8 @@ async function avisarPlazo(a: AltaRow, hasta: number): Promise<void> {
       preheader: 'Todavía no has cambiado los servidores DNS de tu dominio.',
       heading: 'Falta conectar tu dominio',
       paragraphs: [
-        `Te dimos dos servidores DNS para conectar ${a.dominio} y todavía no los has cambiado. Puedes utilizarlos hasta el ${fecha}. Después dejarán de estar disponibles.`,
-        'Si no los cambias, tu dominio seguirá igual que ahora. Si necesitas ayuda, responde a este correo.',
+        `Te facilitamos dos servidores DNS para conectar ${a.dominio} y todavía no los has indicado en tu proveedor de dominio. Puedes utilizarlos hasta el ${fecha}. Después dejarán de estar disponibles.`,
+        'Si no haces el cambio, tu dominio seguirá como ahora. Si necesitas ayuda, responde a este correo.',
       ],
       details: [{ label: 'Dominio', value: a.dominio! }],
       action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,

@@ -798,7 +798,7 @@ describe('página del dominio (portal)', () => {
       await x.enviar('servidores');
       const { retirarZonasSinUsar } = await import('../src/altaservidores');
       const plazo = () => correosA(x.email).filter((c) => c.subject.startsWith('Tienes hasta el'));
-      const retirados = () => correosA(x.email).filter((c) => c.subject.includes('No utilices ya los servidores DNS de kioskorio.net'));
+      const retirados = () => correosA(x.email).filter((c) => c.subject.includes('Los servidores DNS de kioskorio.net ya no están disponibles'));
       const evento = () => negocioAll<{ id: string }>("SELECT e.id FROM altas_web_eventos e JOIN altas_web a ON a.id = e.alta_id WHERE a.quote_id = ? AND e.tipo LIKE 'servidores_plazo:%'", x.quoteId);
       await retirarZonasSinUsar(Date.now() + 22 * DIA);
       expect(plazo()).toHaveLength(0);
