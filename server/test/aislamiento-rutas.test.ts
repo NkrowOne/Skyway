@@ -153,7 +153,7 @@ const SEGMENTOS: Record<string, string> = {
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
-  'claves-alojamiento': 'alojamiento_keys',
+  'claves-alojamiento': 'alojamiento_keys', log: 'mail_log',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
