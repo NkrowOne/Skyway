@@ -35,9 +35,9 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
     // la acción principal sin color, degradado ni resplandor.
     // Desactivado no se transparenta: un claro al 45 % sobre la noche quedaba
     // gris sucio con la tinta casi ilegible. Pasa a superficie apagada.
-    primary: 'bg-acc text-bg hover:bg-white active:bg-acc/90 disabled:bg-surface3 disabled:text-subtle disabled:hover:bg-surface3',
-    secondary: 'border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3 disabled:opacity-45',
-    outline: 'border border-line bg-transparent text-txt hover:border-line2 hover:bg-surface2 disabled:opacity-45',
+    primary: 'bg-acc text-bg hover:bg-acc-encima active:bg-acc/90 disabled:bg-surface3 disabled:text-subtle disabled:hover:bg-surface3',
+    secondary: 'border border-line2 bg-surface text-txt hover:bg-surface2 active:bg-surface3 disabled:opacity-45',
+    outline: 'border border-line2 bg-transparent text-txt hover:bg-surface2 disabled:opacity-45',
     ghost: 'bg-transparent text-sub hover:bg-surface2 hover:text-txt disabled:opacity-45',
     danger: 'border border-err/30 bg-err/10 text-err hover:border-err/50 hover:bg-err/20 disabled:opacity-45',
   };
@@ -64,10 +64,14 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
 type ChipSize = 'sm' | 'md';
 
 /*
- * El chip es para datos, filtros y contadores: superficie neutra siempre. El
- * estado de algo va en `StatusBadge`, con su color, su icono y su palabra.
+ * Cuatro piezas, cada una con una forma que no se confunde con las demás:
+ * - Dato (`Chip`): solo un filo, texto gris.
+ * - Filtro (`Chip` pulsable): con filo de tinta el elegido; los demás, sin caja.
+ *   No va lleno: competiría con el botón principal de la pantalla.
+ * - Estado (`StatusBadge`): fondo de color, icono vivo y su palabra.
+ * - Contador (`Contador`): solo la cifra; de color únicamente si pide atención.
  */
-const CHIP_BASE = 'border-line bg-surface2';
+const CHIP_BASE = 'border-line2 bg-transparent';
 
 const CHIP_ICON: Record<Tone, string> = {
   ok: 'text-ok',
@@ -86,8 +90,8 @@ const CHIP_TEXT: Record<Tone, string> = {
 };
 
 /** Chip pulsable: encendido es superficie sólida; apagado, nada hasta que lo tocas. */
-const CHIP_ON = 'border-line2 bg-surface3 text-txt';
-const CHIP_IDLE = 'border-transparent bg-transparent text-subtle hover:bg-surface2 hover:text-txt';
+const CHIP_ON = 'border-txt bg-surface font-semibold text-txt';
+const CHIP_IDLE = 'border-transparent bg-transparent text-sub hover:bg-surface2 hover:text-txt';
 
 /**
  * Etiqueta compacta: metadato, filtro o contador.
@@ -118,12 +122,10 @@ export function Chip({
   className?: string;
 }) {
   const shape = cx(
-    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors duration-[--dur-1]',
-    size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
+    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border font-medium transition-colors duration-[--dur-1]',
+    onClick ? 'h-8 rounded-md px-3 text-xs max-sm:h-10' : size === 'sm' ? 'h-[1.125rem] rounded-chip px-1.5 text-micro' : 'h-[1.375rem] rounded-chip px-2 text-xs',
     onClick ? (active ? CHIP_ON : CHIP_IDLE) : cx(CHIP_BASE, CHIP_TEXT[tone]),
-    // Un chip que se pulsa es un objetivo táctil: con el relleno de etiqueta se
-    // queda en unos 20px de alto, que con el pulgar no se acierta.
-    onClick && 'press cursor-pointer max-sm:px-2.5 max-sm:py-1.5',
+    onClick && 'press cursor-pointer',
     className,
   );
   const body = (
@@ -179,7 +181,7 @@ export function Segmented<T extends string | number>({
       aria-label={label}
       className={cx(
         // Si no cabe en una línea, las opciones pasan a la siguiente: deslizadas no se verían.
-        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
+        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-surface3/70 p-0.5',
         full && 'flex w-full',
         className,
       )}
@@ -348,7 +350,7 @@ export function PageHeader({
           // En el móvil sobra: la barra de arriba ya dice dónde estás.
           <p className="mb-1 eyebrow text-subtle max-sm:hidden">{eyebrow}</p>
         )}
-        <h1 className="truncate text-2xl font-semibold text-txt max-sm:text-xl">{title}</h1>
+        <h1 className="truncate text-2xl font-bold text-txt">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-sub">{description}</p>}
       </div>
       {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -380,7 +382,7 @@ export function Section({
         <div
           className={cx(
             'flex flex-wrap items-center justify-between gap-x-3 gap-y-2',
-            bare ? 'mb-3' : 'border-b border-line px-4 py-3',
+            bare ? 'mb-3' : 'border-b border-line px-5 py-3.5',
           )}
         >
           <div className="min-w-0">
@@ -705,6 +707,15 @@ export function EditorBar({
  *
  * Un dato que no es un estado (rol, tipo, filtro) va en un `Chip` sin color.
  */
+/** El icono, un paso más vivo que la palabra. */
+const ESTADO_VIVO: Record<Tone, string> = {
+  ok: 'text-ok-vivo',
+  warn: 'text-warn-vivo',
+  err: 'text-err-vivo',
+  info: 'text-info-vivo',
+  neutral: 'text-subtle',
+};
+
 const ESTADO_TINTE: Record<Tone, string> = {
   ok: 'bg-ok-fondo text-ok',
   warn: 'bg-warn-fondo text-warn',
@@ -756,19 +767,35 @@ export function StatusBadge({
       title={title}
       data-estado={tone}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full font-medium',
-        size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
+        'inline-flex shrink-0 items-center whitespace-nowrap rounded-chip font-semibold',
+        size === 'sm' ? 'h-[1.125rem] gap-1 px-1.5 text-micro' : 'h-[1.375rem] gap-1.5 pl-1.5 pr-2 text-xs',
         ESTADO_TINTE[tone],
         className,
       )}
     >
-      <IconoEstado tone={tone} size={size === 'sm' ? 11 : 13} className={cx('shrink-0', pulse && 'pulse-soft')} />
+      <IconoEstado tone={tone} size={size === 'sm' ? 11 : 13} className={cx('shrink-0', ESTADO_VIVO[tone], pulse && 'pulse-soft')} />
       {label}
       {replicas && replicas.total > 1 && (
-        <span className={cx('tnum font-mono', replicas.running < replicas.total && 'text-warn')}>
+        <span className={cx('tnum', replicas.running < replicas.total && 'text-warn')}>
           {replicas.running}/{replicas.total}
         </span>
       )}
+    </span>
+  );
+}
+
+// ---------- Contador ----------
+const CONTADOR_TONO = {
+  neutral: 'bg-surface3 text-txt',
+  warn: 'bg-[#f5b53d] text-[#131928]',
+  err: 'bg-[#d92d20] text-white',
+};
+
+/** Una cifra junto a un nombre (menú, campana). Lleno de color solo si pide atención; por encima de 99, «99+». */
+export function Contador({ n, tone = 'neutral', className }: { n: number; tone?: keyof typeof CONTADOR_TONO; className?: string }) {
+  return (
+    <span className={cx('tnum inline-flex h-[1.125rem] min-w-[1.125rem] shrink-0 items-center justify-center rounded-chip px-1 text-micro font-bold leading-none', CONTADOR_TONO[tone], className)}>
+      {n > 99 ? '99+' : n}
     </span>
   );
 }

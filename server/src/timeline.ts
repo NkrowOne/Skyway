@@ -609,6 +609,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   whatsapp_cierre_automatico: 'Conversación de WhatsApp cerrada automáticamente',
   whatsapp_nota: 'Nota interna añadida a una conversación de WhatsApp',
   whatsapp_nota_eliminada: 'Nota interna de WhatsApp eliminada',
+  whatsapp_archivo_eliminado: 'Archivo de WhatsApp eliminado',
   whatsapp_mensaje_nuevo: 'Mensaje nuevo a un cliente por WhatsApp',
   whatsapp_bandeja_ajustes: 'Ajustes de la bandeja de WhatsApp modificados',
   whatsapp_respuestas_rapidas: 'Respuestas rápidas de WhatsApp modificadas',

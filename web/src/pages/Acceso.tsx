@@ -55,7 +55,7 @@ export default function AccesoPage() {
             <h1 className="text-base font-semibold">No se ha podido acceder</h1>
             <p className="text-sm leading-5 text-sub">{error}</p>
             <p className="text-xs leading-5 text-subtle">Vuelve al Área de clientes y solicita un enlace nuevo, o accede con tu correo electrónico y contraseña.</p>
-            <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-white">
+            <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-acc-encima">
               Acceder
             </Link>
           </div>

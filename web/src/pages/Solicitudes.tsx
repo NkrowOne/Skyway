@@ -127,7 +127,7 @@ export default function SolicitudesPage() {
   const detalleVisible = !!seleccion;
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader title="Solicitudes" className="mb-6" />
 
       <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]')}>

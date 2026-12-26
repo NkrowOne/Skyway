@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Fingerprint, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { destinoTrasAcceder, fraseDeAcceso } from '../cuentanubimio';
-import { Marca } from '../components/Marca';
+import { MarcaSkyway } from '../components/Marca';
 import { RecuperarAcceso } from '../components/RecuperarAcceso';
 import { Button, Field } from '../components/ui';
 import { Me } from '../types';
@@ -79,7 +79,7 @@ export default function Login() {
       <div className="panel-in relative w-full max-w-[25rem]">
         {/* Firma de Nubimio sobre la noche, fuera de la tarjeta: es lo primero que se lee. */}
         <div className="mb-7 flex justify-center text-txt">
-          <Marca alto={30} />
+          <MarcaSkyway grande />
         </div>
         <div
           key={errorShake}

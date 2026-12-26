@@ -352,7 +352,7 @@ export default function HelpPage() {
   const selectedService = services.find((s) => s.id === serviceId);
 
   return (
-    <div className="mx-auto flex max-w-[73.75rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[73.75rem] flex-col gap-5 px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader title="Ayuda" />
 
       {/* Móvil: asistente arriba y FAQ debajo. Escritorio: dos columnas. */}
@@ -453,7 +453,7 @@ export default function HelpPage() {
                 <button
                   type="submit"
                   disabled={!draft.trim()}
-                  className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-acc text-bg transition-colors hover:bg-white disabled:cursor-not-allowed disabled:bg-surface3 disabled:text-subtle max-sm:h-11 max-sm:w-11"
+                  className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-acc text-bg transition-colors hover:bg-acc-encima disabled:cursor-not-allowed disabled:bg-surface3 disabled:text-subtle max-sm:h-11 max-sm:w-11"
                   title="Enviar"
                   aria-label="Enviar consulta"
                 >

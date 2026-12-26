@@ -51,6 +51,8 @@ import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
+import { WhatsappError } from './whatsapp';
+import { archivosDeCuenta } from './whatsapparchivos';
 
 const DAY_MS = 86_400_000;
 /** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
@@ -434,19 +436,29 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     'SELECT wa_id, method, verified_at FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at',
     ws.id,
   );
+  const recibidos = archivosDeCuenta(ws.id);
+  const archivos = new Map(recibidos.map((a) => [a.mensajeId, a.nombre]));
   // También lo que habló desde un número que ha dejado de tener, y nada de lo que se habló con ese número antes o después.
   const conversaciones = partesDeCuenta(ws.id).map((p) => ({
     numero: p.waId,
     nombrePerfil: p.nombrePerfil,
     inicio: p.inicio,
     ...(p.hasta ? { hasta: p.hasta } : {}),
-    mensajes: mensajesDeParte(p).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+    mensajes: mensajesDeParte(p).map(({ id, ...m }) => ({ ...m, texto: mensajeSinCodigos(m.texto), ...(archivos.has(id) ? { archivo: `whatsapp/${archivos.get(id)}` } : {}) })),
     ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {
     numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
     conversaciones,
   });
+  for (const a of recibidos) {
+    try {
+      yield { nombre: `whatsapp/${a.nombre}`, contenido: await a.leer() };
+    } catch (err) {
+      if (!(err instanceof WhatsappError)) throw err;
+      notas.push(`No se ha podido incluir «${a.nombre}», de WhatsApp. Se entrega por separado.`);
+    }
+  }
 
   // Servicios: nombre, clase, estado y dominios. Nunca su configuración.
   yield json('servicios.json', serviciosDeProyectos(listWorkspaceProjects(ws.id)));
@@ -556,7 +568,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
-    '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
+    '- whatsapp.json y whatsapp/: los números vinculados, las conversaciones por WhatsApp y las imágenes y los audios enviados que todavía se guardan.',
     '- servicios.json: proyectos, servicios y dominios.',
     '- web/: los ficheros de cada web,o el repositorio de origen.',
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',

@@ -1387,6 +1387,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
 | (90 días) | `solicitud_imagenes` y sus ficheros | Logotipo y fotografías de una solicitud de presupuesto: 90 días desde que se reciben o, si se contrata, desde que se acepta (`imagenessolicitud.ts`) |
+| (30 días) | `whatsapp_archivos` y sus ficheros | Imágenes, stickers y audios recibidos por WhatsApp: 30 días desde que llegan, o antes si se elimina la conversación (`whatsapparchivos.ts`) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `visitas` | `visitas_dia` | 25 meses |
@@ -5465,7 +5466,20 @@ las etiquetas, el tema y el resumen se vacían.
   se le escribe primero ni se le recuerda nada.
 - **Resumen y tema**: con la IA interna, para las que esperan una persona, con las reglas y los
   topes de la IA del bot (`usarIa`): número con cuenta, diez mensajes, 24 horas y nada
-  reservado. Uno por mensaje del cliente, también si falla. El tema sale de una lista cerrada. No cambian el estado ni envían nada.
+  reservado. Uno por mensaje del cliente, también si falla. El tema sale de una lista cerrada. No
+  cambian el estado ni envían nada.
+- **Imágenes, stickers y audios** (`whatsapparchivos.ts`, `audiocomprobado.ts`): cada mensaje lleva
+  `archivo` con su `clase`, `estado` (`pendiente`, `guardado`, `solo_nombre`, `no_disponible` o
+  `eliminado`) y `motivo` (`formato`, `tamano`, `tope`, `sin_sitio` o `descarga`). Los descarga
+  Skyway con el identificador del mensaje firmado, después de contestar al bot, y repite hasta
+  cuatro veces si Meta falla. El token solo se envía a `HOSTS_META`, sin seguir redirecciones. El tipo
+  sale del contenido: JPEG, PNG y WebP (5 MB; un sticker, 500 KB), y OGG con Opus, MP3, AAC y
+  MP4 de audio (16 MB, 20 audios o 50 MB por número y día). De un número se guardan a la vez 200 MB
+  como mucho y entre todos 2 GB, y se comprueba antes de pedir nada a Meta. Sin sitio (`sin_sitio`), sigue
+  `pendiente` y se repite cada 3 horas durante 6 días. Un vídeo o un documento, solo tipo y
+  nombre. Se guardan cifrados en `DATA_DIR/whatsapp` (`whatsapp-archivos.key`), sin los datos
+  ocultos de las fotografías, y se eliminan a los 30 días, con la conversación o cuando lo decide
+  la administración. Nunca van a la IA, a un correo ni a un aviso; sí a la exportación de la cuenta.
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
@@ -5521,6 +5535,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /:id/leida`, `POST /:id/estado`, `PUT /:id/mantener-abierta`, `PUT /:id/etiquetas` | `{ leida }`, `{ estado: 'resuelta'\|'asistente'\|'persona' }`, `{ activa }`, `{ etiquetas }` (8 como máximo). |
 | `POST /:id/notas`, `DELETE /:id/notas/:notaId` | Notas internas. Se les retiran los números de documentos, tarjetas y cuentas. |
 | `GET/POST /api/whatsapp/mensajes-nuevos` | Escribir primero: destinatarios con su `impedimento`, plantillas y cuántos quedan hoy; y `{ conversacionId, plantilla }` con `Idempotency-Key` (un UUID). |
+| `GET/DELETE /api/whatsapp/bandeja/:id/archivos/:archivo` | Una imagen, un sticker o un audio, para verlo en la conversación (admite tramos con `Range`), o eliminarlo antes de su plazo. |
 | `GET/PUT /api/whatsapp/bandeja-ajustes`, `PUT /api/whatsapp/respuestas-rapidas` | Cierre, recordatorio, resumen y respuestas rápidas. |
 | `GET /api/workspaces/:id/whatsapp`, `DELETE /api/workspaces/:id/whatsapp/numeros/:numeroId` | Código de cliente y números vinculados. |
 | `GET /api/workspaces/:id/ficha` | La misma ficha común que ve el bot. |

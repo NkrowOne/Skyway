@@ -73,6 +73,7 @@ const POR_TIPO: Record<string, string> = {
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
   solicitud_imagenes: '/requests',
+  whatsapp_archivos: '/whatsapp',
   scheduler_task: '/monitor',
   system_backup_failed: '/settings#copias-panel',
   traefik_parado: '/monitor',

@@ -2403,7 +2403,7 @@ export default function WorkspacePage() {
   const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
-    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-8 sm:py-8">
       {isAdmin && (
         <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
           <ArrowLeft size={13} /> Cuentas y clientes

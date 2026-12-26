@@ -9,9 +9,11 @@
  * nunca cambia el estado de la conversación ni envía nada.
  */
 import { z } from 'zod';
+import { fireAlert } from './alerts';
 import { IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { negocioGet } from './db';
 import { ConversacionRow, usarIa } from './whatsapp';
+import { descargarArchivos, purgarArchivos } from './whatsapparchivos';
 import { TEMAS, bandejaTick, guardarResumen, pendientesDeResumen } from './whatsappbandeja';
 import { retirarDatos } from './whatsappprivacidad';
 import { historialDe } from './whatsappservicios';
@@ -69,11 +71,28 @@ async function resumenesTick(ahora: number): Promise<void> {
 
 let enCurso = false;
 
-/** Recordatorios, cierres y resúmenes. Nunca lanza ni se solapa. */
+/** Aparte del resto: el plazo de 30 días no puede depender de que lo demás funcione, y un fallo tiene que verse. */
+function purgar(ahora: number): void {
+  try {
+    purgarArchivos(ahora);
+  } catch {
+    fireAlert({
+      severity: 'warning',
+      type: 'whatsapp_archivos',
+      title: 'Archivos de WhatsApp sin eliminar',
+      message: 'No se han podido eliminar las imágenes y los audios que han cumplido 30 días. Se vuelve a intentar automáticamente. Si el aviso se repite, revisa el disco del servidor.',
+      dedupeKey: 'whatsapp:archivos:purga',
+    });
+  }
+}
+
+/** Recordatorios, cierres, resúmenes y archivos. Nunca lanza ni se solapa. */
 export async function bandejaWhatsappTick(ahora = Date.now()): Promise<void> {
   if (enCurso) return;
   enCurso = true;
   try {
+    purgar(ahora);
+    void descargarArchivos();
     bandejaTick(ahora);
     await resumenesTick(ahora);
   } catch {
