@@ -1118,7 +1118,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     });
 
     cuenta.post('/api/portal/accounts/:ws/movil/comprobar', async (req, reply) => {
-      const body = parseBody(z.object({ codigo: z.string().trim().regex(/^\d{4,9}$/, 'El código son solo cifras.') }).strict(), req.body, reply);
+      const body = parseBody(z.object({ codigo: z.string().trim().regex(/^\d{4,9}$/, 'El código está formado solo por cifras.') }).strict(), req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
       try {

@@ -180,7 +180,7 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   ) {
     throw new SmsError(429, 'sms_tope', 'Has solicitado demasiados códigos. Inténtalo de nuevo más tarde.');
   }
-  if (enviados(ahora - DIA) >= TOPE_GLOBAL_DIA) throw new SmsError(429, 'sms_tope', 'Ahora mismo no se pueden enviar más códigos. Inténtalo mañana.');
+  if (enviados(ahora - DIA) >= TOPE_GLOBAL_DIA) throw new SmsError(429, 'sms_tope', 'En este momento no se pueden enviar más códigos. Inténtalo mañana.');
   // Se anota antes de llamar: dos peticiones a la vez no se saltan los topes.
   negocioRun('INSERT INTO sms_envios (workspace_id, numero, enviado_at, intentos, cerrado) VALUES (?, ?, ?, 0, 0)', ws, numero, ahora);
   if (!(await enviarCodigo(numero, false))) throw new SmsError(502, 'sms_no_enviado', 'No se ha podido enviar el SMS. Comprueba el número.');

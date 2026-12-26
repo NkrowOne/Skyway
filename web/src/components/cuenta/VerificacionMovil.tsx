@@ -25,7 +25,7 @@ export function VerificacionMovil() {
           <h2 className="text-base font-semibold">Verificación del móvil</h2>
           {d && <StatusBadge tone={d.activo ? 'ok' : 'neutral'} label={d.activo ? 'Activada' : 'Desactivada'} />}
         </div>
-        <p className="mt-0.5 text-xs leading-5 text-subtle">El cliente confirma su móvil con un código por SMS de LabsMobile. Cada SMS se paga.</p>
+        <p className="mt-0.5 text-xs leading-5 text-subtle">El cliente confirma su móvil con un código por SMS de LabsMobile. Cada SMS tiene coste.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes de SMS" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -80,7 +80,7 @@ function Formulario({ guardado }: { guardado: AjustesSms }) {
         <Field label="Token de API" hint="Se guarda cifrado y no vuelve a mostrarse.">
           <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={guardado.tokenGuardado ? '•••• (escribe para reemplazar)' : ''} value={token} onChange={(e) => setToken(e.target.value)} />
         </Field>
-        <Field label="Remitente" hint="Un teléfono real de Nubimio, no inventado. Un nombre como «Nubimio» solo llega si está inscrito en la CNMC, y todavía no se admite.">
+        <Field label="Remitente" hint="Un número de teléfono real de Nubimio. Un nombre como «Nubimio» solo se entrega si está inscrito en la CNMC; todavía no se admite.">
           <input className="input" inputMode="numeric" maxLength={15} value={remitente} onChange={(e) => setRemitente(e.target.value)} />
         </Field>
       </div>
