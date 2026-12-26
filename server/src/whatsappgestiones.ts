@@ -124,7 +124,7 @@ export type TipoGestion = 'soporte' | 'cambio_tienda' | 'baja';
 
 /** El texto es de Legal (26-12-2026). */
 export const TEXTO_BAJA =
-  '¿Confirmas que quieres solicitar la baja de tu contrato? La solicitud cuenta desde hoy. El equipo revisará la fecha y las condiciones y te responderá por correo. De momento no se interrumpe ningún servicio.';
+  '¿Quieres solicitar la baja de todo tu contrato? La solicitud cuenta desde hoy. El equipo te escribirá por correo con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos. De momento no se interrumpe ningún servicio.';
 
 /** Los cambios de la tienda, contados y con su precio como en el Área. Lanza si no los gestionamos nosotros. */
 function cambiosDeTienda(ws: WorkspaceRow, texto: string, aceptado?: { extra: number; extraCents: number }): { cambios: CambiosSolicitud | null; extra: number; extraCents: number } {
@@ -213,7 +213,7 @@ export function registrarGestion(o: {
 export const TEXTO_HECHA: Record<TipoGestion, (numero: string | null) => string> = {
   soporte: (n) => `¡Gracias! Hemos recibido tu consulta${conNumero(n)}. El equipo de Nubimio la revisará y te responderá por correo.`,
   cambio_tienda: (n) => `¡Gracias! Hemos recibido los cambios de tu tienda${conNumero(n)}. El equipo de Nubimio los revisará y te avisaremos por correo cuando estén hechos.`,
-  baja: (n) => `Hemos recibido tu solicitud de baja${conNumero(n)}. Cuenta desde hoy, ${fecha(Date.now())}. El equipo revisará la fecha y las condiciones y te responderá por correo. De momento no se interrumpe ningún servicio.`,
+  baja: (n) => `Hemos recibido tu solicitud de baja${conNumero(n)}. Cuenta desde hoy, ${fecha(Date.now())}. El equipo te escribirá con la fecha en la que termina cada servicio. De momento no se interrumpe ningún servicio.`,
 };
 const conNumero = (n: string | null) => (n ? `, con el número *${n}*` : '');
 
@@ -233,9 +233,13 @@ export async function avisarAlTitular(ws: WorkspaceRow, correo: string, tipo: ke
     heading: 'Hemos recibido tu solicitud',
     paragraphs: [
       saludoCorreo(ws.contact_name || ws.name),
-      'Hemos recibido por WhatsApp una solicitud de tu cuenta. El equipo de Nubimio la revisará y te responderá por correo.',
-      ...(tipo === 'baja' ? ['La solicitud cuenta desde hoy. De momento no se interrumpe ningún servicio.'] : []),
-      'Si no la has enviado tú, responde a este correo.',
+      `Hemos recibido por WhatsApp una solicitud de tu cuenta.${tipo === 'baja' ? '' : ' El equipo de Nubimio la revisará y te responderá por correo.'}`,
+      ...(tipo === 'baja'
+        ? [
+            'La solicitud cuenta desde hoy. Te escribiremos con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos. De momento no se interrumpe ningún servicio.',
+            'Si no la has enviado tú o has cambiado de idea, responde a este correo antes de esa fecha y la retiraremos.',
+          ]
+        : ['Si no la has enviado tú, responde a este correo.']),
     ],
     details: [
       { label: 'Solicitud', value: QUE_ES[tipo] },

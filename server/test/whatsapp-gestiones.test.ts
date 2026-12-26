@@ -100,10 +100,10 @@ describe('lo que se consulta', () => {
   it('si responden sus webs: solo las suyas, sin repetir «www», y con un tope por hora', async () => {
     const { ws } = cuenta();
     const ajena = cuenta();
-    const servicio = (w: WorkspaceRow, nombre: string, tipo: 'app' | 'database', domains: string[]) => createService(createProject(nombre, nombre, null, w.id).id, nombre, nombre, tipo, { domains } as never);
-    servicio(ws, 'web-uno', 'app', ['ruiz.test', 'www.ruiz.test']);
-    const parada = servicio(ws, 'web-dos', 'app', ['www.sola.test']);
-    servicio(ajena.ws, 'web-ajena', 'app', ['ajena.test']);
+    const servicio = (w: WorkspaceRow, nombre: string, domains: string[]) => createService(createProject(nombre, nombre, null, w.id).id, nombre, nombre, 'git', { domains } as never);
+    servicio(ws, 'web-uno', ['ruiz.test', 'www.ruiz.test']);
+    const parada = servicio(ws, 'web-dos', ['www.sola.test']);
+    servicio(ajena.ws, 'web-ajena', ['ajena.test']);
     setServiceStopped(parada.id, true);
     const pedidos: string[] = [];
     usarSondaDePrueba(async (host) => {
