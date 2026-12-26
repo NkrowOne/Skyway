@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { FilaFiltros } from '../components/listas';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { useMediaQuery } from '../hooks';
 import type { Project } from '../types';
 import { cx, timeAgo } from '../utils';
@@ -485,6 +485,13 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
+  const pendiente = JSON.stringify(f) !== JSON.stringify(guardado) || !!token || !!appSecret;
+  const descartar = () => {
+    setF(guardado);
+    setToken('');
+    setAppSecret('');
+  };
+
   const servicios = proyectos.flatMap((p) => (p.services ?? []).filter((s) => s.type !== 'database').map((s) => ({ id: s.id, label: `${p.name} / ${s.name}` })));
 
   return (
@@ -569,7 +576,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </div>
       </section>
 
-      <ConexionMeta pendiente={JSON.stringify(f) !== JSON.stringify(guardado) || !!token || !!appSecret} />
+      <ConexionMeta pendiente={pendiente} />
 
       <section className="card flex flex-col gap-4 p-5">
         <div>
@@ -600,11 +607,6 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios solicitados por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
-        </div>
-        <div className="flex justify-end">
-          <Button onClick={() => guardar.mutate()} loading={guardar.isPending}>
-            Guardar ajustes
-          </Button>
         </div>
       </section>
 
@@ -656,6 +658,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           </Button>
         </form>
       </section>
+
+      <EditorBar dirty={pendiente} saving={guardar.isPending} onSave={() => guardar.mutate()} onDiscard={descartar} saveLabel="Guardar ajustes" />
 
       <ConfirmModal
         open={revocar}
