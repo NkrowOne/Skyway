@@ -296,8 +296,9 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
     dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
   - *Si respondió «No» sin ser así*, no tiene que hacer nada más. Con 30 días o menos, Dondominio lo renueva
-    al trasladarlo y lo cobra (`coste_cents`): al llegar, ese año va en la próxima factura del cliente y se
-    le dice en el correo (Legal, 26-12-2026). Con 31 a 45, llega sin renovar: se añade igual y su factura
+    al trasladarlo y lo cobra (`coste_cents`): al llegar, la factura de ese año sale en la siguiente pasada
+    (`anio_sub_id`, `borradorRenovacionDominio`) y se le dice en el correo (Legal, 26-12-2026: nunca en la del mes, que
+    podría salir pasado el plazo). Con 31 a 45, llega sin renovar: se añade igual y su factura
     sale ese día. Si le quedan menos de 10 días, o llega sin renovar uno que se solicitó con menos de 31, lo mira una persona.
     Quien pagó el año con el presupuesto y llega sin renovar no se puede añadir hasta renovarlo (`sin_renovar`).
   - El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo va con

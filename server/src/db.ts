@@ -1288,6 +1288,8 @@ export function initDb(): void {
   ensureColumn('traslados_entrada', 'caduca_ms', 'INTEGER');
   ensureColumn('traslados_entrada', 'historial_hasta', 'TEXT');
   ensureColumn('traslados_entrada', 'coste_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // La cuota a la que se le factura el año que el registrador renovó al trasladarlo (`cuotadominio.ts`).
+  ensureColumn('traslados_entrada', 'anio_sub_id', 'TEXT');
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).

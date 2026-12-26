@@ -691,7 +691,7 @@ async function conRespuesta(id: string, ws: WorkspaceRow): Promise<TrasladoDeCue
 
 /**
  * Trasladar un .es no cuesta nada, salvo que le queden 30 días o menos: Dondominio lo renueva y lo cobra (su página
- * de precios, 26-12-2026). Es quien respondió «No» sin ser así: al llegar se le carga ese año (`incorporarDominio`).
+ * de precios, 26-12-2026). Es quien respondió «No» sin ser así: al llegar se le factura ese año (`incorporarDominio`).
  */
 async function anotarCoste(ws: WorkspaceRow, f: Fila, costeCents: number | null, dedupeKey: string): Promise<void> {
   negocioRun('UPDATE traslados_entrada SET coste_cents = coste_cents + ? WHERE id = ?', costeCents ?? 0, f.id);
@@ -699,7 +699,7 @@ async function anotarCoste(ws: WorkspaceRow, f: Fila, costeCents: number | null,
     subject: `Traslado con coste: ${f.dominio}`,
     label: 'Dominio',
     heading: 'Un traslado de entrada ha tenido coste',
-    paragraphs: ['Dondominio solo cobra el traslado de un .es si le quedan 30 días o menos, y entonces lo renueva. Si al terminar consta un año más, se añade a la próxima factura del cliente. Si no, revisa en Dondominio lo que se ha cobrado.'],
+    paragraphs: ['Dondominio solo cobra el traslado de un .es si le quedan 30 días o menos, y entonces lo renueva. Si al terminar consta un año más, se le factura al cliente en el momento. Si no, revisa en Dondominio lo que se ha cobrado.'],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }, { label: 'Importe', value: costeCents === null ? 'Desconocido' : importe(costeCents, 'EUR') }],
     workspaceId: ws.id,
     dedupeKey,
@@ -847,7 +847,7 @@ async function terminado(f: Fila, ws: WorkspaceRow, { expiraMs, anioCargado }: D
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       `El dominio ya está en ${brandName()}, a tu nombre. Conserva los servidores DNS que tenía: tu web y tu correo no cambian.`,
       anioCargado
-        ? `Cuando se trasladó le quedaban 30 días o menos, así que el traslado ha incluido su renovación hasta el ${caduca}. Ese año cuesta ${cuota} y va en tu próxima factura. La del siguiente se emite 30 días antes de esa fecha.`
+        ? `Al trasladarlo le quedaban 30 días o menos, por lo que el traslado ha incluido su renovación hasta el ${caduca}. Ese año cuesta ${cuota} y su factura se emite ahora. La factura del año siguiente se emite 30 días antes de esa fecha.`
         : `La factura de cada año se emite 30 días antes de la caducidad${expiraMs < Date.now() + 30 * DIA ? ': la de este año se emite ahora' : ''}. El dominio se renueva cuando está pagada.`,
       // Ha llegado antes de que saliera el correo que lo dice.
       ...(f.quote_id === null && f.avisado !== 'aceptar' ? renovacionYCondiciones() : []),

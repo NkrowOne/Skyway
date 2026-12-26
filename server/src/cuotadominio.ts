@@ -190,8 +190,16 @@ function yaTuvoFactura(facturas: LineaConCuota[][], subId: string, dueAt: number
 }
 
 /**
+ * El año que el registrador renovó al trasladar el dominio, porque le quedaban 30 días o menos: su
+ * vencimiento es la caducidad que tenía, y no paga la siguiente (`anualidadDeCaducidad`). Legal
+ * (26-12-2026): es la cuota de ese año, ya aceptada, y su factura sale al terminar el traslado.
+ */
+const anioDelTraslado = (c: Pick<CuotaDominio, 'id' | 'started_at'>): number | null =>
+  negocioGet('SELECT 1 FROM traslados_entrada WHERE anio_sub_id = ?', c.id) ? aniversario(c.started_at, -1) : null;
+
+/**
  * Borrador con las cuotas de dominio de la cuenta que se renuevan en los
- * próximos 30 días y aún no tienen factura; null si no hay ninguna. Una factura
+ * próximos 30 días, o que se renovaron al trasladarlo, y aún no tienen factura; null si no hay ninguna. Una factura
  * por moneda: lo que quede en otra sale en el ciclo siguiente.
  */
 export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio[], nowMs: number): InvoiceRow | null {
@@ -206,6 +214,22 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     const vigente = c.status === 'active' || (c.status === 'paused' && c.paused_by === 'dunning');
     if (!vigente || estaIncluida(c)) continue;
     const d = dominios.get(c.id);
+    const incluido = anioDelTraslado(c);
+    if (incluido !== null && !yaTuvoFactura(facturas, c.id, incluido)) {
+      moneda ||= c.currency.toUpperCase();
+      if (c.currency.toUpperCase() !== moneda) continue;
+      lineas.push({
+        label: `${c.producto}${d ? `: ${d.dominio}` : ''} (año incluido en el traslado)`.slice(0, 120),
+        kind: 'subscription',
+        qty: c.qty,
+        unitCents: c.unit_cents ?? c.price_cents,
+        taxRate: c.tax_exempt ? 0 : c.tax_rate,
+        irpfRate: c.irpf_rate || 0,
+        annualFee: { subscriptionId: c.id, dueAt: incluido, domain: true },
+        discountable: c.unit_cents === null,
+      });
+      continue;
+    }
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
     if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;

@@ -12,7 +12,7 @@
  * año que paga Nubimio al trasladar un .com se cobra antes, aparte.
  */
 import { cuotaDelDominio } from './cuotadominio';
-import { createPendingCharge, createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
+import { createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { cuentaConContrato } from './legal';
 import { MOTIVO_SIN_CONTRATO, productoDominio } from './provision';
@@ -49,7 +49,7 @@ export interface DominioIncorporado {
   expiraMs: number;
   subscription: SubscriptionRow;
   product: ProductRow;
-  /** El registrador lo renovó al trasladarlo, y ese año va en su próxima factura. */
+  /** El registrador lo renovó al trasladarlo, y la factura de ese año sale en la siguiente pasada (`cuotadominio.ts`). */
   anioCargado: boolean;
 }
 
@@ -153,18 +153,8 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: Opci
     });
     if (contratado !== ahora) negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', contratado, sub.id);
     if (anioCargado) {
-      // Sin su producto, que compraría otro dominio.
-      createPendingCharge({
-        workspace_id: ws.id,
-        product_id: null,
-        label: `Dominio ${dominio}: año de renovación incluido en el traslado`,
-        kind: 'custom',
-        qty: 1,
-        unit_cents: o.unitCents ?? product.price_cents,
-        tax_rate: product.tax_exempt ? 0 : product.tax_rate,
-        irpf_rate: product.irpf_rate ?? 0,
-        aceptado: 1,
-      });
+      // En su propia factura y no en la del mes: podría salir pasado el plazo legal, y un impago cortaría la web.
+      negocioRun("UPDATE traslados_entrada SET anio_sub_id = ? WHERE workspace_id = ? AND dominio = ? AND estado = 'en_curso'", sub.id, ws.id, dominio);
     }
     // El vínculo se deduce contando: si no cuadra, el dominio no se renovaría al cobrar.
     if (cuotaDelDominio(ws.id, dominio)?.id !== sub.id) {

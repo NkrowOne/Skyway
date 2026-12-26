@@ -25,7 +25,8 @@ import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAud
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { getQuote, getQuoteSettings } from '../src/quotes';
 import { guardarAjustesRegistrador, sinDatosReservados } from '../src/registrador';
-import { renovacionesDominioTick } from '../src/renovaciones';
+import { facturaDeRenovacion, renovacionesDominioTick } from '../src/renovaciones';
+import { esFacturaSoloDeDominio } from '../src/cuotadominio';
 import { iniciarTrasladosEntrada, trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -603,7 +604,6 @@ describe('«¿Caduca en los próximos 45 días?»', () => {
   const no = { ...sinFecha, caducaPronto: false };
   const lineas = (id: string) => negocioGet<{ lines: string }>('SELECT lines FROM quotes WHERE id = ?', id)!.lines;
   const facturas = (ws: string) => negocioAll<any>('SELECT * FROM workspace_invoices WHERE workspace_id = ?', ws);
-  const cargos = (ws: string) => negocioAll<any>('SELECT * FROM pending_charges WHERE workspace_id = ?', ws);
   /** Solicitado hace `hace` días, llega con `quedan` por delante. */
   const llega = async (dominio: string, hace: number, quedan: number) => {
     negocioRun('UPDATE traslados_entrada SET created_at = ? WHERE dominio = ?', Date.now() - hace * DAY, dominio);
@@ -641,7 +641,8 @@ describe('«¿Caduca en los próximos 45 días?»', () => {
     expect(lineas(r.json.traslado.presupuesto)).toMatch(/\.com, con un año de renovación/);
   });
 
-  it('«No» con 30 días o menos: el registrador lo renueva y cobra, y ese año va en su próxima factura, una vez', async () => {
+  it('«No» con 30 días o menos: el registrador lo renueva y cobra, y la factura de ese año sale al momento, una vez', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
     const c = cuenta();
     dd.coste = '6.95';
     await pedir(c, 'apurado.es', no);
@@ -649,15 +650,27 @@ describe('«¿Caduca en los próximos 45 días?»', () => {
     falso.correos.length = 0;
     await llega('apurado.es', 5, 380);
     await trasladosEntradaTick(Date.now(), true);
-    expect(cargos(c.ws.id)).toMatchObject([{ label: 'Dominio apurado.es: año de renovación incluido en el traslado', unit_cents: 1200, tax_rate: 21, product_id: null, status: 'pending', aceptado: 1 }]);
+    renovacionDominioTick(Date.now());
+    renovacionDominioTick(Date.now() + 60 * DAY);
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200, tax_rate: 21 }]);
+    expect(facturas(c.ws.id)[0].lines).toContain('apurado.es (año incluido en el traslado)');
+    // Va aparte, como las demás del dominio: su impago no corta la web.
+    expect(esFacturaSoloDeDominio(facturas(c.ws.id)[0])).toBe(true);
+    // Pagada, no renueva el dominio otra vez: el año siguiente tiene su propia factura, 30 días antes.
+    negocioRun("UPDATE workspace_invoices SET status = 'paid', issued_at = ? WHERE workspace_id = ?", Date.now(), c.ws.id);
+    expect(facturaDeRenovacion(c.ws.id, 'apurado.es', Date.parse(fecha(380)))).toBeNull();
+    renovacionDominioTick(Date.now() + 352 * DAY);
+    expect(facturas(c.ws.id)).toHaveLength(2);
     expect(listSubscriptions(c.ws.id)).toMatchObject([{ started_at: Date.parse(fecha(380)) }]);
     expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transferred_in']);
-    expect(falso.correos[0].paragraphs[2]).toMatch(/30 días o menos.*renovación hasta el .*12,00.*próxima factura/);
+    expect(falso.correos[0].paragraphs[2]).toMatch(/30 días o menos.*renovación hasta el .*12,00.*su factura se emite ahora/);
     // Lo que cobra sin renovarlo no lo paga el cliente: ya lo sabe la administración.
     const d = cuenta();
     await pedir(d, 'cobrado.es', no);
     await llega('cobrado.es', 5, 200);
-    expect([cargos(d.ws.id), listSubscriptions(d.ws.id).length]).toEqual([[], 1]);
+    renovacionDominioTick(Date.now());
+    expect([facturas(d.ws.id), listSubscriptions(d.ws.id).length]).toEqual([[], 1]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
   });
 
   it('«No» con 31 a 45 días: se añade igual y la factura de ese año sale al momento, una sola vez', async () => {
