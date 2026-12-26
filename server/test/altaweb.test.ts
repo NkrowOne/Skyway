@@ -1706,6 +1706,24 @@ describe('recordatorios y respuestas por correo', () => {
     expect(recordatorios()).toBe(2);
   });
 
+  it('el cliente que vuelve tarde ve sus opciones y elige sin que nadie tenga que reanudar nada', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Mercería Rezagada' });
+    const a = altaDe(quoteId);
+    const token = tokenDe(email);
+    const t0 = Date.now() - 20 * DIA;
+    negocioRun('UPDATE altas_web SET created_at = ?, fase_at = ?, recordatorio_at = ?, recordatorios = 2 WHERE id = ?', t0, t0, t0, a.id);
+    await altasTick(Date.now());
+    expect(getAlta(a.id)!.estado).toBe('atencion');
+    // Abrir la página no reanuda nada: solo enseña lo que puede hacer.
+    expect(await verAlta(token)).toMatchObject({ estado: 'esperando_dominio', puedeElegir: true });
+    expect(getAlta(a.id)!.estado).toBe('atencion');
+    const antes = correosA(email).length;
+    const r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: JSON.parse(a.opciones)[0].dominio });
+    expect(r.status).toBe(200);
+    expect(getAlta(a.id)!.estado).not.toBe('atencion');
+    expect(correosA(email).slice(antes).filter((c) => c.subject.startsWith('Recordatorio:'))).toHaveLength(0);
+  });
+
   it('«Reintentar» a un cliente que no contestó le escribe otra vez y le da otros 14 días', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Ferretería Tardona' });
     const a = altaDe(quoteId);

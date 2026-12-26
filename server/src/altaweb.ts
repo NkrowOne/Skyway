@@ -1877,6 +1877,38 @@ function asegurarAbierta(a: AltaRow): void {
   if (detenidaPorFin(a)) throw new AltaError(409, 'alta_cerrada', 'El contrato ha terminado y esta alta está detenida.');
 }
 
+/** Detenida solo porque el cliente no contestó en plazo (ver `recordatorios`). */
+const paradaSinRespuesta = (a: AltaRow): boolean => a.estado === 'atencion' && /^El cliente no ha .* en 14 días/.test(a.ultimo_error ?? '');
+
+/** El paso de un alta detenida que corresponde a lo que ya se tiene. */
+function pasoQueToca(a: AltaRow): EstadoAlta {
+  // Con su presupuesto aparte sin cobrar, no puede acabar en una compra: vuelve a esperar el pago.
+  if (a.modo === 'nuevo' && !a.registrador && !!a.extra_quote_id && !extraCobrado(a)) return 'esperando_pago_extra';
+  if (a.modo === 'propio' && a.dominio) return 'esperando_dns';
+  if (a.servicio_id || (a.registrador && a.dominio)) return 'publicando';
+  return a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
+}
+
+/** Haber tardado no le cierra nada: ve y puede hacer lo mismo que antes de detenerse. */
+export function comoLaVeElCliente(a: AltaRow): AltaRow {
+  return paradaSinRespuesta(a) ? { ...a, estado: pasoQueToca(a) } : a;
+}
+
+/**
+ * El cliente ha vuelto: el alta continúa, con otro plazo, antes de aplicar lo que
+ * hace. No se le escribe: está delante. Solo lo llaman sus acciones, nunca la
+ * apertura de su página (los filtros de correo abren los enlaces).
+ */
+function haVuelto(a: AltaRow, motivo = 'El alta continúa: el cliente ha vuelto.'): AltaRow {
+  if (!paradaSinRespuesta(a)) return a;
+  const ahora = Date.now();
+  const fila = actualizar(a.id, { estado: pasoQueToca(a), intentos: 0, siguiente_at: ahora, fase_at: ahora, recordatorios: 0, recordatorio_at: ahora });
+  resolveAlertsByDedupe(claveAlerta(a.id));
+  cerrarRetraso(a.id);
+  evento(a.id, 'reintento_manual', motivo);
+  return fila;
+}
+
 function dominioPropioValido(texto: string): string | null {
   const d = texto
     .trim()
@@ -1976,6 +2008,7 @@ async function conReserva<T>(antes: AltaRow, enviar: () => Promise<T>): Promise<
 /** El cliente elige un nombre (de la lista o uno que ha comprobado). */
 export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp', direcciones?: string[]): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
   // Con un nombre ya solicitado y pagado, el que se registra es ese.
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio' || a.dominio_pedido) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
@@ -2053,6 +2086,7 @@ export interface EntradaTitular {
  */
 export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   const faltan = faltaTitular(a);
   if (faltan.length === 0) throw new AltaError(409, 'titular_completo', 'Los datos del titular ya están completos.');
   const ws = getWorkspace(a.workspace_id)!;
@@ -2072,7 +2106,7 @@ export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<A
   // Los datos no van en el evento: están en la cuenta.
   evento(a.id, 'titular', `El cliente ha completado los datos del titular (${faltan.map((f) => (f === 'telefono' ? 'teléfono' : 'domicilio')).join(' y ')}).`);
   // Si se paró por otra cosa, la decide una persona.
-  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO || a.ultimo_error === MOTIVO_SIN_TITULAR)) {
+  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO)) {
     return reintentarAlta(a.id, 'El alta continúa: el cliente ha completado los datos del titular.');
   }
   // Su nombre ya está solicitado y pagado: solo faltaban estos datos.
@@ -2120,6 +2154,7 @@ function puedeCorregirDominio(a: AltaRow): boolean {
 /** El cliente ya tiene dominio, o corrige el que escribió. */
 export async function indicarDominioPropio(a: AltaRow, texto: string): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   const corrige = puedeCorregirDominio(a);
   if (!corrige && (a.estado !== 'esperando_dominio' || a.modo === 'nuevo')) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   const dominio = dominioPropioValido(texto);
@@ -2137,12 +2172,14 @@ export async function indicarDominioPropio(a: AltaRow, texto: string): Promise<A
 /** Prefiere cambiar los servidores DNS: se copian sus registros y se le dan los nuestros. */
 export async function cambiarServidores(a: AltaRow): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   return pedirServidores(a, estadoDnsDe(a)?.proveedor ?? null);
 }
 
 /** Con el DNS aquí y los buzones creados, pide recibir el correo en Nubimio. */
 export async function recibirCorreoAqui(a: AltaRow): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   pasarCorreo(a);
   await avanzarAlta(a.id);
   return getAlta(a.id)!;
@@ -2179,6 +2216,7 @@ function nombresDeBuzones(a: AltaRow, textos: string[], dominio: string): string
  */
 export async function indicarBuzones(a: AltaRow, textos: string[], faltan: boolean): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   if (!puedeIndicarBuzones(a)) throw new AltaError(409, 'buzones_cerrados', 'En este momento no se pueden cambiar las direcciones.');
   const nombres = nombresDeBuzones(a, textos, a.dominio!);
   const antes = webLista(a);
@@ -2204,6 +2242,7 @@ export interface EntradaAviso {
 /** El cliente ha revisado su «Aviso legal y privacidad»: con eso se puede publicar su web. */
 export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaRow> {
   asegurarAbierta(a);
+  a = haVuelto(a, 'El alta continúa: el cliente ha revisado el aviso legal.');
   if (!puedeConfirmarAviso(a)) throw new AltaError(409, 'aviso_cerrado', 'La web ya está publicada: escríbenos para cambiar tu aviso legal.');
   const ws = getWorkspace(a.workspace_id);
   const registro = exigeRegistro(ws?.billing_tax_id ?? '');
@@ -2227,10 +2266,8 @@ export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaR
   a = actualizar(a.id, { aviso_legal: JSON.stringify(c) });
   // Los datos no van en el evento: están en la fila.
   evento(a.id, 'aviso', 'El cliente ha revisado el aviso legal de su web.');
-  if (a.estado === 'atencion') {
-    // Si se paró por otra cosa, la decide una persona.
-    return a.ultimo_error === MOTIVO_SIN_AVISO ? reintentarAlta(a.id, 'El alta continúa: el cliente ha revisado el aviso legal.') : a;
-  }
+  // Si se paró por otra cosa, la decide una persona.
+  if (a.estado === 'atencion') return a;
   // Con dominio propio, la web todavía necesita sus registros: se le escribe con ellos.
   if (a.modo === 'propio' && a.estado === 'publicando') a = actualizar(a.id, { estado: 'esperando_dns' });
   if (!antes) a = pedirRegistrosWeb(a);
@@ -2327,6 +2364,7 @@ async function buscarPropuestas(a: AltaRow): Promise<Propuesta[]> {
  */
 export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio | null = null, nombre: string | null = null): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
+  a = haVuelto(a);
   if (a.modo === 'nuevo' || a.extra_quote_id) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está solicitado.');
   if (!puedePedirNuevo(a)) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   let pedido: string | null = null;
@@ -2374,13 +2412,9 @@ export async function reintentarAlta(altaId: string, motivo = 'Reintento solicit
   const ahora = Date.now();
   // Parada porque el cliente no contestó: se le escribe otra vez y tiene otro plazo. Sin esto, la pasada siguiente
   // la devolvía a «atención» sin que él lo supiera.
-  const sinRespuesta = a.estado === 'atencion' && /^El cliente no ha .* en 14 días/.test(a.ultimo_error ?? '');
+  const sinRespuesta = paradaSinRespuesta(a);
   if (a.estado === 'atencion') {
-    // Vuelve al paso que corresponde a lo que ya se tiene.
-    // Con su presupuesto aparte sin cobrar, reintentar no puede acabar en una compra: vuelve a esperar el pago.
-    const sinCobrar = a.modo === 'nuevo' && !a.registrador && !!a.extra_quote_id && !extraCobrado(a);
-    const estado: EstadoAlta = sinCobrar ? 'esperando_pago_extra' : a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
-    actualizar(a.id, { estado, intentos: 0, siguiente_at: ahora, ...(sinRespuesta ? { fase_at: ahora, recordatorios: 0, recordatorio_at: ahora } : {}) });
+    actualizar(a.id, { estado: pasoQueToca(a), intentos: 0, siguiente_at: ahora, ...(sinRespuesta ? { fase_at: ahora, recordatorios: 0, recordatorio_at: ahora } : {}) });
     resolveAlertsByDedupe(claveAlerta(a.id));
   } else {
     actualizar(a.id, { intentos: 0, siguiente_at: Date.now(), ...(a.estado === 'publicando' ? { publicando_at: Date.now() } : {}) });
@@ -2452,7 +2486,8 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
 // Vistas
 // ---------------------------------------------------------------------------
 
-export function vistaPortal(a: AltaRow) {
+export function vistaPortal(fila: AltaRow) {
+  const a = comoLaVeElCliente(fila);
   const dns = estadoDnsDe(a);
   const extra = extraPendiente(a);
   return {
@@ -3148,7 +3183,8 @@ async function procesarRespuestas(): Promise<void> {
         continue;
       }
       const opciones = opcionesDe(a).map((o) => o.dominio);
-      const leida = a.estado === 'esperando_dominio' && a.modo === 'nuevo' ? interpretarEleccion(r.texto, opciones) : null;
+      const eligiendo = comoLaVeElCliente(a).estado === 'esperando_dominio';
+      const leida = eligiendo && a.modo === 'nuevo' ? interpretarEleccion(r.texto, opciones) : null;
       // Por correo solo vale una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       const eleccion = leida && opciones.includes(leida.dominio) ? leida : null;
       if (eleccion) {
@@ -3165,7 +3201,7 @@ async function procesarRespuestas(): Promise<void> {
           }
         }
       } else {
-        evento(a.id, 'respuesta', a.estado === 'esperando_dominio' ? 'El cliente ha respondido y no se ha podido entender la respuesta.' : 'El cliente ha respondido: su mensaje se ha enviado a la administración.');
+        evento(a.id, 'respuesta', eligiendo ? 'El cliente ha respondido y no se ha podido entender la respuesta.' : 'El cliente ha respondido: su mensaje se ha enviado a la administración.');
         await avisarRespuesta(a, r.texto);
       }
       await marcarProcesada(r.id);
