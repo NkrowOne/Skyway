@@ -2371,12 +2371,16 @@ export async function reintentarAlta(altaId: string, motivo = 'Reintento solicit
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   asegurarAbierta(a);
+  const ahora = Date.now();
+  // Parada porque el cliente no contestó: se le escribe otra vez y tiene otro plazo. Sin esto, la pasada siguiente
+  // la devolvía a «atención» sin que él lo supiera.
+  const sinRespuesta = a.estado === 'atencion' && /^El cliente no ha .* en 14 días/.test(a.ultimo_error ?? '');
   if (a.estado === 'atencion') {
     // Vuelve al paso que corresponde a lo que ya se tiene.
     // Con su presupuesto aparte sin cobrar, reintentar no puede acabar en una compra: vuelve a esperar el pago.
     const sinCobrar = a.modo === 'nuevo' && !a.registrador && !!a.extra_quote_id && !extraCobrado(a);
     const estado: EstadoAlta = sinCobrar ? 'esperando_pago_extra' : a.modo === 'propio' && a.dominio ? 'esperando_dns' : a.servicio_id || (a.registrador && a.dominio) ? 'publicando' : a.modo === 'nuevo' && a.dominio ? 'registrando' : 'esperando_dominio';
-    actualizar(a.id, { estado, intentos: 0, siguiente_at: Date.now() });
+    actualizar(a.id, { estado, intentos: 0, siguiente_at: ahora, ...(sinRespuesta ? { fase_at: ahora, recordatorios: 0, recordatorio_at: ahora } : {}) });
     resolveAlertsByDedupe(claveAlerta(a.id));
   } else {
     actualizar(a.id, { intentos: 0, siguiente_at: Date.now(), ...(a.estado === 'publicando' ? { publicando_at: Date.now() } : {}) });
@@ -2384,6 +2388,16 @@ export async function reintentarAlta(altaId: string, motivo = 'Reintento solicit
   cerrarRetraso(a.id);
   evento(a.id, 'reintento_manual', motivo);
   await avanzarAlta(a.id);
+  if (sinRespuesta) {
+    const fila = getAlta(a.id)!;
+    // Si el paso ya le ha escrito por otra cosa, `recordatorio_at` ha cambiado y no se le envían dos.
+    if (fila.recordatorio_at === ahora) {
+      await recordarAlCliente(fila).then(
+        () => evento(a.id, 'recordatorio', 'Se ha vuelto a escribir al cliente y se le dan otros 14 días.'),
+        () => evento(a.id, 'recordatorio', 'No se ha podido escribir al cliente: se le recordará en los próximos días.'),
+      );
+    }
+  }
   return getAlta(a.id)!;
 }
 
@@ -3047,17 +3061,22 @@ async function recordatorios(now: number): Promise<void> {
     if (negocioRun('UPDATE altas_web SET recordatorios = recordatorios + 1, recordatorio_at = ? WHERE id = ? AND recordatorios = ?', now, a.id, a.recordatorios) !== 1) continue;
     const fila = getAlta(a.id)!;
     try {
-      if (fila.estado === 'publicando') {
-        await correoAviso(fila, true);
-      } else if (fila.estado === 'esperando_dns') {
-        const dns = estadoDnsDe(fila) ?? (await comprobarDns(fila));
-        await correoRegistros(fila, dns, true);
-      } else {
-        await correoEleccion(fila, true);
-      }
+      await recordarAlCliente(fila);
     } catch {
       /* el siguiente recordatorio lo intentará otra vez */
     }
+  }
+}
+
+/** Lo que se le está esperando, dicho otra vez al cliente. */
+async function recordarAlCliente(a: AltaRow): Promise<void> {
+  if (a.estado === 'publicando') {
+    if (faltaAviso(a)) await correoAviso(a, true);
+  } else if (a.estado === 'esperando_dns') {
+    const dns = estadoDnsDe(a) ?? (await comprobarDns(a));
+    await correoRegistros(a, dns, true);
+  } else if (a.estado === 'esperando_dominio') {
+    await correoEleccion(a, true);
   }
 }
 
