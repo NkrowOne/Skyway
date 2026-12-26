@@ -30,7 +30,7 @@ import { dominioConDns } from '../altaservidores';
 import { DominioDeCuenta } from '../dnssec';
 import { EMPRESAS_DOMINIO } from '../empresadominio';
 import { portalAudit, portalAuth, portalError, requirePortalOwner, portalClient } from '../portalauth';
-import { TrasladoError, olvidarPreparado, pedirTraslado, prepararTraslado, trasladosDeCuenta } from '../trasladoentrada';
+import { TrasladoError, cambiarCodigo, olvidarPreparado, pedirTraslado, prepararTraslado, trasladosDeCuenta } from '../trasladoentrada';
 import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
 import type { UserRow, WorkspaceRow } from '../types';
@@ -59,11 +59,15 @@ const limiteTraslado = rateLimit({
 
 const limiteTraer = rateLimit({ max: 5, windowMs: 24 * HORA_MS, key: (req) => `traer:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
 
+const limiteCodigo = rateLimit({ max: 10, windowMs: 24 * HORA_MS, key: (req) => `codigo:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
+
 /** Cada comprobación consulta el registro del dominio. */
 const limitePreparar = rateLimit({ max: 30, windowMs: HORA_MS, key: (req) => `preparar:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
 
 const dominioSchema = z.string().trim().min(4).max(253);
 const prepararSchema = z.object({ dominio: dominioSchema, empresa: z.enum([...EMPRESAS_DOMINIO, 'otra']).optional() }).strict();
+
+const codigoSchema = z.object({ dominio: dominioSchema, codigo: z.string().trim().max(200) }).strict();
 
 const traerSchema = z
   .object({
@@ -280,6 +284,17 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     const t = await pedirTraslado(ws, { dominio: body.dominio, caducaMs: body.caduca ? Date.parse(body.caduca) : undefined, codigo: body.codigo, cuotaCents: body.cuotaCents }, quien);
     portalAudit(req, 'portal_domain_transfer_in', { type: 'workspace', id: ws.id, detail: `${t.dominio}: ${t.presupuesto ? 'con presupuesto' : 'pedido al registrador'}` });
     reply.code(201);
+    return { traslado: t };
+  });
+
+  // El registro no ha aceptado el código: se envía otro para el mismo traslado.
+  app.post('/api/portal/accounts/:ws/traslados/codigo', async (req, reply) => {
+    if (!autoservicio(reply, 'domains')) return reply;
+    const ws = req.portalWorkspace!;
+    const body = parseBody(codigoSchema, req.body, reply);
+    if (!body || !(await dentroDelLimite(req, reply, limiteCodigo))) return reply;
+    const t = await cambiarCodigo(ws, body.dominio, body.codigo);
+    portalAudit(req, 'portal_domain_transfer_retry', { type: 'workspace', id: ws.id, detail: t.dominio });
     return { traslado: t };
   });
 
