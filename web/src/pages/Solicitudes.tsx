@@ -134,7 +134,8 @@ export default function SolicitudesPage() {
           <section className="card min-w-0 self-start overflow-hidden">
             <BarraLista
               // Con una solicitud abierta la lista se estrecha: la barra vuelve a sus dos líneas.
-              className={cx('border-b border-line px-4 py-3', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
+              // Con dos selectores, entre el móvil y el ordenador el buscador ocupa su propia línea.
+              className={cx('border-b border-line px-4 py-3 sm:[&>div:last-child]:flex-wrap', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
               filtros={
                 <FiltroUnico
                   etiqueta="Filtrar por estado"
@@ -144,7 +145,7 @@ export default function SolicitudesPage() {
                 />
               }
             >
-              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o número" />
+              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o número" className={cx('sm:basis-full lg:basis-0', seleccion && 'lg:!max-w-none lg:!basis-full')} />
               <SelectorFiltro
                 nombre="Tipo"
                 todos="Todos los tipos"
@@ -174,7 +175,7 @@ export default function SolicitudesPage() {
                 compact
                 icon={<Inbox />}
                 title={filtrada ? 'Ninguna solicitud coincide' : 'No hay solicitudes'}
-                description={filtrada ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                description={filtrada ? undefined : 'Las solicitudes de la web, el Área de clientes, Nubi y WhatsApp aparecerán aquí.'}
                 action={
                   filtrada && (
                     <Button variant="secondary" size="sm" onClick={restablecer}>
