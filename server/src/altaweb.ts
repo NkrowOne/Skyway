@@ -727,10 +727,15 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
   if (negocioGet('SELECT id FROM altas_web WHERE quote_id = ?', quoteId)) return iniciarAltaDesdePresupuesto(quoteId, workspaceId, 'correo');
 
   const deLaCuenta = listAltas({ workspaceId });
-  const abierta = deLaCuenta.find((a) => a.fase === 'preparar' && ESTADOS_ABIERTOS.includes(a.estado));
+  // El evento es la marca de que este presupuesto ya se ha sumado: repetir el trabajo no suma dos veces.
+  const tipoEvento = `buzones:${quoteId}`;
+  // Con varias altas abiertas, la que ya lo sumó o la que lo pidió, antes que cualquier otra.
+  const yaSumado = negocioGet<{ alta_id: string }>('SELECT alta_id FROM altas_web_eventos WHERE tipo = ?', tipoEvento)?.alta_id;
+  const suya = deLaCuenta.find((a) => a.id === yaSumado) ?? deLaCuenta.find((a) => a.buzones_quote_id === quoteId);
+  const admiteMas = (a: AltaRow): boolean => a.fase === 'preparar' && ESTADOS_ABIERTOS.includes(a.estado);
+  if (yaSumado && suya && !admiteMas(suya)) return { result: { altaId: suya.id }, summary: 'buzones añadidos al alta en curso' };
+  const abierta = suya && admiteMas(suya) ? suya : suya ? undefined : deLaCuenta.find(admiteMas);
   if (abierta) {
-    // El evento es la marca de que este presupuesto ya se ha sumado: repetir el trabajo no suma dos veces.
-    const tipoEvento = `buzones:${quoteId}`;
     if (!negocioGet('SELECT id FROM altas_web_eventos WHERE alta_id = ? AND tipo = ?', abierta.id, tipoEvento)) {
       const max = Math.min(MAX_BUZONES, abierta.buzones_max + cantidad);
       transaction(() => {
@@ -741,7 +746,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
         // completar: valen las que eligió, y sin ellas se crearía otro «info».
         const direcciones =
           enEspera.length > 0
-            ? { buzones: JSON.stringify(suyos.slice(0, max)), buzones_extra: suyos.length > max ? JSON.stringify(suyos.slice(max)) : null, buzones_quote_id: null, buzones_creados: JSON.stringify(sinEnlaces(abierta)) }
+            ? { buzones: JSON.stringify(suyos.slice(0, max)), buzones_extra: suyos.length > max ? JSON.stringify(suyos.slice(max)) : null, buzones_quote_id: null, buzones_creados: JSON.stringify(paraEnlaceNuevo(abierta)) }
             : abierta.modo === 'nuevo'
               ? {}
               : { buzones: null };
@@ -1783,6 +1788,12 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   }
   for (const b of creados) {
     if (b.enlace_enc || b.yaExistia || a.fase === 'cambiar') continue;
+    // Entre dos pasos puede haberlo configurado su titular: cambiarle la contraseña lo dejaría sin correo.
+    if ((await buzonExistente(a, domainId, b.email))?.configuredAt) {
+      b.yaExistia = true;
+      a = guardar();
+      continue;
+    }
     const { password } = await resetMailboxPassword(b.id);
     const enlace = await createSetupLink(b.id, { ...(password ? { includePassword: true, password } : {}), ttlHours: ENLACE_BUZON_HORAS });
     b.enlace_enc = cifrarSecreto(enlace.url);
@@ -1801,6 +1812,12 @@ async function buzonExistente(a: AltaRow, domainId: string, email: string): Prom
   return (await listClientMailboxes(cliente.id)).find((b) => b.domainId === domainId && b.email === email) ?? null;
 }
 
+/** Su enlace pudo caducar mientras decidía: se prepara otro. Los que ya utilizaba siguen marcados: su contraseña no se cambia. */
+function paraEnlaceNuevo(a: AltaRow): BuzonCreado[] {
+  return buzonesCreados(a).map(({ id, email, yaExistia }) => ({ id, email, ...(yaExistia ? { yaExistia } : {}) }));
+}
+
+/** Para un alta que se cierra: con ella abierta se perdería qué buzones ya utilizaba el cliente. */
 function sinEnlaces(a: AltaRow): BuzonCreado[] {
   return buzonesCreados(a).map(({ id, email }) => ({ id, email }));
 }
@@ -2158,11 +2175,12 @@ export async function indicarBuzones(a: AltaRow, textos: string[], op: OpcionesB
   const resto = todos.slice(a.buzones_max);
   const conPersona = !!op.faltan || (resto.length > 0 && !sePuedenOfrecer(a, resto.length));
   const antes = webLista(a);
-  if (resto.length === 0) retirarPresupuestoBuzones(a);
+  const sinPresupuesto = resto.length === 0 && retirarPresupuestoBuzones(a);
   a = actualizar(a.id, {
     buzones: JSON.stringify(nombres),
     buzones_extra: resto.length > 0 ? JSON.stringify(resto) : null,
-    ...(resto.length === 0 ? { buzones_quote_id: null, buzones_creados: JSON.stringify(sinEnlaces(a)) } : {}),
+    ...(resto.length === 0 ? { buzones_creados: JSON.stringify(paraEnlaceNuevo(a)) } : {}),
+    ...(sinPresupuesto ? { buzones_quote_id: null } : {}),
     ...(op.correo ? { correo_previo: op.correo } : {}),
     siguiente_at: Date.now(),
   });
@@ -2378,6 +2396,7 @@ export function cancelarAlta(altaId: string): AltaRow {
   evento(a.id, 'cancelada', 'Alta cancelada desde el panel. No se ha borrado nada de lo creado.');
   cerrarRetraso(a.id);
   resolveAlertsByDedupe(claveAlerta(a.id));
+  retirarPresupuestoBuzones(a);
   return actualizar(a.id, { ...(a.servidores_at === null ? olvidarServidores(a) : {}), estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
 }
 

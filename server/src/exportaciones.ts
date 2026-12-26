@@ -511,12 +511,13 @@ function altasDeLaCuenta(workspaceId: string) {
     municipio: string | null;
     dominio: string | null;
     buzones: string | null;
+    extra: string | null;
     creados: string;
     aviso_legal: string | null;
     created_at: number;
     hecha_at: number | null;
   }>(
-    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
+    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_extra AS extra, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
     workspaceId,
   ).map((a) => ({
     tipo: a.tipo,
@@ -525,6 +526,7 @@ function altasDeLaCuenta(workspaceId: string) {
     municipio: a.municipio,
     dominio: a.dominio,
     direccionesIndicadas: safeParse(a.buzones, null),
+    direccionesSinBuzon: safeParse(a.extra, null),
     buzonesCreados: safeParse<{ email: string }[]>(a.creados, []).map((b) => b.email),
     avisoLegal: safeParse(a.aviso_legal, null),
     fecha: a.created_at,

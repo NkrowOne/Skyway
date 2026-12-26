@@ -179,14 +179,16 @@ export async function comprobarServidores(a: AltaRow): Promise<AltaRow> {
 const MX_DE_SERIE = /(^|\.)(ionos\.\w+|1and1\.\w+|kundenserver\.de|perfora\.net|arsys\.(es|net)|serviciodecorreo\.es|dondominio\.com|dinahosting\.com|cdmon\.(com|net)|ovh\.net|hostinger\.com|rzone\.de|secureserver\.net)$/i;
 
 /**
- * ¿Se cambia el correo sin preguntar más? Sí cuando nadie lo recibe hoy: no hay MX, o el cliente ha dicho que no
+ * ¿Se cambia el correo sin preguntar más? Sí cuando nadie lo recibe hoy: no hay MX y no ha dicho que tenga correo, o el cliente ha dicho que no
  * tiene correo y el MX es el que su proveedor pone de serie. Con el de otro servicio, lo confirma antes.
  */
 const cambiaElCorreo = (a: AltaRow): boolean => {
   if (a.correo_cambio_at !== null) return true;
   if (a.correo_fuera_at !== null) return false;
   const mx = servidoresDe(a)?.copiados.filter((x) => x.tipo === 'MX' && x.nombre === a.dominio) ?? [];
-  return mx.length === 0 || (a.correo_previo === 'no' && mx.every((x) => MX_DE_SERIE.test(x.valor)));
+  // Dice que tiene correo y no se ha encontrado dónde lo recibe: también lo confirma antes.
+  if (mx.length === 0) return a.correo_previo !== 'si';
+  return a.correo_previo === 'no' && mx.every((x) => MX_DE_SERIE.test(x.valor));
 };
 
 /**
@@ -256,12 +258,12 @@ const ZONA_SIN_USAR_DIAS = 30;
 
 /**
  * Quita las zonas que se prepararon y nadie llegó a usar: Cloudflare no admite más si hay más pendientes que
- * activas. Si vuelve, se prepara otra. Con el DNS sin respuesta no se toca nada: podría haberlos cambiado ya.
+ * activas. Si vuelve, se prepara otra. Al azar: unas que fallen siempre no tapan a las demás. Con el DNS sin respuesta no se toca nada: podría haberlos cambiado ya.
  */
 export async function retirarZonasSinUsar(now = Date.now()): Promise<void> {
   const viejas = negocioAll<AltaRow>(
     `SELECT * FROM altas_web WHERE zona_id IS NOT NULL AND servidores IS NOT NULL AND servidores_at IS NULL AND dominio IS NOT NULL
-       AND (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'servidores_pedidos') < ? LIMIT 5`,
+       AND (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'servidores_pedidos') < ? ORDER BY RANDOM() LIMIT 5`,
     now - ZONA_SIN_USAR_DIAS * DIA,
   );
   for (const a of viejas) {

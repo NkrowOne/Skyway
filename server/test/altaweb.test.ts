@@ -152,7 +152,7 @@ import { crearSesionGestion, generateGestionKey, hashGestion } from '../src/gest
 import { MAILWAY_SETTING, ensureClient, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
-import { getQuote, quotePublicUrl } from '../src/quotes';
+import { getQuote, quotePublicUrl, saveQuoteSettings } from '../src/quotes';
 import { guardarClave, guardarFicha, quitarFicha } from '../src/resenasgoogle';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
@@ -748,6 +748,20 @@ describe('página del dominio (portal)', () => {
       expect(suDns.ns).toBe(antes);
       expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
       suDns.activas = [];
+      negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", x.quoteId);
+    });
+
+    it('dice que tiene correo y no se encuentra dónde lo recibe: se le pregunta antes de cambiarlo', async () => {
+      const d = 'libreriaplaza.net';
+      const x = await preparar(d, 'Librería Plaza');
+      suDns.registros = suDns.registros.filter((r) => r.tipo !== 'MX');
+      await x.enviar('buzones', { buzones: ['info'], correo: 'si' });
+      await x.enviar('servidores');
+      mw.dnsDelDominio.set(d, { txt: true });
+      suDns.ns = suDns.nuestros;
+      await altasTick(Date.now() + 20 * 60_000);
+      expect((await verAlta(x.token)).servidores).toMatchObject({ puedePasarCorreo: true });
+      expect(mw.calls.some((c) => c.path.endsWith('/cloudflare/apply'))).toBe(false);
       negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", x.quoteId);
     });
 
@@ -1667,10 +1681,12 @@ describe('«Solo correo»', () => {
       const p = getProduct(prod.buzon)!;
       Object.assign(anterior, { mailboxes: p.mailboxes, extra_mailbox_product_id: p.extra_mailbox_product_id });
       updateProduct(prod.buzon, { mailboxes: 1, extra_mailbox_product_id: prod.buzon });
+      saveQuoteSettings({ autoQuoteUpgrades: true });
     });
     afterAll(async () => {
       const { updateProduct } = await import('../src/db');
       updateProduct(prod.buzon, anterior);
+      saveQuoteSettings({ autoQuoteUpgrades: false });
     });
 
     it('le da el precio, crea los contratados, no toca el correo hasta el pago y después crea los demás', async () => {
@@ -1716,6 +1732,106 @@ describe('«Solo correo»', () => {
       const r = await enviar({ buzones: ['info'], correo: 'si' });
       expect(r.json.alta).toMatchObject({ fase: 'cambiar', buzones: [`info@${d}`], buzonesEnEspera: null });
       expect(getQuote(q)!.status).toBe('cancelled');
+    });
+
+    it('nunca cambia la contraseña de un buzón que el cliente ya utiliza, aunque cambie de opinión o pague', async () => {
+      const d = 'yausado.es';
+      const { quoteId, email } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, d);
+      const enviar = (body: Json) => call('POST', `/api/portal/altas/${token}/buzones`, portal, body);
+      await enviar({ buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      // El titular lo configura mientras el alta espera el pago.
+      const info = mw.mailboxes.find((m) => m.email === `info@${d}`)!;
+      info.configuredAt = Date.now();
+      const cambios = () => mw.calls.filter((c) => c.method === 'POST' && c.path === `/api/mailboxes/${info.id}/password`).length;
+      const antes = cambios();
+      await enviar({ buzones: ['info', 'ana', 'luis'], correo: 'si', anadir: true });
+      await pagar(altaDe(quoteId).buzones_quote_id!);
+      expect(altaDe(quoteId).fase).toBe('cambiar');
+      expect(cambios()).toBe(antes);
+      expect(JSON.parse(altaDe(quoteId).buzones_creados).find((b: Json) => b.id === info.id)).toMatchObject({ yaExistia: true });
+
+      // Uno marcado como suyo sigue marcado al volver a los contratados.
+      const otra = await contratarCorreo(1);
+      const suToken = tokenDe(otra.email);
+      await conDominio(suToken, 'yamarcado.es');
+      await call('POST', `/api/portal/altas/${suToken}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      const a = altaDe(otra.quoteId);
+      const suyo = JSON.parse(a.buzones_creados)[0];
+      negocioRun('UPDATE altas_web SET buzones_creados = ? WHERE id = ?', JSON.stringify([{ id: suyo.id, email: suyo.email, yaExistia: true }]), a.id);
+      const veces = mw.calls.filter((c) => c.path === `/api/mailboxes/${suyo.id}/password`).length;
+      await call('POST', `/api/portal/altas/${suToken}/buzones`, portal, { buzones: ['info'], correo: 'si' });
+      expect(altaDe(otra.quoteId).fase).toBe('cambiar');
+      expect(mw.calls.filter((c) => c.path === `/api/mailboxes/${suyo.id}/password`).length).toBe(veces);
+    });
+
+    it('alternar direcciones no crea presupuestos sin fin: al llegar al tope lo lleva una persona', async () => {
+      const { quoteId, email, workspaceId } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, 'alternar.es');
+      const enviar = (n: number) => call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana', 'luis'].slice(0, n), correo: 'si', anadir: true });
+      const cuantos = () => negocioAll('SELECT id FROM quotes WHERE workspace_id = ?', workspaceId).length;
+      const antes = cuantos();
+      for (const n of [2, 3, 2, 3, 2, 3]) await enviar(n);
+      expect(cuantos() - antes).toBe(3);
+      expect(altaDe(quoteId).estado).toBe('atencion');
+    });
+
+    it('con las ampliaciones automáticas desactivadas no hay precio ni presupuesto', async () => {
+      const { quoteId, email } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      saveQuoteSettings({ autoQuoteUpgrades: false });
+      const vista = await conDominio(token, 'sinautomatico.es');
+      const r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      saveQuoteSettings({ autoQuoteUpgrades: true });
+      expect(vista.buzonAdicional).toBeNull();
+      expect(r.status).toBe(200);
+      expect(altaDe(quoteId)).toMatchObject({ estado: 'atencion', buzones_quote_id: null });
+    });
+
+    it('uno aceptado y sin pagar no se olvida ni se cambia por otro', async () => {
+      const { quoteId, email } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, 'aceptado.es');
+      const enviar = (buzones: string[]) => call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones, correo: 'si', anadir: true });
+      await enviar(['info', 'ana']);
+      const q = altaDe(quoteId).buzones_quote_id!;
+      negocioRun("UPDATE quotes SET status = 'accepted' WHERE id = ?", q);
+      await enviar(['info', 'ana', 'luis']);
+      expect(altaDe(quoteId).buzones_quote_id).toBe(q);
+      await enviar(['info']);
+      expect(altaDe(quoteId).buzones_quote_id).toBe(q);
+      expect(getQuote(q)!.status).toBe('accepted');
+    });
+
+    it('con dos altas abiertas, el pago va a la que lo pidió, también si el trabajo se repite', async () => {
+      const una = await contratarYCobrar({ conDominio: false, negocio: 'Dos Altas' });
+      const otra = await contratarYCobrar({ conDominio: false, negocio: 'Dos Altas', cliente: { workspaceId: una.workspaceId } });
+      expect(otra.workspaceId).toBe(una.workspaceId);
+      const { alCobrarBuzones } = await import('../src/altaweb');
+      // El orden de la lista no decide: se prueba con las dos.
+      for (const [suya, ajena] of [[una, otra], [otra, una]]) {
+        const nuevo = await call('POST', '/api/quotes', admin, { workspaceId: una.workspaceId, customerName: 'Dos Altas', title: 'Buzón adicional', email: una.email, lines: [{ label: 'Solo correo: buzón al año', qty: 1, unitCents: 1500, period: 'yearly', productId: prod.buzon }] });
+        const quoteId = nuevo.json.quote.id;
+        negocioRun('UPDATE altas_web SET buzones_quote_id = ? WHERE quote_id = ?', quoteId, suya.quoteId);
+        const antes = [altaDe(suya.quoteId).buzones_max, altaDe(ajena.quoteId).buzones_max];
+        await alCobrarBuzones(quoteId, una.workspaceId, 1);
+        negocioRun('UPDATE altas_web SET buzones_quote_id = NULL WHERE quote_id = ?', suya.quoteId);
+        await alCobrarBuzones(quoteId, una.workspaceId, 1);
+        expect([altaDe(suya.quoteId).buzones_max, altaDe(ajena.quoteId).buzones_max]).toEqual([antes[0] + 1, antes[1]]);
+      }
+    });
+
+    it('al cancelar el alta se retira el presupuesto de los buzones', async () => {
+      const { quoteId, email } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, 'cancelada-buzones.es');
+      await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      const a = altaDe(quoteId);
+      const { cancelarAlta } = await import('../src/altaweb');
+      cancelarAlta(a.id);
+      expect(getQuote(a.buzones_quote_id!)!.status).toBe('cancelled');
     });
 
     it('más de los que admite su plan: lo decide una persona y no se crea nada', async () => {

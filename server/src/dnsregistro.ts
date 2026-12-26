@@ -92,9 +92,16 @@ function preguntarA(ip: string, dominio: string, puerto: number): Promise<string
     s.on('message', (m) => {
       if (m.length >= 2 && m.readUInt16BE(0) === id) acabar(leerDelegacion(m, dominio, id));
     });
-    s.connect(puerto, ip, () => {
-      if (!acabado) s.send(pregunta, (e) => e && acabar(null));
-    });
+    // Si `connect` falla, el error llega a esta misma función, y sin conexión `send` lanza.
+    s.connect(puerto, ip, ((err?: Error) => {
+      if (acabado) return;
+      if (err) return acabar(null);
+      try {
+        s.send(pregunta, (e) => e && acabar(null));
+      } catch {
+        acabar(null);
+      }
+    }) as () => void);
   });
 }
 

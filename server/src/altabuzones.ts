@@ -7,10 +7,11 @@
  * correo del dominio no se cambia: a las demás direcciones dejaría de llegarles.
  */
 import { AltaError, AltaRow, actualizarAlta, correoCliente, getAlta, registrarEventoAlta } from './altaweb';
+import { motivoSinPresupuestoAutomatico } from './ampliaciones';
 import { ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
 import { getWorkspace, transaction } from './db';
-import { QuoteRow, cancelQuote, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
+import { AUTO_UPGRADE_ACTOR, QuoteRow, cancelQuote, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
 import { safeParse } from './util';
 
 const CERRADO: readonly QuoteRow['status'][] = ['cancelled', 'rejected', 'expired'];
@@ -29,10 +30,25 @@ function presupuestoAbierto(a: AltaRow): QuoteRow | null {
   return q && !q.paid_at && q.status !== 'draft' && !CERRADO.includes(q.status) ? q : null;
 }
 
+/** ¿Ya tiene un presupuesto que sirve para estos buzones? Uno aceptado no se cambia por otro. */
+function presupuestoQueSirve(a: AltaRow, productId: string, cuantos: number): QuoteRow | null {
+  const q = presupuestoAbierto(a);
+  if (!q || q.status !== 'sent') return q;
+  const linea = safeParse<{ productId?: string; qty?: number }[]>(q.lines, [])[0];
+  return linea?.productId === productId && linea.qty === cuantos ? q : null;
+}
+
+/** Las mismas condiciones que una ampliación del Área de clientes: ajuste activado, al corriente y tope al día. */
+function sePuedePresupuestar(a: AltaRow, productId: string, cuantos: number): boolean {
+  const ws = getWorkspace(a.workspace_id);
+  return !!ws && getQuoteSettings().autoQuoteUpgrades && motivoSinPresupuestoAutomatico(ws, [{ productId, qty: cuantos }]) === null;
+}
+
 /** El precio de un buzón más, del catálogo. null: no se le puede ofrecer y lo acuerda una persona. */
 export function vistaBuzonAdicional(a: AltaRow): { priceCents: number; anual: boolean; max: number } | null {
   const o = oferta(a);
-  return o && { priceCents: o.product.price_cents, anual: o.product.interval === 'yearly', max: o.maxQty };
+  if (!o || (!presupuestoAbierto(a) && !sePuedePresupuestar(a, o.product.id, 1))) return null;
+  return { priceCents: o.product.price_cents, anual: o.product.interval === 'yearly', max: o.maxQty };
 }
 
 export function vistaBuzonesEnEspera(a: AltaRow): { direcciones: string[]; presupuestoUrl: string | null } | null {
@@ -43,25 +59,31 @@ export function vistaBuzonesEnEspera(a: AltaRow): { direcciones: string[]; presu
 }
 
 /** ¿Se pueden ofrecer estos buzones de más con su precio? */
-export const sePuedenOfrecer = (a: AltaRow, cuantos: number): boolean => (oferta(a)?.maxQty ?? 0) >= cuantos;
+export function sePuedenOfrecer(a: AltaRow, cuantos: number): boolean {
+  const o = oferta(a);
+  return !!o && o.maxQty >= cuantos && (presupuestoQueSirve(a, o.product.id, cuantos) !== null || sePuedePresupuestar(a, o.product.id, cuantos));
+}
 
-/** El presupuesto anterior deja de valer: pagado después, daría unos buzones que ya no ha pedido. */
-export function retirarPresupuestoBuzones(a: AltaRow): void {
+/**
+ * El presupuesto anterior deja de valer: pagado después, daría unos buzones que ya no ha pedido. Uno aceptado sin
+ * pagar ya no se puede retirar: devuelve `false` y el alta lo sigue recordando, para no crear otro.
+ */
+export function retirarPresupuestoBuzones(a: AltaRow): boolean {
   const q = presupuestoAbierto(a);
-  if (q && q.status === 'sent') cancelQuote(q, 'sistema');
+  if (!q) return true;
+  if (q.status !== 'sent') return false;
+  cancelQuote(q, 'sistema');
+  return true;
 }
 
 /** Presupuesto de los buzones que faltan, enviado al cliente. El mismo si vuelve a pedir los mismos. */
 export async function presupuestarBuzones(a: AltaRow): Promise<string | null> {
   const cuantos = buzonesEnEspera(a).length;
   const o = oferta(a);
-  if (cuantos === 0 || !o || o.maxQty < cuantos) throw new AltaError(409, 'buzones_sin_oferta', 'No se pueden añadir esos buzones desde aquí. Te escribiremos para acordarlo.');
-  const abierto = presupuestoAbierto(a);
-  if (abierto) {
-    const linea = safeParse<{ productId?: string; qty?: number }[]>(abierto.lines, [])[0];
-    if (abierto.status !== 'sent' || (linea?.productId === o.product.id && linea.qty === cuantos)) return quotePublicUrl(abierto);
-    retirarPresupuestoBuzones(a);
-  }
+  if (cuantos === 0 || !o || !sePuedenOfrecer(a, cuantos)) throw new AltaError(409, 'buzones_sin_oferta', 'No se pueden añadir esos buzones desde aquí. Te escribiremos para acordarlo.');
+  const elMismo = presupuestoQueSirve(a, o.product.id, cuantos);
+  if (elMismo) return quotePublicUrl(elMismo);
+  retirarPresupuestoBuzones(a);
   const ws = getWorkspace(a.workspace_id)!;
   const q = transaction(() => {
     const nuevo = createQuote(
@@ -78,7 +100,8 @@ export async function presupuestarBuzones(a: AltaRow): Promise<string | null> {
         terms: getQuoteSettings().defaultTerms,
         recurringStart: 'on_payment',
       },
-      'sistema',
+      // Cuenta para el tope de presupuestos automáticos de la cuenta.
+      AUTO_UPGRADE_ACTOR,
     );
     actualizarAlta(a.id, { buzones_quote_id: nuevo.id });
     registrarEventoAlta(a.id, 'buzones_presupuesto', `El cliente solicita ${cuantos === 1 ? 'un buzón más' : `${cuantos} buzones más`}: enviado su presupuesto.`);

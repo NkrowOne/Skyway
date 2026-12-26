@@ -63,6 +63,20 @@ describe('la consulta', () => {
     expect((await servidoresEnRegistro('Ejemplo.es.', await registro(REFERIDA)))?.sort()).toEqual(NUEVOS);
   });
 
+  it('si la red falla al conectar, null, y no detiene el proceso', async () => {
+    const puerto = await registro(REFERIDA);
+    const sueltos: unknown[] = [];
+    const anotar = (e: unknown) => void sueltos.push(e);
+    process.on('uncaughtException', anotar);
+    vi.spyOn(dgram.Socket.prototype, 'connect').mockImplementation(function (this: dgram.Socket, _p: number, _ip?: unknown, cb?: unknown) {
+      setImmediate(() => (cb as (e: Error) => void)(new Error('connect ENETUNREACH')));
+    } as never);
+    expect(await servidoresEnRegistro('ejemplo.es', puerto)).toBeNull();
+    await new Promise((ok) => setTimeout(ok, 50));
+    process.off('uncaughtException', anotar);
+    expect(sueltos).toEqual([]);
+  });
+
   it('sin respuesta, o con un nombre que no vale, null', async () => {
     const puerto = await registro(null);
     expect(await servidoresEnRegistro('ejemplo.es', puerto)).toBeNull();
