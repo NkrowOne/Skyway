@@ -159,7 +159,7 @@ export async function avisarContrasenas(now: number): Promise<void> {
         heading: una ? 'Tu buzón ya tiene contraseña' : 'Tus buzones ya tienen contraseña',
         paragraphs: [
           `Se ha creado la contraseña de ${direcciones}.`,
-          '**Si no has sido tú ni nadie de tu equipo**, cámbiala en el Área de clientes y responde a este correo.',
+          '**Si no la has creado tú ni nadie de tu equipo**, cámbiala en el Área de clientes y responde a este correo.',
         ],
         action: area ? { label: 'Gestionar mi correo', url: `${area}/clientes/correo` } : undefined,
       },

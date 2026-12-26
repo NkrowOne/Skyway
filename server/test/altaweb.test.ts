@@ -691,7 +691,7 @@ describe('página del dominio (portal)', () => {
       await altasTick(Date.now() + 6 * 60_000);
       await altasTick(Date.now() + 12 * 60_000);
       expect(avisos()).toHaveLength(1);
-      expect(avisos()[0]!.html).toContain('Si no has sido tú ni nadie de tu equipo');
+      expect(avisos()[0]!.html).toContain('Si no la has creado tú ni nadie de tu equipo');
       expect(avisos()[0]!.html).toContain('/clientes/correo');
       expect(avisos()[0]!.html).not.toContain(BUENA);
     });
