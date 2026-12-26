@@ -704,6 +704,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     - `POST …/correo-fuera` (`{}`), con `puedeDejarCorreo`: prefiere seguir en su proveedor.
       La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
       después. En «Solo correo» no se ofrece.
+    - `dominioSinRegistrar`: el registro de su terminación dice que ese dominio no existe (mal
+      escrito o recién comprado). Se le avisa y puede continuar; si no se ha podido saber, `false`.
     - `activarCorreo`: `null` hasta que están creados todos sus buzones (y si deja el correo en
       su proveedor), o `{ buzones: [{ email, estado }], correoWeb }`. `estado` es `pendiente` (falta
       la contraseña), `creada` (la ha creado aquí) o `suya` (un buzón que ya utilizaba). `correoWeb`

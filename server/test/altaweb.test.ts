@@ -27,6 +27,7 @@ const reg = vi.hoisted(() => ({
   ocupados: new Set<string>(),
   compras: [] as { dominio: string; maxCents: number }[],
   caido: false,
+  sinRegistrador: false,
   codigo: null as string | null,
   motivoCodigo: 'ok' as string,
 }));
@@ -34,7 +35,7 @@ vi.mock('../src/registrador', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/registrador')>();
   return {
     ...real,
-    registradorConfigurado: () => true,
+    registradorConfigurado: () => !reg.sinRegistrador,
     topeDominioCents: () => 1500,
     comprobarDominios: async (dominios: string[]) =>
       dominios.map((d) => ({
@@ -563,6 +564,28 @@ describe('página del dominio (portal)', () => {
     expect(['publicando', 'hecho']).toContain(a.estado);
   });
 
+  it('un dominio que no existe se acepta y se dice, por si está mal escrito; al aparecer, deja de decirse', async () => {
+    const { email } = await contratarYCobrar({ conDominio: false, negocio: 'Mi Kiosco' });
+    const token = tokenDe(email);
+    mw.requireOwnership = true;
+    mw.dnsDelDominio.set('mikiosko.net', {});
+    const alta = async () => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
+    try {
+      expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'mikiosko.net' })).json.alta).toMatchObject({ estado: 'esperando_dns', dominioSinRegistrar: true });
+      // Si no se ha podido saber, no se dice.
+      suDns.sinRespuesta = true;
+      await altasTick(Date.now() + 20 * 60_000);
+      expect((await alta()).dominioSinRegistrar).toBe(false);
+      suDns.sinRespuesta = false;
+      suDns.ns = ['ns1.ejemplo.net'];
+      await altasTick(Date.now() + 40 * 60_000);
+      expect((await alta()).dominioSinRegistrar).toBe(false);
+    } finally {
+      mw.requireOwnership = false;
+      Object.assign(suDns, { ns: [], sinRespuesta: false });
+    }
+  });
+
   it('dominio propio: el MX no se da hasta que los buzones existen, y solo entonces se activa el correo', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Mi Tienda' });
     const token = tokenDe(email);
@@ -736,7 +759,7 @@ describe('página del dominio (portal)', () => {
     it('copia sus registros, no toca el correo al cambiarlos y lo pasa solo cuando él lo pide', async () => {
       const d = 'floristeriasol.net';
       const x = await preparar(d, 'Floristería Sol');
-      expect(x.vista).toMatchObject({ proveedor: 'ionos', maquetaUrl: 'https://panaderia-ruiz.propuestas.example.com', servidores: { nameServers: [], activos: false } });
+      expect(x.vista).toMatchObject({ proveedor: 'ionos', dominioSinRegistrar: false, maquetaUrl: 'https://panaderia-ruiz.propuestas.example.com', servidores: { nameServers: [], activos: false } });
 
       const r = await x.enviar('servidores');
       expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -1129,6 +1152,21 @@ describe('sin dominio: nombres propuestos antes de pagar', () => {
     expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'nuevo', dominio: null, dominio_pedido: null });
     expect((await call('GET', url, portal)).json.alta).toMatchObject({ puedeElegir: true, nombrePerdido: 'cristaleriamar.es' });
     expect(correosA(email).some((c) => c.subject.includes('Elige otro dominio'))).toBe(true);
+  });
+
+  it('sin registrador o sin producto se le dice que le escribiremos, y la administración lo sabe una sola vez', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Relojería Sanz' });
+    const url = `/api/portal/altas/${tokenDe(email)}`;
+    const avisos = () => negocioAll<{ message: string }>("SELECT message FROM alerts WHERE dedupe_key = ?", `alta_web_registrador:${altaDe(quoteId).id}`);
+    reg.sinRegistrador = true;
+    for (let i = 0; i < 2; i++) {
+      const r = await call('POST', `${url}/comprobar`, portal, { nombre: 'relojeriasanz' });
+      expect([r.status, r.json.code]).toEqual([503, 'registrador_no_configurado']);
+    }
+    reg.sinRegistrador = false;
+    expect(avisos()).toHaveLength(1);
+    expect(avisos()[0].message).toContain('relojeriasanz.es');
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'pendiente' });
   });
 
   it('sin pagar, vuelve a la primera pregunta: nunca queda un dominio sin cobrar por elegir', async () => {

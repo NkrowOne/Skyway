@@ -51,7 +51,7 @@ import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { faltaContrasena, vistaActivarCorreo } from './altaactivar';
 import { buzonesEnEspera, presupuestarBuzones, retirarPresupuestoBuzones, sePuedenOfrecer, vistaBuzonAdicional, vistaBuzonesEnEspera } from './altabuzones';
 import { comprobarServidores, dejarCorreoFuera, esperaServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, retirarZonasSinUsar, servidoresActivos, vistaServidores } from './altaservidores';
-import { ProveedorDns, proveedorDe, servidoresActuales } from './dnspropio';
+import { ProveedorDns, leerServidores, proveedorDe } from './dnspropio';
 import { maquetas, urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
 import { createHash, randomBytes } from 'node:crypto';
@@ -282,6 +282,8 @@ interface EstadoDns {
   sinRespuesta?: boolean;
   /** La empresa en la que se cambia hoy su DNS, para darle sus pasos; null = no se conoce. */
   proveedor?: ProveedorDns | null;
+  /** El registro dice que ese dominio no existe: está mal escrito o acaba de comprarlo. */
+  sinRegistrar?: true;
 }
 
 /** Error con código estable para las rutas (`{ error, code }`). */
@@ -971,6 +973,23 @@ function avisarRetraso(a: AltaRow, motivo: string): void {
   });
 }
 
+/** Quiere un dominio nuevo y hoy no se le puede ofrecer: se le dice que le escribirá una persona. Se avisa una vez por alta. */
+function avisarSinRegistrador(a: AltaRow, motivo: string): void {
+  if (negocioGet("SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'sin_registrador' LIMIT 1", a.id)) return;
+  evento(a.id, 'sin_registrador', `Avisada la administración: ${motivo}`);
+  void notifyAdmin({
+    subject: `Alta de ${a.negocio}: no se puede ofrecer un dominio nuevo`,
+    label: 'Alta web',
+    preheader: 'El cliente quiere un dominio y espera una respuesta.',
+    heading: 'Un cliente quiere un dominio nuevo',
+    paragraphs: ['La página del alta no le ha podido ofrecer uno y le ha dicho que le escribirá una persona del equipo. Corrige el motivo y escríbele.'],
+    details: detallesAviso(a, motivo),
+    workspaceId: a.workspace_id,
+    type: 'alta_web',
+    dedupeKey: `alta_web_registrador:${a.id}`,
+  });
+}
+
 function cerrarRetraso(altaId: string): void {
   actualizar(altaId, { retraso_avisado_at: null });
   resolveAlertsByDedupe(claveRetraso(altaId));
@@ -1514,8 +1533,8 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
     }
   }
   const corregirDesde = registros.some((r) => r.aviso) ? (estadoDnsDe(a)?.corregirDesde ?? Date.now()) : undefined;
-  const proveedor = a.modo === 'propio' ? proveedorDe(await servidoresActuales(dominio)) : null;
-  const estado: EstadoDns = { proveedor, web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
+  const actuales = a.modo === 'propio' ? await leerServidores(dominio) : null;
+  const estado: EstadoDns = { proveedor: proveedorDe(actuales ?? []), ...(actuales?.length === 0 ? { sinRegistrar: true as const } : {}), web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
   actualizar(a.id, { estado_dns: JSON.stringify(estado) });
   return estado;
 }
@@ -1988,7 +2007,10 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   const ext = extensionDe(dominio);
   // Se pagó el precio de esa terminación: otra costaría distinto (Legal, 22-12-2026).
   if (a.extension && ext !== a.extension) throw new AltaError(400, 'otra_extension', `Has contratado un dominio .${a.extension}. Escribe un nombre terminado en .${a.extension}.`);
-  if (!ext || !registradorConfigurado(ext)) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtalo más tarde.');
+  if (!ext || !registradorConfigurado(ext)) {
+    avisarSinRegistrador(a, `El cliente busca ${dominio} y no hay un registrador configurado para esa terminación.`);
+    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Te escribiremos en breve.');
+  }
   const [d] = await comprobarDominios([dominio]);
   // «No se sabe» no es «no está libre».
   if (!d || (!d.libre && d.motivo === 'error')) throw new RegistradorError('No se ha podido comprobar el nombre.', 'red', true);
@@ -2472,7 +2494,10 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
     throw new AltaError(400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
   }
   const producto = productoDominio(productos, extension);
-  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
+  if (!producto) {
+    avisarSinRegistrador(a, `El cliente solicita ${pedido ?? 'un dominio nuevo'} y el catálogo no tiene un producto activo con el que cobrarlo.`);
+    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
+  }
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   // Reserva atómica, como al elegir un nombre: dos pulsaciones no crean dos presupuestos.
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
@@ -2604,6 +2629,8 @@ export function vistaPortal(fila: AltaRow) {
     registros: a.modo === 'propio' && !servidoresActivos(a) ? (dns?.registros ?? []) : [],
     /** La empresa en la que se cambia su DNS, para enseñarle los pasos. */
     proveedor: a.modo === 'propio' ? (dns?.proveedor ?? null) : null,
+    /** El dominio que ha escrito no existe todavía: se le dice, por si es un error, y puede continuar. */
+    dominioSinRegistrar: a.modo === 'propio' && a.fase === 'preparar' && !servidoresActivos(a) && dns?.sinRegistrar === true,
     /** La otra vía: cambiar los servidores DNS. null = no se ofrece. */
     servidores: vistaServidores(a, dns?.proveedor ?? null),
     /** Cobrada y en preparación: la estamos revisando antes de publicarla. */
