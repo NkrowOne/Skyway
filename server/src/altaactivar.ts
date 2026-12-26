@@ -101,6 +101,7 @@ export async function crearContrasena(a: AltaRow, email: string, contrasena: str
     registrarEventoAlta(a.id, pedida(b.id), `Creando la contraseña de ${b.enMailway.email}.`);
     await setMailboxPassword(b.id, contrasena);
     registrarEventoAlta(a.id, suceso(b.id), `El cliente ha creado la contraseña de ${b.enMailway.email}.`);
+    marcarBuzonEnUso(b.id, true);
   } catch (err) {
     if (err instanceof AltaError) throw err;
     if (err instanceof MailwayError && err.status === 400) {
@@ -135,7 +136,8 @@ export async function enlaceDispositivos(a: AltaRow, email: string): Promise<str
 /** Quien tiene varios buzones crea sus contraseñas seguidas: se espera un poco para enviarle un solo correo. */
 const AVISO_ESPERA_MS = 5 * 60_000;
 const AVISO_CADUCA_MS = 24 * 3_600_000;
-const avisada = (buzonId: string): string => `contrasena_avisada:${buzonId}`;
+/** Con su propia marca cada uno: el aviso de una solicitada no quita el de la que se crea después. */
+const avisada = (buzonId: string, creada: boolean): string => `contrasena_${creada ? 'avisada' : 'pedida_avisada'}:${buzonId}`;
 
 /**
  * El enlace del alta basta para crear la contraseña: el titular tiene que saber que se ha creado, por si no ha sido
@@ -145,7 +147,9 @@ export async function avisarContrasenas(now: number): Promise<void> {
   const porAvisar = negocioAll<{ id: string; ultima: number }>(
     `SELECT e.alta_id AS id, MAX(e.created_at) AS ultima FROM altas_web_eventos e
       WHERE (e.tipo LIKE 'contrasena:%' OR e.tipo LIKE 'contrasena_pedida:%') AND e.created_at > ?
-        AND NOT EXISTS (SELECT 1 FROM altas_web_eventos v WHERE v.alta_id = e.alta_id AND v.tipo = 'contrasena_avisada:' || substr(e.tipo, instr(e.tipo, ':') + 1))
+        AND NOT EXISTS (
+          SELECT 1 FROM altas_web_eventos v WHERE v.alta_id = e.alta_id
+            AND v.tipo IN ('contrasena_avisada:' || substr(e.tipo, instr(e.tipo, ':') + 1), CASE WHEN e.tipo LIKE 'contrasena_pedida:%' THEN 'contrasena_pedida_avisada:' || substr(e.tipo, instr(e.tipo, ':') + 1) END))
       GROUP BY e.alta_id HAVING ultima <= ?`,
     now - AVISO_CADUCA_MS,
     now - AVISO_ESPERA_MS,
@@ -154,7 +158,7 @@ export async function avisarContrasenas(now: number): Promise<void> {
     const a = getAlta(id);
     if (!a) continue;
     const hechos = new Set(negocioAll<{ tipo: string }>("SELECT tipo FROM altas_web_eventos WHERE alta_id = ? AND tipo LIKE 'contrasena%'", id).map((e) => e.tipo));
-    const buzones = buzonesCreados(a).filter((b) => (hechos.has(suceso(b.id)) || hechos.has(pedida(b.id))) && !hechos.has(avisada(b.id)));
+    const buzones = buzonesCreados(a).filter((b) => (hechos.has(suceso(b.id)) || (hechos.has(pedida(b.id)) && !hechos.has(avisada(b.id, false)))) && !hechos.has(avisada(b.id, true)));
     if (buzones.length === 0) continue;
     const una = buzones.length === 1;
     const direcciones = buzones.map((b) => b.email).join(', ');
@@ -176,6 +180,6 @@ export async function avisarContrasenas(now: number): Promise<void> {
       },
       `contrasena-creada:${ultima}`,
     );
-    if (enviado) for (const b of buzones) registrarEventoAlta(id, avisada(b.id), `Avisado de que se ha ${hechos.has(suceso(b.id)) ? 'creado' : 'solicitado'} la contraseña de ${b.email}.`);
+    if (enviado) for (const b of buzones) registrarEventoAlta(id, avisada(b.id, hechos.has(suceso(b.id))), `Avisado de que se ha ${hechos.has(suceso(b.id)) ? 'creado' : 'solicitado'} la contraseña de ${b.email}.`);
   }
 }
