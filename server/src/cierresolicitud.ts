@@ -8,7 +8,7 @@
  * está en la base (`requests.cierre`).
  */
 import { canSendMail, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
-import { negocioAll, negocioRun } from './db';
+import { negocioAll, negocioGet, negocioRun } from './db';
 
 const MIN_MS = 60_000;
 /** Margen para corregir un estado marcado por error. */
@@ -18,6 +18,12 @@ const RESPUESTA_RECIENTE_MS = 24 * 60 * MIN_MS;
 const CADUCA_MS = 48 * 60 * MIN_MS;
 const POR_PASADA = 20;
 
+/** Las solicitudes cuyo cliente recibe el aviso al resolverlas. */
+const CON_AVISO = "source = 'portal' AND kind <> 'quote' AND workspace_id IS NOT NULL AND json_extract(meta, '$.gestionPortal') IS NULL";
+
+/** Marcarla como resuelta escribe al cliente: con un token necesita la aprobación de una persona (`routes/requests.ts`). */
+export const avisaAlResolver = (requestId: string): boolean => !!negocioGet(`SELECT 1 FROM requests WHERE id = ? AND status <> 'done' AND ${CON_AVISO}`, requestId);
+
 /**
  * Tras un cambio de estado. Un presupuesto y la baja de un servicio tienen sus
  * propios correos, y quien escribe desde el formulario no tiene un Área que mirar.
@@ -26,8 +32,7 @@ export function pedirCierre(requestId: string, ahora = Date.now()): void {
   negocioRun("UPDATE requests SET cierre = NULL, cierre_at = NULL WHERE id = ? AND status <> 'done' AND cierre = 'pendiente'", requestId);
   negocioRun(
     `UPDATE requests SET cierre = 'pendiente', cierre_at = ?
-      WHERE id = ? AND status = 'done' AND cierre IS NULL AND source = 'portal' AND kind <> 'quote'
-        AND workspace_id IS NOT NULL AND json_extract(meta, '$.gestionPortal') IS NULL
+      WHERE id = ? AND status = 'done' AND cierre IS NULL AND ${CON_AVISO}
         AND COALESCE(respondida_at, 0) < ?`,
     ahora,
     requestId,

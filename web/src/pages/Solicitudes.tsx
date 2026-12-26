@@ -7,6 +7,7 @@ import { coincide } from '../busqueda';
 import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorFiltro, SelectorOrden, useBusqueda, useOrden } from '../components/listas';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import {
+  CambiosTienda,
   QuoteAdmin,
   REQUEST_KIND_LABEL,
   REQUEST_CANAL_LABEL,
@@ -25,7 +26,7 @@ import {
 import { useMediaQuery } from '../hooks';
 import { productosDeSolicitud } from '../lanzamiento';
 import { Columna, ordenarPor } from '../orden';
-import { cx, timeAgo } from '../utils';
+import { cx, fmtMoney, fmtNum, timeAgo } from '../utils';
 
 const ESTADOS: RequestStatus[] = ['new', 'in_progress', 'done', 'archived'];
 const TIPOS: RequestKind[] = ['quote', 'change', 'support', 'other'];
@@ -226,7 +227,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ['request', id],
-    queryFn: () => api.get<{ request: RequestRow }>(`/requests/${id}`),
+    queryFn: () => api.get<{ request: RequestRow; tienda?: CambiosTienda | null }>(`/requests/${id}`),
     placeholderData: fila ? { request: fila } : undefined,
   });
   const r = q.data?.request;
@@ -242,11 +243,11 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   };
 
   const patch = useMutation({
-    mutationFn: (body: { status?: RequestStatus; notes?: string }) => api.patch<{ request: RequestRow }>(`/requests/${id}`, body),
+    mutationFn: (body: { status?: RequestStatus; notes?: string; tiendaCambios?: number }) => api.patch<{ request: RequestRow }>(`/requests/${id}`, body),
     onSuccess: (res, body) => {
-      if (res?.request) queryClient.setQueryData(['request', id], res);
+      if (res?.request) queryClient.setQueryData(['request', id], (antes: object | undefined) => ({ ...antes, ...res }));
       refrescar();
-      toast(body.notes !== undefined ? 'Notas guardadas' : 'Estado actualizado', 'ok');
+      toast(body.notes !== undefined ? 'Notas guardadas' : body.tiendaCambios !== undefined ? 'Número de cambios corregido' : 'Estado actualizado', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -310,7 +311,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   // Los productos pedidos (`meta.items`) tienen su propio bloque: como texto serían JSON crudo.
   const pedidos = productosDeSolicitud(r.meta);
   const meta = Object.entries(r.meta ?? {}).filter(
-    ([k, v]) => !(k === 'items' && pedidos.length > 0) && k !== 'canal' && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
+    ([k, v]) => !(k === 'items' && pedidos.length > 0) && k !== 'canal' && k !== 'tienda' && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
   );
 
   return (
@@ -389,6 +390,8 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <p className="eyebrow mb-1.5 text-subtle">Mensaje</p>
           <p className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface2/40 px-3 py-2.5 text-sm leading-6 text-txt">{r.message}</p>
         </div>
+
+        {q.data?.tienda && <CambiosDeTienda t={q.data.tienda} onCorregir={(n) => patch.mutate({ tiendaCambios: n })} guardando={patch.isPending && patch.variables?.tiendaCambios !== undefined} />}
 
         {pedidos.length > 0 && (
           <div>
@@ -471,6 +474,49 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
         loading={borrar.isPending}
       />
     </section>
+  );
+}
+
+function CambiosDeTienda({ t, onCorregir, guardando }: { t: CambiosTienda; onCorregir: (n: number) => void; guardando: boolean }) {
+  const [valor, setValor] = useState(String(t.cambios));
+  useEffect(() => setValor(String(t.cambios)), [t.cambios]);
+  const n = Number(valor);
+  const valido = /^\d+$/.test(valor) && n <= 500;
+  return (
+    <div>
+      <p className="eyebrow mb-1.5 text-subtle">Gestión de tienda</p>
+      <dl className="divide-y divide-line rounded-lg border border-line text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+          <dt>Cambios de esta solicitud</dt>
+          <dd className="flex items-center gap-2">
+            {t.cargo ? (
+              <span className="tnum">{fmtNum(t.cambios)}</span>
+            ) : (
+              <>
+                <input className="input w-20 tnum" inputMode="numeric" aria-label="Cambios de esta solicitud" value={valor} onChange={(e) => setValor(e.target.value)} />
+                <Button size="sm" variant="secondary" onClick={() => onCorregir(n)} loading={guardando} disabled={!valido || n === t.cambios}>
+                  Corregir
+                </Button>
+              </>
+            )}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3 px-3 py-2">
+          <dt>Usados en su mes</dt>
+          <dd className="tnum">
+            {fmtNum(t.usadosMes)} de {fmtNum(t.incluidosMes)}
+          </dd>
+        </div>
+        {t.aceptados > 0 && (
+          <div className="flex flex-wrap justify-between gap-x-3 px-3 py-2">
+            <dt>{t.cargo === 'facturado' ? 'Adicionales facturados' : t.cargo ? 'Adicionales en su próxima factura' : 'Adicionales que se cobran al resolverla'}</dt>
+            <dd className="tnum">
+              {fmtNum(t.cobro)} × {fmtMoney(t.extraCents)} = {fmtMoney(t.cobro * t.extraCents)} + IVA
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
   );
 }
 
