@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { WhatsappError, mensajesDe } from '../whatsapp';
+import { borrarArchivo, conArchivos, leerArchivo } from '../whatsapparchivos';
 import {
   CLAVES_PLANTILLA,
   MONTONES,
@@ -36,6 +37,15 @@ function parse<S extends z.ZodTypeAny>(schema: S, valor: unknown): z.infer<S> {
   return r.data;
 }
 
+/** El tramo que pide el reproductor para avanzar en un audio. `null`: entero (sin cabecera, o con una que no se admite). */
+function leerTramo(cabecera: string | undefined, total: number): { desde: number; hasta: number } | 'fuera' | null {
+  const m = /^bytes=(\d{0,15})-(\d{0,15})$/.exec(cabecera ?? '');
+  if (!m || (!m[1] && !m[2])) return null;
+  const desde = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]));
+  const hasta = m[1] && m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+  return desde < total && desde <= hasta ? { desde, hasta } : 'fuera';
+}
+
 const buscar = z.string().trim().max(100).optional();
 const conversacion = (id: string, detail?: string) => ({ type: 'whatsapp_conversacion', id, ...(detail ? { detail } : {}) });
 
@@ -55,7 +65,7 @@ export async function whatsappBandejaRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/whatsapp/bandeja', async (req) => listaBandeja(parse(z.object({ monton: z.enum(MONTONES).optional(), buscar, etiqueta: z.string().trim().max(30).optional() }), req.query)));
 
-  app.get<{ Params: { id: string } }>('/api/whatsapp/bandeja/:id', async (req) => ({ ...detalleBandeja(req.params.id), mensajes: mensajesDe(req.params.id) }));
+  app.get<{ Params: { id: string } }>('/api/whatsapp/bandeja/:id', async (req) => ({ ...detalleBandeja(req.params.id), mensajes: conArchivos(req.params.id, mensajesDe(req.params.id)) }));
 
   app.get<{ Params: { id: string } }>('/api/whatsapp/bandeja/:id/ficha', async (req) => fichaBandeja(req.params.id));
 
@@ -93,6 +103,29 @@ export async function whatsappBandejaRoutes(app: FastifyInstance): Promise<void>
   app.delete<{ Params: { id: string; notaId: string } }>('/api/whatsapp/bandeja/:id/notas/:notaId', async (req) => {
     borrarNota(req.params.id, req.params.notaId);
     audit(req, 'whatsapp_nota_eliminada', conversacion(req.params.id));
+    return { ok: true };
+  });
+
+  // ---- imágenes, stickers y audios ----
+  // Con el tipo que comprobó el servidor, para verlos en la conversación y sin que abran nada más.
+  app.get<{ Params: { id: string; archivo: string } }>('/api/whatsapp/bandeja/:id/archivos/:archivo', async (req, reply) => {
+    const { tipo, datos } = await leerArchivo(req.params.id, req.params.archivo);
+    reply
+      .header('content-security-policy', "default-src 'none'")
+      .header('cross-origin-resource-policy', 'same-origin')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', 'inline')
+      .header('accept-ranges', 'bytes')
+      .type(tipo);
+    const tramo = leerTramo(req.headers.range, datos.length);
+    if (tramo === null) return reply.send(datos);
+    if (tramo === 'fuera') return reply.code(416).header('content-range', `bytes */${datos.length}`).send();
+    return reply.code(206).header('content-range', `bytes ${tramo.desde}-${tramo.hasta}/${datos.length}`).send(datos.subarray(tramo.desde, tramo.hasta + 1));
+  });
+
+  app.delete<{ Params: { id: string; archivo: string } }>('/api/whatsapp/bandeja/:id/archivos/:archivo', async (req) => {
+    borrarArchivo(req.params.id, req.params.archivo);
+    audit(req, 'whatsapp_archivo_eliminado', conversacion(req.params.id));
     return { ok: true };
   });
 

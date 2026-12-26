@@ -318,6 +318,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
   nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el
   recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal.
+  Los archivos que llegan (`whatsapparchivos.ts`) se admiten por su contenido, caducan a los 30 días y
+  nunca van a la IA: un formato, un servidor de Meta o un tope nuevo pasa por Ciberseguridad.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios

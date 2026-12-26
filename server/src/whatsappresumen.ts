@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { negocioGet } from './db';
 import { ConversacionRow, usarIa } from './whatsapp';
+import { descargarArchivos, purgarArchivos } from './whatsapparchivos';
 import { TEMAS, bandejaTick, guardarResumen, pendientesDeResumen } from './whatsappbandeja';
 import { retirarDatos } from './whatsappprivacidad';
 import { historialDe } from './whatsappservicios';
@@ -69,12 +70,14 @@ async function resumenesTick(ahora: number): Promise<void> {
 
 let enCurso = false;
 
-/** Recordatorios, cierres y resúmenes. Nunca lanza ni se solapa. */
+/** Recordatorios, cierres, resúmenes y archivos. Nunca lanza ni se solapa. */
 export async function bandejaWhatsappTick(ahora = Date.now()): Promise<void> {
   if (enCurso) return;
   enCurso = true;
   try {
     bandejaTick(ahora);
+    purgarArchivos(ahora);
+    void descargarArchivos();
     await resumenesTick(ahora);
   } catch {
     /* aislado: el resto del ciclo sigue */
