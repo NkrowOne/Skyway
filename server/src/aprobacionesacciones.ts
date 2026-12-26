@@ -11,6 +11,8 @@ import { z } from 'zod';
 import type { FichaAprobacion, Preparada } from './aprobaciones';
 import { AprobacionError } from './aprobaciones';
 import { PRECIO_ADICIONAL_CENTS, vistaDeProyecto } from './asistente';
+import { avisaAlResolver } from './cierresolicitud';
+import { cambiosDeSolicitud } from './gestiontienda';
 import { nombreFactura } from './avisoprecios';
 import { avisoSinRecibir } from './avisosimpago';
 import { fechaCorreo } from './brandmail';
@@ -694,6 +696,32 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
         datos: [fila('Dominio que se da de baja', cambio.from_domain), fila('Dominio nuevo', cambio.to_domain), fila('Cambio', cambio.id), ...filasDeProyecto(project)],
       },
       peticion: { method: 'POST', url: `/api/projects/${seg(project.id)}/domain-migrations/${seg(cambio.id)}/retire`, body: { confirm: cambio.from_domain } },
+    };
+  }),
+
+  resolver_solicitud: accion('marcar una solicitud como resuelta', z.object({ requestId: id }).strict(), (d) => {
+    const r = getRequest(d.requestId);
+    if (!r) throw no(404, 'not_found', 'La solicitud no existe.');
+    if (r.status === 'done') throw no(409, 'no_changes', 'La solicitud ya está resuelta.');
+    if (!avisaAlResolver(r.id)) throw no(409, 'approval_not_needed', 'Esta solicitud no envía ningún aviso al resolverla: no necesita aprobación.');
+    const t = cambiosDeSolicitud(r.id);
+    const cobro = t && !t.cargo && t.cobro > 0 ? `${t.cobro} ${t.cobro === 1 ? 'cambio adicional' : 'cambios adicionales'} de su tienda, ${eur(t.cobro * t.extraCents)} sin IVA` : '';
+    return {
+      ficha: {
+        titulo: `Marcar como resuelta la solicitud de ${r.name || r.company || r.email}`,
+        efecto: `La solicitud pasa a «Resuelta» y el cliente recibe un correo que lo dice.${cobro ? ' Los cambios adicionales pasan a su próxima factura.' : ''}`,
+        afecta: `Lo recibe ${r.email}.`,
+        coste: cobro ? `Para el cliente: ${cobro}, que aceptó al enviarla.` : 'Sin coste.',
+        deshacer: 'Durante 10 minutos: si la solicitud vuelve a «En curso», el correo no se envía. Después, no.',
+        datos: [
+          fila('Solicitud', [r.numero ?? r.id, `recibida el ${fechaCorreo(r.createdAt)}`].join(' · ')),
+          fila('Cuenta', r.workspaceId ? senasDeCuenta(cuentaDe(r.workspaceId)) : 'Ninguna'),
+          fila('Asunto', r.subject || 'Sin asunto'),
+          fila('Mensaje', r.message.slice(0, 500) || 'Sin mensaje'),
+          ...(cobro ? [fila('Se cobra', cobro)] : []),
+        ],
+      },
+      peticion: { method: 'PATCH', url: `/api/requests/${seg(r.id)}`, body: { status: 'done' } },
     };
   }),
 

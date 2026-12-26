@@ -282,7 +282,7 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. Si su factura no puede recoger el cobro, no se registra: `409 invoice_void` (anulada) o `409 nothing_due` (compensada entera por su rectificativa). |
 | `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. Aceptado, se rotula «Presupuesto aceptado» y empieza por «Aceptación»: quién, cuándo, desde dónde y las versiones de los documentos legales, sin el NIF de quien acepta; si lo registra la administración, dice que lo registró Nubimio. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
-| `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
+| `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado, notas o el número de cambios de una tienda, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
 | `POST /api/clients/onboard` | Alta en un paso (ver abajo). |
 | `GET /api/launch/options` | Productos, planes, planes de correo y valores por defecto para «Lanzar cliente». |
@@ -407,7 +407,29 @@ con `meta.vistaPrevia` y de ahí salen dos cosas:
   o del total) y `503 imagenes_ocupado` (`Retry-After`).
 
 El cambio que solicita un cliente desde su Área (`kind: change`, con cuenta) recibe el
-mismo permiso, con los mismos topes y plazos.
+mismo permiso, con los mismos topes y plazos. Con «Gestión de tienda» en vigor
+(`gestiontienda.ts`), una solicitud de productos admite 20 imágenes y 40 MB:
+`imagenes.maximo` dice cuántas. La web la solicita con `meta.tienda` y Skyway solo la
+acepta tras comprobar la cuota; su presupuesto nace sin líneas, como incluida.
+
+#### Cambios de una tienda
+
+«Gestión de tienda» incluye 30 cambios al mes por cuota (`CAMBIOS_MES`): productos nuevos,
+precios, retiradas, promociones u ofertas. Un cambio es una línea del mensaje. El precio de
+cada uno de más es el del producto de pago único a la venta con el servicio «Gestión de
+tienda»; sin él no se admiten de más.
+
+- **Al enviarla.** Si supera los que quedan, la web manda `store: { extra, extraCents }` con lo
+  que el cliente ha aceptado. Si no coincide con lo que cuenta Skyway, `409 store_extra`
+  (con `extra` y `changes`) y no se registra; sin precio en el catálogo, `409 store_no_price`.
+- **Al resolverla.** Los de más pasan a un cargo pendiente para la próxima factura, al precio
+  aceptado y nunca más de los aceptados. Si se reabre antes de facturarlo, se retira.
+- **El equipo** corrige el número con `PATCH /api/requests/:id` (`tiendaCambios`), con la sesión
+  del panel y antes de cobrarlos. Corregir al alza no cobra más.
+- Una solicitud archivada sin resolver no cuenta en el mes. El mes es el de Madrid.
+
+Con un token de API, resolver la solicitud de un cliente responde `403 approval_required`
+(`resolver_solicitud`): le envía un correo y puede cobrar, y eso lo aprueba una persona.
 
 Cada solicitud admite 5 imágenes JPG, PNG o WebP fijas, de 5 MB cada una y 10 MB en
 total; entre todas, 200 MB en 24 horas y 2 GB guardados. Se comprueban por su

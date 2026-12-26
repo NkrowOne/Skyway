@@ -250,6 +250,19 @@ export interface RequestRow {
   updatedAt: number;
 }
 
+/** Los cambios de «Gestión de tienda» que lleva una solicitud. */
+export interface CambiosTienda {
+  cambios: number;
+  usadosMes: number;
+  incluidosMes: number;
+  /** Los de más que aceptó pagar, y a cuánto. */
+  aceptados: number;
+  extraCents: number;
+  /** Los que se cobran, o se han cobrado, al resolverla. */
+  cobro: number;
+  cargo: 'pendiente' | 'facturado' | null;
+}
+
 export interface RequestListResponse {
   requests: RequestRow[];
   counts: { new: number };

@@ -177,6 +177,18 @@ describe('minutos de la cuenta', () => {
     expect(resumenMinutos(ws.id, [mesDe(Date.now())])[0]).toMatchObject({ tramosCobrados: 1, tramosPorCobrar: 1 });
   });
 
+  it('un cambio pagado en un mes y hecho en otro no se propone para cobrar otra vez', async () => {
+    const ws = cuenta();
+    createUser('otromes@taller.test', hashPassword('contraseña-larga'), 'owner', ws.id);
+    const id = createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el logotipo.', workspaceId: ws.id }).id;
+    const { json } = await call('POST', `/api/requests/${id}/quote`, {});
+    const [actual, , hace2] = mesesHasta(Date.now(), 3);
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.parse(`${hace2}-15T12:00:00Z`), json.quote.id);
+    await anotar(ws.id, 45);
+    expect(resumenMinutos(ws.id, [actual])[0]).toMatchObject({ tramosCobrados: 1, tramosPorCobrar: 1 });
+    expect(resumenMinutos(ws.id, [actual, hace2])[1]).toMatchObject({ tramosCobrados: 0, tramosPorCobrar: 0 });
+  });
+
   it('lo incluido en el contrato no lleva precio a su presupuesto: minutos del mes o web en construcción', async () => {
     const conMinutos = cuenta();
     contratar(conMinutos.id);
