@@ -2596,7 +2596,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         label: 'Dominio',
         preheader: 'Es obligatorio para registrar el dominio a tu nombre.',
         heading: 'Completa los datos del titular',
-        paragraphs: [`Hemos recibido tu pago. Para registrar ${a.dominio_pedido} a tu nombre, necesitamos ${faltan}.`],
+        paragraphs: [`${recibido(a)} Para registrar ${a.dominio_pedido} a tu nombre, necesitamos ${faltan}.`],
         details: [{ label: 'Dominio', value: a.dominio_pedido }],
         action: enlace ? { label: 'Completar los datos', url: enlace } : undefined,
       },
