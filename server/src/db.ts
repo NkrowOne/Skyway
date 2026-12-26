@@ -6096,7 +6096,8 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
  * `mail_log`: una fila por mensaje enviado (o fallido) por `deliverMail`, con el
  * transporte que acabó usándose. Se borra a los 12 meses y el asunto se vacía a
  * los 30 días (`plazos.ts`). Nunca
- * guarda el cuerpo ni secretos.
+ * guarda secretos. Del cuerpo queda una copia en texto, sin claves, códigos ni
+ * enlaces de acceso (`copiacorreo.ts`), que se borra con el asunto.
  */
 function ensureMailSchema(): void {
   db.exec(`
@@ -6126,6 +6127,7 @@ function ensureMailSchema(): void {
   `);
   // Cuándo volvió sin entregar un correo que había salido bien (correosdevueltos.ts).
   ensureColumn('mail_log', 'devuelto_at', 'INTEGER');
+  ensureColumn('mail_log', 'cuerpo', 'TEXT');
   // Prueba positiva de envío para los trabajos automáticos con seguimiento.
   // Se guarda una huella, no la clave de la operación ni el cuerpo.
   ensureColumn('mail_log', 'operacion_hash', 'TEXT');

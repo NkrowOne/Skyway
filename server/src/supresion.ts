@@ -513,7 +513,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   const ws = s.workspace_id;
   // Los correos de antes de tener cuenta (su primer presupuesto) constan sin ella: se buscan por sus direcciones, que se vacían después.
   negocioRun(
-    `UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id IS NULL AND kind <> 'legal_supresion' AND lower(to_addr) IN (
+    `UPDATE mail_log SET to_addr = '', subject = '', cuerpo = NULL WHERE workspace_id IS NULL AND kind <> 'legal_supresion' AND lower(to_addr) IN (
       SELECT lower(email) FROM users WHERE workspace_id = ? UNION SELECT lower(email) FROM quotes WHERE workspace_id = ?
       UNION SELECT lower(email) FROM requests WHERE workspace_id = ? UNION SELECT lower(billing_email) FROM workspaces WHERE id = ? UNION SELECT lower(?))`,
     ws,
@@ -557,7 +557,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     vaciarEncargo(q.id);
   }
   separarMinutosDeCuenta(ws);
-  negocioRun("UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE mail_log SET to_addr = '', subject = '', cuerpo = NULL WHERE workspace_id = ?", ws);
   // La oportunidad de captación de la que nació (Arquitecto, punto 4). Las bajas no se tocan.
   negocioRun(
     `UPDATE captacion_oportunidades SET nombre = 'Suprimida', datos = '{}' WHERE slug IN (${SLUGS_DE_LA_CUENTA})`,
