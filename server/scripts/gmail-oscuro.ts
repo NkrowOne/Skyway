@@ -5,10 +5,14 @@
  * iPhone (22-12-2026): blanco → #202124 y tinta #131928 → lavanda claro.
  * No sustituye a una prueba con un correo real.
  *
+ * `ANDROID_OSCURO` es la otra variante: Gmail para Android y Outlook solo cambian
+ * los fondos claros y los textos oscuros, y dejan lo demás. Un botón en tinta
+ * quedaba así del color de la tarjeta.
+ *
  * Es texto y no una función: se ejecuta dentro de la página (`page.evaluate`)
  * y tsx añade a las funciones ayudas que allí no existen.
  */
-export const GMAIL_OSCURO = `(() => {
+const oscurecer = (soloLoClaro: boolean): string => `(() => {
   for (const estilo of Array.from(document.querySelectorAll('style'))) {
     const css = estilo.textContent ?? '';
     const i = css.indexOf('@media (prefers-color-scheme:dark)');
@@ -28,13 +32,22 @@ export const GMAIL_OSCURO = `(() => {
     // Del blanco al gris casi negro de Gmail (13 %) y del negro al blanco.
     return 'hsl(' + h * 60 + ' ' + s * 100 + '% ' + (1 - l * 0.87) * 100 + '%)';
   };
+  const esClaro = (color) => {
+    const [r, g, b] = color.match(/[0-9.]+/g).map(Number);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
+  };
   const cambios = [];
   for (const el of Array.from(document.querySelectorAll('body, body *'))) {
     const calculado = getComputedStyle(el);
     for (const propiedad of ['color', 'background-color', 'border-top-color', 'border-bottom-color', 'border-left-color', 'border-right-color']) {
-      const nuevo = invertir(calculado.getPropertyValue(propiedad));
+      const actual = calculado.getPropertyValue(propiedad);
+      if (${soloLoClaro} && esClaro(actual) === (propiedad === 'color')) continue;
+      const nuevo = invertir(actual);
       if (nuevo) cambios.push([el, propiedad, nuevo]);
     }
   }
   for (const [el, propiedad, valor] of cambios) el.style.setProperty(propiedad, valor, 'important');
 })()`;
+
+export const GMAIL_OSCURO = oscurecer(false);
+export const ANDROID_OSCURO = oscurecer(true);

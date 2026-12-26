@@ -1,58 +1,93 @@
 /**
- * Imágenes de los correos: la cabecera en tinta (logotipo y tipo de
- * comunicación) y el logotipo del pie.
+ * Imágenes de los correos: la cabecera ilustrada (logotipo, tipo de
+ * comunicación y su dibujo) y el logotipo del pie.
  *
  * Gmail en el móvil, en modo oscuro, invierte los colores de fondo y los
  * textos pero no las imágenes, e ignora `prefers-color-scheme`: un logotipo
  * blanco transparente sobre una celda en tinta acaba en blanco sobre lavanda y
  * no se lee. Por eso:
- * - toda la cabecera son imágenes opacas con la tinta dentro: el logotipo, el
- *   tipo de comunicación y un relleno liso que se estira entre los dos. Así
- *   mide siempre 80 px de alto, en el móvil y en el ordenador;
- * - hay correos web (Bulwark) que imponen `height:auto` y `max-width:100%` a
- *   toda imagen. Por eso el relleno es muy ancho (un cuadrado estirado al 100 %
- *   daba un bloque en tinta de 600 px de alto) y las demás piezas fijan su
- *   `max-width` en px (sin él, su celda se encogía a cero y no se veían);
- *   El modo oscuro de Bulwark además aclara el color de la celda, que asomaba a
- *   franjas alrededor del relleno: la tinta va también como degradado liso, que
- *   no toca;
+ * - toda la cabecera es una sola imagen opaca, con la tinta dentro: se ve igual
+ *   en todos los programas, en claro y en oscuro, y en el móvil se encoge
+ *   entera (Bulwark impone `height:auto` a toda imagen, y así no la deforma);
  * - el logotipo del pie es transparente, en un tono medio que se lee sobre
- *   blanco y sobre el fondo oscuro que ponga cada programa.
+ *   claro y sobre el fondo oscuro que ponga cada programa.
  *
  * Lee y escribe PNG con zlib, sin dependencias. El mismo fichero está en
  * Skyway (`server/src/bandacorreo.ts`) y en Mailway
- * (`server/src/core/bandacorreo.ts`): un cambio va en los dos.
+ * (`server/src/core/bandacorreo.ts`): un cambio va en los dos, también en sus
+ * datos (`letrascorreo.ts` y `dibujoscorreo.ts`).
  */
 import zlib from 'node:zlib';
-import { ALTO_LETRAS, ANCHOS_LETRAS, CENTRO_LETRAS, ESCALA_LETRAS, LETRAS, TIRA_LETRAS } from './letrascorreo';
+import { ALTO_DIBUJO, ANCHO_DIBUJO, DIBUJOS, ESCALA_DIBUJO } from './dibujoscorreo';
+import { AIRE_LETRAS, ALTO_LETRAS, ANCHOS_LETRAS, BASE_LETRAS, ESCALA_LETRAS, LETRAS, TIRA_LETRAS } from './letrascorreo';
 
 /** Identificadores de las imágenes en el mensaje (`cid:`). */
+export const CID_CABECERA = 'cabecera@correo';
+/** El logotipo suelto: solo cuando no se puede leer para componer la cabecera. */
 export const CID_LOGO = 'logo-marca@correo';
-export const CID_FONDO = 'fondo-cabecera@correo';
-export const CID_TIPO = 'tipo-correo@correo';
 export const CID_LOGO_PIE = 'logo-pie@correo';
 
-/** Alto de la cabecera, en px. */
-export const ALTO_CABECERA = 80;
-/** Lo que cabe entre los márgenes de un móvil de 320 px, con algo de aire entre las dos piezas. */
-const ANCHO_UTIL = 320 - 2 * 22 - 12;
-/** Ancho del PNG de relleno: más que cualquier celda, para que con `height:auto` nunca pase de 80 px de alto. */
-const ANCHO_RELLENO = 1200;
-/** Alto del logotipo del pie: sus letras quedan del tamaño del texto que lo rodea (12 px). */
-const ALTO_LOGO_PIE = 12;
+/** Medidas de la cabecera, en px: las del correo a su ancho máximo. */
+export const ANCHO_CABECERA = 600;
+export const ALTO_CABECERA = ALTO_DIBUJO;
+/** Del borde al logotipo y al tipo de comunicación; el mismo margen que el texto del correo. */
+const MARGEN = 40;
+/** Sitio del tipo de comunicación: hasta donde empieza el dibujo. */
+const ANCHO_TIPO = ANCHO_CABECERA - ANCHO_DIBUJO + 24;
+/** Hueco máximo del logotipo en la cabecera. */
+const ANCHO_LOGO = 150;
+const ALTO_MAX_LOGO = 44;
+/** Alto del logotipo del pie: sus letras quedan del tamaño del texto que lo rodea (13 px). */
+const ALTO_LOGO_PIE = 14;
 const ANCHO_MAX_LOGO_PIE = 110;
+
+export type NombreDibujo = keyof typeof DIBUJOS;
+
+/**
+ * El dibujo de cada tipo de comunicación. Un tipo que no esté aquí lleva la
+ * carta, que vale para cualquier correo.
+ */
+const DIBUJO_DE_TIPO: Record<string, NombreDibujo> = {
+  acceso: 'acceso',
+  'acceso al panel': 'acceso',
+  seguridad: 'acceso',
+  bienvenida: 'bienvenida',
+  activación: 'bienvenida',
+  servicios: 'bienvenida',
+  presupuesto: 'documento',
+  condiciones: 'documento',
+  documentos: 'documento',
+  datos: 'documento',
+  pago: 'pago',
+  factura: 'pago',
+  renovación: 'calendario',
+  dominio: 'dominio',
+  web: 'dominio',
+  alta: 'dominio',
+  'alta web': 'dominio',
+  solicitud: 'conversacion',
+  respuesta: 'conversacion',
+  'inteligencia artificial': 'conversacion',
+  'aviso interno': 'panel',
+  'resumen diario': 'panel',
+  urgente: 'panel',
+};
+
+export function dibujoDeTipo(tipo: string): NombreDibujo {
+  return DIBUJO_DE_TIPO[tipo.trim().toLocaleLowerCase('es')] ?? 'correo';
+}
 
 type Color = readonly [number, number, number];
 /** Tinta de la marca, #131928. */
 const TINTA: Color = [0x13, 0x19, 0x28];
-/** Gris claro del tipo de comunicación, #a3aab8. */
-const GRIS_CLARO: Color = [0xa3, 0xaa, 0xb8];
+/** Gris claro del tipo de comunicación, #a7aebe. */
+const GRIS_CLARO: Color = [0xa7, 0xae, 0xbe];
 /** #6f7b98: contraste de 4 a 1 sobre blanco y sobre el gris casi negro de Gmail. */
 const TONO_MEDIO: Color = [0x6f, 0x7b, 0x98];
 /** Un PNG pequeño puede ocupar mucho al descomprimirlo. */
 const MAX_PIXELES = 4_000_000;
-/** Píxeles por punto que se conservan de un logotipo: más no se aprecian. */
-const MAX_ESCALA = 3;
+/** Píxeles por punto de la cabecera. */
+const ESCALA = ESCALA_DIBUJO;
 
 const FIRMA = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Canales por tipo de color de PNG. */
@@ -73,8 +108,6 @@ export interface ImagenCorreo {
 export interface PiezasCorreo {
   /** Fila de la tabla del correo con la cabecera. */
   cabecera: string;
-  /** El tipo de comunicación va en la cabecera; si no cabe, lo pone quien llama sobre el título. */
-  tipoEnCabecera: boolean;
   /** Logotipo del pie, para poner en lugar del nombre; null si no se puede separar de su fondo. */
   logoPie: string | null;
   /** Imágenes que hay que adjuntar en línea. */
@@ -253,43 +286,100 @@ function escribirPng(ancho: number, alto: number, canales: 3 | 4, datos: Uint8Ar
   return Buffer.concat([FIRMA, trozoPng('IHDR', cabecera), trozoPng('IDAT', zlib.deflateSync(filas, { level: 9 })), trozoPng('IEND', Buffer.alloc(0))]);
 }
 
-/** Pinta una imagen sobre un lienzo de tinta, sin canal alfa: el fondo no puede cambiar. */
-function sobreTinta(ancho: number, alto: number, im: Imagen, arriba: number): Buffer {
-  const rgb = new Uint8Array(ancho * alto * 3);
-  for (let i = 0; i < ancho * alto; i++) rgb.set(TINTA, i * 3);
-  for (let y = Math.max(0, -arriba); y < im.alto && y + arriba < alto; y++) {
-    for (let x = 0; x < Math.min(im.ancho, ancho); x++) {
-      const o = (y * im.ancho + x) * 4;
-      const a = im.rgba[o + 3]! / 255;
-      for (let k = 0; k < 3; k++) rgb[((y + arriba) * ancho + x) * 3 + k] = Math.round(im.rgba[o + k]! * a + TINTA[k]! * (1 - a));
+/** Amplía a ese ancho mezclando los píxeles vecinos: un logotipo pequeño no sale escalonado. */
+function ampliar(im: Imagen, ancho: number): Imagen {
+  const alto = Math.max(1, Math.round((im.alto * ancho) / im.ancho));
+  const rgba = new Uint8Array(ancho * alto * 4);
+  const dentro = (v: number, max: number): number => Math.min(max - 1, Math.max(0, v));
+  for (let y = 0; y < alto; y++) {
+    const v = dentro(((y + 0.5) * im.alto) / alto - 0.5, im.alto);
+    for (let x = 0; x < ancho; x++) {
+      const u = dentro(((x + 0.5) * im.ancho) / ancho - 0.5, im.ancho);
+      const suma = [0, 0, 0];
+      let opacidad = 0;
+      for (const [j, pesoY] of [[Math.floor(v), 1 - (v % 1)], [Math.ceil(v), v % 1]] as const) {
+        for (const [i, pesoX] of [[Math.floor(u), 1 - (u % 1)], [Math.ceil(u), u % 1]] as const) {
+          const o = (j * im.ancho + i) * 4;
+          const a = im.rgba[o + 3]! * pesoX * pesoY;
+          opacidad += a;
+          for (let k = 0; k < 3; k++) suma[k]! += im.rgba[o + k]! * a;
+        }
+      }
+      const o = (y * ancho + x) * 4;
+      if (opacidad > 0) for (let k = 0; k < 3; k++) rgba[o + k] = Math.round(suma[k]! / opacidad);
+      rgba[o + 3] = Math.round(opacidad);
     }
   }
-  return escribirPng(ancho, alto, 3, rgb);
+  return { ancho, alto, rgba };
+}
+
+/** Lienzo de la cabecera, sin canal alfa: su fondo no puede cambiar en ningún programa. */
+interface Lienzo {
+  ancho: number;
+  alto: number;
+  rgb: Uint8Array;
+}
+
+/** Pone un píxel sobre el lienzo con esa opacidad (de 0 a 1). */
+function mezclar(l: Lienzo, x: number, y: number, r: number, g: number, b: number, a: number): void {
+  if (a <= 0 || x < 0 || y < 0 || x >= l.ancho || y >= l.alto) return;
+  const o = (y * l.ancho + x) * 3;
+  l.rgb[o] = Math.round(r * a + l.rgb[o]! * (1 - a));
+  l.rgb[o + 1] = Math.round(g * a + l.rgb[o + 1]! * (1 - a));
+  l.rgb[o + 2] = Math.round(b * a + l.rgb[o + 2]! * (1 - a));
+}
+
+/**
+ * El dibujo, pegado al borde derecho. Sin la marca de Nubimio, el cursor va en
+ * gris: el cian es suyo.
+ */
+function pintarDibujo(l: Lienzo, nombre: NombreDibujo, conCursor: boolean): void {
+  const datos = zlib.inflateSync(Buffer.from(DIBUJOS[nombre], 'base64'));
+  const colores = datos[0]! + 1;
+  const paleta = Array.from({ length: colores }, (_, i): Color => {
+    const c: Color = [datos[1 + i * 3]!, datos[2 + i * 3]!, datos[3 + i * 3]!];
+    return !conCursor && Math.max(...c) - Math.min(...c) > 40 ? TONO_MEDIO : c;
+  });
+  const ancho = ANCHO_DIBUJO * ESCALA;
+  const izquierda = l.ancho - ancho;
+  let p = 1 + colores * 3;
+  for (let y = 0; y < l.alto; y++) for (let x = 0; x < ancho; x++) l.rgb.set(paleta[datos[p++]!]!, (y * l.ancho + izquierda + x) * 3);
 }
 
 let tira: Buffer | null = null;
 
-/** El tipo de comunicación en versalitas sobre la tinta, o null si tiene un carácter sin letra. */
-function pintarTipo(texto: string): { content: Buffer; ancho: number } | null {
-  const letras = [...texto.toLocaleUpperCase('es')].map((l) => LETRAS.indexOf(l));
-  if (letras.length === 0 || letras.includes(-1)) return null;
+/** El tipo de comunicación, abajo a la izquierda. Si no cabe o tiene un carácter sin letra, solo va en el texto alternativo. */
+function pintarTipo(l: Lienzo, texto: string): void {
+  const letras = [...texto].map((c) => LETRAS.indexOf(c));
+  const ancho = letras.reduce((n, i) => n + (ANCHOS_LETRAS[i] ?? 0), 0);
+  if (letras.includes(-1) || ancho > ANCHO_TIPO * ESCALA_LETRAS - MARGEN * ESCALA_LETRAS) return;
   tira ??= zlib.inflateSync(Buffer.from(TIRA_LETRAS, 'base64'));
   const anchoTira = tira.length / ALTO_LETRAS;
-  const separacion = 2; // Como un `letter-spacing` de .06em.
-  const justo = letras.reduce((n, l) => n + ANCHOS_LETRAS[l]! + separacion, -separacion);
-  // A un número entero de puntos, con lo que sobra a la izquierda: el texto va pegado al margen derecho.
-  const ancho = Math.ceil(justo / ESCALA_LETRAS) * ESCALA_LETRAS;
-  const im: Imagen = { ancho, alto: ALTO_LETRAS, rgba: new Uint8Array(ancho * ALTO_LETRAS * 4) };
-  let x = ancho - justo;
-  for (const l of letras) {
-    const origen = ANCHOS_LETRAS.slice(0, l).reduce((a, b) => a + b, 0);
+  const arriba = l.alto - MARGEN * ESCALA - BASE_LETRAS;
+  let x = MARGEN * ESCALA;
+  for (const i of letras) {
+    const origen = ANCHOS_LETRAS.slice(0, i).reduce((a, b) => a + b + 2 * AIRE_LETRAS, 0);
+    const ancho = ANCHOS_LETRAS[i]! + 2 * AIRE_LETRAS;
     for (let j = 0; j < ALTO_LETRAS; j++) {
-      for (let i = 0; i < ANCHOS_LETRAS[l]!; i++) im.rgba.set([...GRIS_CLARO, tira[j * anchoTira + origen + i]!], (j * ancho + x + i) * 4);
+      for (let k = 0; k < ancho; k++) mezclar(l, x - AIRE_LETRAS + k, arriba + j, ...GRIS_CLARO, tira[j * anchoTira + origen + k]! / 255);
     }
-    x += ANCHOS_LETRAS[l]! + separacion;
+    x += ANCHOS_LETRAS[i]!;
   }
-  const alto = ALTO_CABECERA * ESCALA_LETRAS;
-  return { content: sobreTinta(ancho, alto, im, alto / 2 - CENTRO_LETRAS), ancho: ancho / ESCALA_LETRAS };
+}
+
+/** La cabecera entera: el dibujo, el logotipo arriba y el tipo de comunicación abajo. */
+function pintarCabecera(logo: Imagen, tipo: string, dibujo: NombreDibujo, conCursor: boolean): Buffer {
+  const l: Lienzo = { ancho: ANCHO_CABECERA * ESCALA, alto: ALTO_CABECERA * ESCALA, rgb: new Uint8Array(ANCHO_CABECERA * ALTO_CABECERA * ESCALA * ESCALA * 3) };
+  for (let i = 0; i < l.rgb.length; i += 3) l.rgb.set(TINTA, i);
+  pintarDibujo(l, dibujo, conCursor);
+  for (let y = 0; y < logo.alto; y++) {
+    for (let x = 0; x < logo.ancho; x++) {
+      const o = (y * logo.ancho + x) * 4;
+      mezclar(l, MARGEN * ESCALA + x, MARGEN * ESCALA + y, logo.rgba[o]!, logo.rgba[o + 1]!, logo.rgba[o + 2]!, logo.rgba[o + 3]! / 255);
+    }
+  }
+  if (tipo) pintarTipo(l, tipo);
+  return escribirPng(l.ancho, l.alto, 3, l.rgb);
 }
 
 /**
@@ -313,76 +403,70 @@ function pintarLogoPie(logo: Imagen): { content: Buffer; ancho: number; alto: nu
   return { content: escribirPng(im.ancho, im.alto, 4, rgba), ancho, alto: Math.max(1, Math.round(alto)) };
 }
 
+/** El logotipo al tamaño de la cabecera. */
+function encajarLogo(original: Imagen): Imagen {
+  const ancho = Math.max(1, Math.round(Math.min(ANCHO_LOGO, (ALTO_MAX_LOGO * original.ancho) / original.alto) * ESCALA));
+  return ancho > original.ancho ? ampliar(original, ancho) : reducir(original, ancho);
+}
+
 interface PiezasLogo {
-  cabecera: Buffer;
+  cabecera: Imagen;
   pie: ReturnType<typeof pintarLogoPie>;
 }
 
-function pintarLogo(png: Buffer, ancho: number): PiezasLogo {
-  const original = leerPng(png);
-  const im = reducir(original, ancho * MAX_ESCALA);
-  const alto = Math.round((ALTO_CABECERA * im.ancho) / ancho);
-  return { cabecera: sobreTinta(im.ancho, alto, im, Math.round((alto - im.alto) / 2)), pie: pintarLogoPie(original) };
-}
+/**
+ * El último logotipo y las cabeceras que se han compuesto con él: es el mismo
+ * en todos los correos hasta que alguien lo cambia, y componer una tarda.
+ */
+let ultimo: { logo: Buffer; piezas: PiezasLogo | null; cabeceras: Map<string, Buffer> } | null = null;
+/** El tipo de comunicación sale de una lista corta: esto es solo un límite por si no fuera así. */
+const MAX_CABECERAS = 60;
 
-/** El último: el logotipo es el mismo en todos los correos hasta que alguien lo cambia. */
-let ultimo: { logo: Buffer; ancho: number; piezas: PiezasLogo | null } | null = null;
-
-function piezasDelLogo(logo: Buffer, ancho: number): PiezasLogo | null {
-  if (ultimo?.ancho === ancho && ultimo.logo.equals(logo)) return ultimo.piezas;
+function piezasDelLogo(logo: Buffer): NonNullable<typeof ultimo> {
+  if (ultimo?.logo.equals(logo)) return ultimo;
   let piezas: PiezasLogo | null = null;
   try {
-    piezas = pintarLogo(logo, ancho);
+    const original = leerPng(logo);
+    piezas = { cabecera: encajarLogo(recortar(original)), pie: pintarLogoPie(original) };
   } catch {
     // Sin piezas el correo sale igual, con el logotipo suelto.
   }
-  ultimo = { logo, ancho, piezas };
-  return piezas;
+  ultimo = { logo, piezas, cabeceras: new Map() };
+  return ultimo;
 }
-
-let fondo: Buffer | null = null;
 
 const escapar = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * Cabecera y logotipo del pie de un correo, con las imágenes que hay que
- * adjuntar. `anchoLogo` es el ancho en px con el que se ve en la cabecera. Null
- * si el PNG no se puede leer (dañado, entrelazado o enorme): quien llama pone
- * entonces el logotipo suelto.
+ * adjuntar. Null si el PNG no se puede leer (dañado, entrelazado o enorme):
+ * quien llama pone entonces el logotipo suelto.
  *
  * Si el programa no muestra las imágenes, queda su texto alternativo sobre la
  * celda en tinta: el nombre y el tipo de comunicación, que además es lo que
  * leen los lectores de pantalla.
  */
-export function piezasCorreo(logo: Buffer, anchoLogo: number, nombre: string, tipo: string): PiezasCorreo | null {
-  const piezas = piezasDelLogo(logo, anchoLogo);
+export function piezasCorreo(logo: Buffer, nombre: string, tipo: string): PiezasCorreo | null {
+  const { piezas, cabeceras } = piezasDelLogo(logo);
   if (!piezas) return null;
-  const pintado = tipo ? pintarTipo(tipo) : null;
-  const tipoPintado = pintado && anchoLogo + pintado.ancho <= ANCHO_UTIL ? pintado : null;
-  fondo ??= sobreTinta(ANCHO_RELLENO, ALTO_CABECERA, { ancho: 0, alto: 0, rgba: new Uint8Array(0) }, 0);
+  const conCursor = nombre.trim().toLowerCase() === 'nubimio';
+  const clave = `${conCursor ? 'n' : 'o'}:${tipo}`;
+  let content = cabeceras.get(clave);
+  if (!content) {
+    content = pintarCabecera(piezas.cabecera, tipo, dibujoDeTipo(tipo), conCursor);
+    if (cabeceras.size >= MAX_CABECERAS) cabeceras.clear();
+    cabeceras.set(clave, content);
+  }
 
-  const imagenes: ImagenCorreo[] = [
-    { cid: CID_LOGO, filename: 'logo.png', content: piezas.cabecera },
-    { cid: CID_FONDO, filename: 'fondo.png', content: fondo },
-  ];
-  if (tipoPintado) imagenes.push({ cid: CID_TIPO, filename: 'tipo.png', content: tipoPintado.content });
+  const imagenes: ImagenCorreo[] = [{ cid: CID_CABECERA, filename: 'cabecera.png', content }];
   if (piezas.pie) imagenes.push({ cid: CID_LOGO_PIE, filename: 'logo-pie.png', content: piezas.pie.content });
 
-  const base = `display:block;height:${ALTO_CABECERA}px;line-height:${ALTO_CABECERA}px;border:0;`;
-  const relleno = (ancho: string, clase = ''): string =>
-    `<img src="cid:${CID_FONDO}" width="${ancho}" height="${ALTO_CABECERA}" alt=""${clase} style="${base}${ancho.endsWith('%') ? `width:${ancho}` : `width:${ancho}px;max-width:${ancho}px`};">`;
-  // Mismo margen que el texto del correo: 36 px, y 22 en el móvil (`.mar`).
-  const margen = `<td style="padding:0;">${relleno('36', ' class="mar"')}</td>`;
+  // El degradado liso repite el color: hay modos oscuros que aclaran un fondo en tinta y no tocan un degradado.
   const cabecera =
-    `<tr><td bgcolor="#131928" style="background:#131928;background-image:linear-gradient(#131928,#131928);padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${margen}` +
-    `<td style="padding:0;"><img src="cid:${CID_LOGO}" width="${anchoLogo}" height="${ALTO_CABECERA}" alt="${escapar(nombre)}" style="${base}width:${anchoLogo}px;max-width:${anchoLogo}px;font-size:20px;font-weight:700;color:#ffffff;"></td>` +
-    `<td width="100%" style="padding:0;width:100%;">${relleno('100%')}</td>` +
-    (tipoPintado
-      ? `<td style="padding:0;"><img src="cid:${CID_TIPO}" width="${tipoPintado.ancho}" height="${ALTO_CABECERA}" alt="${escapar(tipo)}" style="${base}width:${tipoPintado.ancho}px;max-width:${tipoPintado.ancho}px;font-size:12px;color:#a3aab8;"></td>`
-      : '') +
-    `${margen}</tr></table></td></tr>`;
+    '<tr><td bgcolor="#131928" style="background:#131928;background-image:linear-gradient(#131928,#131928);padding:0;line-height:0;">' +
+    `<img src="cid:${CID_CABECERA}" width="${ANCHO_CABECERA}" height="${ALTO_CABECERA}" alt="${escapar([nombre, tipo].filter(Boolean).join(' · '))}" style="display:block;width:100%;max-width:${ANCHO_CABECERA}px;height:auto;border:0;outline:none;text-decoration:none;font-size:18px;line-height:64px;font-weight:700;text-indent:22px;color:#ffffff;"></td></tr>`;
   const logoPie = piezas.pie
     ? `<img src="cid:${CID_LOGO_PIE}" width="${piezas.pie.ancho}" height="${piezas.pie.alto}" alt="${escapar(nombre)}" class="val" style="display:inline-block;vertical-align:-2px;border:0;font-weight:700;color:#131928;">`
     : null;
-  return { cabecera, tipoEnCabecera: !!tipoPintado, logoPie, imagenes };
+  return { cabecera, logoPie, imagenes };
 }

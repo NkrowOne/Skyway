@@ -13,11 +13,14 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÜÑÇ0123456789 .,:-·/&';
-/** 12 px a 3x. */
+const LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÜÑÇabcdefghijklmnopqrstuvwxyzáéíóúüñç0123456789 .,:-·/&';
+/** 18 px a 2x. */
 const CUERPO = 36;
+const ESCALA = 2;
 const ALTO = 48;
-const BASE = 38;
+const BASE = 36;
+/** Aire a los lados de cada letra en la tira: la cola de una «j» se sale de su hueco. */
+const AIRE = 5;
 
 async function main(): Promise<void> {
   const { chromium } = createRequire(path.resolve('package.json'))('playwright');
@@ -30,13 +33,13 @@ async function main(): Promise<void> {
     document.fonts.add(await f.load());
     const letras = [...${JSON.stringify(LETRAS)}];
     const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-    c.font = '500 ${CUERPO}px Figtree';
+    c.font = '600 ${CUERPO}px Figtree';
     const avances = letras.map((l) => Math.round(c.measureText(l).width));
-    c.canvas.width = avances.reduce((a, b) => a + b, 0);
+    c.canvas.width = avances.reduce((a, b) => a + b + ${2 * AIRE}, 0);
     c.canvas.height = ${ALTO};
-    c.font = '500 ${CUERPO}px Figtree';
-    let x = 0;
-    letras.forEach((l, i) => { c.fillText(l, x, ${BASE}); x += avances[i]; });
+    c.font = '600 ${CUERPO}px Figtree';
+    let x = ${AIRE};
+    letras.forEach((l, i) => { c.fillText(l, x, ${BASE}); x += avances[i] + ${2 * AIRE}; });
     const d = c.getImageData(0, 0, c.canvas.width, ${ALTO}).data;
     return { avances, alfa: Array.from({ length: d.length / 4 }, (_, i) => d[i * 4 + 3]) };
   })()`);
@@ -49,16 +52,18 @@ async function main(): Promise<void> {
       '/**',
       ' * Letras para pintar el tipo de comunicación en la cabecera de los correos',
       ' * (`bandacorreo.ts`). Fichero generado por `server/scripts/letras-correo.ts` de',
-      ' * Skyway: no se edita a mano. Fuente Figtree 500 (SIL Open Font License 1.1).',
+      ' * Skyway: no se edita a mano. Fuente Figtree 600 (SIL Open Font License 1.1).',
       ' * El mismo fichero está en Skyway y en Mailway.',
       ' */',
       `export const LETRAS = ${JSON.stringify(LETRAS)};`,
-      '/** Píxeles por punto: las letras están a 3x del tamaño con el que se ven. */',
-      'export const ESCALA_LETRAS = 3;',
+      `/** Píxeles por punto: las letras están a ${ESCALA}x del tamaño con el que se ven. */`,
+      `export const ESCALA_LETRAS = ${ESCALA};`,
       `export const ALTO_LETRAS = ${ALTO};`,
-      '/** Centro de una mayúscula, para alinearla con el logotipo. */',
-      `export const CENTRO_LETRAS = ${Math.round(BASE - (CUERPO * 0.7) / 2)};`,
+      '/** Fila en la que se apoyan las letras. */',
+      `export const BASE_LETRAS = ${BASE};`,
       `export const ANCHOS_LETRAS = [${avances.join(', ')}];`,
+      '/** Aire a los lados de cada letra dentro de la tira. */',
+      `export const AIRE_LETRAS = ${AIRE};`,
       '/** Opacidad de cada píxel de la tira de letras, comprimida con zlib. */',
       'export const TIRA_LETRAS = [',
       ...lineas,

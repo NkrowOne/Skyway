@@ -1,11 +1,11 @@
 /**
- * Cabecera de los correos en imágenes opacas y logotipo del pie: Gmail en modo oscuro invierte
+ * Cabecera de los correos en una imagen opaca y logotipo del pie: Gmail en modo oscuro invierte
  * los fondos pero no las imágenes, y un logotipo blanco transparente dejaba de
  * leerse. La cabecera no puede depender del color que ponga el programa.
  */
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { ALTO_CABECERA, CID_FONDO, CID_LOGO, CID_LOGO_PIE, CID_TIPO, piezasCorreo } from '../src/bandacorreo';
+import { ALTO_CABECERA, ANCHO_CABECERA, CID_CABECERA, CID_LOGO_PIE, dibujoDeTipo, piezasCorreo } from '../src/bandacorreo';
 import { renderBrandMail } from '../src/brandmail';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 
@@ -45,50 +45,60 @@ function leer(imagen: Buffer): { ancho: number; alto: number; color: number; pix
   };
 }
 
-const piezas = (logo: Buffer, ancho = 132, tipo = 'Factura') => piezasCorreo(logo, ancho, 'Nubimio', tipo);
-const imagen = (logo: Buffer, cid: string, ancho?: number, tipo?: string) => leer(piezas(logo, ancho, tipo)!.imagenes.find((i) => i.cid === cid)!.content);
-/** El logotipo en la cabecera, pintado a un píxel por punto. */
-const cabecera = (logo: Buffer) => imagen(logo, CID_LOGO, logo.readUInt32BE(16));
+const piezas = (logo: Buffer, tipo = 'Factura', nombre = 'Nubimio') => piezasCorreo(logo, nombre, tipo);
+const imagen = (logo: Buffer, cid: string, tipo?: string, nombre?: string) => leer(piezas(logo, tipo, nombre)!.imagenes.find((i) => i.cid === cid)!.content);
+const cabecera = (logo: Buffer, tipo?: string, nombre?: string) => imagen(logo, CID_CABECERA, tipo, nombre);
+/** Dónde empieza el logotipo en la cabecera, en píxeles de la imagen. */
+const LOGO = 80;
+/** Cuántos píxeles de una zona cumplen algo. */
+function contar(im: ReturnType<typeof leer>, [x0, y0, x1, y1]: [number, number, number, number], si: (p: number[]) => boolean): number {
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (si(im.pixel(x, y))) n++;
+  return n;
+}
+const esCian = (p: number[]) => p[0]! < 40 && p[1]! > 150 && p[2]! > 180;
 
 describe('piezasCorreo', () => {
-  it('cabecera: imágenes sin canal alfa, con la tinta dentro y el logotipo en blanco', () => {
-    const b = imagen(LOGO_POR_DEFECTO_PNG, CID_LOGO);
-    expect([b.ancho, b.alto, b.color]).toEqual([264, 2 * ALTO_CABECERA, 2]);
-    for (const [x, y] of [[0, 0], [263, 159]] as const) expect(b.pixel(x, y)).toEqual(TINTA);
-    let blancos = 0;
-    let cian = 0;
-    for (let y = 0; y < b.alto; y++) {
-      for (let x = 0; x < b.ancho; x++) {
-        const p = b.pixel(x, y);
-        if (p.every((v) => v > 250)) blancos++;
-        if (p[0]! < 40 && p[1]! > 150 && p[2]! > 180) cian++;
-      }
-    }
-    expect(blancos).toBeGreaterThan(1000);
-    expect(cian).toBeGreaterThan(50);
-    const f = imagen(LOGO_POR_DEFECTO_PNG, CID_FONDO);
-    expect([f.color, f.pixel(0, 0), f.pixel(1, 1)]).toEqual([2, TINTA, TINTA]);
-    // Bulwark impone `height:auto`: un relleno cuadrado daba un bloque de 600 px de alto.
-    expect([f.ancho, f.alto]).toEqual([1200, ALTO_CABECERA]);
-    // Y `max-width:100%`: sin un máximo en px, la celda del logotipo se encogía a cero.
-    expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('width:132px;max-width:132px;');
-    expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('background-image:linear-gradient(#131928,#131928);');
+  it('cabecera: una imagen sin canal alfa, con la tinta dentro, el logotipo en blanco y el dibujo con un solo cursor', () => {
+    const b = cabecera(LOGO_POR_DEFECTO_PNG);
+    expect([b.ancho, b.alto, b.color]).toEqual([2 * ANCHO_CABECERA, 2 * ALTO_CABECERA, 2]);
+    for (const [x, y] of [[0, 0], [0, b.alto - 1]] as const) expect(b.pixel(x, y)).toEqual(TINTA);
+    const izquierda: [number, number, number, number] = [0, 0, 480, b.alto];
+    const derecha: [number, number, number, number] = [480, 0, b.ancho, b.alto];
+    expect(contar(b, izquierda, (p) => p.every((v) => v > 250))).toBeGreaterThan(1000);
+    expect(contar(b, izquierda, esCian)).toBeGreaterThan(50);
+    expect(contar(b, derecha, esCian)).toBeGreaterThan(50);
+    // Bulwark impone `height:auto`: con sus medidas de verdad, la imagen se encoge entera y no se deforma.
+    const { cabecera: html } = piezas(LOGO_POR_DEFECTO_PNG)!;
+    expect(html).toContain(`width="${ANCHO_CABECERA}" height="${ALTO_CABECERA}" alt="Nubimio · Factura"`);
+    expect(html).toContain('width:100%;max-width:600px;height:auto;');
+    expect(html).toContain('background-image:linear-gradient(#131928,#131928);');
   });
 
-  it('el tipo de comunicación va pintado y como texto alternativo; si no cabe o no hay letra, fuera de la imagen', () => {
-    const t = imagen(LOGO_POR_DEFECTO_PNG, CID_TIPO);
-    expect([t.color, t.alto]).toEqual([2, 3 * ALTO_CABECERA]);
-    let claros = 0;
-    for (let y = 0; y < t.alto; y++) for (let x = 0; x < t.ancho; x++) if (t.pixel(x, y)[0]! > 150) claros++;
-    expect(claros).toBeGreaterThan(500);
-    expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('alt="Factura"');
+  it('el tipo de comunicación va pintado y como texto alternativo; si no cabe o no hay letra, solo en el texto', () => {
+    const zona: [number, number, number, number] = [LOGO, 200, 480, 2 * ALTO_CABECERA];
+    const clara = (p: number[]) => p[0]! > 120;
+    expect(contar(cabecera(LOGO_POR_DEFECTO_PNG), zona, clara)).toBeGreaterThan(200);
     for (const tipo of ['Un tipo de comunicación demasiado largo', 'Счёт']) {
-      const p = piezas(LOGO_POR_DEFECTO_PNG, 132, tipo)!;
-      expect(p.tipoEnCabecera).toBe(false);
-      expect(p.cabecera).not.toContain(CID_TIPO);
-      expect(p.imagenes.map((i) => i.cid)).not.toContain(CID_TIPO);
+      expect(contar(cabecera(LOGO_POR_DEFECTO_PNG, tipo), zona, clara)).toBe(0);
+      expect(piezas(LOGO_POR_DEFECTO_PNG, tipo)!.cabecera).toContain(`alt="Nubimio · ${tipo}"`);
     }
-    expect(piezasCorreo(LOGO_POR_DEFECTO_PNG, 132, '"><b>', 'Factura')!.cabecera).toContain('alt="&quot;&gt;&lt;b&gt;"');
+    expect(piezas(LOGO_POR_DEFECTO_PNG, 'Factura', '"><b>')!.cabecera).toContain('alt="&quot;&gt;&lt;b&gt; · Factura"');
+  });
+
+  it('cada tipo tiene su dibujo; uno desconocido, la carta', () => {
+    expect(['Factura', ' pago ', 'Renovación', 'Acceso al panel', 'Dominio', 'Aviso interno', 'Otro'].map(dibujoDeTipo)).toEqual(['pago', 'pago', 'calendario', 'acceso', 'dominio', 'panel', 'correo']);
+    const de = (tipo: string) => piezas(LOGO_POR_DEFECTO_PNG, tipo)!.imagenes[0]!.content;
+    expect(de('Factura').equals(de('Renovación'))).toBe(false);
+    // Componerla tarda: la segunda vez sale la misma.
+    expect(de('Factura')).toBe(de('Factura'));
+  });
+
+  it('con otra marca, el dibujo va sin el cian de Nubimio', () => {
+    const blanco = png(2, 1, 8, 6, [[0, 255, 255, 255, 255, 255, 255, 255, 0]]);
+    for (const tipo of ['Factura', 'Dominio', 'Aviso interno']) {
+      expect(contar(cabecera(blanco, tipo, 'Acme'), [0, 0, 2 * ANCHO_CABECERA, 2 * ALTO_CABECERA], esCian)).toBe(0);
+    }
   });
 
   it('logotipo del pie: transparente y en un tono que se lee sobre blanco y sobre el fondo oscuro de Gmail', () => {
@@ -111,35 +121,46 @@ describe('piezasCorreo', () => {
     expect(1.05 / (luz(letra) + 0.05)).toBeGreaterThan(3.5);
     expect((luz(letra) + 0.05) / (luz([0x20, 0x21, 0x24]) + 0.05)).toBeGreaterThan(3.5);
     // Un logotipo con su propio fondo no se puede separar: el pie lleva el nombre en texto.
-    expect(piezas(png(1, 1, 8, 0, [[0, 255]]))!.logoPie).toBeNull();
+    expect(piezas(png(2, 1, 8, 0, [[0, 255, 255]]))!.logoPie).toBeNull();
   });
 
+  /** Un logotipo de dos zonas, ampliado: su primer píxel a la izquierda y el último a la derecha. */
+  const extremos = (logo: Buffer) => {
+    const c = cabecera(logo);
+    return [c.pixel(LOGO, LOGO), c.pixel(LOGO + 299, LOGO)];
+  };
+
   it('mezcla la transparencia con la tinta y entiende los filtros', () => {
-    const b = cabecera(png(2, 2, 8, 6, [[1, 255, 255, 255, 255, 0, 0, 0, 1], [2, 0, 0, 0, 0, 0, 0, 0, 0]]));
-    expect(b.pixel(0, 39)).toEqual([255, 255, 255]);
-    // Segundo píxel: 255 + 1 da alfa 0, así que es tinta. La segunda fila repite la primera.
-    expect(b.pixel(1, 39)).toEqual(TINTA);
-    expect(b.pixel(0, 40)).toEqual([255, 255, 255]);
-    expect(b.pixel(0, 38)).toEqual(TINTA);
+    const logo = png(8, 2, 8, 6, [
+      [1, 255, 255, 255, 255, ...Array<number>(24).fill(0), 0, 0, 0, 1],
+      [2, ...Array<number>(32).fill(0)],
+    ]);
+    // Último píxel: 255 + 1 da alfa 0, así que no está. La segunda fila repite la primera.
+    const c = cabecera(logo);
+    expect(c.pixel(LOGO, LOGO)).toEqual([255, 255, 255]);
+    expect(c.pixel(LOGO, LOGO + 80)).toEqual([255, 255, 255]);
+    expect(c.pixel(LOGO, LOGO - 1)).toEqual(TINTA);
+    expect(c.pixel(LOGO - 1, LOGO)).toEqual(TINTA);
   });
 
   it('paleta con transparencia, gris de 1 bit y 16 bits por canal', () => {
-    const paleta = [trozo('PLTE', Buffer.from([255, 0, 0, 0, 255, 0])), trozo('tRNS', Buffer.from([255, 0]))];
-    const p = cabecera(png(2, 1, 8, 3, [[0, 0, 1]], paleta));
-    expect(p.pixel(0, 40)).toEqual([255, 0, 0]);
-    expect(p.pixel(1, 40)).toEqual(TINTA);
-    const g = cabecera(png(2, 1, 1, 0, [[0, 0b10000000]]));
-    expect(g.pixel(0, 40)).toEqual([255, 255, 255]);
-    expect(g.pixel(1, 40)).toEqual([0, 0, 0]);
-    expect(cabecera(png(1, 1, 16, 2, [[0, 255, 255, 0, 0, 255, 255]])).pixel(0, 40)).toEqual([255, 0, 255]);
+    const paleta = [trozo('PLTE', Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255])), trozo('tRNS', Buffer.from([255, 0, 255]))];
+    const indices = [0, ...Array<number>(6).fill(1), 2];
+    expect(extremos(png(8, 1, 8, 3, [[0, ...indices]], paleta))).toEqual([[255, 0, 0], [0, 0, 255]]);
+    expect(cabecera(png(8, 1, 8, 3, [[0, ...indices]], paleta)).pixel(LOGO + 150, LOGO)).toEqual(TINTA);
+    expect(extremos(png(8, 1, 1, 0, [[0, 0b11110000]]))).toEqual([[255, 255, 255], [0, 0, 0]]);
+    const morado = Array.from({ length: 8 }, () => [255, 255, 0, 0, 255, 255]).flat();
+    expect(extremos(png(8, 1, 16, 2, [[0, ...morado]]))).toEqual([[255, 0, 255], [255, 0, 255]]);
   });
 
-  it('un logotipo grande se reduce a tres píxeles por punto', () => {
-    const b = imagen(png(1000, 100, 8, 0, Array.from({ length: 100 }, () => [0, ...Array<number>(1000).fill(255)])), CID_LOGO, 100);
-    expect([b.ancho, b.alto]).toEqual([300, 240]);
-    expect(b.pixel(299, 105)).toEqual([255, 255, 255]);
-    expect(b.pixel(0, 134)).toEqual([255, 255, 255]);
-    expect(b.pixel(0, 104)).toEqual(TINTA);
+  it('el logotipo se encaja en su hueco: 150 px de ancho y 44 de alto como mucho, sin sus bordes transparentes', () => {
+    const lleno = (ancho: number, alto: number) => cabecera(png(ancho, alto, 8, 0, Array.from({ length: alto }, () => [0, ...Array<number>(ancho).fill(255)])));
+    const ancho = lleno(1000, 100);
+    expect([ancho.pixel(LOGO + 299, LOGO + 29), ancho.pixel(LOGO + 300, LOGO), ancho.pixel(LOGO, LOGO + 30)]).toEqual([[255, 255, 255], TINTA, TINTA]);
+    const cuadrado = lleno(400, 400);
+    expect([cuadrado.pixel(LOGO + 87, LOGO + 87), cuadrado.pixel(LOGO + 88, LOGO), cuadrado.pixel(LOGO, LOGO + 88)]).toEqual([[255, 255, 255], TINTA, TINTA]);
+    const conMargen = Array.from({ length: 40 }, () => [0, ...Array.from({ length: 400 }, (_, x) => (x < 100 ? [0, 0, 0, 0] : [255, 255, 255, 255])).flat()]);
+    expect(cabecera(png(400, 40, 8, 6, conMargen)).pixel(LOGO, LOGO)).toEqual([255, 255, 255]);
   });
 
   it('dañado, entrelazado o enorme: null, sin lanzar', () => {
@@ -157,13 +178,11 @@ describe('piezasCorreo', () => {
     const fila = html.slice(html.indexOf('<tr><td bgcolor'), html.indexOf('<h1'));
     expect(fila.replace(/<[^>]+>/g, '')).toBe('');
     expect(usadas(html)).toEqual(imagenes.map((i) => i.cid).sort());
-    expect(imagenes).toHaveLength(4);
-    // Con dos adjuntos propios no caben las cuatro en Mailway: el pie, en texto.
+    expect(imagenes).toHaveLength(2);
+    // Con cuatro adjuntos propios no caben las dos en Mailway: el pie, en texto.
     const corto = renderBrandMail(correo, ctx, { logoEnPie: false });
     expect(corto.html).toContain('Nubimio</strong> · Webs');
     expect(usadas(corto.html)).toEqual(corto.imagenes.map((i) => i.cid).sort());
-    expect(corto.imagenes).toHaveLength(3);
-    // Un tipo largo sale en texto sobre el título.
-    expect(renderBrandMail({ ...correo, label: 'Un tipo de comunicación demasiado largo' }, ctx).html).toContain('demasiado largo</p><h1');
+    expect(corto.imagenes).toHaveLength(1);
   });
 });
