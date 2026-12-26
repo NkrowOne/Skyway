@@ -37,11 +37,18 @@ export function proveedorDe(nameServers: string[]): ProveedorDns | null {
   return null;
 }
 
-/** Los servidores DNS que tiene hoy el dominio; vacío si no contesta. */
-export async function servidoresActuales(dominio: string): Promise<string[]> {
+/** Los servidores DNS que tiene hoy el dominio: vacío solo si el DNS dice que no existe, `null` si no se ha podido leer. */
+export async function leerServidores(dominio: string): Promise<string[] | null> {
   const r = new dns.promises.Resolver({ timeout: 4000, tries: 2 });
-  return (await r.resolveNs(dominio).catch(() => [] as string[])).map(limpio);
+  try {
+    return (await r.resolveNs(dominio)).map(limpio);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOTFOUND' ? [] : null;
+  }
 }
+
+/** Los servidores DNS que tiene hoy el dominio; vacío si no contesta. */
+export const servidoresActuales = async (dominio: string): Promise<string[]> => (await leerServidores(dominio)) ?? [];
 
 /** ¿Usa ya los servidores que se le dieron? Con uno solo de los anteriores, parte de las visitas verían el DNS viejo. */
 export function usaServidores(actuales: string[], nuestros: string[]): boolean {

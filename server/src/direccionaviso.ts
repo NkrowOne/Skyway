@@ -48,10 +48,15 @@ export async function direccionDeAviso(ws: WorkspaceRow): Promise<DireccionAviso
   return { correo: null, buzonPropio: candidatas.length > 0 };
 }
 
+/** ¿Es una dirección de ese dominio o de uno de sus subdominios? */
+export function esDelDominio(correo: string, dominio: string): boolean {
+  const [c, suyo] = [correo.trim().toLowerCase(), dominio.toLowerCase()];
+  return c.endsWith(`@${suyo}`) || c.endsWith(`.${suyo}`);
+}
+
 /** Dirección del cliente que no depende de ese dominio: caducado, las suyas dejan de recibir. */
 export function direccionFueraDe(ws: WorkspaceRow, dominio: string): string | null {
-  const suyo = dominio.toLowerCase();
-  return direccionesDelCliente(ws).find((c) => !c.endsWith(`@${suyo}`) && !c.endsWith(`.${suyo}`)) ?? null;
+  return direccionesDelCliente(ws).find((c) => !esDelDominio(c, dominio)) ?? null;
 }
 
 /** ¿Podrá leer el cliente lo que se envíe a esa dirección con sus buzones cerrados? */

@@ -336,12 +336,27 @@ describe('inicio tras el cobro', () => {
     expect(correosA(email).length).toBe(antes);
   });
 
+  it('un presupuesto de 0 € arranca al aceptarlo, sin factura y sin agradecer un pago', async () => {
+    const email = nuevoCorreo();
+    let r = await call('POST', '/api/quotes', admin, { customerName: 'Sin importe', title: 'Web', email, phone: '600 123 456', depositPct: 0, lines: [{ label: 'Web', qty: 1, unitCents: 0, period: 'once', productId: prod.web }] });
+    const id = r.json.quote.id;
+    await call('POST', `/api/quotes/${id}/send`, admin, { sendEmail: false });
+    const q = getQuote(id)!;
+    r = await call('POST', `/api/portal/quotes/by-token/${quotePublicUrl(q)!.split('/presupuesto/')[1]}/accept`, portal, aceptar(q.version));
+    expect(r.status, r.raw).toBe(200);
+    await runProvisionJobs({ force: true });
+    expect(getQuote(id)!.deposit_invoice_id).toBeNull();
+    const correo = correosA(email).find((c) => c.subject.includes('¿Tienes ya un dominio'))!;
+    expect(correo.text).toContain('Has aceptado el presupuesto.');
+    expect(correo.text).not.toContain('recibido tu pago');
+  });
+
   it('sin «Dominio nuevo»: modo pendiente y correo que pregunta por el dominio', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false });
     const a = altaDe(quoteId);
     expect(a.modo).toBe('pendiente');
     expect(a.estado).toBe('esperando_dominio');
-    expect(correosA(email).some((c) => c.subject.includes('¿Tienes ya un dominio'))).toBe(true);
+    expect(correosA(email).find((c) => c.subject.includes('¿Tienes ya un dominio'))?.text).toContain('Hemos recibido tu pago.');
   });
 
   it('con el alta en marcha no se dice que los servicios ya están activos', async () => {

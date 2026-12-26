@@ -7013,6 +7013,15 @@ function ensureRenovacionesSchema(): void {
   ensureColumn('registros_dominio', 'dnssec_at', 'INTEGER');
   ensureColumn('registros_dominio', 'dnssec_activo_at', 'INTEGER');
   ensureColumn('registros_dominio', 'dnssec_activando_at', 'INTEGER');
+  // Confirmación del correo del titular (`verificaciontitular.ts`): cómo está, cuándo se miró, avisos al cliente y último aviso a la administración.
+  ensureColumn('registros_dominio', 'verif_estado', 'TEXT');
+  ensureColumn('registros_dominio', 'verif_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'verif_avisos', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('registros_dominio', 'verif_aviso_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'verif_admin_at', 'INTEGER');
+  // Los mensajes que se piden al registrador se cuentan aparte: salen aunque el aviso al cliente falle.
+  ensureColumn('registros_dominio', 'verif_reenvios', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('registros_dominio', 'verif_reenvio_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,

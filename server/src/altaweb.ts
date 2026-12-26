@@ -692,7 +692,7 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
         buzonesDe(q, tipo),
         lineaDominio?.extension ?? null,
       );
-      if (creada === 1) evento(id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
+      if (creada === 1) evento(id, 'creada', `Alta creada ${q.deposit_invoice_id ? 'tras el cobro' : 'al aceptar el presupuesto, sin importe inicial'}: ${conDominio ? 'Nubimio compra el dominio' : 'falta saber si el cliente tiene dominio'}.`);
     });
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
@@ -914,7 +914,7 @@ async function avisarRetrasoAlCliente(now: number): Promise<void> {
         heading: `${que} tardará más de lo previsto`,
         paragraphs: [
           `La puesta en marcha de ${a.tipo === 'web' ? 'tu web y tu correo' : 'tu correo'}${a.dominio ? ` en ${a.dominio}` : ''} está tardando más de lo habitual. Nuestro equipo ya está revisando el motivo.`,
-          'No es necesaria ninguna gestión por tu parte. Tu pago está registrado y te escribiremos cuando puedas continuar o cuando todo esté activo.',
+          `No es necesaria ninguna gestión por tu parte. ${conPago(a) ? 'Tu pago está registrado y te' : 'Te'} escribiremos cuando puedas continuar o cuando todo esté activo.`,
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         action: enlace ? { label: 'Ver el estado', url: enlace } : undefined,
@@ -2584,6 +2584,10 @@ async function correoAviso(a: AltaRow, recordatorio: boolean): Promise<void> {
   );
 }
 
+/** Un presupuesto sin importe inicial no tiene factura: no hay ningún pago que agradecer. */
+const conPago = (a: AltaRow): boolean => [a.quote_id, a.extra_quote_id].some((id) => id && getQuote(id)?.deposit_invoice_id);
+const recibido = (a: AltaRow): string => (conPago(a) ? 'Hemos recibido tu pago.' : 'Has aceptado el presupuesto.');
+
 async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> {
   const enlace = enlaceAlta(a);
   const pre = recordatorio ? 'Recordatorio: ' : '';
@@ -2596,7 +2600,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         label: 'Dominio',
         preheader: 'Es obligatorio para registrar el dominio a tu nombre.',
         heading: 'Completa los datos del titular',
-        paragraphs: [`Hemos recibido tu pago. Para registrar ${a.dominio_pedido} a tu nombre, necesitamos ${faltan}.`],
+        paragraphs: [`${recibido(a)} Para registrar ${a.dominio_pedido} a tu nombre, necesitamos ${faltan}.`],
         details: [{ label: 'Dominio', value: a.dominio_pedido }],
         action: enlace ? { label: 'Completar los datos', url: enlace } : undefined,
       },
@@ -2614,7 +2618,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
     const pago = perdido
       // Las condiciones le dejan elegir otro o pedir la devolución: se ofrecen siempre las dos (Legal, 22-12-2026).
       ? `El dominio que elegiste, ${perdido.nombre}, ${perdido.motivo}. No se ha comprado. Puedes elegir otro, y el importe que ya has pagado se aplicará a él, o ${supportEmail() ? `escribirnos a ${supportEmail()}` : 'responder a este correo'} para que te devolvamos el importe del dominio.`
-      : 'Hemos recibido tu pago.';
+      : recibido(a);
     const vuelta = vueltasDeEleccion(a);
     const titulo = perdido ? `Elige otro dominio para tu ${conWeb ? 'web' : 'correo'}` : `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`;
     await enviarImprescindible(
@@ -2644,7 +2648,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
           ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
         ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
-        action: enlace ? { label: opciones.length > 0 ? 'Ver todas las opciones' : 'Escribir el nombre', url: enlace } : undefined,
+        action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },
       `eleccion:${a.recordatorios}${vuelta > 0 ? `:v${vuelta}` : ''}`,
@@ -2660,8 +2664,8 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         preheader: 'El primer paso para activar tu correo profesional.',
         heading: 'Indica el dominio de tu correo',
         paragraphs: [
-          'Hemos recibido tu pago. Para activar tu correo profesional, necesitamos saber en qué dominio lo utilizarás (por ejemplo, tunegocio.es).',
-          'Este paso no cambia nada en tu dominio ni en el correo que ya tengas. Después te indicaremos los siguientes, en orden. Si no tienes dominio, en la misma página puedes solicitar uno nuevo.',
+          `${recibido(a)} Indica en qué dominio utilizarás tu correo, como tunegocio.es. Si no tienes, puedes solicitar uno nuevo.`,
+          'Este paso no cambia nada en tu dominio ni en el correo que ya tengas.',
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
@@ -2678,8 +2682,8 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       preheader: 'Indica en qué dirección se publicará tu web.',
       heading: '¿Tienes ya un dominio?',
       paragraphs: [
-        'Hemos recibido tu pago. Para publicar tu web y activar tu correo profesional, necesitamos saber en qué dirección se publicarán.',
-        'Si ya tienes un dominio (por ejemplo, tunegocio.es), indícalo y te enviaremos los registros que debes añadir. Si no lo tienes, podemos registrar uno a tu nombre.',
+        `${recibido(a)} Falta la dirección de tu web y de tu correo.`,
+        'Si ya tienes un dominio, como tunegocio.es, indícalo. Si no, podemos registrar uno a tu nombre.',
       ],
       details: [{ label: 'Negocio', value: a.negocio }],
       action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
@@ -2729,7 +2733,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           'Si otra persona gestiona tu dominio, envíale únicamente los registros, sin reenviar este correo: el botón es personal y da acceso a los datos de tu alta. Cuando tus buzones estén creados, te enviaremos los datos para cambiar el correo.',
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
-        action: enlace ? { label: faltanDirecciones ? 'Indicar mis direcciones' : 'Ver los pasos y su estado', url: enlace } : undefined,
+        action: enlace ? { label: faltanDirecciones ? 'Indicar mis direcciones' : 'Gestionar dominio', url: enlace } : undefined,
       },
       `preparar:${a.fase_at ?? 0}:${a.recordatorios}${webLista(a) ? ':web' : ''}`,
     );
@@ -2748,7 +2752,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           `Tu correo ya está activo. Para publicar la web nueva en ${a.dominio}, añade los registros que aparecen abajo en el panel de tu proveedor de dominio. Sustituyen a la web que tengas ahora y no afectan a tu correo.`,
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
-        action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
+        action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
       },
       `publicar:${a.recordatorios}`,
     );
@@ -2776,7 +2780,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       ],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
       choices: botonesDeBuzones(a),
-      action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
+      action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
     },
     `cambiar:${a.recordatorios}${clave}`,
   );
@@ -2850,7 +2854,7 @@ async function correoCorreccion(a: AltaRow, dns: EstadoDns): Promise<void> {
         'Haz el cambio en el panel de la empresa en la que contrataste el dominio. Volveremos a comprobarlo automáticamente y te avisaremos cuando el correo esté activo.',
       ],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }],
-      action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
+      action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
     },
     'corregir',
   );
