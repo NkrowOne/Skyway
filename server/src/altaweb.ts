@@ -2782,7 +2782,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
     const faltanDirecciones = !buzonesPedidos(a);
     const servidores = vistaServidores(a, dns.proveedor ?? null);
     const conectar = servidores
-      ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Solo hay que cambiar sus dos servidores DNS en la empresa en la que lo contrataste. El dominio sigue siendo tuyo y en esa empresa. Pulsa el botón y verás los pasos.`
+      ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Solo es necesario cambiar sus dos servidores DNS en la empresa donde contrataste el dominio. El dominio sigue siendo tuyo y en esa empresa. Pulsa el botón y verás los pasos.`
       : conWeb && !webLista(a)
         ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Revisa el aviso legal de tu web y añade el registro que aparece abajo en el panel de la empresa en la que contrataste el dominio. El registro demuestra que el dominio es tuyo y no afecta a tu web ni a tu correo. El aviso contiene tus datos como titular y se publica en tu nombre; cuando tengamos tu confirmación, te daremos los registros para publicar la web nueva.`
         : conWeb
@@ -2799,7 +2799,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           ...(faltanDirecciones ? [`**1. Indica tus direcciones de correo.** Las que ya utilizas con ${a.dominio} o, si no tienes ninguna, las que quieras.`] : []),
           conectar,
           // Solo a quien puede tener correo: a los demás les hablaría de algo que no tienen.
-          ...(a.correo_previo === 'no' ? [] : ['Si ya recibes correo en este dominio, seguirá llegando donde siempre hasta que confirmes el cambio.']),
+          ...(a.correo_previo === 'no' ? [] : ['Si ya recibes correo en este dominio, seguirás recibiéndolo en tu proveedor actual hasta que confirmes el cambio.']),
           'Si otra persona gestiona tu dominio, no le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta. En la página puedes enviarle solo los datos que necesita.',
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : filasDeRegistros(dns))],
@@ -2876,7 +2876,7 @@ async function correoConServidores(a: AltaRow, pre: string): Promise<void> {
         label: 'Correo',
         preheader: 'Falta un dato para preparar tu correo.',
         heading: 'Indica tus direcciones',
-        paragraphs: [`Escribe las direcciones que ya utilizas con ${a.dominio} o, si no tienes ninguna, las que quieras. Tu correo sigue llegando donde siempre hasta que confirmes el cambio.`],
+        paragraphs: [`Escribe las direcciones que ya utilizas con ${a.dominio} o, si no tienes ninguna, las que quieras. Seguirás recibiendo el correo en tu proveedor actual hasta que confirmes el cambio.`],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }],
         action: enlace ? { label: 'Indicar mis direcciones', url: enlace } : undefined,
       },
@@ -2990,7 +2990,7 @@ async function correoWebPublicada(a: AltaRow): Promise<void> {
       heading: 'Tu web ya está publicada',
       paragraphs: [
         `Tu web ya está publicada en ${a.dominio}. Tu correo se sigue recibiendo en tu proveedor actual, como has elegido.`,
-        'Cuando quieras recibirlo en Nubimio, responde a este correo. También puedes responder si necesitas cambiar algo de la web.',
+        'Cuando quieras trasladar tu correo a Nubimio, responde a este correo. También puedes responder si necesitas cambiar algo de la web.',
       ],
       details: [{ label: 'Negocio', value: a.negocio }, { label: 'Web', value: a.dominio ?? '' }],
       action: { label: 'Ver la web', url: `https://${a.dominio}` },

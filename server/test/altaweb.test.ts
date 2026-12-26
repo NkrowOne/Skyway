@@ -56,6 +56,7 @@ vi.mock('../src/registrador', async (importOriginal) => {
       return { id: suDns.zona, nameServers: suDns.nuestros };
     },
     comprobarZonaCliente: async () => undefined,
+    zonaClienteActiva: async (d: string, z: string) => suDns.activas.includes(d) && z === suDns.zona,
     eliminarZonaPendiente: async (d: string) => void suDns.eliminadas.push(d),
     obtenerCodigoTraslado: async () => ({ codigo: reg.codigo, motivo: reg.motivoCodigo }),
     panelRegistradorUrl: (d: string) => `https://dash.cloudflare.com/cuenta/${d}`,
@@ -63,7 +64,7 @@ vi.mock('../src/registrador', async (importOriginal) => {
 });
 
 // El DNS que tiene hoy el dominio del cliente: nunca se pregunta de verdad.
-const suDns = vi.hoisted(() => ({ ns: [] as string[], nuestros: ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'], registros: [] as any[], dnssec: false, falla: false, zonaAjena: false, sinRespuesta: false, zona: '', eliminadas: [] as string[] }));
+const suDns = vi.hoisted(() => ({ ns: [] as string[], nuestros: ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'], registros: [] as any[], dnssec: false, falla: false, zonaAjena: false, sinRespuesta: false, zona: '', eliminadas: [] as string[], activas: [] as string[] }));
 vi.mock('../src/dnspropio', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/dnspropio')>();
   return {
@@ -570,7 +571,7 @@ describe('página del dominio (portal)', () => {
     // Sin su aviso legal, la web no se puede publicar: no se le dice que quite la que tiene.
     expect(tipos()).toEqual(['TXT:correo']);
     const primero = correosA(email).find((c) => c.subject.includes(`Conecta el dominio ${d}`))!;
-    expect(primero.text).toContain('seguirá llegando donde siempre hasta que confirmes el cambio');
+    expect(primero.text).toContain('seguirás recibiéndolo en tu proveedor actual hasta que confirmes el cambio');
     expect(primero.text).not.toContain('No cambies');
     expect(primero.text).not.toContain('mail.example.com');
 
@@ -731,6 +732,22 @@ describe('página del dominio (portal)', () => {
       expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.localPart)).toEqual(['info']);
       expect(mw.calls.some((c) => c.path.endsWith('/cloudflare/apply'))).toBe(true);
       expect((await verAlta(x.token)).servidores).toMatchObject({ activos: true, puedePasarCorreo: false });
+      negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", x.quoteId);
+    });
+
+    it('sigue en cuanto Cloudflare da la zona por activa, aunque este servidor aún vea los servidores anteriores', async () => {
+      const d = 'fruteriaplaza.net';
+      const x = await preparar(d, 'Frutería Plaza');
+      await x.enviar('buzones', { buzones: ['info'], correo: 'no' });
+      await x.enviar('servidores');
+      const antes = suDns.ns;
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(altaDe(x.quoteId).servidores_at).toBeNull();
+      suDns.activas = [d];
+      await altasTick(Date.now() + 60 * 60_000);
+      expect(suDns.ns).toBe(antes);
+      expect(altaDe(x.quoteId).servidores_at).not.toBeNull();
+      suDns.activas = [];
       negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE quote_id = ?", x.quoteId);
     });
 

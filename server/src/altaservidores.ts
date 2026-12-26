@@ -17,7 +17,7 @@ import { REGISTRADO_POR_OTRA, constaEnOtraCuenta, registradoPorOtra, zonaAsignad
 import { DominioDeCuenta, dominioDeCuenta, dominiosDeCuenta } from './dnssec';
 import { alertaAbierta, negocioAll, negocioGet } from './db';
 import { MailwayError, applyCloudflare } from './mailway';
-import { RegistradorError, abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado } from './registrador';
+import { RegistradorError, abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado, zonaClienteActiva } from './registrador';
 import { safeParse } from './util';
 
 interface Servidores {
@@ -157,7 +157,8 @@ export async function comprobarServidores(a: AltaRow): Promise<AltaRow> {
     avisarDominioDudoso(a, a.dominio!, 'Tiene preparado el cambio de servidores DNS, y ahora otra cuenta tiene ese dominio o lo ha solicitado.');
     return a;
   }
-  if (usaServidores(await servidoresActuales(a.dominio!), s.nameServers)) {
+  // Cloudflare lo mira por su cuenta: si ya lo ha visto, no se espera a que lo vea también este servidor.
+  if (usaServidores(await servidoresActuales(a.dominio!), s.nameServers) || (await zonaClienteActiva(a.dominio!, a.zona_id).catch(() => false))) {
     // Cloudflare da la zona por activa cuando lo comprueba: se le pide ahora.
     await comprobarZonaCliente(a.zona_id).catch(() => undefined);
     registrarEventoAlta(a.id, 'servidores', `${a.dominio} ya usa los servidores DNS de Nubimio.`);
