@@ -3,14 +3,16 @@
  * una solicitud solo va incluida, y con más imágenes, si la cuota está en vigor.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createProduct, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listPendingCharges, markChargesInvoiced, negocioRun, setEnv, updateProduct, updateSubscription } from '../src/db';
 import { MAX_IMAGENES, MAX_IMAGENES_TIENDA, topesDe } from '../src/imagenessolicitud';
 import { generatePortalKey } from '../src/portalauth';
+import { getQuote, sendQuote } from '../src/quotes';
 import { deleteRequest, getRequest } from '../src/requests';
 import { CAMBIOS_MES, contarCambios } from '../src/gestiontienda';
+import { configurarLegal } from './legal-helper';
 import { hashPassword, randomToken } from '../src/util';
 
 type Json = any;
@@ -236,6 +238,86 @@ describe('los 30 cambios del mes', () => {
     await estado(cuarta.json.id, 'archived');
     expect(cargos(c)).toEqual([[3, 599, 1]]);
     expect(await ficha(id)).toMatchObject({ cargo: 'facturado', cobro: 2 });
+  });
+
+  /** Factura lo pendiente y devuelve la factura en borrador, con una línea por cargo. */
+  async function facturar(c: Cuenta) {
+    const r = await call('POST', `/api/workspaces/${c.ws}/invoices/generate`, sesion, {});
+    expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+    expect(cargos(c)).toEqual([]);
+    return r.json.invoice as { id: string; lines: Json };
+  }
+  const quitar = {
+    'se anula': (f: Json) => call('PATCH', `/api/invoices/${f.id}`, sesion, { status: 'void' }),
+    'se elimina': (f: Json) => app.inject({ method: 'DELETE', url: `/api/invoices/${f.id}`, headers: sesion }).then((r) => ({ status: r.statusCode, json: null })),
+    'pierde la línea': (f: Json) => call('PATCH', `/api/invoices/${f.id}`, sesion, { lines: [{ label: 'Otra cosa', qty: 1, unitCents: 100, taxRate: 21 }] }),
+  };
+  for (const [como, accion] of Object.entries(quitar)) {
+    it(`si la factura ${como}, un cambio reabierto no se cobra hasta que se haga`, async () => {
+      const { c, id } = await conExtra(2);
+      await estado(id, 'done');
+      const f = await facturar(c);
+      await estado(id, 'in_progress');
+      const r = await accion(f);
+      expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+      expect(cargos(c)).toEqual([]);
+      await estado(id, 'done');
+      expect(cargos(c)).toEqual([[2, 599, 1]]);
+    });
+  }
+
+  it('con cambios cobrados o por cobrar no se elimina, tampoco reabierta con la factura hecha', async () => {
+    const { c, id } = await conExtra(2);
+    const eliminar = async (h = sesion) => {
+      const r = await app.inject({ method: 'DELETE', url: `/api/requests/${id}`, headers: h });
+      return [r.statusCode, r.json().code];
+    };
+    await estado(id, 'done');
+    expect(await eliminar()).toEqual([409, 'request_charged']);
+    expect(await eliminar(admin)).toEqual([409, 'request_charged']);
+    expect((await call('POST', '/api/aprobaciones', admin, { accion: 'borrar_solicitud', datos: { requestId: id }, nota: 'Duplicada' })).json.code).toBe('request_charged');
+    const f = await facturar(c);
+    await estado(id, 'in_progress');
+    expect(await eliminar()).toEqual([409, 'request_charged']);
+    await quitar['se anula'](f);
+    expect(cargos(c)).toEqual([]);
+    expect((await eliminar())[0]).toBe(200);
+    expect(cargos(c)).toEqual([]);
+  });
+
+  it('un token no retira un cobro pendiente al reabrirla', async () => {
+    const { c, id } = await conExtra(2);
+    await estado(id, 'done');
+    for (const status of ['new', 'in_progress']) expect((await call('PATCH', `/api/requests/${id}`, admin, { status })).json.code).toBe('session_required');
+    expect(cargos(c)).toEqual([[2, 599, 1]]);
+  });
+
+  it('lo aceptado en un presupuesto no se cobra además al reabrirla y resolverla', async () => {
+    configurarLegal();
+    const { c, id } = await conExtra(2);
+    const q = (await call('POST', `/api/requests/${id}/quote`, sesion)).json.quote;
+    const con = await call('PATCH', `/api/quotes/${q.id}`, sesion, { lines: [{ label: 'Cambios de la tienda', qty: 1, unitCents: 1198, taxRate: 21, billing: 'one_off' }], customerTaxId: 'B12345674', customerAddress: 'Calle Mayor 1, Madrid' });
+    expect(con.status, JSON.stringify(con.json)).toBe(200);
+    await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'admin');
+    const ok = await call('POST', `/api/quotes/${q.id}/accept`, sesion, { name: 'Ana' });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    await vi.waitFor(() => expect(getRequest(id)!.status).toBe('done'));
+    const antes = cargos(c);
+    await estado(id, 'in_progress');
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual(antes);
+  });
+
+  it('si la factura se anula, un cambio hecho se vuelve a cobrar, sin lo que ya cabe en los incluidos', async () => {
+    const c = cuenta(tienda, gestion);
+    await solicitar(c, { message: lineas(29) });
+    const otra = await solicitar(c, { message: lineas(1) });
+    const cara = await solicitar(c, { message: lineas(3), store: { extra: 3, extraCents: 599 } });
+    await estado(cara.json.id, 'done');
+    const f = await facturar(c);
+    await estado(otra.json.id, 'archived');
+    await quitar['se anula'](f);
+    expect(cargos(c)).toEqual([[2, 599, 1]]);
   });
 
   it('cada mes empieza de cero, y archivar sin hacer devuelve los cambios', async () => {
