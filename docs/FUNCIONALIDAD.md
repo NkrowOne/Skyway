@@ -4921,14 +4921,17 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     (`domain/getinfo` con `infoType: contact`): se mira cada hora el primer día y
     después cada día. Mientras falte, el cliente recibe hasta tres avisos, separados
     cuatro días, y desde el segundo se pide a Dondominio que repita su mensaje
-    (`domain/resendverificationmail`). Con la confirmación caducada o tras el tercer
+    (`domain/resendverificationmail`): tres veces como mucho y una cada cuatro días,
+    aunque el aviso al cliente no salga, y ninguna si no hay a quién escribir. Con la confirmación caducada o tras el tercer
     aviso, se avisa a la administración cada semana. Los dominios de una cuenta que piden
     el mismo aviso a la vez van en un solo correo. Si consta como confirmado o no
     aplica, no se escribe a nadie. La API de Cloudflare no da ese estado: el cliente
     recibe un aviso al registrar el dominio y otro a los siete días, y cada día se
     comprueba que el dominio conserva sus servidores DNS, porque Cloudflare los
-    cambia a los 15 días sin confirmar. Si faltan en dos lecturas seguidas, se avisa
-    al cliente y a la administración. Los avisos no dan la dirección del remitente:
+    cambia a los 15 días sin confirmar. Si faltan en dos lecturas seguidas y el dominio
+    sigue en la cuenta de Cloudflare, se avisa al cliente y a la administración; un DNS
+    que no contesta no cuenta como lectura. El plazo de 15 días solo se nombra si la
+    petición es de ese día. Los avisos no dan la dirección del remitente:
     ninguno de los dos la documenta para estos dominios. Al traer un dominio, el correo
     del titular nunca es de ese mismo dominio (`409 transfer_holder_email`): suspendido,
     no podría leer el mensaje.

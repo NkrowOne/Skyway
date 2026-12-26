@@ -163,6 +163,14 @@ describe('.es automático', () => {
     expect(pedidos()[0].params.ownerContactEmail).toBe('ana@otro.test');
   });
 
+  it('si no sirve el correo de quien lo pide, antes el del acceso del propietario que el de facturación', async () => {
+    const c = cuenta();
+    updateWorkspace(c.ws.id, { billing_email: 'facturas@gestoria.test' } as never);
+    const socia = createUser('socia@con-socia.es', hashPassword('secreto123'), 'owner', c.ws.id);
+    expect((await pedir({ ...c, duena: socia }, 'con-socia.es')).status).toBe(201);
+    expect(pedidos()[0].params.ownerContactEmail).toBe(c.duena.email);
+  });
+
   it('dos pulsaciones no piden dos traslados', async () => {
     const c = cuenta();
     const r = await Promise.all([pedir(c, 'doble.es'), pedir(c, 'doble.es')]);

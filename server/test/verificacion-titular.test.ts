@@ -6,13 +6,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 interface Correo { to: string; subject: string; paragraphs: string[]; details?: { label: string; value: string }[] }
-const falso = vi.hoisted(() => ({ correos: [] as unknown[], admin: [] as { heading: string; paragraphs: string[] }[], sale: true, dns: new Map<string, string[]>() }));
+const falso = vi.hoisted(() => ({ correos: [] as unknown[], admin: [] as { heading: string; paragraphs: string[] }[], sale: true, dns: new Map<string, string[] | null>() }));
 vi.mock('../src/brandmail', async (original) => ({
   ...(await original<object>()),
   sendBrandMail: async (m: unknown) => (falso.sale && falso.correos.push(m), { ok: falso.sale }),
   notifyAdmin: async (n: { heading: string; paragraphs: string[] }) => (falso.admin.push(n), true),
 }));
-vi.mock('../src/dnspropio', async (original) => ({ ...(await original<object>()), servidoresActuales: async (d: string) => falso.dns.get(d) ?? [] }));
+vi.mock('../src/dnspropio', async (original) => ({ ...(await original<object>()), leerServidores: async (d: string) => falso.dns.get(d) ?? null }));
 
 import { closeDb, createWorkspaceRow, initDb, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { guardarAjustesRegistrador } from '../src/registrador';
@@ -27,6 +27,7 @@ let estado: string | undefined;
 let reenvios: string[];
 let consultas = 0;
 let sinRed = false;
+let enCuenta = true;
 let ahora = Date.UTC(2026, 11, 26, 9);
 let n = 0;
 
@@ -34,6 +35,7 @@ const json = (c: unknown) => new Response(JSON.stringify(c));
 async function fetchDoble(entrada: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(String(entrada));
   if (sinRed) throw new TypeError('fetch failed');
+  if (url.pathname.includes('/registrar/')) return enCuenta ? json({ success: true, result: { expires_at: new Date(ahora + 300 * DAY).toISOString() } }) : new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'not found' }] }), { status: 404 });
   if (url.host === 'api.cloudflare.com') return json({ success: true, result: [{ id: 'z', name: url.searchParams.get('name'), name_servers: NS }] });
   const p = Object.fromEntries(new URLSearchParams(String(init.body)));
   if (url.pathname.includes('resendverificationmail')) reenvios.push(p.domain);
@@ -78,6 +80,7 @@ beforeEach(() => {
   falso.correos.length = 0;
   falso.admin.length = 0;
   falso.sale = true;
+  enCuenta = true;
   falso.dns = new Map([['cloudflare.com', ['ns3.cloudflare.com']]]);
   negocioRun('DELETE FROM registros_dominio');
 });
@@ -149,6 +152,29 @@ describe('Dondominio', () => {
     expect(falso.admin[0].paragraphs.join(' ')).toContain('No se ha podido avisar');
   });
 
+  it.each([['sin dirección', null, true], ['con el envío caído', 'ana@correo.test', false]] as const)('%s, no se piden mensajes al registrador sin límite', async (_n, correo, sale) => {
+    estado = 'failed';
+    dominio('dondominio', { correo });
+    falso.sale = sale;
+    const fechas: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      const antes = reenvios.length;
+      await pasar(DAY);
+      if (reenvios.length > antes) fechas.push(i);
+    }
+    expect(correos()).toEqual([]);
+    expect(fechas).toEqual(correo ? [0, 4, 8] : []);
+  });
+
+  it('solo dice «15 días» si la petición es de hoy', async () => {
+    dominio('dondominio');
+    dominio('dondominio', { antiguedad: 9 * DAY });
+    await pasar(0);
+    const textos = correos().map((c) => c.paragraphs.join(' '));
+    expect(textos.filter((t) => t.includes('en un plazo de 15 días'))).toHaveLength(1);
+    expect(textos.filter((t) => t.includes('Confírmalo cuanto antes'))).toHaveLength(1);
+  });
+
   it('un correo que no sale no cuenta como avisado', async () => {
     dominio('dondominio');
     falso.sale = false;
@@ -216,5 +242,40 @@ describe('Cloudflare', () => {
     for (let i = 0; i < 3; i++) await pasar(DAY);
     expect(correos()).toEqual([]);
     expect(falso.admin).toEqual([]);
+  });
+
+  it('un fallo al leer su DNS no es una suspensión; que el dominio no exista, sí', async () => {
+    const d = dominio('cloudflare', { antiguedad: 40 * DAY });
+    falso.dns.set(d, null);
+    for (let i = 0; i < 5; i++) await pasar(DAY);
+    expect(correos()).toEqual([]);
+    expect(falso.admin).toEqual([]);
+    falso.dns.set(d, []);
+    await pasar(DAY);
+    await pasar(HORA);
+    expect(correos()).toHaveLength(1);
+  });
+
+  it('un dominio que el cliente se ha llevado no recibe el aviso, y sin saberlo se espera', async () => {
+    const d = dominio('cloudflare', { antiguedad: 40 * DAY });
+    falso.dns.set(d, ['ns1.otro.test']);
+    enCuenta = false;
+    for (let i = 0; i < 5; i++) await pasar(DAY);
+    expect(correos()).toEqual([]);
+    expect(falso.admin).toEqual([]);
+  });
+
+  it('si el aviso de suspensión no sale, se repite hasta que sale', async () => {
+    const d = dominio('cloudflare', { antiguedad: 40 * DAY });
+    falso.dns.set(d, []);
+    falso.sale = false;
+    await pasar(0);
+    await pasar(HORA);
+    expect(falso.admin).toHaveLength(1);
+    falso.sale = true;
+    await pasar(HORA);
+    await pasar(DAY);
+    expect(correos()).toHaveLength(1);
+    expect(guardado().verif_estado).toBe('suspendido');
   });
 });
