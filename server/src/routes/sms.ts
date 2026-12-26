@@ -11,7 +11,8 @@ const ajustesSchema = z
   .object({
     activo: z.boolean(),
     usuario: z.string().trim().max(200),
-    remitente: z.string().trim().regex(/^[A-Za-z0-9]{0,11}$/, 'El remitente admite hasta 11 letras o cifras.'),
+    // Solo cifras mientras «Nubimio» no esté inscrito en el Registro de alias de la CNMC (Legal, 26-12-2026).
+    remitente: z.string().trim().regex(/^\d{0,15}$/, 'El remitente tiene que ser un número de hasta 15 cifras.'),
     // Sin enviar o vacío, se conserva el guardado.
     token: z.string().trim().max(200).optional(),
   })
@@ -34,6 +35,7 @@ export async function smsRoutes(app: FastifyInstance): Promise<void> {
       if (ajustes.activo && (!ajustes.usuario || !(token || leerSecreto('sms.labsmobileToken')))) {
         return reply.code(400).send({ error: 'Para activarlo, guarda el usuario y el token de LabsMobile.', code: 'faltan_claves' });
       }
+      if (ajustes.activo && !ajustes.remitente) return reply.code(400).send({ error: 'Para activarlo, indica un número como remitente.', code: 'falta_remitente' });
       if (token) guardarSecreto('sms.labsmobileToken', token);
       guardarAjustesSms(ajustes);
       audit(req, 'sms_ajustes', { type: 'settings', id: 'sms', detail: ajustes.activo ? 'activado' : 'desactivado' });

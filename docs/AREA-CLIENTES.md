@@ -1014,7 +1014,8 @@ de fábrica: se activa en Área de clientes → General → Verificación del m�
 del navegador, y cada SMS se paga. Solo admite móviles españoles. Topes: un envío por
 minuto, 3 por hora y 6 al día por cuenta, 50 al día en toda la plataforma y 5 intentos por
 código, que vale 10 minutos. La prueba de Ajustes usa `test=1`: no envía ni cobra.
+El remitente es un número, obligatorio para activarla; los envíos se borran a los 30 días.
 
 Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
-no retiene el código de traslado de un dominio. Antes de activarla, Legal debe añadir
-LabsMobile como encargado en los textos de privacidad.
+no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
+privacidad que nombra a LabsMobile como encargado (Nubimio #531).

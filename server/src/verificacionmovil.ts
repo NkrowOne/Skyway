@@ -33,7 +33,7 @@ export const TOPE_GLOBAL_DIA = 50;
 export interface AjustesSms {
   activo: boolean;
   usuario: string;
-  /** Nombre que aparece como remitente (11 caracteres como mucho); vacío, el de LabsMobile. */
+  /** Número que aparece como remitente. Obligatorio para activar: el de LabsMobile es un nombre y los operadores bloquean los no inscritos en la CNMC. */
   remitente: string;
 }
 
@@ -52,6 +52,11 @@ export function guardarAjustesSms(a: AjustesSms): void {
 
 export function smsConfigurado(): boolean {
   return !!leerAjustesSms().usuario && !!leerSecreto('sms.labsmobileToken');
+}
+
+/** Los envíos de más de 30 días ya no cuentan para nada: no se guardan números de más. */
+export function borrarEnviosViejos(ahora = Date.now()): void {
+  negocioRun('DELETE FROM sms_envios WHERE enviado_at < ?', ahora - 30 * DIA);
 }
 
 /** Solo se ofrece a los clientes si está activo y con las claves puestas. */
@@ -168,8 +173,6 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   if (enviados(ahora - DIA) >= TOPE_GLOBAL_DIA) throw new SmsError(429, 'sms_tope', 'Ahora mismo no se pueden enviar más códigos. Inténtalo mañana.');
   // Se anota antes de llamar: dos peticiones a la vez no se saltan los topes.
   negocioRun('INSERT INTO sms_envios (workspace_id, numero, enviado_at, intentos, cerrado) VALUES (?, ?, ?, 0, 0)', ws, numero, ahora);
-  // Los envíos de más de 30 días ya no cuentan para nada: no se guardan números de más.
-  negocioRun('DELETE FROM sms_envios WHERE enviado_at < ?', ahora - 30 * DIA);
   if (!(await enviarCodigo(numero, false))) throw new SmsError(502, 'sms_no_enviado', 'No se ha podido enviar el SMS. Comprueba el número.');
 }
 
