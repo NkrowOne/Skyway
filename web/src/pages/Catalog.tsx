@@ -297,7 +297,7 @@ export default function CatalogPage() {
         {draft && (
           <div className="flex flex-col gap-3.5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="col-span-2"><Field label="Nombre"><input className="input" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus placeholder="Hosting Pro, IA GPT-4o" /></Field></div>
+              <div className="col-span-2"><Field label="Nombre"><input className="input" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus placeholder="Ej.: Hosting Pro, IA GPT-4o" /></Field></div>
               <Field label="Categoría">
                 <select className="input" value={draft.category} onChange={(e) => set({ category: e.target.value as ProductCategory })}>
                   {CATEGORIA_ORDEN.map((c) => <option key={c} value={c}>{CATEGORIA_LABEL[c]}</option>)}
@@ -311,7 +311,7 @@ export default function CatalogPage() {
             </div>
 
             <Field label="Servicio" hint="Nombre común del pago único y las cuotas de una misma venta. Vacío: el producto es un servicio por sí mismo">
-              <input className="input" maxLength={80} list="servicios-del-catalogo" value={draft.serviceGroup} onChange={(e) => set({ serviceGroup: e.target.value })} placeholder="Solo correo Negocio" />
+              <input className="input" maxLength={80} list="servicios-del-catalogo" value={draft.serviceGroup} onChange={(e) => set({ serviceGroup: e.target.value })} placeholder="Ej.: Solo correo Negocio" />
               <datalist id="servicios-del-catalogo">{servicios.map((n) => <option key={n} value={n} />)}</datalist>
             </Field>
 

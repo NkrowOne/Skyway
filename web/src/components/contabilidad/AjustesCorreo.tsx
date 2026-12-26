@@ -116,7 +116,7 @@ export function AjustesCorreo({ q, correo }: { q: UseQueryResult<BillingProfileR
                     autoCapitalize="none"
                     value={d.from}
                     onChange={(e) => set({ from: e.target.value })}
-                    placeholder="facturacion@empresa.com"
+                    placeholder="Ej.: facturacion@empresa.com"
                     aria-invalid={!remitenteValido}
                   />
                 </Field>

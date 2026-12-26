@@ -1036,7 +1036,7 @@ export default function ProjectPage() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente" hint="Si se deja vacío, el proyecto no se asigna a ninguna cuenta.">
-              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Ej.: Acme S.L." />
             </Field>
           )}
           <div className="flex justify-end gap-2">

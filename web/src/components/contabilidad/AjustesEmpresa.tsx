@@ -35,14 +35,14 @@ export function AjustesEmpresa({ q }: { q: Consulta }) {
                 label="Nombre comercial"
                 hint="Opcional. Encabeza las facturas y los presupuestos. Si se deja vacío, los encabeza el nombre o razón social."
               >
-                <input className="input sm:max-w-sm" maxLength={120} value={d.tradeName} onChange={(e) => set({ tradeName: e.target.value })} placeholder="Marca Ejemplo" autoComplete="off" />
+                <input className="input sm:max-w-sm" maxLength={120} value={d.tradeName} onChange={(e) => set({ tradeName: e.target.value })} placeholder="Ej.: Marca Ejemplo" autoComplete="off" />
               </Field>
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <Field label="Nombre o razón social" hint={d.companyName.trim() ? undefined : 'Obligatorio para emitir facturas.'}>
-                  <input className="input" value={d.companyName} onChange={(e) => set({ companyName: e.target.value })} placeholder="Empresa Ejemplo, S. L." autoComplete="organization" />
+                  <input className="input" value={d.companyName} onChange={(e) => set({ companyName: e.target.value })} placeholder="Ej.: Empresa Ejemplo, S. L." autoComplete="organization" />
                 </Field>
                 <Field label="NIF" hint={d.taxId.trim() ? undefined : 'Obligatorio para emitir facturas.'}>
-                  <input className="input" value={d.taxId} onChange={(e) => set({ taxId: e.target.value })} placeholder="B12345678" autoCapitalize="characters" spellCheck={false} />
+                  <input className="input" value={d.taxId} onChange={(e) => set({ taxId: e.target.value })} placeholder="Ej.: B12345678" autoCapitalize="characters" spellCheck={false} />
                 </Field>
                 <Field label="Correo electrónico" error={correoValido ? null : 'Indica una dirección de correo completa.'}>
                   <input

@@ -24,6 +24,7 @@
   --color-txt: #f4f4f7;
   --color-sub: #a7aebe;
   --color-subtle: #8b93a6;
+  --color-ficha: #636e8c; /* la raya de la ficha: 3:1 sobre la tarjeta (WCAG 1.4.11) */
   /* La acción es clara (papel) con tinta encima; el acento sobre oscuro, cian aclarado. */
   --color-acc: #f4f4f7;
   --color-acc-soft: #8ad9ec;

@@ -184,7 +184,7 @@ comprueba `web/test/medidas.test.ts`.
 
 **La ficha.** Los datos de un formulario van juntos en una hoja, con el rótulo dentro de cada celda y rayas
 finas entre ellas (`web/src/ficha.css`), igual que en la web de Nubimio y en Mailway. `Field` pone la clase
-`celda`; una rejilla en la que todo son celdas se une sin hacer nada más. Las casillas con un botón al lado y
+`celda`; una rejilla en la que todo son celdas se une sin hacer nada más. La raya es `--color-ficha` (3:1). Las casillas con un botón al lado y
 los filtros conservan su borde.
 
 **Ninguna caja masiva.** Ni casillas, ni opciones, ni filas de lista con aire de más (Eduardo, 26-12-2026).

@@ -147,7 +147,7 @@ function FilaLibre({ l, i, errores, onChange, onQuitar }: { l: LineaLibre; i: nu
               value={l.label}
               aria-invalid={!!err('label')}
               onChange={(e) => onChange({ label: e.target.value })}
-              placeholder="Migración de la web anterior"
+              placeholder="Ej.: Migración de la web anterior"
             />
           </Field>
         </div>

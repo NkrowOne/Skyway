@@ -275,7 +275,7 @@ function AnotarMinutos({ workspaceId, onClose, onSaved }: { workspaceId: string;
           </Field>
         </div>
         <Field label="Trabajo realizado" hint="Opcional. Sin nombres ni datos personales">
-          <input className="input" maxLength={120} value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Cambio de horario en la portada" />
+          <input className="input" maxLength={120} value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Ej.: Cambio de horario en la portada" />
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>

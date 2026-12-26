@@ -631,7 +631,7 @@ function Editor({
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Empresa o persona" error={err('customerName')}>
-                <input className="input" value={b.customerName} aria-invalid={!!err('customerName')} onChange={(e) => set({ customerName: e.target.value })} placeholder="Acme S.L." />
+                <input className="input" value={b.customerName} aria-invalid={!!err('customerName')} onChange={(e) => set({ customerName: e.target.value })} placeholder="Ej.: Acme S.L." />
               </Field>
               <Field label="Persona de contacto" error={err('contactName')}>
                 <input className="input" value={b.contactName} onChange={(e) => set({ contactName: e.target.value })} />
@@ -645,7 +645,7 @@ function Editor({
                   value={b.email}
                   aria-invalid={!!err('email')}
                   onChange={(e) => set({ email: e.target.value })}
-                  placeholder="nombre@empresa.com"
+                  placeholder="Ej.: nombre@empresa.com"
                 />
               </Field>
               <Field label="Teléfono" error={err('phone')}>
@@ -695,7 +695,7 @@ function Editor({
                           maxLength={160}
                           aria-invalid={!!err(`lines.${i}.label`)}
                           onChange={(e) => setLinea(i, { label: e.target.value })}
-                          placeholder="Diseño y desarrollo de la web"
+                          placeholder="Ej.: Diseño y desarrollo de la web"
                         />
                       </Field>
                       <Field label="Periodo">

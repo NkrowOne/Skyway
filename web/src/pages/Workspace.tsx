@@ -1879,7 +1879,7 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
             </select>
           </Field>
         )}
-        <Field label="Concepto"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} autoFocus placeholder="Consultoría, migración, dominio" /></Field>
+        <Field label="Concepto"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} autoFocus placeholder="Ej.: Consultoría, migración, dominio" /></Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Cantidad"><input className="input tnum" type="number" inputMode="decimal" min={0} step="0.5" value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
           <Field label="Precio unidad"><input className="input tnum" type="number" inputMode="decimal" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
@@ -2215,10 +2215,10 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Persona de contacto"><input className="input" value={contactName} onChange={(e) => setContactName(e.target.value)} /></Field>
         <Field label="Teléfono"><input className="input" type="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></Field>
-        <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="B12345678" /></Field>
-        <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pagos@cliente.com" /></Field>
+        <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="Ej.: B12345678" /></Field>
+        <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej.: pagos@cliente.com" /></Field>
       </div>
-      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Calle, nº · CP Población · Provincia" /></Field>
+      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Ej.: Calle, nº · CP Población · Provincia" /></Field>
       <Field label="País" hint="Determina el régimen de IVA aplicable">
         <select className="input" value={country} onChange={(e) => setCountry(e.target.value)}>
           {COUNTRY_OPTIONS.map((c) => (

@@ -495,7 +495,7 @@ export default function Dashboard() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente (opcional)" hint="El proyecto se asigna a esa cuenta; si no existe, se crea">
-              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Ej.: Acme S.L." />
               <datalist id="clients-list">
                 {clients.map((c) => (
                   <option key={c} value={c} />

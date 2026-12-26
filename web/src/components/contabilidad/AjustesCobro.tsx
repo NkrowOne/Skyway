@@ -43,7 +43,7 @@ export function AjustesBanco({ q }: { q: Consulta }) {
                   onBlur={() => {
                     if (ibanValido(d.iban)) set({ iban: formatearIban(d.iban) });
                   }}
-                  placeholder="ES91 2100 0418 4502 0005 1332"
+                  placeholder="Ej.: ES91 2100 0418 4502 0005 1332"
                   aria-invalid={ibanMal}
                   autoCapitalize="characters"
                   spellCheck={false}

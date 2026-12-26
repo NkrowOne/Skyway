@@ -279,7 +279,7 @@ export default function AccountPage() {
               className="input"
               value={pkName}
               onChange={(e) => setPkName(e.target.value)}
-              placeholder="Mi passkey"
+              placeholder="Ej.: Mi passkey"
               maxLength={60}
               autoFocus
             />

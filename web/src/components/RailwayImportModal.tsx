@@ -401,7 +401,7 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
               />
             </Field>
             <Field label="Empresa / cliente (opcional)">
-              <input className="input" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Ej.: Acme S.L." />
             </Field>
           </div>
           {plan.environments.length > 1 && (

@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid var(--color-line-2);
+  border: 1px solid var(--color-ficha);
   border-radius: var(--radio-ficha);
   background: var(--color-bg);
 }
@@ -45,17 +45,17 @@
   gap: 1px;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid var(--color-line-2);
+  border: 1px solid var(--color-ficha);
   border-radius: var(--radio-ficha);
   background: var(--color-bg);
 }
 :is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda {
   border: 0;
   border-radius: 0;
-  box-shadow: 0 0 0 1px var(--color-line-2);
+  box-shadow: 0 0 0 1px var(--color-ficha);
 }
-:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:focus-within { box-shadow: 0 0 0 1px var(--color-line-2), inset 0 0 0 2px var(--color-cursor); }
-:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:has([aria-invalid='true']) { box-shadow: 0 0 0 1px var(--color-line-2), inset 0 0 0 2px var(--color-err); }
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:focus-within { box-shadow: 0 0 0 1px var(--color-ficha), inset 0 0 0 2px var(--color-cursor); }
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:has([aria-invalid='true']) { box-shadow: 0 0 0 1px var(--color-ficha), inset 0 0 0 2px var(--color-err); }
 @media (forced-colors: active) {
   .celda, :is(.grid, .flex-col) > .celda { border: 1px solid CanvasText; }
   .celda:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
