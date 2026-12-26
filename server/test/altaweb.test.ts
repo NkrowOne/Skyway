@@ -682,6 +682,43 @@ describe('página del dominio (portal)', () => {
       expect(mw.calls.at(-1)!.body).toEqual({ ttlHours: 24 });
     });
 
+    it('el titular recibe un solo aviso de que se ha creado, por si no ha sido él', async () => {
+      const avisos = () => correosA(email).filter((c) => c.subject.startsWith(`Contraseña creada: info@${d}`));
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+      // Se espera unos minutos: quien tiene varios buzones los hace seguidos.
+      await altasTick(Date.now() + 60_000);
+      expect(avisos()).toHaveLength(0);
+      await altasTick(Date.now() + 6 * 60_000);
+      await altasTick(Date.now() + 12 * 60_000);
+      expect(avisos()).toHaveLength(1);
+      expect(avisos()[0]!.html).toContain('Si no has sido tú ni nadie de tu equipo');
+      expect(avisos()[0]!.html).toContain('/clientes/correo');
+      expect(avisos()[0]!.html).not.toContain(BUENA);
+    });
+
+    it('en las altas anteriores solo se pide en las abiertas, y nunca en un buzón que ya utilizaba', async () => {
+      const a = altaDe(quoteId);
+      const antes = (estado: string, buzones: Json[]) => {
+        negocioRun('UPDATE altas_web SET estado = ?, hecha_at = ?, buzones_creados = ? WHERE id = ?', estado, estado === 'hecho' ? Date.now() : null, JSON.stringify(buzones), a.id);
+        initDb();
+        return JSON.parse(negocioAll<{ b: string }>('SELECT buzones_creados AS b FROM altas_web WHERE id = ?', a.id)[0]!.b);
+      };
+      const { id } = buzon();
+      const e = `info@${d}`;
+      expect(antes('esperando_dns', [{ id, email: e, enlace_enc: 'x' }, { id: 'otro', email: `ana@${d}`, yaExistia: true }])).toEqual([
+        { id, email: e, nuevo: true },
+        { id: 'otro', email: `ana@${d}`, nuevo: false },
+      ]);
+      // Repetirla no cambia lo que ya tiene la marca.
+      expect(antes('esperando_dns', [{ id, email: e, nuevo: false }])).toEqual([{ id, email: e, nuevo: false }]);
+      // Al cerrarse perdía cuáles ya utilizaba: no se pide en ninguno.
+      expect(antes('hecho', [{ id, email: e }])).toEqual([{ id, email: e, nuevo: false }]);
+      expect((await verAlta(token)).activarCorreo.buzones).toEqual([{ email: e, estado: 'suya' }]);
+      expect((await activar('contrasena', { buzon: e, contrasena: BUENA })).json.code).toBe('contrasena_creada');
+      expect((await activar('dispositivos', { buzon: e })).json.code).toBe('buzon_en_uso');
+      expect(buzon().contrasena).toBeUndefined();
+    });
+
     it('dos envíos a la vez no la cambian dos veces', async () => {
       const rs = await Promise.all([BUENA, 'Otra-Distinta-77'].map((contrasena) => activar('contrasena', { buzon: `info@${d}`, contrasena })));
       expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);

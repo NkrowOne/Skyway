@@ -48,7 +48,7 @@
 import { correoCodigoTraslado } from './codigotraslado';
 import { prepararSalidaDnssec } from './dnssec';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
-import { faltaContrasena, vistaActivarCorreo } from './altaactivar';
+import { avisarContrasenas, faltaContrasena, vistaActivarCorreo } from './altaactivar';
 import { buzonesEnEspera, presupuestarBuzones, retirarPresupuestoBuzones, sePuedenOfrecer, vistaBuzonAdicional, vistaBuzonesEnEspera } from './altabuzones';
 import { comprobarServidores, dejarCorreoFuera, esperaServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, retirarZonasSinUsar, servidoresActivos, vistaServidores } from './altaservidores';
 import { ProveedorDns, leerServidores, proveedorDe } from './dnspropio';
@@ -261,8 +261,8 @@ export interface RegistroDns {
 interface BuzonCreado {
   id: string;
   email: string;
-  /** El cliente ya lo utilizaba: su contraseña no se cambia (`altaactivar.ts`). */
-  yaExistia?: boolean;
+  /** Lo ha creado esta alta y nadie tiene su contraseña: solo en estos la crea el cliente (`altaactivar.ts`). Sin la marca, ya lo utiliza. */
+  nuevo: boolean;
 }
 
 interface EstadoDns {
@@ -1908,7 +1908,7 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
     if (pedidoAntes === null) evento(a.id, tipoPedido, `Creando el buzón ${email}.`);
     try {
       const { mailbox } = await createMailbox({ domainId, localPart: nombre, displayName: recortarNombre(a.negocio, 80) });
-      creados.push({ id: mailbox.id, email });
+      creados.push({ id: mailbox.id, email, nuevo: true });
       a = guardar();
       evento(a.id, 'buzon', `Buzón ${email} creado.`);
     } catch (err) {
@@ -1917,7 +1917,7 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
       if (!existente) throw new FalloPaso(`No se ha podido crear el buzón ${email}: ${err.message}`, false);
       // Uno que el cliente ya utilizaba conserva su contraseña.
       const nuestro = pedidoAntes !== null && !existente.configuredAt && (existente.createdAt ?? 0) >= pedidoAntes - MARGEN_RELOJ_MS;
-      creados.push({ id: existente.id, email, ...(nuestro ? {} : { yaExistia: true }) });
+      creados.push({ id: existente.id, email, nuevo: nuestro });
       a = guardar();
       evento(a.id, 'buzon', nuestro ? `Buzón ${email} creado.` : `El buzón ${email} ya existía: no se cambia su contraseña.`);
     }
@@ -3207,6 +3207,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
     await recordatorios(now);
     await retirarZonasSinUsar(now);
     await avisarRetrasoAlCliente(now);
+    await avisarContrasenas(now);
     await primerosPasos(now);
     if (respuestasConfiguradas()) await procesarRespuestas();
   } catch {

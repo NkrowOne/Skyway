@@ -7,7 +7,8 @@
  * cambiarla después exige la sesión del Área de clientes. Así, quien consiga el
  * enlace más tarde no puede dejar al titular sin su correo.
  */
-import { AltaError, AltaRow, buzonExistente, buzonesCreados, getAlta, registrarEventoAlta } from './altaweb';
+import { portalPublicUrl } from './brandmail';
+import { AltaError, AltaRow, buzonExistente, buzonesCreados, enviar, getAlta, registrarEventoAlta } from './altaweb';
 import { buzonesEnEspera } from './altabuzones';
 import { marcarBuzonEnUso } from './buzonenuso';
 import { olvidarCorreoCuenta, vistaCorreoCuenta } from './cuentacorreo';
@@ -34,7 +35,7 @@ export function vistaActivarCorreo(a: AltaRow): { buzones: { email: string; esta
   const buzones = buzonesCreados(a);
   if (buzones.length === 0 || buzonesEnEspera(a).length > 0) return null;
   const hechas = creadas(a);
-  return { buzones: buzones.map((b) => ({ email: b.email, estado: b.yaExistia ? 'suya' : hechas.has(suceso(b.id)) ? 'creada' : 'pendiente' })) };
+  return { buzones: buzones.map((b) => ({ email: b.email, estado: !b.nuevo ? 'suya' : hechas.has(suceso(b.id)) ? 'creada' : 'pendiente' })) };
 }
 
 export const faltaContrasena = (a: AltaRow): boolean => vistaActivarCorreo(a)?.buzones.some((b) => b.estado === 'pendiente') ?? false;
@@ -110,6 +111,8 @@ export async function crearContrasena(a: AltaRow, email: string, contrasena: str
 export async function enlaceDispositivos(a: AltaRow, email: string): Promise<string> {
   const b = await buzonDelAlta(a, email);
   if (b.estado === 'pendiente') throw new AltaError(409, 'falta_contrasena', 'Crea antes la contraseña del buzón.');
+  // Los pasos de Mailway dejan cambiar el nombre visible y la foto: uno que ya utiliza, desde su Área.
+  if (b.estado !== 'creada') throw new AltaError(409, 'buzon_en_uso', 'Este buzón ya lo utilizas. Puedes configurarlo desde el Área de clientes.');
   let url: string | null;
   try {
     url = safeHttpUrl((await createSetupLink(b.id, { ttlHours: ENLACE_DISPOSITIVO_HORAS })).url);
@@ -118,4 +121,50 @@ export async function enlaceDispositivos(a: AltaRow, email: string): Promise<str
   }
   if (!url) throw noResponde();
   return url;
+}
+
+/** Quien tiene varios buzones crea sus contraseñas seguidas: se espera un poco para enviarle un solo correo. */
+const AVISO_ESPERA_MS = 5 * 60_000;
+const AVISO_CADUCA_MS = 24 * 3_600_000;
+const avisada = (buzonId: string): string => `contrasena_avisada:${buzonId}`;
+
+/**
+ * El enlace del alta basta para crear la contraseña: el titular tiene que saber que se ha creado, por si no ha sido
+ * él. Si el correo no sale, se repite en la pasada siguiente durante un día.
+ */
+export async function avisarContrasenas(now: number): Promise<void> {
+  const porAvisar = negocioAll<{ id: string; ultima: number }>(
+    `SELECT e.alta_id AS id, MAX(e.created_at) AS ultima FROM altas_web_eventos e
+      WHERE e.tipo LIKE 'contrasena:%' AND e.created_at > ?
+        AND NOT EXISTS (SELECT 1 FROM altas_web_eventos v WHERE v.alta_id = e.alta_id AND v.tipo = replace(e.tipo, 'contrasena:', 'contrasena_avisada:'))
+      GROUP BY e.alta_id HAVING ultima <= ?`,
+    now - AVISO_CADUCA_MS,
+    now - AVISO_ESPERA_MS,
+  );
+  for (const { id, ultima } of porAvisar) {
+    const a = getAlta(id);
+    if (!a) continue;
+    const hechos = new Set(negocioAll<{ tipo: string }>("SELECT tipo FROM altas_web_eventos WHERE alta_id = ? AND tipo LIKE 'contrasena%'", id).map((e) => e.tipo));
+    const buzones = buzonesCreados(a).filter((b) => hechos.has(suceso(b.id)) && !hechos.has(avisada(b.id)));
+    if (buzones.length === 0) continue;
+    const una = buzones.length === 1;
+    const direcciones = buzones.map((b) => b.email).join(', ');
+    const area = portalPublicUrl();
+    const enviado = await enviar(
+      a,
+      {
+        subject: una ? `Contraseña creada: ${direcciones}` : `Contraseñas creadas: correo de ${a.dominio}`,
+        label: 'Correo',
+        preheader: una ? 'Tu buzón ya tiene contraseña.' : 'Tus buzones ya tienen contraseña.',
+        heading: una ? 'Tu buzón ya tiene contraseña' : 'Tus buzones ya tienen contraseña',
+        paragraphs: [
+          `Se ha creado la contraseña de ${direcciones}.`,
+          '**Si no has sido tú ni nadie de tu equipo**, cámbiala en el Área de clientes y responde a este correo.',
+        ],
+        action: area ? { label: 'Gestionar mi correo', url: `${area}/clientes/correo` } : undefined,
+      },
+      `contrasena-creada:${ultima}`,
+    );
+    if (enviado) for (const b of buzones) registrarEventoAlta(id, avisada(b.id), `Avisado de que se ha creado la contraseña de ${b.email}.`);
+  }
 }
