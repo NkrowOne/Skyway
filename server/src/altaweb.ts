@@ -446,17 +446,24 @@ const AVISOS_REVISION = {
   cobrada: { asunto: 'revisar la web antes de publicarla', titulo: 'Una web espera su revisión', texto: 'Se ha cobrado el alta. Su web no se publica hasta que conste la revisión completa.' },
   cambiada: { asunto: 'revisar otra vez la web', titulo: 'Una web espera una nueva revisión', texto: 'La maqueta ha cambiado después de revisarla. Su web no se publica hasta revisarla otra vez.' },
   tarde: { asunto: 'la web sigue sin revisar', titulo: 'Una web lleva más de un día sin revisar', texto: 'Han pasado más de 24 horas desde el cobro y la web sigue sin revisar. No se publicará hasta que se revise.' },
+  asignada: { asunto: 'revisar la web antes de publicarla', titulo: 'Una web espera su revisión', texto: 'Se ha asignado la maqueta. Su web no se publica hasta que conste la revisión completa.' },
 } as const;
 
+/** Sin maqueta no hay nada que revisar ni que publicar: el aviso dice eso y no que se revise. */
+const AVISO_SIN_MAQUETA = { asunto: 'falta la maqueta de la web', titulo: 'Una web no tiene maqueta', texto: 'Se ha cobrado el alta y su web no tiene maqueta. No se puede revisar ni publicar hasta asignarla.' };
+
+const sinMaqueta = (a: AltaRow): boolean => !a.propuesta_slug || !servicioMaqueta(a.propuesta_slug);
+
 function avisarRevision(a: AltaRow, motivo: keyof typeof AVISOS_REVISION): Promise<boolean> {
-  const { asunto, titulo, texto } = AVISOS_REVISION[motivo];
+  const falta = sinMaqueta(a);
+  const { asunto, titulo, texto } = falta ? AVISO_SIN_MAQUETA : AVISOS_REVISION[motivo];
   const maqueta = maquetaPublica(a);
   return notifyAdmin({
     subject: `Alta de ${a.negocio}: ${asunto}`,
     label: 'Alta web',
     preheader: texto,
     heading: titulo,
-    paragraphs: [texto, 'Revisa los textos, las páginas y la seguridad y marca el alta como revisada en su ficha.'],
+    paragraphs: [texto, falta ? 'Asigna la maqueta en la ficha del alta. Si es una web a medida, hazlo cuando su maqueta esté publicada en Skyway.' : 'Revisa los textos, las páginas y la seguridad y marca el alta como revisada en su ficha.'],
     details: [{ label: 'Negocio', value: a.negocio }, ...(maqueta ? [{ label: 'Maqueta', value: maqueta }] : [])],
     workspaceId: a.workspace_id,
     type: 'alta_web',
@@ -471,7 +478,7 @@ function avisarRevision(a: AltaRow, motivo: keyof typeof AVISOS_REVISION): Promi
 async function pedirRevision(a: AltaRow): Promise<void> {
   if (!esperaRevision(a) || negocioGet("SELECT 1 AS x FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'revision_pedida'", a.id)) return;
   await avisarRevision(a, 'cobrada');
-  evento(a.id, 'revision_pedida', 'La web espera su revisión completa antes de publicarse. Avisada la administración.');
+  evento(a.id, 'revision_pedida', sinMaqueta(a) ? 'La web no tiene maqueta: hay que asignarla en la ficha para revisarla y publicarla. Avisada la administración.' : 'La web espera su revisión completa antes de publicarse. Avisada la administración.');
 }
 
 /** Pasado un día sin revisar se vuelve a avisar, una vez. Nunca se publica por haber pasado el plazo. */
@@ -533,6 +540,74 @@ export async function marcarRevisada(altaId: string, quien: string, vista?: stri
   resolveAlertsByDedupe(claveRevision(a.id));
   resolveAlertsByDedupe(claveRevisionTarde(a.id));
   evento(a.id, 'revisada', `Web revisada por ${quien}.`);
+  await avanzarAlta(a.id);
+  return getAlta(a.id)!;
+}
+
+/** Una web abierta y todavía sin publicar: se le puede asignar o cambiar la maqueta. */
+const puedeAsignarMaqueta = (a: AltaRow): boolean => a.tipo === 'web' && !a.web_at && a.estado !== 'hecho' && a.estado !== 'cancelada' && !detenidaPorFin(a);
+
+/** Maquetas de la web de otra cuenta (en un alta o en un presupuesto aceptado): no pueden acabar en el dominio de este cliente. */
+function maquetasDeOtros(workspaceId: string): Set<string> {
+  return new Set(
+    negocioAll<{ slug: string }>(
+      "SELECT propuesta_slug AS slug FROM altas_web WHERE workspace_id <> ? AND estado <> 'cancelada' AND propuesta_slug IS NOT NULL UNION SELECT propuesta_slug FROM quotes WHERE workspace_id <> ? AND status = 'accepted' AND propuesta_slug IS NOT NULL",
+      workspaceId,
+      workspaceId,
+    ).map((f) => f.slug),
+  );
+}
+
+/** Las que se proponen al escribir en la ficha, las más recientes primero. */
+function maquetasDisponibles(workspaceId: string): string[] {
+  const otros = maquetasDeOtros(workspaceId);
+  return negocioAll<{ slug: string }>("SELECT slug FROM services WHERE slug LIKE 'maqueta-%' AND type = 'image' ORDER BY created_at DESC LIMIT 200")
+    .map((f) => f.slug.slice('maqueta-'.length))
+    .filter((slug) => !otros.has(slug));
+}
+
+/**
+ * Asigna o cambia la maqueta de un alta sin publicar: un presupuesto aceptado ya no se edita. Lo revisado deja
+ * de valer, así que la web no sale hasta revisar la nueva.
+ */
+export async function asignarMaqueta(altaId: string, slug: string, quien: string): Promise<AltaRow> {
+  const a = getAlta(altaId);
+  if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
+  asegurarAbierta(a);
+  if (a.tipo !== 'web') throw new AltaError(409, 'sin_web', 'Esta alta no lleva web.');
+  if (a.web_at) throw new AltaError(409, 'ya_publicada', 'La web ya está publicada.');
+  if (!servicioMaqueta(slug)) throw new AltaError(409, 'maqueta_no_encontrada', `No hay ninguna maqueta «${slug}» publicada en Skyway.`);
+  if (maquetasDeOtros(a.workspace_id).has(slug)) throw new AltaError(409, 'maqueta_de_otra_cuenta', 'Esa maqueta es de otro cliente.');
+  // Parada por la maqueta: con ella puesta, continúa sola. Por otro motivo, sigue esperando a «Reintentar».
+  const paradaPorMaqueta = a.estado === 'atencion' && /maqueta/i.test(a.ultimo_error ?? '');
+  const reanudar = () => reintentarAlta(a.id, 'El alta continúa con la maqueta asignada.');
+  if (a.propuesta_slug === slug) return paradaPorMaqueta ? reanudar() : a;
+  // Un paso a medias copiaría la anterior encima del cambio.
+  if (enCurso.has(a.id)) throw new AltaError(409, 'alta_en_curso', 'El alta está avanzando en este momento. Vuelve a intentarlo en un minuto.');
+  const anterior = a.propuesta_slug;
+  const habiaMaqueta = !sinMaqueta(a);
+  const revisada = a.revisada_at != null;
+  let nueva: AltaRow;
+  // Reservada mientras se cambia: la tarea periódica no puede copiar la anterior entre medias.
+  enCurso.add(a.id);
+  try {
+    // Lo que se cortó a medias de la anterior no puede quedarse en la web nueva.
+    if (a.servicio_id && getService(a.servicio_id)) {
+      const { files } = await listarSitio(a.servicio_id);
+      for (const f of files) await borrarRuta(a.servicio_id, f.path);
+    }
+    const ahora = Date.now();
+    nueva = actualizar(a.id, { propuesta_slug: slug, revisada_at: null, revisada_por: null, revisada_huella: null, intentos: 0, siguiente_at: ahora, ...(a.estado === 'publicando' ? { publicando_at: ahora } : {}) });
+    evento(a.id, 'maqueta', `${anterior ? `Maqueta cambiada de «${anterior}» a «${slug}»` : `Maqueta «${slug}» asignada`} por ${quien}.`);
+  } finally {
+    enCurso.delete(a.id);
+  }
+  if (revisada || !habiaMaqueta) {
+    resolveAlertsByDedupe(claveRevision(a.id));
+    resolveAlertsByDedupe(claveRevisionTarde(a.id));
+    await avisarRevision(nueva, revisada ? 'cambiada' : 'asignada');
+  }
+  if (paradaPorMaqueta) return reanudar();
   await avanzarAlta(a.id);
   return getAlta(a.id)!;
 }
@@ -1476,9 +1551,9 @@ export function mapaDelSitio(urls: string[]): string {
 }
 
 function maquetaDe(a: AltaRow): ServiceRow {
-  if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
+  if (!a.propuesta_slug) throw new FalloPaso('El alta no tiene maqueta. Asígnala en su ficha.', false);
   const maqueta = servicioMaqueta(a.propuesta_slug);
-  if (!maqueta) throw new FalloPaso(`No se encuentra la maqueta «${a.propuesta_slug}» publicada en Skyway.`, false);
+  if (!maqueta) throw new FalloPaso(`No se encuentra la maqueta «${a.propuesta_slug}» publicada en Skyway. Publícala o asigna otra en la ficha del alta.`, false);
   return maqueta;
 }
 
@@ -2480,6 +2555,8 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     esperaRevision: esperaRevision(a),
     revisadaAt: a.revisada_at,
     revisadaPor: a.revisada_por,
+    /** Web sin publicar y sin maqueta: no se puede revisar hasta asignarla. */
+    faltaMaqueta: puedeAsignarMaqueta(a) && sinMaqueta(a),
   };
   if (!conDetalle) return base;
   return {
@@ -2493,6 +2570,10 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     /** La web espera a que el cliente revise su aviso legal. */
     faltaAviso: faltaAviso(a),
     maquetaUrl: a.tipo === 'web' ? maquetaPublica(a) : null,
+    propuestaSlug: a.tipo === 'web' ? a.propuesta_slug : null,
+    /** Web sin publicar: la maqueta se puede asignar o cambiar. */
+    puedeAsignarMaqueta: puedeAsignarMaqueta(a),
+    maquetas: puedeAsignarMaqueta(a) ? maquetasDisponibles(a.workspace_id) : [],
     primerosPasos: a.primeros_pasos ?? 'pendiente',
     eventos: eventosDeAlta(a.id),
   };

@@ -4823,6 +4823,14 @@ seguir: repetir no duplica nada.
   de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
   cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
   plazo. La espera no cuenta como retraso.
+- **Maqueta del alta** (`POST /api/altas-web/:id/maqueta` `{ slug }`, panel o token de
+  administración): un presupuesto aceptado ya no se edita, así que la maqueta que falta o
+  está mal se asigna en la ficha mientras la web no esté publicada. Solo vale una
+  maqueta publicada (`maqueta-<slug>`, web estática) que no sea la de otra cuenta. Borra la
+  revisión (hay que revisar la nueva), retira lo que se copió a medias, queda en el
+  historial y en la auditoría con quién lo hizo, y continúa sola un alta parada por la
+  maqueta. Sin maqueta, el aviso del cobro y el de las 24 horas lo dicen. La ficha da
+  `faltaMaqueta`, `puedeAsignarMaqueta`, `propuestaSlug` y `maquetas`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
@@ -4857,7 +4865,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/maqueta|revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 

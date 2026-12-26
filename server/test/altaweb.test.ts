@@ -138,6 +138,7 @@ import {
   insertApiToken,
   insertGestionKey,
   insertPortalKey,
+  listAudit,
   listWorkspaceAlerts,
   negocioAll,
   negocioRun,
@@ -1971,6 +1972,74 @@ describe('revisión completa antes de publicar', () => {
     expect((await confirmarAviso(token)).status).toBe(200);
     await enHoras(3);
     expect(altaDe(quoteId).estado, altaDe(quoteId).ultimo_error ?? '').toBe('hecho');
+  });
+
+  /** Otra maqueta publicada, copia de la primera: cada negocio tiene la suya. */
+  async function crearMaqueta(slug: string): Promise<string> {
+    const proyecto = createProject(`Maquetas ${slug}`, `maquetas-${slug}`);
+    const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: [`${slug}.propuestas.example.com`] };
+    const id = createService(proyecto.id, `maqueta-${slug}`, `maqueta-${slug}`, 'image', cfg).id;
+    for (const f of (await listarSitio(maquetaId)).files) await escribirArchivo(id, f.path, await leerArchivo(maquetaId, f.path, MAX_BYTES_SITIO), { bytesSitio: MAX_BYTES_SITIO });
+    return id;
+  }
+  const asignar = (id: string, slug: string) => call('POST', `/api/altas-web/${id}/maqueta`, admin, { slug });
+  const ficha = async (id: string) => (await call('GET', `/api/altas-web/${id}`, admin)).json.alta;
+
+  it('sin maqueta: se avisa, se asigna en la ficha y el alta continúa hasta publicar', async () => {
+    await contratarYCobrar({ conDominio: false, negocio: 'Otra Panadería' });
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Maqueta', maqueta: null, sinRevisar: true });
+    await vi.waitFor(() => expect(conAsunto(/Sin Maqueta: falta la maqueta/).length).toBeGreaterThan(0));
+    const token = tokenDe(email);
+    dns.ok.add('faltamaqueta.es');
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'faltamaqueta.es' })).status).toBe(200);
+    await enHoras(1);
+    let a = altaDe(quoteId);
+    expect(a.estado).toBe('atencion');
+    expect(await ficha(a.id)).toMatchObject({ faltaMaqueta: true, puedeAsignarMaqueta: true, propuestaSlug: null });
+    expect((await revisarAlta(a.id)).json.code).toBe('sin_maqueta');
+
+    await crearMaqueta('sin-maqueta');
+    expect((await ficha(a.id)).maquetas).toContain('sin-maqueta');
+    expect((await asignar(a.id, 'Mal Nombre')).status).toBe(400);
+    expect((await asignar(a.id, 'no-existe')).json.code).toBe('maqueta_no_encontrada');
+    // La de otro cliente no puede acabar en su dominio.
+    expect((await ficha(a.id)).maquetas).not.toContain('panaderia-ruiz');
+    expect((await asignar(a.id, 'panaderia-ruiz')).json.code).toBe('maqueta_de_otra_cuenta');
+
+    const r = await asignar(a.id, 'sin-maqueta');
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ faltaMaqueta: false, propuestaSlug: 'sin-maqueta', esperaRevision: true });
+    expect(r.json.alta.estado).not.toBe('atencion');
+    expect(r.json.alta.eventos.map((e: Json) => e.mensaje)).toContainEqual(expect.stringMatching(/Maqueta «sin-maqueta» asignada por .+@/));
+    expect(listAudit({ limit: 20 }).map((x) => x.action)).toContain('alta_web_maqueta');
+    await vi.waitFor(() => expect(conAsunto(/Sin Maqueta: revisar la web/)).toHaveLength(1));
+
+    expect((await confirmarAviso(token)).status).toBe(200);
+    expect((await revisarAlta(a.id)).status).toBe(200);
+    await enHoras(2);
+    a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect((await asignar(a.id, 'sin-maqueta')).json.code).toBe('alta_cerrada');
+  });
+
+  it('cambiar la maqueta anula la revisión y retira lo que se copió a medias', async () => {
+    const { quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Cambio De Maqueta', sinRevisar: false });
+    let a = altaDe(quoteId);
+    expect(a.revisada_at).toBeTruthy();
+    await crearMaqueta('cambio-de-maqueta');
+    // Un corte dejó la web creada con archivos de la anterior, sin publicar.
+    const proyecto = createProject('A medias', 'a-medias');
+    const medias = createService(proyecto.id, 'web-a-medias', 'web-a-medias', 'image', { image: 'nginx:stable-alpine', port: 80, staticSite: {} } as ImageConfig).id;
+    await escribirArchivo(medias, 'sobra.html', Buffer.from('<!DOCTYPE html><p>de la anterior</p>'), { bytesSitio: MAX_BYTES_SITIO });
+    negocioRun('UPDATE altas_web SET servicio_id = ? WHERE id = ?', medias, a.id);
+
+    const r = await asignar(a.id, 'cambio-de-maqueta');
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta).toMatchObject({ propuestaSlug: 'cambio-de-maqueta', esperaRevision: true, revisadaAt: null });
+    expect((await listarSitio(medias)).files).toHaveLength(0);
+    await vi.waitFor(() => expect(conAsunto(/Cambio De Maqueta: revisar otra vez/)).toHaveLength(1));
+    a = altaDe(quoteId);
+    expect(a.web_at).toBeNull();
   });
 
   it('si la maqueta cambia después de revisarla, hay que revisarla otra vez', async () => {

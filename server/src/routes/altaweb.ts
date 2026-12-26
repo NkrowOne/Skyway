@@ -15,6 +15,7 @@ import { EXTENSIONES_DOMINIO } from '../provision';
 import {
   AltaError,
   AltaRow,
+  asignarMaqueta,
   cancelarAlta,
   elegirPrimerosPasos,
   completarTitular,
@@ -56,6 +57,7 @@ import {
 import { portalAudit, portalClient, portalError, requirePortalOwner } from '../portalauth';
 import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
+import { avisarSinSesion } from '../sinsesion';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
 const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
@@ -384,6 +386,25 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
       const quien = (req.authActor ?? currentUser(req)!.email).replace(' · token:', ' · clave de API ');
       const a = await marcarRevisada((req.params as { id: string }).id, quien, body.data.huella);
       audit(req, 'alta_web_revisada', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  // El presupuesto aceptado no se edita: la maqueta que falta o está mal se pone aquí, antes de publicar.
+  app.post('/api/altas-web/:id/maqueta', async (req, reply) => {
+    const body = z.object({ slug: z.string().trim().min(1).max(63).regex(/^[a-z0-9-]+$/) }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'La maqueta se escribe en minúsculas, cifras y guiones, por ejemplo «panaderia-ruiz».', code: 'validation' });
+    try {
+      const id = (req.params as { id: string }).id;
+      const antes = getAlta(id)?.propuesta_slug ?? null;
+      const quien = (req.authActor ?? currentUser(req)!.email).replace(' · token:', ' · clave de API ');
+      const a = await asignarMaqueta(id, body.data.slug, quien);
+      if (antes !== a.propuesta_slug) {
+        audit(req, 'alta_web_maqueta', { type: 'alta_web', id: a.id, detail: `${a.negocio}: ${antes ?? 'sin maqueta'} → ${a.propuesta_slug}` });
+        avisarSinSesion(req, 'Cambiada la maqueta de un alta', `${a.negocio}: ${antes ?? 'sin maqueta'} → ${a.propuesta_slug}`);
+      }
       return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);
