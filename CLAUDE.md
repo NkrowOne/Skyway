@@ -206,6 +206,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Código de seguridad** (`codigoseguridad.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md)): toda
+  escritura del Área lo pide salvo `SIN_CODIGO`; añadir una ruta ahí pasa por Ciberseguridad. Con el
+  móvil verificado nunca se ofrece el correo como alternativa. Un SMS solo no recupera una cuenta.
 - **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
   `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
   «El control del cliente»): la clave `skl_` que crea un cliente solo abre

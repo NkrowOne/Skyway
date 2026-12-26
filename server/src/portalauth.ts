@@ -23,6 +23,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from './audit';
 import { hashApiToken } from './auth';
 import { claveIp } from './claveip';
+import { exigirPase } from './codigoseguridad';
 import { PortalKeyRow, getActivePortalKeyByHash, getUser, getWorkspace, touchPortalKey } from './db';
 import { Evidencia, evidenciaDeLaWeb } from './evidencia';
 import { rateLimit } from './ratelimit';
@@ -121,6 +122,8 @@ export async function requirePortalOwner(req: FastifyRequest, reply: FastifyRepl
   }
   req.portalUser = owner.user;
   req.portalWorkspace = owner.workspace;
+  // Lo último: quien no es de la cuenta no llega a saber si pide código.
+  exigirPase(req, reply, owner.user, owner.workspace);
 }
 
 /** El usuario es propietario (no administrador) de la cuenta; null si no. */

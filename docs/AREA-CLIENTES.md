@@ -104,7 +104,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
 | `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
-| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` |
+| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch, seguridad? }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` y `seguridad.pase`, en `X-Portal-Seguridad` (ver «Código de seguridad»). `seguridad.pedirMovil`: la cuenta aún no tiene un móvil verificado y conviene pedírselo |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
 | `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
@@ -122,7 +122,10 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/movil` | → `{ movil: { disponible, valido, verificado, pendiente } }` del móvil de contacto |
 | `POST /api/portal/accounts/:ws/movil/codigo` | Envía un código por SMS al móvil de contacto → `{ movil }` |
-| `POST /api/portal/accounts/:ws/movil/comprobar` | `{ codigo }` → `{ movil }` |
+| `POST /api/portal/accounts/:ws/movil/comprobar` | `{ codigo }` → `{ movil, seguridad? }`. `409 movil_de_otra_persona` al pedir el código si el verificado es de otro propietario de la cuenta |
+| `GET /api/portal/accounts/:ws/seguridad` | → `{ exige, canal, destino }`: si se piden códigos, por dónde llegan (`sms` o `correo`) y a dónde, a medias |
+| `POST /api/portal/accounts/:ws/seguridad/codigo` | Envía un código de seguridad → `{ canal, destino, caduca }` (`canal: reserva` si ha fallado el SMS y va al correo) |
+| `POST /api/portal/accounts/:ws/seguridad/comprobar` | `{ codigo }` → `{ seguridad: { pase, caduca } }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
@@ -1069,6 +1072,38 @@ minuto, 3 por hora y 6 al día por cuenta, 50 al día en toda la plataforma y 5 
 código, que vale 10 minutos. La prueba de Ajustes usa `test=1`: no envía ni cobra.
 El remitente es un número, obligatorio para activarla; los envíos se borran a los 30 días.
 
-Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
+El móvil es de la persona que lo verifica: si la cuenta tiene otro propietario, a él le siguen
+llegando los códigos por correo y no puede cambiarlo.
+
+Verificar el móvil no abre ni recupera nada por sí solo (un SMS se puede desviar duplicando la SIM) y
 no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
 privacidad que nombra a LabsMobile como encargado (Nubimio #531).
+
+## Código de seguridad (`codigoseguridad.ts`)
+
+Al Área se entra con un enlace de correo, así que quien tenga el buzón de un cliente tiene su
+cuenta. Con «Solicitar un código en las acciones delicadas» (Área de clientes → General →
+Verificación del móvil; apagado de fábrica), lo delicado pide además un código de 6 cifras:
+
+- **Por dónde llega.** Por SMS a quien tenga el móvil verificado; por correo a los demás. Con el
+  móvil verificado no se ofrece el correo, tampoco al llegar a un tope: solo si el SMS está
+  apagado o LabsMobile falla (y se avisa a la administración, una vez al día).
+- **Qué abre.** Un pase de 30 minutos que la web guarda en la sesión y envía en
+  `X-Portal-Seguridad`. Es de esa persona, esa cuenta y esa sesión. Entrar con el enlace da uno
+  del correo, que no sirve a quien tiene el móvil verificado.
+- **Qué lo pide.** Toda escritura de `/api/portal/accounts/:ws/*` salvo `SIN_CODIGO`, y descargar
+  la copia de los datos. **Una ruta nueva nace protegida**: añadirla a la lista pasa por
+  Ciberseguridad. Sin pase, `403 codigo_necesario`. Pagar y quitar un acceso nunca lo piden.
+- **Cada vez.** Sustituir el correo de facturación o el móvil, y poner o quitar la tarjeta, gastan
+  un pase de menos de 10 minutos. Si la petición falla, se devuelve.
+- **Topes.** Un código por minuto y 6 por hora por persona; 5 intentos por código y 15 fallos al
+  día por destino. Los SMS llevan cupo propio: 5 por hora y 12 al día por cuenta y por número,
+  200 al día en total, con aviso desde el 80 %.
+- **El código lo crea y lo comprueba Skyway** (solo se guarda su huella): LabsMobile solo lo envía.
+- **La firma de documentos** usa el mismo canal, con su propio código ligado al documento
+  ([DOCUMENTOS.md](DOCUMENTOS.md)). Un móvil verificado hace menos de 48 horas no firma: va por correo.
+- **Móvil perdido.** Lo quita una persona con su sesión en la ficha del cliente, «Móvil verificado»
+  (`DELETE /api/workspaces/:id/movil-verificado`), y se avisa al cliente por correo.
+
+Motivos: NIST SP 800-63B-4 admite el SMS como segundo factor «restringido» y descarta el correo
+como tal; OWASP pide el factor en vigor para cambiarlo por otro y avisar de cada cambio.

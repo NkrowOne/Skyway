@@ -37,6 +37,9 @@ const TABLA_FIRMAS = `CREATE TABLE IF NOT EXISTS documento_firmas (
     prueba_id TEXT,
     -- Firma por el enlace del aviso: cuándo se envió ese aviso (a la dirección de correo). NULL, con la sesión iniciada.
     enlace_at INTEGER,
+    -- Código por SMS: a qué móvil y desde cuándo está verificado. Vacío, el código fue por correo.
+    movil TEXT NOT NULL DEFAULT '',
+    movil_verificado_at INTEGER,
     UNIQUE (documento_id, parte)
   );`;
 
@@ -216,6 +219,11 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
   if (!columnas.has('envio_mensaje')) db.exec("ALTER TABLE documentos ADD COLUMN envio_mensaje TEXT NOT NULL DEFAULT ''");
   const deFirmas = new Set((db.pragma('table_info(documento_firmas)') as { name: string }[]).map((c) => c.name));
   if (!deFirmas.has('enlace_at')) db.exec('ALTER TABLE documento_firmas ADD COLUMN enlace_at INTEGER');
+  for (const tabla of ['documento_firmas', 'documento_codigos']) {
+    const cols = new Set((db.pragma(`table_info(${tabla})`) as { name: string }[]).map((c) => c.name));
+    if (!cols.has('movil')) db.exec(`ALTER TABLE ${tabla} ADD COLUMN movil TEXT NOT NULL DEFAULT ''`);
+    if (!cols.has('movil_verificado_at')) db.exec(`ALTER TABLE ${tabla} ADD COLUMN movil_verificado_at INTEGER`);
+  }
 }
 
 /**

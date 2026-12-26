@@ -12,7 +12,8 @@
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
 import { numerosDeCuenta, quitarNumero, vistaNumero } from '../whatsapp';
-import { SmsError, comprobarCodigo, estadoMovil, pedirCodigo } from '../verificacionmovil';
+import { avisarSeguridad, comprobarCodigoSeguridad, correoTapado, crearPase, exigeCodigo, movilParaCodigos, movilTapado, pedirCodigoSeguridad } from '../codigoseguridad';
+import { SmsError, comprobarCodigo, estadoMovil, movilVerificado, pedirCodigo, smsDisponible } from '../verificacionmovil';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from '../whatsappavisos';
 import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
@@ -876,6 +877,10 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       workspace: { id: found.workspace.id, name: found.workspace.name },
       // La web lo guarda en su sesión y lo devuelve en `X-Portal-Epoch`.
       epoch: found.user.session_epoch,
+      // Acaba de demostrar que el buzón es suyo: no se le pide enseguida un código al mismo buzón.
+      ...(exigeCodigo()
+        ? { seguridad: { ...crearPase(found.user, found.workspace, 'acceso'), pedirMovil: smsDisponible() && !movilVerificado(found.workspace.id) && found.workspace.status !== 'suspended' && !finParaCliente(found.workspace.id)?.ended } }
+        : {}),
     };
   });
 
@@ -1108,7 +1113,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       // No se gasta un SMS en una cuenta suspendida o con el contrato terminado.
       if (ws.status === 'suspended' || finParaCliente(ws.id)?.ended) return portalError(reply, 503, 'sms_no_disponible', 'La verificación por SMS no está disponible.');
       try {
-        await pedirCodigo(ws.id, (ws as ConContacto).contact_phone);
+        await pedirCodigo(ws.id, (ws as ConContacto).contact_phone, Date.now(), req.portalUser!.id);
       } catch (err) {
         if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
         throw err;
@@ -1121,14 +1126,56 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const body = parseBody(z.object({ codigo: z.string().trim().regex(/^\d{4,9}$/, 'El código está formado solo por cifras.') }).strict(), req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      let cambia = false;
       try {
-        await comprobarCodigo(ws.id, (ws as ConContacto).contact_phone, body.codigo);
+        cambia = !!movilVerificado(ws.id);
+        await comprobarCodigo(ws.id, (ws as ConContacto).contact_phone, body.codigo, Date.now(), req.portalUser!.id);
       } catch (err) {
         if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
         throw err;
       }
       portalAudit(req, 'portal_movil_verificado', { type: 'workspace', id: ws.id });
-      return movilDe(ws);
+      avisarSeguridad(
+        ws,
+        cambia ? 'Has cambiado tu móvil verificado' : 'Has verificado tu móvil',
+        'Se ha hecho desde el Área de clientes. Lo utilizaremos para enviarte los códigos de seguridad.',
+      );
+      // El pase del correo ya no basta: desde ahora manda el móvil, que acaba de demostrar que tiene.
+      return { ...movilDe(ws), ...(exigeCodigo() ? { seguridad: crearPase(req.portalUser!, ws, 'sms') } : {}) };
+    });
+
+    // El código que piden las acciones delicadas del Área (codigoseguridad.ts).
+    cuenta.get('/api/portal/accounts/:ws/seguridad', async (req) => {
+      const movil = movilParaCodigos(req.portalWorkspace!.id, req.portalUser!.id);
+      return { exige: exigeCodigo(), canal: movil ? 'sms' : 'correo', destino: movil ? movilTapado(movil.numero) : correoTapado(req.portalUser!.email) };
+    });
+
+    cuenta.post('/api/portal/accounts/:ws/seguridad/codigo', async (req, reply) => {
+      if (!exigeCodigo()) return portalError(reply, 409, 'codigo_no_exigido', 'No es necesario ningún código.');
+      try {
+        const r = await pedirCodigoSeguridad(req.portalUser!, req.portalWorkspace!, 'area');
+        portalAudit(req, 'portal_seguridad_codigo', { type: 'user', id: req.portalUser!.id, detail: r.canal === 'sms' ? 'por SMS' : 'por correo' });
+        return r;
+      } catch (err) {
+        if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+    });
+
+    cuenta.post('/api/portal/accounts/:ws/seguridad/comprobar', async (req, reply) => {
+      const body = parseBody(z.object({ codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')) }).strict(), req.body, reply);
+      if (!body) return reply;
+      try {
+        const canal = comprobarCodigoSeguridad(req.portalUser!, 'area', body.codigo);
+        portalAudit(req, 'portal_seguridad_confirmada', { type: 'user', id: req.portalUser!.id });
+        return { seguridad: crearPase(req.portalUser!, req.portalWorkspace!, canal) };
+      } catch (err) {
+        if (err instanceof SmsError) {
+          if (err.code === 'codigo_incorrecto') portalAudit(req, 'portal_seguridad_fallida', { type: 'user', id: req.portalUser!.id });
+          return portalError(reply, err.status, err.code, err.message);
+        }
+        throw err;
+      }
     });
 
     cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {

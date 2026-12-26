@@ -13,6 +13,8 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   sso_tickets: ['se_borra', 'Saltos de un solo uso'],
   sms_envios: ['se_borra', 'Números a los que se envió un código'],
   sms_moviles: ['se_borra', 'Móvil verificado'],
+  codigos_seguridad: ['se_borra', 'Códigos de seguridad enviados'],
+  pases_seguridad: ['se_borra', 'Confirmaciones hechas con esos códigos'],
   whatsapp_numbers: ['se_borra', 'Números verificados'],
   whatsapp_verifications: ['se_borra', 'Códigos y números por verificar'],
   whatsapp_acciones: ['se_borra', 'Acciones pendientes del bot'],

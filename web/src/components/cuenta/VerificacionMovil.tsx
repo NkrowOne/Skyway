@@ -8,6 +8,7 @@ interface AjustesSms {
   activo: boolean;
   usuario: string;
   remitente: string;
+  exigirCodigo: boolean;
   tokenGuardado: boolean;
 }
 
@@ -47,12 +48,13 @@ function Formulario({ guardado }: { guardado: AjustesSms }) {
   const [remitente, setRemitente] = useState(guardado.remitente);
   const [token, setToken] = useState('');
   const [activo, setActivo] = useState(guardado.activo);
+  const [exigir, setExigir] = useState(guardado.exigirCodigo);
   const [numero, setNumero] = useState('');
-  const dirty = usuario !== guardado.usuario || remitente !== guardado.remitente || activo !== guardado.activo || !!token.trim();
+  const dirty = usuario !== guardado.usuario || remitente !== guardado.remitente || activo !== guardado.activo || exigir !== guardado.exigirCodigo || !!token.trim();
   useSinGuardar(dirty);
   const onError = (err: Error) => toast(err.message, 'err');
   const guardar = useMutation({
-    mutationFn: () => api.put<AjustesSms>(RUTA, { activo, usuario: usuario.trim(), remitente: remitente.trim(), token: token.trim() }),
+    mutationFn: () => api.put<AjustesSms>(RUTA, { activo, exigirCodigo: exigir, usuario: usuario.trim(), remitente: remitente.trim(), token: token.trim() }),
     onSuccess: (r) => {
       queryClient.setQueryData(CLAVE, r);
       setToken('');
@@ -90,6 +92,13 @@ function Formulario({ guardado }: { guardado: AjustesSms }) {
           <span className="block text-xs text-subtle">Envía SMS reales y descuenta saldo de LabsMobile.</span>
         </span>
         <Toggle checked={activo} onChange={setActivo} label="Ofrecer la verificación a los clientes" />
+      </label>
+      <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
+        <span className="min-w-0">
+          <span className="block text-sm">Solicitar un código en las acciones delicadas</span>
+          <span className="block text-xs text-subtle">Contraseñas del correo, DNS, claves, personas, tarjeta y firma. Llega por SMS a quien tenga el móvil verificado y por correo a los demás.</span>
+        </span>
+        <Toggle checked={exigir} onChange={setExigir} label="Solicitar un código en las acciones delicadas" />
       </label>
       <div className="flex justify-end">
         <Button size="sm" type="submit" loading={guardar.isPending} disabled={!dirty}>
