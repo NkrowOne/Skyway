@@ -83,7 +83,7 @@ export function AjustesCorreo({ q, correo }: { q: UseQueryResult<BillingProfileR
                   </Link>
                 </p>
               )}
-              <div className="grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_120px]">
+              <div className="grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_7.5rem]">
                 <Field label="Servidor">
                   <input className="input" value={d.host} onChange={(e) => set({ host: e.target.value })} placeholder="smtp.proveedor.com" autoCapitalize="none" spellCheck={false} />
                 </Field>

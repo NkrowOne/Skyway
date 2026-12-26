@@ -302,7 +302,7 @@ export default function PresupuestoEditorPage() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -314,9 +314,9 @@ export default function PresupuestoEditorPage() {
   }
   if (!listo) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
         <Skeleton className="h-8 w-64" />
-        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Skeleton className="h-96 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
@@ -327,7 +327,7 @@ export default function PresupuestoEditorPage() {
   const quote = detalle.data?.quote ?? null;
   if (quote && LOCKED.includes(quote.status)) {
     return (
-      <div className="mx-auto max-w-[720px] px-4 py-10">
+      <div className="mx-auto max-w-[45rem] px-4 py-10">
         <div className="card flex flex-col items-center gap-3 px-6 py-12 text-center">
           <Lock size={22} className="text-subtle" aria-hidden />
           <p className="text-base font-semibold">
@@ -535,7 +535,7 @@ function Editor({
   const volver = quote ? `/quotes/${quote.id}` : '/quotes';
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <Link to={volver} className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> {quote ? quote.number : 'Presupuestos'}
       </Link>
@@ -580,7 +580,7 @@ function Editor({
         </div>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
           {/* ---------- Cliente ---------- */}
           <section className="card p-5">
@@ -687,7 +687,7 @@ function Editor({
                 const importe = importeLinea(l);
                 return (
                   <li key={l.id} className="rounded-xl border border-line bg-surface2/40 p-3">
-                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9.375rem]">
                       <Field label={`Concepto ${i + 1}`} error={err(`lines.${i}.label`)}>
                         <input
                           className="input"
@@ -721,7 +721,7 @@ function Editor({
                     <div className="mt-3">
                       <Field label="Descripción" hint="Opcional. Aparece bajo el concepto.">
                         <textarea
-                          className="input min-h-[38px]"
+                          className="input min-h-[2.375rem]"
                           rows={1}
                           maxLength={600}
                           value={l.description}
@@ -729,7 +729,7 @@ function Editor({
                         />
                       </Field>
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-[90px_130px_90px_minmax(0,1fr)] sm:items-end">
+                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-[5.625rem_8.125rem_5.625rem_minmax(0,1fr)] sm:items-end">
                       <Field label="Cantidad" error={err(`lines.${i}.qty`)}>
                         <input
                           className="input tnum"

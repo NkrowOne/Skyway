@@ -76,7 +76,7 @@ export default function Login() {
     <div
       className="relative flex min-h-full items-start justify-center overflow-y-auto px-6 py-8 sm:items-center"
     >
-      <div className="panel-in relative w-full max-w-[400px]">
+      <div className="panel-in relative w-full max-w-[25rem]">
         {/* Firma de Nubimio sobre la noche, fuera de la tarjeta: es lo primero que se lee. */}
         <div className="mb-7 flex justify-center text-txt">
           <Marca alto={30} />

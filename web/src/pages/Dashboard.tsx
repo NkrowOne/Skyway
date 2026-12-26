@@ -133,7 +133,7 @@ function DashboardSkeleton() {
         <Skeleton className="h-4 w-32" />
         <div className="h-px flex-1 bg-line" />
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
         {Array.from({ length: 6 }).map((_, i) => (
           <div key={i} className="card p-5">
             <div className="flex items-start justify-between">
@@ -261,7 +261,7 @@ export default function Dashboard() {
   }, [visible]);
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       {/* Lo primero que ve el propietario: lo que espera a que haga algo. Solo
           administración: cruza cobros y avisos de todas las cuentas. */}
       {isAdmin && <BloquePendiente />}
@@ -418,7 +418,7 @@ export default function Dashboard() {
       {/* Solo con datos: mientras carga ya está el skeleton, y pintar además la
           rejilla vacía dejaba un hueco con margen debajo de él. */}
       {!projects.data ? null : clients.length === 0 ? (
-        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
           {visible.map((p) => (
             <ProjectCard key={p.id} project={p} />
           ))}
@@ -436,7 +436,7 @@ export default function Dashboard() {
                 </span>
                 <div className="h-px flex-1 bg-line" />
               </div>
-              <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+              <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
                 {list.map((p) => (
                   <ProjectCard key={p.id} project={p} />
                 ))}

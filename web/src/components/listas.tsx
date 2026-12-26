@@ -122,7 +122,7 @@ function Desplegable({
       <span className="sr-only">{etiqueta}</span>
       <span aria-hidden className="pointer-events-none flex h-10 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-3 text-sm font-medium text-txt sm:hidden">
         <span className="shrink-0">{icono}</span>
-        {!soloIcono && <span className="max-w-[104px] truncate">{boton}</span>}
+        {!soloIcono && <span className="max-w-[6.5rem] truncate">{boton}</span>}
       </span>
       <select
         className="input max-sm:absolute max-sm:inset-0 max-sm:h-full max-sm:cursor-pointer max-sm:opacity-0"
@@ -296,7 +296,7 @@ export function MenuFila({ de, acciones, className }: { /** De quién son («Acc
       >
         <MoreHorizontal size={16} />
       </button>
-      <Menu open={abierto} onClose={() => setAbierto(false)} className="w-[230px]">
+      <Menu open={abierto} onClose={() => setAbierto(false)} className="w-[14.375rem]">
         {acciones.map((a) => (
           <MenuItem
             key={a.texto}

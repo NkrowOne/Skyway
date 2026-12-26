@@ -269,7 +269,7 @@ function MailboxRow({
           >
             <MoreHorizontal size={16} />
           </button>
-          <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[240px]">
+          <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[15rem]">
             <MenuItem
               icon={<Link2 size={14} />}
               onClick={() => {

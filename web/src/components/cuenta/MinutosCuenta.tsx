@@ -167,7 +167,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                     </span>
                   </span>
                   <span className="tnum shrink-0 font-medium text-txt">{a.minutos} min</span>
-                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:-mr-2 max-sm:p-[15px]" title="Eliminar anotación" aria-label="Eliminar anotación">
+                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:-mr-2 max-sm:p-[0.9375rem]" title="Eliminar anotación" aria-label="Eliminar anotación">
                     <Trash2 size={14} />
                   </button>
                 </li>

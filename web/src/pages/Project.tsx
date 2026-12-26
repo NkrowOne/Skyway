@@ -222,7 +222,7 @@ function CanvasSkeleton() {
           <Skeleton className="h-8 w-36" />
         </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(15.625rem,1fr))] gap-3.5">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="card p-4">
             <div className="flex items-start justify-between">
@@ -641,7 +641,7 @@ export default function ProjectPage() {
               >
                 <MoreHorizontal size={16} />
               </button>
-              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[240px]">
+              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[15rem]">
                 <div>
                   {hasDeployables && (
                     <MenuItem
@@ -788,7 +788,7 @@ export default function ProjectPage() {
         {/* Barra de búsqueda y filtros de servicios */}
         {services.length > 2 && (
           <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-[200px] max-w-sm flex-1 items-center gap-2 rounded-xl border border-line/80 bg-surface px-3 py-1.5 shadow-sm focus-within:border-acc">
+            <div className="flex min-w-[12.5rem] max-w-sm flex-1 items-center gap-2 rounded-xl border border-line/80 bg-surface px-3 py-1.5 shadow-sm focus-within:border-acc">
               <Search size={13} className="shrink-0 text-subtle" />
               <input
                 value={serviceQuery}
@@ -903,7 +903,7 @@ export default function ProjectPage() {
             />
           </div>
         ) : (
-          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(15.625rem,1fr))] gap-3.5">
             {filteredServices.map((s) => (
               <ServiceCard
                 key={s.id}

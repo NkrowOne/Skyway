@@ -51,7 +51,7 @@ export default function Entrar() {
 
   return (
     <div className="mw">
-      <main className="mx-auto flex min-h-full max-w-[400px] flex-col justify-center px-5 py-10">
+      <main className="mx-auto flex min-h-full max-w-[25rem] flex-col justify-center px-5 py-10">
         {/* Firma sobre el papel, fuera de la tarjeta, como en el acceso del panel. */}
         <div className="mw-marca mb-6 justify-center">
           <Marca grande />

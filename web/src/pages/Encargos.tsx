@@ -27,7 +27,7 @@ export default function EncargosPage() {
   const [creando, setCreando] = useState(false);
   const ajustes = params.get('ver') === 'ajustes';
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Webs a medida"
         actions={
@@ -76,7 +76,7 @@ function Lista() {
   const encargos = lista.data?.encargos ?? [];
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,23.75rem)_minmax(0,1fr)]')}>
       {(ancho || !seleccion) && (
         <section className="card min-w-0 self-start overflow-hidden">
           <div className="border-b border-line px-4 py-3">

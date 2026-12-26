@@ -5,13 +5,21 @@
  * los tres ficheros. Ninguna pantalla escribe un alto propio en una casilla o
  * en un botón: `h-campo` y `h-mini` (lo vigila test/medidas.test.ts).
  */
+/*
+ * El tamaño según la pantalla, como en la web: hasta 1920 px, el de siempre; de ahí a 2560 crece sin saltos
+ * hasta el 115 %. Todo el panel mide en rem, así que crece entero, como con un zoom. Una medida nueva, en rem.
+ */
+html {
+  font-size: clamp(100%, 55% + 0.375vw, 115%);
+}
 :root {
   /* Con el dedo: 44 px (WCAG 2.5.5) y letra de 16, para que el iPhone no amplíe al enfocar. */
   --tactil: 2.75rem;
   --alto-campo: var(--tactil);
   --letra-campo: 1rem;
   --relleno-campo: 0.875rem;
-  --radio-campo: 10px;
+  --radio-campo: 0.625rem;
+  --radio-ficha: 0.75rem;
   --alto-mini: var(--tactil);
   --alto-fila: 3rem;
 }
@@ -21,4 +29,8 @@
     --letra-campo: 0.9375rem;
     --alto-mini: 2rem;
   }
+}
+/* Los iconos llevan su medida en píxeles (`size={16}`): crecen como lo demás en una pantalla grande. */
+@media (min-width: 1921px) {
+  svg.lucide { zoom: tan(atan2(1rem, 16px)); }
 }

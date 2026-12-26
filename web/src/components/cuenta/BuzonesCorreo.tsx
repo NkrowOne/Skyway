@@ -169,7 +169,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
                   >
                     <MoreHorizontal size={16} />
                   </button>
-                  <Menu open={menu === b.id} onClose={() => setMenu(null)} className="w-[240px]">
+                  <Menu open={menu === b.id} onClose={() => setMenu(null)} className="w-[15rem]">
                     <MenuItem icon={<KeyRound size={14} />} onClick={() => { setMenu(null); setARenovar(b); }}>
                       Crear contraseña nueva
                     </MenuItem>

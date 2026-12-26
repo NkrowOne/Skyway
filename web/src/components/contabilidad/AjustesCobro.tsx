@@ -100,7 +100,7 @@ function CuentasDePrueba({ elegidas, onChange }: { elegidas: string[]; onChange:
           <label key={w.id} className="flex cursor-pointer items-center gap-2.5 py-1 text-sm text-txt max-sm:min-h-10">
             <input
               type="checkbox"
-              className="h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              className="h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               checked={elegidas.includes(w.id)}
               onChange={(e) => onChange(e.target.checked ? [...elegidas, w.id] : elegidas.filter((id) => id !== w.id))}
             />

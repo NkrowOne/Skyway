@@ -182,6 +182,18 @@ valores que la web de Nubimio y el panel de Mailway (decisión de Eduardo,
 Ninguna pantalla escribe un alto propio en una casilla o en un `Button`: lo
 comprueba `web/test/medidas.test.ts`.
 
+**La ficha.** Los datos de un formulario van juntos en una hoja, con el rótulo dentro de cada celda y rayas
+finas entre ellas (`web/src/ficha.css`), igual que en la web de Nubimio y en Mailway. `Field` pone la clase
+`celda`; una rejilla en la que todo son celdas se une sin hacer nada más. Las casillas con un botón al lado y
+los filtros conservan su borde.
+
+**Ninguna caja masiva.** Ni casillas, ni opciones, ni filas de lista con aire de más (Eduardo, 26-12-2026).
+Lo mide `scripts/pantallas/cajas.mjs` en cada pantalla, con el mismo fichero en los tres repositorios.
+
+**El tamaño según la pantalla.** Hasta 1920 px, el de siempre; de ahí a 2560 crece sin saltos hasta el
+115 %, como con un zoom. Sale de la letra de `html` (`medidas.css`), así que una medida nueva va en `rem`,
+nunca en píxeles (salvo bordes, sombras y filetes de hasta 3 px): lo comprueba la misma prueba.
+
 ### Radios
 
 | Pieza | Radio | Clase |

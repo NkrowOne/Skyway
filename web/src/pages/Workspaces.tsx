@@ -11,7 +11,7 @@ import { ordenarPor } from '../orden';
 import { Me, Plan, Workspace } from '../types';
 import { cx, fmtDate, fmtPct } from '../utils';
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_140px_190px_92px_104px_150px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_8.75rem_11.875rem_5.75rem_6.5rem_9.375rem] lg:gap-x-4';
 
 /** El recurso más lleno de la cuenta: es el que la limita. Los tres, en su ficha. */
 function Uso({ workspace }: { workspace: Workspace }) {
@@ -48,7 +48,7 @@ function FilaCuenta({ workspace: w }: { workspace: Workspace }) {
     <Link
       to={`/workspaces/${w.id}`}
       className={cx(
-        'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[52px] lg:items-center lg:py-2',
+        'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-fila lg:items-center lg:py-2',
         REJILLA,
       )}
     >
@@ -119,7 +119,7 @@ export default function WorkspacesPage() {
     // página se quedaba en blanco sin decir nada.
     if (me.data?.user?.workspaceId) return null;
     return (
-      <div className="mx-auto max-w-[880px] px-4 py-10">
+      <div className="mx-auto max-w-[55rem] px-4 py-10">
         <div className="card">
           <EmptyState
             title="Tu usuario no tiene ninguna cuenta de cliente asignada"
@@ -131,7 +131,7 @@ export default function WorkspacesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Cuentas y clientes"
         className="mb-6"

@@ -57,7 +57,7 @@ export default function CompartirServicio({ serviceId }: { serviceId: string }) 
               checked={p.shared}
               disabled={!canManage || guardar.isPending}
               onChange={(e) => cambiar(p.id, e.target.checked)}
-              className="h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              className="h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
             />
             <span className="min-w-0 truncate">{p.name}</span>
           </label>

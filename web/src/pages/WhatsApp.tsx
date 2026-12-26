@@ -86,7 +86,7 @@ export default function WhatsAppPage() {
   const [params, setParams] = useSearchParams();
   const vista = params.get('ver') === 'ajustes' ? 'ajustes' : 'bandeja';
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="WhatsApp"
         className="mb-6"
@@ -132,7 +132,7 @@ function Bandeja() {
   const listaVisible = ancho || !seleccion;
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,23.75rem)_minmax(0,1fr)]')}>
       {listaVisible && (
         <section className="card min-w-0 self-start overflow-hidden">
           <div className="border-b border-line px-5 py-3">
@@ -293,11 +293,11 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
         <div className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn">Motivo de la derivación: {c.motivo}</div>
       )}
 
-      <ol className="flex max-h-[520px] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
+      <ol className="flex max-h-[32.5rem] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
         {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
         {mensajes.map((m) => m.tipo === 'derivacion' ? (
           // La derivación queda anotada en la conversación, pero nunca se envía al cliente.
-          <li key={m.id} className="self-center max-w-[85%] text-center text-[11px] text-subtle">
+          <li key={m.id} className="self-center max-w-[85%] text-center text-[0.6875rem] text-subtle">
             Nota interna · {m.texto} · {fecha(m.fecha)}
           </li>
         ) : (
@@ -310,7 +310,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
             >
               {m.texto || `[${m.tipo}]`}
             </span>
-            <span className="text-[11px] text-subtle">
+            <span className="text-[0.6875rem] text-subtle">
               {m.direccion === 'in' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
             </span>
           </li>

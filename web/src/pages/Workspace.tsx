@@ -543,7 +543,7 @@ function ModulosTab({ detail, isAdmin, modules, onSaved }: { detail: Detail; isA
                     >
                       <span
                         className={cx(
-                          'mt-0.5 flex h-[18px] w-8 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                          'mt-0.5 flex h-[1.125rem] w-8 shrink-0 items-center rounded-full p-0.5 transition-colors',
                           checked ? 'bg-acc' : 'bg-surface2',
                         )}
                       >
@@ -1396,11 +1396,11 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
           <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
             <p className="text-xs text-subtle">Importes <strong>correctos</strong> (los que debería reflejar la factura). Se facturará la diferencia respecto a la original.</p>
             <div className="-mx-1 flex flex-col gap-2 overflow-x-auto px-1">
-            <div className="grid min-w-[420px] grid-cols-[1fr_64px_84px_64px_36px] items-center gap-2 px-1 text-xs font-medium text-subtle">
+            <div className="grid min-w-[26.25rem] grid-cols-[1fr_4rem_5.25rem_4rem_2.25rem] items-center gap-2 px-1 text-xs font-medium text-subtle">
               <span>Concepto</span><span className="text-right">Cant.</span><span className="text-right">Precio</span><span className="text-right">IVA%</span><span />
             </div>
             {lines.map((l, i) => (
-              <div key={l.uid} className="grid min-w-[420px] grid-cols-[1fr_64px_84px_64px_36px] items-center gap-2">
+              <div key={l.uid} className="grid min-w-[26.25rem] grid-cols-[1fr_4rem_5.25rem_4rem_2.25rem] items-center gap-2">
                 <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Concepto" />
                 <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
                 <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
@@ -1485,7 +1485,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="w-full min-w-[380px] text-left text-xs">
+          <table className="w-full min-w-[23.75rem] text-left text-xs">
             <thead className="bg-surface2 text-subtle">
               <tr>
                 <th className="px-3 py-1.5 font-medium">Concepto</th>
@@ -1513,7 +1513,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
           <p className="rounded-md border border-line bg-bg px-3 py-2 text-xs leading-snug text-sub">{invoice.legal_mentions}</p>
         )}
 
-        <div className="ml-auto w-full max-w-[280px] text-sm tnum">
+        <div className="ml-auto w-full max-w-[17.5rem] text-sm tnum">
           <div className="flex justify-between py-0.5 text-sub"><span>Base imponible</span><span>{fmtMoney(invoice.subtotal_cents, invoice.currency)}</span></div>
           {/* Desglose de IVA por tipo (obligatorio si concurren varios tipos). */}
           {breakdown.filter((b) => b.quota_cents !== 0 || b.rate > 0).map((b) => (
@@ -1625,11 +1625,11 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
             le da su propio carril horizontal. Los totales y los botones se
             quedan fuera, que esos sí caben. */}
         <div className="-mx-1 flex flex-col gap-2 overflow-x-auto px-1">
-        <div className="grid min-w-[520px] grid-cols-[1fr_64px_86px_62px_62px_88px_36px] items-center gap-2 px-1 text-xs font-medium text-subtle">
+        <div className="grid min-w-[32.5rem] grid-cols-[1fr_4rem_5.375rem_3.875rem_3.875rem_5.5rem_2.25rem] items-center gap-2 px-1 text-xs font-medium text-subtle">
           <span>Concepto</span><span className="text-right">Cant.</span><span className="text-right">Precio</span><span className="text-right">IVA %</span><span className="text-right">IRPF %</span><span className="text-right">Importe</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.uid} className="grid min-w-[520px] grid-cols-[1fr_64px_86px_62px_62px_88px_36px] items-center gap-2">
+          <div key={l.uid} className="grid min-w-[32.5rem] grid-cols-[1fr_4rem_5.375rem_3.875rem_3.875rem_5.5rem_2.25rem] items-center gap-2">
             <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Por ejemplo: Plan Pro (mensual)" />
             <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
             <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
@@ -1978,7 +1978,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
                 {k.last_used_at ? `último uso: ${timeAgo(k.last_used_at)}` : 'sin uso'}
               </p>
               {k.budget_cents_month != null && (
-                <div className="mt-1.5 max-w-[220px]">
+                <div className="mt-1.5 max-w-[13.75rem]">
                   <div className="flex items-center justify-between text-micro text-subtle tnum">
                     <span>{fmtMoney(k.spend_cents_cycle, currency)} / {fmtMoney(k.budget_cents_month, currency)}</span>
                     <span>{Math.min(100, Math.round((k.spend_cents_cycle / Math.max(1, k.budget_cents_month)) * 100))}%</span>
@@ -2358,7 +2358,7 @@ export default function WorkspacePage() {
 
   if (detail.isLoading) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-[56.25rem] px-4 py-8 sm:px-6">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="mt-6 h-64 w-full" />
       </div>
@@ -2366,7 +2366,7 @@ export default function WorkspacePage() {
   }
   if (detail.isError || !detail.data) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-[56.25rem] px-4 py-8 sm:px-6">
         {isAdmin && (
           <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
             <ArrowLeft size={13} /> Cuentas y clientes
@@ -2403,7 +2403,7 @@ export default function WorkspacePage() {
   const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
-    <div className="mx-auto max-w-[900px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-6 sm:py-9">
       {isAdmin && (
         <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
           <ArrowLeft size={13} /> Cuentas y clientes
