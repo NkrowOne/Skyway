@@ -4826,7 +4826,8 @@ seguir: repetir no duplica nada.
 - **Maqueta del alta** (`POST /api/altas-web/:id/maqueta` `{ slug }`, panel o token de
   administración): un presupuesto aceptado ya no se edita, así que la maqueta que falta o
   está mal se asigna en la ficha mientras la web no esté publicada. Solo vale una
-  maqueta publicada (`maqueta-<slug>`, web estática) que no sea la de otra cuenta. Borra la
+  maqueta publicada del proyecto «Maquetas» (`maqueta-<slug>`, web estática) que no sea
+  la de un alta o la de un presupuesto vivo de otra cuenta. Borra la
   revisión (hay que revisar la nueva), retira lo que se copió a medias, queda en el
   historial y en la auditoría con quién lo hizo, y continúa sola un alta parada por la
   maqueta. Sin maqueta, el aviso del cobro y el de las 24 horas lo dicen. La ficha da
@@ -4841,7 +4842,9 @@ seguir: repetir no duplica nada.
   intervención cuando el cliente vuelve: su página enseña las mismas opciones
   y lo que haga (en la web, por correo o por WhatsApp) la reanuda. También
   continúa si añade sus registros en su proveedor o completa sus datos en su
-  perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe otra vez y le da otros 14 días.
+  perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe
+  otra vez y le da otros 14 días. El dominio no se compra con la cuenta suspendida ni con
+  la factura del coste adicional anulada, devuelta o rectificada.
 - **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.

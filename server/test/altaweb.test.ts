@@ -1341,6 +1341,19 @@ describe('«Solo correo»', () => {
     return (await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).json.alta;
   }
 
+  it('con la cuenta suspendida no se compra el dominio, aunque el cliente lo elija', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Bazar Suspendido' });
+    const a = altaDe(quoteId);
+    const nombre = JSON.parse(a.opciones)[0].dominio;
+    negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", a.workspace_id);
+    await call('POST', `/api/portal/altas/${tokenDe(email)}/elegir`, portal, { dominio: nombre });
+    expect(altaDe(quoteId)).toMatchObject({ registrador: null });
+    expect(altaDe(quoteId).ultimo_error).toContain('La cuenta está suspendida');
+    negocioRun("UPDATE workspaces SET status = 'active' WHERE id = ?", a.workspace_id);
+    await altasTick(Date.now() + 24 * 60 * 60_000);
+    expect(altaDe(quoteId).registrador).toBeTruthy();
+  });
+
   it('parada por tardar: si el cliente añade el registro en su proveedor, continúa sola', async () => {
     const { quoteId, email } = await contratarCorreo(1);
     const d = 'rezagada-propio.es';
@@ -2031,8 +2044,9 @@ describe('revisión completa antes de publicar', () => {
   });
 
   /** Otra maqueta publicada, copia de la primera: cada negocio tiene la suya. */
-  async function crearMaqueta(slug: string): Promise<string> {
-    const proyecto = createProject(`Maquetas ${slug}`, `maquetas-${slug}`);
+  async function crearMaqueta(slug: string, fuera = false): Promise<string> {
+    // La del proyecto «Maquetas»; `fuera` la pone en otro proyecto, como la de un cliente.
+    const proyecto = fuera ? createProject(`Otra web ${slug}`, `otra-${slug}`) : getProject(getService(maquetaId)!.project_id)!;
     const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: [`${slug}.propuestas.example.com`] };
     const id = createService(proyecto.id, `maqueta-${slug}`, `maqueta-${slug}`, 'image', cfg).id;
     for (const f of (await listarSitio(maquetaId)).files) await escribirArchivo(id, f.path, await leerArchivo(maquetaId, f.path, MAX_BYTES_SITIO), { bytesSitio: MAX_BYTES_SITIO });
@@ -2040,6 +2054,19 @@ describe('revisión completa antes de publicar', () => {
   }
   const asignar = (id: string, slug: string) => call('POST', `/api/altas-web/${id}/maqueta`, admin, { slug });
   const ficha = async (id: string) => (await call('GET', `/api/altas-web/${id}`, admin)).json.alta;
+
+  it('solo admite maquetas del proyecto «Maquetas» y nunca la de un presupuesto vivo de otra cuenta', async () => {
+    const { quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Frutería Sola', maqueta: null, sinRevisar: true });
+    const id = altaDe(quoteId).id;
+    await crearMaqueta('fuera-del-proyecto', true);
+    expect((await asignar(id, 'fuera-del-proyecto')).json.code).toBe('maqueta_no_encontrada');
+    await crearMaqueta('propuesta-ajena');
+    const otra = await contratarYCobrar({ conDominio: false, negocio: 'Otro Negocio', maqueta: null, sinRevisar: true });
+    negocioRun("UPDATE quotes SET propuesta_slug = 'propuesta-ajena', status = 'sent' WHERE id = ?", otra.quoteId);
+    expect((await asignar(id, 'propuesta-ajena')).json.code).toBe('maqueta_de_otra_cuenta');
+    expect((await ficha(id)).maquetas).not.toContain('propuesta-ajena');
+    expect((await ficha(id)).maquetas).not.toContain('fuera-del-proyecto');
+  });
 
   it('sin maqueta: se avisa, se asigna en la ficha y el alta continúa hasta publicar', async () => {
     await contratarYCobrar({ conDominio: false, negocio: 'Otra Panadería' });

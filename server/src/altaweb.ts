@@ -50,7 +50,7 @@ import { prepararSalidaDnssec } from './dnssec';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { comprobarServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, servidoresActivos, vistaServidores } from './altaservidores';
 import { ProveedorDns, proveedorDe, servidoresActuales } from './dnspropio';
-import { urlMaqueta } from './captacioncircuito';
+import { maquetas, urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
@@ -82,6 +82,8 @@ import {
   uniqueServiceSlug,
   updateService,
   updateWorkspace,
+  getInvoice,
+  listRectificationsOf,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { domainClaimError, dominiosConPareja, panelDomains } from './domainguard';
@@ -547,23 +549,29 @@ export async function marcarRevisada(altaId: string, quien: string, vista?: stri
 /** Una web abierta y todavía sin publicar: se le puede asignar o cambiar la maqueta. */
 const puedeAsignarMaqueta = (a: AltaRow): boolean => a.tipo === 'web' && !a.web_at && a.estado !== 'hecho' && a.estado !== 'cancelada' && !detenidaPorFin(a);
 
-/** Maquetas de la web de otra cuenta (en un alta o en un presupuesto aceptado): no pueden acabar en el dominio de este cliente. */
-function maquetasDeOtros(workspaceId: string): Set<string> {
-  return new Set(
-    negocioAll<{ slug: string }>(
-      "SELECT propuesta_slug AS slug FROM altas_web WHERE workspace_id <> ? AND estado <> 'cancelada' AND propuesta_slug IS NOT NULL UNION SELECT propuesta_slug FROM quotes WHERE workspace_id <> ? AND status = 'accepted' AND propuesta_slug IS NOT NULL",
-      workspaceId,
-      workspaceId,
-    ).map((f) => f.slug),
+/**
+ * Maquetas de otra cuenta: las de sus altas y las de sus presupuestos vivos (un
+ * presupuesto sin cuenta es de otro salvo que vaya al mismo correo). No pueden
+ * acabar en el dominio de este cliente.
+ */
+function maquetasDeOtros(a: AltaRow): Set<string> {
+  const suyos = [correoCliente(a), getQuote(a.quote_id)?.email?.toLowerCase()].filter(Boolean);
+  const filas = negocioAll<{ slug: string; workspace_id: string | null; email: string | null }>(
+    "SELECT propuesta_slug AS slug, workspace_id, NULL AS email FROM altas_web WHERE workspace_id <> ? AND estado <> 'cancelada' AND propuesta_slug IS NOT NULL UNION ALL SELECT propuesta_slug, workspace_id, email FROM quotes WHERE (workspace_id IS NULL OR workspace_id <> ?) AND status IN ('draft', 'sent', 'changes_requested', 'accepted') AND propuesta_slug IS NOT NULL",
+    a.workspace_id,
+    a.workspace_id,
   );
+  return new Set(filas.filter((f) => f.workspace_id !== null || !suyos.includes((f.email ?? '').toLowerCase())).map((f) => f.slug));
 }
 
 /** Las que se proponen al escribir en la ficha, las más recientes primero. */
-function maquetasDisponibles(workspaceId: string): string[] {
-  const otros = maquetasDeOtros(workspaceId);
-  return negocioAll<{ slug: string }>("SELECT slug FROM services WHERE slug LIKE 'maqueta-%' AND type = 'image' ORDER BY created_at DESC LIMIT 200")
-    .map((f) => f.slug.slice('maqueta-'.length))
-    .filter((slug) => !otros.has(slug));
+function maquetasDisponibles(a: AltaRow): string[] {
+  const otros = maquetasDeOtros(a);
+  return [...maquetas().entries()]
+    .sort(([, x], [, y]) => y.created_at - x.created_at)
+    .map(([slug]) => slug)
+    .filter((slug) => !otros.has(slug))
+    .slice(0, 200);
 }
 
 /**
@@ -576,8 +584,8 @@ export async function asignarMaqueta(altaId: string, slug: string, quien: string
   asegurarAbierta(a);
   if (a.tipo !== 'web') throw new AltaError(409, 'sin_web', 'Esta alta no lleva web.');
   if (a.web_at) throw new AltaError(409, 'ya_publicada', 'La web ya está publicada.');
-  if (!servicioMaqueta(slug)) throw new AltaError(409, 'maqueta_no_encontrada', `No hay ninguna maqueta «${slug}» publicada en Skyway.`);
-  if (maquetasDeOtros(a.workspace_id).has(slug)) throw new AltaError(409, 'maqueta_de_otra_cuenta', 'Esa maqueta es de otro cliente.');
+  if (!maquetas(slug).has(slug) || !servicioMaqueta(slug)) throw new AltaError(409, 'maqueta_no_encontrada', `No hay ninguna maqueta «${slug}» publicada en Skyway.`);
+  if (maquetasDeOtros(a).has(slug)) throw new AltaError(409, 'maqueta_de_otra_cuenta', 'Esa maqueta es de otro cliente.');
   // Parada por la maqueta: con ella puesta, continúa sola. Por otro motivo, sigue esperando a «Reintentar».
   const paradaPorMaqueta = a.estado === 'atencion' && /maqueta/i.test(a.ultimo_error ?? '');
   const reanudar = () => reintentarAlta(a.id, 'El alta continúa con la maqueta asignada.');
@@ -595,6 +603,10 @@ export async function asignarMaqueta(altaId: string, slug: string, quien: string
     if (a.servicio_id && getService(a.servicio_id)) {
       const { files } = await listarSitio(a.servicio_id);
       for (const f of files) await borrarRuta(a.servicio_id, f.path);
+      // Tampoco las direcciones de la web anterior que traía aquella.
+      const servicio = getService(a.servicio_id)!;
+      const redirecciones = redireccionesGuardadas((servicioMaqueta(slug)!.config as ImageConfig).staticSite?.redirecciones);
+      updateService(servicio.id, servicio.name, { ...(servicio.config as ImageConfig), staticSite: redirecciones.length > 0 ? { redirecciones } : {} });
     }
     const ahora = Date.now();
     nueva = actualizar(a.id, { propuesta_slug: slug, revisada_at: null, revisada_por: null, revisada_huella: null, intentos: 0, siguiente_at: ahora, ...(a.estado === 'publicando' ? { publicando_at: ahora } : {}) });
@@ -1101,6 +1113,24 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
 const extraCobrado = (a: Pick<AltaRow, 'extra_quote_id'>): boolean => !!a.extra_quote_id && getQuote(a.extra_quote_id)?.paid_at != null;
 
 /**
+ * Por qué no se puede comprar ahora un dominio, o null. La compra no tiene vuelta
+ * atrás: ni con la cuenta suspendida ni con su coste adicional devuelto o
+ * rectificado (una devolución no borra `paid_at`).
+ */
+function compraBloqueada(a: AltaRow): { motivo: string; reintentable: boolean } | null {
+  // Una compra ya iniciada se termina: el dominio está pedido al registrador.
+  if (negocioGet("SELECT 1 FROM registros_dominio WHERE alta_id = ? AND dominio = ? AND estado <> 'fallido'", a.id, a.dominio)) return null;
+  if (getWorkspace(a.workspace_id)?.status !== 'active') return { motivo: 'La cuenta está suspendida: el dominio no se compra hasta que vuelva a estar activa.', reintentable: true };
+  const extra = a.extra_quote_id ? getQuote(a.extra_quote_id) : undefined;
+  const factura = extra?.deposit_invoice_id ? getInvoice(extra.deposit_invoice_id) : undefined;
+  // `issued` es volver a deberse (cobro retirado); un borrador todavía no se ha emitido y no dice nada en contra.
+  if (factura && (factura.status === 'void' || factura.status === 'issued' || listRectificationsOf(factura.id).some((r) => r.total_cents < 0))) {
+    return { motivo: 'La factura del coste adicional del dominio está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
+  }
+  return null;
+}
+
+/**
  * Ya está pagado el dominio que solicitó con su nombre: se registra ese. Si
  * mientras tanto se ha ocupado o ha subido de precio, vuelve a elegir.
  */
@@ -1146,6 +1176,8 @@ async function pasoRegistrando(a: AltaRow): Promise<void> {
   } catch (err) {
     throw new FalloPaso((err as Error).message, false);
   }
+  const bloqueo = compraBloqueada(a);
+  if (bloqueo) throw new FalloPaso(bloqueo.motivo, bloqueo.reintentable);
   let compra;
   try {
     compra = await registrarDominio({ dominio: a.dominio, titular, maxCents, altaId: a.id, workspaceId: a.workspace_id });
@@ -1880,6 +1912,9 @@ function asegurarAbierta(a: AltaRow): void {
 /** Detenida solo porque el cliente no contestó en plazo (ver `recordatorios`). */
 const paradaSinRespuesta = (a: AltaRow): boolean => a.estado === 'atencion' && /^El cliente no ha .* en 14 días/.test(a.ultimo_error ?? '');
 
+/** Parada por tardar y todavía dentro del plazo de su enlace: puede continuar sin una persona. */
+const puedeVolver = (a: AltaRow): boolean => paradaSinRespuesta(a) && Date.now() - a.created_at <= ENLACE_MAXIMO_MS;
+
 /** El paso de un alta detenida que corresponde a lo que ya se tiene. */
 function pasoQueToca(a: AltaRow): EstadoAlta {
   // Con su presupuesto aparte sin cobrar, no puede acabar en una compra: vuelve a esperar el pago.
@@ -1891,7 +1926,7 @@ function pasoQueToca(a: AltaRow): EstadoAlta {
 
 /** Haber tardado no le cierra nada: ve y puede hacer lo mismo que antes de detenerse. */
 export function comoLaVeElCliente(a: AltaRow): AltaRow {
-  return paradaSinRespuesta(a) ? { ...a, estado: pasoQueToca(a) } : a;
+  return puedeVolver(a) ? { ...a, estado: pasoQueToca(a) } : a;
 }
 
 /**
@@ -1900,7 +1935,7 @@ export function comoLaVeElCliente(a: AltaRow): AltaRow {
  * apertura de su página (los filtros de correo abren los enlaces).
  */
 function haVuelto(a: AltaRow, motivo = 'El alta continúa: el cliente ha vuelto.'): AltaRow {
-  if (!paradaSinRespuesta(a)) return a;
+  if (!puedeVolver(a)) return a;
   const ahora = Date.now();
   const fila = actualizar(a.id, { estado: pasoQueToca(a), intentos: 0, siguiente_at: ahora, fase_at: ahora, recordatorios: 0, recordatorio_at: ahora });
   resolveAlertsByDedupe(claveAlerta(a.id));
@@ -2427,8 +2462,8 @@ export async function reintentarAlta(altaId: string, motivo = 'Reintento solicit
     // Si el paso ya le ha escrito por otra cosa, `recordatorio_at` ha cambiado y no se le envían dos.
     if (fila.recordatorio_at === ahora) {
       await recordarAlCliente(fila).then(
-        () => evento(a.id, 'recordatorio', 'Se ha vuelto a escribir al cliente y se le dan otros 14 días.'),
-        () => evento(a.id, 'recordatorio', 'No se ha podido escribir al cliente: se le recordará en los próximos días.'),
+        () => evento(a.id, 'recordatorio', 'Nuevo aviso enviado al cliente: dispone de otros 14 días.'),
+        () => evento(a.id, 'recordatorio', 'No se ha podido escribir al cliente: recibirá un recordatorio en los próximos días.'),
       );
     }
   }
@@ -2622,7 +2657,7 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     propuestaSlug: a.tipo === 'web' ? a.propuesta_slug : null,
     /** Web sin publicar: la maqueta se puede asignar o cambiar. */
     puedeAsignarMaqueta: puedeAsignarMaqueta(a),
-    maquetas: puedeAsignarMaqueta(a) ? maquetasDisponibles(a.workspace_id) : [],
+    maquetas: puedeAsignarMaqueta(a) ? maquetasDisponibles(a) : [],
     primerosPasos: a.primeros_pasos ?? 'pendiente',
     eventos: eventosDeAlta(a.id),
   };
@@ -3066,6 +3101,8 @@ function reanudarPedidos(now: number): void {
   for (const a of parados) if (faltaTitular(a).length === 0) actualizar(a.id, { siguiente_at: now });
 }
 
+const VUELTA_POR_DNS = 'El alta continúa: el cliente ha añadido registros en su dominio.';
+
 /** Cada cuánto se mira si quien tardó ha hecho su parte fuera de su página. */
 const ESPERA_REZAGADAS_MS = 6 * 60 * 60_000;
 
@@ -3075,23 +3112,27 @@ const ESPERA_REZAGADAS_MS = 6 * 60 * 60_000;
  * perfil. Si la ha hecho, el alta continúa.
  */
 async function rezagadas(now: number): Promise<void> {
-  const paradas = negocioAll<AltaRow>(
-    "SELECT * FROM altas_web WHERE estado = 'atencion' AND ultimo_error LIKE 'El cliente no ha %en 14 días%' AND created_at > ? AND (siguiente_at IS NULL OR siguiente_at <= ?) ORDER BY siguiente_at LIMIT 20",
+  const paradas = negocioAll<{ id: string }>(
+    "SELECT id FROM altas_web WHERE estado = 'atencion' AND ultimo_error LIKE 'El cliente no ha %en 14 días%' AND created_at > ? AND (siguiente_at IS NULL OR siguiente_at <= ?) ORDER BY siguiente_at LIMIT 20",
     now - ENLACE_MAXIMO_MS,
     now,
   );
-  for (const a of paradas) {
-    if (detenidaPorFin(a)) continue;
+  for (const { id } of paradas) {
+    // Todas se apuntan para más tarde: las que no tienen nada que mirar no pueden tapar a las demás.
+    actualizar(id, { siguiente_at: now + ESPERA_REZAGADAS_MS });
+    const a = getAlta(id)!;
+    if (!puedeVolver(a) || detenidaPorFin(a)) continue;
     if (a.dominio_pedido && faltaTitular(a).length === 0) {
-      haVuelto(a, 'El alta continúa: los datos del titular ya están completos.');
+      if (!compraBloqueada({ ...a, dominio: a.dominio_pedido })) haVuelto(a, 'El alta continúa: los datos del titular ya están completos.');
       continue;
     }
-    if (a.modo !== 'propio' || !a.dominio) continue;
-    actualizar(a.id, { siguiente_at: now + ESPERA_REZAGADAS_MS });
+    // Por el DNS se reanuda una sola vez: un registro que va y viene no puede reanudarla sin fin.
+    if (a.modo !== 'propio' || !a.dominio || negocioGet('SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND mensaje = ?', id, VUELTA_POR_DNS)) continue;
     try {
       const puestos = (d: EstadoDns | null) => d?.registros.filter((r) => r.listo).length ?? 0;
       const antes = puestos(estadoDnsDe(a));
-      if (puestos(await comprobarDns(a)) > antes) haVuelto(getAlta(a.id)!, 'El alta continúa: el cliente ha añadido registros en su dominio.');
+      // Se relee: mientras se consultaba el DNS, puede haberla cambiado el cliente o el panel.
+      if (puestos(await comprobarDns(a)) > antes) haVuelto(getAlta(id)!, VUELTA_POR_DNS);
     } catch {
       /* Mailway o el DNS no contestan: se mira en la siguiente vuelta */
     }
