@@ -153,7 +153,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
 | `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
 | `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
-| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca?: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caduca`, obligatoria en un .es. Cinco al día por cuenta. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caducaPronto?, codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caducaPronto`, obligatoria en un .es: si caduca en `margenDias` días (`400 transfer_expiry` sin ella). Se admite aún `caduca` (AAAA-MM-DD), de una web anterior. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
 | `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
@@ -286,13 +286,21 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     registrar, caducado o demasiado reciente se rechaza aquí. Queda guardado 60 días en
     `traslados_preparados`, sin el código, y sale en `preparados` del `GET` hasta que se solicita;
     `DELETE …/preparar` lo quita. Límite: 30 comprobaciones por hora.
-  - *Solicitar*. Un .es que no caduca en 41 días, con el contrato aceptado y con el DNS fuera de la
+  - *Solicitar*. Al cliente no se le pide la fecha de caducidad (Eduardo, 26-12-2026): en un .es responde si
+    caduca en los próximos 45 días (`MARGEN_TRASLADO_DIAS`, el mismo número que dicen las condiciones) y en
+    un .com lo dice el registro. Un .es que no caduca en ese plazo, con el contrato aceptado y con el DNS fuera de la
     empresa del dominio se pide a Dondominio con el código del cliente, a su nombre y con los
     servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra en su cuenta con la
     cuota que aceptó, desde su caducidad. El resto (todos los .com, un .es que caduca pronto, sin
     contrato o con el DNS en su empresa) va con un presupuesto que se envía al momento y, pagado, el
     traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
     dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
+  - *Si respondió «No» sin ser así*, no tiene que hacer nada más. Con 30 días o menos, Dondominio lo renueva
+    al trasladarlo y lo cobra (`coste_cents`): al llegar, la factura de ese año sale en la siguiente pasada
+    (`anio_sub_id`, `borradorRenovacionDominio`) y se le dice en el correo (Legal, 26-12-2026: nunca en la del mes, que
+    podría salir pasado el plazo). Con 31 a 45, llega sin renovar: se añade igual y su factura
+    sale ese día. Si le quedan menos de 10 días, o llega sin renovar uno que se solicitó con menos de 31, lo mira una persona.
+    Quien pagó el año con el presupuesto y llega sin renovar no se puede añadir hasta renovarlo (`sin_renovar`).
   - El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo va con
     presupuesto. Con él apagado, se puede autorizar un dominio concreto para una cuenta concreta
     (`PUT` y `DELETE /api/portal-admin/transfer-domains`, nunca con la clave de gestión): vale una vez,

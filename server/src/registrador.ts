@@ -898,13 +898,20 @@ export async function cambiarCodigoEnDondominio(dominio: string, codigo: string)
  * fechas, horas, números cortos y el propio dominio.
  */
 const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
-export const sinDatosReservados = (texto: string, dominio: string): string =>
-  texto.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean)
+/** Lo que puede ir detrás de «código» sin serlo: con cualquier otra palabra larga se tapa, por si es uno de solo letras. */
+const TRAS_CODIGO = /^(?:.{1,4}|(?:in)?correcto|(?:in)?válido|aceptado|caducado|comunicado|enviado|erróneo|expirado|introducido|pendiente|recibido|rechazado|solicitado|traslado|transferencia|invalid|expired|rejected|accepted|pending)$/iu;
+export function sinDatosReservados(texto: string, dominio: string): string {
+  const sinCitas = texto.replace(/<[^>]*>/g, ' ').replace(/"[^"]*"|«[^»]*»|“[^”]*”|(?<!\p{L})'[^']*'/gu, (c) => (c.slice(1, -1).trim().toLowerCase() === dominio ? c : '···'));
+  let trasCodigo = false;
+  return sinCitas.split(/\s+/).filter(Boolean)
     .map((t) => {
       const [, antes, dentro, despues] = /^([("'«¿¡[]*)(.*?)([)"'».,:;?!\]]*)$/u.exec(t)!;
-      return dentro === '' || dentro.toLowerCase() === dominio || PALABRA.test(dentro) ? t : `${antes}···${despues}`;
+      const tapar = trasCodigo ? !TRAS_CODIGO.test(dentro) : !PALABRA.test(dentro);
+      trasCodigo = /^(?:auth[- ]?code|c[oó]digo|code)$/iu.test(dentro);
+      return dentro === '' || dentro.toLowerCase() === dominio || !tapar ? t : `${antes}···${despues}`;
     })
     .join(' ');
+}
 
 /** Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, su hora), sin datos reservados. */
 export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string }[]> {

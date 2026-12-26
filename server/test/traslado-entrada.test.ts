@@ -17,13 +17,18 @@ vi.mock('../src/brandmail', async (o) => ({
 
 import { fireWorkspaceAlert } from '../src/alerts';
 import { buildApp } from '../src/app';
+import { renovacionDominioTick } from '../src/billingauto';
+import { setBillingAutomation } from '../src/billingsettings';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listProducts, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
-import { getQuote } from '../src/quotes';
-import { guardarAjustesRegistrador } from '../src/registrador';
-import { renovacionesDominioTick } from '../src/renovaciones';
+import { lineaTraslado } from '../src/captacioncircuito';
+import { createQuote, getQuote, getQuoteSettings } from '../src/quotes';
+import { customerFromWorkspace } from '../src/routes/launch';
+import { guardarAjustesRegistrador, sinDatosReservados } from '../src/registrador';
+import { facturaDeRenovacion, renovacionesDominioTick } from '../src/renovaciones';
+import { esFacturaSoloDeDominio } from '../src/cuotadominio';
 import { iniciarTrasladosEntrada, trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -391,7 +396,7 @@ describe('qué ha sido del código', () => {
     const copiado = () => listAudit({ limit: 100 }).filter((a) => a.detail?.startsWith('anotado.es (historial')).map((a) => a.detail).sort();
     const primeras = [
       'anotado.es (historial, 2026-12-26 20:40:00): Transferencia: Solicitada por ··· el ···',
-      'anotado.es (historial, 2026-12-26 20:41:00): Transferencia: El AuthCode "···" de anotado.es no es correcto.',
+      'anotado.es (historial, 2026-12-26 20:41:00): Transferencia: El AuthCode ··· de anotado.es no es correcto.',
     ];
     expect(copiado()).toEqual(primeras);
     dd.historial.unshift(linea('20:50:00', 'Pendiente de authcode'));
@@ -399,6 +404,18 @@ describe('qué ha sido del código', () => {
     await trasladosEntradaTick(Date.now() + 7 * MIN, true);
     expect(copiado()).toEqual([...primeras, 'anotado.es (historial, 2026-12-26 20:50:00): Transferencia: Pendiente de authcode']);
     expect(JSON.stringify(listAudit({ limit: 100 }))).not.toContain(CODIGO);
+  });
+
+  it('del historial se tapa lo que puede ser un código, una dirección o un teléfono', () => {
+    const casos: [string, string][] = [
+      ['AuthCode incorrecto. Código: abcdefgh', 'AuthCode incorrecto. Código: ···'],
+      ['El código «casa verde» de negocio.es ha caducado', 'El código ··· de negocio.es ha caducado'],
+      ['AuthCode ABCDEFGH enviado', 'AuthCode ··· enviado'],
+      ['Transferencia pendiente de authcode', 'Transferencia pendiente de authcode'],
+      ['Contacto <b>ana@cliente.test</b>, +34.600000000', 'Contacto ··· , ···'],
+      ['El AuthCode no es válido', 'El AuthCode no es válido'],
+    ];
+    for (const [entra, sale] of casos) expect(sinDatosReservados(entra, 'negocio.es')).toBe(sale);
   });
 
   it('si lo pide más tarde o falla la red, se entrega en una pasada; a la media hora se olvida', async () => {
@@ -581,6 +598,164 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     await pedir(c, 'presupuestado.com');
     expect(await suyo(c)).toMatchObject({ codigo: null, lento: false, hasta: null });
+  });
+});
+
+describe('«¿Caduca en los próximos 45 días?»', () => {
+  const sinFecha = { caduca: undefined };
+  const no = { ...sinFecha, caducaPronto: false };
+  const lineas = (id: string) => negocioGet<{ lines: string }>('SELECT lines FROM quotes WHERE id = ?', id)!.lines;
+  const facturas = (ws: string) => negocioAll<any>('SELECT * FROM workspace_invoices WHERE workspace_id = ?', ws);
+  /** Solicitado hace `hace` días, llega con `quedan` por delante. */
+  const llega = async (dominio: string, hace: number, quedan: number) => {
+    negocioRun('UPDATE traslados_entrada SET created_at = ? WHERE dominio = ?', Date.now() - hace * DAY, dominio);
+    dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(quedan) });
+    await trasladosEntradaTick(Date.now(), true);
+  };
+
+  it('.es: con «No» se solicita al momento, sin fecha; con «Sí», se paga antes un año; sin respuesta, se pregunta', async () => {
+    const c = cuenta();
+    dd.estado = 'set-auth';
+    expect((await pedir(c, 'tranquilo.es', no)).json.traslado).toMatchObject({ estado: 'en_curso', presupuesto: null });
+    expect(filas('tranquilo.es')[0].caduca_ms).toBeNull();
+    expect(JSON.stringify(falso.correos[0].details)).toContain('La fecha de caducidad que ya tiene');
+    const si = await pedir(c, 'justo.es', { ...sinFecha, caducaPronto: true, codigo: undefined });
+    expect(si.status, si.raw).toBe(201);
+    expect(lineas(si.json.traslado.presupuesto)).toMatch(/con un año de renovación.*1200/);
+    expect(getQuote(si.json.traslado.presupuesto)!.notes_internal).toContain('hay que renovarlo antes de añadirlo');
+    expect(pedidos().map((p) => p.params.domain)).toEqual(['tranquilo.es']);
+    const r = await pedir(c, 'callado.es', sinFecha);
+    expect([r.status, r.json.code]).toEqual([400, 'transfer_expiry']);
+    expect(r.raw).toContain('45 días');
+  });
+
+  it('la web anterior, que envía la fecha, usa el mismo margen', async () => {
+    const c = cuenta();
+    expect((await pedir(c, 'cuarentaycuatro.es', { caduca: fecha(44) })).json.traslado.estado).toBe('por_aceptar');
+    expect((await pedir(c, 'cuarentaysiete.es', { caduca: fecha(47) })).json.traslado.estado).toBe('en_curso');
+    expect((await llamar(c, 'GET')).json.margenDias).toBe(45);
+  });
+
+  it('.com: no se pregunta nada, aunque el registro no diga su fecha', async () => {
+    dd.rdap = { ...rdap(), events: [{ eventAction: 'registration', eventDate: '2020-01-01T00:00:00Z' }] };
+    const r = await pedir(cuenta(), 'sinfecha.com', sinFecha);
+    expect(r.status, r.raw).toBe(201);
+    expect(lineas(r.json.traslado.presupuesto)).toMatch(/\.com, con un año de renovación/);
+  });
+
+  it('«No» con 30 días o menos: el registrador lo renueva y cobra, y la factura de ese año sale al momento, una vez', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    dd.coste = '6.95';
+    await pedir(c, 'apurado.es', no);
+    expect(falso.avisos).toMatchObject([{ subject: 'Traslado con coste: apurado.es' }]);
+    falso.correos.length = 0;
+    await llega('apurado.es', 5, 380);
+    await trasladosEntradaTick(Date.now(), true);
+    renovacionDominioTick(Date.now());
+    renovacionDominioTick(Date.now() + 60 * DAY);
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200, tax_rate: 21 }]);
+    expect(facturas(c.ws.id)[0].lines).toContain('apurado.es (año incluido en el traslado)');
+    // Va aparte, como las demás del dominio: su impago no corta la web.
+    expect(esFacturaSoloDeDominio(facturas(c.ws.id)[0])).toBe(true);
+    // Pagada, no renueva el dominio otra vez: el año siguiente tiene su propia factura, 30 días antes.
+    negocioRun("UPDATE workspace_invoices SET status = 'paid', issued_at = ? WHERE workspace_id = ?", Date.now(), c.ws.id);
+    expect(facturaDeRenovacion(c.ws.id, 'apurado.es', Date.parse(fecha(380)))).toBeNull();
+    renovacionDominioTick(Date.now() + 352 * DAY);
+    expect(facturas(c.ws.id)).toHaveLength(2);
+    expect(listSubscriptions(c.ws.id)).toMatchObject([{ started_at: Date.parse(fecha(380)) }]);
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transferred_in']);
+    expect(falso.correos[0].paragraphs[2]).toMatch(/30 días o menos.*renovación hasta el .*12,00.*su factura se emite ahora/);
+    // Lo que cobra sin renovarlo no lo paga el cliente: ya lo sabe la administración.
+    const d = cuenta();
+    await pedir(d, 'cobrado.es', no);
+    await llega('cobrado.es', 5, 200);
+    renovacionDominioTick(Date.now());
+    expect([facturas(d.ws.id), listSubscriptions(d.ws.id).length]).toEqual([[], 1]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('«No» con 31 a 45 días: se añade igual y la factura de ese año sale al momento, una sola vez', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    await pedir(c, 'ajustado.es', no);
+    falso.correos.length = 0;
+    await llega('ajustado.es', 12, 22);
+    expect(filas('ajustado.es')[0].estado).toBe('hecho');
+    expect(falso.correos[0].paragraphs[2]).toContain('la de este año se emite ahora');
+    renovacionDominioTick(Date.now());
+    renovacionDominioTick(Date.now() + 5 * DAY);
+    renovacionDominioTick(Date.now() + 60 * DAY);
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200 }]);
+    expect(JSON.parse(facturas(c.ws.id)[0].lines)[0].annualFee.dueAt).toBe(new Date(`${fecha(22)}T00:00:00`).getTime());
+    // Con menos tiempo del que hace falta para cobrarlo y renovarlo, o sin margen al solicitarlo, una persona.
+    for (const [dominio, hace, quedan] of [['agotado.es', 30, 5], ['tarde.es', 5, 20]] as const) {
+      await pedir(c, dominio, no);
+      falso.avisos.length = 0;
+      await llega(dominio, hace, quedan);
+      expect(filas(dominio)[0].estado).toBe('en_curso');
+      expect(falso.avisos).toMatchObject([{ subject: `Traslado de dominio por revisar: ${dominio}` }]);
+      dd.enCuenta.delete(dominio);
+    }
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('si ya pagó un año y el registrador no lo ha renovado, no se añade hasta renovarlo', async () => {
+    const c = cuenta();
+    const q = (await pedir(c, 'pagado.es', { ...sinFecha, caducaPronto: true })).json.traslado.presupuesto;
+    negocioRun("UPDATE quotes SET status = 'accepted', paid_at = 1 WHERE id = ?", q);
+    const anadir = () => app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio: 'pagado.es' } });
+    dd.enCuenta.set('pagado.es', { status: 'active', tsExpir: fecha(35) });
+    expect((await anadir()).json().code).toBe('sin_renovar');
+    dd.enCuenta.set('pagado.es', { status: 'active', tsExpir: fecha(400) });
+    expect((await anadir()).statusCode).toBe(201);
+  });
+
+  it('tampoco si lo pagó con un presupuesto que no dice el dominio (correo y traslado): vale para uno solo', async () => {
+    const c = cuenta();
+    const anadir = async (dominio: string, quedan: number) => {
+      dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(quedan) });
+      const r = await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio } });
+      return r.statusCode === 201 ? 'añadido' : r.json().code;
+    };
+    // El que ya tenía no lo pagó ese presupuesto.
+    expect(await anadir('primero.es', 200)).toBe('añadido');
+    negocioRun('UPDATE registros_dominio SET created_at = created_at - 1000 WHERE dominio = ?', 'primero.es');
+    const q = createQuote({ ...customerFromWorkspace(c.ws), title: 'Correo profesional', lines: [lineaTraslado(listProducts(false), 'es', true)], currency: 'EUR' }, 'Prueba');
+    expect(await anadir('borrador.es', 200)).toBe('añadido');
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.now() + 1, q.id);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await anadir('correo.es', 35)).toBe('sin_renovar');
+    // Lo que se pide desde el Área se sabe si se ha pagado: no lo retiene el presupuesto de otro.
+    await pedir(c, 'aparte.es', no);
+    await llega('aparte.es', 5, 200);
+    expect(filas('aparte.es')[0].estado).toBe('hecho');
+    expect(await anadir('correo.es', 400)).toBe('añadido');
+    expect(await anadir('segundo.es', 200)).toBe('añadido');
+  });
+
+  it('si lo añade una persona, el año renovado al trasladar se factura igual', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    dd.coste = '6.95';
+    await pedir(c, 'amano.es', no);
+    dd.enCuenta.set('amano.es', { status: 'active', tsExpir: fecha(380) });
+    expect((await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio: 'amano.es' } })).statusCode).toBe(201);
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200 }]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('las condiciones dicen lo mismo, también si se guardaron con el límite anterior', () => {
+    const { transferTerms, mailTransferTerms } = getQuoteSettings();
+    setSetting('quotes', JSON.stringify({
+      transferTerms: transferTerms.replace('Si caduca en 45 días o menos, se paga antes del traslado, con un año de renovación incluido.', 'Si caduca en 30 días o menos, se paga antes del traslado, que incluye un año de renovación.'),
+      mailTransferTerms: mailTransferTerms.replace('45 días o menos', '30 días o menos'),
+    }));
+    expect(getQuoteSettings()).toMatchObject({ transferTerms, mailTransferTerms });
+    expect(transferTerms).toContain('45 días o menos');
+    expect(mailTransferTerms).toContain('al trasladarlo si caduca en 45 días o menos');
+    setSetting('quotes', '{}');
   });
 });
 

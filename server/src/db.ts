@@ -1287,6 +1287,9 @@ export function initDb(): void {
   if (ensureColumn('traslados_entrada', 'avisado', 'TEXT')) db.exec("UPDATE traslados_entrada SET avisado = 'aceptar' WHERE estado = 'en_curso' AND quote_id IS NULL");
   ensureColumn('traslados_entrada', 'caduca_ms', 'INTEGER');
   ensureColumn('traslados_entrada', 'historial_hasta', 'TEXT');
+  ensureColumn('traslados_entrada', 'coste_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // La cuota a la que se le factura el año que el registrador renovó al trasladarlo (`cuotadominio.ts`).
+  ensureColumn('traslados_entrada', 'anio_sub_id', 'TEXT');
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).

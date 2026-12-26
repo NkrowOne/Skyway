@@ -72,7 +72,8 @@ const codigoSchema = z.object({ dominio: dominioSchema, codigo: z.string().trim(
 const traerSchema = z
   .object({
     dominio: dominioSchema,
-    // En un .com la dice el registro.
+    // «¿Caduca en los próximos 45 días?», solo en un .es. `caduca`, de una web anterior, sigue valiendo.
+    caducaPronto: z.boolean().optional(),
     caduca: z.string().date().optional(),
     codigo: z.string().trim().max(200).optional(),
     cuotaCents: z.number().int().min(0),
@@ -281,7 +282,7 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     if (!body || !(await dentroDelLimite(req, reply, limiteTraer))) return reply;
     const { ip, ua } = portalClient(req);
     const quien = { id: req.portalUser!.id, correo: req.portalUser!.email, nombre: ws.contact_name?.trim() || req.portalUser!.email, ip, ua };
-    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaMs: body.caduca ? Date.parse(body.caduca) : undefined, codigo: body.codigo, cuotaCents: body.cuotaCents }, quien);
+    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaPronto: body.caducaPronto, caducaMs: body.caduca ? Date.parse(body.caduca) : undefined, codigo: body.codigo, cuotaCents: body.cuotaCents }, quien);
     portalAudit(req, 'portal_domain_transfer_in', { type: 'workspace', id: ws.id, detail: `${t.dominio}: ${t.presupuesto ? 'con presupuesto' : 'pedido al registrador'}` });
     reply.code(201);
     return { traslado: t };
