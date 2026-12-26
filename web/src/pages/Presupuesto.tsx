@@ -455,7 +455,7 @@ export default function PresupuestoPage() {
               <Dato label="Persona de contacto">{quote.contactName}</Dato>
               <Dato label="Correo electrónico">{quote.email}</Dato>
               <Dato label="Teléfono">{quote.phone}</Dato>
-              <Dato label="NIF / CIF">{quote.taxId}</Dato>
+              <Dato label="NIF/CIF">{quote.taxId}</Dato>
               <Dato label="País">{quote.country ? countryName(quote.country) : ''}</Dato>
               <div className="sm:col-span-2">
                 <Dato label="Domicilio fiscal">{quote.address}</Dato>
@@ -670,7 +670,7 @@ function Aceptado({
         {a ? (
           <dl className="mt-3 grid gap-3 sm:grid-cols-2">
             <Dato label="Aceptado por">{a.name}</Dato>
-            <Dato label="NIF / CIF">{a.taxId}</Dato>
+            <Dato label="NIF/CIF">{a.taxId}</Dato>
             <Dato label="Fecha">{fechaHora(a.at)}</Dato>
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>

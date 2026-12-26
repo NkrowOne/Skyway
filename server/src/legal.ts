@@ -402,7 +402,7 @@ export function avisarCambioDeEmisor(antes: BillingProfile, ahora: BillingProfil
     severity: 'warning',
     type: 'legal_emisor',
     title: 'Han cambiado los datos del titular en los documentos legales',
-    message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF y la dirección del perfil de facturación, que acaban de cambiar.',
+    message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF/CIF y la dirección del perfil de facturación, que acaban de cambiar.',
     explanation: 'Revisa si es necesario publicar una versión nueva de los dos documentos (Área de clientes → Documentos que acepta el cliente) y avisar a los clientes que ya los aceptaron.',
     dedupeKey: 'legal:emisor',
   });

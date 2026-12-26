@@ -436,7 +436,7 @@ const huellasVistasSchema = z.record(z.enum(ID_DOCUMENTOS), z.object({ texto: sh
 const acceptSchema = z.object({
   version: z.number().int().min(1),
   name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
-  taxId: z.string().trim().min(1, 'Indica el NIF o CIF.').max(40),
+  taxId: z.string().trim().min(1, 'Indica el NIF/CIF.').max(40),
   companyName: z.string().trim().max(160).optional(),
   address: z.string().trim().min(1, 'Indica el domicilio fiscal.').max(300),
   country: z

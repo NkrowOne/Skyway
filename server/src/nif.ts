@@ -61,6 +61,6 @@ export function errorNifCliente(taxId: string | null | undefined, country: strin
   const nif = (taxId ?? '').trim();
   if (!nif) return null;
   const pais = (country ?? '').trim().toUpperCase();
-  if ((pais === '' || pais === 'ES') && !nifEspanolValido(nif)) return 'El NIF o CIF no es válido. Revisa los números y la letra.';
+  if ((pais === '' || pais === 'ES') && !nifEspanolValido(nif)) return 'El NIF/CIF no es válido. Revisa los números y la letra.';
   return null;
 }
