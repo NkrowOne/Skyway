@@ -194,6 +194,11 @@ export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; co
   return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency), referencia: ref == null ? null : String(ref) };
 }
 
+/** Envía otro código para un traslado ya pedido (`domain/transferrestart`; consultado el 26-12-2026). No pide otro traslado. */
+export async function reiniciarTrasladoDd(cred: DdCredenciales, dominio: string, codigo: string): Promise<void> {
+  await llamar(cred, 'domain/transferrestart', { domain: dominio, authcode: codigo });
+}
+
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
 export function caducidadDe(d: Record<string, any> | undefined | null): number | null {
   const t = d?.tsExpir;
@@ -290,11 +295,11 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
 }
 
 /** Estado, caducidad y referencia de un dominio de la cuenta; null si no está en ella. */
-export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null } | null> {
+export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null; traslado: string | null } | null> {
   try {
     const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
     if (String(data.name ?? '').toLowerCase() !== dominio) return null;
-    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID) };
+    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID), traslado: typeof data.transferStatus === 'string' && data.transferStatus ? data.transferStatus : null };
   } catch (e) {
     if (e instanceof DdError && e.tipo === 'proveedor') return null;
     throw e;

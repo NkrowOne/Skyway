@@ -20,6 +20,13 @@ export const EMPRESAS_DOMINIO = [
 ] as const;
 export type EmpresaDominio = (typeof EMPRESAS_DOMINIO)[number];
 
+/** Cómo se llama cada una en un correo al cliente, igual que en su guía de la web. */
+export const NOMBRE_EMPRESA: Record<EmpresaDominio, string> = {
+  ionos: 'IONOS', arsys: 'Arsys', piensasolutions: 'Piensa Solutions', strato: 'STRATO', acens: 'acens', hostalia: 'Hostalia', movistar: 'Movistar', godaddy: 'GoDaddy',
+  ovh: 'OVHcloud', dinahosting: 'Dinahosting', dondominio: 'DonDominio', cdmon: 'cdmon', nominalia: 'Nominalia', neodigit: 'Neodigit', hostinger: 'Hostinger', raiola: 'Raiola Networks',
+  webempresa: 'Webempresa', siteground: 'SiteGround', lucushost: 'LucusHost', wix: 'Wix', squarespace: 'Squarespace', shopify: 'Shopify', namecheap: 'Namecheap', cloudflare: 'Cloudflare',
+};
+
 /** No registran .es: si aparecen en el DNS o en el correo de uno, el dominio está contratado en otra. */
 const SIN_ES = new Set<EmpresaDominio>(['wix', 'squarespace', 'cloudflare']);
 

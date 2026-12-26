@@ -257,6 +257,11 @@ export interface BrandMail {
   choices?: { label: string; url: string; detalle?: string; boton?: string }[];
   /** Resumen: etiqueta a la izquierda y valor a la derecha. El importe, la fecha o el código salen destacados sobre el botón (`separarDestacados`). */
   details?: { label: string; value: string }[];
+  /**
+   * Lo que tiene que hacer la persona, en orden, cuando se hace fuera de nuestra web (aceptar el correo de otra
+   * empresa): numerado y antes del botón. Admite `**negrita**`.
+   */
+  pasos?: string[];
   footnote?: string;
   /** Tipo de correo («Presupuesto», «Factura»…): va en la cabecera y elige su dibujo (`dibujoDeTipo`). */
   label?: string;
@@ -508,6 +513,8 @@ const PRECIOS = ['Al aceptar', 'Pago único', 'Cuota mensual, primer año', 'Cuo
 /** La fecha que corre, de la más urgente a la menos. */
 const FECHAS = ['Suspensión prevista', 'Fin del contrato previsto', 'Fecha de renovación', 'Vencimiento', 'Válido hasta'];
 const CODIGO = 'Código';
+/** Lo que la persona tiene que hacer antes de esa fecha: manda sobre el precio. */
+const PLAZO = 'Fecha límite';
 
 /**
  * Saca del resumen lo que la persona busca al abrir el correo, para enseñarlo en
@@ -521,8 +528,10 @@ export function separarDestacados(detalles: Detalle[]): { destacados: Detalle[];
   const importe = primero(IMPORTES);
   const fecha = primero(FECHAS);
   const codigo = primero([CODIGO]);
+  const plazo = primero([PLAZO]);
   let destacados: Detalle[] = [];
   if (codigo) destacados = [codigo];
+  else if (plazo) destacados = [plazo];
   else if (importe) destacados = fecha ? [importe, fecha] : [importe];
   else if (precios.length > 0) destacados = precios.length <= 2 ? precios : [];
   // Una factura vencida sin importe no dice nada con su fecha en grande.
@@ -588,7 +597,7 @@ const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma' | 'respuesta'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma' | 'respuesta' | 'pasos'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -617,6 +626,7 @@ export function renderBrandMail(
   const eligiendo = opciones.some((c) => c.boton);
   const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
   const nota = msg.footnote ?? '';
+  const pasos = (msg.pasos ?? []).slice(0, 9).filter((p) => p.trim().length > 0);
   // Firma el equipo, nunca una persona (decisión del presidente, 22-12-2026). Una sola vez, aquí.
   const firma = !msg.internal && !msg.sinFirma && marca ? ['Un saludo,', `El equipo de ${marca}`] : [];
   const logo = ctx.logo ? medidasLogo(ctx.logo) : null;
@@ -637,7 +647,7 @@ export function renderBrandMail(
   while (corte + 1 < parrafos.length && /^[·•-] /.test(parrafos[corte + 1]!)) corte++;
   const conAccion = !!enlace || opciones.length > 0;
   const { destacados, resto } = separarDestacados(detalles);
-  const entrada = conAccion || destacados.length > 0 ? parrafos.slice(0, corte + 1) : parrafos;
+  const entrada = conAccion || destacados.length > 0 || pasos.length > 0 ? parrafos.slice(0, corte + 1) : parrafos;
   const despues = parrafos.slice(entrada.length);
 
   // `word-break`: un buzón o un dominio largo se parte; si no, ensancharía la tarjeta en un móvil.
@@ -687,6 +697,19 @@ export function renderBrandMail(
     return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="dest" style="margin:22px 0 ${conAccion ? '0' : '24px'};background:${PAPEL};border-radius:14px;"><tr>${nombres.join('')}</tr><tr>${valores.join('')}</tr></table>`;
   };
 
+  /** El número, del color del botón: es el que ningún modo oscuro cambia. */
+  const listaDePasos = () =>
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${destacados.length > 0 ? 24 : 8}px 0 ${conAccion ? 0 : 24}px;">${pasos
+      .map((p, i) => {
+        const hueco = i === pasos.length - 1 ? 0 : 16;
+        return (
+          `<tr><td width="28" style="width:28px;padding:0 14px ${hueco}px 0;vertical-align:top;"><table role="presentation" cellspacing="0" cellpadding="0"><tr>` +
+          `<td align="center" width="28" height="28" bgcolor="${BOTON}" style="width:28px;height:28px;background:${BOTON};border-radius:999px;font-size:15px;line-height:28px;font-weight:700;color:#ffffff;">${i + 1}</td></tr></table></td>` +
+          `<td class="txt" style="padding:2px 0 ${hueco}px;font-size:16px;line-height:1.5;color:${TINTA};vertical-align:top;word-break:break-word;">${parrafoHtml(p)}</td></tr>`
+        );
+      })
+      .join('')}</table>`;
+
   const cabecera = (conLogo: boolean) => {
     if (conLogo && piezas) return piezas.cabecera;
     const marcaHtml = conLogo && logo
@@ -708,6 +731,7 @@ export function renderBrandMail(
     msg.respuesta ? '' : `<h1 style="margin:0 0 16px;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:${TINTA};word-break:break-word;">${tituloHtml(heading)}</h1>`,
     ...entrada.flatMap((p) => (msg.respuesta ? conBotonDePresupuesto(p) : [P(p)])),
     destacados.length > 0 ? panelDestacados() : '',
+    pasos.length > 0 ? listaDePasos() : '',
     eligiendo ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 20px;">${opciones.map(ficha).join('')}</table>` : '',
     !eligiendo && opciones.length > 0 ? `<div style="margin:26px 0 ${enlace ? '0' : '28px'};">${opciones.map((c) => boton(c.url, c.label, 'secundario')).join('')}</div>` : '',
     enlace && !eligiendo ? boton(enlace, etiqueta, 'principal') : '',
@@ -756,9 +780,16 @@ export function renderBrandMail(
     ].join('');
 
   const lineas: string[] = msg.respuesta ? [] : [heading, ''];
-  for (const p of parrafos) lineas.push(sinMarcas(p.slice(0, 5000)), '');
-  for (const d of detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
-  if (detalles.length > 0) lineas.push('');
+  const enTexto = (p: string) => lineas.push(sinMarcas(p.slice(0, 5000)), '');
+  if (pasos.length > 0) {
+    entrada.forEach(enTexto);
+    for (const d of destacados) lineas.push(`${d.label}: ${sinMarcas(d.value)}`, '');
+    pasos.forEach((p, i) => lineas.push(`${i + 1}. ${sinMarcas(p)}`));
+    lineas.push('');
+    despues.forEach(enTexto);
+  } else parrafos.forEach(enTexto);
+  for (const d of pasos.length > 0 ? resto : detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
+  if ((pasos.length > 0 ? resto : detalles).length > 0) lineas.push('');
   for (const c of opciones) lineas.push(`${c.label}${c.detalle ? ` (${c.detalle})` : ''}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');

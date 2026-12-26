@@ -248,6 +248,21 @@ describe('renderBrandMail', () => {
   });
 });
 
+describe('pasos numerados', () => {
+  const conPasos = { ...msg, paragraphs: ['Hola:', 'Solo falta que lo aceptes.', 'Después.'], pasos: ['Abre el correo de **otra@empresa.test**.', 'Pulsa «Acepte» <b>'], details: [{ label: 'Fecha límite', value: '5 de enero de 2027' }, { label: 'Cuota anual', value: '12,00 €' }], action: { label: 'Ver el estado', url: 'https://uno.test/' } };
+
+  it('van tras la frase y la fecha, antes del botón, y escapados', () => {
+    const { html } = renderBrandMail(conPasos, 'Marca');
+    const orden = ['Solo falta que lo aceptes.', '5 de enero de&nbsp;2027', '<strong>otra@empresa.test</strong>', '&lt;b&gt;', 'Ver el estado', 'Después.', '12,00&nbsp;€'].map((t) => html.indexOf(t));
+    expect(orden).toEqual([...orden].sort((a, b) => a - b));
+    expect(orden[0]).toBeGreaterThan(0);
+  });
+
+  it('en el texto plano llevan su número y el mismo orden', () => {
+    expect(renderBrandMail(conPasos, 'Marca').text).toContain('Solo falta que lo aceptes.\n\nFecha límite: 5 de enero de 2027\n\n1. Abre el correo de otra@empresa.test.\n2. Pulsa «Acepte» <b>\n\nDespués.\n\nCuota anual: 12,00 €\n\nVer el estado: https://uno.test/');
+  });
+});
+
 describe('lo destacado del resumen', () => {
   const datos = (...d: [string, string][]) => d.map(([label, value]) => ({ label, value }));
   const nombres = (...d: [string, string][]) => separarDestacados(datos(...d)).destacados.map((x) => x.label);
@@ -266,6 +281,7 @@ describe('lo destacado del resumen', () => {
   it('un código, y nada si no hay qué destacar; lo destacado no se repite debajo', () => {
     expect(nombres(['Dominio', 'uno.es'], ['Código', 'Xy7#kP2q'])).toEqual(['Código']);
     expect(nombres(['Cuenta', 'Clínica'])).toEqual([]);
+    expect(nombres(['Cuota anual', '12,00 €'], ['Fecha límite', '5 de enero de 2027'])).toEqual(['Fecha límite']);
     expect(nombres(['Factura', 'FAC-1'], ['Vencimiento', '1 de enero de 2027'])).toEqual([]);
     expect(nombres(['Importe', 'x'.repeat(61)])).toEqual([]);
     const { html } = renderBrandMail({ ...msg, details: datos(['Concepto', 'Web'], ['Pago único', '145,20 € (impuestos incluidos)'], ['Cuota anual', '47,19 € al año (impuestos incluidos)']) }, 'Marca');
