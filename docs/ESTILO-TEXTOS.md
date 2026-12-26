@@ -92,6 +92,7 @@ repetidas. Al añadir una expresión, se añade en los tres repositorios.
 - dominio, certificado TLS, registro DNS
 - base de datos, copia de seguridad, restaurar
 - cuenta, usuario, rol, permisos, iniciar sesión, cerrar sesión, contraseña, correo electrónico
+- llave de acceso (nunca «passkey»; el botón es «Usar llave de acceso», igual que en Mailway)
 - «Causa» / «Solución recomendada» / «Detalle del registro» / «Acciones» como rótulos de un diagnóstico
 - Gravedad: «Crítico», «Advertencia», «Información»
 - «Se recomienda…», «Es necesario…», «No es posible…», «No se ha podido…», «Se ha producido un error al…»

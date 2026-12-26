@@ -46,7 +46,7 @@ export default function Login() {
     } catch (err) {
       // Cancelar el diálogo del navegador no es un error que mostrar.
       if ((err as DOMException)?.name !== 'NotAllowedError') {
-        fail(err instanceof ApiError ? err.message : 'No se ha podido utilizar la passkey');
+        fail(err instanceof ApiError ? err.message : 'No se ha podido utilizar la llave de acceso');
       }
     } finally {
       setPkLoading(false);
@@ -96,7 +96,7 @@ export default function Login() {
           </div>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Field label="Correo electrónico">
-              {/* autocomplete webauthn: el teclado del móvil ofrece la passkey guardada al tocar el campo. */}
+              {/* autocomplete webauthn: el teclado del móvil ofrece la llave de acceso guardada al tocar el campo. */}
               <input
                 className="input"
                 type="email"
@@ -161,7 +161,7 @@ export default function Login() {
                 <span className="h-px flex-1 bg-line" />
               </div>
               <Button variant="secondary" size="lg" loading={pkLoading} onClick={passkey} className="w-full">
-                <Fingerprint size={16} /> Iniciar sesión con passkey
+                <Fingerprint size={16} /> Usar llave de acceso
               </Button>
             </>
           )}

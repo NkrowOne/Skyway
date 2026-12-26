@@ -528,7 +528,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Si eres **propietario** de la cuenta, accede a la **ficha de tu cuenta → Usuarios** y crea un usuario **miembro** indicando a qué proyectos accede. Un miembro puede desplegar, ver el registro y editar variables de esos proyectos, pero no crear ni eliminar proyectos ni modificar la facturación.\n\n' +
       'Los **propietarios** ven y gestionan todos los proyectos de la cuenta, sus usuarios y sus facturas. El número de usuarios está limitado por la cuota del plan.\n\n' +
-      'Cada usuario inicia sesión con su propio correo electrónico y contraseña (y, opcionalmente, con passkey).',
+      'Cada usuario inicia sesión con su propio correo electrónico y contraseña (y, opcionalmente, con llave de acceso).',
     keywords: ['usuarios', 'usuario', 'roles', 'rol', 'miembro', 'propietario', 'invitar', 'acceso', 'compañero', 'equipo', 'permisos', 'añadir usuario'],
   },
   {
@@ -566,14 +566,14 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'passkeys-y-contrasena',
     category: 'seguridad',
-    question: '¿Cómo protejo mi cuenta? Passkeys, contraseña y sesiones',
+    question: '¿Cómo protejo mi cuenta? Llaves de acceso, contraseña y sesiones',
     answer:
       'En **Mi perfil** puedes:\n\n' +
-      '- **Añadir una passkey** (huella, Face ID, llave de seguridad o el gestor de contraseñas): permite iniciar sesión sin escribir la contraseña y es resistente al phishing. Puedes registrar varias y eliminar las que ya no utilices.\n' +
+      '- **Añadir una llave de acceso** (huella, Face ID, llave de seguridad o el gestor de contraseñas): permite iniciar sesión sin escribir la contraseña y es resistente al phishing. Puedes registrar varias y eliminar las que ya no utilices.\n' +
       '- **Cambiar la contraseña**: al hacerlo se cierran todas las demás sesiones abiertas y los tokens de sesión anteriores dejan de ser válidos.\n' +
       '- **Revocar los tokens de API** que ya no necesites.\n\n' +
       'Si sospechas que otra persona ha accedido a tu cuenta, cambia la contraseña (esto cierra las sesiones ajenas) y revisa tus tokens.',
-    keywords: ['passkey', 'passkeys', 'webauthn', 'huella', 'face id', 'contraseña', 'password', 'cambiar', 'sesion', 'sesiones', 'cerrar sesion', 'seguridad', 'cuenta', 'phishing', '2fa'],
+    keywords: ['llave de acceso', 'llaves de acceso', 'passkey', 'passkeys', 'webauthn', 'huella', 'face id', 'contraseña', 'password', 'cambiar', 'sesion', 'sesiones', 'cerrar sesion', 'seguridad', 'cuenta', 'phishing', '2fa'],
     links: [{ label: 'Mi perfil', to: '/account' }],
   },
   {
