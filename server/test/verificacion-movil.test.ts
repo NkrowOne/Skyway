@@ -71,15 +71,15 @@ describe('verificación del móvil', () => {
     activar();
     const ws = cuenta();
     const t = Date.now();
-    await pedirCodigo(ws, '612345678', t);
-    await expect(pedirCodigo(ws, '612345678', t + 1000)).rejects.toMatchObject({ code: 'sms_espera' });
+    await pedirCodigo(ws, '644000002', t);
+    await expect(pedirCodigo(ws, '644000002', t + 1000)).rejects.toMatchObject({ code: 'sms_espera' });
     respuesta = '0';
-    for (let i = 0; i < MAX_INTENTOS; i++) await expect(comprobarCodigo(ws, '612345678', '000000', t)).rejects.toMatchObject({ code: 'codigo_incorrecto' });
+    for (let i = 0; i < MAX_INTENTOS; i++) await expect(comprobarCodigo(ws, '644000002', '000000', t)).rejects.toMatchObject({ code: 'codigo_incorrecto' });
     respuesta = '1';
-    await expect(comprobarCodigo(ws, '612345678', '123456', t)).rejects.toMatchObject({ code: 'codigo_caducado' });
-    await pedirCodigo(ws, '612345678', t + 120_000);
-    await pedirCodigo(ws, '612345678', t + 240_000);
-    await expect(pedirCodigo(ws, '612345678', t + 360_000)).rejects.toMatchObject({ code: 'sms_tope' });
+    await expect(comprobarCodigo(ws, '644000002', '123456', t)).rejects.toMatchObject({ code: 'codigo_caducado' });
+    await pedirCodigo(ws, '644000002', t + 120_000);
+    await pedirCodigo(ws, '644000002', t + 240_000);
+    await expect(pedirCodigo(ws, '644000002', t + 360_000)).rejects.toMatchObject({ code: 'sms_tope' });
   });
 
   it('no reenvía a un móvil verificado y cuenta los envíos también por número', async () => {
