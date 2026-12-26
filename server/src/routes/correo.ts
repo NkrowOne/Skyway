@@ -16,6 +16,7 @@ import {
   getMailTransport,
   getMailwaySender,
   listMailLog,
+  mailLogDetail,
   mailReady,
   saveMailSettings,
   saveMailwaySender,
@@ -191,5 +192,11 @@ export async function correoRoutes(app: FastifyInstance): Promise<void> {
     const parsed = logSchema.safeParse(req.query ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Parámetros no válidos.', code: 'validation' });
     return { items: listMailLog(parsed.data) };
+  });
+
+  app.get('/api/mail/log/:id', async (req, reply) => {
+    const envio = mailLogDetail((req.params as { id: string }).id);
+    if (!envio) return reply.code(404).send({ error: 'No se ha encontrado el envío.', code: 'not_found' });
+    return envio;
   });
 }
