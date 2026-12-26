@@ -7686,6 +7686,30 @@ function ensureSmsSchema(): void {
       creado_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_equipos_recordados_user ON equipos_recordados(user_id, creado_at);
+    -- Cambios del correo de acceso de quien ha perdido su buzón: qué se comprobó y quién lo aprobó.
+    CREATE TABLE IF NOT EXISTS recuperaciones_acceso (
+      id TEXT PRIMARY KEY,
+      secreto_hash TEXT NOT NULL UNIQUE,
+      cancelar_hash TEXT,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      estado TEXT NOT NULL,
+      numero TEXT NOT NULL,
+      correo_anterior TEXT NOT NULL,
+      correo_nuevo TEXT,
+      codigo_hash TEXT,
+      codigo_at INTEGER NOT NULL DEFAULT 0,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      correos INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      pendiente_at INTEGER,
+      decidida_por TEXT,
+      aprobada_at INTEGER,
+      cerrada_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_user ON recuperaciones_acceso(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_ws ON recuperaciones_acceso(workspace_id, estado);
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_estado ON recuperaciones_acceso(estado, pendiente_at);
   `);
   ensureColumn('sms_envios', 'uso', "TEXT NOT NULL DEFAULT 'movil'");
   // Quién lo verificó: los códigos de otra persona de la cuenta no van a su móvil (Legal, 26-12-2026).

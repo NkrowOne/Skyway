@@ -13,6 +13,7 @@
  */
 import { numerosDeCuenta, quitarNumero, vistaNumero } from '../whatsapp';
 import { avisarSeguridad, comprobarCodigoSeguridad, correoTapado, crearPase, exigeCodigo, movilParaCodigos, movilTapado, pedirCodigoSeguridad } from '../codigoseguridad';
+import { HORAS_ESPERA, cancelarRecuperacion, confirmarIdentidad, empezarRecuperacion, enviarAlCorreoNuevo, recuperacionDisponible, terminarSolicitud } from '../recuperacionacceso';
 import { SmsError, comprobarCodigo, estadoMovil, movilVerificado, pedirCodigo, smsDisponible } from '../verificacionmovil';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from '../whatsappavisos';
 import { metodosDeCobro } from '../cobro';
@@ -737,6 +738,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       brand: brandName(),
       features: {
         login: portalLoginAvailable(),
+        // «No puedo entrar en mi correo»: solo con los códigos de seguridad activados.
+        recuperarSinCorreo: recuperacionDisponible(),
         sso: settings.ssoEnabled,
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
@@ -882,6 +885,39 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         ? { seguridad: { ...crearPase(found.user, found.workspace, 'acceso'), pedirMovil: smsDisponible() && !movilVerificado(found.workspace.id) && found.workspace.status !== 'suspended' && !finParaCliente(found.workspace.id)?.ended } }
         : {}),
     };
+  });
+
+  // 3.3 «No puedo entrar en mi correo» (`recuperacionacceso.ts`). La web pone el tope por IP.
+  const pasoRecuperar = <T>(ruta: string, esquema: z.ZodType<T, z.ZodTypeDef, unknown>, hacer: (b: T, req: FastifyRequest) => object | Promise<object>): void => {
+    app.post(`/api/portal/access/recuperar${ruta}`, async (req, reply) => {
+      const body = parseBody(esquema, req.body, reply);
+      if (!body) return reply;
+      try {
+        return await hacer(body, req);
+      } catch (err) {
+        if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+    });
+  };
+  const solicitud = z.string().min(1).max(100);
+  const codigoDe6 = z.string().trim().regex(/^\d{6}$/, 'Escribe las 6 cifras del código.');
+  const correoDe = z.string().trim().email('El correo electrónico no es válido.').max(200);
+  pasoRecuperar('', z.object({ email: correoDe, cifras: z.string().trim().regex(/^\d{4}$/, 'Escribe las 4 últimas cifras de tu móvil.') }), (b) => empezarRecuperacion(b.email, b.cifras));
+  pasoRecuperar('/confirmar', z.object({ solicitud, codigo: codigoDe6, nif: z.string().trim().min(1, 'Escribe tu NIF/CIF.').max(40) }), (b) => {
+    confirmarIdentidad(b.solicitud, b.codigo, b.nif);
+    return { ok: true };
+  });
+  pasoRecuperar('/correo', z.object({ solicitud, email: correoDe }), (b) => enviarAlCorreoNuevo(b.solicitud, b.email));
+  pasoRecuperar('/terminar', z.object({ solicitud, codigo: codigoDe6 }), (b, req) => {
+    const r = terminarSolicitud(b.solicitud, b.codigo);
+    portalAudit(req, 'recuperacion_solicitada', { type: 'workspace', id: r.workspaceId });
+    return { correo: r.correo, horas: HORAS_ESPERA };
+  });
+  pasoRecuperar('/cancelar', z.object({ token: solicitud }), (b, req) => {
+    const ws = cancelarRecuperacion(b.token);
+    if (ws) portalAudit(req, 'recuperacion_cancelada', { type: 'workspace', id: ws });
+    return { cancelada: !!ws };
   });
 
   // 3.6 Alta automática de la web: la página del dominio (`/dominio/<token>` en la web)

@@ -39,6 +39,7 @@ import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
 import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
+import { RecuperacionAcceso } from '../components/cuenta/RecuperacionAcceso';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
@@ -2501,6 +2502,7 @@ export default function WorkspacePage() {
               <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
               {isAdmin && <MinutosCuenta workspaceId={ws.id} />}
               {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
+              {isAdmin && <RecuperacionAcceso workspaceId={ws.id} />}
               {isAdmin && <MovilVerificadoCuenta workspaceId={ws.id} />}
               {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
             </div>

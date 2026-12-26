@@ -108,6 +108,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   portal_document_review: 'Documento firmado por revisar',
   portal_document_rejected: 'Documento rechazado por el cliente',
   portal_document_link_blocked: 'Enlace de firma anulado',
+  portal_recuperacion: 'Cambio de correo de acceso',
   sms_no_sale: 'Códigos por SMS sin enviar',
   sms_tope_global: 'SMS cerca de su tope diario',
   portal_document_copy_failed: 'Copia del documento sin enviar',

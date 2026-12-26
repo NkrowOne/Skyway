@@ -1115,3 +1115,28 @@ recordó con un código del correo y después se verifica el móvil.
 
 Motivos: NIST SP 800-63B-4 admite el SMS como segundo factor «restringido» y descarta el correo
 como tal; OWASP pide el factor en vigor para cambiarlo por otro y avisar de cada cambio.
+
+## «No puedo entrar en mi correo» (`recuperacionacceso.ts`)
+
+Cambia el correo con el que un propietario entra en el Área cuando ha perdido el buzón. Solo existe con
+los códigos de seguridad activados (`features.recuperarSinCorreo` en `ping`). Un SMS nunca basta:
+
+| Paso | Ruta (sin `X-Portal-User`) | Qué comprueba |
+|---|---|---|
+| 1 | `POST /api/portal/access/recuperar` `{ email, cifras }` → `{ solicitud }` | Las 4 últimas cifras del móvil que esa persona verificó hace 48 horas o más. La respuesta es la misma en todos los casos; solo si coinciden sale el SMS |
+| 2 | `…/confirmar` `{ solicitud, codigo, nif }` → `{ ok }` | El código y el NIF/CIF de la ficha. Un solo error para los dos, `400 datos_incorrectos` |
+| 3 | `…/correo` `{ solicitud, email }` → `{ destino }` | Envía un código al correo nuevo. Se repite para corregirlo (4 veces). `409 correo_en_uso`, `400 mismo_correo` |
+| 4 | `…/terminar` `{ solicitud, codigo }` → `{ correo, horas }` | El código del correo nuevo. Queda pendiente y se avisa al correo anterior, al nuevo, al móvil y a la administración |
+
+- **Decide una persona** con su sesión, en la ficha del cliente
+  (`POST /api/workspaces/:id/recuperacion-acceso/:solicitud/aprobar` o `/rechazar`), y el cambio se hace
+  cuando han pasado **48 horas** desde la solicitud, nunca antes.
+- **El dueño lo para** desde el aviso a su correo (`…/cancelar` `{ token }` → `{ cancelada }`), también
+  después de aprobado.
+- **Al cambiar**: se cierran las sesiones, se anulan la contraseña, los enlaces de acceso y de firma, las
+  llaves, los tokens y los códigos de recuperación, y se avisa a los dos correos. El correo de
+  facturación cambia solo si era el mismo.
+- Si durante la espera cambian el móvil, el acceso o el correo nuevo ya está en uso, no se hace.
+- **Topes**: 5 solicitudes al día por persona, 5 intentos por código. El tope por IP lo pone la web.
+- La constancia (qué se comprobó, quién lo aprobó y cuándo) se conserva 12 meses; lo que no llegó a
+  nada, 2 días. Sin móvil verificado o sin NIF/CIF en la ficha, el cliente escribe a Nubimio.

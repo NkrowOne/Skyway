@@ -3,11 +3,12 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
-import { requireAdmin, requireSession } from '../auth';
+import { currentUser, requireAdmin, requireSession } from '../auth';
 import { canSendMail } from '../brandmail';
 import { avisarSeguridad, borrarPases } from '../codigoseguridad';
 import { getWorkspace } from '../db';
 import { rateLimit } from '../ratelimit';
+import { aprobarRecuperacion, rechazarRecuperacion, recuperacionPendiente } from '../recuperacionacceso';
 import { SmsError, guardarAjustesSms, leerAjustesSms, movilEspanol, movilVerificado, probarSms, quitarMovilVerificado } from '../verificacionmovil';
 
 const ajustesSchema = z
@@ -81,5 +82,23 @@ export async function smsRoutes(app: FastifyInstance): Promise<void> {
       avisarSeguridad(ws, 'Hemos quitado tu móvil verificado', 'A petición tuya, tu móvil ya no recibe los códigos de seguridad. Desde ahora te llegan al correo, hasta que verifiques otro móvil en **Mis datos**.');
       return { ok: true };
     });
+
+    // Un cliente ha perdido su correo y ha demostrado quién es (`recuperacionacceso.ts`): decide una persona.
+    admin.get('/api/workspaces/:id/recuperacion-acceso', async (req) => ({ recuperacion: recuperacionPendiente((req.params as { id: string }).id) }));
+
+    for (const decision of ['aprobar', 'rechazar'] as const) {
+      admin.post(`/api/workspaces/:id/recuperacion-acceso/:solicitud/${decision}`, async (req, reply) => {
+        const { id, solicitud } = req.params as { id: string; solicitud: string };
+        const por = currentUser(req)!;
+        try {
+          const r = decision === 'aprobar' ? await aprobarRecuperacion(id, solicitud, por) : (rechazarRecuperacion(id, solicitud, por), { hecha: false });
+          audit(req, decision === 'aprobar' ? 'recuperacion_aprobada' : 'recuperacion_rechazada', { type: 'workspace', id, detail: getWorkspace(id)?.name });
+          return r;
+        } catch (err) {
+          if (err instanceof SmsError) return reply.code(err.status).send({ error: err.message, code: err.code });
+          throw err;
+        }
+      });
+    }
   });
 }

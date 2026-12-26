@@ -117,76 +117,76 @@ export default function Login() {
             />
           ) : (
             <>
-            <form onSubmit={submit} className="flex flex-col gap-4">
-              <Field label="Correo electrónico">
-                {/* autocomplete webauthn: el teclado del móvil ofrece la llave de acceso guardada al tocar el campo. */}
-                <input
-                  className="input"
-                  type="email"
-                  inputMode="email"
-                  autoComplete="username webauthn"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoFocus
-                />
-              </Field>
-              {/* Sin Field: su <label> envolvería el botón «Recuperar el acceso» y el rótulo
-                  «Contraseña» pasaría a nombrar ese botón, no el campo. */}
-              <div className="block min-w-0">
-                <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-sub">
-                  <label htmlFor="acceso-contrasena">Contraseña</label>
-                  {/* Altura táctil sin mover el rótulo de sitio ni pisar el campo de debajo. */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryKey((n) => n + 1);
-                      setRecoveryOpen(true);
-                    }}
-                    className="-mb-1.5 -mt-2.5 pb-1.5 pt-2.5 font-normal text-subtle transition-colors hover:text-acc-soft"
-                  >
-                    Recuperar el acceso
-                  </button>
-                </div>
-                <div className="relative">
+              <form onSubmit={submit} className="flex flex-col gap-4">
+                <Field label="Correo electrónico">
+                  {/* autocomplete webauthn: el teclado del móvil ofrece la llave de acceso guardada al tocar el campo. */}
                   <input
-                    id="acceso-contrasena"
-                    className="input pr-10"
-                    type={showPw ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    className="input"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="username webauthn"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     required
+                    autoFocus
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPw(!showPw)}
-                    className="press absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg leading-none text-subtle hover:text-txt"
-                    title={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                    aria-label={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    {showPw ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
+                </Field>
+                {/* Sin Field: su <label> envolvería el botón «Recuperar el acceso» y el rótulo
+                    «Contraseña» pasaría a nombrar ese botón, no el campo. */}
+                <div className="block min-w-0">
+                  <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-sub">
+                    <label htmlFor="acceso-contrasena">Contraseña</label>
+                    {/* Altura táctil sin mover el rótulo de sitio ni pisar el campo de debajo. */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecoveryKey((n) => n + 1);
+                        setRecoveryOpen(true);
+                      }}
+                      className="-mb-1.5 -mt-2.5 pb-1.5 pt-2.5 font-normal text-subtle transition-colors hover:text-acc-soft"
+                    >
+                      Recuperar el acceso
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="acceso-contrasena"
+                      className="input pr-10"
+                      type={showPw ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPw(!showPw)}
+                      className="press absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg leading-none text-subtle hover:text-txt"
+                      title={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      aria-label={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      {showPw ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-              {error && <p className="tab-in text-sm text-err">{error}</p>}
-              <Button type="submit" size="lg" loading={loading} className="w-full">
-                Iniciar sesión
-              </Button>
-            </form>
-            {passkeysSupported() && (
-              <>
-                <div className="my-4 flex items-center gap-3 text-xs text-subtle">
-                  <span className="h-px flex-1 bg-line" />
-                  o
-                  <span className="h-px flex-1 bg-line" />
-                </div>
-                <Button variant="secondary" size="lg" loading={pkLoading} onClick={passkey} className="w-full">
-                  <Fingerprint size={16} /> Usar llave de acceso
+                {error && <p className="tab-in text-sm text-err">{error}</p>}
+                <Button type="submit" size="lg" loading={loading} className="w-full">
+                  Iniciar sesión
                 </Button>
-              </>
+              </form>
+              {passkeysSupported() && (
+                <>
+                  <div className="my-4 flex items-center gap-3 text-xs text-subtle">
+                    <span className="h-px flex-1 bg-line" />
+                    o
+                    <span className="h-px flex-1 bg-line" />
+                  </div>
+                  <Button variant="secondary" size="lg" loading={pkLoading} onClick={passkey} className="w-full">
+                    <Fingerprint size={16} /> Usar llave de acceso
+                  </Button>
+                </>
           )}
           </>
           )}
