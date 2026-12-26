@@ -68,6 +68,10 @@ describe('piezasCorreo', () => {
     expect(cian).toBeGreaterThan(50);
     const f = imagen(LOGO_POR_DEFECTO_PNG, CID_FONDO);
     expect([f.color, f.pixel(0, 0), f.pixel(1, 1)]).toEqual([2, TINTA, TINTA]);
+    // Bulwark impone `height:auto`: un relleno cuadrado daba un bloque de 600 px de alto.
+    expect([f.ancho, f.alto]).toEqual([1200, ALTO_CABECERA]);
+    // Y `max-width:100%`: sin un máximo en px, la celda del logotipo se encogía a cero.
+    expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('width:132px;max-width:132px;');
   });
 
   it('el tipo de comunicación va pintado y como texto alternativo; si no cabe o no hay letra, fuera de la imagen', () => {
