@@ -30,6 +30,10 @@ Por eso el portal está aislado del resto de la API.
   propietario (`role = 'owner'`) de la cuenta `:ws`. Si no, `403 forbidden`
   (sin distinguir el motivo). Quitar el acceso en Skyway corta la sesión del
   Área de clientes en la siguiente página.
+- **Cambiar o recuperar la contraseña cierra las sesiones del Área.** `access/verify` devuelve `epoch` (el
+  `session_epoch` de la persona); la web lo guarda en su sesión y lo envía en `X-Portal-Epoch`. Si ya no
+  coincide, `403 forbidden` en todas las rutas de la cuenta, también en los saltos al panel y al correo y en
+  `POST /api/portal/requests` con cuenta. Sin la cabecera se admite: es una web anterior.
 - **`X-Portal-Client-Ip` y `X-Portal-Client-Ua` son evidencia**, no
   autenticación: van a la auditoría y a la evidencia de aceptación de un
   presupuesto. Una IP que no es una IP se descarta; el navegador se limpia de
@@ -100,7 +104,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
 | `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
-| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
+| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
 | `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
