@@ -42,6 +42,11 @@ export interface PortalSettings {
    * DNS). Llevarse un dominio no depende de esto: siempre se puede.
    */
   selfService: PortalSelfService;
+  /**
+   * Dominios .es cuyo traslado se pide a Dondominio aunque `selfService.transfers` esté apagado, para
+   * probarlo con uno. Cada uno sale de la lista en cuanto se solicita: vale una vez.
+   */
+  transferDomains: string[];
 }
 
 export interface PortalSelfService {
@@ -67,7 +72,13 @@ const DEFAULT_PORTAL: PortalSettings = {
   loginEnabled: true,
   ssoEnabled: true,
   selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
+  transferDomains: [],
 };
+
+const DOMINIO_ES_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.es$/;
+const MAX_DOMINIOS_TRASLADO = 10;
+const leerDominiosTraslado = (raw: unknown): string[] =>
+  Array.isArray(raw) ? [...new Set(raw.filter((d): d is string => typeof d === 'string').map((d) => d.trim().toLowerCase()))].filter((d) => DOMINIO_ES_RE.test(d)).slice(0, MAX_DOMINIOS_TRASLADO) : [];
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PortalSelfService, unknown>>;
@@ -122,6 +133,7 @@ export function getPortalSettings(): PortalSettings {
     loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
     ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
     selfService: leerAutoservicio(raw.selfService),
+    transferDomains: leerDominiosTraslado(raw.transferDomains),
   };
 }
 
@@ -138,6 +150,7 @@ export function savePortalSettings(patch: PortalSettingsPatch): PortalSettings {
   if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
   if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
   if (patch.selfService !== undefined) next.selfService = leerAutoservicio({ ...next.selfService, ...patch.selfService });
+  if (patch.transferDomains !== undefined) next.transferDomains = leerDominiosTraslado(patch.transferDomains);
   setSetting(PORTAL_SETTING, JSON.stringify(next));
   return next;
 }
@@ -227,15 +240,17 @@ export interface BrandMail {
   /** Enlace de apoyo bajo el botón, en texto: no compite con la acción principal. */
   enlace?: { label: string; url: string };
   /**
-   * Botones de elección (uno por opción, p. ej. cada dominio propuesto), debajo
-   * de los detalles. Cada enlace abre una página que pide confirmar: un enlace de
-   * correo nunca hace nada por sí solo (los antivirus los abren).
+   * Elección entre varias opciones (p. ej. cada dominio propuesto), en el sitio
+   * del botón: con `boton`, una ficha con su nombre, su `detalle` (un sobrecoste)
+   * y su botón, y entonces `action` pasa a ser un enlace de texto; sin él, un botón
+   * con borde. Cada enlace abre una página que pide confirmar: un enlace de correo
+   * nunca hace nada por sí solo (los antivirus los abren).
    */
-  choices?: { label: string; url: string }[];
-  /** Resumen: etiqueta a la izquierda y valor a la derecha, en una caja. */
+  choices?: { label: string; url: string; detalle?: string; boton?: string }[];
+  /** Resumen: etiqueta a la izquierda y valor a la derecha. El importe, la fecha o el código salen destacados sobre el botón (`separarDestacados`). */
   details?: { label: string; value: string }[];
   footnote?: string;
-  /** Tipo de correo sobre el título, en versalitas («Presupuesto», «Factura»…). */
+  /** Tipo de correo («Presupuesto», «Factura»…): va en la cabecera y elige su dibujo (`dibujoDeTipo`). */
   label?: string;
   /** Frase que se ve en la bandeja de entrada junto al asunto. */
   preheader?: string;
@@ -328,7 +343,7 @@ export function saludoCorreo(nombre: string | null | undefined): string {
   return n ? `Hola, ${n}:` : 'Hola:';
 }
 
-/** Ancho al que se pinta el logotipo; el alto sale de su proporción (máximo 40). */
+/** Ancho del logotipo suelto (el que no se puede componer en la cabecera); el alto sale de su proporción (máximo 40). */
 const ANCHO_LOGO = 132;
 const ALTO_MAX_LOGO = 40;
 /** Ancho máximo del correo, el de la cabecera. */
@@ -419,42 +434,104 @@ function medidasLogo(logo: Buffer): { width: number; height: number } {
 const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const TINTA = '#131928';
 const GRIS = '#4b5264';
-const LINEA = '#e3e6ec';
+const LINEA = '#dcdfe6';
+const PAPEL = '#f4f4f7';
+const POZO = '#e9eaf0';
+/**
+ * El botón: el cian del cursor en el tono que admite texto blanco (4,7 a 1).
+ * Es el único color del correo y no es tinta a propósito: los modos oscuros que
+ * no leen nuestros estilos (Gmail en Android, el correo web Bulwark) dejan un
+ * botón en tinta, o en blanco, casi del color de su fondo. Este se distingue del
+ * blanco y de cualquier fondo oscuro (3,5 a 1 o más), y ninguno lo cambia.
+ */
+const BOTON = '#007e9c';
 /** Hasta esta longitud, la etiqueta del resumen no se parte («Válido hasta»); una más larga dejaría sin sitio al valor en un móvil. */
 const ETIQUETA_CORTA = 14;
+/** Un buzón, un dominio o un valor más largo que una fecha («15 de diciembre de 2026») no cabe junto a su etiqueta en un móvil: la etiqueta va encima. */
+const valorLargo = (valor: string): boolean => /@|\.[a-z]{2}/.test(valor) || valor.length > 23;
 
 /**
  * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
  * de Apple Mail y otros. Gmail y Outlook los ignoran, se quedan con los de en
- * línea y en modo oscuro invierten los colores, pero no las imágenes: por eso
- * la cabecera son imágenes con su fondo dentro (`bandacorreo.ts`).
+ * línea y en modo oscuro cambian los colores, pero no las imágenes: por eso
+ * la cabecera es una imagen con su fondo dentro (`bandacorreo.ts`).
  */
 const ESTILOS = [
+  'h1{text-wrap:balance}',
   '@media (max-width:620px){',
-  '.caja{border-radius:0!important;border-left:0!important;border-right:0!important}',
-  '.exterior-td{padding:0!important}',
-  '.pad{padding-left:22px!important;padding-right:22px!important}',
-  '.mar{width:22px!important}',
+  '.caja{border-radius:0!important}',
+  '.exterior-td{padding:0 0 12px!important}',
+  // 40 de 600: el texto queda a la misma altura que el logotipo de la cabecera, que se encoge con la pantalla.
+  '.pad{padding-left:6.667%!important;padding-right:6.667%!important}',
   '.btn{width:100%!important}',
-  '.btn a{display:block!important;text-align:center}',
-  'h1{font-size:22px!important}',
-  '.res-td{padding-left:16px!important;padding-right:16px!important}',
+  '.btn a{display:block!important;text-align:center;padding-left:12px!important;padding-right:12px!important}',
+  'h1{font-size:26px!important}',
+  '.dest-td{padding-left:16px!important;padding-right:10px!important}',
+  '.cifra{font-size:24px!important}',
+  '.larga{font-size:19px!important}',
   '}',
+  // Con un valor largo (un buzón, un IBAN), el nombre va encima y el valor cabe en una línea.
+  '@media (max-width:480px){',
+  '.apila,.apila tbody,.apila tr,.apila td{display:block!important;width:auto!important}',
+  '.apila .lbl{padding:11px 0 0!important}',
+  '.apila .val{padding:1px 0 11px!important;border-top:0!important;text-align:left!important}',
+  '}',
+  // Una fecha del panel destacado, en dos líneas también en los móviles más estrechos.
+  '@media (max-width:380px){.dest .fecha{font-size:16px!important}}',
+  '@media (max-width:340px){.dest-td{padding-left:12px!important;padding-right:6px!important}.dest .fecha{font-size:15px!important}}',
   '@media (prefers-color-scheme:dark){',
   'body,.exterior{background:#0b0f19!important}',
-  '.caja{background:#161b28!important;border-color:#262c3b!important}',
+  '.caja{background:#161b28!important}',
   '.txt,h1,.val,a.val,strong{color:#eef1f6!important}',
-  '.lbl,.sub{color:#a3aab8!important}',
-  '.res{background:#1d2333!important}',
-  '.btn td{background:#ffffff!important}',
-  '.btn a{color:#131928!important}',
-  '.btn2 td{background:transparent!important;border-color:#eef1f6!important}',
+  '.lbl,.sub{color:#a7aebe!important}',
+  '.dest{background:#1f2639!important}',
+  '.btn2 td{background:transparent!important;border-color:#a7aebe!important}',
   '.btn2 a{color:#eef1f6!important}',
-  '.lbl,.val{border-color:#2c3344!important}',
-  '.linea{border-color:#2c3344!important}',
-  '.cab{background:#0b0f19!important}',
+  '.linea{border-color:#2d364b!important}',
   '}',
 ].join('');
+
+type Detalle = { label: string; value: string };
+
+/** Lo que hay que pagar. Con impuestos antes que sin ellos: es lo que se paga. */
+const IMPORTES = ['Importe pendiente', 'Pendiente de pago', 'Importe con IVA', 'Importe'];
+/** Los precios de un presupuesto. */
+const PRECIOS = ['Al aceptar', 'Pago único', 'Cuota mensual, primer año', 'Cuota mensual', 'Cuota anual'];
+/** La fecha que corre, de la más urgente a la menos. */
+const FECHAS = ['Suspensión prevista', 'Fin del contrato previsto', 'Fecha de renovación', 'Vencimiento', 'Válido hasta'];
+const CODIGO = 'Código';
+
+/**
+ * Saca del resumen lo que la persona busca al abrir el correo, para enseñarlo en
+ * grande encima del botón: el importe y su fecha, los precios de un presupuesto o
+ * un código. Como mucho dos datos. Los precios de un presupuesto salen todos o
+ * ninguno: destacar solo uno escondería los demás.
+ */
+export function separarDestacados(detalles: Detalle[]): { destacados: Detalle[]; resto: Detalle[] } {
+  const primero = (nombres: string[]) => nombres.map((n) => detalles.find((d) => d.label === n)).find((d) => !!d);
+  const precios = detalles.filter((d) => PRECIOS.includes(d.label));
+  const importe = primero(IMPORTES);
+  const fecha = primero(FECHAS);
+  const codigo = primero([CODIGO]);
+  let destacados: Detalle[] = [];
+  if (codigo) destacados = [codigo];
+  else if (importe) destacados = fecha ? [importe, fecha] : [importe];
+  else if (precios.length > 0) destacados = precios.length <= 2 ? precios : [];
+  // Una factura vencida sin importe no dice nada con su fecha en grande.
+  else if (fecha && fecha.label !== 'Vencimiento') destacados = [fecha];
+  // Un dato largo no se lee mejor en grande: se queda en el resumen.
+  if (destacados.some((d) => d.value.length > 60)) destacados = [];
+  return { destacados, resto: detalles.filter((d) => !destacados.includes(d)) };
+}
+
+/** Desde «1.234,56 €», dos cifras al tamaño normal no caben una al lado de la otra en un móvil de 320 px. */
+const CIFRA_LARGA = 10;
+
+/** «47,19 € al año (impuestos incluidos)»: la cifra, en grande, y lo que la acompaña, debajo. */
+function partirCifra(valor: string): { cifra: string; nota: string } {
+  const m = /^(-?[\d.]+(?:,\d+)?[\s\u00a0]?€)[\s\u00a0]*(.*)$/.exec(valor.trim());
+  return m ? { cifra: m[1]!, nota: m[2]!.replace(/^\((.*)\)$/, '$1') } : { cifra: '', nota: '' };
+}
 
 /** Línea de pie en HTML a partir de trozos; los vacíos no salen. */
 function lineaPie(trozos: string[]): string {
@@ -472,14 +549,15 @@ function hostDe(url: string): string {
 /** Pie del correo a un cliente: solo los datos que estén en los ajustes. */
 function pieCliente(ctx: ContextoMarca, logoPie: string | null): { html: string; text: string[] } {
   const web = ctx.publicUrl ? safeLink(ctx.publicUrl) : null;
-  const enlace = (href: string, texto: string) => `<a href="${escapeHtml(href)}" class="val" style="color:${TINTA};">${escapeHtml(texto)}</a>`;
+  const enlace = (href: string, texto: string) => `<a href="${escapeHtml(href)}" class="sub" style="color:${GRIS};">${escapeHtml(texto)}</a>`;
   const lineasHtml = [
     lineaPie([logoPie ?? `<strong class="val" style="color:${TINTA};">${escapeHtml(ctx.brand)}</strong>`, ctx.activity ? escapeHtml(ctx.activity) : '']),
     ctx.address ? escapeHtml(ctx.address) : '',
     lineaPie([
       web ? enlace(web, hostDe(web)) : '',
       ctx.supportEmail ? enlace(`mailto:${ctx.supportEmail}`, ctx.supportEmail) : '',
-      ctx.whatsapp ? `WhatsApp ${escapeHtml(ctx.whatsapp)}` : '',
+      // El número no se parte entre dos líneas.
+      ctx.whatsapp ? `<span style="white-space:nowrap;">WhatsApp ${escapeHtml(ctx.whatsapp)}</span>` : '',
     ]),
     web ? lineaPie([enlace(`${web.replace(/\/$/, '')}/aviso-legal`, 'Aviso legal'), enlace(`${web.replace(/\/$/, '')}/privacidad`, 'Privacidad')]) : '',
   ].filter(Boolean);
@@ -525,14 +603,16 @@ export function renderBrandMail(
   const parrafos = (msg.respuesta ? msg.paragraphs : msg.paragraphs.slice(0, 30)).filter((p) => p.trim().length > 0);
   const opciones = (msg.choices ?? [])
     .slice(0, 12)
-    .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
-    .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
+    .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) ?? '', detalle: unaLinea(c.detalle ?? '', 80), boton: unaLinea(c.boton ?? '', 30) }))
+    .filter((c) => c.url && c.label.length > 0);
+  // Con fichas para elegir, la acción general no compite con ellas: es un enlace.
+  const eligiendo = opciones.some((c) => c.boton);
   const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
   const nota = msg.footnote ?? '';
   // Firma el equipo, nunca una persona (decisión del presidente, 22-12-2026). Una sola vez, aquí.
   const firma = !msg.internal && !msg.sinFirma && marca ? ['Un saludo,', `El equipo de ${marca}`] : [];
   const logo = ctx.logo ? medidasLogo(ctx.logo) : null;
-  const piezas = ctx.logo && logo ? piezasCorreo(ctx.logo, logo.width, marca, etiquetaTipo) : null;
+  const piezas = ctx.logo ? piezasCorreo(ctx.logo, marca, etiquetaTipo) : null;
   const logoPie = msg.internal || ajustes.logoEnPie === false ? null : (piezas?.logoPie ?? null);
   const pie = (conLogo: boolean) =>
     msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca }, conLogo ? logoPie : null);
@@ -542,12 +622,62 @@ export function renderBrandMail(
       ? [{ cid: CID_LOGO, filename: 'logo.png', content: ctx.logo }]
       : [];
 
-  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
-  const boton = (url: string, texto: string, secundario: boolean) =>
-    `<table role="presentation" cellspacing="0" cellpadding="0" class="${secundario ? 'btn btn2' : 'btn'}" style="margin:${secundario ? '0 0 12px' : '28px 0 8px'};">` +
-    `<tr><td style="${secundario ? `background:#ffffff;border:1px solid ${TINTA};` : `background:${TINTA};`}border-radius:999px;">` +
-    `<a href="${escapeHtml(url)}" style="display:inline-block;padding:${secundario ? '14px 28px' : '15px 30px'};font-size:16px;font-weight:600;line-height:18px;color:${secundario ? TINTA : '#ffffff'};text-decoration:none;">${escapeHtml(texto)}</a>` +
-    '</td></tr></table>';
+  // El botón va detrás de la frase que lo explica, no al final: es lo que se busca al abrir el correo.
+  // Un saludo («Hola, Laura:») o una frase que anuncia lo que sigue («…estas solicitudes:», con su lista) no se separan de ello.
+  let corte = 0;
+  while (corte < parrafos.length && /:$/.test(parrafos[corte]!.trim())) corte++;
+  while (corte + 1 < parrafos.length && /^[·•-] /.test(parrafos[corte + 1]!)) corte++;
+  const conAccion = !!enlace || opciones.length > 0;
+  const { destacados, resto } = separarDestacados(detalles);
+  const entrada = conAccion || destacados.length > 0 ? parrafos.slice(0, corte + 1) : parrafos;
+  const despues = parrafos.slice(entrada.length);
+
+  // `word-break`: un buzón o un dominio largo se parte; si no, ensancharía la tarjeta en un móvil.
+  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};word-break:break-word;">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
+  const nombreDeFicha = (texto: string) => texto.replace(/^\d+\. /, '');
+  const boton = (url: string, texto: string, clase: 'principal' | 'secundario' | 'ficha', leido = '') => {
+    const lleno = clase !== 'secundario';
+    const alto = clase === 'ficha' ? '11px 22px' : clase === 'principal' ? '18px 36px' : '14px 28px';
+    return (
+      `<table role="presentation" cellspacing="0" cellpadding="0"${clase === 'ficha' ? '' : ` class="${lleno ? 'btn' : 'btn btn2'}"`} style="margin:${clase === 'principal' ? '26px 0 28px' : clase === 'secundario' ? '0 0 12px' : '0'};">` +
+      `<tr><td align="center"${lleno ? ` bgcolor="${BOTON}"` : ''} style="${lleno ? `background:${BOTON};` : `border:1px solid ${TINTA};`}border-radius:999px;mso-padding-alt:${alto};">` +
+      `<a href="${escapeHtml(url)}"${leido ? ` aria-label="${escapeHtml(leido)}"` : ''} style="display:inline-block;padding:${alto};font-size:${clase === 'principal' ? '17px' : '16px'};font-weight:${lleno ? 700 : 600};line-height:22px;color:${lleno ? '#ffffff' : TINTA};text-decoration:none;">${escapeHtml(texto)}</a>` +
+      '</td></tr></table>'
+    );
+  };
+  const ficha = (c: (typeof opciones)[number], i: number) =>
+    `<tr><td class="linea" style="padding:14px 16px 14px 0;${i === 0 ? '' : `border-top:1px solid ${LINEA};`}">` +
+    `<span class="val" style="font-size:18px;line-height:1.35;font-weight:700;color:${TINTA};word-break:break-word;">${escapeHtml(c.label)}</span>` +
+    `${c.detalle ? `<br><span class="sub" style="font-size:14px;line-height:1.45;color:${GRIS};">${espaciosDuros(escapeHtml(c.detalle))}</span>` : ''}</td>` +
+    `<td align="right" class="linea" style="padding:14px 0;${i === 0 ? '' : `border-top:1px solid ${LINEA};`}">${boton(c.url, c.boton || 'Elegir', 'ficha', `${c.boton || 'Elegir'} ${nombreDeFicha(c.label)}`)}</td></tr>`;
+  /** En la respuesta de una persona, la dirección de un presupuesto nuestro sola en su línea es la acción del correo: sale como botón. */
+  const conBotonDePresupuesto = (texto: string): string[] => {
+    const lineas = texto.split(/\r?\n/);
+    const i = lineas.findIndex((l) => ctx.publicUrl && l.trim().startsWith(`${ctx.publicUrl}/presupuesto/`) && !/\s/.test(l.trim()));
+    const url = i < 0 ? null : safeLink(lineas[i]!.trim());
+    if (!url) return [P(texto)];
+    const trozos = [lineas.slice(0, i), lineas.slice(i + 1)].map((l) => l.join('\n').trim());
+    return [trozos[0] ? P(trozos[0]) : '', boton(url, 'Ver el presupuesto', 'principal'), ...(trozos[1] ? conBotonDePresupuesto(trozos[1]) : [])];
+  };
+
+  /** Los datos destacados: una fila con los nombres y otra con los valores, para que queden a la misma altura. */
+  const panelDestacados = () => {
+    const lados = (i: number) => (i === 0 ? 'padding-left:24px;padding-right:12px;' : 'padding-left:12px;padding-right:24px;');
+    const nombres = destacados.map(
+      (d, i) => `<td${destacados.length > 1 ? ' width="50%"' : ''} class="dest-td sub" style="${lados(i)}padding-top:18px;font-size:13px;line-height:1.5;color:${GRIS};vertical-align:bottom;">${espaciosDuros(escapeHtml(d.label))}</td>`,
+    );
+    const valores = destacados.map((d, i) => {
+      const { cifra, nota: detalle } = partirCifra(d.value);
+      const valor =
+        d.label === CODIGO
+          ? `<span class="val" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;line-height:1.4;font-weight:700;color:${TINTA};word-break:break-all;">${escapeHtml(d.value)}</span>`
+          : cifra
+            ? `<span class="val cifra${cifra.length >= CIFRA_LARGA ? ' larga' : ''}" style="font-size:${cifra.length >= CIFRA_LARGA ? 24 : 28}px;line-height:1.25;font-weight:700;letter-spacing:-.02em;color:${TINTA};font-variant-numeric:tabular-nums;white-space:nowrap;">${espaciosDuros(escapeHtml(cifra))}</span>${detalle ? `<br><span class="sub" style="font-size:13px;line-height:1.45;color:${GRIS};">${espaciosDuros(escapeHtml(detalle))}</span>` : ''}`
+            : `<span class="val fecha" style="display:inline-block;padding-top:${destacados.length > 1 ? 5 : 0}px;font-size:18px;line-height:1.35;font-weight:700;color:${TINTA};">${parrafoHtml(d.value).replace(/ de (\d{4})$/, ' de&nbsp;$1')}</span>`;
+      return `<td class="dest-td" style="${lados(i)}padding-bottom:18px;vertical-align:top;">${valor}</td>`;
+    });
+    return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="dest" style="margin:22px 0 ${conAccion ? '0' : '24px'};background:${PAPEL};border-radius:14px;"><tr>${nombres.join('')}</tr><tr>${valores.join('')}</tr></table>`;
+  };
 
   const cabecera = (conLogo: boolean) => {
     if (conLogo && piezas) return piezas.cabecera;
@@ -557,48 +687,46 @@ export function renderBrandMail(
         // El cursor cian es de Nubimio: con otra marca no se pone.
         `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span>` +
         (marca.toLowerCase() === 'nubimio' ? '<span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>' : '');
-    return `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="vertical-align:middle;">${marcaHtml}</td>${
+    return `<tr><td class="pad" bgcolor="${TINTA}" style="background:${TINTA};background-image:linear-gradient(${TINTA},${TINTA});padding:28px 40px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="vertical-align:middle;">${marcaHtml}</td>${
       etiquetaTipo
-        ? `<td align="right" style="vertical-align:middle;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#a3aab8;">${escapeHtml(etiquetaTipo)}</td>`
+        ? `<td align="right" style="vertical-align:middle;font-size:15px;font-weight:600;color:#a7aebe;">${escapeHtml(etiquetaTipo)}</td>`
         : ''
     }</tr></table></td></tr>`;
   };
 
-  const cuerpo = (conLogo: boolean) => [
-    `<tr><td class="pad" style="padding:36px 36px 8px;">`,
-    // Solo si no cabe en la imagen de la cabecera.
-    conLogo && piezas && !piezas.tipoEnCabecera && etiquetaTipo
-      ? `<p class="sub" style="margin:0 0 10px;font-size:12px;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;color:${GRIS};">${escapeHtml(etiquetaTipo)}</p>`
-      : '',
-    msg.respuesta ? '' : `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
-    ...parrafos.map(P),
-    detalles.length > 0
-      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="res" style="margin:8px 0 4px;background:#f6f7fa;border-radius:14px;"><tr><td class="res-td" style="padding:6px 22px;">` +
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">' +
-        detalles
+  const nota14 = (html: string) => `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};word-break:break-word;">${html}</p>`;
+  const cuerpo = [
+    '<tr><td class="pad" style="padding:38px 40px 40px;">',
+    msg.respuesta ? '' : `<h1 style="margin:0 0 16px;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:${TINTA};word-break:break-word;">${tituloHtml(heading)}</h1>`,
+    ...entrada.flatMap((p) => (msg.respuesta ? conBotonDePresupuesto(p) : [P(p)])),
+    destacados.length > 0 ? panelDestacados() : '',
+    eligiendo ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 20px;">${opciones.map(ficha).join('')}</table>` : '',
+    !eligiendo && opciones.length > 0 ? `<div style="margin:26px 0 ${enlace ? '0' : '28px'};">${opciones.map((c) => boton(c.url, c.label, 'secundario')).join('')}</div>` : '',
+    enlace && !eligiendo ? boton(enlace, etiqueta, 'principal') : '',
+    ...despues.map(P),
+    enlace && eligiendo ? `<p style="margin:0 0 16px;font-size:16px;line-height:1.6;"><a href="${escapeHtml(enlace)}" class="val" style="color:${TINTA};font-weight:600;">${escapeHtml(etiqueta)}</a></p>` : '',
+    resto.length > 0
+      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"${resto.some((d) => valorLargo(d.value)) ? ' class="apila"' : ''} style="margin:24px 0 4px;border-collapse:collapse;">${resto
           .map(
-            (d, i) =>
-              `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
-              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${valorHtml(d.label, d.value)}</td></tr>`,
+            (d) =>
+              `<tr><td class="lbl linea" style="padding:11px 16px 11px 0;border-top:1px solid ${LINEA};font-size:14px;line-height:1.5;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
+              `<td align="right" class="val linea" style="padding:11px 0;border-top:1px solid ${LINEA};font-size:14px;line-height:1.5;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${valorHtml(d.label, d.value)}</td></tr>`,
           )
-          .join('') +
-        '</table></td></tr></table>'
-      : '',
-    opciones.length > 0 ? `<div style="margin-top:24px;">${opciones.map((c) => boton(c.url, c.label, true)).join('')}</div>` : '',
-    enlace ? boton(enlace, etiqueta, false) : '',
-    enlace && msg.showUrl
-      ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+          .join('')}</table>`
       : '',
     apoyo
-      ? `<p class="txt" style="margin:18px 0 0;font-size:16px;line-height:1.6;color:${TINTA};"><a href="${escapeHtml(apoyo)}" class="val" style="color:${TINTA};">${escapeHtml(etiquetaApoyo)}</a></p>`
+      ? `<p class="txt" style="margin:20px 0 0;font-size:16px;line-height:1.6;color:${TINTA};"><a href="${escapeHtml(apoyo)}" class="val" style="color:${TINTA};font-weight:600;">${escapeHtml(etiquetaApoyo)}</a></p>`
       : '',
-    nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
-    firma.length > 0 ? `<p class="txt" style="margin:24px 0 0;font-size:16px;line-height:1.6;color:${TINTA};">${firma.map(escapeHtml).join('<br>')}</p>` : '',
-    msg.noReply ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${AVISO_SIN_RESPUESTA}</p>` : '',
+    nota ? nota14(parrafoHtml(nota)) : '',
+    firma.length > 0 ? `<p class="txt" style="margin:26px 0 0;font-size:16px;line-height:1.6;color:${TINTA};">${firma.map(escapeHtml).join('<br>')}</p>` : '',
+    enlace && msg.showUrl
+      ? `<p class="sub linea" style="margin:28px 0 0;padding-top:18px;border-top:1px solid ${LINEA};font-size:13px;line-height:1.55;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+      : '',
     '</td></tr>',
-    `<tr><td class="pad" style="padding:28px 36px 32px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="linea" style="border-top:1px solid ${LINEA};"><tr>` +
-      `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie(conLogo).html}</td></tr></table></td></tr>`,
   ].join('');
+  const pieHtml = (conLogo: boolean) =>
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:${ANCHO_CAJA}px;"><tr><td class="pad sub" style="word-break:break-word;padding:24px 40px 8px;font-size:13px;line-height:1.7;color:${GRIS};">` +
+    `${msg.noReply ? `<span style="display:block;margin-bottom:12px;">${AVISO_SIN_RESPUESTA}</span>` : ''}${pie(conLogo).html}</td></tr></table>`;
 
   const montar = (conLogo: boolean) =>
     [
@@ -606,22 +734,24 @@ export function renderBrandMail(
       '<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
       '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">',
       `<title>${escapeHtml(heading)}</title><style>${ESTILOS}</style></head>`,
-      `<body style="margin:0;padding:0;background:#eef1f5;font-family:${FUENTE};color:${TINTA};">`,
+      `<body style="margin:0;padding:0;background:${POZO};font-family:${FUENTE};color:${TINTA};">`,
       preheader
         ? `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}</div>`
         : '',
-      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:#eef1f5;"><tr><td align="center" class="exterior-td" style="padding:32px 12px;">',
-      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:${ANCHO_CAJA}px;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid ${LINEA};font-family:${FUENTE};">`,
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:${POZO};"><tr><td align="center" class="exterior-td" style="padding:32px 12px;font-family:${FUENTE};">`,
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:${ANCHO_CAJA}px;background:#ffffff;border-radius:20px;overflow:hidden;">`,
       cabecera(conLogo),
-      cuerpo(conLogo),
-      '</table></td></tr></table></body></html>',
+      cuerpo,
+      '</table>',
+      pieHtml(conLogo),
+      '</td></tr></table></body></html>',
     ].join('');
 
   const lineas: string[] = msg.respuesta ? [] : [heading, ''];
   for (const p of parrafos) lineas.push(sinMarcas(p.slice(0, 5000)), '');
   for (const d of detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
   if (detalles.length > 0) lineas.push('');
-  for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
+  for (const c of opciones) lineas.push(`${c.label}${c.detalle ? ` (${c.detalle})` : ''}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
   if (apoyo) lineas.push(`${etiquetaApoyo}: ${apoyo}`, '');
@@ -665,8 +795,8 @@ export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
     ...(conLinea === msg ? {} : { whatsapp: '' }),
     ...(msg.pieBreve ? { activity: '', address: '' } : {}),
   };
-  // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
-  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: (msg.attachments ?? []).length + 4 <= MAX_ADJUNTOS_MAILWAY });
+  // Con las dos imágenes de la marca caben tres adjuntos propios: con más, el pie lleva el nombre en texto.
+  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: (msg.attachments ?? []).length + 2 <= MAX_ADJUNTOS_MAILWAY });
   return {
     asunto: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
     html: ctx.logo ? html : htmlSinLogo,

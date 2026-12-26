@@ -150,8 +150,9 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
-| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde }] }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado` |
-| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. Cinco al día por cuenta. Ver «Traer un dominio» |
+| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
+| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca?: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caduca`, obligatoria en un .es. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
 | `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
@@ -273,19 +274,32 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   segundo SPF; los nombres de la web y del correo están reservados, y no se crea nada
   sobre un nombre en uso. Errores: `400 dns_invalid`, `409 dns_reserved`,
   `dns_name_in_use`, `dns_limit`, `dns_not_available`, `502 dns_unavailable`.
-- **Traer un dominio** (`trasladoentrada.ts`). Un .es que no caduca en 41 días y con
-  el contrato aceptado se pide a Dondominio con el código del cliente, a su nombre y
-  con los servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra
-  en su cuenta con la cuota que aceptó, desde su caducidad. El resto (todos los .com,
-  un .es que caduca pronto o sin contrato) va con un presupuesto que se envía al
-  momento y, pagado, el traslado lo hace una persona: Cloudflare no lo permite por su
-  API. El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo
-  va con presupuesto. El código de traslado nunca se guarda, se registra ni se devuelve.
-  Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida
-  (responde lo mismo que uno bloqueado, para no revelar los de otros clientes), y solo
-  se añade sin una persona lo que el registrador aceptó con el código de esa cuenta.
-  Sin presupuesto, el cliente recibe al pedirlo un correo con la cuota, desde cuándo se
-  cobra, cómo darse de baja y las condiciones aceptadas (Legal).
+- **Traer un dominio** (`trasladoentrada.ts`, `empresadominio.ts`). La guía de la web va en dos
+  llamadas: `POST …/traslados/preparar` comprueba el dominio y recuerda en qué empresa está, y
+  `POST …/traslados` lo solicita.
+  - *Preparar* devuelve `empresa` (y `opciones`, si el registrador reúne varias marcas), si es
+    `segura`, `caduca`, `bloqueado`, `dnsAparte` (la web y el correo no dependen de esa empresa), el `modo` (`directo` o `presupuesto`) y qué datos `faltan` del
+    titular. En un .com lo dice el registro (RDAP de Verisign); un .es no tiene consulta pública, así
+    que se deduce de su DNS, de su correo o de lo que se sabía antes de conectarlo a Nubimio
+    (`EstadoDns.origen`), y el cliente la cambia con `{ dominio, empresa }` (`otra`, si no está en la lista). Un dominio sin
+    registrar, caducado o demasiado reciente se rechaza aquí. Queda guardado 60 días en
+    `traslados_preparados`, sin el código, y sale en `preparados` del `GET` hasta que se solicita;
+    `DELETE …/preparar` lo quita. Límite: 30 comprobaciones por hora.
+  - *Solicitar*. Un .es que no caduca en 41 días, con el contrato aceptado y con el DNS fuera de la
+    empresa del dominio se pide a Dondominio con el código del cliente, a su nombre y con los
+    servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra en su cuenta con la
+    cuota que aceptó, desde su caducidad. El resto (todos los .com, un .es que caduca pronto, sin
+    contrato o con el DNS en su empresa) va con un presupuesto que se envía al momento y, pagado, el
+    traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
+    dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
+  - El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo va con
+    presupuesto. `transferDomains` lo activa para dominios concretos, y cada uno sale de la lista
+    al solicitarse. El código de traslado nunca se guarda, se registra ni se devuelve.
+  - Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida: *preparar*
+    contesta como con cualquier otro y *solicitar*, lo mismo que con uno bloqueado, para no revelar los
+    de otros clientes. Solo se añade sin una persona lo que el registrador aceptó con el código de
+    esa cuenta. Sin presupuesto, el cliente recibe al pedirlo un correo con la cuota, desde cuándo se
+    cobra, cómo darse de baja y las condiciones aceptadas (Legal).
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
   interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
@@ -707,6 +721,20 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     - `POST …/correo-fuera` (`{}`), con `puedeDejarCorreo`: prefiere seguir en su proveedor.
       La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
       después. En «Solo correo» no se ofrece.
+    - `dominioSinRegistrar`: el registro de su terminación dice que ese dominio no existe (mal
+      escrito o recién comprado). Se le avisa y puede continuar; si no se ha podido saber, `false`.
+    - `activarCorreo`: `null` hasta que están creados todos sus buzones (y si deja el correo en
+      su proveedor), o `{ buzones: [{ email, estado }], correoWeb }`. `estado` es `pendiente` (falta
+      la contraseña), `creada` (la ha creado aquí) o `suya` (un buzón que ya utilizaba). `correoWeb`
+      es la dirección de su correo web, solo sin contraseñas pendientes.
+    - `POST …/contrasena` (`{ buzon, contrasena }`), una vez por buzón y también con el alta
+      terminada, mientras valga el enlace. De 10 a 200 caracteres. Errores: `contrasena_invalida`,
+      `contrasena_debil`, `contrasena_creada`, `buzon_no_disponible` y `correo_sin_respuesta`.
+    - `POST …/dispositivos` (`{ buzon }`) devuelve `{ url }`: los pasos de Mailway para el móvil o
+      el ordenador, sin la contraseña. Vale 24 horas. Sin contraseña creada, `falta_contrasena`; en
+      un buzón que ya utilizaba, `buzon_en_uso`.
+    - Solo se pide en los buzones que ha creado el alta (la marca `nuevo` de `buzones_creados`); sin
+      ella, el buzón cuenta como en uso. El titular recibe después un correo que dice que se ha creado.
     - Una zona que nadie utiliza se retira a los 30 días (`retirarZonasSinUsar`): Cloudflare
       no admite más si hay más pendientes que activas. Se avisa al cliente una semana antes, y sin ese
       aviso no se retira; al retirarla se le dice que no utilice ya esos servidores, y a la administración. Si la rechaza, avisa a la administración.
@@ -760,7 +788,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     (JPEG, PNG o WebP, 10 MB cada una, 10 por envío) y `declaracion`, la versión
     del texto de la casilla que ha marcado. Se guarda todo el envío o nada.
     `DELETE …/contenidos/:id` elimina uno. La vista lleva `contenidos`
-    (`puedeSubir`, `declaracion` y `archivos`, sin huella ni dirección), o `null`
+    (`puedeSubir`, `declaracion`, `archivos`, sin huella ni dirección, y `recibidas`
+    `{ imagenes, otraVia }`: cuántas envió con su presupuesto o con un cambio, y si
+    constan por otra vía; nunca cuáles ni dónde están), o `null`
     si la cuenta no ha aceptado el contrato de encargo 1.2 o posterior.
     `400 contenidos_vacio`, `foto_grande` o `foto_invalida`; `409
     contenidos_cerrado`, `declaracion_cambiada` o `contenidos_tope`.
@@ -984,28 +1014,49 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
-(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
-para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
-de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
-aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
-social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
-logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
-el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
-dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
-no puede invitar a responder.
+cabecera en tinta, preencabezado (`preheader`), título, la frase que explica el correo, los datos que
+importan en grande, **un botón**, el resto de los párrafos, los demás datos (`details`) en filas, la
+firma y el pie, fuera de la tarjeta. En el móvil, si algún dato no cabe junto a su nombre (un buzón,
+un dominio, un IBAN), los nombres van encima. Lleva estilos para el móvil y el modo oscuro, y `**negrita**` en
+los párrafos. El pie de un correo a un cliente sale de los ajustes y del perfil fiscal (marca,
+actividad, dirección de la oficina, web, soporte, WhatsApp, aviso legal y privacidad) y nunca lleva la
+razón social ni el NIF; `brandName()` ya no cae en la razón social. Los avisos a la administración
+(`internal`) llevan su pie propio. El SMTP propio manda las imágenes en un `multipart/related`;
+Mailway, solo si anuncia `features.inlineImages` (1.13+); si no, el correo sale con la marca en texto.
+Un correo que sale de una dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el
+aviso al pie, y su texto no puede invitar a responder.
 
-La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
-tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
-relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
-textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
-tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
-también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
-texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
-en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
-adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
-las capturas `-gmail`.
+**Una sola acción principal.** El botón va detrás de la primera frase, para que se vea sin bajar, y su
+texto dice lo que hace. No añadas un segundo botón: lo secundario es un enlace dentro de un párrafo.
+Cuando el correo pide elegir (`choices`), cada opción lleva su botón (`boton`) y, si lo tiene, su
+recargo (`detalle`), y la acción general baja a enlace. En la respuesta que escribe una persona
+(`respuesta`), la dirección de un presupuesto sola en su línea sale como «Ver el presupuesto».
+
+El botón es `#007e9c` con el texto en blanco **en todos los modos**. No lo pases a tinta ni a blanco:
+Gmail para Android y Outlook solo cambian los fondos claros, y Bulwark oscurece los que ve claros, así
+que uno de los dos quedaba del color de la tarjeta (26-12-2026). Lo comprueba `correo-marca.test.ts`.
+
+Lo que va en grande lo decide `separarDestacados()` a partir de la etiqueta de cada dato: un código, un
+importe con su fecha o los precios de un presupuesto, dos como mucho. Una etiqueta nueva que lo merezca
+se apunta allí.
+
+La cabecera es **una sola imagen opaca** de 600×176 (al doble de tamaño), con la tinta dentro
+(`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo (`label`) y un
+dibujo de ese tipo. Gmail en el móvil, en modo oscuro, invierte los fondos y los textos pero no las
+imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. `dibujoDeTipo()` dice qué
+dibujo lleva cada tipo; uno sin apuntar lleva la carta. Con otra marca, el dibujo va sin el cian de
+Nubimio. El tipo se pinta con las letras de `letrascorreo.ts` y va también en el texto alternativo. En
+el pie, el nombre es el logotipo, transparente y en un tono medio que se lee en claro y en oscuro. Son
+dos imágenes y Mailway admite cinco adjuntos por mensaje: con cuatro propios, el pie lleva el nombre en
+texto.
+
+`letrascorreo.ts` y `dibujoscorreo.ts` son ficheros generados (`scripts/letras-correo.ts` y
+`scripts/dibujos-correo.ts`): se cambia el generador, no el fichero. Los tres son idénticos en Mailway
+(`server/src/core/`): si cambia uno, se copia en el otro repositorio en el mismo cambio.
+
+`npm run capturas-correos -w server -- <carpeta> --capturas` pinta todos los tipos con las muestras de
+`server/scripts/correos/` a 600, 390 y 320 px, en claro, en modo oscuro, en el de Gmail para iPhone
+(`-gmail`) y en el de Android (`-android`), y falla si alguno es más ancho que la pantalla.
 
 ## Verificación del móvil (`verificacionmovil.ts`)
 

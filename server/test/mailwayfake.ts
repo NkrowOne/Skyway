@@ -54,6 +54,8 @@ export interface FakeMailbox {
   createdAt?: number;
   usedBytes: number | null;
   configuredAt?: number | null;
+  /** La que ha elegido el cliente, para comprobar que llega entera y a su buzón. */
+  contrasena?: string;
   /**
    * Usuario del motor cuando NO coincide con la dirección (`usuario_motor` de
    * Mailway 1.3): tras pasar a un dominio nuevo, la dirección anterior hasta
@@ -186,6 +188,8 @@ export const mw = {
   fallarRecepcion: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Cambia la contraseña del buzón y corta antes de contestar. */
+  cortarTrasContrasena: false,
   /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
   exigirPlan: false,
   plans: PLANES,
@@ -1123,7 +1127,13 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       mw.mailboxes = mw.mailboxes.filter((x) => x.id !== box.id);
       return json(200, { ok: true });
     }
-    if (m[2] === '/password') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
+    if (m[2] === '/password') {
+      if (typeof b.password !== 'string') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
+      if (b.password.length < 10 || b.password.length > 200) return json(400, { error: 'La contraseña debe tener entre 10 y 200 caracteres.', code: 'validation' });
+      box.contrasena = b.password;
+      if (mw.cortarTrasContrasena) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+      return json(200, { ok: true });
+    }
     if (m[2] === '/setup-links') {
       // Como Mailway: la contraseña solo va en el enlace si se indica la que se acaba de generar.
       if (b.includePassword && !b.password) {

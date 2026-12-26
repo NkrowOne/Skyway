@@ -6,28 +6,36 @@
  *   aceptado o con el traslado automático desactivado): se crea y se envía con las
  *   condiciones de traslado de Legal. Aceptado y pagado, sale en «Pendiente» y el
  *   traslado lo hace una persona: Cloudflare no lo permite por su API.
- * - **Automático** (.es con margen y contrato aceptado): no cuesta nada, así que se
- *   pide a Dondominio con el código del cliente y sus servidores DNS actuales.
+ * - **Automático** (.es con margen, contrato aceptado y el DNS fuera de la empresa del
+ *   dominio): no cuesta nada, así que se pide a Dondominio con el código del cliente y
+ *   sus servidores DNS actuales. Con el DNS en esa empresa, la web y el correo podrían
+ *   dejar de funcionar cuando el dominio se vaya: una persona copia antes sus registros.
+ *
+ * Antes de solicitarlo, la guía de la web comprueba el dominio (`prepararTraslado`) y
+ * recuerda en qué empresa está, para que el cliente siga otro día donde lo dejó.
  *
  * La pasada periódica añade a la cuenta, con su cuota, solo lo que el registrador
  * aceptó con el código de ese cliente: haber pagado un presupuesto no demuestra que
  * el dominio sea suyo, y ahí lo añade quien ha hecho el traslado.
  */
-import { saludoCorreo, brandName, getPortalSettings, notifyAdmin, sendBrandMail } from './brandmail';
+import { saludoCorreo, brandName, getPortalSettings, notifyAdmin, savePortalSettings, sendBrandMail } from './brandmail';
 import { lineaTraslado } from './captacioncircuito';
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
 import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace, yaAvisado } from './db';
 import { direccionDeAviso, direccionesDelCliente, esDelDominio } from './direccionaviso';
+import { DnsPropioError } from './dnspropio';
 import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
+import { DatosDominio, EMPRESAS_DOMINIO, EmpresaDominio, SinRegistrarError, datosDelDominio } from './empresadominio';
+import { fechaLargaMadrid } from './fechamadrid';
 import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptacionesLegales } from './legal';
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
-import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
+import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
-import { id as newId } from './util';
+import { id as newId, safeParse } from './util';
 
 const DIA = 86_400_000;
 /** 31 días para añadirlo con su cuota y 10 que puede tardar el traslado: con menos, se cobra antes la renovación. */
@@ -35,6 +43,9 @@ export const MARGEN_TRASLADO_DIAS = 41;
 /** Un .es sin confirmar se cancela a los 10 días. */
 const PLAZO_DIAS = 15;
 const CADA_MS = 30 * 60_000;
+/** Lo que se guarda un traslado a medio preparar, y cuántos por cuenta. */
+const PREPARADO_DIAS = 60;
+const MAX_PREPARADOS = 20;
 const DOMINIO_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:es|com)$/;
 
 type Extension = 'es' | 'com';
@@ -56,6 +67,8 @@ export class TrasladoError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Datos para la respuesta (una fecha, por ejemplo), nunca de otra cuenta. */
+    readonly datos: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -63,8 +76,8 @@ export class TrasladoError extends Error {
 
 export interface PeticionTrasladoEntrada {
   dominio: string;
-  /** Caducidad que indica el cliente, en milisegundos. */
-  caducaMs: number;
+  /** Caducidad que indica el cliente, en milisegundos. En un .com la dice el registro. */
+  caducaMs?: number;
   codigo?: string;
   /** La cuota anual que ha visto: si ha cambiado, no vale su «sí». */
   cuotaCents: number;
@@ -85,6 +98,30 @@ export interface TrasladoDeCuenta {
   estado: 'por_aceptar' | 'por_pagar' | 'en_curso' | 'hecho' | 'fallido' | 'cancelado';
   presupuesto: string | null;
   desde: number;
+  /** De dónde viene, si se sabe: ahí tiene el correo al que escribe Dominios.es. */
+  empresa: EmpresaDominio | null;
+}
+
+/** Un dato del titular que exige el registrador y falta en la cuenta. */
+export type FaltaDelTitular = 'nif' | 'telefono' | 'domicilio' | 'correo';
+
+/** Un traslado que el cliente ha empezado en la guía y todavía no ha solicitado. */
+export interface TrasladoPreparado {
+  dominio: string;
+  empresa: EmpresaDominio | null;
+  /** Las marcas entre las que tiene que elegir la suya. */
+  opciones: EmpresaDominio[];
+  /** La empresa la dice el registro o la ha elegido el cliente: no hay que preguntarle. */
+  segura: boolean;
+  /** AAAA-MM-DD, solo si la dice el registro. */
+  caduca: string | null;
+  bloqueado: boolean;
+  /** El DNS no lo da la empresa del dominio: la web y el correo siguen igual sin tocar nada. */
+  dnsAparte: boolean;
+  /** `directo`: se solicita con el código. `presupuesto`: antes hay que aceptarlo, y el código se pide después. */
+  modo: 'directo' | 'presupuesto';
+  faltan: FaltaDelTitular[];
+  desde: number;
 }
 
 /**
@@ -101,7 +138,20 @@ const cuotaAnual = (ext: Extension, moneda: string): ProductRow | undefined => {
 };
 
 /** ¿Se puede pedir al registrador sin presupuesto? Nunca sin las condiciones de dominios aceptadas (Legal). */
-const automatico = (ws: WorkspaceRow): boolean => getPortalSettings().selfService.transfers && registradorConfigurado('es') && cuentaConContrato(ws.id);
+const automatico = (ws: WorkspaceRow, dominio?: string): boolean => {
+  const { selfService, transferDomains } = getPortalSettings();
+  return (selfService.transfers || (dominio !== undefined && transferDomains.includes(dominio))) && registradorConfigurado('es') && cuentaConContrato(ws.id);
+};
+
+/**
+ * Si el registrador suspende el dominio, el titular tiene que poder leer su mensaje: nunca una dirección de ese
+ * mismo dominio (Legal, 25-12-2026). Antes la del acceso del propietario que la de facturación, que puede ser de una gestoría.
+ */
+const correoDelTitular = (ws: WorkspaceRow, dominio: string, correo: string): string | undefined => [correo, ...direccionesDelCliente(ws).reverse()].find((c) => !esDelDominio(c, dominio));
+
+function faltanDelTitular(ws: WorkspaceRow, dominio: string, correo: string): FaltaDelTitular[] {
+  return [...((ws.billing_tax_id ?? '').trim() ? [] : ['nif' as const]), ...datosQueFaltan(ws), ...(correoDelTitular(ws, dominio, correo) ? [] : ['correo' as const])];
+}
 
 /** Aceptado y sin nada por pagar. */
 function pagado(quoteId: string): boolean {
@@ -113,8 +163,38 @@ function pagado(quoteId: string): boolean {
   return q.paid_at !== null || q.inv === 'paid' || (JSON.parse(q.lines) as { unitCents: number }[]).every((l) => l.unitCents === 0);
 }
 
+interface FilaPreparado {
+  dominio: string;
+  empresa: string | null;
+  elegida: number;
+  datos: string;
+  updated_at: number;
+}
+
+const preparadoDe = (workspaceId: string, dominio: string): FilaPreparado | undefined =>
+  negocioGet<FilaPreparado>('SELECT dominio, empresa, elegida, datos, updated_at FROM traslados_preparados WHERE workspace_id = ? AND dominio = ?', workspaceId, dominio);
+
+const empresaDe = (f: FilaPreparado | undefined): EmpresaDominio | null => EMPRESAS_DOMINIO.find((id) => id === f?.empresa) ?? null;
+
+function vistaPreparado(ws: WorkspaceRow, f: FilaPreparado, correo: string): TrasladoPreparado {
+  const d = safeParse<Partial<DatosDominio>>(f.datos, {});
+  const directo = f.dominio.endsWith('.es') && d.dnsAparte === true && automatico(ws, f.dominio);
+  return {
+    dominio: f.dominio,
+    empresa: empresaDe(f),
+    opciones: f.elegida ? [] : (d.opciones ?? []),
+    segura: f.elegida === 1 || d.segura === true,
+    caduca: d.caducaMs ? new Date(d.caducaMs).toISOString().slice(0, 10) : null,
+    bloqueado: d.bloqueado === true,
+    dnsAparte: d.dnsAparte === true,
+    modo: directo ? 'directo' : 'presupuesto',
+    faltan: directo ? faltanDelTitular(ws, f.dominio, correo) : [],
+    desde: f.updated_at,
+  };
+}
+
 function vista(f: Fila): TrasladoDeCuenta {
-  const base = { id: f.id, dominio: f.dominio, presupuesto: f.quote_id, desde: f.created_at };
+  const base = { id: f.id, dominio: f.dominio, presupuesto: f.quote_id, desde: f.created_at, empresa: empresaDe(preparadoDe(f.workspace_id, f.dominio)) };
   if (f.estado !== 'presupuesto') return { ...base, estado: f.estado };
   const q = f.quote_id ? getQuote(f.quote_id) : undefined;
   if (!q || ['rejected', 'expired', 'cancelled'].includes(q.status)) return { ...base, estado: 'cancelado' };
@@ -122,9 +202,14 @@ function vista(f: Fila): TrasladoDeCuenta {
   return { ...base, estado: pagado(q.id) ? 'en_curso' : 'por_pagar' };
 }
 
-export function trasladosDeCuenta(ws: WorkspaceRow) {
+const ABIERTO = ['por_aceptar', 'por_pagar', 'en_curso'];
+
+/** `correo`: el de quien lo mira, que sería el del titular. */
+export function trasladosDeCuenta(ws: WorkspaceRow, correo: string) {
   const moneda = accountCurrency(ws).toUpperCase();
-  const filas = negocioAll<Fila>('SELECT * FROM traslados_entrada WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20', ws.id);
+  const traslados = negocioAll<Fila>('SELECT * FROM traslados_entrada WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20', ws.id).map(vista);
+  const preparados = negocioAll<FilaPreparado>('SELECT dominio, empresa, elegida, datos, updated_at FROM traslados_preparados WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?', ws.id, MAX_PREPARADOS);
+  const pedidos = new Set(traslados.filter((t) => ABIERTO.includes(t.estado)).map((t) => t.dominio));
   return {
     moneda,
     automatico: automatico(ws),
@@ -133,9 +218,85 @@ export function trasladosDeCuenta(ws: WorkspaceRow) {
       const p = cuotaAnual(ext, moneda);
       return p && registradorConfigurado(ext) ? [{ extension: ext, cuotaCents: p.price_cents }] : [];
     }),
-    traslados: filas.map(vista),
+    traslados,
+    preparados: preparados.filter((p) => !pedidos.has(p.dominio)).map((p) => vistaPreparado(ws, p, correo)),
   };
 }
+
+/** Lo que impide trasladar cualquier dominio a esta cuenta, y su cuota anual si se puede. */
+function exigirCuenta(ws: WorkspaceRow, ext: Extension): ProductRow {
+  if (!isWorkspaceActive(ws)) throw new TrasladoError(409, 'account_suspended', 'La cuenta está suspendida.');
+  if (finDeContrato(ws.id) !== null) throw new TrasladoError(409, 'contract_ended', 'El contrato de la cuenta ha terminado.');
+  if ((ws.dunning_stage ?? 0) > 0 || workspaceOverdueCents(ws.id) > 0) throw new TrasladoError(409, 'account_overdue', 'La cuenta tiene facturas vencidas. Cuando estén pagadas se podrá solicitar el traslado.');
+  const producto = cuotaAnual(ext, accountCurrency(ws).toUpperCase());
+  if (!producto || !registradorConfigurado(ext)) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
+  return producto;
+}
+
+function leerDominio(escrito: string): { dominio: string; ext: Extension } {
+  const dominio = escrito.trim().toLowerCase().replace(/\.$/, '');
+  const ext = DOMINIO_RE.test(dominio) ? extensionDe(dominio) : null;
+  if (!ext) throw new TrasladoError(400, 'transfer_domain', 'Solo se pueden trasladar dominios .es y .com, sin «www».');
+  return { dominio, ext };
+}
+
+const constaEnLaCuenta = (ws: WorkspaceRow, dominio: string): boolean =>
+  !!negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio, ws.id);
+const yaEstaAqui = () => new TrasladoError(409, 'transfer_already_here', 'Ese dominio ya está en tu cuenta.');
+const caducado = () => new TrasladoError(409, 'transfer_expired', 'El dominio ha caducado. Renuévalo en tu proveedor antes de trasladarlo.');
+const demasiadoReciente = (desdeMs: number) =>
+  new TrasladoError(409, 'transfer_recent', `Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado. Este se podrá trasladar desde el ${fechaLargaMadrid(desdeMs)}.`, { desde: new Date(desdeMs).toISOString().slice(0, 10) });
+
+/** Lo que dice el registro, con sus fallos ya explicados. */
+async function leerDelRegistro(ws: WorkspaceRow, dominio: string): Promise<DatosDominio> {
+  try {
+    return await datosDelDominio(ws.id, dominio);
+  } catch (e) {
+    if (e instanceof SinRegistrarError) throw new TrasladoError(409, 'transfer_unregistered', 'Ese dominio no está registrado. Revisa cómo lo has escrito.');
+    if (e instanceof DnsPropioError) throw new TrasladoError(502, 'transfer_lookup_failed', 'No se ha podido comprobar el dominio. Vuelve a intentarlo en unos minutos.');
+    throw e;
+  }
+}
+
+/**
+ * El primer paso de la guía: comprueba que el dominio se puede trasladar y en qué empresa está,
+ * y lo guarda para continuar. Con `empresa`, el cliente ha elegido la suya (`otra`, si no está en la lista). No dice si otra
+ * cuenta lo tiene: eso solo responde, sin explicarlo, al solicitarlo (`noAdmitido`).
+ */
+export async function prepararTraslado(ws: WorkspaceRow, escrito: string, correo: string, empresa?: EmpresaDominio | 'otra'): Promise<TrasladoPreparado> {
+  const { dominio, ext } = leerDominio(escrito);
+  exigirCuenta(ws, ext);
+  if (constaEnLaCuenta(ws, dominio)) throw yaEstaAqui();
+  if (trasladosDeCuenta(ws, correo).traslados.some((t) => t.dominio === dominio && ABIERTO.includes(t.estado))) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.');
+  const ahora = Date.now();
+  const guardado = preparadoDe(ws.id, dominio);
+  const elegida = empresa === 'otra' ? null : empresa;
+  if (elegida !== undefined && guardado) {
+    negocioRun('UPDATE traslados_preparados SET empresa = ?, elegida = 1, updated_at = ? WHERE workspace_id = ? AND dominio = ?', elegida, ahora, ws.id, dominio);
+    return vistaPreparado(ws, preparadoDe(ws.id, dominio)!, correo);
+  }
+  const datos = await leerDelRegistro(ws, dominio);
+  if (datos.caducaMs !== null && datos.caducaMs < ahora) throw caducado();
+  if (datos.desdeMs !== null) throw demasiadoReciente(datos.desdeMs);
+  // Lo que ha elegido el cliente no lo cambia otra comprobación.
+  const suya = elegida !== undefined ? elegida : guardado?.elegida ? empresaDe(guardado) : undefined;
+  transaction(() => {
+    negocioRun(
+      `INSERT INTO traslados_preparados (workspace_id, dominio, empresa, elegida, datos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, dominio) DO UPDATE SET empresa = excluded.empresa, elegida = excluded.elegida, datos = excluded.datos, updated_at = excluded.updated_at`,
+      ws.id, dominio, suya === undefined ? datos.empresa : suya, suya === undefined ? 0 : 1, JSON.stringify(datos), ahora, ahora,
+    );
+    negocioRun(
+      'DELETE FROM traslados_preparados WHERE workspace_id = ? AND dominio NOT IN (SELECT dominio FROM traslados_preparados WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?)',
+      ws.id, ws.id, MAX_PREPARADOS,
+    );
+  });
+  return vistaPreparado(ws, preparadoDe(ws.id, dominio)!, correo);
+}
+
+/** El cliente deja de preparar ese traslado. */
+export const olvidarPreparado = (ws: WorkspaceRow, dominio: string): boolean =>
+  negocioRun('DELETE FROM traslados_preparados WHERE workspace_id = ? AND dominio = ?', ws.id, dominio.trim().toLowerCase()) > 0;
 
 const marcar = (id: string, estado: Fila['estado']): void => {
   negocioRun('UPDATE traslados_entrada SET estado = ?, updated_at = ? WHERE id = ?', estado, Date.now(), id);
@@ -159,7 +320,7 @@ function apuntar(ws: WorkspaceRow, dominio: string, estado: 'presupuesto' | 'en_
   return negocioGet<Fila>('SELECT * FROM traslados_entrada WHERE id = ?', id)!;
 }
 
-async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension, conRenovacion: boolean, cuotaCents: number): Promise<TrasladoDeCuenta> {
+async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension, conRenovacion: boolean, cuotaCents: number, dnsAparte: boolean): Promise<TrasladoDeCuenta> {
   let fila: Fila;
   try {
     fila = transaction(() => {
@@ -168,7 +329,8 @@ async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension,
           ...customerFromWorkspace(ws),
           title: `Traslado del dominio ${dominio}`,
           terms: getQuoteSettings().transferTerms,
-          notesInternal: 'Creado automáticamente desde el Área de clientes. Comprueba en el registro la caducidad y el titular antes de trasladar. Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado.',
+          notesInternal: 'Creado automáticamente desde el Área de clientes. Comprueba en el registro la caducidad y el titular antes de trasladar. Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado.'
+            + (dnsAparte ? '' : ' Su DNS puede estar en la empresa del dominio: copia antes sus registros a Cloudflare y cambia los servidores DNS, o la web y el correo pueden dejar de funcionar al trasladarlo.'),
           lines: [lineaTraslado(listProducts(false).filter((p) => p.active), ext, conRenovacion)],
           currency: accountCurrency(ws),
         },
@@ -219,9 +381,7 @@ async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): P
 }
 
 async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string, cuotaCents: number, quien: QuienPide, caducaMs: number): Promise<TrasladoDeCuenta> {
-  // Si el registrador suspende el dominio, el titular tiene que poder leer su mensaje: nunca una dirección de ese mismo dominio (Legal, 25-12-2026).
-  // Antes la del acceso del propietario que la de facturación, que puede ser de una gestoría.
-  const correo = [quien.correo, ...direccionesDelCliente(ws).reverse()].find((c) => !esDelDominio(c, dominio));
+  const correo = correoDelTitular(ws, dominio, quien.correo);
   if (!correo) throw new TrasladoError(409, 'transfer_holder_email', `El correo del titular no puede ser de ${dominio}. Añade otra dirección de correo en «Mis datos».`);
   let titular: Titular;
   try {
@@ -274,19 +434,13 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
 }
 
 export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada, quien: QuienPide): Promise<TrasladoDeCuenta> {
-  const dominio = p.dominio.trim().toLowerCase().replace(/\.$/, '');
-  const ext = DOMINIO_RE.test(dominio) ? extensionDe(dominio) : null;
-  if (!ext) throw new TrasladoError(400, 'transfer_domain', 'Solo se pueden trasladar dominios .es y .com, sin «www».');
-  if (!isWorkspaceActive(ws)) throw new TrasladoError(409, 'account_suspended', 'La cuenta está suspendida.');
-  if (finDeContrato(ws.id) !== null) throw new TrasladoError(409, 'contract_ended', 'El contrato de la cuenta ha terminado.');
-  if ((ws.dunning_stage ?? 0) > 0 || workspaceOverdueCents(ws.id) > 0) throw new TrasladoError(409, 'account_overdue', 'La cuenta tiene facturas vencidas. Cuando estén pagadas se podrá solicitar el traslado.');
-  const producto = cuotaAnual(ext, accountCurrency(ws).toUpperCase());
-  if (!producto || !registradorConfigurado(ext)) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
+  const { dominio, ext } = leerDominio(p.dominio);
+  const producto = exigirCuenta(ws, ext);
   if (producto.price_cents !== p.cuotaCents) throw new TrasladoError(409, 'transfer_price', 'La cuota anual ha cambiado. Revísala y vuelve a confirmarlo.');
   const ahora = Date.now();
-  if (p.caducaMs < ahora) throw new TrasladoError(409, 'transfer_expired', 'El dominio ha caducado. Renuévalo en tu proveedor antes de trasladarlo.');
-  const consta = negocioGet<{ workspace_id: string | null }>("SELECT workspace_id FROM registros_dominio WHERE dominio = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio);
-  if (consta) throw consta.workspace_id === ws.id ? new TrasladoError(409, 'transfer_already_here', 'Ese dominio ya está en tu cuenta.') : noAdmitido();
+  if (p.caducaMs !== undefined && p.caducaMs < ahora) throw caducado();
+  if (constaEnLaCuenta(ws, dominio)) throw yaEstaAqui();
+  if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio)) throw noAdmitido();
   // Las que su presupuesto ya no puede cumplir no impiden pedirlo otra vez.
   for (const f of negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado = 'presupuesto'", ws.id, dominio)) {
     if (vista(f).estado === 'cancelado') marcar(f.id, 'fallido');
@@ -298,13 +452,27 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
     if (e instanceof RegistradorError) throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
     throw e;
   }
-  const conMargen = p.caducaMs > ahora + MARGEN_TRASLADO_DIAS * DIA;
-  if (ext === 'es' && conMargen && automatico(ws)) {
+  // Se lee ahora, y no lo que se guardó al prepararlo: puede haber cambiado sus servidores DNS.
+  const datos = await leerDelRegistro(ws, dominio);
+  const caducaMs = datos.caducaMs ?? p.caducaMs;
+  if (caducaMs === undefined) throw new TrasladoError(400, 'transfer_expiry', 'Introduce la fecha de caducidad.');
+  if (caducaMs < ahora) throw caducado();
+  if (datos.desdeMs !== null) throw demasiadoReciente(datos.desdeMs);
+  const conMargen = caducaMs > ahora + MARGEN_TRASLADO_DIAS * DIA;
+  if (ext === 'es' && conMargen && datos.dnsAparte && automatico(ws, dominio)) {
     const codigo = (p.codigo ?? '').trim();
     if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te facilite tu proveedor.');
-    return automaticamente(ws, dominio, codigo, p.cuotaCents, quien, p.caducaMs);
+    const t = await automaticamente(ws, dominio, codigo, p.cuotaCents, quien, caducaMs);
+    retirarDeLaPrueba(dominio);
+    return t;
   }
-  return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents);
+  return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents, datos.dnsAparte);
+}
+
+/** Solicitado, haya contestado o no el registrador: ese dominio ya no se pide otra vez sin que lo decida una persona. */
+function retirarDeLaPrueba(dominio: string): void {
+  const { transferDomains } = getPortalSettings();
+  if (transferDomains.includes(dominio)) savePortalSettings({ transferDomains: transferDomains.filter((d) => d !== dominio) });
 }
 
 // ---------- la pasada periódica ----------
@@ -423,6 +591,7 @@ export async function trasladosEntradaTick(ahora = Date.now(), forzar = false): 
   enCurso = true;
   ultima = ahora;
   try {
+    negocioRun('DELETE FROM traslados_preparados WHERE updated_at < ?', ahora - PREPARADO_DIAS * DIA);
     const abiertos = negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE estado IN ('presupuesto', 'en_curso') ORDER BY updated_at LIMIT 100");
     for (const f of abiertos) {
       await revisar(f, ahora).catch((e) => console.error('[traslados] No se ha podido revisar un traslado:', (e as Error).message));

@@ -48,14 +48,15 @@
 import { correoCodigoTraslado } from './codigotraslado';
 import { prepararSalidaDnssec } from './dnssec';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
+import { avisarContrasenas, faltaContrasena, vistaActivarCorreo } from './altaactivar';
 import { buzonesEnEspera, presupuestarBuzones, retirarPresupuestoBuzones, sePuedenOfrecer, vistaBuzonAdicional, vistaBuzonesEnEspera } from './altabuzones';
 import { comprobarServidores, dejarCorreoFuera, esperaServidores, faltaPasarCorreo, olvidarServidores, pasarCorreo, pedirServidores, ponerRegistros, prepararSitioWeb, retirarZonasSinUsar, servidoresActivos, vistaServidores } from './altaservidores';
-import { ProveedorDns, proveedorDe, servidoresActuales } from './dnspropio';
+import { ProveedorDns, leerServidores, proveedorDe } from './dnspropio';
 import { maquetas, urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
-import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
+import { type BrandMail, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { AjustesCookies } from './cookies/kit';
 import { RUTA_PROGRAMA_COOKIES, ajustesDeCookies, conAvisoDeCookies, paginaCookies, programaCookies, sinAvisoDeCookies, sinMarcosPermitidos, tieneResenas } from './cookiesweb';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, RUTA_COOKIES, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
@@ -97,7 +98,6 @@ import {
   createDomain,
   propiedadPrevia,
   createMailbox,
-  createSetupLink,
   getClientByRef,
   getDomainDns,
   getSummary,
@@ -105,7 +105,6 @@ import {
   mailwayConfigured,
   readMailwayConfig,
   applyCloudflare,
-  resetMailboxPassword,
   verifyDomain,
   workspaceExternalRef,
 } from './mailway';
@@ -231,6 +230,8 @@ export interface AltaRow {
   buzones_quote_id: string | null;
   /** Prefiere dejar el correo en su proveedor: la web se publica igual. */
   correo_fuera_at: number | null;
+  /** Dónde están las fotografías que envió por otra vía; lo anota una persona. */
+  contenidos_donde: string | null;
   publicando_at: number | null;
   /** La administración ya sabe que este paso se retrasa. */
   retraso_avisado_at: number | null;
@@ -260,10 +261,10 @@ export interface RegistroDns {
 interface BuzonCreado {
   id: string;
   email: string;
-  /** Enlace de configuración, con la contraseña dentro: cifrado, solo para el correo al cliente. */
-  enlace_enc?: string | null;
-  /** El cliente ya lo tenía: no se le cambia la contraseña ni se le manda enlace. */
-  yaExistia?: boolean;
+  /** Lo ha creado esta alta y nadie tiene su contraseña: solo en estos la crea el cliente (`altaactivar.ts`). Sin la marca, ya lo utiliza. */
+  nuevo: boolean;
+  /** Lo contrario de `nuevo`, para la versión anterior: sin ella, al volver atrás cambiaría su contraseña. */
+  yaExistia?: true;
 }
 
 interface EstadoDns {
@@ -283,6 +284,10 @@ interface EstadoDns {
   sinRespuesta?: boolean;
   /** La empresa en la que se cambia hoy su DNS, para darle sus pasos; null = no se conoce. */
   proveedor?: ProveedorDns | null;
+  /** La última que se conoció antes de pasar el DNS a Nubimio o a Cloudflare: ahí suele estar contratado el dominio (`empresadominio.ts`). */
+  origen?: ProveedorDns;
+  /** El registro dice que ese dominio no existe: está mal escrito o acaba de comprarlo. */
+  sinRegistrar?: true;
 }
 
 /** Error con código estable para las rutas (`{ error, code }`). */
@@ -334,8 +339,6 @@ const ESPERA_SALDO_MS = 30 * 60_000;
 const BUZON_POR_DEFECTO = 'info';
 /** Tope de buzones de un alta, por si una línea lleva una cantidad equivocada. */
 const MAX_BUZONES = 50;
-/** Validez del enlace de configuración: la misma que el plazo de los recordatorios (14 días). */
-const ENLACE_BUZON_HORAS = ATENCION_DIAS * 24;
 /** El formato que admite Mailway para un buzón; `configuration@` se lo reserva. */
 const BUZON_RE = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 const BUZON_RESERVADO = 'configuration';
@@ -376,20 +379,23 @@ export function getAltaPorToken(token: string): AltaRow | null {
   return a && !enlaceCaducado(a, Date.now()) ? a : null;
 }
 
-/** Días que sigue abierto el enlace de un alta terminada o cancelada (para ver el resultado). */
-export const ENLACE_TRAS_CERRAR_MS = 7 * 86_400_000;
+/** Días que sigue abierto el enlace de un alta cancelada, para ver el resultado. */
+const ENLACE_TRAS_CANCELAR_MS = 7 * 86_400_000;
+/** Y el de una terminada: con un dominio nuevo, el cliente crea entonces la contraseña de su correo. */
+export const ENLACE_TRAS_CERRAR_MS = 14 * 86_400_000;
 /** Vida máxima del enlace, pase lo que pase: los recordatorios acaban a los 14 días. */
 export const ENLACE_MAXIMO_MS = 90 * 86_400_000;
 
 /**
- * El enlace del cliente caduca: a los 7 días de cerrar el alta (hecha o
- * cancelada) y, en cualquier caso, a los 90 días de crearla. Cada acción
- * (elegir, dominio propio, pedir uno nuevo) además solo vale una vez: después el
- * alta cambia de estado y la siguiente responde `ya_elegido` o `alta_cerrada`.
+ * El enlace del cliente caduca: a los 14 días de terminar el alta, a los 7 de
+ * cancelarla y, en cualquier caso, a los 90 días de crearla. Cada acción
+ * (elegir, dominio propio, pedir uno nuevo, crear una contraseña) además solo
+ * vale una vez: después responde `ya_elegido`, `alta_cerrada` o `contrasena_creada`.
  */
 export function enlaceCaducado(a: AltaRow, ahora: number): boolean {
   if (ahora - a.created_at > ENLACE_MAXIMO_MS) return true;
-  if (a.estado === 'hecho' || a.estado === 'cancelada') return ahora - (a.hecha_at ?? a.updated_at) > ENLACE_TRAS_CERRAR_MS;
+  if (a.estado === 'hecho') return ahora - (a.hecha_at ?? a.updated_at) > ENLACE_TRAS_CERRAR_MS;
+  if (a.estado === 'cancelada') return ahora - a.updated_at > ENLACE_TRAS_CANCELAR_MS;
   return false;
 }
 
@@ -655,7 +661,7 @@ function buzonesPedidos(a: AltaRow): string[] | null {
   return lista.length > 0 ? lista : null;
 }
 
-function buzonesCreados(a: AltaRow): BuzonCreado[] {
+export function buzonesCreados(a: AltaRow): BuzonCreado[] {
   const raw = safeParse<unknown>(a.buzones_creados, []);
   return Array.isArray(raw) ? (raw as BuzonCreado[]).filter((b) => b && typeof b.id === 'string' && typeof b.email === 'string') : [];
 }
@@ -833,7 +839,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
         // completar: valen las que eligió, y sin ellas se crearía otro «info».
         const direcciones =
           enEspera.length > 0
-            ? { buzones: JSON.stringify(suyos.slice(0, max)), buzones_extra: suyos.length > max ? JSON.stringify(suyos.slice(max)) : null, buzones_quote_id: null, buzones_creados: JSON.stringify(paraEnlaceNuevo(abierta)) }
+            ? { buzones: JSON.stringify(suyos.slice(0, max)), buzones_extra: suyos.length > max ? JSON.stringify(suyos.slice(max)) : null, buzones_quote_id: null }
             : abierta.modo === 'nuevo'
               ? {}
               : { buzones: null };
@@ -968,6 +974,23 @@ function avisarRetraso(a: AltaRow, motivo: string): void {
     workspaceId: a.workspace_id,
     type: 'alta_web',
     dedupeKey: claveRetraso(a.id),
+  });
+}
+
+/** Quiere un dominio nuevo y hoy no se le puede ofrecer: se le dice que le escribirá una persona. Se avisa una vez por alta. */
+function avisarSinRegistrador(a: AltaRow, motivo: string): void {
+  if (negocioGet("SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'sin_registrador' LIMIT 1", a.id)) return;
+  evento(a.id, 'sin_registrador', `Avisada la administración: ${motivo}`);
+  void notifyAdmin({
+    subject: `Alta de ${a.negocio}: no se puede ofrecer un dominio nuevo`,
+    label: 'Alta web',
+    preheader: 'El cliente quiere un dominio y espera una respuesta.',
+    heading: 'Un cliente quiere un dominio nuevo',
+    paragraphs: ['La página del alta no ha podido ofrecer ningún dominio al cliente y le ha indicado que una persona del equipo se pondrá en contacto. Corrige la causa y escríbele.'],
+    details: detallesAviso(a, motivo),
+    workspaceId: a.workspace_id,
+    type: 'alta_web',
+    dedupeKey: `alta_web_registrador:${a.id}`,
   });
 }
 
@@ -1352,11 +1375,9 @@ async function pasoPublicando(a: AltaRow): Promise<void> {
   if (falta.length === 0) {
     if (getAlta(a.id)?.estado !== 'publicando') return;
     await correoTerminada(a);
-    // El enlace con la contraseña ya está en el correo: no se guarda más tiempo.
-    const creados = sinEnlaces(a);
-    actualizar(a.id, { estado: 'hecho', hecha_at: Date.now(), siguiente_at: null, ultimo_error: null, buzones_creados: JSON.stringify(creados) });
+    actualizar(a.id, { estado: 'hecho', hecha_at: Date.now(), siguiente_at: null, ultimo_error: null });
     resolveAlertsByDedupe(claveAlerta(a.id));
-    const buzones = creados.map((b) => b.email).join(', ');
+    const buzones = buzonesCreados(a).map((b) => b.email).join(', ');
     evento(a.id, 'hecho', a.tipo === 'correo' ? `Correo activo en ${a.dominio}: ${buzones}.` : `Web publicada en ${a.dominio} y correo activo: ${buzones}.`);
     return;
   }
@@ -1516,8 +1537,10 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
     }
   }
   const corregirDesde = registros.some((r) => r.aviso) ? (estadoDnsDe(a)?.corregirDesde ?? Date.now()) : undefined;
-  const proveedor = a.modo === 'propio' ? proveedorDe(await servidoresActuales(dominio)) : null;
-  const estado: EstadoDns = { proveedor, web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
+  const actuales = a.modo === 'propio' ? await leerServidores(dominio) : null;
+  const proveedor = proveedorDe(actuales ?? []);
+  const origen = proveedor && proveedor !== 'cloudflare' ? proveedor : estadoDnsDe(a)?.origen;
+  const estado: EstadoDns = { proveedor, ...(origen ? { origen } : {}), ...(actuales?.length === 0 ? { sinRegistrar: true as const } : {}), web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
   actualizar(a.id, { estado_dns: JSON.stringify(estado) });
   return estado;
 }
@@ -1865,9 +1888,9 @@ function asegurarDespliegue(a: AltaRow, servicioId: string): AltaRow {
 }
 
 /**
- * Los buzones del alta y el enlace de configuración de cada uno. Cada paso se
- * guarda antes de dar el siguiente: repetir tras un corte ni duplica un buzón ni
- * cambia una contraseña que el cliente ya puede estar usando.
+ * Los buzones del alta. Cada paso se guarda antes de dar el siguiente: repetir
+ * tras un corte no duplica un buzón. Nacen sin una contraseña que nadie conozca:
+ * la crea el cliente en su página (`altaactivar.ts`).
  */
 async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
   const domainId = a.mail_domain_id;
@@ -1891,7 +1914,7 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
     if (pedidoAntes === null) evento(a.id, tipoPedido, `Creando el buzón ${email}.`);
     try {
       const { mailbox } = await createMailbox({ domainId, localPart: nombre, displayName: recortarNombre(a.negocio, 80) });
-      creados.push({ id: mailbox.id, email });
+      creados.push({ id: mailbox.id, email, nuevo: true });
       a = guardar();
       evento(a.id, 'buzon', `Buzón ${email} creado.`);
     } catch (err) {
@@ -1900,23 +1923,10 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
       if (!existente) throw new FalloPaso(`No se ha podido crear el buzón ${email}: ${err.message}`, false);
       // Uno que el cliente ya utilizaba conserva su contraseña.
       const nuestro = pedidoAntes !== null && !existente.configuredAt && (existente.createdAt ?? 0) >= pedidoAntes - MARGEN_RELOJ_MS;
-      creados.push({ id: existente.id, email, ...(nuestro ? {} : { yaExistia: true }) });
+      creados.push({ id: existente.id, email, nuevo: nuestro, ...(nuestro ? {} : { yaExistia: true as const }) });
       a = guardar();
       evento(a.id, 'buzon', nuestro ? `Buzón ${email} creado.` : `El buzón ${email} ya existía: no se cambia su contraseña.`);
     }
-  }
-  for (const b of creados) {
-    if (b.enlace_enc || b.yaExistia || a.fase === 'cambiar') continue;
-    // Entre dos pasos puede haberlo configurado su titular: cambiarle la contraseña lo dejaría sin correo.
-    if ((await buzonExistente(a, domainId, b.email))?.configuredAt) {
-      b.yaExistia = true;
-      a = guardar();
-      continue;
-    }
-    const { password } = await resetMailboxPassword(b.id);
-    const enlace = await createSetupLink(b.id, { ...(password ? { includePassword: true, password } : {}), ttlHours: ENLACE_BUZON_HORAS });
-    b.enlace_enc = cifrarSecreto(enlace.url);
-    a = guardar();
   }
   return a;
 }
@@ -1925,28 +1935,10 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
 const MARGEN_RELOJ_MS = 60_000;
 
 /** Un buzón con esa dirección en el correo de esta cuenta (nunca en el de otra). */
-async function buzonExistente(a: AltaRow, domainId: string, email: string): Promise<MailwayMailbox | null> {
+export async function buzonExistente(a: AltaRow, domainId: string, email: string): Promise<MailwayMailbox | null> {
   const cliente = await getClientByRef(workspaceExternalRef(a.workspace_id));
   if (!cliente) return null;
   return (await listClientMailboxes(cliente.id)).find((b) => b.domainId === domainId && b.email === email) ?? null;
-}
-
-/** Su enlace pudo caducar mientras decidía: se prepara otro. Los que ya utilizaba siguen marcados: su contraseña no se cambia. */
-function paraEnlaceNuevo(a: AltaRow): BuzonCreado[] {
-  return buzonesCreados(a).map(({ id, email, yaExistia }) => ({ id, email, ...(yaExistia ? { yaExistia } : {}) }));
-}
-
-/** Para un alta que se cierra: con ella abierta se perdería qué buzones ya utilizaba el cliente. */
-function sinEnlaces(a: AltaRow): BuzonCreado[] {
-  return buzonesCreados(a).map(({ id, email }) => ({ id, email }));
-}
-
-/** Un botón por buzón, con su enlace de configuración, mientras se conserve. */
-function botonesDeBuzones(a: AltaRow): { label: string; url: string }[] {
-  return buzonesCreados(a).flatMap((b) => {
-    const url = b.enlace_enc ? descifrarSecreto(b.enlace_enc) : null;
-    return url ? [{ label: `Configurar ${b.email}`, url }] : [];
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -2021,7 +2013,10 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   const ext = extensionDe(dominio);
   // Se pagó el precio de esa terminación: otra costaría distinto (Legal, 22-12-2026).
   if (a.extension && ext !== a.extension) throw new AltaError(400, 'otra_extension', `Has contratado un dominio .${a.extension}. Escribe un nombre terminado en .${a.extension}.`);
-  if (!ext || !registradorConfigurado(ext)) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtalo más tarde.');
+  if (!ext || !registradorConfigurado(ext)) {
+    avisarSinRegistrador(a, `El cliente busca ${dominio} y no hay un registrador configurado para esa terminación.`);
+    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Te escribiremos en breve.');
+  }
   const [d] = await comprobarDominios([dominio]);
   // «No se sabe» no es «no está libre».
   if (!d || (!d.libre && d.motivo === 'error')) throw new RegistradorError('No se ha podido comprobar el nombre.', 'red', true);
@@ -2340,7 +2335,6 @@ export async function indicarBuzones(a: AltaRow, textos: string[], op: OpcionesB
   a = actualizar(a.id, {
     buzones: JSON.stringify(nombres),
     buzones_extra: resto.length > 0 ? JSON.stringify(resto) : null,
-    ...(resto.length === 0 ? { buzones_creados: JSON.stringify(paraEnlaceNuevo(a)) } : {}),
     ...(sinPresupuesto ? { buzones_quote_id: null } : {}),
     ...(op.correo ? { correo_previo: op.correo } : {}),
     siguiente_at: Date.now(),
@@ -2506,7 +2500,10 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
     throw new AltaError(400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
   }
   const producto = productoDominio(productos, extension);
-  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
+  if (!producto) {
+    avisarSinRegistrador(a, `El cliente solicita ${pedido ?? 'un dominio nuevo'} y el catálogo no tiene un producto activo con el que cobrarlo.`);
+    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
+  }
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   // Reserva atómica, como al elegir un nombre: dos pulsaciones no crean dos presupuestos.
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
@@ -2568,7 +2565,17 @@ export function cancelarAlta(altaId: string): AltaRow {
   cerrarRetraso(a.id);
   resolveAlertsByDedupe(claveAlerta(a.id));
   retirarPresupuestoBuzones(a);
-  return actualizar(a.id, { ...(a.servidores_at === null ? olvidarServidores(a) : {}), estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
+  return actualizar(a.id, { ...(a.servidores_at === null ? olvidarServidores(a) : {}), estado: 'cancelada', siguiente_at: null });
+}
+
+/** Anota dónde están las fotografías que llegaron por correo o por WhatsApp, para no volver a pedirlas. Vacío, lo quita. */
+export function anotarContenidosRecibidos(altaId: string, donde: string): AltaRow {
+  const a = getAlta(altaId);
+  if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
+  if (a.tipo !== 'web' || a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'La web de esta alta no está en curso.');
+  if ((a.contenidos_donde ?? '') === donde) return a;
+  evento(a.id, 'contenidos', donde ? `Consta que las fotografías ya se han recibido: ${donde}.` : 'Se ha retirado la nota de que las fotografías ya se han recibido.');
+  return actualizar(a.id, { contenidos_donde: donde || null });
 }
 
 /** El cliente no quiere el correo de primeros pasos, o cambia de idea antes de que toque. */
@@ -2628,6 +2635,8 @@ export function vistaPortal(fila: AltaRow) {
     registros: a.modo === 'propio' && !servidoresActivos(a) ? (dns?.registros ?? []) : [],
     /** La empresa en la que se cambia su DNS, para enseñarle los pasos. */
     proveedor: a.modo === 'propio' ? (dns?.proveedor ?? null) : null,
+    /** El dominio que ha escrito no existe todavía: se le dice, por si es un error, y puede continuar. */
+    dominioSinRegistrar: a.modo === 'propio' && a.fase === 'preparar' && !servidoresActivos(a) && dns?.sinRegistrar === true,
     /** La otra vía: cambiar los servidores DNS. null = no se ofrece. */
     servidores: vistaServidores(a, dns?.proveedor ?? null),
     /** Cobrada y en preparación: la estamos revisando antes de publicarla. */
@@ -2661,6 +2670,8 @@ export function vistaPortal(fila: AltaRow) {
     buzonAdicional: puedeIndicarBuzones(a) ? vistaBuzonAdicional(a) : null,
     buzonesEnEspera: vistaBuzonesEnEspera(a),
     correoFuera: a.correo_fuera_at !== null,
+    /** Sus buzones ya creados y si falta la contraseña de cada uno (`altaactivar.ts`). */
+    activarCorreo: vistaActivarCorreo(a),
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
     aviso: puedeConfirmarAviso(a) ? vistaAviso(a) : null,
@@ -2690,6 +2701,7 @@ const ALTA_DETENIDA = {
   preciosDominio: [],
   presupuestoUrl: null,
   aviso: null,
+  activarCorreo: null,
   contratoTerminado: true,
 };
 
@@ -2756,6 +2768,7 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     puedeAsignarMaqueta: puedeAsignarMaqueta(a),
     maquetas: puedeAsignarMaqueta(a) ? maquetasDisponibles(a) : [],
     primerosPasos: a.primeros_pasos ?? 'pendiente',
+    contenidosDonde: a.contenidos_donde,
     eventos: eventosDeAlta(a.id),
   };
 }
@@ -2775,7 +2788,7 @@ interface CorreoAlta {
   heading: string;
   paragraphs: string[];
   action?: { label: string; url: string };
-  choices?: { label: string; url: string }[];
+  choices?: BrandMail['choices'];
   enlace?: { label: string; url: string };
   details?: { label: string; value: string }[];
   footnote?: string;
@@ -2905,11 +2918,15 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
             : []),
           ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
-        details: [
-          { label: 'Negocio', value: a.negocio },
-          ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
-        ],
-        choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
+        details: [{ label: 'Negocio', value: a.negocio }],
+        choices: opciones
+          .map((o, i) => ({
+            label: `${i + 1}. ${o.dominio}`,
+            url: enlaceAlta(a, o.dominio) ?? '',
+            detalle: o.sobrecosteCents > 0 ? `+${fmtEur(o.sobrecosteCents)} + IVA` : undefined,
+            boton: 'Elegir',
+          }))
+          .filter((c) => c.url),
         action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },
@@ -3016,7 +3033,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
         preheader: 'Los registros que faltan para publicar tu web.',
         heading: 'Publica tu web',
         paragraphs: [
-          `Tu correo ya está activo. Para publicar la web nueva en ${a.dominio}, añade los registros que aparecen abajo en el panel de tu proveedor de dominio. Sustituyen a la web que tengas ahora y no afectan a tu correo.`,
+          `Tu correo ya está activo. ${faltaContrasena(a) ? 'Crea su contraseña en la misma página. ' : ''}Para publicar la web nueva en ${a.dominio}, añade los registros que aparecen abajo en el panel de tu proveedor de dominio. Sustituyen a la web que tengas ahora y no afectan a tu correo.`,
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
         action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
@@ -3025,41 +3042,33 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
     );
     return;
   }
-  const buzones = buzonesCreados(a).map((b) => b.email);
-  /** Ha dicho que no tiene correo en su dominio: no hay nada que perder al cambiarlo. */
-  const sinCorreo = a.correo_previo === 'no';
   await enviarImprescindible(
     a,
     {
       subject: `${pre}Activa el correo de ${a.dominio}`,
       label: 'Correo',
-      preheader: 'Tus buzones están creados. Los registros para empezar a recibir el correo en ellos.',
+      preheader: preparados(a),
       heading: 'Activa tu correo',
       paragraphs: [
-        `Ya hemos creado ${buzones.length === 1 ? 'tu buzón' : 'tus buzones'}: ${buzones.join(', ')}. ${buzones.length === 1 ? 'Configúralo con el botón de este correo; el enlace caduca' : 'Configúralos con los botones de este correo; los enlaces caducan'} a los 14 días.`,
-        ...(sinCorreo
-          ? []
-          : [
-              `**Al cambiar el registro MX, todo el correo de ${a.dominio} se recibirá en Nubimio** y dejará de llegar a tu proveedor actual. Comprueba que en la lista están todas las direcciones que utilizas: los mensajes a una dirección sin buzón se devolverán a quien los envía. Si falta alguna, no hagas el cambio y responde a este correo.`,
-            ]),
+        `${preparados(a)} Pulsa el botón: verás los registros que tienes que añadir en tu proveedor de dominio y, después, crearás tu contraseña.`,
+        ...(a.correo_previo === 'no' ? [] : [HASTA_EL_CAMBIO]),
         ...avisosDeRegistros(dns),
-        `${sinCorreo ? 'Para activarlo, añade' : 'Cuando la lista sea correcta, añade'} los registros que aparecen abajo en el panel de tu proveedor de dominio y elimina los registros MX anteriores.`,
-        ...(dns.registros.some((r) => r.tipo === 'TXT' && !r.sustituye && /^"?v=spf1\b/i.test(r.valor))
-          ? [
-              'Si tu dominio ya tiene un registro SPF (un TXT que empieza por "v=spf1"), no añadas otro: responde a este correo y te indicaremos cómo unirlos. Dos registros SPF pueden hacer que tus mensajes no lleguen.',
-            ]
-          : []),
-        ...(sinCorreo
-          ? []
-          : ['Los mensajes que ya tienes no se trasladan de forma automática. No des de baja tu correo actual hasta haberlos guardado. Durante las primeras 48 horas, revisa también el buzón anterior: el cambio puede tardar en llegar a todos los servidores.']),
       ],
-      details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
-      choices: botonesDeBuzones(a),
-      action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
+      details: [{ label: 'Dominio', value: a.dominio ?? '' }],
+      action: enlace ? { label: 'Activar mi correo', url: `${enlace}?paso=conectar#paso` } : undefined,
     },
     `cambiar:${a.recordatorios}${clave}`,
   );
 }
+
+/** «Tu buzón info@… ya está creado.» */
+function preparados(a: AltaRow): string {
+  const buzones = buzonesCreados(a).map((b) => b.email);
+  return buzones.length === 1 ? `Tu buzón ${buzones[0]} ya está creado.` : `Tus buzones ya están creados: ${buzones.join(', ')}.`;
+}
+
+/** Lo que supone el cambio se le explica en la página, justo antes de confirmarlo (texto de Legal). */
+const HASTA_EL_CAMBIO = 'Mientras no hagas el cambio, seguirás recibiendo el correo en tu proveedor actual.';
 
 /** Con los servidores DNS aquí no hay registros que añadir: solo se le piden sus direcciones o que pase el correo. */
 async function correoConServidores(a: AltaRow, pre: string): Promise<void> {
@@ -3081,30 +3090,21 @@ async function correoConServidores(a: AltaRow, pre: string): Promise<void> {
     );
     return;
   }
-  const buzones = buzonesCreados(a).map((b) => b.email);
-  const uno = buzones.length === 1;
   const falta = faltaPasarCorreo(a) && a.correo_fuera_at === null;
   // Un recordatorio de algo que ya no depende de él solo le confundiría.
-  if (!falta && pre) return;
+  if (!falta && (pre || !faltaContrasena(a))) return;
   await enviarImprescindible(
     a,
     {
-      subject: falta ? `${pre}Activa el correo de ${a.dominio}` : `Configura el correo de ${a.dominio}`,
+      subject: falta ? `${pre}Activa el correo de ${a.dominio}` : `Crea la contraseña de tu correo de ${a.dominio}`,
       label: 'Correo',
-      preheader: uno ? 'Tu buzón está creado.' : 'Tus buzones están creados.',
-      heading: falta ? 'Activa tu correo' : 'Configura tu correo',
-      paragraphs: [
-        `Ya hemos creado ${uno ? 'tu buzón' : 'tus buzones'}: ${buzones.join(', ')}. ${uno ? 'Configúralo con el botón de este correo; el enlace caduca' : 'Configúralos con los botones de este correo; los enlaces caducan'} a los 14 días.`,
-        ...(falta
-          ? [
-              `**Cuando confirmes el cambio, todo el correo de ${a.dominio} se recibirá en Nubimio** y dejará de llegar a tu proveedor actual. Comprueba que en la lista están todas las direcciones que utilizas: los mensajes a una dirección sin buzón se devolverán a quien los envía. Si falta alguna, no confirmes el cambio y responde a este correo.`,
-              'Los mensajes que ya tienes no se trasladan de forma automática. No des de baja tu correo actual hasta haberlos guardado. Durante las primeras 48 horas, revisa también el buzón anterior: el cambio puede tardar en llegar a todos los servidores.',
-            ]
-          : []),
-      ],
+      preheader: preparados(a),
+      heading: falta ? 'Activa tu correo' : 'Crea tu contraseña',
+      paragraphs: falta
+        ? [`${preparados(a)} Pulsa el botón para empezar a recibir el correo en Nubimio y crear tu contraseña.`, HASTA_EL_CAMBIO]
+        : [`${preparados(a)} ${buzonesCreados(a).length === 1 ? 'Crea su contraseña para empezar a utilizarlo.' : 'Crea sus contraseñas para empezar a utilizarlos.'}`],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }],
-      choices: botonesDeBuzones(a),
-      action: falta && enlace ? { label: 'Revisar y confirmar el cambio', url: enlace } : undefined,
+      action: enlace ? { label: falta ? 'Activar mi correo' : 'Crear mi contraseña', url: `${enlace}?paso=activar#paso` } : undefined,
     },
     `cambiar-servidores:${a.recordatorios}`,
   );
@@ -3137,9 +3137,8 @@ async function correoCorreccion(a: AltaRow, dns: EstadoDns): Promise<void> {
 }
 
 async function correoTerminada(a: AltaRow): Promise<void> {
-  // Con dominio propio, los enlaces ya se enviaron antes de cambiar el correo.
-  const botones = a.modo === 'propio' ? [] : botonesDeBuzones(a);
-  const soloUno = botones.length === 1 ? botones[0] : null;
+  const enlace = enlaceAlta(a);
+  const falta = !!enlace && faltaContrasena(a);
   const area = portalPublicUrl();
   const conWeb = a.tipo === 'web';
   const creados = buzonesCreados(a).map((b) => b.email);
@@ -3155,9 +3154,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
       heading: titulo,
       paragraphs: [
         conWeb ? 'Tu web ya está publicada y tu correo profesional está activo.' : `El correo de ${a.dominio} ya se recibe en tus buzones nuevos.`,
-        botones.length > 0
-          ? `Pulsa ${soloUno ? 'el botón para configurar tu buzón' : 'el botón de cada buzón para configurarlo'} en el móvil o en el ordenador. **El enlace caduca a los 14 días**: te recomendamos utilizarlo cuanto antes.`
-          : '',
+        falta ? '**Crea ahora la contraseña de tu correo.** Con ella podrás utilizarlo en el navegador, en el móvil y en el ordenador. El enlace caduca a los 14 días.' : '',
         sinCrear > 0 ? `Tienes ${sinCrear === 1 ? 'un buzón contratado' : `${sinCrear} buzones contratados`} sin crear. Responde a este correo con ${sinCrear === 1 ? 'la dirección que quieras' : 'las direcciones que quieras'}.` : '',
         conWeb ? 'Si necesitas cambiar algo de la web, responde a este correo.' : 'Si necesitas ayuda, responde a este correo.',
       ],
@@ -3166,9 +3163,8 @@ async function correoTerminada(a: AltaRow): Promise<void> {
         ...(conWeb ? [{ label: 'Web', value: a.dominio ?? '' }] : []),
         { label: creados.length === 1 ? 'Buzón' : 'Buzones', value: creados.join(', ') },
       ],
-      choices: soloUno ? undefined : botones,
-      action: soloUno ? { label: 'Configurar el correo', url: soloUno.url } : conWeb ? { label: 'Ver la web', url: `https://${a.dominio}` } : undefined,
-      showUrl: !!soloUno,
+      action: falta ? { label: 'Crear mi contraseña', url: `${enlace}?paso=activar#paso` } : conWeb ? { label: 'Ver la web', url: `https://${a.dominio}` } : undefined,
+      showUrl: falta,
       enlace: area ? { label: 'Guía de primeros pasos', url: `${area}/clientes/primeros-pasos` } : undefined,
     },
     'terminada',
@@ -3221,6 +3217,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
     await recordatorios(now);
     await retirarZonasSinUsar(now);
     await avisarRetrasoAlCliente(now);
+    await avisarContrasenas(now);
     await primerosPasos(now);
     if (respuestasConfiguradas()) await procesarRespuestas();
   } catch {

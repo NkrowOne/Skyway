@@ -1238,7 +1238,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca al terminar: si Skyway se reinicia a mitad, el aviso sale en la tarea periódica, hasta 3 días después). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
-| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se borra a los 12 meses y el asunto se vacía a los 30 días (`plazos.ts`) |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`, `cuerpo` (copia del texto, sin claves, códigos, contraseñas ni la parte secreta de los enlaces: `copiacorreo.ts`; se ve en `GET /api/mail/log/:id`, con sesión o panel, nunca con un token; los avisos a la administración no dejan copia). No guarda HTML, adjuntos ni secretos; la fila se borra a los 12 meses y el asunto y la copia se vacían a los 30 días (`plazos.ts`) |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
 | `recovery_codes` | códigos de recuperación de la cuenta (§4): `id`, `user_id` (cae en cascada con el usuario), `code_hash` (único; el código nunca se guarda), `created_at`, `used_at`. Generar una tanda nueva sustituye la anterior; `revocarCredencialesDeUsuario` los borra junto con los tokens y las llaves de acceso |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
@@ -1375,7 +1375,7 @@ en la actividad `plazos_purgados` si borró algo.
 | Plazo | Tabla | Conservación |
 |---|---|---|
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
-| `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
+| `correo_enviado` | `mail_log` | 12 meses; el asunto y la copia del texto se vacían a los 30 días |
 | (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
 | (sin fila propia) | `aprobaciones` | 30 días desde que se decide o caduca |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
@@ -4755,14 +4755,17 @@ seguir: repetir no duplica nada.
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
   propiedad (nunca el MX), con el aviso, e indica las direcciones que utiliza.
   Con las dos cosas se crean esos buzones y empieza `cambiar`: recibe el MX, el
-  SPF (si ya tiene uno, el que lo sustituye), los demás registros y el enlace de
-  configuración de cada buzón. Si utiliza más direcciones de las contratadas, el
+  SPF (si ya tiene uno, el que lo sustituye) y los demás registros, y crea la
+  contraseña de cada buzón. Si utiliza más direcciones de las contratadas, el
   alta pasa a `atencion` y sigue sola al cobrar las que faltan.
 - **«Solo correo»** (`tipo = 'correo'`): lo inicia la línea `mailboxes`. Igual,
   sin web y sin registros A ni CNAME.
-- **Enlaces de configuración**: llevan la contraseña, valen 14 días, se guardan
-  cifrados solo hasta terminar o cancelar el alta y solo salen en el correo al
-  cliente, nunca por la API.
+- **Contraseña de los buzones** (`altaactivar.ts`): la crea el cliente en su página
+  (`POST …/contrasena`), una sola vez por buzón. Va directa a Mailway: Skyway no la
+  guarda, no la registra y no la devuelve, y ningún correo la lleva. No se admite en
+  un buzón que ya utilizaba o que ya ha configurado. Los correos llevan un solo botón,
+  a esa página. Para cada dispositivo, `POST …/dispositivos` crea en ese momento un
+  enlace de Mailway sin contraseña, válido 24 horas.
 - **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
   estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
   partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
@@ -4782,6 +4785,10 @@ seguir: repetir no duplica nada.
   administración los descarga desde el alta (`GET
   /api/altas-web/:id/contenidos/:contenido`, auditado) y el cliente puede
   eliminarlos en el enlace o en su cuenta. Un aviso interno dice que han llegado.
+  Lo que ya envió no se le vuelve a pedir: la ficha lleva `imagenes` (las de la
+  solicitud de su presupuesto y las de sus cambios, que se descargan con la ruta de la
+  solicitud) y `contenidosDonde`, lo que anota una persona cuando llegan por correo o por
+  WhatsApp (`POST /api/altas-web/:id/contenidos-recibidos` `{ donde }`; vacío, lo quita).
   Si Skyway se detiene durante una subida, la limpieza diaria borra, pasado un
   día, los ficheros que quedaron sin apuntar.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
@@ -4856,7 +4863,7 @@ seguir: repetir no duplica nada.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
-- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
+- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 14 días de terminar el alta, a los 7 de cancelarla y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Compra de dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)

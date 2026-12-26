@@ -65,6 +65,8 @@ const settingsSchema = z
       .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional() })
       .strict()
       .optional(),
+    // Dominios .es con traslado automático aunque el general esté desactivado: uno a uno, y cada uno vale una vez.
+    transferDomains: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.es$/, 'Escribe un dominio .es, sin «www».')).max(10).optional(),
   })
   .strict();
 

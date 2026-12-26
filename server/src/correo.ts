@@ -20,6 +20,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { copiaDeCorreo } from './copiacorreo';
 import { getSmtpSettings } from './company';
 import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
@@ -212,11 +213,12 @@ function registrar(fila: {
   error: string | null;
   messageId: string | null;
   operacionHash?: string;
+  texto: string;
 }): void {
   try {
     negocioRun(
-      `INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error, message_id, operacion_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error, message_id, operacion_hash, cuerpo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `ml_${crypto.randomBytes(8).toString('hex')}`,
       Date.now(),
       fila.workspaceId,
@@ -228,6 +230,9 @@ function registrar(fila: {
       fila.error ? sinSecretos(fila.error).slice(0, 500) : null,
       fila.messageId ? fila.messageId.slice(0, 300) : null,
       fila.operacionHash ?? null,
+      // Sin copia el certificado de supresión (lo de esa persona se acaba de borrar) ni los avisos a la
+      // administración: llevan datos de quien escribe, sin cuenta con la que suprimirlos, y ya llegan a su buzón.
+      fila.texto && fila.kind !== 'legal_supresion' && fila.kind !== 'admin_notice' ? copiaDeCorreo(fila.texto) : null,
     );
   } catch {
     /* el registro nunca debe romper el envío */
@@ -283,11 +288,17 @@ export interface MailLogItem {
   error: string | null;
   /** La respuesta del servidor de correo, tal cual. */
   errorOriginal: string | null;
+  /** Hay copia del texto (`GET /api/mail/log/:id`). */
+  hasText: boolean;
 }
 
-export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'failed'; limit?: number }): MailLogItem[] {
+export function listMailLog(filter: { id?: string; workspaceId?: string; status?: 'sent' | 'failed'; limit?: number }): MailLogItem[] {
   const where: string[] = [];
   const params: unknown[] = [];
+  if (filter.id) {
+    where.push('m.id = ?');
+    params.push(filter.id);
+  }
   if (filter.workspaceId) {
     where.push('m.workspace_id = ?');
     params.push(filter.workspaceId);
@@ -308,8 +319,9 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
     transport: string;
     status: string;
     error: string | null;
+    con_texto: number;
   }>(
-    `SELECT m.id, m.ts, m.workspace_id, w.name AS workspace_name, m.kind, m.to_addr, m.subject, m.transport, m.status, m.error
+    `SELECT m.id, m.ts, m.workspace_id, w.name AS workspace_name, m.kind, m.to_addr, m.subject, m.transport, m.status, m.error, m.cuerpo IS NOT NULL AS con_texto
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`,
@@ -328,7 +340,15 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
     status: f.status,
     error: f.error && motivoDeEnvio(f.error),
     errorOriginal: f.error,
+    hasText: f.con_texto === 1,
   }));
+}
+
+/** Un envío con la copia de su texto; `text` es null si ya se ha borrado o es anterior a guardarlo. */
+export function mailLogDetail(id: string): (MailLogItem & { text: string | null }) | null {
+  const [item] = listMailLog({ id, limit: 1 });
+  if (!item) return null;
+  return { ...item, text: negocioGet<{ cuerpo: string | null }>('SELECT cuerpo FROM mail_log WHERE id = ?', id)?.cuerpo ?? null };
 }
 
 export interface FilaEnvio {
@@ -601,6 +621,7 @@ export async function enviarConClaveDeBuzon(
     status: r.ok ? 'sent' : 'failed',
     error: r.ok ? null : r.error,
     messageId: r.ok ? r.messageId : null,
+    texto: '',
   });
   return r.ok ? { ok: true } : { ok: false, error: sinSecretos(r.error), incierto: r.incierto === true };
 }
@@ -697,6 +718,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       status: r.ok ? 'sent' : 'failed',
       error: r.ok ? nota : r.error,
       messageId,
+      texto: typeof msg.text === 'string' ? msg.text : '',
       operacionHash: meta.antesDeEnviar && meta.idempotencyKey ? operacionHash(meta.idempotencyKey) : undefined,
     });
     return r.ok ? r : { ok: false, error: sinSecretos(r.error), ...(meta.antesDeEnviar && r.incierto !== undefined ? { incierto: r.incierto } : {}) };

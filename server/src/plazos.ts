@@ -8,8 +8,8 @@
  * - Registro de actividad (`audit_log`): 12 meses, interés legítimo en la
  *   seguridad. Con una alerta crítica abierta (una incidencia en curso) se
  *   conserva desde 30 días antes de que empezara.
- * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
- *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Registro de correo enviado (`mail_log`): 12 meses. El asunto y la copia del texto son contenido:
+ *   se vacían a los 30 días y la fila sigue (criterio de Legal).
  * - Correos preparados (`correos_preparados`): el texto y el PDF, 30 días; la
  *   fila, 12 meses, como el registro de correo.
  * - Acciones por aprobar (`aprobaciones`): 30 días; quién aprobó qué sigue en el
@@ -143,7 +143,7 @@ export interface ResultadoPurga {
 export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
   const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
-  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '', cuerpo = NULL WHERE ts < ? AND (subject <> '' OR cuerpo IS NOT NULL)", ahora - DIAS_ASUNTO * DIA_MS);
   const correos_preparados = purgarCorreosPreparados(haceMeses(ahora, meses('correo_enviado')), ahora);
   const aprobaciones = purgarAprobaciones(ahora);
   const captacion = negocioRun(

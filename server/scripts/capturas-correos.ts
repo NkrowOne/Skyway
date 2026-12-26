@@ -12,7 +12,8 @@
  * el correo real lo lleva incrustado por `cid:`) y `<id>.txt` con el asunto y
  * el texto plano. Con `--capturas` y Playwright instalado, además
  * `<id>-600-claro.png`, `-600-oscuro`, `-600-gmail` (su modo oscuro, que
- * invierte los colores pero no las imágenes) y lo mismo a 390 y a 320. Termina
+ * invierte los colores pero no las imágenes), `-600-android` (solo cambia lo
+ * claro) y lo mismo a 390 y a 320. Termina
  * con error si algún correo es más ancho que la pantalla.
  */
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ import { ContextoMarca, renderBrandMail } from '../src/brandmail';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { MUESTRAS as A } from './correos/muestras-a';
 import { MUESTRAS as B } from './correos/muestras-b';
-import { GMAIL_OSCURO } from './gmail-oscuro';
+import { ANDROID_OSCURO, GMAIL_OSCURO } from './gmail-oscuro';
 
 /** Datos de ejemplo del pie: en un envío real salen de los ajustes y del perfil fiscal. */
 const CONTEXTO: ContextoMarca = {
@@ -32,7 +33,7 @@ const CONTEXTO: ContextoMarca = {
   address: '[Dirección de la oficina, del perfil fiscal]',
   publicUrl: 'https://nubimio.com',
   supportEmail: 'hola@nubimio.com',
-  whatsapp: '[Número público de Ajustes → WhatsApp]',
+  whatsapp: '+34 600 000 000',
 };
 
 async function main(): Promise<void> {
@@ -68,19 +69,19 @@ async function main(): Promise<void> {
   const navegador = await chromium.launch();
   const anchos: string[] = [];
   try {
-    for (const ancho of [600, 390, 320]) {
-      for (const modo of ['claro', 'oscuro', 'gmail'] as const) {
-        const pagina = await navegador.newPage({ viewport: { width: ancho, height: 800 }, colorScheme: modo === 'oscuro' ? 'dark' : 'light', deviceScaleFactor: 1 });
-        for (const f of ficheros) {
-          await pagina.goto(`file://${f.html}`);
-          const real = Number(await pagina.evaluate('document.documentElement.scrollWidth'));
-          if (modo === 'claro' && real > ancho) anchos.push(`${f.id}: ${real} px en una pantalla de ${ancho}`);
-          if (modo === 'gmail') await pagina.evaluate(GMAIL_OSCURO);
-          await pagina.screenshot({ path: path.join(carpeta, `${f.id}-${ancho}-${modo}.png`), fullPage: true });
-        }
-        await pagina.close();
+    const pintar = async (ancho: number, modo: 'claro' | 'oscuro' | 'gmail' | 'android'): Promise<void> => {
+      const pagina = await navegador.newPage({ viewport: { width: ancho, height: 800 }, colorScheme: modo === 'oscuro' ? 'dark' : 'light', deviceScaleFactor: 1 });
+      for (const f of ficheros) {
+        await pagina.goto(`file://${f.html}`);
+        const real = Number(await pagina.evaluate('document.documentElement.scrollWidth'));
+        if (modo === 'claro' && real > ancho) anchos.push(`${f.id}: ${real} px en una pantalla de ${ancho}`);
+        if (modo === 'gmail') await pagina.evaluate(GMAIL_OSCURO);
+        if (modo === 'android') await pagina.evaluate(ANDROID_OSCURO);
+        await pagina.screenshot({ path: path.join(carpeta, `${f.id}-${ancho}-${modo}.png`), fullPage: true });
       }
-    }
+      await pagina.close();
+    };
+    for (const modo of ['claro', 'oscuro', 'gmail', 'android'] as const) await Promise.all([600, 390, 320].map((ancho) => pintar(ancho, modo)));
   } finally {
     await navegador.close();
   }

@@ -216,6 +216,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/altas-web/:id/codigo-traslado',
   'POST /api/altas-web/:id/primeros-pasos',
   'GET /api/altas-web/:id/contenidos/:contenido',
+  'POST /api/altas-web/:id/contenidos-recibidos',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.
   'GET /api/registrador/ajustes',
@@ -335,6 +336,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/workspaces/:id/mail/mailboxes/:mailboxId/activate',
   'GET /api/mail/settings',
   'GET /api/mail/log',
+  // La copia del texto va sin claves, códigos ni enlaces de acceso (`copiacorreo.ts`).
+  'GET /api/mail/log/:id',
 
   // Personas: verlas y enviarles el enlace de contraseña (nunca a un
   // administrador; el enlace viaja solo por correo). Sin altas, cambios ni bajas.
