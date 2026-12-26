@@ -61,7 +61,7 @@ import { contratosAutomaticosTick } from '../firmaautomatica';
 import { dominiosConDns } from '../altaservidores';
 import { elegirDnssec } from '../dnssec';
 import { anotarSinOfertas, estadoOfertas, retirarSinOfertas } from '../ofertas';
-import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
+import { portalAudit, portalAuth, portalClient, portalEpochVigente, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen, topesDe } from '../imagenessolicitud';
 import { CANAL_NUBI, portalRequestSummaries, createRequest } from '../requests';
 import { META_TIENDA, cambiosDeMensaje, tiendaDeCuenta } from '../gestiontienda';
@@ -784,7 +784,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     if (body.workspaceId || body.userId) {
       // Desde el Área de clientes: la pertenencia se comprueba igual que en /accounts/:ws.
       const owner = portalOwner(body.userId ?? '', body.workspaceId ?? '');
-      if (!owner) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
+      if (!owner || !portalEpochVigente(req, owner.user)) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
       userEmail = owner.user.email;
       workspaceId = owner.workspace.id;
     }
@@ -871,6 +871,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     return {
       user: { id: found.user.id, email: found.user.email, role: found.user.role },
       workspace: { id: found.workspace.id, name: found.workspace.name },
+      // La web lo guarda en su sesión y lo devuelve en `X-Portal-Epoch`.
+      epoch: found.user.session_epoch,
     };
   });
 

@@ -279,7 +279,7 @@ describe('acceso por enlace de correo', () => {
     const token = new URL(correo.enviados[0].action!.url).searchParams.get('t')!;
     const r = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' } });
+    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' }, epoch: ownerA.session_epoch });
     const otra = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(otra.status).toBe(401);
     expect(otra.json.code).toBe('invalid_token');
