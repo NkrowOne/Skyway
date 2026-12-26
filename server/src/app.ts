@@ -11,6 +11,7 @@ import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gest
 import { admitirEnvio, anotarEnvio } from './enviosgestion';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
 import { claveAgentes } from './agentesauth';
+import { claveAlojamiento } from './alojamientoauth';
 import { anotarTokenAdministrador } from './agentesrelevo';
 import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
@@ -63,6 +64,7 @@ import { webdavRoutes } from './routes/webdav';
 // Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
 import { portalRoutes } from './routes/portal';
 import { portalAdminRoutes } from './routes/portaladmin';
+import { portalControlRoutes } from './routes/portalcontrol';
 import { portalGestionRoutes } from './routes/portalgestion';
 import { cuentaRoutes } from './routes/cuenta';
 import { cuentaCorreoRoutes } from './routes/cuentacorreo';
@@ -93,9 +95,11 @@ import { listaRobinsonRoutes } from './routes/listarobinson';
 import { envioComercialRoutes } from './routes/enviocomercial';
 import { correoAgentesRoutes } from './routes/correoagentes';
 import { agentesRoutes } from './routes/agentes';
+import { alojamientoRoutes } from './routes/alojamiento';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
+import { smsRoutes } from './routes/sms';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
 import { gastosRoutes } from './routes/gastos';
@@ -109,6 +113,8 @@ import { esperaRoutes } from './routes/espera';
 import './tope';
 // Se apunta a los cobros: aviso a la administración y confirmación al cliente.
 import './pagorecibido';
+// Después de los presupuestos: quien se apunta antes a un cobro lo ve sin registrar (`pagos.ts`).
+import { aprobacionesRoutes } from './routes/aprobaciones';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
@@ -305,6 +311,15 @@ export function buildApp(): FastifyInstance {
     req.agente = key;
     req.authActor = claveAgentes.actor(key);
   });
+  // Clave de alojamiento (`skl_`, ver `alojamientoauth.ts`): la que un cliente crea
+  // para sus propias webs, con su lista cerrada aplicada aquí.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveAlojamiento.de(req) === null) return;
+    const key = claveAlojamiento.admitir(req, reply);
+    if (!key) return reply;
+    req.alojamiento = key;
+    req.authActor = claveAlojamiento.actor(key);
+  });
   // Qué rutas usa todavía un token de administrador: lo que falta por pasar a la clave.
   app.addHook('onResponse', async (req) => anotarTokenAdministrador(req));
 
@@ -472,6 +487,8 @@ export function buildApp(): FastifyInstance {
   app.register(portalAdminRoutes);
   // Gestión del cliente: IA, correo y equipo (portal y pestaña «Correo» del panel)
   app.register(portalGestionRoutes);
+  // Su alojamiento, sus dominios y sus claves de alojamiento.
+  app.register(portalControlRoutes);
   app.register(cuentaCorreoRoutes);
   app.register(skywaySsoRoutes);
   // Cuenta Nubimio: el salto al correo con la sesión del panel.
@@ -485,6 +502,7 @@ export function buildApp(): FastifyInstance {
   app.register(onboardingRoutes);
   app.register(correoRoutes);
   app.register(correosPreparadosRoutes);
+  app.register(aprobacionesRoutes);
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
@@ -513,9 +531,12 @@ export function buildApp(): FastifyInstance {
   app.register(correoAgentesRoutes);
   app.register(encargosWebRoutes);
   app.register(agentesRoutes);
+  // Las webs de una cuenta con la clave que crea su propietario (claves skl_).
+  app.register(alojamientoRoutes);
   app.register(minutosRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
+  app.register(smsRoutes);
   app.register(legalRoutes);
   // Recomendaciones entre clientes: ajustes y premios.
   app.register(recomendacionesRoutes);

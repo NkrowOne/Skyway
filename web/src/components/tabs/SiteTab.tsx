@@ -323,7 +323,7 @@ export default function SiteTab({
       >
         <span className="flex min-w-0 flex-1 items-start gap-2.5">
           {publicando ? (
-            <Loader2 size={15} className="mt-px shrink-0 animate-spin text-warn" aria-hidden />
+            <Loader2 size={15} className="mt-px shrink-0 animate-spin text-info" aria-hidden />
           ) : fallida ? (
             <TriangleAlert size={15} className="mt-px shrink-0 text-err" aria-hidden />
           ) : site.pending ? (
@@ -363,7 +363,7 @@ export default function SiteTab({
               href={`http://${domain}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs text-sub hover:border-line2 hover:text-txt"
+              className="inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs text-sub hover:border-line2 hover:text-txt"
             >
               <Globe size={12} aria-hidden /> Ver la web <ExternalLink size={11} aria-hidden />
             </a>
@@ -406,7 +406,7 @@ export default function SiteTab({
                   <button
                     onClick={() => setDir(m.path)}
                     className={cx(
-                      'max-w-[160px] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:py-2.5',
+                      'max-w-[10rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:py-2.5',
                       i === arr.length - 1 ? 'font-medium text-txt' : 'text-sub',
                     )}
                   >

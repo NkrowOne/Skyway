@@ -10,12 +10,14 @@
  * y la factura que Skyway puso en los metadatos (`invoiceId`, en la sesión y
  * en el PaymentIntent); nunca datos de la tarjeta.
  */
+import { cobroDeFactura } from './cobroprevisto';
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getStripeKeyMode } from './company';
 import { fechaCorreo } from './brandmail';
 import { claveReclamacionPerdida } from './cobroretirado';
 import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
+import { pagadaPorDomiciliacion, retirarDomiciliacionDevuelta } from './tarjetaguardada';
 
 /** Eventos de Stripe que solo avisan. */
 export const EVENTOS_AVISO_STRIPE = [
@@ -31,7 +33,7 @@ export function esEventoAvisoStripe(tipo: unknown): tipo is (typeof EVENTOS_AVIS
 }
 
 /** Importe en la unidad mínima de Stripe a texto legible (2 decimales; las monedas sin decimales son raras aquí). */
-function importe(cantidad: unknown, moneda: unknown): string {
+export function importe(cantidad: unknown, moneda: unknown): string {
   if (typeof cantidad !== 'number') return 'importe desconocido';
   const m = typeof moneda === 'string' ? moneda.toUpperCase() : '';
   const cifra = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cantidad / 100);
@@ -148,6 +150,21 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
         );
         return;
       }
+      if (factura && pagadaPorDomiciliacion(factura.id)) {
+        retirarDomiciliacionDevuelta(cobroDeFactura(factura.id)?.tarjeta_id ?? null);
+        lanzar(
+          {
+            ...comun,
+            title: 'Cobro domiciliado devuelto',
+            message: `El banco ${quien ? `de ${quien}` : 'del titular'} ha devuelto el cobro de ${importe(obj.amount, obj.currency)} ${ref}.`,
+            explanation:
+              'Un adeudo se puede devolver sin motivo durante 8 semanas y la devolución no se puede recurrir. Si el servicio se ha prestado, registra el cobro retirado en Contabilidad → Facturas: el cliente recibe un correo y tiene 7 días para pagar de otra forma.',
+            dedupeKey: abierta,
+          },
+          'stripe_dispute',
+        );
+        return;
+      }
       const limite = obj.evidence_details?.due_by;
       // Una consulta (`warning_…`) aún no retiene dinero, pero sin respuesta acaba en reclamación.
       const consulta = texto(obj.status)?.startsWith('warning_') ?? false;
@@ -157,7 +174,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: consulta ? 'Consulta del banco sobre un cobro de Stripe' : 'Reclamación de un cobro en Stripe',
           message: [
             consulta
-              ? `El banco ${quien ? `de ${quien}` : 'del titular'} ha pedido información sobre el pago de ${importe(obj.amount, obj.currency)} ${ref}.`
+              ? `El banco ${quien ? `de ${quien}` : 'del titular'} ha solicitado información sobre el pago de ${importe(obj.amount, obj.currency)} ${ref}.`
               : `${quien ?? 'El titular'} ha reclamado a su banco el pago de ${importe(obj.amount, obj.currency)} ${ref}.`,
             `Motivo: ${MOTIVOS_RECLAMACION.get(texto(obj.reason) ?? '') ?? 'sin especificar'}.`,
             ...(typeof limite === 'number' ? [`Puedes responder hasta el ${fechaCorreo(limite * 1000)}.`] : []),
@@ -183,7 +200,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: 'Transferencia por menos importe del facturado',
           message: `Ha llegado una transferencia para ${ref}, pero faltan ${importe(falta, obj.currency)} de ${importe(obj.amount, obj.currency)}.`,
           explanation:
-            'La factura sigue pendiente. Pide al cliente que transfiera el importe pendiente a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
+            'La factura sigue pendiente. Solicita al cliente que transfiera el importe pendiente a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
           dedupeKey: `stripe:incompleta:${eventId}`,
           workspaceId: factura?.workspaceId ?? cuentaDeCliente(obj.customer),
         },
@@ -227,7 +244,7 @@ export function avisoDeOtroModo(event: { id?: unknown; type?: unknown; livemode?
     severity: aviso === 'real' ? 'critical' : 'warning',
     type: 'stripe_modo_distinto',
     title: 'Aviso de Stripe de otro modo',
-    message: `Stripe ha enviado un aviso ${aviso} (${tipo}) y la clave guardada es ${clave}. No se ha registrado ningún cobro.`,
+    message: `Stripe ha enviado un aviso ${aviso} y la clave guardada es ${clave}. No se ha registrado ningún cobro.`,
     explanation: 'La clave secreta y el secreto del webhook tienen que ser del mismo modo. Revísalos en Contabilidad → Ajustes y comprueba en Stripe si hay un pago por registrar.',
     dedupeKey: `stripe:modo:${aviso}`,
   });

@@ -10,6 +10,8 @@ import { evidenciaDelPanel } from '../evidencia';
 import { audit } from '../audit';
 import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
+import { daAccesoAjeno } from '../borradosintoken';
+import { avisarSinSesion, conToken, diferencias } from '../sinsesion';
 import {
   QuoteError,
   QuoteInput,
@@ -70,6 +72,16 @@ export const quoteLineSchema = z.object({
 const pct = z.coerce.number().min(0).max(100);
 const emailOVacio = z.union([z.string().trim().toLowerCase().email('El correo electrónico no es válido.').max(200), z.literal('')]);
 
+/** https, con un dominio de verdad y sin usuario ni contraseña: el cliente la abre desde su presupuesto. */
+function esUrlPublica(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && !u.username && !u.password && /^[a-z\d-]+(\.[a-z\d-]+)*\.[a-z][a-z\d-]+$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const quoteInputSchema = z.object({
   workspaceId: z.string().trim().max(60).nullable().optional(),
   requestId: z.string().trim().max(60).nullable().optional(),
@@ -93,6 +105,8 @@ const quoteInputSchema = z.object({
   currency: z.string().trim().length(3).toUpperCase().optional(),
   // Slug de la maqueta (`maqueta-<slug>` en Skyway) que pasa a ser la web del cliente al cobrar.
   propuestaSlug: z.string().trim().max(63).regex(/^[a-z0-9-]+$/, 'Solo minúsculas, cifras y guiones.').nullable().optional(),
+  // Vista previa de la web, que se enseña al cliente con el presupuesto.
+  previewUrl: z.union([z.literal('').transform(() => null), z.string().trim().max(300).refine(esUrlPublica, 'Indica una dirección que empiece por https://.')]).nullable().optional(),
 });
 
 const settingsSchema = z.object({
@@ -113,6 +127,13 @@ const settingsSchema = z.object({
   autoQuoteUpgrades: z.boolean().optional(),
   acuseSolicitudes: z.boolean().optional(),
 });
+
+/** Ver `daAccesoAjeno`: también lo usan «Lanzar» y las solicitudes. */
+export function exigeDuenoOSesion(req: FastifyRequest, workspaceId: string | null | undefined): void {
+  if (daAccesoAjeno(req, workspaceId)) {
+    throw new QuoteError(403, 'session_required', 'Esa cuenta no tiene propietario y, al aceptar el presupuesto, su correo recibiría acceso. Exige la sesión del navegador, no un token de API.');
+  }
+}
 
 /** Errores de zod por campo (`lines.0.label` → mensaje). */
 export function zodFieldErrors(err: ZodError): Record<string, string> {
@@ -194,13 +215,16 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
 
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
+    const antes = getQuoteSettings();
     const s = saveQuoteSettings(body);
+    avisarSinSesion(req, 'Ajustes de presupuestos cambiados sin una sesión', diferencias(antes, s));
     audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades} · acuseSolicitudes=${s.acuseSolicitudes}` });
     return s;
   });
 
   app.post('/api/quotes', async (req, reply) => {
     const body = parseBody(quoteInputSchema, req.body) as QuoteInput;
+    exigeDuenoOSesion(req, body.workspaceId);
     const q = createQuote(body, actorOf(req), currentUser(req)?.id ?? null);
     audit(req, 'quote_created', { type: 'quote', id: q.id, detail: `${q.number} · ${q.customer_name}` });
     reply.code(201);
@@ -212,6 +236,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/quotes/:id', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(quoteInputSchema.partial(), req.body) as Partial<QuoteInput>;
+    if (body.workspaceId !== undefined || body.email !== undefined) exigeDuenoOSesion(req, body.workspaceId === undefined ? q.workspace_id : body.workspaceId);
     const r = updateQuote(q, body, actorOf(req));
     audit(req, 'quote_updated', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r) };
@@ -223,7 +248,8 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
       z.object({ sendEmail: z.boolean().optional(), message: textoLibre(2000).optional(), validDays: z.coerce.number().int().min(1).max(365).optional() }),
       req.body,
     );
-    const r = await sendQuote(q, body, actorOf(req));
+    exigeDuenoOSesion(req, q.workspace_id);
+    const r = await sendQuote(q, { ...body, persona: !conToken(req) }, actorOf(req));
     audit(req, 'quote_sent', { type: 'quote', id: q.id, detail: `${q.number} v${r.quote.version}${r.emailed ? ' · correo enviado' : ''}` });
     return { quote: quoteAdminView(r.quote), url: r.url, emailed: r.emailed, ...(r.emailError ? { emailError: r.emailError } : {}) };
   });
@@ -253,6 +279,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/quotes/:id/accept', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(z.object({ name: unaLinea(120).optional(), note: textoLibre(2000).optional() }), req.body);
+    exigeDuenoOSesion(req, q.workspace_id);
     const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, evidenciaDelPanel(req).ip);
     audit(req, 'quote_accepted_admin', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r.quote), account: r.account };

@@ -160,7 +160,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
   const p = perfil.data?.profile;
   const a = q.data?.automation;
   const { d, set, sucio, descartar } = useBorrador(
-    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal, buzones: a.emailOnMailboxFull } : undefined,
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal, buzones: a.emailOnMailboxFull, tarjeta: a.cardRenewal, cuota: a.monthlyAutopay, domiciliacion: a.directDebit } : undefined,
   );
   const sinCorreo = !!correo && !correo.ready;
   const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
@@ -183,6 +183,9 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
       }
       if (d.avisar !== a.emailOnOverdue) cambios.emailOnOverdue = d.avisar;
       if (d.renovacion !== a.emailOnRenewal) cambios.emailOnRenewal = d.renovacion;
+      if (d.tarjeta !== a.cardRenewal) cambios.cardRenewal = d.tarjeta;
+      if (d.cuota !== a.monthlyAutopay) cambios.monthlyAutopay = d.cuota;
+      if (d.domiciliacion !== a.directDebit) cambios.directDebit = d.domiciliacion;
       if (d.buzones !== a.emailOnMailboxFull) cambios.emailOnMailboxFull = d.buzones;
       if (Object.keys(cambios).length > 0) await api.put('/billing/automation', cambios);
       // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
@@ -233,6 +236,31 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
               >
                 Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con los servicios que se renuevan, el importe previsto
                 y el enlace al Área de clientes. El recordatorio de 30 días incluye también la web, los buzones activos y las visitas del último año. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
+              </Opcion>
+              <Opcion
+                titulo="Cobrar las renovaciones con la tarjeta guardada"
+                activa={d.tarjeta}
+                onChange={(v) => set(v ? { tarjeta: v } : { tarjeta: v, cuota: false, domiciliacion: false })}
+                desactivada={(sinCorreo || !perfil.data?.stripe.hasSecretKey) && !d.tarjeta}
+              >
+                Al pagar, el cliente puede guardar su tarjeta. Cada año recibe un correo 30 días antes del cobro, y puede eliminarla cuando quiera. Actívalo solo cuando la política de privacidad publicada
+                ya lo diga. Si el banco rechaza el cobro, el cliente paga con el enlace.
+              </Opcion>
+              <Opcion
+                titulo="Cobrar la cuota mensual automáticamente"
+                activa={d.cuota}
+                onChange={(v) => set(v ? { cuota: v } : { cuota: v, domiciliacion: false })}
+                desactivada={!d.tarjeta}
+              >
+                Si el cliente lo autoriza, cada factura mensual se cobra en su tarjeta 5 días después de enviársela. Una renovación anual o una subida de precio sin su aviso de 30 días no se cobra así.
+              </Opcion>
+              <Opcion
+                titulo="Ofrecer la domiciliación bancaria"
+                activa={d.domiciliacion}
+                onChange={(v) => set({ domiciliacion: v })}
+                desactivada={!d.cuota}
+              >
+                El cliente elige entre su tarjeta y su cuenta bancaria. Activa antes el adeudo directo SEPA en Stripe. El cobro tarda unos 6 días hábiles en confirmarse y el cliente puede devolverlo durante 8 semanas.
               </Opcion>
               <Opcion
                 titulo="Avisar de los buzones casi llenos"

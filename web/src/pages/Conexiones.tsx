@@ -21,7 +21,7 @@ function Fila({ c }: { c: Conexion }) {
           <span className="mt-0.5 block break-words text-xs leading-5 text-sub">{c.para}</span>
           {c.detalle && <span className={cx('block break-words text-xs leading-5', c.estado === 'error' ? 'text-err' : 'text-subtle')}>{c.detalle}</span>}
         </span>
-        <StatusBadge pill tone={tone} label={label} />
+        <StatusBadge tone={tone} label={label} />
         <ChevronRight size={15} className="shrink-0 text-subtle" aria-hidden />
       </Link>
     </li>
@@ -69,7 +69,7 @@ export default function ConexionesPage() {
   const ultima = ultimaComprobacion(conexiones);
 
   return (
-    <div className="mx-auto flex max-w-[780px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[48.75rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         eyebrow="Administración"
         title="Conexiones"

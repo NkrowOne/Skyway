@@ -10,7 +10,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   closeDb,
   createProject,
@@ -20,14 +20,13 @@ import {
   getMailwayLink,
   getSetting,
   initDb,
-  insertApiToken,
   insertMailwayLink,
   listAudit,
   setUserProjects,
 } from '../src/db';
 import { migrarVinculosACuentas } from '../src/mailwaycuentas';
 import type { GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { FakeClient, MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -52,10 +51,8 @@ let otra: ProjectRow;
 let ownerOtra: Record<string, string>;
 let clienteIrene = '';
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -115,15 +112,15 @@ beforeAll(async () => {
   // Dos servicios con el mismo slug en dos proyectos de la cuenta.
   svcLegal = createService(legal.id, 'Web', 'web', 'git', gitCfg());
   svcWeb = createService(web.id, 'Web', 'web', 'git', gitCfg());
-  ownerIrene = bearerFor(createUser('irene@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+  ownerIrene = sesionDe(createUser('irene@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   const member = createUser('becaria@example.com', hashPassword('contraseña1'), 'member', ws.id);
   setUserProjects(member.id, [legal.id]);
-  memberLegal = bearerFor(member);
+  memberLegal = sesionDe(member);
 
   const o = createWorkspaceRow('Otra cuenta', { modules_override: JSON.stringify(['mail', 'domains']) });
   wsOtra = { id: o.id };
   otra = createProject('Otra web', 'otra-web', null, o.id);
-  ownerOtra = bearerFor(createUser('otra@example.com', hashPassword('contraseña1'), 'owner', o.id));
+  ownerOtra = sesionDe(createUser('otra@example.com', hashPassword('contraseña1'), 'owner', o.id));
 });
 
 afterAll(async () => {
@@ -313,7 +310,7 @@ describe('vínculos de antes de compartir el cliente por cuenta', () => {
     wsMig = { id: ws.id, name: ws.name };
     viejo = createProject('Tienda vieja', 'tienda-vieja', null, ws.id);
     viejo2 = createProject('Blog viejo', 'blog-viejo', null, ws.id);
-    ownerMig = bearerFor(createUser('martinez@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    ownerMig = sesionDe(createUser('martinez@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   });
 
   it('al abrir el correo, el cliente propio pasa a ser el de la cuenta: misma referencia de cuenta, su nombre y sus datos', async () => {

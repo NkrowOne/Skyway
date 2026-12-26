@@ -146,12 +146,22 @@ export async function registrarDd(
   cred: DdCredenciales,
   i: { dominio: string; titular: DdTitular; nameServers: string[]; premium: boolean },
 ): Promise<{ referencia: string | null; expiraMs: number | null }> {
-  const t = i.titular;
   const params: Record<string, string> = {
     domain: i.dominio,
     period: '1',
     premium: i.premium ? 'true' : 'false',
     nameservers: i.nameServers.join(','),
+    ...paramsTitular(i.titular),
+  };
+  const data = await llamar(cred, 'domain/create', params);
+  const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
+  const ref = d?.domainID ?? d?.domainId ?? null;
+  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** Los datos del titular, como los piden el registro y el traslado. */
+function paramsTitular(t: DdTitular): Record<string, string> {
+  return {
     ownerContactType: t.tipo,
     ownerContactFirstName: t.nombre,
     ownerContactLastName: t.apellidos,
@@ -163,12 +173,25 @@ export async function registrarDd(
     ownerContactCity: t.ciudad,
     ownerContactState: t.provincia,
     ownerContactCountry: t.pais,
+    ...(t.tipo === 'organization' && t.organizacion ? { ownerContactOrgName: t.organizacion } : {}),
   };
-  if (t.tipo === 'organization' && t.organizacion) params.ownerContactOrgName = t.organizacion;
-  const data = await llamar(cred, 'domain/create', params);
-  const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
-  const ref = d?.domainID ?? d?.domainId ?? null;
-  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** ¿Admite Dondominio el traslado de este dominio? Solo lee. */
+export async function trasladableDd(cred: DdCredenciales, dominio: string): Promise<boolean> {
+  const data = await llamar(cred, 'domain/checkfortransfer', { domain: dominio });
+  const f = Array.isArray(data.domains) ? (data.domains as Record<string, any>[])[0] : undefined;
+  return String(f?.name ?? '').toLowerCase() === dominio && f?.transferavail === true;
+}
+
+/**
+ * Pide el traslado conservando los servidores DNS que tiene. `costeCents`: lo que
+ * dice haber cobrado, null si no lo dice.
+ */
+export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; codigo: string; titular: DdTitular }): Promise<{ costeCents: number | null; referencia: string | null }> {
+  const data = await llamar(cred, 'domain/transfer', { domain: i.dominio, nameservers: 'keepns', authcode: i.codigo, ...paramsTitular(i.titular) });
+  const ref = (Array.isArray(data.domains) ? data.domains[0] : undefined)?.domainID;
+  return { costeCents: data.billing?.total == null ? null : centimosEur(data.billing.total, data.billing.currency), referencia: ref == null ? null : String(ref) };
 }
 
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
@@ -276,6 +299,25 @@ export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): 
     if (e instanceof DdError && e.tipo === 'proveedor') return null;
     throw e;
   }
+}
+
+/**
+ * ¿Ha confirmado el titular su correo? (`domain/getinfo` con `infoType: contact`,
+ * tabla 5.27.5; consultado el 25-12-2026). Un estado que no está en esa tabla es
+ * `null`: no se le pide a nadie una confirmación que no consta.
+ */
+export type DdVerificacion = 'verified' | 'notapplicable' | 'inprocess' | 'failed';
+
+export async function verificacionTitularDd(cred: DdCredenciales, dominio: string): Promise<{ estado: DdVerificacion | null; correo: string | null }> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'contact' });
+  const titular = (data.contactOwner ?? {}) as Record<string, unknown>;
+  const estado = (['verified', 'notapplicable', 'inprocess', 'failed'] as const).find((e) => e === titular.verificationstatus) ?? null;
+  return { estado, correo: typeof titular.email === 'string' && titular.email ? titular.email : null };
+}
+
+/** Dondominio vuelve a enviar al titular su mensaje de confirmación. */
+export async function reenviarVerificacionDd(cred: DdCredenciales, dominio: string): Promise<void> {
+  await llamar(cred, 'domain/resendverificationmail', { domain: dominio });
 }
 
 /** Los DS que Dondominio tiene publicados para el dominio (`domain/getdnssec`; consultado el 23-12-2026). */

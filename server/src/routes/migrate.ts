@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertProjectManage, requireAuth } from '../auth';
+import { assertProjectManage, currentUser, requireAuth } from '../auth';
+import { conToken, exigeSesion } from '../sinsesion';
 import { audit } from '../audit';
 import {
   cancelDataMigration,
@@ -72,6 +73,8 @@ export async function migrateRoutes(app: FastifyInstance): Promise<void> {
     const found = load(id);
     if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
     if (!assertProjectManage(req, reply, found.project.id)) return reply;
+    // Escribe sobre la base en uso, y la dirección de origen lleva una contraseña que no puede quedar en «Por aprobar».
+    if (conToken(req) && currentUser(req)?.role === 'admin') return exigeSesion(reply, 'Copiar datos sobre una base en uso');
     const body = sourceSchema.parse(req.body);
     try {
       const migration = startDataMigration(found.service, found.project, body.sourceUrl);

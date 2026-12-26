@@ -29,7 +29,7 @@ import { diaMadrid } from './fechamadrid';
 import { avisarPagoRecibido, presupuestoDeFactura } from './pagorecibido';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
-import { markIssuedInvoicePaid } from './routes/billing';
+import { formaDeCobro, markIssuedInvoicePaid } from './routes/billing';
 import { pendienteDeFactura } from './saldofacturas';
 import { InvoiceRow } from './types';
 import { id, now } from './util';
@@ -271,15 +271,19 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
     else fireAlert(base);
   };
 
-  const moneda = (objetivos[0].factura?.currency ?? objetivos[0].presupuesto?.currency ?? 'EUR').toUpperCase();
-  if (m.moneda !== moneda) {
+  // Un ingreso solo puede liquidar documentos expresados en su propia moneda.
+  // Verificar el conjunto antes de sumar importes o marcar cualquier cobro.
+  const moneda = m.moneda.trim().toUpperCase();
+  const monedas = objetivos.map((o) => (o.factura?.currency ?? o.presupuesto?.currency ?? '').trim().toUpperCase());
+  if (!/^[A-Z]{3}$/.test(moneda) || monedas.some((divisa) => divisa !== moneda)) {
+    const documentos = objetivos.map((o, i) => `${o.numero} (${monedas[i] || 'sin moneda'})`).join(', ');
     alertar(
       'qonto_otra_moneda',
       'Transferencia en otra moneda',
-      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${nombres}, en ${moneda}).`,
-      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
+      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${documentos}).`,
+      'No se ha marcado nada como cobrado. Comprueba en Qonto la moneda de todos los documentos y concilia manualmente si corresponde.',
     );
-    return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+    return guardar(m, 'otra_moneda', `${moneda || 'sin moneda'} frente a ${[...new Set(monedas)].join(', ')}`, []);
   }
 
   const devueltas = objetivos.map((o) => devueltaAntesDeLeerla(o, m));
@@ -333,7 +337,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       alertar(
         'qonto_cobro_duplicado',
         'Posible cobro duplicado por transferencia',
-        `${quien} ha transferido ${recibido} para ${duplicado.numero}, que ya estaba ${duplicado.factura ? 'cobrada' : 'cobrado'}${otroIngreso ? ' con otra transferencia' : ` por «${duplicado.factura?.payment_method}»`}.`,
+        `${quien} ha transferido ${recibido} para ${duplicado.numero}, que ya estaba ${duplicado.factura ? 'cobrada' : 'cobrado'}${otroIngreso ? ' con otra transferencia' : duplicado.factura ? formaDeCobro(duplicado.factura) : ''}.`,
         `La factura no se ha tocado.${abiertos.length > 0 ? ` Sigue pendiente ${abiertos.map((o) => o.numero).join(', ')}.` : ''} Comprueba en Qonto si procede devolver este importe.`,
       );
       return guardar(m, 'duplicado', duplicado.numero, []);
@@ -365,7 +369,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       'qonto_importe_distinto',
       'Transferencia con un importe distinto del pendiente',
       `${quien} ha transferido ${recibido} con el concepto «${m.referencia}»; ${nombres} ${objetivos.length > 1 ? 'suman' : 'es de'} ${fmt(esperado, moneda)}.${partes.length > 0 ? ` Antes ya habían llegado ${fmt(yaRecibido, moneda)}.` : ''}`,
-      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, pídele la diferencia con el mismo concepto: al recibirla se marcará como cobrada. Si ha pagado de más, registra el cobro y decide la devolución. Si devuelves este ingreso completo, marca esta alerta como resuelta: dejará de contar para el pago.',
+      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, solicítale la diferencia con el mismo concepto: al recibirla se marcará como cobrada. Si ha pagado de más, registra el cobro y decide la devolución. Si devuelves este ingreso completo, marca esta alerta como resuelta: dejará de contar para el pago.',
     );
     return guardar(m, 'importe_distinto', `recibido ${m.importeCents} · pendiente ${esperado}`, claves);
   }
@@ -450,6 +454,7 @@ export interface ResumenLectura {
   leidos: number;
   cobradas: number;
   error: string | null;
+  estadoLectura: 'completa' | 'incompleta' | 'no_configurada';
 }
 
 /**
@@ -477,7 +482,7 @@ export function sincronizarQonto(): Promise<ResumenLectura> {
 async function leerUnaVez(): Promise<ResumenLectura> {
   const cred = credencialesQonto();
   const cuenta = getSetting('qontoBankAccountId');
-  if (!cred || !cuenta) return { leidos: 0, cobradas: 0, error: null };
+  if (!cred || !cuenta) return { leidos: 0, cobradas: 0, error: null, estadoLectura: 'no_configurada' };
   const cursor = Number(getSetting('qontoCursor') ?? '') || Date.now();
   try {
     const movimientos = await leerIngresos(cred, cuenta, cursor - SOLAPE_MS);
@@ -506,7 +511,7 @@ async function leerUnaVez(): Promise<ResumenLectura> {
       leidoDesdeArranque = true;
     }
     setSetting('qontoUltimoError', null);
-    return { leidos: movimientos.length, cobradas, error: null };
+    return { leidos: movimientos.length, cobradas, error: null, estadoLectura: atascado ? 'incompleta' : 'completa' };
   } catch (err) {
     const msg = err instanceof QontoError ? err.message : 'No se han podido leer los movimientos de Qonto.';
     const anterior = getSetting('qontoUltimoError');
@@ -521,7 +526,7 @@ async function leerUnaVez(): Promise<ResumenLectura> {
         dedupeKey: 'qonto:lectura',
       });
     }
-    return { leidos: 0, cobradas: 0, error: msg };
+    return { leidos: 0, cobradas: 0, error: msg, estadoLectura: 'incompleta' };
   }
 }
 

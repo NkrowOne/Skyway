@@ -54,6 +54,32 @@ export function textoDePagina(html: string): string {
   return enlaces.length ? `${texto}\n\nEnlaces: ${enlaces.join(' ')}` : texto;
 }
 
+/** El enlace a otra web se escribe detrás de su texto: en una copia impresa no se puede pulsar. */
+const RE_ENLACE_COMPLETO = /<a\b[^>]*?\shref="(https?:\/\/[^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+
+/**
+ * El documento marcado, con sus títulos, párrafos y listas, en el Markdown
+ * mínimo de `contratopdf.ts`: es la copia que se envía al cliente que lo acepta.
+ * Vacío si la página no marca el documento (una web anterior).
+ */
+export function cuerpoDePagina(html: string): string {
+  const documento = RE_DOCUMENTO.exec(html)?.[1];
+  if (documento === undefined) return '';
+  return documento
+    .replace(RE_ENLACE_COMPLETO, (_todo, url: string, dentro: string) => (dentro.includes(url.replace(/^https?:\/\//, '')) ? dentro : `${dentro} (${url})`))
+    // Las etiquetas de dentro de una frase no separan palabras: si no, quedaría «Ana .».
+    .replace(/<\/?(?:a|abbr|b|code|em|i|small|span|strong|sub|sup|time)\b[^>]*>/gi, '')
+    // Los datos de las partes, en una línea cada uno: «NIF: B12345678».
+    .replace(/<\/dt>\s*<dd\b[^>]*>/gi, ': ')
+    .replace(/<h[1-6]\b[^>]*>/gi, '\u0001## ')
+    .replace(/<li\b[^>]*>/gi, '\u0001- ')
+    .replace(/<\/(h[1-6]|p|ul|ol|li|dt|dd|tr|section|table)>|<br\s*\/?>/gi, '\u0001')
+    .split('\u0001')
+    .map(soloTexto)
+    .filter((b) => b && b !== '##' && b !== '-')
+    .reduce((salida, b) => (salida ? `${salida}${b.startsWith('- ') && /(^|\n)- [^\n]*$/.test(salida) ? '\n' : '\n\n'}${b}` : b), '');
+}
+
 export const sha256 = (texto: string): string => crypto.createHash('sha256').update(texto, 'utf8').digest('hex');
 
 /** Las huellas de lo que la página marca como documento, o null si no lo marca (una web anterior). */

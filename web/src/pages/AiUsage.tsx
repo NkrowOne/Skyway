@@ -22,7 +22,7 @@ export default function AiUsagePage() {
   const money = (c: number) => fmtMoney(c, d?.currency ?? 'EUR');
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Consumo de IA"
         actions={<DateRangeFields range={range} />}

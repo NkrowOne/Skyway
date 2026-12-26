@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { cambioDominioApi, MigracionSkyway } from '../../cambioDominio';
 import type { DeploymentStatus } from '../../types';
 import { DEPLOY_STATUS_LABEL } from '../../utils';
-import { Button, Chip, useToast } from '../ui';
+import { Button, StatusBadge, useToast } from '../ui';
 import { Bloque } from './comunes';
 
 /**
@@ -41,15 +41,13 @@ export default function ServiciosCambio({
               <span className="block text-sm font-medium text-txt">{s.nombre}</span>
               {s.error && <span className="mt-0.5 block break-words text-xs leading-5 text-err">{s.error}</span>}
             </span>
-            <Chip tone={s.estado === 'ok' ? 'ok' : s.estado === 'error' ? 'err' : 'info'} size="sm" dot pulse={s.estado === 'desplegando'}>
-              {s.estado === 'ok'
+            <StatusBadge tone={s.estado === 'ok' ? 'ok' : s.estado === 'error' ? 'err' : 'info'} size="sm" pulse={s.estado === 'desplegando'} label={s.estado === 'ok'
                 ? 'Desplegado'
                 : s.estado === 'error'
                   ? 'Error'
                   : s.despliegue
                     ? (DEPLOY_STATUS_LABEL[s.despliegue.estado as DeploymentStatus] ?? 'Desplegando')
-                    : 'Desplegando'}
-            </Chip>
+                    : 'Desplegando'} />
             {s.estado === 'error' && (
               <Button
                 variant="secondary"

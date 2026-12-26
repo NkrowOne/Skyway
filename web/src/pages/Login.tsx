@@ -46,7 +46,7 @@ export default function Login() {
     } catch (err) {
       // Cancelar el diálogo del navegador no es un error que mostrar.
       if ((err as DOMException)?.name !== 'NotAllowedError') {
-        fail(err instanceof ApiError ? err.message : 'No se ha podido utilizar la passkey');
+        fail(err instanceof ApiError ? err.message : 'No se ha podido utilizar la llave de acceso');
       }
     } finally {
       setPkLoading(false);
@@ -76,7 +76,7 @@ export default function Login() {
     <div
       className="relative flex min-h-full items-start justify-center overflow-y-auto px-6 py-8 sm:items-center"
     >
-      <div className="panel-in relative w-full max-w-[400px]">
+      <div className="panel-in relative w-full max-w-[25rem]">
         {/* Firma de Nubimio sobre la noche, fuera de la tarjeta: es lo primero que se lee. */}
         <div className="mb-7 flex justify-center text-txt">
           <Marca alto={30} />
@@ -96,7 +96,7 @@ export default function Login() {
           </div>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Field label="Correo electrónico">
-              {/* autocomplete webauthn: el teclado del móvil ofrece la passkey guardada al tocar el campo. */}
+              {/* autocomplete webauthn: el teclado del móvil ofrece la llave de acceso guardada al tocar el campo. */}
               <input
                 className="input"
                 type="email"
@@ -161,7 +161,7 @@ export default function Login() {
                 <span className="h-px flex-1 bg-line" />
               </div>
               <Button variant="secondary" size="lg" loading={pkLoading} onClick={passkey} className="w-full">
-                <Fingerprint size={16} /> Iniciar sesión con passkey
+                <Fingerprint size={16} /> Usar llave de acceso
               </Button>
             </>
           )}

@@ -115,7 +115,7 @@ export default function PlansPage() {
   );
 
   return (
-    <div className="mx-auto max-w-[1000px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[62.5rem] px-4 py-7 sm:px-6 sm:py-10">
       <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
         <ArrowLeft size={13} /> Cuentas y clientes
       </Link>
@@ -130,7 +130,7 @@ export default function PlansPage() {
       </div>
 
       {plans.isLoading && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4" aria-busy>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4" aria-busy>
           {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="card p-5">
               <Skeleton className="h-4 w-32" />
@@ -161,7 +161,7 @@ export default function PlansPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
         {list.map((p) => (
           <div key={p.id} className={cx('card p-5', p.archived && 'opacity-60')}>
             <div className="flex items-start justify-between gap-2">

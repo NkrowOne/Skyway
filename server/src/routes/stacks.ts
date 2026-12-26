@@ -11,6 +11,7 @@ import {
   createService,
   getProject,
   serviceSlugExists,
+  nombreDockerOcupado,
   setEnv,
   transaction,
 } from '../db';
@@ -83,7 +84,7 @@ const createSchema = z.object({
 function uniquePrefix(projectId: string, base: string, keys: string[]): string {
   let prefix = base;
   let n = 2;
-  while (keys.some((k) => serviceSlugExists(projectId, `${prefix}-${k}`))) {
+  while (keys.some((k) => serviceSlugExists(projectId, `${prefix}-${k}`) || nombreDockerOcupado(projectId, `${prefix}-${k}`))) {
     prefix = `${base}-${n++}`;
   }
   return prefix;

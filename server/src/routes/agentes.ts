@@ -15,7 +15,7 @@ import {
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
 import { actividad, estadoDeConexiones, resultadosCaptacion, visitasPropias } from '../agentesempresa';
-import { ensayoPropio, enviosParaAgentes, erroresDeServicio, esProyectoPropio, exigirSinBaja, minutosParaAgentes, pendientesParaAgentes, vistaCorreoPreparado } from '../agentesoperacion';
+import { ensayoPropio, enviosParaAgentes, erroresDeServicio, exigirSinBaja, minutosParaAgentes, pendientesParaAgentes, vistaCorreoPreparado } from '../agentesoperacion';
 import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, RedesError, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
@@ -39,6 +39,7 @@ import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
 import { CorreoPreparadoError, estadoCorreoPreparado } from '../correospreparados';
 import { corteDeCuenta } from '../cortado';
+import { esProyectoPropio } from '../cuentapropia';
 import {
   createService,
   deploymentSummary,
@@ -264,7 +265,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
      */
     const limiteCopias = rateLimit({ max: 12, windowMs: DIA_MS, key: () => 'agentes', code: 'rate_limited', message: 'Los agentes ya han pedido hoy las copias que se admiten.' });
     scope.post('/api/agentes/copias', async (req, reply) => {
-      const { accion } = z.object({ accion: z.enum(['copia', 'comprobar', 'ensayo']) }).strict('La petición solo lleva «accion».').parse(req.body ?? {});
+      const { accion } = z.object({ accion: z.enum(['copia', 'comprobar', 'ensayo']) }).strict('La petición solo admite «accion».').parse(req.body ?? {});
       const peticion = accion === 'ensayo' ? ensayoPropio() : { accion };
       if (!(await dentroDelLimite(req, reply, limiteCopias))) return reply;
       return pedirCopias(req, reply, peticion, claveAgentes.actor(req.agente!));
@@ -388,7 +389,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
             // Con «www», la pareja sería el propio dominio de la clave.
             .refine((s) => s !== 'www', '«www» no se admite como subdominio.'),
         })
-        .strict('Una web nueva solo lleva nombre y subdominio.')
+        .strict('Una web nueva solo admite nombre y subdominio.')
         .parse(req.body);
       if (listServices(project.id).some((s) => s.name === body.nombre)) {
         return reply.code(409).send({ error: 'Ya hay una web con ese nombre en el proyecto.', code: 'nombre_ocupado' });
@@ -497,7 +498,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         minutos: z.number().int().min(1).max(480),
         referencia: z.string().regex(/^[A-Za-z0-9_-]{8,80}$/, 'La referencia es el código del trabajo: letras, cifras y guiones.'),
       })
-      .strict('Una anotación no lleva texto: solo concepto, minutos, motivo, dia y referencia.');
+      .strict('Una anotación no admite texto: solo concepto, minutos, motivo, dia y referencia.');
     scope.post('/api/agentes/cuentas/:id/minutos', async (req, reply) => {
       const b = minutosDeAgente.parse(req.body);
       const cuenta = cuentaDe(req, reply);

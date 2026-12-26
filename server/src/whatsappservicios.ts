@@ -62,7 +62,6 @@ export const SERVICIOS_CHAT: readonly ServicioChat[] = [
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'cliente' },
   { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'cliente' },
   { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'cliente' },
-  { clave: 'bono', titulo: 'Bono de 5 horas', descripcion: 'Horas de cambios en tu web, válidas durante 6 meses', alta: 'bono-de-5-horas', para: 'cliente' },
 ];
 
 export interface ServicioOfrecido {

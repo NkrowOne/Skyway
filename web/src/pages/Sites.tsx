@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, BellRing, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
+import { ArrowUpRight, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { ModuleChip, moduleKind } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
@@ -11,12 +11,11 @@ import {
   avisoReinicio,
   cx,
   DEPLOY_STATUS_LABEL,
+  DEPLOY_STATUS_TONE,
   EMPTY_LIST,
+  isActiveDeploy,
   RespuestaParada,
   serviceStatus,
-  STATE_LABEL,
-  STATE_PULSE,
-  STATE_TONE,
   timeAgo,
 } from '../utils';
 
@@ -50,16 +49,7 @@ const SiteCard = memo(function SiteCard({
   const navigate = useNavigate();
   const scheme = tls ? 'https' : 'http';
   const isRunning = site.state === 'running' || site.state === 'restarting';
-  // El color lo lleva un punto indicador, no toda la línea (coherente con la
-  // píldora de despliegues): un fallo marca en rojo solo el punto.
-  const deployDot =
-    site.lastDeploy?.status === 'failed'
-      ? 'bg-err'
-      : site.lastDeploy?.status === 'success'
-        ? 'bg-ok'
-        : site.lastDeploy
-          ? 'bg-warn'
-          : 'bg-subtle';
+  const estado = serviceStatus(site.state, { exitCode: site.exitCode, stoppedAt: site.stoppedAt });
 
   // Sin card-hover: la tarjeta entera no es pulsable —solo el logo, el nombre
   // y los dominios—, y encenderla al pasar prometía un clic que no existe.
@@ -82,9 +72,12 @@ const SiteCard = memo(function SiteCard({
             >
               <span className="truncate text-sm font-semibold">{site.name}</span>
               {site.alerts > 0 && (
-                <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>
-                  {site.alerts}
-                </Chip>
+                <StatusBadge
+                  size="sm"
+                  tone="err"
+                  title={site.alerts === 1 ? '1 alerta abierta' : `${site.alerts} alertas abiertas`}
+                  label={<><span className="tnum">{site.alerts}</span> {site.alerts === 1 ? 'alerta' : 'alertas'}</>}
+                />
               )}
             </button>
             {/* El proyecto es un enlace propio: un salto directo a su canvas. */}
@@ -101,10 +94,10 @@ const SiteCard = memo(function SiteCard({
             </Link>
           </div>
         </div>
-        <StatusBadge tone={STATE_TONE[site.state]} label={STATE_LABEL[site.state]} pulse={STATE_PULSE[site.state]} replicas={site.replicas} />
+        <StatusBadge tone={estado.tone} label={estado.label} pulse={estado.pulse} title={estado.detail} replicas={site.replicas} />
       </div>
 
-      <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex min-h-[1.625rem] flex-wrap items-center gap-1.5">
         {site.domains.length === 0 && site.hostPort === null && (
           <span className="text-xs text-subtle">Sin dominio. Puedes añadirlo en los ajustes del servicio</span>
         )}
@@ -138,12 +131,19 @@ const SiteCard = memo(function SiteCard({
 
       <div className="mt-auto flex items-center justify-between gap-2 pt-3">
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-sub">
-          <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', deployDot)} />
-          <span className="truncate">
-            {site.lastDeploy
-              ? `${DEPLOY_STATUS_LABEL[site.lastDeploy.status]} ${timeAgo(site.lastDeploy.created_at)}`
-              : 'Sin despliegues'}
-          </span>
+          {site.lastDeploy ? (
+            <>
+              <StatusBadge
+                size="sm"
+                tone={DEPLOY_STATUS_TONE[site.lastDeploy.status]}
+                label={DEPLOY_STATUS_LABEL[site.lastDeploy.status]}
+                pulse={isActiveDeploy(site.lastDeploy.status)}
+              />
+              <span className="truncate">{timeAgo(site.lastDeploy.created_at)}</span>
+            </>
+          ) : (
+            <StatusBadge size="sm" tone="neutral" label="Sin despliegues" />
+          )}
         </span>
         {/* De lo inocuo a lo que cambia cosas: abrir, reiniciar, desplegar. */}
         <div className="flex shrink-0 items-center gap-1">
@@ -250,7 +250,7 @@ export default function SitesPage() {
      * La entrada no trae si la parada fue manual, así que todo exited/dead
      * cuenta como problema (mejor un falso positivo que esconder una caída).
      */
-    const problema = (s: WebsiteEntry) => (s.state === 'restarting' || serviceStatus(s.state).kind === 'down' ? 0 : 1);
+    const problema = (s: WebsiteEntry) => (s.state === 'restarting' || serviceStatus(s.state, s).kind === 'down' ? 0 : 1);
     return [...list].sort((a, b) => problema(a) - problema(b));
   }, [all, text, onlyDomains]);
 
@@ -258,10 +258,10 @@ export default function SitesPage() {
   const online = all.filter((s) => s.state === 'running').length;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-9">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[30px]">
+          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[1.875rem]">
             <Globe size={22} className="text-acc-soft" /> Sitios web
           </h1>
           <p className="mt-1.5 text-sm text-sub">Sitios web y servicios accesibles desde fuera del servidor.</p>
@@ -271,7 +271,7 @@ export default function SitesPage() {
           <div className="relative w-full sm:w-auto">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
-              className="input h-9 w-full pl-8 sm:w-56 sm:text-xs"
+              className="input w-full pl-8 sm:w-56"
               placeholder="Buscar servicio, dominio o proyecto"
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -297,24 +297,20 @@ export default function SitesPage() {
       {/* Los números como chips, igual que en Proyectos: se leen de un vistazo y no alargan la descripción. */}
       {sites.data && all.length > 0 && (
         <div className="-mt-2 mb-6 flex flex-wrap items-center gap-1.5">
-          <Chip dot tone={online === all.length ? 'ok' : 'warn'}>
-            <span className="tnum font-semibold text-txt">{online}</span> en línea
-          </Chip>
+          <StatusBadge tone={online === all.length ? 'ok' : 'warn'} label={<><span className="tnum font-semibold text-txt">{online}</span> en línea</>} />
           <Chip icon={<Globe size={11} aria-hidden />}>
             <span className="tnum font-semibold text-txt">{withDomain}</span> con dominio
           </Chip>
           {!sites.data.tls && withDomain > 0 && (
             <Link to="/settings#dominios-tls" title="Configurar el correo electrónico de Let's Encrypt en Ajustes">
-              <Chip tone="warn" icon={<Unlock size={11} aria-hidden />}>
-                TLS sin configurar
-              </Chip>
+              <StatusBadge tone="warn" label="TLS sin configurar" />
             </Link>
           )}
         </div>
       )}
 
       {sites.isLoading && (
-        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-36 rounded-xl" />
           ))}
@@ -354,7 +350,7 @@ export default function SitesPage() {
         <p className="card px-4 py-10 text-center text-xs text-subtle">Ningún servicio coincide con el filtro.</p>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
         {filtered.map((s) => (
           <SiteCard
             key={s.id}

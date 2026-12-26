@@ -23,9 +23,10 @@
  */
 import crypto from 'crypto';
 import { z } from 'zod';
-import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
+import { AltaError, AltaRow, comoLaVeElCliente, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { pedirAmpliacion } from './ampliaciones';
 import { auditSystem } from './audit';
+import { fireAlert } from './alerts';
 import { avisarTransferencia } from './avisotransferencia';
 import { DECLARACION_CAMBIO, registrarDeclaracion } from './declaracioncambio';
 import { portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
@@ -45,6 +46,8 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
+  resolveAlertsByDedupe,
+  transaction,
 } from './db';
 import { documentosDeCliente } from './documentos';
 import { contratoPorFirmar } from './legal';
@@ -212,8 +215,11 @@ export function vistaNumero(n: NumeroRow) {
 export function quitarNumero(workspaceId: string, numeroId: string): NumeroRow | null {
   const n = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE id = ? AND workspace_id = ?', numeroId, workspaceId);
   if (!n) return null;
-  negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
-  negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+  transaction(() => {
+    negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+    cancelarSalidasNumero(n.wa_id, true);
+  });
   return n;
 }
 
@@ -237,17 +243,22 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   const actual = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
   if (actual?.workspace_id === ws.id) return true;
   if (numerosDeCuenta(ws.id).length >= MAX_NUMEROS_POR_CUENTA) return false;
-  if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
-  negocioRun(
-    'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    newId('wan'),
-    ws.id,
-    waId,
-    metodo,
-    ahora,
-    ahora,
-  );
-  negocioRun('UPDATE whatsapp_conversations SET workspace_id = ?, updated_at = ? WHERE wa_id = ?', ws.id, ahora, waId);
+  transaction(() => {
+    if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
+    negocioRun(
+      'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      newId('wan'),
+      ws.id,
+      waId,
+      metodo,
+      ahora,
+      ahora,
+    );
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = ?, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', ws.id, ahora, waId);
+    // Una nueva vinculación necesita su propio consentimiento; las respuestas
+    // pendientes de una cuenta anterior tampoco deben pasar a la nueva.
+    cancelarSalidasNumero(waId, !!actual, ahora);
+  });
   auditSystem('whatsapp_numero_vinculado', `${ws.client_code ?? ws.id} · ${telefonoEnmascarado(waId)} · ${metodo}`, { type: 'workspace', id: ws.id });
   const correo = correoDeCuenta(ws);
   if (correo) {
@@ -255,6 +266,8 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
       to: correo,
       subject: 'Número vinculado a tu cuenta para WhatsApp',
       heading: 'Número vinculado para WhatsApp',
+      label: 'Seguridad',
+      preheader: 'Aviso de seguridad: se ha vinculado un número a tu cuenta.',
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
         `Se ha vinculado el número ${telefonoEnmascarado(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
@@ -311,6 +324,8 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     to: correo,
     subject: 'Código de verificación de WhatsApp',
     heading: 'Código de verificación de WhatsApp',
+    label: 'Seguridad',
+    preheader: 'El código caduca en 10 minutos.',
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
     sinFirma: true,
@@ -500,9 +515,30 @@ export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()
   });
 }
 
-export function cambiarAvisos(waId: string, activar: boolean, ahora = Date.now()): void {
-  const { conv } = asegurarConversacion(waId, ahora);
-  negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, updated_at = ? WHERE id = ?', activar ? 1 : 0, ahora, conv.id);
+export function avisosDelNumero(waId: string): boolean {
+  return !!negocioGet(
+    'SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id WHERE c.wa_id = ? AND c.avisos_whatsapp = 1',
+    waId,
+  );
+}
+
+export function cambiarAvisos(waId: string, activar: boolean, ahora = Date.now(), firmadoAt = ahora): void {
+  if (activar) {
+    const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
+    if (!numero || !cuentaDeNumero(waId) || bloqueadoHasta('verificacion', waId, ahora)) {
+      throw new WhatsappError(403, 'no_verificado', 'Vincula tu número a una cuenta antes de activar los avisos.');
+    }
+    // Meta marca segundos: un botón que precede a la vinculación no concede
+    // consentimiento para el nuevo titular.
+    if (firmadoAt < Math.floor(numero.verified_at / 1000) * 1000) {
+      throw new WhatsappError(403, 'consentimiento_antiguo', 'Vuelve a elegir si quieres recibir avisos.');
+    }
+  }
+  transaction(() => {
+    const { conv } = asegurarConversacion(waId, ahora);
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, updated_at = ? WHERE id = ?', activar ? 1 : 0, ahora, conv.id);
+    if (!activar) cancelarSalidasNumero(waId, false, ahora);
+  });
 }
 
 // ---------- ficha común ----------
@@ -587,6 +623,7 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
   const altas = listAltas({ workspaceId: ws.id })
     .filter((a) => a.estado !== 'cancelada')
     .slice(0, 10)
+    .map(comoLaVeElCliente)
     .map((a) => {
       const puedeElegir = a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio;
       return {
@@ -691,7 +728,7 @@ const direccion = z
     return resto.length === 0 && parteLocal.safeParse(local).success && dominioTexto.safeParse(dominio).success;
   }, 'La dirección no es válida.');
 
-/** Un cambio pedido por el cliente: texto normal, con saltos de línea y sin caracteres de control. */
+/** Un cambio solicitado por el cliente: texto normal, con saltos de línea y sin caracteres de control. */
 const textoCambio = z
   .string()
   .trim()
@@ -770,7 +807,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       return `¿Te envío el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
     }
     case 'elegir_dominio': {
-      const a = altaDeCuenta(ws, String(params.altaId));
+      const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       const opcion = opcionesDe(a).find((o) => o.dominio === params.dominio);
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
@@ -779,7 +816,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
         : `¿Elegimos ${opcion.dominio} para tu web y tu correo? El dominio quedará registrado a tu nombre.`;
     }
     case 'dominio_propio': {
-      const a = altaDeCuenta(ws, String(params.altaId));
+      const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
       return `¿Usamos ${String(params.dominio)}, el dominio que ya tienes? Después te explicaremos qué registros DNS debes configurar.`;
     }
@@ -870,7 +907,7 @@ function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
   const oferta = ofertaBuzonAdicional(ws.id, accountCurrency(ws));
   const faltan = Math.max(1, creados - contratados + 1);
   // Sin un buzón adicional a la venta para esta cuenta, o con los que admite su plan, lo resuelve una persona.
-  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, pídelo en el Área de clientes, en «Ayuda».';
+  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, solicítalo en el Área de clientes, en «Ayuda».';
   const precio = `${euros(oferta.product.price_cents)} al año`;
   const iva = oferta.product.tax_exempt ? '' : ', más IVA';
   return faltan === 1
@@ -959,6 +996,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         ...urls,
         emitirBorrador: false,
         soloTarjeta: true,
+        guardar: null,
         alRegistrar: (accion, detail) =>
           auditSystem(accion === 'caducado' ? 'whatsapp_enlace_pago_caducado' : 'whatsapp_enlace_pago', `${inv.number ?? inv.id} · ${detail}`, { type: 'invoice', id: inv.id }),
       });
@@ -989,7 +1027,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: `Hemos registrado tu elección: ${alta.dominio ?? String(p.dominio)}. No cambies todavía el correo del dominio. Sigue en orden los pasos de esta página:`, ...(url ? { url, boton: 'Ver los pasos' } : {}) };
+      return { resultado: 'hecho', texto: `Hemos registrado tu elección: ${alta.dominio ?? String(p.dominio)}. Sigue en orden los pasos de esta página:`, ...(url ? { url, boton: 'Ver los pasos' } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1096,6 +1134,34 @@ interface SalidaRow {
   estado: string;
   intentos: number;
   wamid: string | null;
+  error: string | null;
+  envio_id: string | null;
+  numero_id_envio: string | null;
+}
+
+const SALIDA_INCIERTA = 'confirmacion_pendiente';
+const ALERTA_SALIDA_INCIERTA = 'whatsapp:salida_sin_confirmar';
+
+export function salidasSinConfirmar(): number {
+  return negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_salida WHERE estado = 'fallido' AND error = ?", SALIDA_INCIERTA)?.n ?? 0;
+}
+
+function avisarSalidasInciertas(): void {
+  if (!salidasSinConfirmar()) { resolveAlertsByDedupe(ALERTA_SALIDA_INCIERTA); return; }
+  fireAlert({ severity: 'warning', type: 'whatsapp_envio_incierto', title: 'WhatsApp: envíos sin confirmación',
+    message: 'No se ha podido confirmar si Meta aceptó uno o más envíos. No se volverán a enviar automáticamente.',
+    explanation: 'Revisa la bandeja y el estado del proveedor antes de volver a enviar un mensaje.', dedupeKey: ALERTA_SALIDA_INCIERTA, quiet: true });
+}
+
+const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
+
+/** El bot no puede retirar una petición que ya mandó a Meta, pero no se vuelve a ofrecer. */
+function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
+  negocioRun(
+    `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
+      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo = 'aviso_cliente' OR (? = 1 AND tipo = 'respuesta'))`,
+    SALIDA_CANCELADA, ahora, waId, incluirRespuestas ? 1 : 0,
+  );
 }
 
 /** Fuera de la ventana de 24 h, Meta solo admite una plantilla aprobada. */
@@ -1103,24 +1169,48 @@ const VENTANA_MS = DIA;
 const LEASE_MS = 2 * MIN;
 const MAX_INTENTOS_SALIDA = 3;
 
-/** Mensajes que tocan, reservados unos minutos para que dos lecturas no los envíen dos veces. */
-export function tomarSalida(limite: number, ahora = Date.now()) {
+/** Una reserva perdida no demuestra que el mensaje no saliera. Persiste
+ * la incertidumbre aunque el bot se reinicie; jamás vuelve a la cola. */
+function caducarReservasSalida(ahora: number): void {
+  const n = transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE estado = 'enviando' AND enviando_hasta < ?", SALIDA_INCIERTA, ahora, ahora));
+  if (n > 0) avisarSalidasInciertas();
+}
+
+/** Mensajes que tocan, reservados una sola vez por intento. */
+export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 = false) {
+  caducarReservasSalida(ahora);
+  const ajustes = leerAjustesWhatsapp();
+  if (!ajustes.activo) return [];
+  // Antes de reservar, no solo al encolar: se protege también cualquier
+  // aviso que espera una ventana horaria o un reintento.
+  negocioRun(
+    `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
+      WHERE estado = 'pendiente'
+        AND ((tipo = 'aviso_admin' AND wa_id <> ?)
+          OR (tipo = 'aviso_cliente' AND NOT EXISTS (
+            SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id
+             WHERE c.wa_id = whatsapp_salida.wa_id AND c.avisos_whatsapp = 1
+          )))`,
+    SALIDA_CANCELADA, ahora, ajustes.adminNumber,
+  );
   const filas = negocioAll<SalidaRow>(
     `SELECT * FROM whatsapp_salida
-      WHERE (estado = 'pendiente' AND no_antes_de <= ?) OR (estado = 'enviando' AND enviando_hasta < ?)
+      WHERE estado = 'pendiente' AND no_antes_de <= ?
       ORDER BY no_antes_de, created_at LIMIT ?`,
-    ahora,
     ahora,
     limite,
   );
   const mensajes = [];
   for (const f of filas) {
-    if (negocioRun("UPDATE whatsapp_salida SET estado = 'enviando', enviando_hasta = ?, updated_at = ? WHERE id = ? AND estado = ?", ahora + LEASE_MS, ahora, f.id, f.estado) !== 1) continue;
+    const envioId = confirmacionV2 ? crypto.randomUUID() : null;
+    const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', f.wa_id);
+    if (transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'enviando', envio_id = ?, numero_id_envio = ?, enviando_hasta = ?, updated_at = ? WHERE id = ? AND estado = 'pendiente'", envioId, numero?.id ?? null, ahora + LEASE_MS, ahora, f.id)) !== 1) continue;
     const conv = conversacionDe(f.wa_id);
     const enVentana = !!conv?.last_inbound_at && ahora - conv.last_inbound_at < VENTANA_MS;
     const botones = f.botones ? (JSON.parse(f.botones) as Boton[]) : undefined;
     mensajes.push({
       id: f.id,
+      ...(envioId ? { envioId } : {}),
       waId: f.wa_id,
       texto: f.texto,
       ...(botones?.length ? { botones } : {}),
@@ -1130,27 +1220,56 @@ export function tomarSalida(limite: number, ahora = Date.now()) {
   return mensajes;
 }
 
-/** El bot dice cómo fue el envío. Uno fallido se reintenta hasta 3 veces. */
-export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido'; wamid?: string; error?: string }, ahora = Date.now()): boolean {
+/**
+ * El resultado pertenece a la reserva, no a otra lectura. Un éxito repetido
+ * con el mismo identificador es idempotente. Solo un rechazo explícito en
+ * el contrato nuevo autoriza otro intento; no se presume que un fallo de
+ * comunicación o de un bot anterior signifique que Meta no aceptó.
+ */
+export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'incierto'; envioId?: string; wamid?: string; error?: string }, ahora = Date.now()): boolean {
+  caducarReservasSalida(ahora);
   const f = negocioGet<SalidaRow>('SELECT * FROM whatsapp_salida WHERE id = ?', id);
-  if (!f || f.estado === 'enviado') return false;
+  if (!f || (r.envioId ?? null) !== f.envio_id) return false;
+  if (f.estado === 'enviado') return r.estado === 'enviado' && !!r.wamid && r.wamid === f.wamid;
+  if (f.error === SALIDA_CANCELADA && r.estado !== 'enviado') return true;
+  if (f.error === SALIDA_INCIERTA && r.estado !== 'enviado') return true;
   if (r.estado === 'enviado') {
-    negocioRun("UPDATE whatsapp_salida SET estado = 'enviado', wamid = ?, error = NULL, updated_at = ? WHERE id = ?", r.wamid ?? null, ahora, id);
-    const { conv } = asegurarConversacion(f.wa_id, ahora);
-    const autor = f.tipo === 'respuesta' ? 'persona' : 'sistema';
-    anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid ?? null, cita_wamid: null }, ahora);
+    // Solo una reserva activa o un resultado terminal cuya confirmación
+    // pudiera haber quedado pendiente; nunca una salida sin reservar.
+    if (!r.wamid || !['enviando', 'fallido'].includes(f.estado)) return false;
+    if (f.estado === 'fallido' && (!f.envio_id || ![SALIDA_CANCELADA, SALIDA_INCIERTA].includes(f.error ?? ''))) return false;
+    if (negocioGet('SELECT 1 FROM whatsapp_salida WHERE wamid = ? AND id <> ?', r.wamid, id)) return false;
+    transaction(() => {
+      negocioRun("UPDATE whatsapp_salida SET estado = 'enviado', wamid = ?, error = NULL, enviando_hasta = NULL, updated_at = ? WHERE id = ?", r.wamid, ahora, id);
+      const numero = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', f.wa_id);
+      // Si cambió el titular, no se atribuye el mensaje tardío a su nueva cuenta.
+      if ((numero?.id ?? null) === f.numero_id_envio && (f.tipo !== 'aviso_admin' || esNumeroAdmin(f.wa_id))) {
+        const { conv } = asegurarConversacion(f.wa_id, ahora);
+        const autor = f.tipo === 'respuesta' ? 'persona' : 'sistema';
+        anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid!, cita_wamid: null }, ahora);
+      }
+    });
+    if (f.error === SALIDA_INCIERTA) avisarSalidasInciertas();
+    return true;
+  }
+  // Una confirmación de rechazo duplicada no suma otro intento; una reserva
+  // nueva tiene otro identificador y rechaza el resultado anterior.
+  if (f.estado !== 'enviando') return f.estado === 'pendiente' || f.estado === 'fallido';
+  if (r.estado === 'incierto' || !f.envio_id || r.error !== 'rechazo_meta') {
+    transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE id = ?", SALIDA_INCIERTA, ahora, id));
+    avisarSalidasInciertas();
     return true;
   }
   const intentos = f.intentos + 1;
-  negocioRun(
+  transaction(() => negocioRun(
     'UPDATE whatsapp_salida SET estado = ?, intentos = ?, error = ?, enviando_hasta = NULL, no_antes_de = ?, updated_at = ? WHERE id = ?',
     intentos >= MAX_INTENTOS_SALIDA ? 'fallido' : 'pendiente',
     intentos,
-    (r.error ?? '').slice(0, 300),
+    'rechazo_meta',
     ahora + intentos * 5 * MIN,
     ahora,
     id,
-  );
+  ));
   return true;
 }
 
@@ -1297,6 +1416,9 @@ export function vistaConversacion(c: ConversacionRow) {
     estado: c.estado,
     motivo: c.motivo,
     avisosWhatsapp: c.avisos_whatsapp === 1,
+    salidasSinConfirmar: negocioGet<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM whatsapp_salida WHERE wa_id = ? AND estado = 'fallido' AND error = ?", c.wa_id, SALIDA_INCIERTA,
+    )?.n ?? 0,
     cuenta: ws ? { id: ws.id, codigo: ws.client_code ?? '', nombre: ws.name } : null,
     ultimoMensaje: c.last_message_at,
     ultimoDelCliente: c.last_inbound_at,
@@ -1394,6 +1516,7 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
   tickEnCurso = true;
   try {
     purgarWhatsapp(ahora);
+    caducarReservasSalida(ahora);
     const ajustes = leerAjustesWhatsapp();
     if (!ajustes.activo) return;
     // Alta atascada: pasó a «atención» (14 días sin elegir dominio o sin DNS). Una vez por alta.

@@ -11,6 +11,7 @@
  * Un tipo sin plantilla solo admite subir el PDF. Un tipo nuevo es una línea en
  * `TIPOS_DOCUMENTO`.
  */
+import { TEXTO_CAMBIOS } from './condicionesrenovacion';
 
 export interface TipoDocumento {
   id: string;
@@ -38,10 +39,10 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true, prueba: 'contrato' },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true, prueba: 'contrato' },
   { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true, prueba: 'contrato' },
-  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com muestre su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
-  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true, prueba: 'contrato' },
-  { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
+  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente causa baja y renuncia a la copia de sus datos.', seFirma: true, prueba: 'contrato' },
+  { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al suprimir los datos de un cliente.', seFirma: false },
   { id: 'pago', titulo: 'Factura o justificante de pago', ayuda: 'Facturas y justificantes que no están en Facturación. Se conservan 6 años.', seFirma: false, prueba: 'pago' },
   { id: 'proveedor', titulo: 'Contrato con un proveedor', ayuda: 'Contratos de Nubimio con quien nos presta un servicio.', seFirma: false, interno: true },
   { id: 'proveedor_datos', titulo: 'Acuerdo de protección de datos con un proveedor', ayuda: 'El que exige el artículo 28 del RGPD a quien trata datos por encargo de Nubimio.', seFirma: false, interno: true },
@@ -200,7 +201,7 @@ Si Nubimio trata los datos para fines propios o infringe este contrato, será co
   },
   {
     tipo: 'medida',
-    version: '1.0',
+    version: '1.2',
     clase: 'estas condiciones',
     entrada: 'Estas condiciones se aplican al presupuesto {{presupuesto}} y forman parte de él.',
     campos: [{ id: 'presupuesto', rotulo: 'Número del presupuesto', tipo: 'texto' }],
@@ -214,11 +215,11 @@ Los importes no incluyen el IVA, que se añade al tipo vigente. El presupuesto e
 
 ## 3. Forma de pago
 
-El alta se paga en dos mitades: el 50 % al aceptar este presupuesto y el 50 % al publicar la web. Las cuotas empiezan el día de la publicación. Puede pagar con tarjeta o por transferencia, con el enlace de pago que recibirá. El trabajo empieza una vez recibido el primer pago.
+El alta se paga en dos mitades: el 50 % al aceptar este presupuesto y el 50 % al publicar la web. Las cuotas empiezan el día de la publicación. Puede pagar con tarjeta o por transferencia, con el enlace de pago que recibirá. El trabajo comienza una vez recibido el primer pago.
 
 ## 4. Fases
 
-Primero le enseñamos una maqueta de la portada y de la pantalla principal para su visto bueno. Después construimos la web en una dirección de prueba, que usted revisa antes de publicarla. Le pediremos los textos, las fotos y los datos que solo usted tiene; los plazos estimados cuentan desde que los recibimos.
+Primero le enseñamos una maqueta de la portada y de la pantalla principal para su visto bueno. Después construimos la web en una dirección de prueba, que usted revisa antes de publicarla. Le pediremos los textos, las fotografías y los datos que solo usted tiene; los plazos estimados cuentan desde que los recibimos.
 
 ## 5. Revisión y entrega
 
@@ -226,11 +227,15 @@ Durante la revisión puede pedir los ajustes que encajen con lo presupuestado. U
 
 ## 6. Cuota y cambios
 
-La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el tiempo de cambios al mes de su plan. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el soporte. Los cambios de contenido se contratan aparte. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+
+## 6 bis. Cambios de precio y de condiciones
+
+${TEXTO_CAMBIOS}
 
 ## 7. Contenidos
 
-Usted garantiza que tiene derecho a usar los textos, las fotos, los logotipos y los datos que nos entrega, y responde de ellos frente a terceros. Las imágenes que aporte Nubimio son propias o con licencia de uso.
+Usted garantiza que tiene derecho a usar los textos, las fotografías, los logotipos y los datos que nos entrega, y responde de ellos frente a terceros. Las imágenes que aporte Nubimio son propias o con licencia de uso.
 
 ## 8. Propiedad
 
@@ -250,7 +255,7 @@ Si el presupuesto lo incluye, el asistente se presenta como tal, ofrece hablar c
 
 ## 12. Servicios de terceros
 
-Las funciones que dependen de servicios ajenos (por ejemplo, Google Calendar o WhatsApp) se rigen también por las condiciones de esos servicios, y dejan de funcionar si el tercero las cambia o las retira; en ese caso le proponemos una alternativa.
+Las funciones que dependen de servicios ajenos (por ejemplo, Google Calendar o WhatsApp) se rigen también por las condiciones de esos servicios, y dejan de funcionar si el tercero las modifica o las retira; en ese caso le proponemos una alternativa.
 
 ## 13. Responsabilidad
 
@@ -270,7 +275,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'anexo_medida',
-    version: '1.1',
+    version: '1.2',
     clase: 'este anexo',
     subtitulo: 'Anexo al contrato de protección de datos',
     entrada: '',
@@ -315,7 +320,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **11.** El asistente informa sobre los servicios, los horarios y las citas. No da diagnósticos, no valora síntomas ni urgencias, no da consejo médico, jurídico ni de otro tipo profesional y no toma decisiones sobre las personas. Ante una urgencia, indica que se llame al 112.
 
-**12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no hagan falta para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
+**12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no sean necesarios para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
 
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
   },

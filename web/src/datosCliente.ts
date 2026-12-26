@@ -224,7 +224,7 @@ export function efectosDelFin(e: EstadoDatos, dia: string | null, ahora = Date.n
     descargaTrasElFin(e, fecha, ahora),
     e.finContrato !== null ? '' : 'Se cancelan el plan y todas las cuotas, y el cliente recibe un correo con estas fechas.',
     ...(e.pagadoHasta !== null && (dia ?? diaMadrid(ahora)) < e.pagadoHasta
-      ? [`El cliente tiene pagado hasta el ${fmtDate(Date.parse(`${e.pagadoHasta}T12:00:00Z`))}. Termina antes solo si lo ha pedido por escrito.`]
+      ? [`El cliente tiene pagado hasta el ${fmtDate(Date.parse(`${e.pagadoHasta}T12:00:00Z`))}. Termina antes solo si lo ha solicitado por escrito.`]
       : []),
     ...e.anualidades.map((a) => textoAnualidad(a, dia ?? diaMadrid(ahora))),
   ].filter(Boolean);
@@ -241,7 +241,7 @@ function textoAnualidad(a: Anualidad, dia: string): string {
   if (despues) return '';
   // El servicio llega hasta el final de ese día.
   const dias = Math.round((Date.parse(`${dia}T23:59:59Z`) - a.venceAt) / DIA) - DIAS_TRASLADO;
-  if (dias <= 0) return `La cuota anual «${a.nombre}» ${vence}. No se factura, porque la baja se ha pedido antes.`;
+  if (dias <= 0) return `La cuota anual «${a.nombre}» ${vence}. No se factura, porque la baja se ha solicitado antes.`;
   return `La cuota anual «${a.nombre}» ${vence}. No se factura otro año: tras ${DIAS_TRASLADO} días sin coste, el cliente paga ${dias === 1 ? '1 día' : `${dias} días`}, ${fmtMoney(Math.round((a.anualCents * dias) / 365))} + IVA.`;
 }
 
@@ -253,7 +253,7 @@ export const diaMadrid = (ms = Date.now()): string => new Intl.DateTimeFormat('s
 
 /** Qué vuelve al anular el fin. */
 export function efectosDeAnular(e: EstadoDatos): string[] {
-  const solo = 'Anula el fin solo si el cliente lo ha pedido o si la fecha se puso por error.';
+  const solo = 'Anula el fin solo si el cliente lo ha solicitado o si la fecha se puso por error.';
   if (e.finPrevisto !== null) return [solo, 'El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.', ...e.anualidades.filter((a) => a.venceAt <= Date.now() && !a.dominio).map((a) => `La cuota anual «${a.nombre}», que venció el ${fmtDate(a.venceAt)}, se factura completa.`)];
   const vuelve = [...(e.servicios.web ? ['la web'] : []), ...(e.servicios.correo ? ['el acceso al correo'] : [])];
   const verbo = vuelve.length > 1 ? 'se restablecen' : 'se restablece';

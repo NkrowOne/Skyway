@@ -46,6 +46,7 @@ for (const salida of [servidor.stdout, servidor.stderr]) salida.on('data', (d) =
 const RUTAS = [...readFileSync(join(RAIZ, 'web/src/App.tsx'), 'utf8').matchAll(/<Route path="(\/[^":*]*)"/g)].map((m) => m[1]);
 if (RUTAS.length < 15) throw new Error('No se han encontrado las rutas en web/src/App.tsx.');
 const presupuestos = [];
+const aprobaciones = [];
 
 const CLAVE = 'prueba-de-pantallas-1';
 const ADMIN = { email: 'administracion@pantallas.test' };
@@ -130,10 +131,12 @@ try {
     });
     await api('POST', `/api/quotes/${quote.id}/send`, { sendEmail: false });
     presupuestos.push(`/quotes/${quote.id}/edit`);
+    const { id } = await api('POST', '/api/aprobaciones', { accion: 'documento_legal', datos: { documento: 'encargo', version: `1.${aprobaciones.length}`, url: `https://${c.web}.test/legal/encargo` }, nota: `Lo pide ${c.contacto}: https://${c.web}.test/documentacion` });
+    aprobaciones.push(`/approvals?id=${id}`);
   }
 
   const { fallos, vistas, menus } = await recorrer(base, [
-    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, '/whatsapp?ver=ajustes', ...presupuestos] },
+    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, '/whatsapp?ver=ajustes', ...presupuestos, ...aprobaciones] },
     ...CLIENTES.map((c) => ({ nombre: c.web, entrar: entrarPor('/api/auth/login', { email: c.correo, password: CLAVE }), inicio: RUTAS })),
     { nombre: 'sin sesión', entrar: async () => undefined, inicio: ['/login', '/acceso', '/crear-contrasena'] },
   ], { omitir: /^\/(api|gw|webhooks)\// });

@@ -159,7 +159,7 @@ function CrearAliasModal({ workspaceId, correo, onClose, onCreated }: { workspac
         </p>
         <Field label="Destinos" hint={`Una dirección por línea, hasta ${MAX_DESTINOS}. Pueden ser buzones de la cuenta o direcciones externas.`} error={tocado ? errDestinos : null}>
           <textarea
-            className="input min-h-[96px] py-2 font-mono text-sm"
+            className="input min-h-[6rem] py-2 font-mono text-sm"
             value={destinos}
             onChange={(e) => setDestinos(e.target.value)}
             placeholder={correo.mailboxes[0]?.email ?? 'ana@empresa.com'}

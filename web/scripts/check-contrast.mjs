@@ -107,6 +107,7 @@ for (const fondo of ['papel', 'blanco', 'pozo']) {
 }
 medir('Skyway Web', claro, 'blanco', 'boton', 4.5, 'texto del botón principal');
 medir('Skyway Web', claro, 'blanco', 'boton-encima', 4.5, 'botón principal al pasar');
+for (const fondo of ['bg', 'surface']) medir('panel', noche, 'ficha', fondo, 3, 'raya de la ficha (componente)');
 medir('Skyway Web', claro, 'borde-campo', 'blanco', 3, 'borde de campo (componente)');
 medir('Skyway Web', claro, 'borde-campo', 'papel', 3, 'borde de campo (componente)');
 medir('Skyway Web', claro, 'tinta', 'papel', 3, 'anillo de foco');

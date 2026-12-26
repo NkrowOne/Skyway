@@ -20,7 +20,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { deshacerFin, terminarContrato } from '../src/fincontrato';
-import { alCambiarCantidad, buzonesContratados, buzonesContratadosTick, cuentasConBuzonesPorRevisar, ofertaBuzonAdicional, olvidarRevisionContratados } from '../src/buzonescontratados';
+import { alCambiarCantidad, asegurarClienteCorreo, buzonesContratados, buzonesContratadosTick, cuentasConBuzonesPorRevisar, ofertaBuzonAdicional, olvidarRevisionContratados } from '../src/buzonescontratados';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { olvidarCorreoCuenta } from '../src/cuentacorreo';
 import { aniversario } from '../src/cuotaanual';
@@ -187,6 +187,7 @@ beforeEach(() => {
   mw.down = false;
   mw.fallarContratados = false;
   mw.contratadosSoportado = true;
+  mw.contratadosEnAltaSoportado = false;
   resetMailwayCaches();
   smtp.enviados.length = 0;
   saveQuoteSettings({ autoQuoteUpgrades: false });
@@ -533,6 +534,81 @@ describe('buzón adicional', () => {
     ponerBuzon(c, 'demas');
     olvidarCorreoCuenta();
     await expect(pedirBuzon()).rejects.toMatchObject({ message: expect.stringMatching(/contrata 2 más por 6,00\s€ al año cada uno, más IVA\. Puedes pedirlos/) });
+  });
+});
+
+describe('alta idempotente del cliente con sus buzones contratados', () => {
+  const cuentaSinCliente = () => {
+    const c = cuentaConCorreo();
+    mw.clients = mw.clients.filter((x) => x.id !== c.clientId);
+    mw.domains = mw.domains.filter((x) => x.clientId !== c.clientId);
+    return c;
+  };
+  const alta = (c: Cuenta) => asegurarClienteCorreo(c.ws.id, { name: c.ws.name, planId: 'pln_5' });
+
+  it('el nuevo contrato lleva el límite exacto al crear, sin PATCH posterior', async () => {
+    mw.contratadosEnAltaSoportado = true;
+    const c = cuentaSinCliente();
+    cuota(c, prod.soloCorreo, 2);
+    const antes = mw.calls.length;
+    const r = await alta(c);
+    expect(r.created).toBe(true);
+    expect(r.client.buzonesContratados).toBe(2);
+    expect(mw.calls.slice(antes).find((x) => x.path === '/api/integrations/clients/ensure')?.body).toMatchObject({ buzonesContratados: 2, planId: 'pln_5' });
+    expect(mw.calls.slice(antes).filter((x) => x.method === 'PATCH')).toHaveLength(0);
+    const otra = await alta(c);
+    expect(otra.created).toBe(false);
+    expect(otra.client.id).toBe(r.client.id);
+    expect(mw.clients.filter((x) => x.externalRef === workspaceExternalRef(c.ws.id))).toHaveLength(1);
+  });
+
+  it('con un Mailway anterior que admite PATCH, reconcilia el límite antes de seguir', async () => {
+    const c = cuentaSinCliente();
+    cuota(c, prod.soloCorreo, 2);
+    const inicio = mw.calls.length;
+    const r = await alta(c);
+    const peticiones = mw.calls.slice(inicio);
+    expect(peticiones.find((x) => x.path === '/api/integrations/clients/ensure')?.body).not.toHaveProperty('buzonesContratados');
+    expect(peticiones.find((x) => x.path === `/api/clients/${r.client.id}` && x.method === 'PATCH')?.body).toEqual({ buzonesContratados: 2 });
+    expect(r.client.buzonesContratados).toBe(2);
+  });
+
+  it('un cliente existente conserva la idempotencia de ensure y se corrige un límite anterior', async () => {
+    mw.contratadosEnAltaSoportado = true;
+    const c = cuentaConCorreo();
+    cuota(c, prod.soloCorreo, 2);
+    cliente(c).buzonesContratados = 1;
+    const r = await alta(c);
+    expect(r.created).toBe(false);
+    expect(r.client.id).toBe(c.clientId);
+    expect(cliente(c).buzonesContratados).toBe(2);
+    // Ni aunque la base local ya diga 2: una copia antigua de Mailway se reconcilia.
+    cliente(c).buzonesContratados = 1;
+    mw.fallarContratados = true;
+    await expect(alta(c)).rejects.toMatchObject({ status: 502 });
+    mw.fallarContratados = false;
+    await alta(c);
+    expect(cliente(c).buzonesContratados).toBe(2);
+  });
+
+  it('si no se admite el límite o el plan no cabe, no confirma un alta gestionada', async () => {
+    const c = cuentaSinCliente();
+    cuota(c, prod.soloCorreo, 6);
+    await expect(alta(c)).rejects.toThrow('no permite todos los buzones');
+    expect(mw.clients.some((x) => x.externalRef === workspaceExternalRef(c.ws.id))).toBe(false);
+    mw.contratadosSoportado = false;
+    resetMailwayCaches();
+    await expect(alta(c)).rejects.toThrow('actualizar Mailway');
+    expect(mw.clients.some((x) => x.externalRef === workspaceExternalRef(c.ws.id))).toBe(false);
+  });
+
+  it('una cuenta sin cuotas de buzones no envía ni impone el límite', async () => {
+    mw.contratadosEnAltaSoportado = true;
+    const c = cuentaSinCliente();
+    const antes = mw.calls.length;
+    const r = await alta(c);
+    expect(r.created).toBe(true);
+    expect(mw.calls.slice(antes).find((x) => x.path === '/api/integrations/clients/ensure')?.body).not.toHaveProperty('buzonesContratados');
   });
 });
 

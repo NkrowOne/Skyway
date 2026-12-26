@@ -556,7 +556,7 @@ describe('S2 · el detalle de la cuenta trae su servidor, solo a la administraci
 describe('S3 · la actividad de la cuenta habla en español', () => {
   it('credenciales revocadas, ajustes de IA, rol del equipo y actor de los presupuestos', async () => {
     const { ws, member } = cuenta('S3');
-    expect((await call('PUT', `/api/workspaces/${ws.id}/ai/settings`, adminBearer, { enabled: true, budgetCentsMonth: 2000 })).status).toBe(200);
+    expect((await call('PUT', `/api/workspaces/${ws.id}/ai/settings`, adminCookie, { enabled: true, budgetCentsMonth: 2000 })).status).toBe(200);
     expect((await call('POST', `/api/workspaces/${ws.id}/members`, adminCookie, { email: 'nuevo@s3.test', password: 'secreto123', role: 'member' })).status).toBe(201);
     insertAudit({ actor: 'admin@test.local', action: 'user_credentials_revoked', target_type: 'user', target_id: member.id, detail: `${member.email}: 1 tokens y 0 llaves de acceso`, ip: null });
     const q = await call('POST', '/api/quotes', adminCookie, { workspaceId: ws.id, customerName: 'S3 SL', title: 'Servicios', email: 's3@cuenta.test' });

@@ -7,10 +7,10 @@ import { CabeceraLista, ColumnaOrden, descargar } from '../listas';
 import { Button, Chip, Menu, MenuItem, StatusBadge } from '../ui';
 import { AccionesFactura } from './AccionesFactura';
 import { admiteCobroRetirado } from './CobroRetirado';
-import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento } from './contabilidad';
+import { ESTADO_LABEL, ESTADO_TONE, FacturaContable, METODO_LABEL, clienteDe, estadoFactura, fechaDe, textoVencimiento, venceEnBreve } from './contabilidad';
 
 /** Columnas de la lista en escritorio; la cabecera y cada fila usan la misma rejilla. */
-const REJILLA_FACTURAS = 'lg:grid-cols-[minmax(0,1fr)_140px_172px_116px_164px_68px] lg:gap-x-4';
+const REJILLA_FACTURAS = 'lg:grid-cols-[minmax(0,1fr)_8.75rem_10.75rem_7.25rem_10.25rem_4.25rem] lg:gap-x-4';
 
 /**
  * Cabecera de columnas: solo en escritorio, donde la fila es una rejilla. Con
@@ -69,7 +69,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
   };
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-1 py-2.5 pl-4 pr-2 lg:min-h-[60px] lg:items-center lg:px-4 lg:py-2', REJILLA_FACTURAS)}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 gap-y-1 py-2.5 pl-4 pr-2 lg:min-h-[3.75rem] lg:items-center lg:px-4 lg:py-2', REJILLA_FACTURAS)}>
       <div className="min-w-0 max-lg:order-1">
         {cuenta ? (
           <Link to={cuenta} className="block truncate text-base font-medium text-txt underline-offset-2 hover:underline" title={`Abrir la cuenta de ${cliente}`}>
@@ -100,7 +100,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
       </div>
 
       <div className="flex min-w-0 flex-col items-start max-lg:order-5 max-lg:justify-self-end">
-        <StatusBadge tone={ESTADO_TONE[estado]} label={ESTADO_LABEL[estado]} />
+        <StatusBadge tone={estado === 'issued' && venceEnBreve(inv.effective_due_at) ? 'warn' : ESTADO_TONE[estado]} label={ESTADO_LABEL[estado]} />
         {detalle && <p className={cx('text-xs max-lg:hidden', estado === 'overdue' ? 'text-sub' : 'text-subtle')}>{detalle}</p>}
       </div>
 
@@ -139,7 +139,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
           >
             <MoreHorizontal size={16} />
           </button>
-          <Menu open={menu} onClose={() => setMenu(false)} className="w-[230px]">
+          <Menu open={menu} onClose={() => setMenu(false)} className="w-[14.375rem]">
             {inv.status === 'draft' && (
               <MenuItem icon={<FileCheck size={14} />} onClick={elegir(() => acciones.emitir(inv))} className="max-sm:py-2.5 lg:hidden">
                 Emitir

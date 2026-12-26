@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { sesionCompletada } from '../tarjetaguardada';
 import { auditSystem } from '../audit';
 import { noteAutoDeployBaseline } from '../autodeploy';
 import {
@@ -287,7 +288,10 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
       // la sesión. En AMBOS exigimos payment_status === 'paid': la sesión puede
       // cerrarse («complete») sin que el cobro esté aún liquidado. La
       // conciliación es la misma que usa el enlace de pago (`conciliarCobroStripe`).
-      if (ref && (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded')) {
+      if (ref && session.mode === 'setup') {
+        // El cliente ha guardado una tarjeta sin pagar nada: aquí no hay ninguna factura.
+        if (event?.type === 'checkout.session.completed') sesionCompletada(ref.id);
+      } else if (ref && (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded')) {
         if (session?.payment_status === 'paid') {
           conciliarCobroStripe({ ...ref, amount_total: session.amount_total ?? null, currency: session.currency ?? null });
         } else if (event.type === 'checkout.session.completed') {

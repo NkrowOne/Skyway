@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
+import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { requireAdmin, requireSession } from '../auth';
 import { getWorkspace } from '../db';
 import {
@@ -56,14 +57,18 @@ export async function serverRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.patch('/api/servers/:id', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+  app.patch('/api/servers/:id', { preHandler: [requireAdmin, sesionOToken] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = patchSchema.safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: 'Revisa los datos del servidor.', code: 'validation' });
+    // La dirección y la clave deciden con quién habla Skyway: con un token, solo el nombre.
+    if (conToken(req) && Object.keys(body.data).some((k) => k !== 'name')) return exigeSesion(reply, 'Cambiar algo más que el nombre');
+    const antes = getServer(id)?.name;
     try {
       const row = updateServer(id, body.data);
       // Solo los nombres de los campos: nunca el token.
       audit(req, 'server_updated', { type: 'server', id, detail: Object.keys(body.data).join(', ') });
+      avisarSinSesion(req, 'Nombre de un servidor cambiado', diferencias({ nombre: antes }, { nombre: row.name }));
       return { server: serverView(row) };
     } catch (err) {
       return fail(reply, err);

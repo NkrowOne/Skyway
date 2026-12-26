@@ -1,17 +1,25 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { borrarEnviosViejos } from './verificacionmovil';
+import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
+import { cicloIaTick } from './aiciclo';
+import { serviciosSustitutosTick } from './aisustitutos';
 import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { avisosRenovacionTick } from './avisorenovacion';
+import { cobrosTarjetaTick } from './cobrotarjeta';
+import { tarjetasTick } from './tarjetaguardada';
 import { conexionesTick } from './conexiones';
 import { sincronizarQonto } from './transferencias';
-import { repasarPagosStripe } from './routes/billing';
+import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billing';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
+import { COPIAS_POR_DEFECTO } from './borradosintoken';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
@@ -26,11 +34,13 @@ import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { enOtroServidor } from './enotroservidor';
 import { siActivo } from './esperavigia';
+import { abrirEncargosPendientes } from './encargosagentes';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
 import { avisosTick } from './avisoseguro';
 import { solicitudesTick } from './requests';
+import { presupuestosCorreoTick } from './presupuestocorreo';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
 import { rebotesTick } from './captacionrebotes';
@@ -42,9 +52,11 @@ import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { saldoDondominioTick } from './registrador';
+import { trasladosEntradaTick } from './trasladoentrada';
 import { cortesImpagoTick } from './corteimpago';
 import { finesDeContratoTick } from './fincontrato';
 import { dnssecTick } from './dnssec';
+import { verificacionTitularTick } from './verificaciontitular';
 import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
@@ -52,10 +64,11 @@ import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sys
 import { copiaZonasTick } from './dnsservidor';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
+import { registroScheduler, TICK_SCHEDULER_MS, type ResultadoScheduler } from './schedulerregistro';
 import { vigilarDominiosTick } from './vigiladominios';
 import { vigilarWebsTick } from './vigilaweb';
 
-const TICK_MS = 10 * 60_000;
+const TICK_MS = TICK_SCHEDULER_MS;
 /** Hora local a partir de la cual se ejecutan los backups programados. */
 const RUN_AFTER_HOUR = 4;
 const SYSTEM_BACKUP_DEDUPE = 'system:backup';
@@ -81,29 +94,31 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-export async function systemBackupTick(now: Date): Promise<void> {
+export async function systemBackupTick(now: Date): Promise<ResultadoScheduler> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
   if (!isDue('daily', newestTs, now)) {
     // La copia que deja cada actualización (`scripts/skyway`) vale por la del día. Sin aplicar
     // aquí la retención, con una actualización diaria no se aplicaba nunca y se acumulaban todas.
     pruneSystemBackups(undefined, undefined, now);
-    return;
+    return { estado: 'skipped', motivo: 'not_due' };
   }
   try {
     const entry = await createSystemBackup();
     pruneSystemBackups();
     auditSystem('system_backup_created', `${entry.file} (programado diario)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
+    return { estado: 'success' };
   } catch (err: any) {
     fireAlert({
       severity: 'warning',
       type: 'system_backup_failed',
-      title: 'Backup del panel fallido',
-      message: `El backup diario de la base de datos de Skyway falló: ${(err?.message || err).toString().slice(0, 300)}`,
+      title: 'Copia de seguridad del panel fallida',
+      message: `No se ha podido crear la copia diaria de la base de datos de Skyway: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copias de seguridad del panel.',
+        'Sin ella, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. La causa habitual es el disco lleno. Puedes repetirla en Ajustes → Copias de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
+    return { estado: 'failed', error: 'failure' };
   }
 }
 
@@ -111,17 +126,34 @@ export async function systemBackupTick(now: Date): Promise<void> {
  * Lo cobrado, antes que nada que reclame, cancele o corte: si el servidor ha
  * estado parado, el cliente pudo pagar mientras tanto.
  */
-export async function leerCobros(): Promise<void> {
-  await withDeadline(Promise.allSettled([sincronizarQonto(), repasarPagosStripe()]), COBROS_DEADLINE_MS, 'La lectura de los cobros no ha terminado a tiempo');
+// El resultado pertenece a la llamada observada. Un marcador global puede
+// avanzar por una pasada concurrente, y no demuestra el éxito de esta lectura.
+function resultadoLectura(estado: 'completa' | 'incompleta' | 'no_configurada'): ResultadoScheduler {
+  if (estado === 'no_configurada') return { estado: 'skipped', motivo: 'not_configured' };
+  return estado === 'completa' ? { estado: 'success' } : { estado: 'failed', error: 'incomplete' };
+}
+
+async function qontoConRegistro(): Promise<ResultadoScheduler> {
+  return resultadoLectura((await sincronizarQonto()).estadoLectura);
+}
+
+async function stripeConRegistro(): Promise<ResultadoScheduler> {
+  return resultadoLectura((await repasarPagosStripeConEstado()).estadoLectura);
+}
+
+export async function leerCobros(observar = false): Promise<void> {
+  const lecturas = observar
+    ? [registroScheduler.ejecutar('qonto', qontoConRegistro), registroScheduler.ejecutar('stripe', stripeConRegistro)]
+    : [sincronizarQonto(), repasarPagosStripe()];
+  // Mantiene el plazo y la regla de impago anteriores: no cancela ni vuelve
+  // a iniciar un trabajo que siga en curso tras vencer el plazo.
+  await withDeadline(Promise.allSettled(lecturas), COBROS_DEADLINE_MS, 'La lectura de los cobros no ha terminado a tiempo');
 }
 
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
-  try {
-    await systemBackupTick(nowDate);
-  } catch {
-    /* nunca debe tumbar el tick de los backups de servicios */
-  }
+  borrarEnviosViejos(nowDate.getTime());
+  await registroScheduler.ejecutar('copia_panel', () => systemBackupTick(nowDate));
   try {
     // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
     cerrarMeses(nowDate.getTime());
@@ -129,27 +161,34 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
   }
   try {
-    await leerCobros();
+    await leerCobros(true);
   } catch (err: any) {
     log.warn(err?.message || String(err));
   }
   // Contratos que terminan hoy: antes de facturar, para no cobrar una cuota que
   // vence al día siguiente. Los avisos salen en segundo plano; nunca lanza.
   void finesDeContratoTick(nowDate.getTime());
-  try {
-    // Facturación automática del ciclo + corte por impago (no dependen de Docker).
+  // La evaluación inicia también algunos trabajos en segundo plano: el retorno
+  // no prueba que cada operación comercial se haya completado.
+  await registroScheduler.ejecutar('facturacion', () => {
     billingAutomationTick(nowDate);
-  } catch {
-    /* aislado: un fallo de facturación no debe tumbar el resto del tick */
-  }
-  try {
-    // Copias externas que se atrasan o fallan: solo lee los ficheros que deja el
-    // host (no depende de Docker), y precisamente cuando algo va mal en el
-    // servidor es cuando más importa enterarse.
-    comprobarCopiasExternas(nowDate);
-  } catch (err: any) {
-    log.warn(`Copias externas: ${err?.message || err}`);
-  }
+    return { estado: 'checked' };
+  });
+  // Renovaciones con la tarjeta guardada: leer las tarjetas nuevas, avisar 30 días antes y cobrar
+  // lo avisado. Sin esperarlas (hablan con Stripe y con el correo) y nunca lanzan ni se solapan.
+  void tarjetasTick()
+    .catch(() => undefined)
+    .then(() => avisosRenovacionTick())
+    .then(() => cobrosTarjetaTick())
+    .catch(() => undefined);
+  // La vigilancia comprueba los ficheros; sus propias alertas siguen diciendo
+  // si las copias externas están fallando, no el resultado de esta lectura.
+  await registroScheduler.ejecutar('copias_externas', () => {
+    const estado = comprobarCopiasExternas(nowDate);
+    if (estado === 'skipped') return { estado: 'skipped', motivo: 'not_configured' };
+    if (estado === 'failed') return { estado: 'failed', error: 'incomplete' };
+    return { estado: 'success' };
+  });
   try {
     // Tarifa de los proveedores de IA al día (una vez al día): el margen se calcula sobre el
     // coste real, no sobre el que había cuando se configuró el gateway.
@@ -157,6 +196,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* la sincronización de precios es best-effort: sin red, se reintenta en el próximo tick */
   }
+  // Vigilancia de ciclo de vida por proveedor, sin bloquear el resto ni generar contenido.
+  void cicloIaTick(nowDate.getTime());
+  // Los servicios que nombran un modelo retirado, de uno en uno (`aisustitutos.ts`).
+  void serviciosSustitutosTick(nowDate.getTime()).catch((err) => log.warn(`Cambio de modelo de IA: ${err?.message || err}`));
   try {
     // Presupuestos y solicitudes: caduca los vencidos y manda un único
     // recordatorio unos días antes (no dependen de Docker).
@@ -167,11 +210,20 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  try {
+    // Cada web a medida aceptada abre su encargo, sin esperar a que nadie lo dé de alta.
+    abrirEncargosPendientes();
+  } catch (err: any) {
+    log.warn(`Encargos web pendientes: ${err?.message || err}`);
+  }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());
+  void presupuestosCorreoTick();
   // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
   void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
+  // «Tu solicitud está resuelta», al cliente. Sin esperarla y nunca lanza.
+  void cierresTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
@@ -183,7 +235,11 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
-  void altasTick(nowDate.getTime());
+  void registroScheduler.ejecutar('alta_web', async () => {
+    await altasTick(nowDate.getTime());
+    // La rutina mantiene las incidencias de cada alta: su retorno no certifica el alta.
+    return { estado: 'checked' };
+  });
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
@@ -206,8 +262,12 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // Dominios que traen los clientes: añadir a su cuenta los que ya han llegado, cada 30 minutos. Sin esperarla y nunca lanza ni se solapa.
+  void trasladosEntradaTick(nowDate.getTime());
   // DNSSEC de los dominios de clientes: activar, desactivar y comprobar. Sin esperarla y nunca lanza ni se solapa.
   void dnssecTick(nowDate.getTime());
+  // Correo del titular de cada dominio sin confirmar: aviso al cliente antes de que el registrador lo suspenda. Sin esperarla y nunca lanza ni se solapa.
+  void verificacionTitularTick(nowDate.getTime());
   // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
   void avisosBuzonTick(nowDate.getTime());
   // Buzones contratados: lo que paga cada cuenta y lo que aplica Mailway, cada 10 minutos. Sin esperarla y nunca lanza ni se solapa.
@@ -275,7 +335,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
         auditSystem('backup_created', `${service.name}: ${entry.file} (programado ${schedule})`);
         resolveServiceAlerts(service.id, 'backup_failed', false);
 
-        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : 7;
+        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : COPIAS_POR_DEFECTO;
         const current = listBackups(service.id);
         for (const old of current.slice(retention)) {
           deleteBackup(service.id, old.file);
@@ -285,10 +345,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
           severity: 'warning',
           type: 'backup_failed',
           serviceId: service.id,
-          title: `Backup programado fallido: ${service.name}`,
-          message: `El backup ${schedule === 'daily' ? 'diario' : 'semanal'} de "${service.name}" (${project.name}) falló: ${(err?.message || err).toString().slice(0, 300)}`,
+          title: `Copia de seguridad fallida: ${service.name}`,
+          message: `No se ha podido crear la copia ${schedule === 'daily' ? 'diaria' : 'semanal'} de «${service.name}», del proyecto «${project.name}»: ${(err?.message || err).toString().slice(0, 300)}`,
           explanation:
-            'Se reintentará en el próximo ciclo (cada 10 min). Causas habituales: la base de datos no está en ejecución o el disco está lleno. Puedes crear una copia manual desde la pestaña «Backups» para ver el error completo.',
+            'Se vuelve a intentar cada 10 minutos. Las causas habituales son la base de datos parada o el disco lleno. Puedes crear una copia manual en la pestaña «Backups» del servicio.',
           dedupe: true,
         });
       }
@@ -297,18 +357,30 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
 }
 
 let interval: NodeJS.Timeout | null = null;
+let vigilanciaRegistro: NodeJS.Timeout | null = null;
 let tickRunning = false;
 
 export function startScheduler(log: { warn: (msg: string) => void }): void {
   if (interval) return;
+  registroScheduler.inicializar();
+  // Distinto temporizador: aunque tickRunning siga ocupado, se ven sus atrasos.
+  vigilanciaRegistro = setInterval(() => registroScheduler.comprobar(), 60_000);
+  vigilanciaRegistro.unref();
   interval = setInterval(() => {
     // Sin solape: un backup grande puede tardar más que el intervalo, y el
     // tick siguiente volvería a verlo «pendiente» y lanzaría otro volcado
     // encima del que aún está en marcha.
     if (tickRunning) return;
     tickRunning = true;
-    siActivo(() => tick(log))
-      .catch((err) => log.warn(`scheduler: ${err?.message || err}`))
+    registroScheduler.ejecutar('ciclo', async () => {
+      let activo = false;
+      await siActivo(() => {
+        activo = true;
+        return tick(log);
+      });
+      return activo ? { estado: 'success' } : { estado: 'skipped', motivo: 'not_active' };
+    })
+      .catch(() => log.warn('No se pudo completar el registro del planificador.'))
       .finally(() => {
         tickRunning = false;
       });
@@ -319,5 +391,8 @@ export function startScheduler(log: { warn: (msg: string) => void }): void {
 /** Apagado ordenado: no arranca ningún ciclo más (el que esté en curso termina). */
 export function stopScheduler(): void {
   if (interval) clearInterval(interval);
+  if (vigilanciaRegistro) clearInterval(vigilanciaRegistro);
   interval = null;
+  vigilanciaRegistro = null;
 }
+

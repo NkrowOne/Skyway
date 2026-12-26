@@ -39,7 +39,7 @@ export function correoPrimerosPasos(d: DatosPrimerosPasos) {
     paragraphs: [
       pendientes > 0 ? `${activo}. Estos son los primeros pasos.` : d.conWeb ? `${activo}, y el correo ya está configurado.` : `${activo} y ya está configurado.`,
       pendientes > 0
-        ? `**Configurar ${varios ? 'los buzones' : 'el buzón'}**\nAccede al Área de clientes, abre «Correo» y crea ${varios ? 'un enlace de configuración para cada buzón' : 'el enlace de configuración'}. Abre ${varios ? 'cada enlace' : 'ese enlace'} en el móvil o en el ordenador donde vas a leer el correo y sigue los pasos.`
+        ? `**Configurar ${varios ? 'los buzones' : 'el buzón'}**\nAccede al Área de clientes, abre «Correo» y crea ${varios ? 'un enlace de configuración para cada buzón' : 'el enlace de configuración'}. Abre ${varios ? 'cada enlace' : 'ese enlace'} en el móvil o en el ordenador en el que quieras utilizar el correo y sigue los pasos.`
         : '',
       d.conWeb
         ? '**Solicitar un cambio**\nResponde a este correo o escribe desde «Ayuda», en el Área de clientes. Indica la página, el texto actual y el texto nuevo. Si el cambio tiene un coste adicional, te confirmaremos el importe antes de empezar.'

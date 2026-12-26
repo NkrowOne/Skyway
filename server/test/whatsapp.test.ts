@@ -71,11 +71,11 @@ import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../sr
 import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { confirmarAccion, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS } from '../src/whatsapp';
+import { confirmarAccion, marcarSalida, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
 import { RUTAS_WHATSAPP, hashWhatsapp, reiniciarLimiteWhatsapp } from '../src/whatsappauth';
 import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsappprivacidad';
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
-import { finDelSilencio, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
+import { encolarSalida, finDelSilencio, guardarAjustesWhatsapp, leerAjustesWhatsapp, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -672,11 +672,11 @@ describe('derivación, cola de salida y PIN', () => {
     expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('Se ha bloqueado una hora el PIN'))).toBe(true);
   });
 
-  it('un fallo de envío se reintenta y a los tres queda fallido', async () => {
+  it('un fallo ambiguo de un bot anterior no vuelve a entregar el mensaje', async () => {
     const s = await call('GET', '/api/whatsapp/bot/salida', bot());
     const m = s.json.mensajes[0];
     for (let i = 0; i < 3; i++) await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'fallido', error: 'Meta 131047' });
-    expect(negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_salida WHERE id = ?', m.id)!.estado).toBe('fallido');
+    expect(negocioGet('SELECT estado, error FROM whatsapp_salida WHERE id = ?', m.id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
   });
 });
 
@@ -1259,5 +1259,191 @@ describe('purga y migración', () => {
     initDb();
     expect(getWorkspace(wsA.id)!.client_code).toBe(antes);
     expect(getWorkspace(wsB.id)!.client_code).toMatch(CODIGO_CLIENTE_RE);
+  });
+});
+
+describe('consentimiento por número y destino de la cola', () => {
+  const uno = '34677710101';
+  const dos = '34677710102';
+  let cuenta: WorkspaceRow;
+  const activar = (waId: string) => call('POST', '/api/whatsapp/bot/avisos', bot(), { ...mensaje(waId, { boton: 'avisos:si' }), activar: true });
+  const entrada = (waId: string, texto: string, firmado = texto) =>
+    call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(waId, { texto: firmado }), tipo: 'texto', texto });
+  const ficha = async (waId: string) => (await call('POST', '/api/whatsapp/bot/ficha', bot(), mensaje(waId))).json;
+  const verificar = async (waId: string, ws: WorkspaceRow) => {
+    updateWorkspace(ws.id, { contact_phone: '+' + waId });
+    const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje(waId, { texto: ws.client_code! }), codigoCliente: ws.client_code! });
+    expect(r.json.resultado).toBe('vinculado');
+  };
+  const encolar = (waId: string, tipo: 'aviso_cliente' | 'respuesta' | 'aviso_admin') => encolarSalida({ waId, tipo, texto: 'Mensaje de prueba', urgente: true })!;
+  const estadoSalida = (id: string) => negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_salida WHERE id = ?', id)?.estado;
+
+  it('el consentimiento es del número; una baja firmada se aplica incluso en manos de una persona', async () => {
+    cuenta = createWorkspaceRow('Cuenta de consentimiento', { billing_email: 'consentimiento@example.test' });
+    await verificar(uno, cuenta);
+    await verificar(dos, cuenta);
+    expect((await activar('34677710109')).status).toBe(403);
+    expect((await activar(uno)).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    expect((await ficha(dos)).avisosWhatsapp).toBe(false);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const mismo = encolar(uno, 'respuesta');
+    // La declaración del bot no sustituye al contenido firmado.
+    await entrada(uno, 'BAJA', 'Hola');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    negocioRun("UPDATE whatsapp_conversations SET estado = 'persona' WHERE wa_id = ?", uno);
+    const msg = mensaje(uno, { texto: ' BAJA! ' });
+    const e = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(e.json.conversacion.estado).toBe('persona');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(mismo)).toBe('pendiente');
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await activar(uno)).status).toBe(200);
+    const repetida = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...msg, tipo: 'texto', texto: ' BAJA! ' });
+    expect(repetida.json.duplicado).toBe(true);
+    expect((await call('POST', '/api/whatsapp/bot/avisos', bot(), { ...msg, activar: false })).status).toBe(200);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(true);
+    // Sin cuenta o bloqueado, la baja tampoco depende de la respuesta del bot.
+    expect((await entrada('34677710109', 'BAJA')).status).toBe(200);
+    negocioRun("INSERT INTO whatsapp_bloqueos (tipo, clave, hasta, created_at) VALUES ('verificacion', ?, ?, ?)", uno, Date.now() + 60_000, Date.now());
+    await entrada(uno, 'BAJA');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'verificacion' AND clave = ?", uno);
+  });
+
+  it('el cambio de vinculación invalida el consentimiento y las respuestas pendientes de la cuenta anterior', async () => {
+    await activar(uno);
+    const aviso = encolar(uno, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nueva = createWorkspaceRow('Otra cuenta de consentimiento', { billing_email: 'otro@example.test' });
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    expect(estadoSalida(respuesta)).toBe('fallido');
+    const anterior = await call('POST', '/api/whatsapp/bot/avisos', bot(), {
+      ...mensaje(uno, { boton: 'avisos:si', ts: Date.now() - 60_000 }), activar: true,
+    });
+    expect(anterior.json.code).toBe('consentimiento_antiguo');
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+    expect(await marcarSalida(aviso, { estado: 'fallido' })).toBe(true);
+    expect(estadoSalida(aviso)).toBe('fallido');
+    await activar(uno);
+    const numero = negocioGet<{ id: string }>('SELECT id FROM whatsapp_numbers WHERE wa_id = ?', uno)!;
+    const pendiente = encolar(uno, 'aviso_cliente');
+    expect((await call('DELETE', `/api/workspaces/${nueva.id}/whatsapp/numeros/${numero.id}`, sesion())).status).toBe(200);
+    expect(estadoSalida(pendiente)).toBe('fallido');
+    expect(negocioGet<{ avisos_whatsapp: number }>('SELECT avisos_whatsapp FROM whatsapp_conversations WHERE wa_id = ?', uno)?.avisos_whatsapp).toBe(0);
+    await verificar(uno, nueva);
+    expect((await ficha(uno)).avisosWhatsapp).toBe(false);
+  });
+
+  it('la cola se pausa al apagarla y solo entrega avisos a destinos elegibles', async () => {
+    const ajustes = leerAjustesWhatsapp();
+    const anterior = encolar(ADMIN_WA, 'aviso_admin');
+    const sinOptIn = encolar(uno, 'aviso_cliente');
+    await activar(dos);
+    const aceptado = encolar(dos, 'aviso_cliente');
+    const respuesta = encolar(uno, 'respuesta');
+    const nuevoAdmin = '34677710110';
+    const nuevo = encolar(nuevoAdmin, 'aviso_admin');
+    try {
+      guardarAjustesWhatsapp({ ...ajustes, activo: false });
+      expect(tomarSalida(50)).toEqual([]);
+      expect(estadoSalida(aceptado)).toBe('pendiente');
+      guardarAjustesWhatsapp({ ...ajustes, activo: true, adminNumber: nuevoAdmin });
+      const ids = tomarSalida(50).map((m) => m.id);
+      expect(ids).toEqual(expect.arrayContaining([aceptado, respuesta, nuevo]));
+      expect(ids).not.toContain(anterior);
+      expect(ids).not.toContain(sinOptIn);
+      expect(estadoSalida(anterior)).toBe('fallido');
+      expect(estadoSalida(sinOptIn)).toBe('fallido');
+      // Una baja posterior a la reserva impide todo reintento.
+      await entrada(dos, 'BAJA');
+      expect(estadoSalida(aceptado)).toBe('fallido');
+      expect(marcarSalida(aceptado, { estado: 'fallido' })).toBe(true);
+      expect(estadoSalida(aceptado)).toBe('fallido');
+    } finally { guardarAjustesWhatsapp(ajustes); }
+  });
+});
+
+describe('confirmación durable de las reservas de salida v2', () => {
+  const wa = '34677710201';
+  const generar = () => encolarSalida({ waId: wa, tipo: 'respuesta', texto: 'Respuesta simulada', urgente: true })!;
+  const fila = (id: string) => negocioGet<{ estado: string; error: string | null; intentos: number; envio_id: string }>('SELECT estado, error, intentos, envio_id FROM whatsapp_salida WHERE id = ?', id)!;
+  const reservar = (id: string, momento: number) => {
+    const m = tomarSalida(50, momento, true).find((x) => x.id === id);
+    expect(m?.envioId).toBeTruthy();
+    return m!.envioId!;
+  };
+
+  it('tras reinicio y vencimiento, una salida sin confirmación no se reenvía; solo su reserva admite el ACK tardío', async () => {
+    const id = generar();
+    const t = Date.now();
+    const token = reservar(id, t);
+    closeDb();
+    initDb();
+    expect(tomarSalida(50, t + 121_000, true).some((m) => m.id === id)).toBe(false);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente', envio_id: token });
+    expect(marcarSalida(id, { estado: 'enviado', envioId: '00000000-0000-4000-8000-000000000001', wamid: 'wamid.tarde' }, t + 122_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'enviado', wamid: 'wamid.tarde' }, t + 122_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.tarde' }, t + 122_000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.tarde' }, t + 123_000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: token, wamid: 'wamid.distinto' }, t + 123_000)).toBe(false);
+    expect(fila(id)).toMatchObject({ estado: 'enviado', error: null });
+    expect(negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wamid = 'wamid.tarde'")?.n).toBe(1);
+  });
+
+  it('timeout explícitamente incierto queda visible en la bandeja y no se vuelve a ofrecer', async () => {
+    const id = generar();
+    const t = Date.now();
+    const token = reservar(id, t);
+    expect(marcarSalida(id, { estado: 'incierto', envioId: token }, t + 20_000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
+    expect(tomarSalida(50, t + 600_000, true).some((m) => m.id === id)).toBe(false);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: token }, t + 601_000)).toBe(true);
+    expect(fila(id).error).toBe('confirmacion_pendiente');
+    expect((await call('GET', '/api/whatsapp/conversaciones', sesion())).json.salidasSinConfirmar).toBeGreaterThan(0);
+    expect(negocioGet("SELECT 1 FROM alerts WHERE dedupe_key = 'whatsapp:salida_sin_confirmar' AND resolved_at IS NULL")).toBeTruthy();
+  });
+
+  it('la confirmación de una reserva anterior no escribe mensajes en la cuenta a la que se volvió a vincular el número', async () => {
+    const numero = '34677710202';
+    const a = createWorkspaceRow('Cuenta original de prueba', { billing_email: 'original@example.test' });
+    const b = createWorkspaceRow('Cuenta nueva de prueba', { billing_email: 'nueva@example.test' });
+    const vincular = async (ws: WorkspaceRow) => {
+      updateWorkspace(ws.id, { contact_phone: '+' + numero });
+      const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje(numero, { texto: ws.client_code! }), codigoCliente: ws.client_code! });
+      expect(r.json.resultado).toBe('vinculado');
+    };
+    await vincular(a);
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(numero, { texto: 'Hola' }), tipo: 'texto', texto: 'Hola' });
+    const id = encolarSalida({ waId: numero, tipo: 'respuesta', texto: 'Respuesta de la cuenta anterior', urgente: true })!;
+    const lote = await call('GET', '/api/whatsapp/bot/salida?limite=50&confirmacion=2', bot());
+    const token = lote.json.mensajes.find((m: Json) => m.id === id)?.envioId;
+    expect(token).toBeTruthy();
+    await vincular(b);
+    expect(fila(id).estado).toBe('fallido');
+    const ack = { estado: 'enviado', envioId: token, wamid: 'wamid.respuesta.anterior' };
+    expect((await call('POST', `/api/whatsapp/bot/salida/${id}`, bot(), ack)).status).toBe(200);
+    expect(fila(id).estado).toBe('enviado');
+    expect(negocioGet("SELECT 1 FROM whatsapp_messages WHERE wamid = 'wamid.respuesta.anterior'")).toBeUndefined();
+  });
+
+  it('solo un rechazo explícito permite otro intento, y los resultados del anterior no se atribuyen al nuevo', () => {
+    const id = generar();
+    const t = Date.now();
+    const uno = reservar(id, t);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: uno }, t + 1000)).toBe(true);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: uno }, t + 1000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'pendiente', intentos: 1 });
+    const dos = reservar(id, t + 302_000);
+    expect(dos).not.toBe(uno);
+    expect(marcarSalida(id, { estado: 'enviado', envioId: uno, wamid: 'wamid.desfasado' }, t + 303_000)).toBe(false);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: dos }, t + 303_000)).toBe(true);
+    const tres = reservar(id, t + 905_000);
+    expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: tres }, t + 906_000)).toBe(true);
+    expect(fila(id)).toMatchObject({ estado: 'fallido', intentos: 3, error: 'rechazo_meta' });
+    expect(tomarSalida(50, t + 2_000_000, true).some((m) => m.id === id)).toBe(false);
   });
 });

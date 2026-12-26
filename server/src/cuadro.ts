@@ -36,7 +36,8 @@ export interface Cuadro {
   captacion: { presentadas: number; respondieron: number; aceptadas: number; sinAtender: number } | null;
   altas: { enCurso: number; atencion: number } | null;
   renovaciones: { dias: number; total: number; importeCents: number; proxima: { workspaceId: string; nombre: string; venceMs: number } | null } | null;
-  servicios: { activos: number; caidos: number; servidoresCaidos: number } | null;
+  /** `activos`: deberían estar en marcha (publicados alguna vez y sin parar). `sinPublicar`: su publicación ha fallado y nunca ha salido bien. */
+  servicios: { activos: number; caidos: number; sinPublicar: number; servidoresCaidos: number } | null;
   copias: { estado: EstadoCopiasCuadro; ultimaAt: number | null } | null;
 }
 
@@ -79,7 +80,13 @@ function captacion(): NonNullable<Cuadro['captacion']> {
     presentadas: paso('presentadas'),
     respondieron: paso('respondieron'),
     aceptadas: paso('aceptadas'),
-    sinAtender: negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM captacion_respuestas WHERE atendida_at IS NULL')!.n,
+    // Lo mismo que cuenta como pendiente en Captación → Respuestas del panel: un
+    // mensaje automático no espera respuesta, salvo que sea sobre datos o legal.
+    sinAtender: negocioGet<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM captacion_respuestas
+        WHERE atendida_at IS NULL AND enviada_at IS NULL
+          AND (ia_motivo IN ('datos', 'legal') OR tipo = 'baja' OR (tipo <> 'automatica' AND categoria IS NOT 'automatico'))`,
+    )!.n,
   };
 }
 
@@ -103,11 +110,15 @@ function renovaciones(ahora: number, moneda: string): NonNullable<Cuadro['renova
 
 function servicios(): NonNullable<Cuadro['servicios']> {
   // Caído es lo que ha visto el monitor (su alerta sigue abierta), no el último
-  // despliegue: un servicio bien desplegado puede caerse después.
+  // despliegue: un servicio bien desplegado puede caerse después. Uno que nunca
+  // se ha publicado bien no está en funcionamiento aunque no tenga alerta.
+  const publicado = "EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status = 'success')";
   return negocioGet<NonNullable<Cuadro['servicios']>>(
-    `SELECT (SELECT COUNT(*) FROM services WHERE stopped_at IS NULL) AS activos,
+    `SELECT (SELECT COUNT(*) FROM services s WHERE s.stopped_at IS NULL AND ${publicado}) AS activos,
             (SELECT COUNT(DISTINCT a.service_id) FROM alerts a JOIN services s ON s.id = a.service_id
-              WHERE a.resolved_at IS NULL AND a.type IN ('service_down', 'crash_loop') AND s.stopped_at IS NULL) AS caidos,
+              WHERE a.resolved_at IS NULL AND a.type IN ('service_down', 'crash_loop') AND s.stopped_at IS NULL AND ${publicado}) AS caidos,
+            (SELECT COUNT(*) FROM services s WHERE s.stopped_at IS NULL AND NOT ${publicado}
+              AND EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status = 'failed')) AS sinPublicar,
             (SELECT COUNT(*) FROM servers WHERE status = 'down') AS servidoresCaidos`,
   )!;
 }

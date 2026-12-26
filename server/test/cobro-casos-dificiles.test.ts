@@ -19,7 +19,7 @@ import { diaMadrid } from '../src/fechamadrid';
 import { generatePortalKey } from '../src/portalauth';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
-import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote } from '../src/quotes';
+import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote, updateQuote } from '../src/quotes';
 import { invoicePdf, issueInvoice, markIssuedInvoicePaid, repasarPagosStripe } from '../src/routes/billing';
 import { saldosDeFacturas } from '../src/saldofacturas';
 import { leerCobros } from '../src/scheduler';
@@ -379,7 +379,33 @@ describe('Stripe', () => {
     await abonar(a.id, 0);
     expect(await webhook('checkout.session.completed', evento(id))).toBe(200);
     expect(getInvoice(a.id)!.status).toBe('issued');
-    expect(alertas('stripe_importe_descuadrado').some((x) => x.message.includes(id))).toBe(true);
+    const aviso = alertas('stripe_importe_descuadrado').find((x) => x.explanation?.includes(id));
+    expect(aviso?.message).toBe(`Factura ${getInvoice(a.id)!.number}: se han cobrado 242,00\u00a0€ y quedaban 0,00\u00a0€ por pagar.`);
+  });
+  it('un pago de más avisa con la factura y sin el código de Stripe en la primera frase', async () => {
+    const a = factura(24200);
+    await enlace(a.id);
+    const id = getInvoice(a.id)!.stripe_session_id!;
+    markIssuedInvoicePaid(a.id, 'bank_transfer', Date.now());
+    paga(id);
+    expect(await webhook('checkout.session.completed', evento(id))).toBe(200);
+    const aviso = alertas('stripe_cobro_duplicado').find((x) => x.explanation?.includes(id));
+    expect(aviso?.message).toBe(`La factura ${getInvoice(a.id)!.number}, que ya estaba cobrada (transferencia), se ha cobrado otra vez con Stripe.`);
+    // La sesión que guardaba la factura era este mismo enlace, no otro pago.
+    expect(aviso?.explanation).toMatch(new RegExp(`Pago en Stripe: ${id}\\.$`));
+  });
+  it('dos pagos con tarjeta de la misma factura: el aviso lleva los dos códigos', async () => {
+    const a = factura(24200);
+    await enlace(a.id);
+    const primero = getInvoice(a.id)!.stripe_session_id!;
+    paga(primero);
+    expect(await webhook('checkout.session.completed', evento(primero))).toBe(200);
+    const segundo = `${primero}b`;
+    sesiones.set(segundo, { ...sesiones.get(primero)! });
+    expect(await webhook('checkout.session.completed', evento(segundo))).toBe(200);
+    const aviso = alertas('stripe_cobro_duplicado').find((x) => x.explanation?.includes(segundo));
+    expect(aviso?.message).toBe(`La factura ${getInvoice(a.id)!.number}, que ya estaba cobrada (tarjeta), se ha cobrado otra vez con Stripe.`);
+    expect(aviso?.explanation).toMatch(new RegExp(`Pago en Stripe: ${segundo}\\. Pago anterior: ${primero}\\.$`));
   });
   it('un enlace abierto con el importe anterior se cambia por otro con el correcto', async () => {
     const a = factura(24200);
@@ -970,3 +996,45 @@ describe('cobro que el banco devuelve al cliente', () => {
     expect(totales[0].retirado - antes).toBe(24200);
   });
 });
+
+describe('Moneda de una factura vinculada a un presupuesto aceptado',()=>{
+  it('no cambia moneda tras aceptar, pero sigue dejando editar líneas en borrador',async()=>{
+    const q=await presupuestoAceptado();
+    const id=q.deposit_invoice_id!;
+    const cambio=await api('PATCH',`/api/invoices/${id}`,{currency:'USD'});
+    expect(cambio.status).toBe(409);expect(getInvoice(id)?.currency).toBe('EUR');
+    const lineas=await api('PATCH',`/api/invoices/${id}`,{lines:[{label:'Concepto corregido',kind:'custom',qty:1,unitCents:20000,taxRate:21}]});
+    expect(lineas.status).toBe(200);
+  });
+  it('una factura histórica en otra moneda no nace cobrada por un pago anterior del mismo importe nominal',async()=>{
+    const q=await presupuestoAceptado();
+    await llega(ingreso(24200,q.number));
+    expect(getQuote(q.id)?.paid_at).not.toBeNull();
+    updateInvoice(q.deposit_invoice_id!,{currency:'USD'}); // simula dato de versión anterior
+    const inv=issueInvoice(q.deposit_invoice_id!)!;
+    expect(inv.status).toBe('issued');expect(inv.paid_at).toBeNull();
+    expect(alertas('quote_paid_invoice_mismatch').some(x=>x.message.includes(q.number))).toBe(true);
+    expect(paymentInstructions(getQuote(q.id)!)?.cardPayment).toBe(false);
+  });
+  it('pago real de una factura histórica en otra moneda no confirma el presupuesto ni lo activa',async()=>{
+    const q=await presupuestoAceptado();
+    updateInvoice(q.deposit_invoice_id!,{currency:'USD'});
+    expect(paymentInstructions(getQuote(q.id)!)).toMatchObject({amountCents:0,cardPayment:false});
+    const inv=issueInvoice(q.deposit_invoice_id!)!;
+    expect(markIssuedInvoicePaid(inv.id,'bank_transfer')?.status).toBe('paid');
+    expect(getQuote(q.id)?.paid_at).toBeNull();
+    expect(getQuote(q.id)?.recurring_activated_at).toBeNull();
+    expect(alertas('quote_paid_invoice_mismatch').some(x=>x.message.includes(q.number))).toBe(true);
+  });
+  it('el borrador sigue editable pero al aceptar prevalece la moneda de la versión enviada',async()=>{
+    const q=createQuote({customerName:'Cliente',email:'version-moneda@example.test',title:'Servicio',currency:'EUR',lines:[{label:'Servicio',qty:1,unitCents:20000,taxRate:21,period:'once'}]},'admin');
+    const enviado=(await sendQuote(q,{sendEmail:false},'admin')).quote;
+    updateQuote(enviado,{currency:'USD'},'admin');
+    expect(getQuote(q.id)?.currency).toBe('USD');
+    acceptQuote(getQuote(q.id)!,{version:enviado.version,name:'Ana',taxId:'B12345674',address:'Calle Mayor 1, Madrid',country:'ES',acceptTerms:true,...ACEPTA_LEGAL},{via:'client_link',ip:'',ua:'',userId:null});
+    const aceptado=getQuote(q.id)!;
+    expect(aceptado.currency).toBe('EUR');expect(getInvoice(aceptado.deposit_invoice_id!)?.currency).toBe('EUR');
+  });
+
+});
+

@@ -13,6 +13,7 @@ import {
   brandLogo,
   brandName,
   canSendMail,
+  DOMINIO_ES_RE,
   getPortalSettings,
   hasCustomBrandLogo,
   MAX_LOGO_BYTES,
@@ -23,16 +24,19 @@ import {
   validarLogo,
 } from '../brandmail';
 import { cuentaTick } from '../cuentanubimio';
-import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
+import { fijarCuentaPropia, hayCuentaPropia } from '../cuentapropia';
+import { getPortalKey, getWorkspace, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { generatePortalKey } from '../portalauth';
 import { normalizePublicBase, saveSkywayUrlSetting, skywayPublicUrl, skywayUrlFromEnv } from '../sso';
+import { autorizarTraslado, desautorizarTraslado, TrasladoError } from '../trasladoentrada';
 
 const MAX_CLAVES_VIVAS = 20;
 
 function settingsView() {
   return {
     ...getPortalSettings(),
+    transferDomains: getPortalSettings().transferDomains.map((t) => ({ ...t, nombre: getWorkspace(t.cuenta)?.name ?? 'Cuenta eliminada' })),
     // Añadido al contrato: si los correos llevan un logotipo subido (si no, el de Nubimio).
     customLogo: hasCustomBrandLogo(),
     // Añadido al contrato: URL pública del panel para los saltos al panel de
@@ -59,9 +63,9 @@ const settingsSchema = z
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
-    // Qué gestiona el propio cliente: claves de IA, buzones y alias, y su equipo.
+    // Qué gestiona el propio cliente: claves de IA, buzones y alias, su equipo, su alojamiento y sus dominios.
     selfService: z
-      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional() })
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional() })
       .strict()
       .optional(),
   })
@@ -82,21 +86,49 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     // Estas dos direcciones deciden a dónde van los enlaces de acceso de los
     // clientes y el acceso de un administrador al panel de Nubimio. Con la
     // clave de gestión no se cambian: quien la robara de la web pública podría
-    // apuntarlas a un dominio suyo.
-    if (req.authMethod === 'gestion') {
+    // apuntarlas a un dominio suyo. Con un token tampoco, por lo mismo.
+    if (req.authMethod !== 'cookie') {
       const cambiaWeb = rest.publicUrl !== undefined && rest.publicUrl !== getPortalSettings().publicUrl;
       const cambiaPanel = skywayUrl !== undefined && !skywayUrlFromEnv() && normalizePublicBase(skywayUrl) !== skywayPublicUrl();
       if (cambiaWeb || cambiaPanel) {
         return exigirSesionDeSkyway(reply, 'La dirección de la web y la del panel se cambian en Skyway, con la sesión iniciada.');
       }
     }
-    savePortalSettings(rest);
+    const webAntes = getPortalSettings().publicUrl;
+    const webAhora = savePortalSettings(rest).publicUrl;
+    // Guardar otra cosa no la vuelve a deducir: los dominios sí los puede mover un token.
+    if (req.authMethod === 'cookie' && (webAhora !== webAntes || (rest.publicUrl !== undefined && !hayCuentaPropia()))) fijarCuentaPropia();
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
     // La marca y la dirección del panel son lo que Skyway presenta a Mailway
     // para la cuenta única: si llegan en el cambio, se le dicen ya, sin esperar
     // al planificador. El resto de ajustes no le dice nada nuevo a Mailway.
     if (skywayUrl !== undefined || rest.brandName !== undefined) void cuentaTick();
     audit(req, 'portal_settings_updated', { type: 'settings', id: 'portal', detail: Object.keys(parsed.data).join(', ') });
+    return settingsView();
+  });
+
+  // Traslado automático de un .es concreto para una cuenta concreta, con el general desactivado. De uno en uno y no
+  // con el resto de ajustes, para que la actividad diga cuál y una pantalla antigua no devuelva uno ya usado.
+  app.put('/api/portal-admin/transfer-domains', { preHandler: requireAdminSinGestion }, async (req, reply) => {
+    const parsed = z.object({ dominio: z.string().trim().toLowerCase().regex(DOMINIO_ES_RE, 'Escribe un dominio .es, sin «www».'), cuenta: z.string().min(1).max(80) }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join('; '), code: 'validation' });
+    const ws = getWorkspace(parsed.data.cuenta);
+    if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+    try {
+      autorizarTraslado(ws, parsed.data.dominio);
+    } catch (e) {
+      if (e instanceof TrasladoError) return reply.code(e.status).send({ error: e.message, code: e.code });
+      throw e;
+    }
+    audit(req, 'transfer_domain_allowed', { type: 'workspace', id: ws.id, detail: parsed.data.dominio });
+    return settingsView();
+  });
+
+  app.delete<{ Params: { dominio: string } }>('/api/portal-admin/transfer-domains/:dominio', { preHandler: requireAdminSinGestion }, async (req, reply) => {
+    const dominio = req.params.dominio.toLowerCase();
+    const { cuenta } = getPortalSettings().transferDomains.find((t) => t.dominio === dominio) ?? {};
+    if (!cuenta || !desautorizarTraslado(dominio)) return reply.code(404).send({ error: 'Ese dominio no está autorizado.', code: 'not_found' });
+    audit(req, 'transfer_domain_revoked', { type: 'workspace', id: cuenta, detail: dominio });
     return settingsView();
   });
 

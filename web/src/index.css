@@ -24,6 +24,7 @@
   --color-txt: #f4f4f7;
   --color-sub: #a7aebe;
   --color-subtle: #8b93a6;
+  --color-ficha: #636e8c; /* la raya de la ficha: 3:1 sobre la tarjeta (WCAG 1.4.11) */
   /* La acción es clara (papel) con tinta encima; el acento sobre oscuro, cian aclarado. */
   --color-acc: #f4f4f7;
   --color-acc-soft: #8ad9ec;
@@ -150,12 +151,12 @@ summary,
   scrollbar-color: var(--color-line-2) transparent;
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
 }
 *::-webkit-scrollbar-thumb {
   background: var(--color-line-2);
-  border-radius: 4px;
+  border-radius: 0.25rem;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -175,7 +176,7 @@ summary,
 input,
 textarea,
 select {
-  scroll-margin-block: 96px;
+  scroll-margin-block: 6rem;
 }
 
 @media (pointer: coarse) {
@@ -188,7 +189,7 @@ select {
   input:not([type='checkbox']):not([type='radio']),
   select:not([hidden]):not([aria-hidden='true']),
   textarea:not([hidden]):not([aria-hidden='true']) {
-    font-size: 16px;
+    font-size: 1rem;
   }
 }
 
@@ -431,7 +432,7 @@ details > summary::-webkit-details-marker {
   min-height: 0;
   overflow: hidden;
   margin: -24px;
-  padding: 24px;
+  padding: 1.5rem;
 }
 .toast-shell.toast-shell-closing {
   grid-template-rows: 0fr;
@@ -847,7 +848,7 @@ details[open] > .details-body {
  */
 @layer components {
   .input {
-    @apply h-9 w-full rounded-lg border border-line bg-bg px-3 text-sm text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
+    @apply h-campo w-full rounded-lg border border-line bg-bg px-[--relleno-campo] text-campo text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
   }
   /*
    * Valor tapado sobre un campo de texto normal (ver VariablesTab): evita

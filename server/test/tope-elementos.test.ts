@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PROXY_KEY_PREFIX } from '../src/aigateway';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createUser, createWorkspaceApiKey, createWorkspaceRow, initDb, insertApiToken } from '../src/db';
+import { hashApiToken, signToken } from '../src/auth';
+import { closeDb, createUser, createWorkspaceApiKey, createWorkspaceRow, initDb } from '../src/db';
 import { superaTopeElementos, TOPE_ELEMENTOS_CUERPO } from '../src/topecuerpo';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -38,9 +38,7 @@ async function post(url: string, payload: string, extra: Record<string, string> 
 beforeAll(async () => {
   initDb();
   const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  headers = { authorization: `Bearer ${secret}` };
+  headers = { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' };
 
   const ws = createWorkspaceRow('Cuenta del gateway');
   claveGateway = `${PROXY_KEY_PREFIX}${randomToken(24)}`;

@@ -80,13 +80,12 @@ function textoDestino(enlace: string, type: string): string {
  * lo que se pidió.
  */
 function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Alert; ocupada: boolean } & Pick<Acciones, 'onDeploy' | 'onRollback'>) {
-  if (alert.resolved_at || !alert.service_id || !REDESPLEGABLES.has(alert.type)) return null;
+  if (alert.resolved_at || !alert.service_id || alert.reintentable === false || !REDESPLEGABLES.has(alert.type)) return null;
   const vuelta = alert.rollback_to;
   return (
     <Button
       size="sm"
       variant="secondary"
-      className="h-[30px] max-sm:h-10"
       onClick={() => (vuelta ? onRollback(vuelta) : onDeploy(alert.service_id!))}
       loading={ocupada}
     >
@@ -147,7 +146,7 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto h-[30px] max-sm:h-10"
+          className="ml-auto"
           onClick={() => acciones.onResolve(alert.id)}
           loading={resolving}
           title="Las alertas se resuelven automáticamente cuando desaparece la causa"
@@ -206,7 +205,7 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
               <Button
                 size="sm"
                 variant="ghost"
-                className="w-8 !px-0 max-sm:h-10 max-sm:w-10"
+                className="w-8 !px-0 max-sm:w-10"
                 onClick={() => acciones.onResolve(a.id)}
                 loading={resolviendo === a.id}
                 title="Marcar como resuelta"
@@ -365,7 +364,7 @@ export default function AlertsPage() {
     a.rollback_to ? rollback.isPending && rollback.variables === a.rollback_to : deploy.isPending && deploy.variables === a.service_id;
 
   return (
-    <div className="mx-auto flex max-w-[1120px] flex-col gap-4 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[70rem] flex-col gap-4 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Alertas"
         actions={
@@ -407,7 +406,7 @@ export default function AlertsPage() {
       {!current.isLoading && !current.isError && list.length === 0 && (
         <div className="card flex flex-col items-center gap-3 py-16 text-center text-sm text-sub">
           {/* Verde solo cuando de verdad se sabe que no hay nada que mirar. */}
-          <span aria-hidden className="pulse-soft h-2.5 w-2.5 rounded-full bg-ok" />
+          <StatusBadge tone="ok" label="Sin alertas" />
           {openOnly ? 'No hay alertas activas.' : 'Todavía no hay alertas registradas.'}
         </div>
       )}

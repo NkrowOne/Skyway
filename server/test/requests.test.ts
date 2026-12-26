@@ -6,7 +6,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createUser, initDb, insertApiToken } from '../src/db';
+import { closeDb, createProduct, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken } from '../src/db';
+import { PRODUCTO_SOPORTE_PRIORITARIO } from '../src/nombrescatalogo';
+import { algunaConSoportePrioritario } from '../src/soporteprioritario';
 import { QuoteError } from '../src/quotes';
 import { _resetRequestMailThrottle, createRequest, getRequest } from '../src/requests';
 import { hashPassword, randomToken } from '../src/util';
@@ -115,5 +117,36 @@ describe('API de solicitudes', () => {
     expect(r.json.code).toBe('request_not_found');
     const anon = await app.inject({ method: 'GET', url: '/api/requests' });
     expect(anon.statusCode).toBe(401);
+  });
+});
+
+describe('soporte prioritario', () => {
+  const soporte = { ...base, kind: 'support' as const, source: 'portal' as const };
+
+  function cuenta(nombre: string, estado?: 'active' | 'paused' | 'cancelled'): string {
+    const ws = createWorkspaceRow(nombre).id;
+    if (!estado) return ws;
+    const p = createProduct({ name: PRODUCTO_SOPORTE_PRIORITARIO, category: 'soporte', billing_model: 'subscription', price_cents: 900, interval: 'monthly' });
+    createSubscription({
+      workspace_id: ws, product_id: p.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR',
+      interval: 'monthly', status: estado, anchor_day: 1, started_at: Date.now(), cancelled_at: null,
+    });
+    return ws;
+  }
+  const asunto = (workspaceId: string, extra: Partial<Parameters<typeof createRequest>[0]> = {}): string =>
+    getRequest(createRequest({ ...soporte, workspaceId, subject: 'No llega el correo', ...extra }).id)!.subject;
+
+  it('marca las peticiones de quien tiene la cuota', () => {
+    const ws = cuenta('Con prioridad', 'active');
+    expect(asunto(ws)).toBe('Prioritario · No llega el correo');
+    expect(asunto(ws, { kind: 'quote' })).toBe('No llega el correo');
+    expect(algunaConSoportePrioritario(`,${ws},`)).toBe(true);
+  });
+
+  it('no marca sin la cuota al corriente, tampoco si la marca la escribe quien envía', () => {
+    for (const ws of [cuenta('Sin prioridad'), cuenta('Con impago', 'paused'), cuenta('De baja', 'cancelled')]) {
+      expect(asunto(ws, { subject: 'PRIORITARIO: No llega el correo' })).toBe('No llega el correo');
+      expect(algunaConSoportePrioritario(`,${ws},`)).toBe(false);
+    }
   });
 });

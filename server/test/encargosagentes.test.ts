@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
+import { abrirEncargosPendientes, presupuestosSinEncargo } from '../src/encargosagentes';
 import { closeDb, createProduct, createWorkspaceRow, initDb, negocioAll, negocioGet, negocioRun } from '../src/db';
 import type { ProductCategory } from '../src/types';
 
@@ -141,4 +142,34 @@ it('no admite un título ni ningún otro campo de texto', async () => {
     expect([r.status, r.json.code], JSON.stringify(extra)).toEqual([400, 'validation']);
   }
   expect((await ofrecidos())[q]).toBeDefined();
+});
+
+it('el planificador abre cada encargo pendiente una sola vez, con datos_personales, y salta las cuentas suprimidas', () => {
+  negocioRun('DELETE FROM encargos_web_eventos');
+  negocioRun('DELETE FROM encargos_web');
+  negocioRun('DELETE FROM quotes');
+  const web = presupuesto([linea('web')]);
+  const citas = presupuesto([linea('web'), linea('app'), linea('ia')]);
+  const sinCobro = presupuesto([linea('web')]);
+  const antiguo = presupuesto([linea('web')], { aceptado: Date.UTC(2026, 11, 1) });
+  const suspendida = presupuesto([linea('web')]);
+  const parada = createWorkspaceRow('Parada SL', {}).id;
+  negocioRun("UPDATE workspaces SET status = 'suspended' WHERE id = ?", parada);
+  negocioRun('UPDATE quotes SET workspace_id = ? WHERE id = ?', parada, suspendida);
+  const borrada = presupuesto([linea('web')]);
+  const otra = createWorkspaceRow('Baja SL', {}).id;
+  negocioRun('UPDATE quotes SET workspace_id = ? WHERE id = ?', otra, borrada);
+  negocioRun("INSERT INTO supresiones (id, workspace_id, estado, nombre, via, entrega, pedida_por, created_at) VALUES ('sup_1', ?, 'hecha', 'Baja', 'fin_contrato', 'ninguna', 'sistema', ?)", otra, Date.now());
+
+  negocioRun('UPDATE quotes SET paid_at = ? WHERE id <> ?', Date.now(), sinCobro);
+  expect(abrirEncargosPendientes()).toBe(2);
+  expect(abrirEncargosPendientes()).toBe(0);
+  expect(presupuestosSinEncargo().map((x) => x.presupuesto.id).sort()).toEqual([sinCobro, antiguo, suspendida].sort());
+
+  const de = (q: string) => negocioGet<{ tipo: string; rasgos: string; etapa: string }>('SELECT tipo, rasgos, etapa FROM encargos_web WHERE quote_id = ?', q);
+  expect(de(web)).toMatchObject({ tipo: 'web', etapa: 'ficha' });
+  expect(JSON.parse(de(web)!.rasgos)).toEqual(['datos_personales']);
+  expect(de(citas)!.tipo).toBe('reservas');
+  expect(JSON.parse(de(citas)!.rasgos).sort()).toEqual(['datos_personales', 'ia', 'reservas']);
+  expect(de(borrada)).toBeUndefined();
 });

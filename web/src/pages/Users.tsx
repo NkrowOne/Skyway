@@ -52,14 +52,14 @@ function accesoDe(u: UserSummary, nombreDe: (id: string) => string): string {
 /** Con qué entra además de la contraseña; vacío, solo con ella. */
 function llavesDe(u: UserSummary): string {
   return [
-    u.passkeys > 0 && (u.passkeys === 1 ? '1 passkey' : `${u.passkeys} passkeys`),
+    u.passkeys > 0 && (u.passkeys === 1 ? '1 llave de acceso' : `${u.passkeys} llaves de acceso`),
     u.tokens > 0 && (u.tokens === 1 ? '1 token' : `${u.tokens} tokens`),
   ]
     .filter(Boolean)
     .join(' · ');
 }
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1.15fr)_128px_minmax(0,1fr)_104px_36px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1.15fr)_8rem_minmax(0,1fr)_6.5rem_2.25rem] lg:gap-x-4';
 
 export default function UsersPage() {
   const toast = useToast();
@@ -166,7 +166,7 @@ export default function UsersPage() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[1120px] flex-col gap-6 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[70rem] flex-col gap-6 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Usuarios"
         actions={
@@ -252,7 +252,7 @@ export default function UsersPage() {
                   // La fila entera abre la edición: el botón es el correo, y su zona ocupa toda la fila.
                   <li
                     key={u.id}
-                    className={cx('relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-2 pl-4 pr-2 text-sm transition-colors duration-[--dur-1] last:rounded-b-xl hover:bg-surface2/60 lg:min-h-[52px] lg:px-4', REJILLA)}
+                    className={cx('relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-2 pl-4 pr-2 text-sm transition-colors duration-[--dur-1] last:rounded-b-xl hover:bg-surface2/60 lg:min-h-fila lg:px-4', REJILLA)}
                   >
                     <div className="min-w-0">
                       <p className="flex min-w-0 items-center gap-2">
@@ -409,7 +409,7 @@ export default function UsersPage() {
         onClose={() => setToDelete(null)}
         onConfirm={() => toDelete && remove.mutate(toDelete.id)}
         title="Eliminar usuario"
-        message={`«${toDeleteShown?.email ?? ''}» perderá el acceso de inmediato y sus passkeys y tokens se revocarán. Sus proyectos y servicios no se modifican.`}
+        message={`«${toDeleteShown?.email ?? ''}» perderá el acceso de inmediato y sus llaves de acceso y tokens se revocarán. Sus proyectos y servicios no se modifican.`}
         loading={remove.isPending}
       />
     </div>

@@ -185,7 +185,7 @@ describe('auto-deploy que no puede leer la rama', () => {
 
     await sondear(proceso.autodeploy, 16 * 60_000);
     expect(abiertas()).toHaveLength(1);
-    expect(abiertas()[0].explanation).toMatch(/token de GitHub ha caducado/);
+    expect(abiertas()[0].explanation).toMatch(/^Comprueba que la cuenta de GitHub del proyecto sigue conectada/);
 
     m.heads[url] = 'e'.repeat(40);
     await sondear(proceso.autodeploy, 11_000);

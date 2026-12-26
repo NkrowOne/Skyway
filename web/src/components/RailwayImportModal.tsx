@@ -401,7 +401,7 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
               />
             </Field>
             <Field label="Empresa / cliente (opcional)">
-              <input className="input" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Ej.: Acme S.L." />
             </Field>
           </div>
           {plan.environments.length > 1 && (
@@ -469,7 +469,7 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
                       type="checkbox"
                       checked={dnsDomains.includes(d)}
                       onChange={(e) => setDnsDomains((prev) => (e.target.checked ? [...prev, d] : prev.filter((x) => x !== d)))}
-                      className="h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                      className="h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
                     />
                     <span className="min-w-0 break-all font-mono">{d}</span>
                   </label>

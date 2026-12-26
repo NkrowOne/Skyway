@@ -33,7 +33,7 @@ import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
 import { vendeIa } from './conexiones';
-import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
+import { getFallbackSmtp, getMailTransport, mailReady, motivoDeEnvio, smtpConfigured } from './correo';
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
@@ -42,6 +42,7 @@ import { mailwayConfigured } from './mailway';
 import { ContratoPorRevisar, contratosPorRevisar } from './fincontrato';
 import { LINEA_TRASLADO } from './nombrescatalogo';
 import { channelsConfigured } from './notify';
+import { ACTOR_PRESUPUESTO_CORREO } from './correopresupuestointencion';
 import { SIN_TOCAR } from './presupuestointeresado';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
@@ -75,6 +76,8 @@ export interface Pendiente {
   accion: string;
   /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
   desde: number | null;
+  /** En las filas de alertas, su tipo: con él, el panel de Nubimio separa lo que lleva el equipo. */
+  alerta?: string;
   /** El propietario puede decidir que no le aplica y quitarlo de la lista. */
   omitible: boolean;
   omitido: boolean;
@@ -198,6 +201,8 @@ interface FilaAceptado {
   transfer_notified_at: number | null;
   deposit_invoice_id: string | null;
   recurring_activated_at: number | null;
+  start_retry_at: number | null;
+  start_blocked: number;
   inv_status: string | null;
   inv_total: number | null;
   inv_paid: number | null;
@@ -235,7 +240,7 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
   const filas = negocioAll<FilaAceptado>(
     `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct,
             q.recurring_start, q.plan_id, q.currency, q.accepted_at, q.paid_at, q.transfer_notified_at, q.deposit_invoice_id,
-            q.recurring_activated_at,
+            q.recurring_activated_at, q.start_retry_at, q.start_blocked,
             i.status AS inv_status, i.total_cents AS inv_total, i.paid_at AS inv_paid, i.transfer_notified_at AS inv_notified,
             v.content AS v_content
        FROM quotes q
@@ -316,6 +321,7 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     // Con el modo «a mano» los inicia el propietario; en los demás, si ya no
     // queda nada por cobrar y siguen sin iniciar, nadie más lo va a hacer.
     if (sinIniciar && (f.recurring_start === 'manual' || cobrado || debe <= 0)) {
+      const reintenta = cobrado && f.start_retry_at != null && f.start_blocked === 0;
       servicios.push({
         id: `servicios:${f.id}`,
         tipo: 'servicios_sin_iniciar',
@@ -323,11 +329,13 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
         gravedad: 'atencion',
         titulo: `Servicios sin iniciar: ${quien}`,
         detalle: cobrado
-          ? 'El presupuesto está cobrado, pero sus cuotas y servicios todavía no se han iniciado.'
+          ? reintenta
+            ? 'El presupuesto está cobrado. El inicio de sus servicios ha fallado y se volverá a intentar automáticamente.'
+            : 'El presupuesto está cobrado, pero sus cuotas y servicios todavía no se han iniciado.'
           : `Aceptado ${hace(aceptado, ahora)}. Sus cuotas y servicios no empiezan hasta que los inicies.`,
         cuenta,
         enlace: `/quotes/${f.id}`,
-        accion: 'Iniciar los servicios',
+        accion: reintenta ? 'Ver el presupuesto' : 'Iniciar los servicios',
         desde: aceptado,
       });
     }
@@ -389,7 +397,7 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         grupo: 'servicios',
         gravedad: 'atencion',
         titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
-        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Pide al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
         cuenta: cuentaDe(f.workspace_id, f.ws_name),
         enlace: `/quotes/${f.id}`,
         accion: 'Abrir el presupuesto',
@@ -511,12 +519,16 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
     sent_at: number | null;
     viewed_at: number | null;
     updated_at: number;
+    de_web: number;
   }>(
-    `SELECT q.id, q.number, q.status, q.customer_name, q.workspace_id, w.name AS ws_name, q.valid_until, q.sent_at, q.viewed_at, q.updated_at
+    `WITH de_web AS (SELECT quote_id FROM quote_events WHERE type = 'created' AND actor = '${ACTOR_PRESUPUESTO_CORREO}')
+     SELECT q.id, q.number, q.status, q.customer_name, q.workspace_id, w.name AS ws_name, q.valid_until, q.sent_at, q.viewed_at, q.updated_at,
+            q.id IN (SELECT quote_id FROM de_web) AS de_web
        FROM quotes q LEFT JOIN workspaces w ON w.id = q.workspace_id
       WHERE q.status = 'changes_requested'
          OR (q.status = 'sent' AND q.valid_until IS NOT NULL AND q.valid_until > ? AND q.valid_until <= ?)
-         OR (q.status = 'draft' AND q.updated_at < ? AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
+         -- El borrador del formulario de correo quita la solicitud de «sin contestar»: aparece aquí al momento.
+         OR (q.status = 'draft' AND (q.updated_at < ? OR q.id IN (SELECT quote_id FROM de_web)) AND q.id NOT IN (SELECT id FROM quotes WHERE ${SIN_TOCAR}))
       ORDER BY q.updated_at ASC
       LIMIT ?`,
     ahora,
@@ -559,9 +571,9 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
         id: `presupuesto:${q.id}:borrador`,
         tipo: 'presupuesto_borrador',
         grupo: 'ventas',
-        gravedad: 'info',
-        titulo: `Borrador sin enviar: ${quien}`,
-        detalle: `Sin cambios desde ${hace(q.updated_at, ahora)}. Envíalo o descártalo.`,
+        gravedad: !q.de_web ? 'info' : (ahora - q.updated_at) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
+        titulo: `${q.de_web ? 'Solicitud de correo, borrador sin enviar' : 'Borrador sin enviar'}: ${quien}`,
+        detalle: q.de_web ? `Preparado desde el formulario de la web ${hace(q.updated_at, ahora)}. Revísalo y envíalo, o descártalo.` : `Sin cambios desde ${hace(q.updated_at, ahora)}. Envíalo o descártalo.`,
         accion: 'Abrir el borrador',
         desde: q.updated_at,
       });
@@ -633,6 +645,26 @@ function recogerRespuestas(ahora: number): Borrador[] {
     });
   }
   return items;
+}
+
+/** Lo que un agente ha preparado y solo se hace con el «sí» de una persona (`aprobaciones.ts`). */
+function recogerAprobaciones(ahora: number): Borrador[] {
+  return negocioAll<{ id: string; titulo: string; created_at: number }>(
+    "SELECT id, titulo, created_at FROM aprobaciones WHERE estado = 'pendiente' AND caduca_at > ? ORDER BY created_at LIMIT ?",
+    ahora,
+    LIMITE,
+  ).map((a) => ({
+    id: `aprobacion:${a.id}`,
+    tipo: 'por_aprobar',
+    grupo: 'plataforma',
+    gravedad: 'atencion',
+    titulo: `Por aprobar: ${recorta(a.titulo, 100)}`,
+    detalle: 'No se hace nada hasta que lo apruebes.',
+    cuenta: null,
+    enlace: `/approvals?id=${a.id}`,
+    accion: 'Revisar y decidir',
+    desde: a.created_at,
+  }));
 }
 
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
@@ -727,7 +759,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       grupo: 'cobros',
       gravedad: 'urgente',
       titulo: `Factura cobrada sin datos fiscales: ${i.number ?? 'sin número'} · ${i.ws_name}`,
-      detalle: 'Le falta el NIF o el domicilio del cliente, obligatorios en una factura completa. Pide los datos al cliente, complétalos en su ficha y emite una rectificativa.',
+      detalle: 'Le falta el NIF o el domicilio del cliente, obligatorios en una factura completa. Solicita los datos al cliente, complétalos en su ficha y emite una rectificativa.',
       cuenta: { id: i.workspace_id, nombre: i.ws_name },
       enlace: `/workspaces/${i.workspace_id}?tab=facturacion`,
       accion: 'Completar los datos',
@@ -927,7 +959,7 @@ function recogerCorreo(ahora: number): Borrador[] {
       detalle:
         // Con el correo en marcha, el número ya está en el título: aquí va solo el plazo.
         (parado ? `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` : `En los últimos ${DIAS_CORREO_FALLIDO} días. `) +
-        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
+        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(motivoDeEnvio(ultimoFallo.error, true), 140)}` : '.'}` : ''),
       cuenta: null,
       enlace: '/settings#correo',
       accion: 'Ver los envíos',
@@ -943,7 +975,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
   const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
     `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
-            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
+            SUM(m.kind IN ('renewal_reminder', 'renewal_notice', 'card_charge_failed', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        LEFT JOIN avisos_impago a ON a.correo_id = m.id AND a.workspace_id = m.workspace_id AND a.etapa = w.dunning_stage AND a.limite_en IS NOT NULL
       WHERE m.devuelto_at > ? AND m.to_addr <> ''
@@ -1299,6 +1331,7 @@ function recogerAlertas(): { items: Borrador[]; lleno: boolean } {
     return {
       id: familia ? `alertas:${clave}` : `alerta:${primera.id}`,
       tipo: 'alertas_abiertas',
+      alerta: primera.type,
       grupo: 'plataforma',
       gravedad: alertas.some((a) => a.severity === 'critical') ? 'urgente' : 'atencion',
       titulo: familia ? `${alertas.length} ${familia.varios}` : recorta(primera.title, 120),
@@ -1636,8 +1669,8 @@ function recogerPuestaEnMarcha(): Borrador[] {
   if (!presupuestos.autoQuoteUpgrades) {
     paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area#presupuestos', 'Activar');
   }
-  if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
-    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, sus claves de IA y su equipo.', '/client-area#autoservicio', 'Activar');
+  if (portal.publicUrl && !Object.values(portal.selfService).some(Boolean)) {
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, su web, sus dominios y su equipo.', '/client-area#autoservicio', 'Activar');
   }
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.
@@ -1703,6 +1736,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
+  const aprobaciones = seguro('acciones por aprobar', [] as Borrador[], () => recogerAprobaciones(ahora));
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
@@ -1722,7 +1756,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

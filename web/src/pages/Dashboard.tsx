@@ -1,11 +1,11 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
+import { Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
 import { FilaFiltros } from '../components/listas';
-import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
+import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
 import { BloquePendiente } from '../components/pendientes/BloquePendiente';
 import { ModuleBadge, ModuleLogo, moduleKind } from '../components/ModuleIcon';
@@ -82,14 +82,15 @@ const ProjectCard = memo(function ProjectCard({ project }: { project: Project })
           <Monogram name={project.name} />
           <div className="flex items-center gap-2 text-xs">
             {deploying > 0 && (
-              <Chip tone="warn" dot pulse>
-                {deploying === 1 ? 'desplegando' : `${deploying} desplegando`}
-              </Chip>
+              <StatusBadge tone="info" pulse label={deploying === 1 ? 'desplegando' : `${deploying} desplegando`} />
             )}
             {alerts > 0 && (
-              <Chip tone="err" icon={<BellRing size={10} />} title={alerts === 1 ? '1 alerta abierta' : `${alerts} alertas abiertas`}>
-                {alerts}
-              </Chip>
+              <StatusBadge
+                size="sm"
+                tone="err"
+                title={alerts === 1 ? '1 alerta abierta' : `${alerts} alertas abiertas`}
+                label={<><span className="tnum">{alerts}</span> {alerts === 1 ? 'alerta' : 'alertas'}</>}
+              />
             )}
             <span className="tnum font-mono text-xs text-subtle">
               {project.serviceCount === 1 ? '1 servicio' : `${project.serviceCount ?? 0} servicios`}
@@ -132,7 +133,7 @@ function DashboardSkeleton() {
         <Skeleton className="h-4 w-32" />
         <div className="h-px flex-1 bg-line" />
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
         {Array.from({ length: 6 }).map((_, i) => (
           <div key={i} className="card p-5">
             <div className="flex items-start justify-between">
@@ -260,7 +261,7 @@ export default function Dashboard() {
   }, [visible]);
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       {/* Lo primero que ve el propietario: lo que espera a que haga algo. Solo
           administración: cruza cobros y avisos de todas las cuentas. */}
       {isAdmin && <BloquePendiente />}
@@ -314,14 +315,10 @@ export default function Dashboard() {
             <span className="tnum font-semibold text-txt">{totalServices}</span> {totalServices === 1 ? 'servicio' : 'servicios'}
           </Chip>
           {totalDeploying > 0 && (
-            <Chip tone="warn" dot pulse>
-              <span className="tnum">{totalDeploying}</span> desplegando
-            </Chip>
+            <StatusBadge tone="info" pulse label={<><span className="tnum">{totalDeploying}</span> desplegando</>} />
           )}
           {totalAlerts > 0 && (
-            <Chip tone="err" icon={<BellRing size={11} />}>
-              <span className="tnum">{totalAlerts}</span> {totalAlerts === 1 ? 'alerta' : 'alertas'}
-            </Chip>
+            <StatusBadge tone="err" label={<><span className="tnum">{totalAlerts}</span> {totalAlerts === 1 ? 'alerta' : 'alertas'}</>} />
           )}
         </div>
       )}
@@ -421,7 +418,7 @@ export default function Dashboard() {
       {/* Solo con datos: mientras carga ya está el skeleton, y pintar además la
           rejilla vacía dejaba un hueco con margen debajo de él. */}
       {!projects.data ? null : clients.length === 0 ? (
-        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
           {visible.map((p) => (
             <ProjectCard key={p.id} project={p} />
           ))}
@@ -439,7 +436,7 @@ export default function Dashboard() {
                 </span>
                 <div className="h-px flex-1 bg-line" />
               </div>
-              <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+              <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(17.5rem,1fr))] gap-4">
                 {list.map((p) => (
                   <ProjectCard key={p.id} project={p} />
                 ))}
@@ -498,7 +495,7 @@ export default function Dashboard() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente (opcional)" hint="El proyecto se asigna a esa cuenta; si no existe, se crea">
-              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Ej.: Acme S.L." />
               <datalist id="clients-list">
                 {clients.map((c) => (
                   <option key={c} value={c} />

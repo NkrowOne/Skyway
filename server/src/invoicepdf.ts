@@ -460,11 +460,13 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     asegura(24 + Math.min(b.lineas.length, 3) * 13);
     texto(MARGEN, y, b.rotulo, 9.5, true);
     y -= 14;
-    for (const l of b.lineas) {
-      asegura(13);
+    b.lineas.forEach((l, i) => {
+      // Las tres últimas líneas pasan juntas: una sola no abre una página.
+      const quedan = b.lineas.length - i;
+      asegura(quedan <= 3 ? 13 * quedan : 13);
       texto(MARGEN, y, l, 9, false, TINTA_2);
       y -= 13;
-    }
+    });
     y -= 10;
   }
 

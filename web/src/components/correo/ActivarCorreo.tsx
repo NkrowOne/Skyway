@@ -252,7 +252,7 @@ export function ActivateForm({
                 <input
                   className="input"
                   type="email"
-                  placeholder="contacto@tuempresa.com"
+                  placeholder="Ej.: contacto@tuempresa.com"
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
                 />

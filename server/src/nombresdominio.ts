@@ -22,6 +22,19 @@ const VACIAS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'en', '
 /** Genéricos que se quitan si queda un nombre propio suficiente («Bar Manolo» → «manolo»). */
 const GENERICOS = new Set(['bar', 'restaurante', 'cafeteria', 'cafe', 'taberna', 'meson']);
 
+/**
+ * Marcas de otros que aparecen en el nombre de talleres, distribuidores y
+ * servicios técnicos: nunca se propone un dominio con ellas. «Mercedes» no
+ * está porque también es un nombre de persona.
+ */
+const MARCAS = new Set(
+  ('abarth alfaromeo audi bmw citroen cupra dacia fiat ford honda hyundai iveco jeep kawasaki kia lexus mazda mitsubishi nissan opel peugeot piaggio porsche renault seat ' +
+    'skoda subaru suzuki tesla toyota vespa volkswagen volvo yamaha michelin bridgestone pirelli ' +
+    'aeg balay bosch candy daikin electrolux fagor fujitsu junkers lg miele panasonic philips roca samsung saunier siemens smeg sony teka vaillant whirlpool zanussi ' +
+    'adidas amazon android apple bimbo booking canon cepsa cocacola correos epson facebook glovo google hp huawei ikea instagram iphone ipad lego loreal microsoft movistar ' +
+    'nespresso netflix nike nintendo nivea orange playstation repsol schwarzkopf tiktok vodafone wella whatsapp xiaomi youtube zara').split(' '),
+);
+
 /** Minúsculas ASCII: sin tildes y con la «ñ» como «n». */
 export function sinTildes(texto: string): string {
   return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -62,7 +75,7 @@ const LARGO_COMODO = 30;
  * palabras. Cada uno en .es y en .com.
  */
 export function candidatosDominio(negocio: string, municipio?: string | null): string[] {
-  const todas = palabras(negocio);
+  const todas = palabras(negocio).filter((p) => !MARCAS.has(p));
   const llenas = todas.filter((p) => !VACIAS.has(p));
   const sinGenerico = llenas.filter((p) => !GENERICOS.has(p));
   // El genérico se quita solo si queda un nombre propio con cuerpo.

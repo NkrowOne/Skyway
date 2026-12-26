@@ -39,8 +39,8 @@ export async function setClientPlan(clientId: string, planId: string): Promise<v
     method: 'PATCH',
     body: { planId },
   });
-  if (!res.client || res.client.id !== clientId) {
-    throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente cuyo plan se ha cambiado.', 502);
+  if (!res.client || res.client.id !== clientId || res.client.planId !== planId) {
+    throw new MailwayError('http', 'Mailway no ha confirmado el plan del cliente cuyo plan se ha cambiado.', 502);
   }
 }
 

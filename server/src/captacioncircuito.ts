@@ -223,15 +223,16 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
 /**
  * El dominio que el cliente traslada a Nubimio paga la misma cuota anual que uno
  * nuevo, con el precio del catálogo pero sin su producto, que compraría otro. Un
- * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque.
+ * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque, salvo
+ * que caduque pronto: entonces el traslado también lo renueva.
  */
-function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null): QuoteLineInput {
+export function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null, conRenovacion = extension === 'com'): QuoteLineInput {
   if (!extension) throw new QuoteError(400, 'falta_extension', 'Elige si el dominio que se traslada termina en .es o en .com: cada uno tiene su precio.');
   const dominio = productoDominio(activos, extension);
   if (!dominio || dominio.interval !== 'yearly') throw catalogoIncompleto(`Falta en el catálogo la cuota anual de los dominios .${extension}.`);
   const anual = `${comoEnElTexto(dominio.price_cents)} + IVA al año`;
-  return extension === 'com'
-    ? { label: `${LINEA_TRASLADO} .com, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
+  return conRenovacion
+    ? { label: `${LINEA_TRASLADO} .${extension}, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
     : { label: `${LINEA_TRASLADO} .es`, description: `${anual}, a partir de la fecha de caducidad actual del dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
 }
 
@@ -280,8 +281,10 @@ export function crearPresupuestoDeOportunidad(
   const o = getCaptacionOportunidad(slug);
   if (!o) throw new QuoteError(404, 'not_found', 'No existe esa oportunidad.');
   const actual = presupuestosPorSlug(slug).get(slug);
+  // El contrato ya aceptado y su historial no son una propuesta comercial nueva.
+  if (actual?.status === 'accepted') return { quote: actual, creado: false };
+  if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha solicitado la baja: no se le prepara ningún presupuesto.');
   if (actual && vivo(actual)) return { quote: actual, creado: false };
-  if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha pedido la baja: no se le prepara ningún presupuesto.');
   const activos = listProducts(false).filter((p) => p.active);
   const soloCorreo = opciones.oferta === 'correo';
   const traslado = opciones.dominioTrasladado === true;
@@ -353,7 +356,7 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
         if (!o.no_contactar && o.estado !== 'aceptada' && q?.status === 'accepted') {
           if (cambiarEstadoCaptacion(o.slug, o.estado, 'aceptada')) anotarCambio(o.slug, 'aceptada', `presupuesto ${q.number} aceptado`);
         } else if (o.no_contactar && q?.status !== 'accepted' && suyas.length === 0 && !contactoDe(o).correos.some((c) => conCuenta.has(c))) {
-          if (q && vivo(q) && q.status !== 'draft') {
+          if (q && vivo(q)) {
             cancelQuote(q, 'sistema');
             anotarCambio(o.slug, 'descartada', `presupuesto ${q.number} cancelado por la baja`);
           }

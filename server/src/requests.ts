@@ -7,20 +7,33 @@
  * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
 import crypto from 'node:crypto';
+import { intencionCorreo } from './correopresupuestointencion';
 import { pedirAcuse } from './acusesolicitud';
+import { alCambiarEstado, alEliminar, type CambiosSolicitud } from './gestiontienda';
+import { pedirCierre } from './cierresolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
-import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
+import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
+import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
+import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
+import { borrarImagenesDeSolicitud } from './imagenessolicitud';
 import { id as newId, safeParse } from './util';
 
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
 export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
 export type RequestSource = 'web_form' | 'portal' | 'admin';
 
+/** Por dónde ha llegado: la lista es una sola para todos los canales. */
+export type CanalSolicitud = 'web' | 'area' | 'nubi' | 'whatsapp' | 'panel';
+
 export interface RequestRow {
   id: string;
+  /** «SOL-7K4Q», o el código de sus fotografías si lo tiene: el cliente solo ve uno. Null en las antiguas. */
+  numero: string | null;
+  canal: CanalSolicitud;
   kind: RequestKind;
   status: RequestStatus;
   source: RequestSource;
@@ -35,6 +48,7 @@ export interface RequestRow {
   message: string;
   meta: Record<string, string | string[]>;
   quoteId: string | null;
+  presupuestoCorreoAuto?: { estado:string; motivo:string|null };
   /** «CAMBIO-7K4Q»: el código del asunto de los correos de esta solicitud. */
   referencia: string | null;
   notes: string;
@@ -46,6 +60,7 @@ export interface RequestRow {
 
 interface RequestDbRow {
   id: string;
+  numero: string | null;
   external_id: string | null;
   kind: RequestKind;
   status: RequestStatus;
@@ -60,6 +75,8 @@ interface RequestDbRow {
   message: string;
   meta: string;
   quote_id: string | null;
+  auto_quote_estado: string | null;
+  auto_quote_motivo: string | null;
   notes: string;
   created_at: number;
   updated_at: number;
@@ -142,9 +159,19 @@ export function sanitizeMeta(meta: unknown, errors: Record<string, string>): Rec
   return out;
 }
 
+/** El asistente del Área y WhatsApp se anotan en `meta.canal`; el portal solo admite el primero (`routes/portal.ts`). */
+function canalDe(source: RequestSource, meta: Record<string, string | string[]>): CanalSolicitud {
+  if (source !== 'portal') return source === 'admin' ? 'panel' : 'web';
+  return meta.canal === 'WhatsApp' ? 'whatsapp' : meta.canal === CANAL_NUBI ? 'nubi' : 'area';
+}
+export const CANAL_NUBI = 'Nubi';
+
 function view(r: RequestDbRow): RequestRow {
+  const meta = safeParse<Record<string, string | string[]>>(r.meta, {});
   return {
     id: r.id,
+    numero: r.numero,
+    canal: canalDe(r.source, meta),
     kind: r.kind,
     status: r.status,
     source: r.source,
@@ -157,8 +184,9 @@ function view(r: RequestDbRow): RequestRow {
     phone: r.phone,
     subject: r.subject,
     message: r.message,
-    meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
+    meta,
     quoteId: r.quote_id,
+    ...(r.auto_quote_estado ? { presupuestoCorreoAuto:{estado:r.auto_quote_estado,motivo:r.auto_quote_motivo} } : {}),
     referencia: r.referencia,
     notes: r.notes,
     respondidaAt: r.respondida_at,
@@ -172,13 +200,16 @@ export function getRequest(requestId: string): RequestRow | null {
   return r ? view(r) : null;
 }
 
-/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
-export function referenciaNueva(): string {
+/** Un código que no lleva ninguna otra. No es correlativo: diría cuántas solicitudes hay. */
+function codigoLibre(prefijo: 'CAMBIO' | 'SOL'): string {
   for (;;) {
-    const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
-    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
+    const codigo = `${prefijo}-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
+    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ? OR numero = ?', codigo, codigo)) return codigo;
   }
 }
+
+/** El código de las fotografías de un cambio. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+export const referenciaNueva = (): string => codigoLibre('CAMBIO');
 
 /** Solo un código nuestro, nunca otro texto: es lo que ven los agentes. */
 export const esReferencia = (t: string | null): t is string => /^CAMBIO-[A-Z\d]{4}$/.test(t ?? '');
@@ -202,6 +233,8 @@ export function solicitudDelCorreo(c: { asunto: string; de: string; dominioCompr
   // Con dos códigos no se sabe de cuál es. «Cambio hora» no es un código: no hay ninguna solicitud con él.
   if (suyas.length !== 1) return null;
   const r = suyas[0];
+  // Las nuevas solicitudes contextuales requieren revisión humana, no la automatización del correo.
+  if (esMetaCambioWeb(safeParse<unknown>(r.meta, {}))) return null;
   if (r.kind !== 'change' || (r.status !== 'new' && r.status !== 'in_progress') || c.recibidaAt - r.created_at > PLAZO_CORREOS_MS) return null;
   const de = c.de.trim().toLowerCase();
   const deLaCuenta = r.workspace_id ? getWorkspace(r.workspace_id)?.billing_email : null;
@@ -270,9 +303,14 @@ export function createRequest(input: {
   meta?: Record<string, string | string[]>;
   workspaceId?: string | null;
   userEmail?: string | null;
+  /** Solo desde la ruta del portal, tras comprobar propietario. */
+  gestionOwnerId?: string;
+  gestionCorreoComprobado?: boolean;
   /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
   referencia?: string;
-}): { id: string; created: boolean } {
+  /** Los cambios de su tienda, ya comprobados con su cuota (`gestiontienda.ts`). */
+  tienda?: CambiosSolicitud | null;
+}): { id: string; created: boolean; numero: string | null } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
   const externalId = input.externalId === undefined ? null : linea(input.externalId);
@@ -281,11 +319,11 @@ export function createRequest(input: {
   }
   if (!KINDS.includes(input.kind)) errors.kind = 'El tipo de solicitud no es válido.';
   if (!SOURCES.includes(input.source)) errors.source = 'El origen no es válido.';
-  const name = linea(input.name);
-  const company = linea(input.company);
-  const email = linea(input.email).toLowerCase();
-  const phone = linea(input.phone);
-  const subject = linea(input.subject);
+  let name = linea(input.name);
+  let company = linea(input.company);
+  let email = linea(input.email).toLowerCase();
+  let phone = linea(input.phone);
+  let subject = linea(input.subject);
   const message = texto(input.message);
   if (!name || name.length > L.name) errors.name = `Indica un nombre de hasta ${L.name} caracteres.`;
   if (company.length > L.company) errors.company = `La empresa admite hasta ${L.company} caracteres.`;
@@ -293,23 +331,63 @@ export function createRequest(input: {
   if (phone.length > L.phone) errors.phone = `El teléfono admite hasta ${L.phone} caracteres.`;
   if (subject.length > L.subject) errors.subject = `El asunto admite hasta ${L.subject} caracteres.`;
   if (!message || message.length > L.message) errors.message = `Escribe un mensaje de hasta ${L.message} caracteres.`;
-  const meta = sanitizeMeta(input.meta, errors);
+  let meta = sanitizeMeta(input.meta, errors);
+  const gestion = leerGestion(input.meta, externalId, input.kind);
+  if (!gestion) leerGestion(meta, externalId, input.kind); // también tras normalizar nombres de meta
+  const cambioWeb = leerCambioWeb(input.meta, externalId, input.kind);
+  if (!cambioWeb) leerCambioWeb(meta, externalId, input.kind);
   const workspaceId = input.workspaceId ?? null;
   if (workspaceId && !getWorkspace(workspaceId)) errors.workspaceId = 'La cuenta no existe.';
-  const userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
+  let userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
 
+  if (gestion || cambioWeb) {
+    if (input.source !== 'portal') throw new QuoteError(403, 'forbidden', 'No tienes acceso a esta cuenta.');
+    identidadGestion(workspaceId, input.gestionOwnerId);
+  }
+  const comprobarPrevia = (id: string): string => {
+    if (gestion) {
+      const previa = getRequest(id);
+      const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message);
+      if (previa?.meta.gestionInternaVersion !== '1' || previa.meta.gestionInternaHuella !== huella) {
+        throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    if (cambioWeb) {
+      const previa = getRequest(id);
+      const huella = huellaCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+      if (previa?.meta.cambioWebInternaVersion !== '1' || previa.meta.cambioWebInternaHuella !== huella) {
+        throw new QuoteError(409,'conflict','Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
+      }
+    }
+    return id;
+  };
   if (externalId) {
     const previa = previaDe(externalId, workspaceId);
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false, numero: numeroDe(previa) };
   }
+  if (gestion) {
+    const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado);
+    ({ name, company, phone, subject, email, meta } = preparada);
+    userEmail = preparada.email;
+  }
+  if (cambioWeb) {
+    const preparada = prepararCambioWeb(cambioWeb,workspaceId!,input.gestionOwnerId!,message);
+    ({name,company,phone,subject,email,meta}=preparada);
+    userEmail=preparada.email;
+  }
+  const auto=input.kind==='quote'&&input.source==='web_form'&&workspaceId===null&&userEmail===null?intencionCorreo(input.meta):{estado:'no_aplica' as const};
+  // Un presupuesto no es soporte: no se marca aunque la cuenta tenga la cuota.
+  subject = asuntoConPrioridad(subject, input.kind !== 'quote' && tieneSoportePrioritario(workspaceId));
   const id = newId('req');
-  const referencia = input.referencia ?? null;
+  // Este circuito no genera una referencia consumible por el ejecutor del correo.
+  const referencia = cambioWeb ? null : input.referencia ?? null;
+  const numero = referencia ?? codigoLibre('SOL');
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero, tienda_cambios, tienda_incluidos, tienda_extra, tienda_extra_cents)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -326,17 +404,26 @@ export function createRequest(input: {
       t,
       t,
       referencia,
+      auto.estado==='no_aplica'?null:auto.estado,
+      auto.estado==='revision'?auto.motivo:null,
+      numero,
+      input.tienda?.cambios ?? null,
+      input.tienda?.incluidosMes ?? null,
+      input.tienda?.extra ?? 0,
+      input.tienda?.extraCents ?? 0,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
     const previa = externalId ? previaDe(externalId, workspaceId) : null;
-    if (previa) return { id: previa, created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false, numero: numeroDe(previa) };
     throw err;
   }
   avisarSolicitudNueva(id);
   if (input.source === 'web_form') pedirAcuse(id);
-  return { id, created: true };
+  return { id, created: true, numero };
 }
+
+const numeroDe = (requestId: string): string | null => negocioGet<{ numero: string | null }>('SELECT numero FROM requests WHERE id = ?', requestId)?.numero ?? null;
 
 export function updateRequest(requestId: string, patch: { status?: RequestStatus; notes?: string }): RequestRow | null {
   const actual = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
@@ -354,6 +441,10 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
     fields.updated_at = Date.now();
     const all = Object.keys(fields);
     negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
+    if (patch.status !== undefined && patch.status !== actual.status) {
+      pedirCierre(requestId);
+      alCambiarEstado(requestId);
+    }
   }
   return getRequest(requestId);
 }
@@ -367,11 +458,15 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 }
 
 export function deleteRequest(requestId: string): boolean {
-  const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  const borradas = transaction(() => {
+    alEliminar(requestId);
+    return negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  });
   if (borradas > 0) {
     negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
     negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
     negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id = ?', requestId);
+    borrarImagenesDeSolicitud(requestId);
   }
   return borradas > 0;
 }
@@ -385,11 +480,11 @@ export function linkRequestQuote(requestId: string, quoteId: string): void {
   );
 }
 
-export function portalRequestSummaries(workspaceId: string): { id: string; kind: string; subject: string; status: string; createdAt: number }[] {
-  return negocioAll<{ id: string; kind: string; subject: string; status: string; created_at: number }>(
-    'SELECT id, kind, subject, status, created_at FROM requests WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
+export function portalRequestSummaries(workspaceId: string): { id: string; numero: string | null; kind: string; subject: string; status: string; createdAt: number }[] {
+  return negocioAll<{ id: string; numero: string | null; kind: string; subject: string; status: string; created_at: number }>(
+    'SELECT id, numero, kind, subject, status, created_at FROM requests WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
     workspaceId,
-  ).map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, status: r.status, createdAt: r.created_at }));
+  ).map((r) => ({ id: r.id, numero: r.numero, kind: r.kind, subject: r.subject, status: r.status, createdAt: r.created_at }));
 }
 
 // ---------------------------------------------------------------------------
@@ -410,11 +505,12 @@ function avisarSolicitudNueva(requestId: string): void {
   const r = getRequest(requestId);
   if (!r) return;
   // La alerta del panel, siempre (sin correo: ese va agrupado).
+  const titulo = tituloDeAviso(r);
   void notifyAdmin({
     subject: '',
-    heading: `Solicitud nueva de ${KIND_LABEL[r.kind]}`,
+    heading: titulo,
     paragraphs: [],
-    alertTitle: `Solicitud nueva de ${KIND_LABEL[r.kind]}: ${r.company || r.name}`,
+    alertTitle: `${titulo}: ${r.company || r.name}`,
     alertMessage: `${r.subject ? `${r.subject} · ` : ''}${r.message.slice(0, 300)}`,
     workspaceId: r.workspaceId,
     type: 'request_new',
@@ -423,6 +519,9 @@ function avisarSolicitudNueva(requestId: string): void {
   });
   programarResumen();
 }
+
+const esPrioritaria = (r: RequestRow): boolean => r.subject.startsWith(MARCA_PRIORITARIO);
+const tituloDeAviso = (r: RequestRow): string => `${esPrioritaria(r) ? MARCA_PRIORITARIO : ''}Solicitud nueva de ${KIND_LABEL[r.kind]}`;
 
 function programarResumen(): void {
   if (temporizador) return;
@@ -476,8 +575,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
       ? `${una.company || una.name} ha enviado una solicitud. Puedes responder desde el panel de Nubimio.`
       : `Han llegado ${filas.length} solicitudes nuevas.`,
     action: url ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url } : undefined,
-    subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
-    heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
+    subject: una ? `${tituloDeAviso(una)}: ${una.company || una.name}` : `${filas.some(esPrioritaria) ? MARCA_PRIORITARIO : ''}${filas.length} solicitudes nuevas`,
+    heading: una ? tituloDeAviso(una) : `${filas.length} solicitudes nuevas`,
     paragraphs: una
       ? [una.message]
       : [
@@ -493,6 +592,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
+            // Los servicios de una ampliación ya van en el texto, con su nombre y su cantidad.
+            .filter(([k]) => k !== 'items' && !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
@@ -560,3 +661,4 @@ export function _resetRequestMailThrottle(): void {
   if (temporizador) clearTimeout(temporizador);
   temporizador = null;
 }
+

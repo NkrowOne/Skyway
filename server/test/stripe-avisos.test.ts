@@ -169,7 +169,7 @@ describe('avisos del webhook de Stripe', () => {
     expect(await webhook('evt_dis_3', 'charge.dispute.created', { ...disputa, reason: 'otro_codigo', status: 'warning_needs_response' })).toBe(200);
     const [a] = deDisputa('F-DIS-3');
     // Un motivo que aquí no se conoce no sale en inglés.
-    expect(a.message).toBe('El banco de Cuenta DIS-3 ha pedido información sobre el pago de 36,30\u00a0€ de la factura F-DIS-3. Motivo: sin especificar.');
+    expect(a.message).toBe('El banco de Cuenta DIS-3 ha solicitado información sobre el pago de 36,30\u00a0€ de la factura F-DIS-3. Motivo: sin especificar.');
     expect(a.explanation).toContain('no ha retenido');
   });
 

@@ -63,7 +63,7 @@ describe('despliegues interrumpidos por un reinicio', () => {
     const reintentos = listDeployments(s.id, 10).filter((d) => d.trigger === RETRY_TRIGGER);
     expect(reintentos).toHaveLength(1);
     const alerta = listAlerts({ openOnly: true }).find((a) => a.service_id === s.id && a.type === 'deploy_interrupted');
-    expect(alerta?.message).toMatch(/se ha vuelto a lanzar una vez/i);
+    expect(alerta?.message).toMatch(/^El despliegue de «.+», del proyecto «.+», se ha interrumpido por un reinicio de Skyway\. Se ha iniciado otra vez automáticamente\.$/);
     await esperarReintentos(s.id);
 
     // Ya tratado: el siguiente arranque no lo vuelve a reintentar.

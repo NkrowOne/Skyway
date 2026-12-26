@@ -16,12 +16,13 @@ import {
   medidasPng,
   renderBrandMail,
   saveBrandLogo,
+  separarDestacados,
   savePortalSettings,
   validarLogo,
 } from '../src/brandmail';
 import { getBillingProfile } from '../src/company';
 import { closeDb, initDb, setSetting } from '../src/db';
-import { CID_LOGO } from '../src/bandacorreo';
+import { CID_CABECERA } from '../src/bandacorreo';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { construirMime } from '../src/mailer';
 
@@ -98,12 +99,11 @@ describe('renderBrandMail', () => {
   it('logotipo por cid, etiqueta, preencabezado, negrita, móvil y modo oscuro', () => {
     savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
-    expect(html).toContain(`src="cid:${CID_LOGO}"`);
-    expect(html).toContain('width="132" height="80" alt="Nubimio"');
+    expect(html).toContain(`src="cid:${CID_CABECERA}"`);
+    expect(html).toContain('width="600" height="176" alt="Nubimio · Presupuesto"');
     expect(html).not.toMatch(/<img[^>]+src="https?:/i);
     expect(htmlSinLogo).not.toMatch(/<img\b/i);
     expect(htmlSinLogo).toContain('Nubimio</span>');
-    expect(html).toContain('alt="Presupuesto"');
     expect(htmlSinLogo).toContain('>Presupuesto</td>');
     expect(html).toContain('display:none');
     expect(html).toContain('Tu presupuesto de web y correo profesional');
@@ -152,10 +152,86 @@ describe('renderBrandMail', () => {
     expect(html).toContain('word-break:break-word;">ES00 0000 0000 0000 0000 0000</td>');
   });
 
+  it('el botón va detrás de la frase que lo explica, no al final', () => {
+    const orden = (html: string, textos: string[]) => {
+      const donde = textos.map((t) => html.indexOf(t));
+      expect(donde).not.toContain(-1);
+      expect(donde).toEqual([...donde].sort((a, b) => a - b));
+    };
+    const { html, text } = renderBrandMail({ ...msg, paragraphs: ['Hola, Laura:', 'Primera frase.', 'Segunda frase.'], details: [{ label: 'Concepto', value: 'Web' }] }, 'Marca');
+    orden(html, ['Hola, Laura:', 'Primera frase.', '>Revisar y aceptar el presupuesto</a>', 'Segunda frase.', '>Concepto</td>']);
+    // En texto no hay botón que buscar: la dirección va al final, como siempre.
+    orden(text, ['Primera frase.', 'Segunda frase.', 'Concepto: Web', 'Revisar y aceptar el presupuesto: https://']);
+    // Una frase que anuncia una lista no se separa de ella.
+    orden(renderBrandMail({ ...msg, paragraphs: ['Han llegado estas solicitudes:', '· Una', '· Otra', 'Fin.'] }, 'Marca').html, ['· Una', '· Otra', '>Revisar y aceptar', 'Fin.']);
+  });
+
+  it('un buzón o un dominio largo se parte en el título, los párrafos y la nota: no ensancha la tarjeta en un móvil', () => {
+    const { html } = renderBrandMail({ ...msg, paragraphs: ['Tu buzón **administracion.general@asesoria-fernandez-villaverde.es** está activo.'], footnote: 'Nota' }, 'Marca');
+    for (const etiqueta of ['<h1 ', '<p class="txt" style="margin:0 0 16px', '<p class="sub" style="margin:18px']) {
+      const i = html.indexOf(etiqueta);
+      expect(i).toBeGreaterThan(-1);
+      expect(html.slice(i, html.indexOf('>', i))).toContain('word-break:break-word;');
+    }
+  });
+
+  it('en un móvil, la etiqueta va encima si algún dato no cabe a su lado: un buzón, un dominio o un IBAN', () => {
+    const tabla = (value: string) => renderBrandMail({ ...msg, details: [{ label: 'Concepto', value: 'Web' }, { label: 'Dato', value }] }, 'Marca').html;
+    for (const largo of ['laura@clinica.es', 'clinica-ejemplo.es', 'ES00 0000 0000 0000 0000 0000']) expect(tabla(largo)).toContain('class="apila"');
+    for (const corto of ['Talleres Ruiz S.L.', '1.284', '15 de diciembre de 2026']) expect(tabla(corto)).not.toContain('class="apila"');
+    expect(tabla('Web')).toContain('@media (max-width:480px){.apila,');
+  });
+
+  it('el botón no es tinta ni blanco: los modos oscuros que no leen los estilos lo dejarían del color del fondo', () => {
+    const { html } = renderBrandMail(msg, contextoMarca());
+    const color = /class="btn"[^>]*><tr><td align="center" bgcolor="(#[0-9a-f]{6})"/.exec(html)![1]!;
+    const luz = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const contraste = (a: string, b: string) => (Math.max(luz(a), luz(b)) + 0.05) / (Math.min(luz(a), luz(b)) + 0.05);
+    expect(contraste(color, '#ffffff')).toBeGreaterThan(4.5);
+    // El fondo de Gmail y el nuestro en modo oscuro.
+    for (const fondo of ['#202124', '#161b28']) expect(contraste(color, fondo)).toBeGreaterThan(3);
+    // Y el modo oscuro no lo cambia.
+    expect(html).not.toContain('.btn td{');
+  });
+
+  it('una elección: cada opción con su botón y la acción general como enlace', () => {
+    const { html, text } = renderBrandMail(
+      {
+        ...msg,
+        choices: [
+          { label: '1. uno.es', url: 'https://marca.test/dominio/a?elegir=uno.es', boton: 'Elegir' },
+          { label: '2. dos.com', url: 'https://marca.test/dominio/a?elegir=dos.com', detalle: '+5,00 € + IVA', boton: 'Elegir' },
+        ],
+        action: { label: 'Gestionar dominio', url: 'https://marca.test/dominio/a' },
+      },
+      'Marca',
+    );
+    expect(html.match(/bgcolor="#007e9c"/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Elegir dos.com"');
+    expect(html).toContain('+5,00&nbsp;€ + IVA');
+    expect(html).toMatch(/font-weight:600;">Gestionar dominio<\/a><\/p>/);
+    expect(text).toContain('2. dos.com (+5,00 € + IVA): https://marca.test/dominio/a?elegir=dos.com');
+  });
+
+  it('en la respuesta de una persona, la dirección de un presupuesto nuestro sola en su línea es el botón', () => {
+    const url = 'https://www.marca.test/presupuesto/abc';
+    const respuesta = (p: string) => renderBrandMail({ heading: 'Re: Web', paragraphs: ['Hola, Laura:', p], respuesta: true, sinFirma: true }, contextoMarca());
+    const con = respuesta(`Aquí tienes el presupuesto:\n${url}\nGracias.`);
+    expect(con.html).toMatch(/presupuesto:<\/p><table[^>]*class="btn"/);
+    expect(con.html).toContain(`<a href="${url}" style="display:inline-block;`);
+    expect(con.html).toContain('>Gracias.</p>');
+    expect(con.text).toContain(url);
+    // Dentro de una frase, o de otra web, sigue siendo un enlace.
+    for (const p of [`Está en ${url} desde ayer.`, 'https://otra.test/presupuesto/abc']) expect(respuesta(p).html).not.toContain('class="btn"');
+  });
+
   it('aviso interno: su pie y su etiqueta', () => {
     const { html, text } = renderBrandMail({ heading: 'Presupuesto aceptado', paragraphs: ['Revisa el borrador.'], internal: true }, contextoMarca());
     expect(html).toContain('Aviso interno de Skyway para la administración. No se envía a clientes.');
-    expect(html).toContain('alt="Aviso interno"');
+    expect(html).toContain('alt="Nubimio · Aviso interno"');
     expect(html).not.toContain('logo-pie');
     expect(html).not.toContain('Calle Oficina 1');
     expect(text).toContain('No se envía a clientes');
@@ -172,6 +248,36 @@ describe('renderBrandMail', () => {
   });
 });
 
+describe('lo destacado del resumen', () => {
+  const datos = (...d: [string, string][]) => d.map(([label, value]) => ({ label, value }));
+  const nombres = (...d: [string, string][]) => separarDestacados(datos(...d)).destacados.map((x) => x.label);
+
+  it('el importe con su fecha, con impuestos antes que sin ellos', () => {
+    expect(nombres(['Factura', 'FAC-1'], ['Importe', '10,00 €'], ['Vencimiento', '1 de enero de 2027'])).toEqual(['Importe', 'Vencimiento']);
+    expect(nombres(['Importe', '51,00 € + IVA'], ['Importe con IVA', '61,71 €'], ['Fecha de renovación', '20 de enero de 2027'])).toEqual(['Importe con IVA', 'Fecha de renovación']);
+    expect(nombres(['Vencimiento', '1 de enero de 2027'], ['Importe pendiente', '10,00 €'], ['Suspensión prevista', '15 de enero de 2027'])).toEqual(['Importe pendiente', 'Suspensión prevista']);
+  });
+
+  it('los precios de un presupuesto, todos o ninguno', () => {
+    expect(nombres(['Pago único', '1,00 €'], ['Cuota anual', '2,00 €'])).toEqual(['Pago único', 'Cuota anual']);
+    expect(nombres(['Pago único', '1,00 €'], ['Cuota mensual', '3,00 €'], ['Cuota anual', '2,00 €'])).toEqual([]);
+  });
+
+  it('un código, y nada si no hay qué destacar; lo destacado no se repite debajo', () => {
+    expect(nombres(['Dominio', 'uno.es'], ['Código', 'Xy7#kP2q'])).toEqual(['Código']);
+    expect(nombres(['Cuenta', 'Clínica'])).toEqual([]);
+    expect(nombres(['Factura', 'FAC-1'], ['Vencimiento', '1 de enero de 2027'])).toEqual([]);
+    expect(nombres(['Importe', 'x'.repeat(61)])).toEqual([]);
+    const { html } = renderBrandMail({ ...msg, details: datos(['Concepto', 'Web'], ['Pago único', '145,20 € (impuestos incluidos)'], ['Cuota anual', '47,19 € al año (impuestos incluidos)']) }, 'Marca');
+    expect(html.split('145,20&nbsp;€')).toHaveLength(2);
+    expect(html).toContain('>impuestos incluidos</span>');
+    expect(html).toContain('>al año (impuestos incluidos)</span>');
+    // Una cifra larga se encoge: dos juntas no caben en un móvil pequeño.
+    expect(html).not.toContain('larga"');
+    expect(renderBrandMail({ ...msg, details: datos(['Pago único', '1.234,56 €']) }, 'Marca').html).toContain('class="val cifra larga"');
+  });
+});
+
 describe('fecha y saludo', () => {
   it('fecha larga en hora de Madrid y saludo con o sin nombre', () => {
     expect(fechaCorreo(Date.UTC(2026, 11, 31, 12))).toBe('31 de diciembre de 2026');
@@ -183,8 +289,8 @@ describe('fecha y saludo', () => {
 });
 
 describe('logotipo', () => {
-  it('el de Nubimio por defecto es un PNG de 264×56', () => {
-    expect(medidasPng(LOGO_POR_DEFECTO_PNG)).toEqual({ width: 264, height: 56 });
+  it('el de Nubimio por defecto es un PNG de 528×112', () => {
+    expect(medidasPng(LOGO_POR_DEFECTO_PNG)).toEqual({ width: 528, height: 112 });
     expect(brandLogo().equals(LOGO_POR_DEFECTO_PNG)).toBe(true);
   });
 
@@ -234,16 +340,28 @@ describe('MIME con imagen en línea', () => {
         to: 'ana@cliente.test',
         subject: 'Hola',
         text: 'Texto',
-        html: `<img src="cid:${CID_LOGO}">`,
+        html: `<img src="cid:${CID_CABECERA}">`,
         attachments: [
-          { filename: 'logo.png', contentType: 'image/png', content: png(264, 56), contentId: CID_LOGO },
+          { filename: 'logo.png', contentType: 'image/png', content: png(264, 56), contentId: CID_CABECERA },
           { filename: 'f.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF') },
         ],
       },
     );
     expect(mime).toContain('multipart/related');
-    expect(mime).toContain(`Content-ID: <${CID_LOGO}>`);
+    expect(mime).toContain(`Content-ID: <${CID_CABECERA}>`);
     expect(mime).toContain('Content-Disposition: inline; filename="logo.png"');
     expect(mime).toContain('Content-Disposition: attachment; filename="f.pdf"');
+  });
+});
+
+describe('resumen del correo', () => {
+  it('agrupa el IBAN en la versión visual y abre las direcciones sin «https://»', () => {
+    const r = renderBrandMail(
+      { heading: 'x', paragraphs: ['a'], details: [{ label: 'IBAN', value: 'ES7620770024003102575766' }, { label: 'Condiciones', value: 'Versión 1 · https://nubimio.com/legal/condiciones-dominios.' }] },
+      'Nubimio',
+    );
+    expect(r.html).toContain('ES76 2077 0024 0031 0257 5766');
+    expect(r.html).toContain('>nubimio.com/legal/condiciones-dominios</a>.');
+    expect(r.text).toContain('https://nubimio.com/legal/condiciones-dominios');
   });
 });

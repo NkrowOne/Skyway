@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
+import { huellaRobinson } from '../src/captacionbajas';
 import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
 import { envioComercialTick } from '../src/enviocomercial';
 import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
@@ -146,7 +147,7 @@ beforeEach(() => {
   buzones.clear();
   caidos.clear();
   listasLimpias();
-  for (const t of ['envio_comercial_paradas', 'envio_comercial_permisos', 'captacion_envio', 'captacion_respuestas', 'captacion_oportunidades', 'captacion_bajas', 'alerts']) negocioRun(`DELETE FROM ${t}`);
+  for (const t of ['envio_comercial_paradas', 'envio_comercial_permisos', 'captacion_envio', 'captacion_respuestas', 'captacion_oportunidades', 'captacion_bajas', 'lista_robinson', 'alerts']) negocioRun(`DELETE FROM ${t}`);
   // Hasta dónde se leyó cada buzón: la prueba anterior pudo adelantar el reloj.
   for (const uso of ['envio', 'captacion', 'soporte']) {
     const a = getSetting(`captacion.buzon.${uso}`);
@@ -335,6 +336,13 @@ describe('pedir permiso', () => {
     expect((await permiso('bar-11')).json.error).toContain('10 de 10 esta semana');
     vi.setSystemTime(MARTES + 7 * DIA);
     expect((await permiso('bar-11')).status).toBe(200);
+  });
+
+  it('con el permiso, la consulta de la Lista Robinson de ese negocio se conserva como prueba; sin él, no', async () => {
+    for (const [i, correo] of ['info@bar-1.es', 'info@bar-2.es'].entries())
+      negocioRun('INSERT INTO lista_robinson (id, huella, inscrito, comprobante, consultada_at) VALUES (?, ?, 0, ?, ?)', `rob_${i}`, huellaRobinson(correo), 'x', MARTES - DIA);
+    expect((await permiso('bar-1')).status).toBe(200);
+    expect(negocioAll<{ id: string }>('SELECT id FROM lista_robinson WHERE usada_at IS NOT NULL')).toEqual([{ id: 'rob_0' }]);
   });
 
   it('cinco órdenes a la vez para el último hueco: sale una', async () => {

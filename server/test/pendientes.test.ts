@@ -9,13 +9,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null }));
+const smtp = vi.hoisted(() => ({ enviados: [] as { cfg: Record<string, unknown>; msg: Record<string, unknown> }[], fallar: null as string | null, incierto: false }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
-      if (smtp.fallar) throw new real.MailError(smtp.fallar);
+      if (smtp.fallar) throw new real.MailError(smtp.fallar, smtp.incierto);
       smtp.enviados.push({ cfg, msg });
     },
   };
@@ -205,6 +205,7 @@ afterAll(async () => {
 beforeEach(() => {
   smtp.enviados.length = 0;
   smtp.fallar = null;
+  smtp.incierto = false;
   canal.length = 0;
 });
 
@@ -594,10 +595,12 @@ describe('elementos de la bandeja', () => {
     // Revisado: desaparece hasta el siguiente fallo.
     expect((await call('POST', '/api/pendientes/omitir', admin, { id: item.id, omitido: true })).status).toBe(200);
     expect(deTipo(await bandeja(), 'correo_fallido')).toEqual([]);
+    correo('failed', ahora - 90_000, "Can't send mail - all recipients were rejected: 550 5.1.1 Mailbox does not exist.");
+    expect(deTipo(await bandeja(), 'correo_fallido')[0].detalle).toMatch(/ para cliente@cliente\.test: la dirección de destino no existe\.$/);
     correo('failed', ahora - 60_000, 'Connection timeout');
     item = deTipo(await bandeja(), 'correo_fallido')[0];
     expect(item).toMatchObject({ gravedad: 'urgente', omitido: false });
-    expect(item.detalle).toContain('2 envíos fallidos');
+    expect(item.detalle).toContain('3 envíos fallidos');
 
     // Enviado otra vez, ya lo tienen.
     correo('sent', ahora - 30_000);
@@ -727,7 +730,7 @@ describe('elementos de la bandeja', () => {
 
     const b = await bandeja();
     const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
-    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', alerta: 'service_down', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}&tab=logs` });
     expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
     expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
     expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
@@ -735,7 +738,7 @@ describe('elementos de la bandeja', () => {
 
     // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
     insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
-    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', alerta: 'service_down', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
     limpiar();
   });
 
@@ -752,7 +755,8 @@ describe('elementos de la bandeja', () => {
     expect(r.json.totales.total).toBe(r.json.totales.urgente + r.json.totales.atencion + r.json.totales.info);
     expect(r.json.pendientes.length).toBeGreaterThan(4);
     for (const p of r.json.pendientes) {
-      expect(Object.keys(p).sort()).toEqual(['accion', 'cuenta', 'desde', 'detalle', 'enlace', 'gravedad', 'grupo', 'id', 'omitible', 'omitido', 'tipo', 'titulo']);
+      const claves = ['accion', 'cuenta', 'desde', 'detalle', 'enlace', 'gravedad', 'grupo', 'id', 'omitible', 'omitido', 'tipo', 'titulo'];
+      expect(Object.keys(p).sort()).toEqual(p.tipo === 'alertas_abiertas' ? ['alerta', ...claves].sort() : claves);
       expect(['urgente', 'atencion', 'info']).toContain(p.gravedad);
       expect(p.enlace.startsWith('/')).toBe(true);
     }
@@ -774,6 +778,7 @@ describe('resumen diario', () => {
     completarPuestaEnMarcha();
     saveAjustesResumen({ activado: true, hora: 8 });
     setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.intento', null);
   });
 
   it('se envía una vez al día, a partir de la hora elegida, con lo más urgente', async () => {
@@ -841,19 +846,62 @@ describe('resumen diario', () => {
     expect(resumenes()).toHaveLength(1);
   });
 
-  it('el día se marca antes de enviar: un envío que falla no se repite', async () => {
+  it('un envío ambiguo queda sin confirmar y no se repite; el próximo día sí', async () => {
     createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
     smtp.fallar = 'Connection timeout';
+    smtp.incierto = true;
     const r = await enviarResumenDiario(a('2026-03-15', 9));
     expect(r).toMatchObject({ enviado: false, motivo: 'fallo' });
-    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-15');
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    expect(JSON.parse(getSetting('pendientes.resumen.intento')!)).toMatchObject({ dia: '2026-03-15', inicio: expect.any(Number) });
+    expect(negocioGet("SELECT id FROM alerts WHERE dedupe_key = 'resumen-diario:2026-03-15:sin-confirmar' AND resolved_at IS NULL")).toBeTruthy();
     smtp.fallar = null;
-    expect(await enviarResumenDiario(a('2026-03-15', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(await enviarResumenDiario(a('2026-03-15', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
     expect(resumenes()).toHaveLength(0);
     // Dos pasadas a la vez tampoco mandan dos correos.
     const [x, y] = await Promise.all([enviarResumenDiario(a('2026-03-16', 9)), enviarResumenDiario(a('2026-03-16', 9))]);
     expect([x.enviado, y.enviado].filter(Boolean)).toHaveLength(1);
     expect(resumenes()).toHaveLength(1);
+  });
+
+  it('recupera reserva anterior al transporte; si hay recibo no reenvía al reiniciar', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    const viejo = Date.now() - 10 * 60_000;
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: null, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 9))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+    // El transporte confirmó y se anotó; se perdió la actualización de la tarea.
+    setSetting('pendientes.resumen.ultimoDia', null);
+    setSetting('pendientes.resumen.ultimoEnvio', null);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ dia: '2026-03-20', actualizado: viejo, inicio: viejo, intentos: 0 }));
+    expect(await enviarResumenDiario(a('2026-03-20', 10))).toEqual({ enviado: false, motivo: 'ya_enviado' });
+    expect(resumenes()).toHaveLength(1);
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBe('2026-03-20');
+    expect(getSetting('pendientes.resumen.ultimoEnvio')).not.toBeNull();
+  });
+
+  it('reanuda fallo inequívoco tras backoff, no antes', async () => {
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    smtp.fallar = 'No se pudo conectar';
+    expect(await enviarResumenDiario(a('2026-03-21', 9))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    const intento = JSON.parse(getSetting('pendientes.resumen.intento')!);
+    expect(intento).toMatchObject({ inicio: null, intentos: 1 });
+    smtp.fallar = null;
+    expect(await enviarResumenDiario(a('2026-03-21', 10))).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(resumenes()).toHaveLength(0);
+    setSetting('pendientes.resumen.intento', JSON.stringify({ ...intento, actualizado: Date.now() - 2 * HORA }));
+    expect(await enviarResumenDiario(a('2026-03-21', 11))).toMatchObject({ enviado: true });
+    expect(resumenes()).toHaveLength(1);
+  });
+
+  it('una lectura parcial sin asuntos no gasta el resumen del día', async () => {
+    const parcial = { ...(await listarPendientes()), incompleta: true };
+    expect(parcial.totales.urgente + parcial.totales.atencion).toBe(0);
+    expect(await enviarResumenDiario(a('2026-03-22', 9), { resultado: parcial })).toMatchObject({ enviado: false, motivo: 'fallo' });
+    expect(getSetting('pendientes.resumen.ultimoDia')).toBeNull();
+    createRequest({ kind: 'quote', source: 'web_form', name: 'Marta', email: 'marta@ruiz.test', message: 'Hola' });
+    expect(await enviarResumenDiario(a('2026-03-22', 10))).toMatchObject({ enviado: true });
   });
 
   it('sin correo o sin destinatario no se marca el día: sale en cuanto se configura', async () => {

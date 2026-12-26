@@ -207,7 +207,7 @@ export function ModuleBadge({
   return (
     <span
       className={cx(
-        'inline-flex max-w-[140px] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
+        'inline-flex max-w-[8.75rem] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
         className,
       )}
       title={`${name} (${kind})`}

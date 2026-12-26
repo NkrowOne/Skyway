@@ -1,3 +1,4 @@
+import { modeloVigente } from '../aialias';
 import { getGeminiApiKey, getGeminiBaseUrl, tokensFromUsageMetadata } from '../aigateway';
 import { getListUsd, getPricesConfig } from '../aiprices';
 import { CUENTA_USO_INTERNO } from '../aiusage';
@@ -42,7 +43,7 @@ export interface ExplicacionIA {
 }
 
 export function getModeloExplicacion(): string {
-  return getSetting('ai.explainModel') || MODELO_EXPLICACION_POR_DEFECTO;
+  return modeloVigente(getSetting('ai.explainModel') || MODELO_EXPLICACION_POR_DEFECTO);
 }
 
 export function setModeloExplicacion(modelo: string | null): void {

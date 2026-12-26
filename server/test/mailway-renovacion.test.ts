@@ -401,7 +401,7 @@ describe('renovación de las contraseñas de aplicación invalidadas', () => {
     expect(vieja.revokedAt).toBeTruthy();
     const [alerta] = alertasDe(web.id, 'deploy_failed');
     expect(alerta).toMatchObject({ severity: 'warning', resolved_at: null });
-    expect(alerta.message).toMatch(/\(mailway_renovacion\)/);
+    expect(alerta.message).toMatch(/Sin Docker en las pruebas/);
 
     // La vista lo dice; una pasada más no crea otra contraseña ni otro despliegue.
     const vista = await call('GET', `/api/projects/${tienda.id}/mail`, memberHeaders);

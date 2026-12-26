@@ -25,11 +25,12 @@ interface Conversacion {
   ultimoDelCliente: number | null;
   derivadaEl: number | null;
   enVentana: boolean;
+  salidasSinConfirmar?: number;
 }
 
 interface Mensaje {
   id: string;
-  direccion: 'entrada' | 'salida';
+  direccion: 'in' | 'out';
   autor: string;
   tipo: string;
   texto: string;
@@ -67,7 +68,7 @@ interface Variables {
   desplegado: boolean;
 }
 
-const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Pide una persona', cerrada: 'Cerrada' };
+const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
 const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
 
 function fecha(ms: number | null): string {
@@ -85,7 +86,7 @@ export default function WhatsAppPage() {
   const [params, setParams] = useSearchParams();
   const vista = params.get('ver') === 'ajustes' ? 'ajustes' : 'bandeja';
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="WhatsApp"
         className="mb-6"
@@ -115,7 +116,7 @@ function Bandeja() {
 
   const lista = useQuery({
     queryKey: ['whatsapp', 'conversaciones', estado],
-    queryFn: () => api.get<{ conversaciones: Conversacion[]; pendientes: number }>(`/whatsapp/conversaciones${estado ? `?estado=${estado}` : ''}`),
+    queryFn: () => api.get<{ conversaciones: Conversacion[]; pendientes: number; salidasSinConfirmar?: number }>(`/whatsapp/conversaciones${estado ? `?estado=${estado}` : ''}`),
     refetchInterval: 20_000,
     placeholderData: (prev) => prev,
   });
@@ -131,7 +132,7 @@ function Bandeja() {
   const listaVisible = ancho || !seleccion;
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,23.75rem)_minmax(0,1fr)]')}>
       {listaVisible && (
         <section className="card min-w-0 self-start overflow-hidden">
           <div className="border-b border-line px-5 py-3">
@@ -147,6 +148,11 @@ function Bandeja() {
             ))}
           </FilaFiltros>
           </div>
+          {(lista.data?.salidasSinConfirmar ?? 0) > 0 && (
+            <p className="border-b border-line bg-warn/[.07] px-5 py-3 text-xs text-warn" role="status">
+              Envíos sin confirmar: {lista.data?.salidasSinConfirmar}. {lista.data?.salidasSinConfirmar === 1 ? 'No consta si Meta lo aceptó. Revísalo antes de volver a enviarlo.' : 'No consta si Meta los aceptó. Revísalos antes de volver a enviarlos.'}
+            </p>
+          )}
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4">
               <Skeleton className="h-12" />
@@ -278,24 +284,34 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           )}
         </div>
       </div>
+      {(c.salidasSinConfirmar ?? 0) > 0 && (
+        <p className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn" role="status">
+          Envíos sin confirmar para este número: {c.salidasSinConfirmar}. {c.salidasSinConfirmar === 1 ? 'No se enviará otra vez automáticamente.' : 'No se enviarán otra vez automáticamente.'}
+        </p>
+      )}
       {c.estado === 'persona' && c.motivo && (
         <div className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn">Motivo de la derivación: {c.motivo}</div>
       )}
 
-      <ol className="flex max-h-[520px] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
+      <ol className="flex max-h-[32.5rem] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
         {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
-        {mensajes.map((m) => (
-          <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'salida' ? 'self-end items-end' : 'self-start')}>
+        {mensajes.map((m) => m.tipo === 'derivacion' ? (
+          // La derivación queda anotada en la conversación, pero nunca se envía al cliente.
+          <li key={m.id} className="self-center max-w-[85%] text-center text-[0.6875rem] text-subtle">
+            Nota interna · {m.texto} · {fecha(m.fecha)}
+          </li>
+        ) : (
+          <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'out' ? 'self-end items-end' : 'self-start')}>
             <span
               className={cx(
                 'whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm',
-                m.direccion === 'salida' ? (m.autor === 'persona' ? 'bg-acc/15' : 'bg-surface2') : 'border border-line bg-surface',
+                m.direccion === 'out' ? (m.autor === 'persona' ? 'bg-acc/15' : 'bg-surface2') : 'border border-line bg-surface',
               )}
             >
               {m.texto || `[${m.tipo}]`}
             </span>
-            <span className="text-[11px] text-subtle">
-              {m.direccion === 'entrada' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
+            <span className="text-[0.6875rem] text-subtle">
+              {m.direccion === 'in' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
             </span>
           </li>
         ))}
@@ -559,7 +575,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
           <Field label="Tope diario de acciones" hint="Pagos, solicitudes, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />
           </Field>
-          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios pedidos por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
+          <Field label="Correo para los cambios" hint="Recibe las fotografías de los cambios solicitados por WhatsApp. Si se deja vacío, se utiliza el correo de ayuda.">
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>
@@ -610,7 +626,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             guardarPin.mutate();
           }}
         >
-          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
+          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se solicita en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={12} />
           </Field>
           <Button type="submit" size="sm" variant="secondary" loading={guardarPin.isPending} disabled={pin.length < 6}>

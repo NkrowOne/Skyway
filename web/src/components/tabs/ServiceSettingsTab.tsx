@@ -628,7 +628,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.visitas}
                 onChange={(e) => set('visitas', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Recuento de visitas</span>
@@ -644,7 +644,7 @@ export default function ServiceSettingsTab({
                   type="checkbox"
                   checked={form.analitica}
                   onChange={(e) => set('analitica', e.target.checked)}
-                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                  className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
                 />
                 <span className="text-sm">
                   <span className="font-medium">Analítica completa, con aviso de cookies</span>
@@ -661,7 +661,7 @@ export default function ServiceSettingsTab({
                   type="checkbox"
                   checked={form.pruebaCookies}
                   onChange={(e) => set('pruebaCookies', e.target.checked)}
-                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                  className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
                 />
                 <span className="text-sm">
                   <span className="font-medium">Registro del permiso de cookies</span>
@@ -682,7 +682,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.resenasGoogle}
                 onChange={(e) => set('resenasGoogle', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Mostrar las reseñas en la web</span>
@@ -701,7 +701,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.autoDeploy}
                 onChange={(e) => set('autoDeploy', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Desplegar automáticamente al hacer push a <span className="font-mono">{form.branch}</span></span>
@@ -763,7 +763,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.autoImportEnv}
                 onChange={(e) => set('autoImportEnv', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Importar las variables del .env del repositorio al desplegar</span>
@@ -920,7 +920,7 @@ export default function ServiceSettingsTab({
               type="checkbox"
               checked={form.alertsMuted}
               onChange={(e) => set('alertsMuted', e.target.checked)}
-              className="h-[15px] w-[15px] accent-acc max-sm:h-4 max-sm:w-4"
+              className="h-[0.9375rem] w-[0.9375rem] accent-acc max-sm:h-4 max-sm:w-4"
             />
             Silenciar alertas de este servicio
           </label>
@@ -977,7 +977,7 @@ export default function ServiceSettingsTab({
                     }
                   }}
                 />
-                <Button size="sm" variant="secondary" className="h-9" onClick={addVolume} aria-label="Añadir volumen">
+                <Button size="sm" variant="secondary" className="h-campo" onClick={addVolume} aria-label="Añadir volumen">
                   <Plus size={13} />
                 </Button>
               </div>

@@ -173,7 +173,7 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
                 onClick={() => setDir(c.path)}
                 className={cx(
                   // `truncate` recorta el área extra de `.tap`, así que aquí el alto se gana con relleno.
-                  'max-w-[160px] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:min-w-10 max-sm:py-[13px]',
+                  'max-w-[10rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:min-w-10 max-sm:py-[0.8125rem]',
                   i === arr.length - 1 ? 'text-txt' : 'text-sub',
                 )}
               >
@@ -247,7 +247,7 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
               <span className="w-16 shrink-0 text-right">Tamaño</span>
               {/* Reserva el hueco de los botones de acción para que los rótulos
                   caigan sobre su columna. */}
-              <span aria-hidden className="w-[52px] shrink-0 max-sm:w-[76px]" />
+              <span aria-hidden className="w-[3.25rem] shrink-0 max-sm:w-[4.75rem]" />
             </div>
           )}
           {entries.length === 0 ? (

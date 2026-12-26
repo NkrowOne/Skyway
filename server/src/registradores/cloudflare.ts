@@ -210,16 +210,32 @@ export async function caducidadCf(cred: CfCredenciales, dominio: string): Promis
 }
 
 /** Zona de un dominio en la cuenta, o null. */
-export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] } | null> {
+export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[]; activa?: true } | null> {
   const q = new URLSearchParams({ name: dominio, 'account.id': cred.accountId });
   const { status, sobre } = await llamar<Record<string, any>[]>(cred, 'GET', `/zones?${q}`);
   if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   const z = (sobre.result ?? []).find((x) => x?.name === dominio);
-  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [] } : null;
+  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [], ...(z.status === 'active' ? { activa: true as const } : {}) } : null;
 }
 
-/** Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. */
-export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] }> {
+/** Pide a Cloudflare que mire ya si el dominio usa los servidores de la zona. */
+export async function comprobarActivacionCf(cred: CfCredenciales, zonaId: string): Promise<void> {
+  await llamar(cred, 'PUT', `/zones/${encodeURIComponent(zonaId)}/activation_check`);
+}
+
+/** Elimina una zona que nadie ha llegado a usar: con el nombre y el estado comprobados, nunca una activa. */
+export async function eliminarZonaPendienteCf(cred: CfCredenciales, dominio: string, zonaId: string): Promise<void> {
+  const ruta = `/zones/${encodeURIComponent(zonaId)}`;
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', ruta);
+  if (status >= 400 || sobre.result?.name !== dominio || sobre.result?.status !== 'pending') return;
+  await llamar(cred, 'DELETE', ruta);
+}
+
+/**
+ * Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. Con `soloNueva`, un
+ * rechazo al crearla nunca devuelve la que haya creado otro.
+ */
+export async function asegurarZonaCf(cred: CfCredenciales, dominio: string, soloNueva = false): Promise<{ id: string; nameServers: string[] }> {
   const ya = await buscarZonaCf(cred, dominio);
   if (ya && ya.nameServers.length >= 2) return ya;
   if (!ya) {
@@ -233,7 +249,7 @@ export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Pro
       if (ns.length >= 2) return { id: String(sobre.result.id), nameServers: ns };
     } else if (status >= 400) {
       // Puede que otra pasada la haya creado entretanto: se vuelve a buscar abajo.
-      const otra = await buscarZonaCf(cred, dominio);
+      const otra = soloNueva ? null : await buscarZonaCf(cred, dominio);
       if (!otra) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
       if (otra.nameServers.length >= 2) return otra;
     }

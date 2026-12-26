@@ -14,6 +14,8 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
 import { DECLARACION, purgarContenidos, suprimirContenidos } from '../src/contenidos';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAlerts, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { META_TIENDA } from '../src/gestiontienda';
+import { purgarImagenesDeSolicitudes } from '../src/imagenessolicitud';
 import { contratoDesde } from '../src/legal';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
@@ -220,5 +222,85 @@ describe('eliminar', () => {
     await subir(otra);
     expect(suprimirContenidos(a.ws)).toBe(2);
     expect(enDisco()).toHaveLength(2);
+  });
+});
+
+describe('lo que ya envió', () => {
+  /** Una solicitud con sus imágenes, sin pasar por el formulario: aquí solo se mira quién las ve. */
+  function solicitud(o: { ws?: string | null; kind?: string; source?: string; meta?: Json; imagenes?: number }): string {
+    const id = `req_${++n}`;
+    negocioRun(
+      "INSERT INTO requests (id, kind, source, workspace_id, name, email, message, meta, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'Ana', 'ana@horno.test', '', ?, 'in_progress', 1, 1)",
+      id, o.kind ?? 'quote', o.source ?? 'web_form', o.ws ?? null, JSON.stringify(o.meta ?? {}),
+    );
+    for (let i = 0; i < (o.imagenes ?? 1); i++) {
+      negocioRun("INSERT INTO solicitud_imagenes (id, solicitud_id, tipo, bytes, sha256, created_at) VALUES (?, ?, 'image/jpeg', 100, ?, ?)", `sim_${++n}`, id, `h${n}`, n);
+    }
+    return id;
+  }
+  const presupuestoDe = (a: { id: string }, requestId: string) =>
+    negocioRun(
+      "INSERT INTO quotes (id, number, status, version, request_id, customer_name, title, lines, created_at, updated_at) VALUES ((SELECT quote_id FROM altas_web WHERE id = ?), ?, 'accepted', 1, ?, 'x', 'x', '[]', 1, 1)",
+      a.id, `P-${++n}`, requestId,
+    );
+  const vista = async (a: { url: string }) => (await call('GET', a.url, portal)).json.alta.contenidos;
+  const ficha = async (a: { id: string }) => (await call('GET', `/api/altas-web/${a.id}`, admin)).json.alta;
+
+  it('las del presupuesto y las de un cambio constan en el alta; las de la tienda y las de otra cuenta, no', async () => {
+    const a = alta();
+    const otra = alta();
+    const suya = solicitud({ imagenes: 2 });
+    presupuestoDe(a, suya);
+    const cambio = solicitud({ ws: a.ws, kind: 'change', source: 'portal' });
+    solicitud({ ws: a.ws, kind: 'change', source: 'portal', meta: { tienda: META_TIENDA } });
+    solicitud({ ws: otra.ws, kind: 'change', source: 'portal' });
+    solicitud({});
+
+    expect((await ficha(a)).imagenes.map((i: Json) => [i.solicitudId, i.origen])).toEqual([[suya, 'presupuesto'], [suya, 'presupuesto'], [cambio, 'solicitud']]);
+    expect((await ficha(otra)).imagenes).toHaveLength(1);
+    // El cliente solo sabe cuántas.
+    expect((await vista(a)).recibidas).toEqual({ imagenes: 3, otraVia: false });
+  });
+
+  it('una persona anota dónde están las que llegaron por otra vía, y el cliente no ve el sitio', async () => {
+    const a = alta();
+    const anotar = (donde: unknown) => call('POST', `/api/altas-web/${a.id}/contenidos-recibidos`, admin, { donde });
+    expect((await anotar('  Correo del 3 de enero\n en hola@  ')).json.alta.contenidosDonde).toBe('Correo del 3 de enero en hola@');
+    const publico = await call('GET', a.url, portal);
+    expect(publico.json.alta.contenidos.recibidas).toEqual({ imagenes: 0, otraVia: true });
+    expect(publico.cuerpo.toString()).not.toContain('hola@');
+    expect((await anotar('')).json.alta.contenidosDonde).toBeNull();
+    expect((await vista(a)).recibidas.otraVia).toBe(false);
+    expect((await anotar('x'.repeat(201))).status).toBe(400);
+    expect((await call('POST', `/api/altas-web/${a.id}/contenidos-recibidos`, portal, { donde: 'x' })).status).toBeGreaterThanOrEqual(401);
+  });
+
+  it('las del presupuesto se conservan con el alta en curso y se eliminan 90 días después de publicar o de cancelar', () => {
+    const ahora = Date.now();
+    // Las imágenes son de 1970: sin un alta que las necesite, ya han vencido.
+    const casos = [
+      { estado: 'esperando_dominio', tipo: 'web', cerrada: 200, queda: true },
+      { estado: 'hecho', tipo: 'web', cerrada: 80, queda: true },
+      { estado: 'hecho', tipo: 'web', cerrada: 91, queda: false },
+      { estado: 'cancelada', tipo: 'web', cerrada: 80, queda: true },
+      { estado: 'cancelada', tipo: 'web', cerrada: 91, queda: false },
+      { estado: 'esperando_dominio', tipo: 'correo', cerrada: 0, queda: false },
+    ].map((c) => {
+      const a = alta(c);
+      negocioRun('UPDATE altas_web SET updated_at = ?, hecha_at = ? WHERE id = ?', ahora - c.cerrada * DIA, c.estado === 'hecho' ? ahora - c.cerrada * DIA : null, a.id);
+      const id = solicitud({});
+      presupuestoDe(a, id);
+      return { ...c, id };
+    });
+    purgarImagenesDeSolicitudes(ahora);
+    for (const c of casos) {
+      expect(!!negocioGet('SELECT 1 FROM solicitud_imagenes WHERE solicitud_id = ?', c.id), `${c.tipo} ${c.estado} ${c.cerrada}`).toBe(c.queda);
+    }
+  });
+
+  it('con la web publicada o en «Solo correo» no se anota', async () => {
+    for (const a of [alta({ estado: 'hecho' }), alta({ tipo: 'correo' })]) {
+      expect((await call('POST', `/api/altas-web/${a.id}/contenidos-recibidos`, admin, { donde: 'Correo' })).json.code).toBe('alta_cerrada');
+    }
   });
 });

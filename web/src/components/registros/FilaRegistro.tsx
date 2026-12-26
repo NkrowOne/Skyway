@@ -209,7 +209,7 @@ export function LineDetail({
           <X size={15} />
         </button>
       </div>
-      <pre className="min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[12.5px] leading-[1.6] text-txt">
+      <pre className="min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[0.78125rem] leading-[1.6] text-txt">
         {pretty ?? (row.cleanText || ' ')}
       </pre>
       <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2">

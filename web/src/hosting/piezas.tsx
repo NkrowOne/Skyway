@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { FolderUp, Loader2, MoreHorizontal, Upload, UploadCloud } from 'lucide-react';
 import { ArchivoParaSubir, archivosDeArrastre, archivosDeInput } from '../webEstatica';
 import { EstadoAmable } from './estado';
+import { IconoEstado } from '../components/ui';
 
 /**
  * Piezas del panel sencillo «Skyway Web». Son propias —no las del panel
@@ -38,11 +39,12 @@ export function Boton({
 }
 
 const CLASE_TONO = { ok: 'mw-estado-ok', curso: 'mw-estado-curso', mal: 'mw-estado-mal', neutro: '' } as const;
+const TONO_ICONO = { ok: 'ok', curso: 'info', mal: 'err', neutro: 'neutral' } as const;
 
 export function Estado({ estado }: { estado: EstadoAmable }) {
   return (
-    <span className={cx('mw-estado', CLASE_TONO[estado.tono])}>
-      <i aria-hidden />
+    <span className={cx('mw-estado', CLASE_TONO[estado.tono])} data-estado={estado.tono}>
+      <IconoEstado tone={TONO_ICONO[estado.tono]} size={14} />
       {estado.texto}
     </span>
   );

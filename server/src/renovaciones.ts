@@ -32,18 +32,21 @@ import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludo
 import { lecturaDeCobros } from './cobroporconfirmar';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
-import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
-import { mailReady } from './correo';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
+import { confirmacionEnvioAutomatico, mailReady } from './correo';
+import { avisosEnviados, dadaDeBaja, precioDeHoy, precioDeRenovacion } from './cuotavigente';
+import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { suspendidaPorImpago } from './cargocuota';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
-import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
+import { getInvoice, getSubscription, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
 import { finDeContrato } from './legal';
 import { tieneDeuda } from './supresion';
 import { DIAS_TITULAR } from './titulardominio';
-import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
+import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, buscarEnRegistradores, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import type { InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -154,6 +157,8 @@ export interface Renovacion {
   dominio?: { dominio: string; expiraMs: number | null } | null;
   /** Descuento por recomendación, sin IVA (ya restado de los importes). */
   descuentoCents?: number;
+  /** Se ha avisado de que se cobrará con la tarjeta guardada: cuándo y en cuál. */
+  cargo?: { at: number; tarjeta: string };
   /** Lleva algo más que dominios. */
   otrosServicios?: boolean;
 }
@@ -181,6 +186,7 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
   const descuentos = new Map<string, number>();
+  const conCobro = getBillingAutomation().cardRenewal;
   const premios = new Map<string, RecomendacionRow | null>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
@@ -196,7 +202,9 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       descuentos.set(c.workspace_id, ws?.discount_pct ?? 0);
     }
     // Un precio pactado ya lleva su descuento; el de tarifa recibe el de la cuenta (como en la factura).
-    const unidad = c.unit_cents ?? Math.round(c.price_cents * (1 - (descuentos.get(c.workspace_id) ?? 0) / 100));
+    const hoy = precioDeHoy(c, c.price_cents, descuentos.get(c.workspace_id) ?? 0);
+    const aplica = c.es_dominio ? Math.min(vence, suDominio?.expira_at ?? vence) - FACTURA_DOMINIO_DIAS * DAY : vence;
+    const unidad = precioDeRenovacion(c, hoy, vence, aplica).unitCents;
     // El descuento por recomendación se gasta en la primera renovación, como en la factura.
     if (!premios.has(c.workspace_id)) premios.set(c.workspace_id, premioPendiente(c.workspace_id));
     const bruto = Math.round(unidad * c.qty);
@@ -217,6 +225,9 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       g.otrosServicios = true;
     }
     if (descuento) g.descuentoCents = descuento;
+    const tarjeta = conCobro && !suspendidaPorImpago(c.workspace_id) ? tarjetaActiva(c.workspace_id) : null;
+    const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
+    if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id, vence)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -250,8 +261,10 @@ export function textoRecordatorioRenovacion(
   const varios = r.conceptos.length > 1;
   const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
-    `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
-    r.facturaDominio !== 'emitida'
+    `${varios ? 'Los servicios del resumen se renuevan' : 'El servicio del resumen se renueva'} por un año el ${fecha}.`,
+    r.cargo
+      ? `El ${fechaCorreo(r.cargo.at)} cobraremos la renovación en ${r.cargo.tarjeta}. Recibirás la factura en esta dirección.`
+      : r.facturaDominio !== 'emitida'
       ? 'Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.'
       : r.otrosServicios
         ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirás en esta dirección. Puedes pagarlas desde el Área de clientes.'
@@ -293,19 +306,52 @@ interface FilaRecordatorio {
   estado: 'enviando' | 'enviado' | 'fallido';
   intentos: number;
   updated_at: number;
+  envio_iniciado_at: number | null;
+}
+
+const ESPERA_RESERVA_MS = 5 * 60_000;
+const claveRecordatorio = (workspaceId: string, vence: number, dias: number): string => ['renovacion', workspaceId, vence, dias].join(':');
+const claveInciertoRecordatorio = (filaId: string): string => 'recordatorio_renovacion:' + filaId + ':incierto';
+
+/** Una aceptación confirmada se recupera sin enviar otra vez. Sin prueba, no se reenvía a ciegas. */
+function recuperarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number): boolean {
+  const confirmado = confirmacionEnvioAutomatico(claveRecordatorio(r.workspaceId, r.venceMs, dias));
+  if (confirmado !== null) {
+    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ?", confirmado, fila.id);
+    resolveAlertsByDedupe(claveInciertoRecordatorio(fila.id));
+    resolveAlertsByDedupe('ws:' + r.workspaceId + ':renewal_reminder_failed');
+    return true;
+  }
+  if (fila.envio_iniciado_at === null) return false;
+  if (fila.envio_iniciado_at >= 0 && Date.now() - fila.updated_at < ESPERA_RESERVA_MS) return true;
+  const motivo = 'No hay confirmación de aceptación del correo de renovación. Revisa el registro del transporte antes de reenviar.';
+  negocioRun("UPDATE recordatorios_renovacion SET ultimo_error = ? WHERE id = ? AND COALESCE(ultimo_error, '') <> ?", motivo, fila.id, motivo);
+  fireWorkspaceAlert({ severity: 'warning', workspaceId: r.workspaceId, type: 'negocio', title: 'Recordatorio de renovación sin confirmar', message: motivo, dedupeKey: claveInciertoRecordatorio(fila.id), quiet: true });
+  return true;
 }
 
 /** Envía un recordatorio ya reservado. Devuelve si ha salido; un fallo queda en la fila y en una alerta interna. */
 async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: number, nowMs: number): Promise<boolean> {
   const ws = getWorkspace(r.workspaceId);
   if (!ws) return false;
-  const fallo = (detalle: string): false => {
-    negocioRun(
-      "UPDATE recordatorios_renovacion SET estado = 'fallido', intentos = intentos + 1, ultimo_error = ?, updated_at = ? WHERE id = ?",
+  let inicio = false;
+  let marca = fila.updated_at;
+  const fallo = (detalle: string, incierto = false): false => {
+    const cambiado = negocioRun(
+      "UPDATE recordatorios_renovacion SET estado = ?, intentos = intentos + 1, ultimo_error = ?, updated_at = ?, envio_iniciado_at = CASE WHEN ? THEN envio_iniciado_at ELSE NULL END WHERE id = ? AND estado = 'enviando' AND updated_at = ?",
+      incierto ? 'enviando' : 'fallido',
       detalle.slice(0, 300),
       Date.now(),
+      Number(incierto),
       fila.id,
+      marca,
     );
+    if (cambiado !== 1) return false;
+    if (incierto) {
+      // El estado sigue reservado hasta que se constate la aceptación o intervenga administración.
+      fireWorkspaceAlert({ severity: 'warning', workspaceId: ws.id, type: 'negocio', title: 'Recordatorio de renovación sin confirmar', message: 'El transporte no confirmó la aceptación. Revisa el registro antes de reenviar.', dedupeKey: claveInciertoRecordatorio(fila.id), quiet: true });
+      return false;
+    }
     if (fila.intentos === 0) auditSystem('renewal_reminder_failed', `${ws.name}: ${detalle.slice(0, 200)}`, { type: 'workspace', id: ws.id });
     fireWorkspaceAlert({
       severity: 'warning',
@@ -344,15 +390,24 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
       details: texto.details,
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
-      idempotencyKey: `renovacion:${ws.id}:${r.venceMs}:${dias}`,
+      idempotencyKey: claveRecordatorio(ws.id, r.venceMs, dias),
+      antesDeEnviar: () => {
+        const ahora = Date.now();
+        const cambio = negocioRun("UPDATE recordatorios_renovacion SET envio_iniciado_at = ?, updated_at = ? WHERE id = ? AND estado = 'enviando' AND envio_iniciado_at IS NULL AND updated_at = ?", ahora, ahora, fila.id, marca);
+        if (cambio !== 1) throw new Error('El recordatorio ya no está reservado.');
+        marca = ahora;
+        inicio = true;
+      },
     });
-    if (!res.ok) return fallo(res.error);
-    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ?", Date.now(), fila.id);
+    if (!res.ok) return fallo(res.error, res.incierto === true || (inicio && res.incierto === undefined));
+    const confirmado = negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviado', ultimo_error = NULL, updated_at = ? WHERE id = ? AND estado = 'enviando' AND updated_at = ?", Date.now(), fila.id, marca);
+    if (confirmado !== 1) return false;
+    resolveAlertsByDedupe(claveInciertoRecordatorio(fila.id));
     resolveAlertsByDedupe(`ws:${ws.id}:renewal_reminder_failed`);
     auditSystem('renewal_reminder_sent', `${ws.name} (${dias} días, ${fechaLocal(r.venceMs)}) → ${destino}`, { type: 'workspace', id: ws.id });
     return true;
   } catch (err) {
-    return fallo(errorTexto(err));
+    return fallo(errorTexto(err), inicio);
   }
 }
 
@@ -362,21 +417,27 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
  * Si el de 30 no llegó a salir (ajuste activado tarde), no se manda con retraso:
  * solo el de 7.
  */
+let recordatoriosEnMarcha = false;
 export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> {
-  if (!getBillingAutomation().emailOnRenewal) return;
+  if (recordatoriosEnMarcha || !getBillingAutomation().emailOnRenewal) return;
+  recordatoriosEnMarcha = true;
+  try { await recordatoriosRenovacionPasada(nowMs); } finally { recordatoriosEnMarcha = false; }
+}
+
+async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
   for (const r of proximasRenovaciones(nowMs)) {
     try {
       const ws = getWorkspace(r.workspaceId);
       // Una cuenta cancelada o en baja no renueva nada; tampoco se le recuerda.
-      if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3) continue;
+      if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3 || ws.billing_exempt) continue;
       const faltan = r.venceMs - nowMs;
       const dias = faltan <= 7 * DAY ? 7 : faltan <= 30 * DAY ? 30 : null;
       if (dias === null) continue;
       const ahora = Date.now();
       // La reserva va antes del envío: la clave única impide un segundo correo.
       const nueva = negocioRun(
-        `INSERT OR IGNORE INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, intentos, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'enviando', 0, ?, ?)`,
+        `INSERT OR IGNORE INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, intentos, created_at, updated_at, envio_iniciado_at)
+         VALUES (?, ?, ?, ?, 'enviando', 0, ?, ?, NULL)`,
         newId('rren'),
         r.workspaceId,
         r.venceMs,
@@ -384,12 +445,18 @@ export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> 
         ahora,
         ahora,
       );
-      const fila = negocioGet<FilaRecordatorio>('SELECT id, estado, intentos, updated_at FROM recordatorios_renovacion WHERE workspace_id = ? AND vence_at = ? AND dias = ?', r.workspaceId, r.venceMs, dias);
+      const fila = negocioGet<FilaRecordatorio>('SELECT id, estado, intentos, updated_at, envio_iniciado_at FROM recordatorios_renovacion WHERE workspace_id = ? AND vence_at = ? AND dias = ?', r.workspaceId, r.venceMs, dias);
       if (!fila) continue;
-      // Un fallo se reintenta (pocas veces, y como mucho cada hora); lo enviado no se repite.
-      const reintento = fila.estado === 'fallido' && fila.intentos < MAX_INTENTOS_RECORDATORIO && ahora - fila.updated_at >= 3600_000;
-      if (nueva !== 1 && !reintento) continue;
-      await enviarRecordatorio(fila, r, dias, nowMs);
+      if (fila.estado === 'enviado') continue;
+      if (nueva !== 1) {
+        if (recuperarRecordatorio(fila, r, dias)) continue;
+        // Solo una reserva sin inicio, o un fallo confirmado, vuelve a intentarse.
+        const espera = fila.estado === 'fallido' ? 3600_000 : ESPERA_RESERVA_MS;
+        if (fila.intentos >= MAX_INTENTOS_RECORDATORIO || ahora - fila.updated_at < espera) continue;
+        const reservada = negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviando', updated_at = ? WHERE id = ? AND estado = ? AND updated_at = ? AND envio_iniciado_at IS NULL", ahora, fila.id, fila.estado, fila.updated_at);
+        if (reservada !== 1) continue;
+      }
+      await enviarRecordatorio({ ...fila, updated_at: ahora }, r, dias, nowMs);
     } catch (err) {
       auditSystem('renewal_reminder_failed', `${r.workspaceId}: ${errorTexto(err).slice(0, 200)}`, { type: 'workspace', id: r.workspaceId });
     }
@@ -405,6 +472,7 @@ interface FilaDominio {
   dominio: string;
   workspace_id: string | null;
   registrador: string;
+  referencia: string | null;
   expira_at: number | null;
   renovacion_auto: string | null;
   ns_comprobado_at?: number | null;
@@ -414,6 +482,7 @@ interface FilaDominio {
   titular_correo: string | null;
   fuera_desde: number | null;
   trasladado_at: number | null;
+  cuota_terminada: string | null;
 }
 
 interface FilaRenovacion {
@@ -872,9 +941,10 @@ function tocaPreguntar(d: FilaDominio, cadaMs: number, nowMs: number): boolean {
 }
 
 /**
- * Un dominio sin servicios que ya no está en la cuenta del registrador se ha
- * trasladado: no hay nada más que avisar. Solo tras varios días seguidos, y la
- * administración lo ve, por si no fuera un traslado.
+ * Un dominio que ya no está en la cuenta del registrador se ha trasladado: termina
+ * su cuota (Legal, 25-12-2026: no se vuelve a cobrar) y no hay nada más que avisar.
+ * Solo tras varios días seguidos, y la administración lo ve, por si no fuera un
+ * traslado: si vuelve a aparecer, la cuota se reactiva (`vuelveAEstar`).
  */
 async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Promise<void> {
   if (!d.fuera_desde) {
@@ -883,29 +953,92 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
     return;
   }
   if (nowMs - d.fuera_desde < TRASLADADO_DIAS * DAY) return;
-  negocioRun('UPDATE registros_dominio SET trasladado_at = ?, updated_at = ? WHERE id = ?', nowMs, nowMs, d.id);
+  // Se mira antes de marcarlo: un dominio que se ha ido ya no se empareja con su cuota.
+  const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
+  // También la incluida en un plan (0 €): viva y sin su dominio, el siguiente de la cuenta no cuadraría con su cuota.
+  // También la que está en pausa por impago: su factura sale igual.
+  const termina = cuota && cuota.status !== 'cancelled' ? cuota : null;
+  const extension = terminacion(d.dominio);
+  const sinIdentificar = !cuota && !!d.workspace_id && cuotasDeDominio(d.workspace_id).some((c) => c.status !== 'cancelled' && !estaIncluida(c) && (c.extension ?? extension) === extension);
+  const facturaId = d.workspace_id && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'issued');
+  const factura = facturaId ? getInvoice(facturaId) : undefined;
+  const pagadaId = d.workspace_id && !(cuota && estaIncluida(cuota)) && periodo(d.dominio, expiraMs)?.estado !== 'hecha' && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'paid');
+  const pagada = pagadaId ? getInvoice(pagadaId) : undefined;
+  // A la vez: con el dominio fuera y la cuota viva, se facturaría cada año.
+  transaction(() => {
+    negocioRun('UPDATE registros_dominio SET trasladado_at = ?, cuota_terminada = ?, updated_at = ? WHERE id = ?', nowMs, termina?.id ?? null, nowMs, d.id);
+    if (termina) updateSubscription(termina.id, { status: 'cancelled', cancelled_at: Date.now() });
+  });
   resolveAlertsByDedupe(`renovacion-dominio:${d.dominio}:${expiraMs}`);
   auditSystem('domain_transferred_out', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+  if (termina) auditSystem('domain_fee_ended', `${d.dominio}: trasladado a otro proveedor`, { type: 'workspace', id: termina.workspace_id });
   await avisarAdministracion(d, expiraMs, 'Dominio trasladado a otro proveedor', [
-    'El dominio ya no está en la cuenta del registrador y los servicios de su cuenta han terminado. No se enviarán más avisos sobre él.',
+    `El dominio ya no está en la cuenta del registrador. No se enviarán más avisos sobre él${termina && !estaIncluida(termina) ? ' y su cuota anual ha terminado: no se volverá a facturar' : ''}.`,
+    ...(sinIdentificar ? ['La cuenta tiene cuotas de dominio y no se sabe cuál es la suya: termina la que corresponda para que no se vuelva a facturar.'] : []),
+    ...(factura ? [`La factura ${factura.number ?? factura.id} de su renovación sigue emitida y sin cobrar: emite su rectificativa.`] : []),
+    ...(pagada ? [`La factura ${pagada.number ?? pagada.id} de su renovación está pagada y el dominio se ha ido sin renovar: devuelve ese importe.`] : []),
     `Si no lo ha trasladado el cliente, compruébalo en el panel del registrador. Durante ${DIAS_TITULAR} días se sigue consultando: si vuelve a aparecer, continúan los avisos.`,
   ], undefined, avisoDeTraslado(d.dominio, expiraMs));
 }
 
 const avisoDeTraslado = (dominio: string, expiraMs: number): string => `dominio-trasladado:${dominio}:${expiraMs}`;
 
-/** Dominio dado por trasladado hace poco: si el registrador vuelve a responder por él, no lo era y siguen los avisos. */
+/** ¿Lo ha pedido alguien después de irse, o lo ha pedido otra cuenta con el alta de su web? */
+const loHanPedido = (d: FilaDominio): boolean =>
+  !!negocioGet(
+    `SELECT 1 FROM traslados_entrada WHERE dominio = ? AND (estado IN ('presupuesto', 'en_curso') OR created_at >= ?)
+     UNION ALL SELECT 1 FROM altas_web WHERE lower(dominio) = ? AND workspace_id IS NOT ? AND estado <> 'cancelada' LIMIT 1`,
+    d.dominio, d.fuera_desde ?? d.trasladado_at, d.dominio, d.workspace_id,
+  );
+
+/**
+ * ¿Es el mismo registro que se dio por trasladado? Quien compra un dominio puede traerlo
+ * antes de 30 días, y devolverlo a la cuenta anterior sería dárselo a otro y cobrárselo.
+ */
+async function esElMismo(d: FilaDominio, expiraMs: number | null): Promise<boolean> {
+  if (loHanPedido(d) || (d.expira_at !== null && expiraMs !== null && Math.abs(expiraMs - d.expira_at) > DAY)) return false;
+  // Un .es conserva su caducidad al cambiar de manos: sin las dos referencias, no se sabe.
+  const sinReferencia = !d.dominio.endsWith('.es');
+  if (!d.referencia) return sinReferencia;
+  const actual = await buscarEnRegistradores(d.dominio);
+  return actual?.referencia ? actual.referencia === d.referencia : sinReferencia;
+}
+
+/**
+ * Dominio dado por trasladado hace poco: si el registrador vuelve a responder por él y es
+ * el mismo, no lo era y siguen los avisos. Si puede ser de otro, lo decide una persona.
+ */
 async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
   if (!tocaPreguntar(d, DAY, nowMs)) return false;
+  let mismo: boolean;
   try {
-    await caducidadEnRegistrador(d.dominio);
+    mismo = await esElMismo(d, await caducidadEnRegistrador(d.dominio));
   } catch (err) {
     if (err instanceof RegistradorError) return false;
     throw err;
   }
+  if (!mismo) {
+    const clave = `dominio-reaparece:${d.dominio}:${d.id}`;
+    if (!yaAvisado(clave)) {
+      await avisarAdministracion(d, d.expira_at ?? nowMs, 'Dominio trasladado que vuelve a estar en Nubimio', [
+        'El dominio se trasladó a otro proveedor y vuelve a estar en la cuenta del registrador, pero puede haberlo traído otra persona. No se ha devuelto a la cuenta anterior ni se ha reactivado su cuota.',
+        'Comprueba en el registrador quién es el titular y añádelo a la cuenta que corresponda.',
+      ], undefined, clave);
+    }
+    return false;
+  }
+  const cuota = d.cuota_terminada;
   d.trasladado_at = null;
   d.fuera_desde = null;
-  negocioRun('UPDATE registros_dominio SET trasladado_at = NULL, fuera_desde = NULL, updated_at = ? WHERE id = ?', nowMs, d.id);
+  d.cuota_terminada = null;
+  transaction(() => {
+    negocioRun('UPDATE registros_dominio SET trasladado_at = NULL, fuera_desde = NULL, cuota_terminada = NULL, updated_at = ? WHERE id = ?', nowMs, d.id);
+    if (cuota && d.workspace_id && finDeContrato(d.workspace_id) === null) {
+      // Vuelve como estaría sin el traslado: en pausa si lo estaba a mano o si la cuenta sigue suspendida.
+      const pausa = getSubscription(cuota)?.paused_by === 'manual' ? 'manual' : suspendidaPorImpago(d.workspace_id) ? 'dunning' : null;
+      updateSubscription(cuota, { status: pausa ? 'paused' : 'active', paused_by: pausa, cancelled_at: null });
+    }
+  });
   if (d.expira_at) resolveAlertsByDedupe(avisoDeTraslado(d.dominio, d.expira_at));
   auditSystem('domain_transfer_undone', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
   return true;
@@ -990,6 +1123,8 @@ async function comprobarNameservers(d: FilaDominio, nowMs: number): Promise<void
   negocioRun('UPDATE registros_dominio SET ns_comprobado_at = ? WHERE id = ?', nowMs, d.id);
 }
 
+const comoSeRenovo = (p: FilaRenovacion): string => (p.estado === 'automatica' ? 'renovado por Cloudflare tras cobrar la renovación' : 'renovado en el panel del registrador');
+
 /** Lo que toca a un dominio en este ciclo. Lanza solo errores inesperados (los aísla quien llama). */
 async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   // 1. Caducidad: la que dio el registrador o, si no la dio, el alta más un año.
@@ -1024,10 +1159,10 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   if (previo?.estado === 'hecha') return;
   let p = previo;
 
-  // 2 ter. Con los servicios terminados, su titular puede trasladarlo o renovarlo en cualquier momento.
-  //        Pasada la caducidad ya no es un traslado: el registrador lo retira.
+  // 2 ter. Su titular puede llevárselo en cualquier momento, también con servicios contratados, y con ellos
+  //        terminados, renovarlo. Pasada la caducidad ya no es un traslado: el registrador lo retira.
   const terminados = sinServicios(d);
-  if (terminados && nowMs < expira && p?.estado !== 'en_curso') {
+  if (nowMs < expira && p?.estado !== 'en_curso') {
     if (tocaPreguntar(d, p ? REPETIR_MS : DAY, nowMs)) {
       const actual = await caducidadAdelantada(d, expira);
       if (actual === 'fuera') return anotarFuera(d, expira, nowMs);
@@ -1035,8 +1170,8 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
         d.fuera_desde = null;
         negocioRun('UPDATE registros_dominio SET fuera_desde = NULL WHERE id = ?', d.id);
       }
-      const fila = typeof actual === 'number' ? p ?? abrirPeriodo(d, expira, 'sin_cobrar', null, nowMs) : null;
-      if (fila && typeof actual === 'number') return renovado(d, fila.id, actual, null, 'renovado en el panel del registrador');
+      const fila = typeof actual === 'number' ? p ?? (terminados ? abrirPeriodo(d, expira, 'sin_cobrar', null, nowMs) : null) : null;
+      if (fila && typeof actual === 'number') return renovado(d, fila.id, actual, fila.factura_id, comoSeRenovo(fila));
     }
     if (d.fuera_desde) return; // en duda: ni aviso ni renovación hasta saberlo
   }
@@ -1071,7 +1206,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   if (p && nowMs < expira + PREGUNTAR_TRAS_CADUCAR_DIAS * DAY && tocaPreguntar(d, REPETIR_MS, nowMs)) {
     const actual = await caducidadAdelantada(d, expira);
     if (typeof actual === 'number') {
-      renovado(d, p.id, actual, p.factura_id, p.estado === 'automatica' ? 'renovado por Cloudflare tras cobrar la renovación' : 'renovado en el panel del registrador');
+      renovado(d, p.id, actual, p.factura_id, comoSeRenovo(p));
       return;
     }
   }
@@ -1219,7 +1354,7 @@ export async function renovacionesDominioTick(nowMs: number): Promise<void> {
   let dominios: FilaDominio[] = [];
   try {
     dominios = negocioAll<FilaDominio>(
-      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde, trasladado_at FROM registros_dominio WHERE estado = 'hecho' AND (trasladado_at IS NULL OR trasladado_at > ?) ORDER BY dominio",
+      "SELECT id, dominio, workspace_id, registrador, referencia, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde, trasladado_at, cuota_terminada FROM registros_dominio WHERE estado = 'hecho' AND (trasladado_at IS NULL OR trasladado_at > ?) ORDER BY dominio",
       nowMs - DIAS_TITULAR * DAY,
     );
   } catch {

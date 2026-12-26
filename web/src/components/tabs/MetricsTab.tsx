@@ -243,9 +243,9 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
   if (q.isLoading) {
     return (
       <div aria-busy className="flex flex-col gap-3.5">
-        <div className="h-[74px] animate-pulse rounded-xl bg-surface2/50" />
+        <div className="h-[4.625rem] animate-pulse rounded-xl bg-surface2/50" />
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-[208px] animate-pulse rounded-xl bg-surface2/50" />
+          <div key={i} className="h-[13rem] animate-pulse rounded-xl bg-surface2/50" />
         ))}
       </div>
     );

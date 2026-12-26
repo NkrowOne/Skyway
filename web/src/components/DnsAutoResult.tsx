@@ -1,7 +1,7 @@
 import { Cloud } from 'lucide-react';
 import { DnsAutoResult, MailAutoDnsResult } from '../types';
 import { Tone } from '../utils';
-import { Chip } from './ui';
+import { Chip, StatusBadge } from './ui';
 
 /**
  * Resultado del DNS automático en Cloudflare (solo lo recibe un administrador
@@ -63,8 +63,6 @@ export function avisoDnsCorreo(domain: string, cloudflare: MailAutoDnsResult | n
 export function DnsAutoChip({ result }: { result: DnsAutoResult }) {
   const meta = DNS_AUTO_META[result.action];
   return (
-    <Chip size="sm" tone={meta.tone} icon={<Cloud size={10} aria-hidden />} title={result.message}>
-      {meta.label}
-    </Chip>
+    <StatusBadge size="sm" tone={meta.tone} title={result.message} label={meta.label} />
   );
 }

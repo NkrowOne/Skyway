@@ -18,6 +18,7 @@ import { fireAlert } from './alerts';
 import { archivoCifrado } from './archivocifrado';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { EXTENSION_IMAGEN, TipoImagen, limpiarImagen } from './imagenlimpia';
+import { imagenesParaAlta } from './imagenessolicitud';
 import { contratoDesde, finDeContrato } from './legal';
 import { id as newId } from './util';
 
@@ -90,7 +91,10 @@ function admiteSubida(a: AltaRow): boolean {
 export function vistaContenidos(a: AltaRow) {
   const puedeSubir = admiteSubida(a);
   const archivos = contenidosDeAlta(a.id).map(vistaContenido);
-  return puedeSubir || archivos.length > 0 ? { puedeSubir, declaracion: DECLARACION, archivos } : null;
+  if (!puedeSubir && archivos.length === 0) return null;
+  // Lo que ya tenemos, para no volver a pedirlo: cuántas, nunca cuáles ni dónde están.
+  const recibidas = { imagenes: imagenesParaAlta(a.quote_id, a.workspace_id).length, otraVia: !!a.contenidos_donde };
+  return { puedeSubir, declaracion: DECLARACION, archivos, recibidas };
 }
 
 export interface EnvioContenidos {

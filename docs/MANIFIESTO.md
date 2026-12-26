@@ -24,7 +24,8 @@ repositorio, igual que el `.env.example`.
   "integrations": {
     "mail": { "mode": "smtp", "mailbox": "no-reply" },
     "postgres": {},
-    "redis": {}
+    "redis": {},
+    "volumes": ["/app/uploads"]
   },
   "env": {
     "DATABASE_URL": { "from": "postgres.url" },
@@ -42,7 +43,8 @@ repositorio, igual que el `.env.example`.
 | Campo | Qué es |
 | --- | --- |
 | `version` | Obligatorio. Siempre `1`. |
-| `integrations.postgres`, `integrations.redis` | La web necesita esa base de datos. Sin variables que la nombren, se escribe la de siempre (`DATABASE_URL`, `REDIS_URL`). |
+| `integrations.postgres`, `integrations.redis`, `integrations.mysql` | La web necesita esa base de datos. Sin variables que la nombren, se escribe la de siempre (`DATABASE_URL`, `REDIS_URL`, `MYSQL_URL`). |
+| `integrations.volumes` | Carpetas del contenedor cuyo contenido se conserva entre despliegues (de 1 a 4 rutas absolutas): las fotografías que sube el dueño, por ejemplo. Skyway crea un volumen para cada una, que entra en las copias. No admite carpetas del sistema, una carpeta dentro de otra ni un servicio con varias réplicas. |
 | `integrations.mail.mode` | `smtp` (por defecto) o `api` (la API de envío de Mailway). Si se omite y alguna variable pide `mail.api_*`, se usa la API. |
 | `integrations.mail.mailbox` | Buzón remitente, solo la parte anterior a la arroba (`no-reply` por defecto). Mismas reglas que Mailway: minúsculas, números, puntos, guiones y guiones bajos, sin `+`. |
 | `env.<NOMBRE>` | Una variable del servicio, con exactamente uno de estos tres campos: `from`, `generate` o `value`. |
@@ -51,7 +53,8 @@ repositorio, igual que el `.env.example`.
 
 | Origen | Valor |
 | --- | --- |
-| `postgres.url`, `redis.url` | Referencia a la base del proyecto: `${{PostgreSQL.DATABASE_URL}}`. Si el proyecto no la tiene, se crea. |
+| `postgres.url`, `redis.url`, `mysql.url` | Referencia a la base del proyecto: `${{PostgreSQL.DATABASE_URL}}`. Si el proyecto no la tiene, se crea. |
+| `mysql.host`, `mysql.port`, `mysql.user`, `mysql.password`, `mysql.database` | Lo mismo, por partes, para las aplicaciones que no leen una URL (WordPress). |
 | `self.public_url` | Referencia a la URL pública del propio servicio (`${{<servicio>.PUBLIC_URL}}`), que lleva su dominio principal: el que empieza por `www.` si lo tiene; si no, el primer dominio propio, y el subdominio generado solo si es el único. Hasta que el servicio tenga dominio, queda pendiente. |
 | `mail.host`, `mail.port` | Servidor de envío autenticado de Mailway y su puerto (587, STARTTLS). |
 | `mail.secure`, `mail.starttls`, `mail.encryption` | El cifrado con la convención de cada librería: `false` (nodemailer), `true` (Django) o `tls` (Laravel). |
@@ -66,7 +69,7 @@ defecto) en hexadecimal. `value` es un texto literal **no secreto** (como mucho
 
 ### Lo que no admite
 
-- Comandos, rutas, imágenes ni nada que se ejecute: el esquema es estricto y
+- Comandos, imágenes, carpetas del servidor ni nada que se ejecute: el esquema es estricto y
   cualquier campo desconocido invalida el manifiesto.
 - `PORT` y las variables `SKYWAY_*`: las gestiona Skyway.
 - Referencias `${{Servicio.VAR}}` en `value`: servirían para leer las
@@ -90,6 +93,7 @@ construye el plan **sin efectos**:
   credencial. Solo si el módulo «Correo» está activo, el correo está activado
   en el proyecto y la **propiedad del dominio está comprobada**; si no, el plan
   lo explica y lo deja pendiente.
+- **Carpetas persistentes**: las que pide y el servicio todavía no conserva.
 - **Secretos generados, la URL propia y los valores literales**.
 - Los **nombres de variable** de cada cosa y su estado: *Se aplicará*,
   *Aplicada*, *Configurada manualmente* (no se toca) o *Pendiente* (con el motivo).
@@ -107,6 +111,7 @@ aprobación queda pendiente y se avisa.
 | --- | --- |
 | Secretos generados, URL propia, valores literales, variables vacías | Cualquiera con acceso al proyecto, sin preguntar: no dan acceso a nada nuevo. |
 | Crear o conectar una base de datos | Cualquiera con acceso al proyecto, con la misma regla que crearla a mano en «Nuevo servicio» o escribir su referencia en Variables: módulo «Bases de datos» y cuota de servicios. |
+| Conservar una carpeta | Cualquiera con acceso al proyecto, con la misma regla que añadir un volumen en los ajustes del servicio. Quitarla del manifiesto no elimina el volumen: lo hace una persona. |
 | Crear un buzón o una credencial de correo | Quien **gestiona el proyecto** (administrador o propietario de la cuenta), como «Conectar a un servicio». Si lo aplica un miembro, queda como *Cambios pendientes de aprobar*. |
 
 Lo que requiere aprobación nunca se aplica solo en un despliegue (lo dispara
@@ -163,10 +168,10 @@ compilación (`NEXT_PUBLIC_*`, `VITE_*`…), no reutiliza la imagen y compila:
 - Lo **inofensivo nuevo** (un secreto, un valor literal, la URL propia cuando ya
   hay dominio) se aplica sin preguntar y entra ya en ese despliegue. El
   registro dice qué variables se han definido, nunca sus valores.
-- Lo **privilegiado nuevo** (otra base, el correo) no se aplica: el servicio
+- Lo **privilegiado nuevo** (otra base, una carpeta, el correo) no se aplica: el servicio
   muestra «Cambios pendientes de aprobar» (en su tarjeta y en Variables →
   Integraciones), el registro lo avisa y el despliegue continúa con lo ya
-  aprobado. Se aprueba con «Aprobar y aplicar» (las bases, cualquiera con
+  aprobado. Se aprueba con «Aprobar y aplicar» (las bases y las carpetas, cualquiera con
   acceso al proyecto; el correo, quien lo gestiona).
 
 ## API
@@ -174,7 +179,7 @@ compilación (`NEXT_PUBLIC_*`, `VITE_*`…), no reutiliza la imagen y compila:
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | GET | `/api/projects/:id/github/needs` | Además de la detección, `plan`: el plan sin efectos para el repositorio (`repo`, `branch`, `rootDir?`, `source?`, `name?`). |
-| POST | `/api/projects/:projectId/services` | Con `type: 'git'` y `plan: { skip?: [...], expect?, confirmMailboxAccess? }`, aplica el plan antes del primer despliegue. `skip` omite recursos: `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail` o `empty`. `expect` es la huella del plan de `github/needs`; sin ella, o si no coincide, lo que requiere aprobación queda pendiente (con un aviso en `errors` si no coincide). La respuesta añade `plan: { result, plan, error }`. |
+| POST | `/api/projects/:projectId/services` | Con `type: 'git'` y `plan: { skip?: [...], expect?, confirmMailboxAccess? }`, aplica el plan antes del primer despliegue. `skip` omite recursos: `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `volumes` o `empty`. `expect` es la huella del plan de `github/needs`; sin ella, o si no coincide, lo que requiere aprobación queda pendiente (con un aviso en `errors` si no coincide). La respuesta añade `plan: { result, plan, error }`. |
 | GET | `/api/services/:id/integrations` | `{ plan, pending }` del servicio contra su estado actual. `plan.fingerprint` es la huella; cada recurso trae `canApprove` (si quien consulta puede aprobarlo) y `confirmation` (lo que hay que confirmar, o null). |
 | POST | `/api/services/:id/integrations/apply` | `{ skip?, expect?, confirmMailboxAccess?, redeploy? }` → `{ result, plan, needsRedeploy, deploymentId }`. `result` = `{ applied, pending, kept, blocked, created, errors }`, solo nombres. Sin `expect`, lo que requiere aprobación queda pendiente; si `expect` no es la huella actual, **409** `{ error, plan }` sin aplicar nada. Auditado como `service_integrations_applied`. |
 

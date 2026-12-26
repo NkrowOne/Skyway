@@ -85,7 +85,7 @@ function MetricChartImpl({
         <span className="tnum text-base font-semibold text-txt">{current !== null ? format(current) : '—'}</span>
       </div>
       {points.length < 2 ? (
-        <div className="flex h-[140px] items-center justify-center text-xs text-subtle">Recopilando datos…</div>
+        <div className="flex h-[8.75rem] items-center justify-center text-xs text-subtle">Recopilando datos…</div>
       ) : (
         <div className="relative">
           {/* touch-pan-y: el dedo recorre la serie y el scroll vertical de la página sigue vivo. */}

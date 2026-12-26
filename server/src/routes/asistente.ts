@@ -5,11 +5,12 @@
  *   El proyecto y la cuenta salen de la clave, nunca del cuerpo. Sin texto, IP ni
  *   datos del visitante: un cuerpo con otros campos se rechaza.
  * - `/api/projects/:id/asistente`: el panel. Leer, quien ve el proyecto; activar,
- *   desactivar y cambiar el máximo, la administración con su sesión.
+ *   desactivar y cambiar el máximo, la administración con su sesión o, en los
+ *   proyectos de la empresa y dentro de su tope de IA, con un token.
  * - `/api/portal/accounts/:ws/asistentes`: el Área de clientes. El propietario ve
  *   el recuento de sus webs y elige su máximo.
  */
-import { FastifyInstance, FastifyReply } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { allowRate } from '../aigateway';
 import {
@@ -18,9 +19,12 @@ import {
 } from '../asistente';
 import { audit } from '../audit';
 import { assertProjectAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
-import { getProject } from '../db';
+import { getProject, getProjectAiKey } from '../db';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import type { WorkspaceApiKeyRow } from '../types';
+import { exigirTopeSinSesion, ProjectAiError } from '../projectai';
+import { sesionOProyectoPropio } from './projectai';
+import { avisarSinSesion, conToken, diferencias } from '../sinsesion';
 import { resolveProxyKey } from './aigateway';
 
 /** Avisos por minuto y proyecto: dos por mensaje, muy por encima de lo que pasa una web pequeña. */
@@ -32,8 +36,14 @@ const mensajeSchema = z.object({ conversacion: z.string().uuid().nullish(), prue
 const respuestaSchema = z.object({ conversacion: z.string().uuid(), mensaje: z.string().uuid(), resultado: z.enum(['ok', 'error', 'abuso']) }).strict();
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
-  if (err instanceof AsistenteError) return reply.code(err.status).send({ error: err.message, code: err.code });
+  if (err instanceof AsistenteError || err instanceof ProjectAiError) return reply.code(err.status).send({ error: err.message, code: err.code });
   throw err;
+}
+
+/** Con un token, el asistente solo funciona sobre una IA que quepa en el tope de la empresa. */
+function dentroDelTope(req: FastifyRequest, projectId: string): void {
+  const clave = getProjectAiKey(projectId);
+  if (conToken(req) && clave) exigirTopeSinSesion(projectId, clave.budget_cents_month);
 }
 
 export async function asistenteRoutes(app: FastifyInstance): Promise<void> {
@@ -86,36 +96,41 @@ export async function asistenteRoutes(app: FastifyInstance): Promise<void> {
       return { encendido: asistenteEncendido(), asistente: vistaDeProyecto(project, mesSchema.parse(req.query ?? {}).mes) };
     });
 
-    panel.post('/api/projects/:id/asistente', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    panel.post('/api/projects/:id/asistente', { preHandler: [sesionOProyectoPropio, requireAdmin] }, async (req, reply) => {
       const project = getProject((req.params as { id: string }).id);
       if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       try {
+        dentroDelTope(req, project.id);
         activarAsistente(project, currentUser(req)!.id);
       } catch (err) {
         return enviarError(reply, err);
       }
       audit(req, 'assistant_enabled', { type: 'project', id: project.id, detail: project.name });
+      avisarSinSesion(req, `Asistente con IA: ${project.name}`, 'desactivado → activado');
       return { encendido: asistenteEncendido(), asistente: vistaDeProyecto(project) };
     });
 
-    panel.put('/api/projects/:id/asistente/tope', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    panel.put('/api/projects/:id/asistente/tope', { preHandler: [sesionOProyectoPropio, requireAdmin] }, async (req, reply) => {
       const project = getProject((req.params as { id: string }).id);
       if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       const { conversaciones } = topeSchema.parse(req.body ?? {});
       try {
+        dentroDelTope(req, project.id);
         const antes = cambiarTope(project.id, project.workspace_id ?? '', conversaciones, 'administracion', currentUser(req)!.id);
         if (antes !== conversaciones) audit(req, 'assistant_limit_changed', { type: 'project', id: project.id, detail: `${project.name}: ${antes} → ${conversaciones}` });
+        avisarSinSesion(req, `Asistente con IA: ${project.name}`, diferencias({ 'conversaciones al mes': antes }, { 'conversaciones al mes': conversaciones }));
       } catch (err) {
         return enviarError(reply, err);
       }
       return { encendido: asistenteEncendido(), asistente: vistaDeProyecto(project) };
     });
 
-    panel.delete('/api/projects/:id/asistente', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    panel.delete('/api/projects/:id/asistente', { preHandler: [sesionOProyectoPropio, requireAdmin] }, async (req, reply) => {
       const project = getProject((req.params as { id: string }).id);
       if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
       if (desactivarAsistente(project.id, project.workspace_id ?? '')) {
         audit(req, 'assistant_disabled', { type: 'project', id: project.id, detail: project.name });
+        avisarSinSesion(req, `Asistente con IA: ${project.name}`, 'activado → desactivado');
       }
       return { encendido: asistenteEncendido(), asistente: vistaDeProyecto(project) };
     });

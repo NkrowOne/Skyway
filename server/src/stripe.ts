@@ -32,8 +32,7 @@ export function cabeceras(secretKey: string, extra: Record<string, string> = {})
  * devuelve el objeto de la primera petición si llegó a crearlo, en vez de un
  * segundo cliente o una segunda sesión de cobro.
  */
-async function postIdempotente(secretKey: string, ruta: string, params: URLSearchParams): Promise<Response> {
-  const clave = `skyway-${randomToken(16)}`;
+async function postIdempotente(secretKey: string, ruta: string, params: URLSearchParams, clave = `skyway-${randomToken(16)}`): Promise<Response> {
   const enviar = () =>
     fetch(`${STRIPE_API}${ruta}`, {
       method: 'POST',
@@ -79,6 +78,11 @@ export interface StripeCheckoutOpts {
    * `soloTarjeta`, los métodos quedan en tarjeta + transferencia (nunca adeudo).
    */
   transferencia?: { customer: string; country: TransferCountry } | null;
+  /**
+   * Cliente de Stripe en el que se guarda la tarjeta para cobrar después sin él
+   * delante. Solo con su permiso (`tarjetaguardada.ts`).
+   */
+  guardarEn?: string | null;
 }
 
 /**
@@ -146,8 +150,12 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
   params.set('line_items[0][price_data][unit_amount]', String(stripeAmount(opts.amountCents, opts.currency)));
   params.set('line_items[0][price_data][product_data][name]', `Factura ${opts.invoiceNumber}`);
   // `customer_email` y `customer` son excluyentes en Stripe: con cliente, el correo ya va en él.
-  if (opts.customerEmail && !opts.transferencia) params.set('customer_email', opts.customerEmail);
-  if (opts.transferencia) {
+  if (opts.customerEmail && !opts.transferencia && !opts.guardarEn) params.set('customer_email', opts.customerEmail);
+  if (opts.guardarEn) {
+    params.set('customer', opts.guardarEn);
+    params.set('payment_intent_data[setup_future_usage]', 'off_session');
+  }
+  if (opts.transferencia && !opts.guardarEn) {
     params.set('customer', opts.transferencia.customer);
     params.set('payment_method_options[customer_balance][funding_type]', 'bank_transfer');
     params.set('payment_method_options[customer_balance][bank_transfer][type]', 'eu_bank_transfer');
@@ -164,12 +172,182 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
     params.set('allowed_payment_method_types[0]', 'card');
   }
 
+  return crearSesion(secretKey, params);
+}
+
+async function crearSesion(secretKey: string, params: URLSearchParams): Promise<{ id: string; url: string }> {
   const res = await postIdempotente(secretKey, '/checkout/sessions', params);
   const body: any = await res.json().catch(() => ({}));
   if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
   if (!res.ok) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);
   if (!body?.id || !body?.url) throw new StripeError('Stripe no devolvió una sesión de pago válida.');
   return { id: body.id, url: body.url };
+}
+
+/** Sesión de Checkout que guarda una tarjeta o una cuenta bancaria sin cobrar nada (`mode=setup`). La orden de domiciliación la enseña y la registra Stripe. */
+export async function crearSesionGuardarTarjeta(
+  secretKey: string,
+  opts: { customer: string; currency: string; tipo: 'card' | 'sepa_debit'; successUrl: string; cancelUrl: string },
+): Promise<{ id: string; url: string }> {
+  const params = new URLSearchParams();
+  params.set('mode', 'setup');
+  params.set('customer', opts.customer);
+  params.set('currency', opts.currency.toLowerCase());
+  params.set('success_url', opts.successUrl);
+  params.set('cancel_url', opts.cancelUrl);
+  params.set('allowed_payment_method_types[0]', opts.tipo);
+  return crearSesion(secretKey, params);
+}
+
+/** Lo único que Skyway lee de una tarjeta o de una cuenta guardada en Stripe. */
+export interface TarjetaDeStripe {
+  paymentMethodId: string;
+  marca: string;
+  ultimos4: string;
+  caducaMes: number;
+  caducaAnio: number;
+  /** Solo de una domiciliación: el código del banco y la referencia de la orden. */
+  banco: string | null;
+  mandato: string | null;
+}
+
+async function leerDeStripe(secretKey: string, ruta: string): Promise<{ status: number; body: any }> {
+  let res: Response;
+  try {
+    res = await fetch(`${STRIPE_API}${ruta}`, { headers: cabeceras(secretKey), signal: AbortSignal.timeout(15_000) });
+  } catch (err: any) {
+    throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
+  }
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+/**
+ * Tarjeta que ha dejado guardada una sesión de Checkout (de pago o de solo
+ * guardar). `pendiente`: la sesión sigue abierta o el pago no se ha completado;
+ * `ninguna`: caducó, o no dejó ninguna tarjeta.
+ */
+export async function tarjetaDeSesion(secretKey: string, sessionId: string): Promise<TarjetaDeStripe | 'pendiente' | 'ninguna'> {
+  if (!/^[A-Za-z0-9_]+$/.test(sessionId)) throw new StripeError('Identificador de sesión de Stripe no válido.');
+  const q = new URLSearchParams();
+  q.append('expand[]', 'payment_intent.payment_method');
+  q.append('expand[]', 'setup_intent.payment_method');
+  q.append('expand[]', 'setup_intent.mandate');
+  const { status, body } = await leerDeStripe(secretKey, `/checkout/sessions/${sessionId}?${q.toString()}`);
+  if (status === 404) return 'ninguna';
+  if (status !== 200) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${status}`);
+  if (body?.status === 'open') return 'pendiente';
+  if (body?.status !== 'complete') return 'ninguna';
+  const intento = body.setup_intent ?? body.payment_intent;
+  if (intento?.status !== 'succeeded') return 'pendiente';
+  const pm = intento.payment_method;
+  const cuenta = pm?.sepa_debit;
+  if (typeof pm?.id === 'string' && typeof cuenta?.last4 === 'string') {
+    const orden = intento.mandate;
+    const mandato = orden?.payment_method_details?.sepa_debit?.reference ?? orden?.id ?? orden;
+    return { paymentMethodId: pm.id, marca: '', ultimos4: cuenta.last4, caducaMes: 0, caducaAnio: 0, banco: cuenta.bank_code ? String(cuenta.bank_code) : null, mandato: typeof mandato === 'string' ? mandato : null };
+  }
+  const card = pm?.card;
+  if (typeof pm?.id !== 'string' || typeof card?.last4 !== 'string') return 'ninguna';
+  return {
+    paymentMethodId: pm.id,
+    marca: String(card.display_brand ?? card.brand ?? ''),
+    ultimos4: card.last4,
+    caducaMes: Number(card.exp_month) || 0,
+    caducaAnio: Number(card.exp_year) || 0,
+    banco: null,
+    mandato: null,
+  };
+}
+
+/** Elimina en Stripe una tarjeta guardada. Repetirlo con una ya eliminada no falla. */
+export async function quitarTarjetaDeStripe(secretKey: string, paymentMethodId: string): Promise<void> {
+  if (!/^[A-Za-z0-9_]+$/.test(paymentMethodId)) throw new StripeError('Identificador de tarjeta de Stripe no válido.');
+  const res = await postIdempotente(secretKey, `/payment_methods/${paymentMethodId}/detach`, new URLSearchParams());
+  // 400: ya no está asociada a ningún cliente; 404: no existe.
+  if (res.ok || res.status === 400 || res.status === 404) return;
+  throw new StripeError(`Stripe respondió HTTP ${res.status}`);
+}
+
+/**
+ * Resultado de un cobro sin el cliente delante. `incierto`: no se sabe si se ha
+ * cobrado (red, 5xx, 409 o 429), y hay que preguntarlo antes de repetirlo.
+ * `sin_pedir`: Stripe no ha llegado a tramitarlo por la clave.
+ */
+export type CobroDeStripe =
+  | { estado: 'cobrado'; id: string; importe: number; moneda: string }
+  | { estado: 'en_curso'; id: string }
+  | { estado: 'confirmar' | 'rechazado'; id: string | null; motivo: string }
+  | { estado: 'incierto' | 'sin_pedir'; motivo: string };
+
+function resultadoDeIntento(pi: any): CobroDeStripe {
+  const id = String(pi?.id ?? '');
+  const motivo = String(pi?.last_payment_error?.decline_code ?? pi?.last_payment_error?.code ?? pi?.status ?? '').slice(0, 100);
+  switch (pi?.status) {
+    case 'succeeded':
+      return { estado: 'cobrado', id, importe: Number(pi.amount_received), moneda: String(pi.currency ?? '') };
+    case 'processing':
+      return { estado: 'en_curso', id };
+    case 'requires_action':
+      return { estado: 'confirmar', id, motivo };
+    case 'requires_payment_method':
+    case 'canceled':
+      return { estado: pi?.last_payment_error?.code === 'authentication_required' ? 'confirmar' : 'rechazado', id, motivo };
+    default:
+      return { estado: 'incierto', motivo: `Estado de Stripe no previsto: ${String(pi?.status ?? 'ninguno').slice(0, 40)}` };
+  }
+}
+
+/**
+ * Cobra con una tarjeta guardada o por domiciliación, sin el cliente delante. Un adeudo
+ * tarda varios días en confirmarse: mientras tanto es `en_curso`. La clave de
+ * idempotencia sale de `cobroId`: repetir la llamada nunca cobra dos veces.
+ */
+export async function cobrarTarjetaGuardada(
+  secretKey: string,
+  opts: { cobroId: string; invoiceId: string; invoiceNumber: string; customer: string; paymentMethodId: string; tipo: 'card' | 'sepa_debit'; amountCents: number; currency: string },
+): Promise<CobroDeStripe> {
+  const params = new URLSearchParams();
+  params.set('amount', String(stripeAmount(opts.amountCents, opts.currency)));
+  params.set('currency', opts.currency.toLowerCase());
+  params.set('customer', opts.customer);
+  params.set('payment_method', opts.paymentMethodId);
+  params.set('allowed_payment_method_types[0]', opts.tipo);
+  params.set('off_session', 'true');
+  params.set('confirm', 'true');
+  params.set('description', `Factura ${opts.invoiceNumber}`);
+  params.set('metadata[invoiceId]', opts.invoiceId);
+  params.set('metadata[cobroId]', opts.cobroId);
+  let res: Response;
+  try {
+    res = await postIdempotente(secretKey, '/payment_intents', params, `skyway-${opts.cobroId}`);
+  } catch (err) {
+    return { estado: 'incierto', motivo: err instanceof Error ? err.message : 'error de red' };
+  }
+  const body: any = await res.json().catch(() => null);
+  if (res.ok && body) return resultadoDeIntento(body);
+  const error = body?.error ?? {};
+  const motivo = String(error.decline_code ?? error.code ?? error.message ?? `HTTP ${res.status}`).slice(0, 100);
+  if (res.status === 401 || res.status === 403) return { estado: 'sin_pedir', motivo: 'Stripe rechaza la clave secreta.' };
+  if (res.status === 402) return { estado: error.code === 'authentication_required' ? 'confirmar' : 'rechazado', id: error.payment_intent?.id ?? null, motivo };
+  if (res.status === 400 || res.status === 404) return { estado: 'rechazado', id: error.payment_intent?.id ?? null, motivo };
+  return { estado: 'incierto', motivo };
+}
+
+/** Busca en Stripe un cobro que se pidió y del que no se conoce el resultado. Null si Stripe no lo tiene. */
+export async function buscarCobroGuardado(secretKey: string, opts: { cobroId: string; customer: string; desdeMs: number }): Promise<CobroDeStripe | null> {
+  let despues: string | null = null;
+  for (let pagina = 0; pagina < 10; pagina++) {
+    // Un minuto de margen: el reloj de Stripe no es el del servidor.
+    const q = new URLSearchParams({ customer: opts.customer, limit: '100', 'created[gte]': String(Math.floor(opts.desdeMs / 1000) - 60) });
+    if (despues) q.set('starting_after', despues);
+    const { status, body } = await leerDeStripe(secretKey, `/payment_intents?${q.toString()}`);
+    if (status !== 200 || !Array.isArray(body?.data)) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${status}`);
+    const pi = body.data.find((p: any) => p?.metadata?.cobroId === opts.cobroId);
+    if (pi) return resultadoDeIntento(pi);
+    despues = body.has_more ? String(body.data.at(-1)?.id ?? '') : null;
+    if (!despues) return null;
+  }
+  throw new StripeError('El cliente tiene demasiados pagos en Stripe para comprobarlos.');
 }
 
 /** Estado de una Checkout Session: `open` admite pago; `complete` ya se cerró (pagada o cobrándose); `expired` caducó. */

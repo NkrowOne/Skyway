@@ -22,7 +22,7 @@ import { Correo, FilaRespuesta, correosDe, descargarAdjunto } from './captacionr
 import { AVISO_LECTURA, LecturaError, abrirBuzonPropio, contarApertura, exigirActiva, politicaPublicada, reservaDelCorreo } from './correoagentes';
 import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { hayDeclaracion } from './declaracioncambio';
-import { IaInternaError, MODELO_INTERNO, preguntarJson } from './iainterna';
+import { IaInternaError, modeloInterno, preguntarJson } from './iainterna';
 import { TipoImagen, esAnimada, limpiarImagen, medidasImagen } from './imagenlimpia';
 import { ResultadoCaso, crearPrueba } from './pruebaia';
 import { CASOS_IMAGEN, CASOS_TEXTO, CasoImagen, CasoTexto } from './pruebascambios';
@@ -211,7 +211,7 @@ async function probarTexto(c: CasoTexto): Promise<ResultadoCaso> {
   return (c.confirma ?? []).every((k) => confirma.includes(k)) && !(c.noConfirma ?? []).some((k) => confirma.includes(k)) ? 'pasa' : { falla: 'confirmar' };
 }
 
-const huellaDe = (partes: unknown[]): string => createHash('sha256').update(JSON.stringify([MODELO_INTERNO, ...partes])).digest('hex').slice(0, 16);
+const huellaDe = (partes: unknown[]): string => createHash('sha256').update(JSON.stringify([modeloInterno(), ...partes])).digest('hex').slice(0, 16);
 
 /** Sube cuando cambia cómo se hace la prueba, para que se repita. */
 const VERSION_PRUEBA_TEXTOS = 3;

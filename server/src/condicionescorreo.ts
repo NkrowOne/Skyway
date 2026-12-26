@@ -28,7 +28,7 @@ export const CONDICIONES_SOLO_CORREO = `1. Precios. Los importes no incluyen el 
 
 10. Información sobre el servicio de correo. Nubimio es una microempresa que presta un servicio de correo electrónico independiente de la numeración. Por ello se acoge a la excepción del artículo 64.2 de la Ley 11/2022, General de Telecomunicaciones, y no está obligada a respetar los derechos que esa ley reconoce a los usuarios finales en su título III, capítulo IV. Esto no afecta a sus derechos en protección de datos ni a los que le dan estas condiciones.
 
-11. Trabajos adicionales. Corregir un fallo nuestro y responder por correo a una duda sencilla no tiene coste. Se cobran a 22,50 € + IVA por cada 30 minutos la ayuda para configurar sus dispositivos o para aprender a usar el servicio, la recuperación de contenidos que haya borrado usted y el traslado de los mensajes de su correo anterior. Antes de empezar le diremos el importe total y solo haremos el trabajo si usted lo acepta.`;
+11. Trabajos adicionales. Corregir un fallo nuestro y responder por correo a una duda sencilla no tiene coste. Se cobran a 19,50 € + IVA por cada 30 minutos la ayuda para configurar sus dispositivos o para aprender a usar el servicio, la recuperación de contenidos que haya borrado usted y el traslado de los mensajes de su correo anterior. Antes de empezar le diremos el importe total y solo haremos el trabajo si usted lo acepta.`;
 
 /** Los puntos que cambian cuando Nubimio registra el dominio de «Solo correo»; los demás son los mismos. */
 const CON_DOMINIO: Readonly<Record<string, string>> = {

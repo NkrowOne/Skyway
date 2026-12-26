@@ -53,7 +53,7 @@ function detalleDe(q: QuoteSummary): { texto: string; aviso: boolean } | null {
 }
 
 /** Columnas de la lista en el ordenador; la cabecera y cada fila usan la misma rejilla. */
-export const REJILLA_PRESUPUESTOS = 'lg:grid-cols-[minmax(0,1fr)_128px_196px_124px_132px] lg:gap-x-4';
+export const REJILLA_PRESUPUESTOS = 'lg:grid-cols-[minmax(0,1fr)_8rem_12.25rem_7.75rem_8.25rem] lg:gap-x-4';
 
 /**
  * Un presupuesto en una lista: columnas en el ordenador y, en el móvil, quién y
@@ -68,7 +68,7 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
     <Link
       to={`/quotes/${q.id}`}
       className={cx(
-        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[60px] lg:items-center lg:py-2',
+        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[3.75rem] lg:items-center lg:py-2',
         REJILLA_PRESUPUESTOS,
       )}
     >

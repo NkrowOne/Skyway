@@ -110,29 +110,29 @@ export async function sendPasswordLink(
     to: user.email,
     kind: purpose === 'invite' ? 'invite' : 'password',
     workspaceId: user.workspace_id ?? null,
-    subject: purpose === 'invite' ? `Tu acceso al panel · ${marca}` : `Restablece tu contraseña · ${marca}`,
+    subject: purpose === 'invite' ? `Crea tu contraseña para el panel de ${marca}` : `Restablece tu contraseña del panel de ${marca}`,
     heading: purpose === 'invite' ? 'Crea tu contraseña' : 'Restablece tu contraseña',
     label: 'Acceso',
     preheader:
       purpose === 'invite'
-        ? 'Te hemos dado acceso al panel. Crea tu contraseña para empezar.'
-        : `Enlace para restablecer tu contraseña. Caduca en ${horas} horas.`,
+        ? 'Ya tienes acceso al panel. Crea tu contraseña para empezar.'
+        : `Elige una contraseña nueva. El enlace caduca en ${horas} horas.`,
     showUrl: true,
     paragraphs:
       purpose === 'invite'
         ? [
             saludoCorreo(ws?.name),
-            'Te hemos dado acceso al panel. Para empezar, crea tu contraseña con el botón.',
-            `El enlace solo se puede usar una vez y **caduca en ${horas} horas**.`,
+            'Ya tienes acceso al panel. Pulsa el botón para crear tu contraseña y empezar.',
+            `El enlace solo se puede utilizar una vez y **caduca en ${horas} horas**.`,
           ]
         : [
             saludoCorreo(ws?.name),
-            'Se ha solicitado un enlace para restablecer la contraseña de tu acceso al panel.',
-            `El enlace solo se puede usar una vez y **caduca en ${horas} horas**. Al usarlo se cierran las sesiones abiertas.`,
+            'Hemos recibido una solicitud para restablecer tu contraseña del panel. Pulsa el botón para elegir una nueva.',
+            `El enlace solo se puede utilizar una vez y **caduca en ${horas} horas**. Al cambiar la contraseña, se cierran las sesiones abiertas.`,
           ],
     details: [...(ws ? [{ label: 'Cuenta', value: ws.name }] : []), { label: 'Usuario', value: user.email }],
     action: { label: purpose === 'invite' ? 'Crear la contraseña' : 'Restablecer la contraseña', url: link.url },
-    footnote: purpose === 'invite' ? 'Si no esperabas este correo, puedes ignorarlo.' : 'Si no esperabas este correo, puedes ignorarlo: tu acceso no cambia.',
+    footnote: purpose === 'invite' ? 'Si no esperabas este correo, no es necesario que hagas nada.' : 'Si no has solicitado este cambio, no es necesario que hagas nada. Tu contraseña actual sigue siendo válida.',
   });
   return r.ok ? { sent: true } : { sent: false, error: r.error };
 }

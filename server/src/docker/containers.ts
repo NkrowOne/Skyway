@@ -11,11 +11,11 @@ import { erroresDeServicio } from '../paginaerrortraefik';
 import { RedCompartida, redesCompartidas } from '../shares';
 import { tlsEnabled } from '../tls';
 import { ContainerState, ProjectRow, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
-import { lineSplitter } from '../util';
+import { lineSplitter, nombreBaseDocker } from '../util';
 import { mideVisitas, rutasMedidas } from '../visitasregla';
 
 export function containerName(project: ProjectRow, service: ServiceRow): string {
-  return `skyway-${project.slug}-${service.slug}`;
+  return nombreBaseDocker(project.slug, service.slug);
 }
 
 /** Nombre del contenedor de la réplica i (la 1 conserva el nombre canónico). */
@@ -57,7 +57,7 @@ export async function listServiceContainers(serviceId: string): Promise<{ id: st
 }
 
 export function volumeName(project: ProjectRow, service: ServiceRow, suffix = 'data'): string {
-  return `skyway-${project.slug}-${service.slug}-${suffix}`;
+  return `${nombreBaseDocker(project.slug, service.slug)}-${suffix}`;
 }
 
 /**
@@ -84,6 +84,12 @@ export async function findContainer(name: string, signal?: AbortSignal): Promise
   }
 }
 
+/**
+ * El último código de salida, o null si está en marcha. Mientras espera para reiniciarse, Docker lo da
+ * por «en marcha» (`Running` y `Restarting` a la vez): ahí el código es justo lo que explica el bucle.
+ */
+const codigoDeSalida = (st: Docker.ContainerInspectInfo['State']): number | null => (st.Running && !st.Restarting ? null : st.ExitCode);
+
 export async function getRuntime(name: string, signal?: AbortSignal): Promise<ServiceRuntime> {
   const info = await findContainer(name, signal);
   if (!info) {
@@ -93,7 +99,7 @@ export async function getRuntime(name: string, signal?: AbortSignal): Promise<Se
   return {
     state: (st.Status as ServiceRuntime['state']) || 'unknown',
     startedAt: st.Running ? st.StartedAt : null,
-    exitCode: st.Running ? null : st.ExitCode,
+    exitCode: codigoDeSalida(st),
     restartCount: info.RestartCount || 0,
     image: info.Config?.Image || null,
   };
@@ -566,7 +572,7 @@ export async function containerHealth(
   const health = (info.State as { Health?: { Status?: string } }).Health?.Status;
   return {
     state: info.State.Status,
-    exitCode: info.State.Running ? null : info.State.ExitCode,
+    exitCode: codigoDeSalida(info.State),
     health: health === 'starting' || health === 'healthy' || health === 'unhealthy' ? health : null,
   };
 }

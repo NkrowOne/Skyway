@@ -79,6 +79,12 @@ export function dominiosDeCuenta(workspaceId: string): DominioDeCuenta[] {
   return negocioAll<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE workspace_id = ? AND ${VIGENTES} ORDER BY dominio`, workspaceId).map(vista);
 }
 
+/** Un dominio vigente de la cuenta, o undefined si no existe o es de otra. */
+export function dominioDeCuenta(workspaceId: string, id: string): DominioDeCuenta | undefined {
+  const f = negocioGet<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE id = ? AND workspace_id = ? AND ${VIGENTES}`, id, workspaceId);
+  return f && vista(f);
+}
+
 /** Guarda lo que quiere el cliente; el cambio lo hace la tarea en el minuto siguiente. null = el dominio no es de la cuenta. */
 export function elegirDnssec(workspaceId: string, id: string, activado: boolean): { dominio: DominioDeCuenta; cambia: boolean } | null {
   const leer = () => negocioGet<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE id = ? AND workspace_id = ? AND ${VIGENTES}`, id, workspaceId);

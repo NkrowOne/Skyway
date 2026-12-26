@@ -42,8 +42,12 @@ describe('cookie de sesión', () => {
   });
 
   it('cerrar sesión la borra en la misma ruta', async () => {
-    const r = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie, ...SO } });
+    // La sesión de esta prueba es independiente de la que usan las demás.
+    const cerrar = `skyway_token=${signToken(adminId)}`;
+    const r = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie: cerrar, ...SO } });
     expect(r.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: cerrar } })).json().user).toBeNull();
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json().user.id).toBe(adminId);
     const borrado = String(r.headers['set-cookie']);
     expect(borrado).toMatch(/^skyway_token=;/);
     expect(borrado).toContain('Path=/');
@@ -91,7 +95,7 @@ describe('cuerpos de las peticiones', () => {
   it('un DELETE sin cuerpo con Content-Type JSON se atiende como antes', async () => {
     const r = await app.inject({ method: 'DELETE', url: '/api/auth/passkeys/no-existe', headers: { cookie, ...SO, 'content-type': 'application/json' } });
     expect(r.statusCode, r.body).toBe(404);
-    expect(r.json()).toEqual({ error: 'Passkey no encontrada' });
+    expect(r.json()).toEqual({ error: 'Llave de acceso no encontrada' });
     // Con cuerpo, como siempre, se analiza.
     const conCuerpo = await app.inject({ method: 'DELETE', url: '/api/auth/passkeys/no-existe', headers: { cookie, ...SO }, payload: {} });
     expect(conCuerpo.statusCode).toBe(404);

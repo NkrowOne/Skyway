@@ -154,6 +154,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/workspaces/:id/invoices',
   'PATCH /api/invoices/:id',
   'DELETE /api/invoices/:id',
+  'DELETE /api/workspaces/:id/skipped-periods/:start',
   'GET /api/invoices/:id/pdf',
   'POST /api/invoices/:id/email',
   'POST /api/invoices/:id/rectify',
@@ -209,10 +210,13 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/altas-web',
   'GET /api/altas-web/:id',
   'POST /api/altas-web/:id/reintentar',
+  'POST /api/altas-web/:id/revisada',
+  'POST /api/altas-web/:id/maqueta',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
   'POST /api/altas-web/:id/primeros-pasos',
   'GET /api/altas-web/:id/contenidos/:contenido',
+  'POST /api/altas-web/:id/contenidos-recibidos',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.
   'GET /api/registrador/ajustes',
@@ -232,6 +236,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/captacion-admin/respuestas/:id/enviar',
   'POST /api/captacion-admin/respuestas/:id/atendida',
   'POST /api/captacion-admin/respuestas/:id/baja',
+  'POST /api/captacion-admin/respuestas/:id/no-spam',
   'POST /api/captacion-admin/respuestas/:id/negocio',
   // El freno del envío a negocios: verlo, detenerlo y reanudarlo.
   'GET /api/captacion-admin/envio',
@@ -241,6 +246,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Solicitudes que llegan por la web.
   'GET /api/requests',
   'GET /api/requests/:id',
+  // El logotipo y las fotografías que añadió: solo descarga.
+  'GET /api/requests/:id/imagenes/:imagen',
   'PATCH /api/requests/:id',
   'DELETE /api/requests/:id',
   'POST /api/requests/:id/quote',
@@ -329,6 +336,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/workspaces/:id/mail/mailboxes/:mailboxId/activate',
   'GET /api/mail/settings',
   'GET /api/mail/log',
+  // La copia del texto va sin claves, códigos ni enlaces de acceso (`copiacorreo.ts`).
+  'GET /api/mail/log/:id',
 
   // Personas: verlas y enviarles el enlace de contraseña (nunca a un
   // administrador; el enlace viaja solo por correo). Sin altas, cambios ni bajas.

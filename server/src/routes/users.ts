@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { currentUser, requireAdmin, setAuthCookie, signToken } from '../auth';
+import { currentUser, requireAdmin, requireSession, setAuthCookie, signToken } from '../auth';
 import { audit } from '../audit';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import {
@@ -108,7 +108,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post('/api/users', async (req, reply) => {
+  // Crear, cambiar o eliminar a quien puede acceder exige la sesión de una persona: con
+  // un token se crearía otro administrador, y su sesión abre todo lo que el token no.
+  app.post('/api/users', { preHandler: requireSession }, async (req, reply) => {
     const body = createSchema.parse(req.body);
     const email = body.email.toLowerCase();
     if (getUserByEmail(email)) return reply.code(409).send({ error: 'Ya existe un usuario con ese email' });
@@ -136,7 +138,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     return { user: { id: user.id, email: user.email, role: user.role, created_at: user.created_at, workspaceId } };
   });
 
-  app.patch('/api/users/:id', async (req, reply) => {
+  app.patch('/api/users/:id', { preHandler: requireSession }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const target = getUser(id);
     if (!target) return reply.code(404).send({ error: 'Usuario no encontrado' });
@@ -237,7 +239,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.delete('/api/users/:id', async (req, reply) => {
+  app.delete('/api/users/:id', { preHandler: requireSession }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const target = getUser(id);
     if (!target) return reply.code(404).send({ error: 'Usuario no encontrado' });

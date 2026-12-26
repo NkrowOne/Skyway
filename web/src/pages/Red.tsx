@@ -67,7 +67,7 @@ export default function RedPage() {
   const soloLocal = servidores.length > 0 && servidores.every((s) => s.isLocal);
 
   return (
-    <div className="mx-auto max-w-[960px] space-y-6 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[60rem] space-y-6 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Red de servidores"
         description="Todo está alojado en este servidor. Si añades otros, aquí se muestra su estado y cada cuenta indica en cuál está."
@@ -155,7 +155,7 @@ function TarjetaServidor({
           <p className="mt-0.5 break-all text-xs text-subtle">{s.baseUrl}</p>
         </div>
         <div className="flex items-center gap-1.5">
-          {s.isLocal && <Chip size="sm" tone="info">Este servidor</Chip>}
+          {s.isLocal && <Chip size="sm">Este servidor</Chip>}
           <Chip size="sm">{TIPO[s.kind]}</Chip>
         </div>
       </div>
@@ -297,7 +297,7 @@ function EditorServidor({ servidor, onClose }: { servidor: Servidor | null; onCl
           </Field>
         </div>
         <Field label="Notas (opcional)">
-          <textarea className="input min-h-[72px]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} />
+          <textarea className="input min-h-[4.5rem]" value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} />
         </Field>
         <p aria-live="polite" role={error ? 'alert' : undefined} className={error ? 'text-xs text-err' : 'sr-only'}>
           {error}

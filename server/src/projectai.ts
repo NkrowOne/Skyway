@@ -32,11 +32,13 @@ import { getBillingProfile } from './company';
 import { config } from './config';
 import {
   aiUsageByKeysAndHour, aiUsageByKeysAndModel, appliedConfigRevs, bumpProjectConfigRev, createWorkspaceApiKey, getLastProjectAiKey, getProject, getProjectAiKey,
-  getWorkspace, listProjectAiKeyIds, listServices, revokeProjectAiKeys, servicesWithPendingChanges, updateWorkspaceAi, updateWorkspaceApiKey,
+  getWorkspace, listProjectAiKeyIds, listServices, negocioAll, revokeProjectAiKeys, servicesWithPendingChanges, updateWorkspaceAi, updateWorkspaceApiKey,
 } from './db';
 import { aiEndpoints, cycleEndFrom } from './portalai';
 import { skywayPublicUrl } from './sso';
 import { corteDeCuenta } from './cortado';
+import { esCuentaPropia } from './cuentapropia';
+import { esCuentaDeCliente } from './legal';
 import type { ProjectRow, UserRow, WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -184,6 +186,53 @@ const REASON_TEXT: Record<ProjectAiReason, string> = {
 
 export const reasonText = (reason: ProjectAiReason): string => REASON_TEXT[reason];
 
+/**
+ * Lo máximo al mes que se puede comprometer sin la sesión de una persona, sumando
+ * toda la IA de la empresa (Eduardo, 25-12-2026: «tope de 30 € mes»). Está en el
+ * código a propósito: ningún token puede subirlo.
+ */
+export const TOPE_SIN_SESION_CENTS = 3_000;
+
+/**
+ * Lo que ya compromete este mes el resto de la IA de la empresa: el presupuesto de
+ * cada clave viva, también las creadas con sesión, y lo gastado por las revocadas,
+ * para que desactivarla o eliminar un proyecto no estrene tope. Además de las
+ * claves de la empresa cuenta la IA incluida de cualquier cuenta sin contrato, que
+ * también la paga la empresa. `salvo` es el proyecto (o la clave suelta) que cambia.
+ */
+function comprometidoEnOtras(salvo: string): number {
+  const porGrupo = new Map<string, number>();
+  for (const k of negocioAll<WorkspaceApiKeyRow>('SELECT * FROM workspace_api_keys')) {
+    const grupo = k.project_id ?? k.id;
+    const ws = grupo === salvo ? undefined : getWorkspace(k.workspace_id);
+    if (!ws || !(esCuentaPropia(ws.id) || (k.incluida && !esCuentaDeCliente(ws.id)))) continue;
+    const gastado = k.cycle_anchor === currentCycleStartMs(ws.billing_day) ? k.spend_cents_cycle : 0;
+    // Una clave sin presupuesto no tiene límite: ocupa el tope entero.
+    const suyo = k.status === 'revoked' ? gastado : Math.max(gastado, k.budget_cents_month ?? TOPE_SIN_SESION_CENTS);
+    // La clave nueva de un proyecto hereda el gasto de la anterior: cuenta la mayor, no la suma.
+    porGrupo.set(grupo, Math.max(porGrupo.get(grupo) ?? 0, suyo));
+  }
+  return [...porGrupo.values()].reduce((a, b) => a + b, 0);
+}
+
+/**
+ * Lanza si, sin la sesión de una persona, no se puede dar ese presupuesto a la IA
+ * de un proyecto (o a una clave) de la empresa. Se llama justo antes de escribir y
+ * sin esperas entre medias: SQLite es síncrono, así que dos peticiones a la vez no
+ * pueden pasar juntas.
+ */
+export function exigirTopeSinSesion(grupo: string, presupuesto: number | null | undefined): void {
+  if (!presupuesto) throw new ProjectAiError(400, 'budget_required', 'Sin la sesión de una persona, la IA necesita un presupuesto mensual (budgetCentsMonth).');
+  const disponible = Math.max(0, TOPE_SIN_SESION_CENTS - comprometidoEnOtras(grupo));
+  if (presupuesto > disponible) {
+    const euros = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
+    throw new ProjectAiError(
+      409, 'budget_over_cap',
+      `Sin la sesión de una persona, la IA de la empresa no puede pasar de ${euros(TOPE_SIN_SESION_CENTS)} € al mes en total. Quedan ${euros(disponible)} €.`,
+    );
+  }
+}
+
 /** Error de una acción de «IA del proyecto», con el estado HTTP y un código estable para el panel. */
 export class ProjectAiError extends Error {
   constructor(
@@ -326,6 +375,8 @@ export interface ProjectAiLimits {
   included?: boolean;
   budgetCentsMonth?: number | null;
   rateLimitRpm?: number | null;
+  /** La activa un token de API, sin una persona delante: siempre incluida y dentro de `TOPE_SIN_SESION_CENTS`. */
+  sinSesion?: boolean;
 }
 
 /** Emite la clave del proyecto y la guarda (hash para el gateway, secreto cifrado para los despliegues). */
@@ -377,6 +428,8 @@ export async function enableProjectAi(
   const reason = projectAiBlock(user, ws, canManageProject(user, project));
   if (reason || !ws) throw new ProjectAiError(reason === 'forbidden' ? 403 : 409, reason ?? 'no_workspace', REASON_TEXT[reason ?? 'no_workspace']);
   if (getProjectAiKey(project.id)) throw new ProjectAiError(409, 'already_enabled', 'La IA ya está activada en este proyecto.');
+  // Aquí y no en la ruta: después de la espera, dos activaciones a la vez no pueden pasar juntas del tope.
+  if (limits.sinSesion) exigirTopeSinSesion(project.id, limits.budgetCentsMonth);
 
   const isAdmin = user.role === 'admin';
   const notices: string[] = [];
@@ -417,7 +470,8 @@ export async function enableProjectAi(
     rate_limit_rpm: isAdmin && limits.rateLimitRpm !== undefined ? limits.rateLimitRpm : defaults.keyRateRpm,
     incluida: incluida ? 1 : 0,
     // El gasto del ciclo sigue: activarla otra vez no estrena presupuesto.
-    ...(incluida && heredada ? { spend_cents_cycle: heredada.spend_cents_cycle, cycle_anchor: heredada.cycle_anchor } : {}),
+    // Sin sesión se hereda siempre, también de una clave que se facturaba.
+    ...(incluida && (heredada || (limits.sinSesion && anterior)) ? { spend_cents_cycle: anterior!.spend_cents_cycle, cycle_anchor: anterior!.cycle_anchor } : {}),
   });
   return { secret, row, notices };
 }

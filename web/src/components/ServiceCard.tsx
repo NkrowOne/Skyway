@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { BellRing, Globe } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import { dominioPrincipal } from '../dominios';
 import { useRootDomain } from '../hooks';
 import { useServiceLive } from '../livemetrics';
@@ -8,7 +8,7 @@ import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, fmtNucleos, fmtNum,
 import { esWebSubida } from '../webEstatica';
 import { DeploySweep } from './DeployBadge';
 import { ModuleChip, moduleKind } from './ModuleIcon';
-import { Chip, StatusBadge } from './ui';
+import { StatusBadge } from './ui';
 
 const TEMPLATE_LABEL: Record<string, string> = {
   postgres: 'PostgreSQL',
@@ -80,7 +80,7 @@ const ServiceCard = memo(function ServiceCard({
       onClick={() => onSelect(service.id)}
       aria-pressed={selected}
       className={cx(
-        'group relative rounded-xl border p-4 text-left',
+        'group relative rounded-xl border p-3 text-left',
         selected
           ? 'lit lit-bajo border-acc bg-surface2'
           : cx(
@@ -117,16 +117,19 @@ const ServiceCard = memo(function ServiceCard({
             columna más estrecha el título llegaba a quedarse en cuatro letras. */}
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {alertCount > 0 && (
-            <Chip tone="err" icon={<BellRing size={10} />} title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}>
-              {alertCount}
-            </Chip>
+            <StatusBadge
+              size="sm"
+              tone="err"
+              title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}
+              label={<><span className="tnum">{alertCount}</span> {alertCount === 1 ? 'alerta' : 'alertas'}</>}
+            />
           )}
           {/*
            * La fase del despliegue se suma al estado, no lo sustituye: mientras
            * sale una versión —que es justo cuando más importa— la tarjeta dejaba
            * de decir si el servicio seguía en pie.
            */}
-          {deploy && <Chip size="sm" tone="warn" dot pulse>{DEPLOY_STATUS_LABEL[deploy.status]}</Chip>}
+          {deploy && <StatusBadge size="sm" tone="info" pulse label={DEPLOY_STATUS_LABEL[deploy.status]} />}
           {/*
            * Cambios guardados (variables propias o compartidas, ajustes) que el
            * último despliegue no lleva. Tiene que verse en la rejilla: tras
@@ -134,18 +137,13 @@ const ServiceCard = memo(function ServiceCard({
            * Con un despliegue en marcha sobra: esos cambios ya van en él.
            */}
           {service.pendingChanges && !deploy && (
-            <Chip size="sm" tone="info" dot title="Hay cambios guardados que se aplicarán en el próximo despliegue">
-              Sin desplegar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title="Hay cambios guardados que se aplicarán en el próximo despliegue" label="Sin desplegar" />
           )}
           {/* El skyway.json pide algo que tiene que aprobar alguien (Variables → Integraciones). */}
           {(service.config.integrationsPending?.length ?? 0) > 0 && (
-            <Chip size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`}>
-              Pendiente de aprobar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`} label="Pendiente de aprobar" />
           )}
           <StatusBadge
-            pill
             tone={status.tone}
             label={status.label}
             pulse={status.pulse}

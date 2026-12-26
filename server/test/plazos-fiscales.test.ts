@@ -190,7 +190,7 @@ describe('siembra y cambios', () => {
 });
 
 describe('rutas', () => {
-  it('leer y marcar; las fechas y el régimen, solo con la sesión del navegador', async () => {
+  it('leer, marcar y cambiar las fechas y el régimen con un token de la administración', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/accounting/plazos?year=2027', headers });
     expect(r.json()).toMatchObject({ year: 2027, regimenIva: 'trimestral' });
     expect(r.json().plazos).toHaveLength(8);
@@ -198,8 +198,8 @@ describe('rutas', () => {
     expect(m.json().plazo).toMatchObject({ presentadoPor: 'admin@test.local' });
     expect((await app.inject({ method: 'POST', url: '/api/accounting/plazos/xx/presentado', headers, payload: { presentado: true } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: '/api/accounting/plazos/130-2027-1t/presentado', headers, payload: {} })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'PUT', url: '/api/accounting/plazos/130-2027-1t', headers, payload: { nota: 'x' } })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'PUT', url: '/api/accounting/regimen-iva', headers, payload: { regimen: 'anual' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PUT', url: '/api/accounting/plazos/130-2027-1t', headers, payload: { nota: 'x' } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: '/api/accounting/regimen-iva', headers, payload: { regimen: 'anual' } })).statusCode).toBe(200);
     expect(negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'tax_deadline_filed'")!.n).toBe(1);
   });
 });

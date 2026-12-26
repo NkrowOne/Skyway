@@ -38,7 +38,7 @@ interface DatosAgentes {
 
 const ESTADO: Record<ClaveAgentes['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  expired: { tone: 'warn', label: 'Caducada' },
+  expired: { tone: 'neutral', label: 'Caducada' },
   revoked: { tone: 'neutral', label: 'Revocada' },
 };
 

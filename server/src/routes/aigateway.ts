@@ -2,6 +2,8 @@ import { once } from 'node:events';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
+import { esCuentaPropia } from '../cuentapropia';
+import { fireAlert } from '../alerts';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeTarifaIa } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
@@ -72,10 +74,13 @@ import {
   tokensFromUsageMetadata,
   workspaceBillingMode,
 } from '../aigateway';
+import { claveAdmite, cuerpoCompatible, modeloVigente } from '../aialias';
+import { avisarSustitutoCaido, deshacerSustitucion, setSustitucionAutomatica, vistaSustituciones } from '../aisustitutos';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
-import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
+import { ProjectAiError, SIN_PRESUPUESTO, disableProjectAi, exigirTopeSinSesion } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { estadoCicloIa, resumenCicloIa } from '../aiciclo';
 import { estadoTopeIa, guardarTopeTotal, topeTotalAlcanzado } from '../topeia';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -212,6 +217,8 @@ type ProxyCtx = { key: WorkspaceApiKeyRow; workspace: WorkspaceRow };
 interface Cobro {
   via: AiBillingMode;
   incluida: boolean;
+  /** Modelo que pidió el cliente: distinto del que responde si su proveedor lo ha retirado. */
+  pedido: string;
 }
 
 /** Límite propio de `count_tokens` por clave: no se cobra, pero gasta el cupo del operador con el proveedor. */
@@ -227,11 +234,13 @@ const COUNT_TOKENS_RPM = 60;
 function preflight(
   req: FastifyRequest,
   ctx: ProxyCtx,
-  model: string,
+  pedido: string,
   provider: AiProvider,
   reply: FastifyReply,
   opts: { billable: boolean } = { billable: true },
-): ({ apiKey: string } & Cobro) | null {
+): ({ apiKey: string; model: string } & Cobro) | null {
+  // Un modelo que su proveedor retira lo atiende su sustituto, con los mismos límites.
+  const model = modeloVigente(pedido);
   // Una allowlist ilegible se trata como vacía (= hereda la del operador), nunca como 500.
   const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
   if (!isModelAllowed(model, keyAllowed)) {
@@ -289,7 +298,31 @@ function preflight(
     gwError(req, reply, 502, `El gateway de IA no está configurado (falta la clave de ${providerLabel(provider)} del operador).`);
     return null;
   }
-  return { apiKey, via, incluida };
+  return { apiKey, model, pedido, via, incluida };
+}
+
+/**
+ * Envía la petición al proveedor. Si responde un sustituto y rechaza el cuerpo
+ * (400: no se cobra), se repite una vez sin los parámetros que los modelos
+ * nuevos ya no admiten: el programa del cliente se escribió para el anterior.
+ */
+async function enviarAlProveedor(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  signal: AbortSignal,
+  provider: AiProvider,
+  { model, pedido }: { model: string; pedido: string },
+): Promise<Response> {
+  const enviar = (b: unknown) => fetch(url, { method: 'POST', headers, body: JSON.stringify(b), signal });
+  const res = await enviar(body);
+  if (model === pedido) return res;
+  if (res.status === 404) avisarSustitutoCaido(pedido, model);
+  if (res.status !== 400) return res;
+  const otro = cuerpoCompatible(provider, body as Record<string, unknown>);
+  if (!otro) return res;
+  await res.body?.cancel().catch(() => undefined);
+  return enviar(otro);
 }
 
 /**
@@ -298,7 +331,7 @@ function preflight(
  * catálogo alimenta además los medidores de tokens; el registro por modelo
  * (`recordAiRequest`) acumula el gasto en la clave.
  */
-function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, { via, incluida }: Cobro, estimated = false): void {
+function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, { via, incluida, pedido }: Cobro, estimated = false): void {
   if (!usageMetadata) return;
   const requestId = responseId || randomToken(12);
   const t = tokensFromUsageMetadata(usageMetadata);
@@ -315,6 +348,7 @@ function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId:
     estimated,
     via,
     incluida,
+    pedido,
   });
 }
 
@@ -531,6 +565,72 @@ function proveedoresConfigurados(): { geminiConfigured: boolean; anthropicConfig
   };
 }
 
+const CON_SESION = { error: 'Este cambio exige la sesión del navegador, no un token de API.', code: 'session_required' };
+
+/**
+ * Administración, con su sesión o desde el panel de Nubimio (que lleva la de una
+ * persona). Lo usan los costes de los modelos: con un token, un coste a cero dejaría
+ * cualquier presupuesto sin efecto.
+ */
+async function requireAdminSinToken(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  await requireAdmin(req, reply);
+  if (!reply.sent && req.authMethod === 'token') reply.code(403).send(CON_SESION);
+}
+
+/** «nombre: anterior → nuevo» de cada campo que cambia. */
+function cambiosDe(campos: [nombre: string, antes: unknown, ahora: unknown][]): string {
+  const ver = (v: unknown) => (v === null || (Array.isArray(v) && v.length === 0) ? 'sin límite' : Array.isArray(v) ? v.join(', ') : String(v));
+  return campos.filter(([, antes, ahora]) => ahora !== undefined && ver(antes) !== ver(ahora)).map(([nombre, antes, ahora]) => `${nombre}: ${ver(antes)} → ${ver(ahora)}`).join('; ');
+}
+
+const enEuros = (cents: number | null | undefined) => (cents == null ? cents : `${(cents / 100).toFixed(2).replace('.', ',')} €`);
+const enFecha = (ms: number | null | undefined) => (ms == null ? ms : new Date(ms).toISOString().slice(0, 10));
+
+/** La administración se entera de lo que un token cambia en la IA, con el valor anterior para poder volver a él. */
+function avisarCambioConToken(req: FastifyRequest, donde: string, cambios: string, projectId: string | null = null): void {
+  if (req.authMethod !== 'token' || !cambios) return;
+  fireAlert({
+    severity: 'info',
+    type: 'ia_sin_sesion',
+    projectId,
+    title: `Límites de la IA cambiados: ${donde}`,
+    message: `${cambios}. Lo ha hecho ${req.authActor ?? 'un token de API'}.`,
+    explanation: 'Si no lo reconoces, vuelve a poner el valor anterior en Contabilidad → IA y revoca el token.',
+    dedupe: false,
+  });
+}
+
+/** Si el valor nuevo de un límite permite más que el actual (`null` es sin límite; sin valor, no cambia). */
+const subeLimite = (nuevo: number | null | undefined, actual: number | null): boolean => nuevo !== undefined && actual !== null && (nuevo === null || nuevo > actual);
+
+/**
+ * Por qué un token `sky_` no puede hacer este cambio en una clave (null si puede).
+ * Sin una persona delante, una clave solo se restringe: menos modelos, menos ritmo
+ * o antes su caducidad. El presupuesto se sube solo en la cuenta de la empresa y
+ * dentro de su tope (`TOPE_SIN_SESION_CENTS`). El panel de Nubimio no pasa por aquí:
+ * su clave de gestión lleva la sesión de una persona.
+ */
+function rechazoConToken(
+  key: WorkspaceApiKeyRow,
+  body: { allowedModels?: string[]; budgetCentsMonth?: number | null; rateLimitRpm?: number | null; expiresDays?: number | null },
+): { status: number; message: string; code: string } | null {
+  const conSesion = { status: 403, message: CON_SESION.error, code: CON_SESION.code };
+  // Una lista vacía son todos los modelos permitidos.
+  const modelos = safeParse<string[]>(key.allowed_models, []);
+  const amplia = modelos.length > 0 && !!body.allowedModels && (body.allowedModels.length === 0 || body.allowedModels.some((m) => !modelos.includes(m)));
+  const caduca = body.expiresDays == null ? body.expiresDays : Date.now() + body.expiresDays * 24 * 3600 * 1000;
+  if (amplia || subeLimite(body.rateLimitRpm, key.rate_limit_rpm) || subeLimite(caduca, key.expires_at)) return conSesion;
+  if (!subeLimite(body.budgetCentsMonth, key.budget_cents_month)) return null;
+  if (!esCuentaPropia(key.workspace_id)) return conSesion;
+  try {
+    exigirTopeSinSesion(key.project_id ?? key.id, body.budgetCentsMonth);
+    return null;
+  } catch (err) {
+    if (err instanceof ProjectAiError) return { status: err.status, message: err.message, code: err.code };
+    throw err;
+  }
+}
+
 export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
   // ---- Proxy de IA (auth propia; SIN requireAuth; cuerpo grande) ----
   app.register(async (proxy) => {
@@ -558,16 +658,16 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const rest = ((req.params as Record<string, string>)['*'] || '').trim();
       const colon = rest.lastIndexOf(':');
       if (colon < 0) return reply.code(404).send({ error: { code: 404, message: 'Ruta no válida.' } });
-      const model = rest.slice(0, colon);
+      const pedido = rest.slice(0, colon);
       const action = rest.slice(colon + 1);
       if (action !== 'generateContent' && action !== 'streamGenerateContent') {
         return reply.code(501).send({ error: { code: 501, message: `Acción no soportada: ${action}.` } });
       }
       const tool = geminiUnmeteredTool(req.body);
       if (tool) return gwError(req, reply, 400, `La herramienta «${tool}» se cobra aparte del uso por tokens y no está disponible en este gateway.`);
-      const pre = preflight(req, ctx, model, 'gemini', reply);
+      const pre = preflight(req, ctx, pedido, 'gemini', reply);
       if (!pre) return reply;
-      const geminiKey = pre.apiKey;
+      const { model, apiKey: geminiKey } = pre;
 
       // Streaming: SSE de Google (?alt=sse) reenviado tal cual, midiendo al cerrar.
       if (action === 'streamGenerateContent') {
@@ -576,12 +676,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         try {
           let upstream: Response;
           try {
-            upstream = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
-              body: JSON.stringify(req.body ?? {}),
-              signal: link.signal,
-            });
+            upstream = await enviarAlProveedor(url, { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey }, req.body ?? {}, link.signal, 'gemini', pre);
           } catch (err: any) {
             return reply.code(502).send({ error: { code: 502, message: `No se pudo contactar con Gemini: ${err?.message || 'error de red'}` } });
           }
@@ -615,12 +710,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       let res: Response;
       let data: any;
       try {
-        res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
-          body: JSON.stringify(req.body ?? {}),
-          signal: AbortSignal.timeout(120_000),
-        });
+        res = await enviarAlProveedor(url, { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey }, req.body ?? {}, AbortSignal.timeout(120_000), 'gemini', pre);
         data = await res.json().catch(() => ({}));
       } catch (err: any) {
         return reply.code(502).send({ error: { code: 502, message: `No se pudo contactar con Gemini: ${err?.message || 'error de red'}` } });
@@ -637,13 +727,13 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     const geminiChatCompletions = async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
       const ctx = (req as any).proxyCtx as ProxyCtx;
       const body = (req.body ?? {}) as any;
-      const model = String(body.model || '').replace(/^models\//, '').trim();
-      if (!model) return gwError(req, reply, 400, 'Falta el modelo en la petición.');
+      const pedido = String(body.model || '').replace(/^models\//, '').trim();
+      if (!pedido) return gwError(req, reply, 400, 'Falta el modelo en la petición.');
       const tool = geminiUnmeteredTool(body);
       if (tool) return gwError(req, reply, 400, `La herramienta «${tool}» se cobra aparte del uso por tokens y no está disponible en este gateway.`);
-      const pre = preflight(req, ctx, model, 'gemini', reply);
+      const pre = preflight(req, ctx, pedido, 'gemini', reply);
       if (!pre) return reply;
-      const geminiKey = pre.apiKey;
+      const { model, apiKey: geminiKey } = pre;
 
       const stream = body.stream === true;
       const outBody = { ...body, model };
@@ -658,12 +748,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       try {
         let upstream: Response;
         try {
-          upstream = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${geminiKey}` },
-            body: JSON.stringify(outBody),
-            signal,
-          });
+          upstream = await enviarAlProveedor(url, { 'Content-Type': 'application/json', Authorization: `Bearer ${geminiKey}` }, outBody, signal, 'gemini', pre);
         } catch (err: any) {
           return gwError(req, reply, 502, `No se pudo contactar con Gemini: ${err?.message || 'error de red'}`);
         }
@@ -712,7 +797,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     proxy.get('/gw/v1beta/models', async (req) => {
       const ctx = (req as any).proxyCtx as ProxyCtx;
       const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
-      const models = getAllowedModels().filter((m) => providerOf(m) === 'gemini' && (keyAllowed.length === 0 || keyAllowed.includes(m)));
+      const models = getAllowedModels().filter((m) => providerOf(m) === 'gemini' && claveAdmite(keyAllowed, m));
       return { models: models.map((name) => ({ name: `models/${name}` })) };
     });
 
@@ -735,14 +820,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const body = req.body as any;
       const problem = anthropicRequestProblem(body, req.headers['anthropic-beta']);
       if (problem) return gwError(req, reply, 400, problem);
-      const model = String(body.model).trim();
-      const pre = preflight(req, ctx, model, 'anthropic', reply);
+      const pre = preflight(req, ctx, String(body.model).trim(), 'anthropic', reply);
       if (!pre) return reply;
+      const { model } = pre;
+      const outBody = { ...body, model };
       const url = `${getAnthropicBaseUrl()}/v1/messages`;
       const headers = anthropicHeaders(req, pre.apiKey);
       const bill = (segments: AiUsage[], id: string | null, estimated: boolean) => {
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida, pedido: pre.pedido });
       };
 
       if (body.stream === true) {
@@ -750,7 +836,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         try {
           let upstream: Response;
           try {
-            upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: link.signal });
+            upstream = await enviarAlProveedor(url, headers, outBody, link.signal, 'anthropic', pre);
           } catch (err: any) {
             return gwError(req, reply, 502, `No se pudo contactar con Anthropic: ${err?.message || 'error de red'}`);
           }
@@ -782,7 +868,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       let res: Response;
       let data: any;
       try {
-        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(600_000) });
+        res = await enviarAlProveedor(url, headers, outBody, AbortSignal.timeout(600_000), 'anthropic', pre);
         data = await res.json().catch(() => ({ type: 'error', error: { type: 'api_error', message: 'Respuesta no válida de Anthropic.' } }));
       } catch (err: any) {
         return gwError(req, reply, 502, `No se pudo contactar con Anthropic: ${err?.message || 'error de red'}`);
@@ -804,18 +890,12 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       }
       const badBeta = parseBetas(req.headers['anthropic-beta']).find((b) => !getAnthropicBetas().includes(b));
       if (badBeta) return gwError(req, reply, 400, `La beta «${badBeta}» no está disponible en este gateway.`);
-      const model = String(body.model).trim();
-      const pre = preflight(req, ctx, model, 'anthropic', reply, { billable: false });
+      const pre = preflight(req, ctx, String(body.model).trim(), 'anthropic', reply, { billable: false });
       if (!pre) return reply;
       let res: Response;
       let data: any;
       try {
-        res = await fetch(`${getAnthropicBaseUrl()}/v1/messages/count_tokens`, {
-          method: 'POST',
-          headers: anthropicHeaders(req, pre.apiKey),
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(60_000),
-        });
+        res = await enviarAlProveedor(`${getAnthropicBaseUrl()}/v1/messages/count_tokens`, anthropicHeaders(req, pre.apiKey), { ...body, model: pre.model }, AbortSignal.timeout(60_000), 'anthropic', pre);
         data = await res.json().catch(() => ({ type: 'error', error: { type: 'api_error', message: 'Respuesta no válida de Anthropic.' } }));
       } catch (err: any) {
         return gwError(req, reply, 502, `No se pudo contactar con Anthropic: ${err?.message || 'error de red'}`);
@@ -828,7 +908,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     const anthropicModelsFor = (ctx: ProxyCtx) => {
       const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
       return getAllowedModels()
-        .filter((m) => providerOf(m) === 'anthropic' && (keyAllowed.length === 0 || keyAllowed.includes(m)))
+        .filter((m) => providerOf(m) === 'anthropic' && claveAdmite(keyAllowed, m))
         .map((m) => ({ m, price: costPlusPrice(m) }))
         .filter((x) => !!x.price)
         .map(({ m, price }) => ({ type: 'model', id: m, display_name: m, created_at: new Date(price!.updated_at).toISOString() }));
@@ -856,9 +936,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       }
       const problem = openaiRequestProblem(body, api);
       if (problem) return gwError(req, reply, 400, problem);
-      const model = String(body.model).trim();
-      const pre = preflight(req, ctx, model, 'openai', reply);
+      const pre = preflight(req, ctx, String(body.model).trim(), 'openai', reply);
       if (!pre) return reply;
+      const { model } = pre;
       const stream = body.stream === true;
       // Siempre a velocidad estándar: sin indicarla, OpenAI aplica la del proyecto
       // del operador, que puede ser otra (y otro precio).
@@ -874,7 +954,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const bill = (usage: any, id: string | null, estimated: boolean) => {
         const segments = openaiSegments(usage, api);
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida, pedido: pre.pedido });
       };
 
       if (!stream) {
@@ -883,7 +963,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         let res: Response;
         let data: any;
         try {
-          res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal: AbortSignal.timeout(600_000) });
+          res = await enviarAlProveedor(url, headers, outBody, AbortSignal.timeout(600_000), 'openai', pre);
           data = await res.json().catch(invalida);
         } catch (err: any) {
           return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
@@ -902,7 +982,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const signal = AbortSignal.timeout(600_000);
       let upstream: Response;
       try {
-        upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal });
+        upstream = await enviarAlProveedor(url, headers, outBody, signal, 'openai', pre);
       } catch (err: any) {
         return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
       }
@@ -974,7 +1054,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
       const hayGemini = !!getProviderApiKey('gemini');
       return getAllowedModels()
-        .filter((m) => keyAllowed.length === 0 || keyAllowed.includes(m))
+        .filter((m) => claveAdmite(keyAllowed, m))
         .map((m) => ({ m, provider: providerOf(m), price: costPlusPrice(m) }))
         .filter((x) => (x.provider === 'openai' ? !!x.price : x.provider === 'gemini' && hayGemini))
         .map(({ m, provider, price }) => ({ id: m, object: 'model', created: Math.floor((price?.updated_at ?? 0) / 1000), owned_by: provider === 'openai' ? 'openai' : 'google' }));
@@ -1090,6 +1170,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         })
         .parse(req.body);
       if (key.incluida && body.budgetCentsMonth === null) return reply.code(409).send({ error: SIN_PRESUPUESTO, code: 'included_needs_budget' });
+      if (req.authMethod === 'token') {
+        const rechazo = rechazoConToken(key, body);
+        if (rechazo) return reply.code(rechazo.status).send({ error: rechazo.message, code: rechazo.code });
+      }
       const fields: Record<string, unknown> = {};
       if (body.name !== undefined) fields.name = body.name;
       if (body.allowedModels !== undefined) fields.allowed_models = JSON.stringify(body.allowedModels);
@@ -1097,7 +1181,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.rateLimitRpm !== undefined) fields.rate_limit_rpm = body.rateLimitRpm;
       if (body.expiresDays !== undefined) fields.expires_at = body.expiresDays ? Date.now() + body.expiresDays * 24 * 3600 * 1000 : null;
       updateWorkspaceApiKey(keyId, fields);
-      audit(req, 'ws_api_key_updated', { type: 'workspace', id });
+      const cambios = cambiosDe([
+        ['nombre', key.name, body.name],
+        ['modelos', safeParse<string[]>(key.allowed_models, []), body.allowedModels],
+        ['presupuesto', enEuros(key.budget_cents_month), enEuros(body.budgetCentsMonth)],
+        ['peticiones por minuto', key.rate_limit_rpm, body.rateLimitRpm],
+        ['caducidad', enFecha(key.expires_at), enFecha(fields.expires_at as number | null | undefined)],
+      ]);
+      audit(req, 'ws_api_key_updated', { type: 'workspace', id, detail: `«${key.name}»: ${cambios || 'sin cambios'}` });
+      avisarCambioConToken(req, `clave «${key.name}»`, cambios, key.project_id);
       return { apiKey: publicKey(getWorkspaceApiKey(keyId)!, true) };
     });
 
@@ -1107,6 +1199,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const key = getWorkspaceApiKey(keyId);
       if (!key || key.workspace_id !== id) return reply.code(404).send({ error: 'Clave no encontrada' });
       if (key.status === 'revoked') return reply.code(409).send({ error: 'La clave está revocada.' });
+      if (status === 'active' && req.authMethod === 'token' && !esCuentaPropia(id)) return reply.code(403).send(CON_SESION);
       // El actor se reescribe SIEMPRE: un corte manual queda marcado como tal (y no
       // revive al pagar), y un desbloqueo manual limpia la marca de morosidad para
       // que un bloqueo posterior no herede el 'dunning' de hace meses.
@@ -1151,9 +1244,34 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       topeTotal: estadoTopeIa(),
     });
 
+    mgmt.get('/api/ai/gateway/lifecycle/summary', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: resumenCicloIa(), alcance: 'gateway y modelos declarados; no cubre tráfico directo no declarado' };
+    });
+    mgmt.get('/api/ai/gateway/lifecycle', { preHandler: requireAdminSinGestion }, async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { informe: estadoCicloIa(), alcance: 'gateway de IA y modelos declarados en servicios; el tráfico directo no declarado queda fuera' };
+    });
+
+    // Cambio automático de los modelos retirados. Deshacerlo decide con qué se
+    // responde a los clientes: la clave de gestión no puede.
+    mgmt.get('/api/ai/gateway/sustituciones', { preHandler: requireAdminSinGestion }, async () => vistaSustituciones());
+    mgmt.put('/api/ai/gateway/sustituciones', { preHandler: requireAdminSinGestion }, async (req) => {
+      const body = z.object({ activas: z.boolean() }).strict().parse(req.body ?? {});
+      setSustitucionAutomatica(body.activas);
+      audit(req, 'ai_model_replacement_toggled', { type: 'system', id: 'ai-gateway', detail: body.activas ? 'activado' : 'desactivado' });
+      return vistaSustituciones();
+    });
+    mgmt.post('/api/ai/gateway/sustituciones/deshacer', { preHandler: [requireAdminSinGestion, requireSession] }, async (req, reply) => {
+      const { model } = z.object({ model: z.string().trim().min(1).max(150) }).strict().parse(req.body ?? {});
+      if (!deshacerSustitucion(model)) return reply.code(404).send({ error: 'No hay ningún cambio de ese modelo que deshacer.' });
+      audit(req, 'ai_model_replacement_undone', { type: 'system', id: 'ai-gateway', detail: model });
+      return vistaSustituciones();
+    });
+
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
 
-    mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req) => {
+    mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req, reply) => {
       const body = z
         .object({
           // Una clave por proveedor; vacía la elimina y sin el campo no cambia.
@@ -1185,6 +1303,14 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .optional(),
         })
         .parse(req.body ?? {});
+      // Con un token no se cambia a dónde van la clave del operador y las preguntas, ni cuánto se puede gastar.
+      const reservado = [
+        body.geminiApiKey, body.anthropicApiKey, body.openaiApiKey, body.baseUrl, body.topeTotalCents, body.accountDefaults, body.billingMode, body.anthropicBetas,
+      ];
+      if (req.authMethod !== 'cookie' && reservado.some((v) => v !== undefined)) return reply.code(403).send(CON_SESION);
+      // Los modelos permitidos solo se quitan: uno nuevo puede ser mucho más caro.
+      const permitidos = getAllowedModels();
+      if (req.authMethod !== 'cookie' && body.allowedModels?.some((m) => !permitidos.includes(m))) return reply.code(403).send(CON_SESION);
       const claves = { gemini: body.geminiApiKey, anthropic: body.anthropicApiKey, openai: body.openaiApiKey };
       for (const p of AI_PROVIDERS) if (claves[p] !== undefined) setProviderApiKey(p, claves[p] || null);
       if (body.anthropicBetas !== undefined) setAnthropicBetas(body.anthropicBetas);
@@ -1295,7 +1421,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
 
     // «Permitir» modelos de los ofrecidos en `available`: guarda su coste con la
     // tarifa conocida y los añade a los permitidos. No acepta un modelo sin tarifa.
-    mgmt.post('/api/ai/gateway/prices/allow', { preHandler: requireAdmin }, async (req) => {
+    mgmt.post('/api/ai/gateway/prices/allow', { preHandler: requireAdminSinToken }, async (req) => {
       const body = z.object({ models: z.array(z.string().trim().min(1).max(100)).min(1).max(50) }).parse(req.body ?? {});
       const result = await allowAvailableModels(body.models);
       audit(req, 'ai_models_allowed', { type: 'system', id: 'ai-gateway', detail: result.allowed.join(', ') || 'sin cambios' });
@@ -1311,7 +1437,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Ajustes de la autoactualización (periodicidad fija: una vez al día).
-    mgmt.put('/api/ai/gateway/prices/config', { preHandler: requireAdmin }, async (req, reply) => {
+    mgmt.put('/api/ai/gateway/prices/config', { preHandler: requireAdminSinToken }, async (req, reply) => {
       const body = z
         .object({
           auto: z.boolean().optional(),
@@ -1347,7 +1473,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return { sync: getPricesConfig() };
     });
 
-    mgmt.put('/api/ai/gateway/prices/:model', { preHandler: requireAdmin }, async (req, reply) => {
+    mgmt.put('/api/ai/gateway/prices/:model', { preHandler: requireAdminSinToken }, async (req, reply) => {
       const { model } = req.params as { model: string };
       const m = String(model || '').trim();
       if (!m) return reply.code(400).send({ error: 'Modelo no válido' });
@@ -1428,13 +1554,13 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     // oficial o, sin conexión, el catálogo interno) y permite sus modelos. El tipo
     // de cambio es opcional: sin él se usa el de referencia del BCE, como en la
     // sincronización diaria, que mantiene después estos costes al día.
-    mgmt.post('/api/ai/gateway/prices/anthropic/load', { preHandler: requireAdmin }, async (req) => {
+    mgmt.post('/api/ai/gateway/prices/anthropic/load', { preHandler: requireAdminSinToken }, async (req) => {
       const body = z
         .object({
           fxRate: z.coerce
             .number({ invalid_type_error: 'El tipo de cambio debe ser un número: cuántas unidades de tu moneda vale 1 USD.' })
             .positive('El tipo de cambio debe ser mayor que cero.')
-            .max(1000, 'El tipo de cambio no puede pasar de 1000.')
+            .max(1000, 'El tipo de cambio no puede superar 1000.')
             .optional(),
           currency: z.string().trim().length(3).toUpperCase().optional(),
           marginPct: z.coerce.number().min(0).max(95).optional(),
@@ -1498,13 +1624,31 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           rateLimitRpm: z.coerce.number().int().min(1).max(100_000).nullable().optional(),
         })
         .parse(req.body ?? {});
+      // Con un token solo se restringe (como en las claves, `rechazoConToken`); en la cuenta de la empresa, además, se activa.
+      if (req.authMethod === 'token') {
+        const amplia =
+          (body.enabled === true && !ws.ai_enabled && !esCuentaPropia(id)) ||
+          (body.billingMode !== undefined && body.billingMode !== ws.ai_billing_mode) ||
+          subeLimite(body.budgetCentsMonth, ws.ai_budget_cents_month ?? null) ||
+          subeLimite(body.rateLimitRpm, ws.ai_rate_limit_rpm ?? null);
+        if (amplia) return reply.code(403).send(CON_SESION);
+      }
       const fields: Record<string, unknown> = {};
       if (body.enabled !== undefined) fields.ai_enabled = body.enabled ? 1 : 0;
       if (body.billingMode !== undefined) fields.ai_billing_mode = body.billingMode;
       if (body.budgetCentsMonth !== undefined) fields.ai_budget_cents_month = body.budgetCentsMonth;
       if (body.rateLimitRpm !== undefined) fields.ai_rate_limit_rpm = body.rateLimitRpm;
       updateWorkspaceAi(id, fields);
-      audit(req, 'ws_ai_settings_updated', { type: 'workspace', id, detail: JSON.stringify(body) });
+      const cambios = cambiosDe([
+        ['IA', ws.ai_enabled ? 'activada' : 'desactivada', body.enabled === undefined ? undefined : body.enabled ? 'activada' : 'desactivada'],
+        ['modo de cobro', ws.ai_billing_mode ?? 'el general', body.billingMode === null ? 'el general' : body.billingMode],
+        ['presupuesto', enEuros(ws.ai_budget_cents_month ?? null), enEuros(body.budgetCentsMonth)],
+        ['peticiones por minuto', ws.ai_rate_limit_rpm ?? null, body.rateLimitRpm],
+      ]);
+      // La actividad de la cuenta lee estos campos (`timeline.ts`); `antes` es solo para la auditoría.
+      const antes = { enabled: !!ws.ai_enabled, billingMode: ws.ai_billing_mode ?? null, budgetCentsMonth: ws.ai_budget_cents_month ?? null, rateLimitRpm: ws.ai_rate_limit_rpm ?? null };
+      audit(req, 'ws_ai_settings_updated', { type: 'workspace', id, detail: JSON.stringify({ ...body, antes }) });
+      avisarCambioConToken(req, `cuenta «${ws.name}»`, cambios);
       return wsAiView(getWorkspace(id)!);
     });
 
@@ -1543,7 +1687,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return aiUsageSummary(null, from, to);
     });
 
-    mgmt.delete('/api/ai/gateway/prices/:model', { preHandler: requireAdmin }, async (req, reply) => {
+    mgmt.delete('/api/ai/gateway/prices/:model', { preHandler: requireAdminSinToken }, async (req, reply) => {
       const { model } = req.params as { model: string };
       const prev = getModelPrice(String(model || '').trim());
       deleteModelPrice(String(model || '').trim());

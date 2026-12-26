@@ -31,6 +31,10 @@ límites, el exceso facturable y la medida «núcleo·h»), con su contrato de A
 para el panel de Nubimio, está en
 **[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
 
+El diseño común a todos los productos de Nubimio (web, Área de clientes, paneles, correos y PDF)
+está en `docs/DISENO.md` del repositorio `NkrowOne/Nubimio`; lo propio de Skyway, en
+**[docs/DISENO.md](docs/DISENO.md)**.
+
 Skyway es el registro único del negocio de Nubimio. Qué pieza es dueña de cada
 dato, las uniones con la web de Nubimio y con Mailway y las reglas para
 cambiarlas (compatibles hacia atrás, lista cerrada, los dos lados en el mismo
@@ -91,6 +95,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
+- **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
+  se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
+  Abrir algo más pasa por Ciberseguridad.
+- **Por aprobar** (`aprobaciones.ts`, `aprobacionesacciones.ts`, §7.2.3): lo que exige a una persona lo
+  prepara un token y lo aprueba ella con su sesión. La lista es cerrada, el texto lo escribe Skyway y nunca
+  el agente, y la acción va por la ruta que ya usa el panel. Una acción nueva pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
@@ -176,8 +186,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
   «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
-  primero, el estado normal en gris, nada repetido), en
-  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  primero, el estado siempre en cápsula, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas» y «Estados». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
   sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace
@@ -196,10 +206,19 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
+  `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
+  «El control del cliente»): la clave `skl_` que crea un cliente solo abre
+  `RUTAS_ALOJAMIENTO` y su cuenta sale de la clave. El DNS solo se escribe en la zona
+  que se llama como el dominio, y solo se elimina lo que lleva `COMENTARIO_CLIENTE`. El
+  código de traslado va por correo al titular, nunca en una respuesta, y nada lo retiene.
+  Al traer un dominio (`trasladoentrada.ts`), el código del cliente va al registrador y no
+  se guarda; se añade a la cuenta sin una persona solo lo que el registrador aceptó con él.
 - **IA del proyecto** (`projectai.ts`, `routes/projectai.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.3): la clave `skai_` de
   un proyecto se emite y se renueva solo con sesión de navegador
-  (`requireSession`); su secreto se guarda cifrado con `ai-keys.key` para
+  (`requireSession`; en los proyectos de la empresa, un token de administrador la activa
+  hasta `TOPE_SIN_SESION_CENTS`, que solo sube un PR con Ciberseguridad); su secreto se guarda cifrado con `ai-keys.key` para
   entregarlo a los servicios al desplegar y nunca se devuelve ni se registra.
   Una variable del servicio gana siempre a la que pone Skyway. Las tarifas
   de IA (`aiprices.ts`) nunca se inventan: página oficial o catálogo fechado;
@@ -223,6 +242,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   pueda cobrar. El flujo de un proveedor que solo da el uso al final
   (OpenAI) no se corta cuando el cliente se va: se lee entero para cobrar
   el uso exacto.
+- **Modelos de IA retirados** (`aisustitutos.ts`, `aialias.ts`,
+  [docs/VIGILANCIA-CICLO-IA.md](docs/VIGILANCIA-CICLO-IA.md)): se cambian automáticamente,
+  siempre por otro del mismo proveedor (otro sería otro encargado de datos: Legal). Todo
+  código que use un modelo pasa por `modeloVigente()`. Una variable nueva que nombre un
+  modelo se apunta en `VARIABLES_MODELO`. Una subida de precio no se cobra antes de su plazo.
 - **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
   abre también el correo. El salto solo lo pide la sesión del navegador
@@ -255,7 +279,7 @@ identificador nuevo se apunta en `SEGMENTOS`.
   del envío (`enviocomercial.ts`) falla cerrado: lo que no se puede comprobar es un
   «no», reanudar es de una persona y subir un tope, de un PR con Ciberseguridad. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`. La Lista Robinson
-  (`listarobinson.ts`) cobra cada consulta: no añadas ninguna periódica ni reintentos, y
+  (`listarobinson.ts`) cuenta cada consulta (30.000 al año en la tarifa gratuita): no añadas ninguna periódica ni reintentos, y
   lo que no se sabe es `null`, nunca «no inscrito».
 - **Lectura del correo propio por los agentes** (`correoagentes.ts`,
   `textocorreo.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): solo
@@ -335,6 +359,11 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `trasGuardar`. Lo que siga en segundo plano se anota antes en la base y lo
   retoma una tarea periódica. Si añades un paso, añade su caso a
   `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
+- **Tarjeta guardada** (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): con tarjeta o por
+  domiciliación, solo cobra renovaciones anuales avisadas 30 días antes y facturas del mes
+  enviadas 5 días antes (`cargocuota.ts`), y nunca más de lo avisado. `cobroPrevisto()` es la única
+  comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la
@@ -373,7 +402,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   [docs/RESENAS-GOOGLE.md](docs/RESENAS-GOOGLE.md)): el recuadro es el de Google.
   Solo se guarda el identificador de la ficha, nunca el nombre, la nota ni las
   reseñas. `TOPE_DIARIO` impide los usos de pago: no lo subas de 300 sin Finanzas.
-- **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
+- **Secretos**: nunca los registres ni los devuelvas en claro (las variables, sin la
+  sesión del navegador, pasan por `valorestapados.ts`; los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
   los PR abiertos chocan siempre en las mismas líneas. Se pone al publicar, con

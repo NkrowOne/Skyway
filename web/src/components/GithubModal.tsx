@@ -250,7 +250,7 @@ export default function GithubModal({
                         {orgOpen ? (
                           <div className="mx-auto flex max-w-xs items-center gap-2">
                             <input
-                              className="input h-8 sm:text-xs"
+                              className="input h-mini"
                               placeholder="mi-organizacion"
                               value={appOrg}
                               onChange={(e) => setAppOrg(e.target.value)}

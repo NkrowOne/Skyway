@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { entregaMientrasMxFuera, nombreDns, spfSugeridosPorNombre } from '../../correo';
 import { MailDomain, MailDomainConflict } from '../../types';
 import { cx, fmtDateTime } from '../../utils';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, CopyButton, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 import { DOMAIN_STATUS } from './comun';
 import { WebmailSection } from './WebmailDominio';
 
@@ -122,13 +122,9 @@ export function DomainCard({
         <div className="min-w-0 flex-1 basis-48">
           <p className="flex flex-wrap items-center gap-2">
             <span className="break-all font-mono text-sm font-medium text-txt">{domain.domain}</span>
-            <Chip size="sm" tone={status.tone} dot>
-              {status.label}
-            </Chip>
+            <StatusBadge size="sm" tone={status.tone} label={status.label} />
             {domain.ownershipPending && (
-              <Chip size="sm" tone="warn" dot>
-                Propiedad pendiente
-              </Chip>
+              <StatusBadge size="sm" tone="warn" label="Propiedad pendiente" />
             )}
           </p>
           <p className="tnum mt-0.5 text-xs text-subtle">
@@ -271,7 +267,7 @@ export function DomainCard({
                   <p className="text-xs leading-5 text-subtle">
                     Para crear todos los registros en una sola operación, descarga el fichero de zona e impórtalo en Cloudflare, en DNS →
                     Registros → Importar y exportar, sin activar el proxy. Importar añade y no sustituye: los registros de los
-                    servicios de este proyecto que usan el dominio van comentados (elimina antes el registro actual de ese nombre) y,
+                    servicios de este proyecto que usan el dominio están comentados (elimina antes el registro actual de ese nombre) y,
                     si el dominio ya tiene un SPF, no importes el del fichero: combínalos en uno
                     {spfSugerido ? <> (<span className="break-all font-mono">{spfSugerido}</span>)</> : ''}.
                   </p>

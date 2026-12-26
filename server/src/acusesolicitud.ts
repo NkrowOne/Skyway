@@ -76,6 +76,7 @@ async function pasada(ahora: number): Promise<void> {
     const res = await sendBrandMail({
       to: f.email,
       kind: 'request_ack',
+      label: 'Solicitud',
       idempotencyKey: `acuse:${f.id}`,
       subject: 'Hemos recibido tu solicitud · Nubimio',
       preheader: 'Te responderemos en menos de 48 horas.',

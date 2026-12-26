@@ -39,7 +39,7 @@ export function AvisoDevuelto({ workspaceId, etapa, motivo, onChanged }: { works
         title="Confirmar que el cliente está avisado"
         message={
           etapa >= 3
-            ? 'Confirma solo si el cliente ya sabe, por otra vía, que su contrato ha terminado y hasta cuándo puede pedir sus datos.'
+            ? 'Confirma solo si el cliente ya sabe, por otra vía, que su contrato ha terminado y hasta cuándo puede solicitar sus datos.'
             : `Confirma solo si el cliente ya conoce la deuda y la fecha por otra vía. Si no paga, ${
                 suspendida ? 'el contrato podrá terminar a partir de 30 días' : 'el servicio podrá suspenderse a partir de 7 días'
               } desde hoy.`
