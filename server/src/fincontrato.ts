@@ -539,11 +539,15 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
     for (const c of canceladas) {
       // La que pausó el impago vuelve en pausa solo si se sigue debiendo.
       const status = c.status === 'paused' && c.paused_by === 'dunning' && !conDeuda ? 'active' : c.status;
+      // La que vuelve en pausa conserva su fecha: no ha habido servicio desde entonces. Y la
+      // que estaba en pausa y vuelve activa, solo desde ahora.
+      const reanudada = status === 'active' && !(enseguida && c.status === 'active');
       vueltas += negocioRun(
-        "UPDATE workspace_subscriptions SET status = ?, cancelled_at = ?, status_changed_at = ?, paused_by = ? WHERE id = ? AND workspace_id = ? AND status = 'cancelled'",
+        "UPDATE workspace_subscriptions SET status = ?, cancelled_at = ?, status_changed_at = ?, resumed_at = COALESCE(?, resumed_at), paused_by = ? WHERE id = ? AND workspace_id = ? AND status = 'cancelled'",
         status,
         c.cancelled_at,
-        enseguida ? c.status_changed_at : ahora,
+        reanudada ? ahora : c.status_changed_at,
+        reanudada ? ahora : null,
         status === 'active' ? null : c.paused_by,
         c.id,
         workspaceId,

@@ -16,7 +16,7 @@ import { diaDeCobro } from './diacobro';
 import { mismaAnualidad } from './cuotaanual';
 import { stripeAdmiteCuenta } from './company';
 import { DIAS_AVISO, avisosEnviados } from './cuotavigente';
-import { getInvoice, negocioAll, negocioGet, negocioRun, transaction, updateInvoice } from './db';
+import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, transaction, updateInvoice } from './db';
 import { ultimoEnvio } from './correo';
 import { pendienteDeFactura } from './saldofacturas';
 import { TarjetaRow, cobroActivado, preciosAutorizados, tarjetaActiva } from './tarjetaguardada';
@@ -89,11 +89,20 @@ function desdeAnuales(inv: InvoiceRow, tarjeta: TarjetaRow): number | null {
   return desde;
 }
 
+/**
+ * Con el servicio suspendido por impago no se carga nada automáticamente: el cliente
+ * decide si paga lo que debe, con el enlace o por transferencia, y al pagar se reactiva.
+ * La cuenta sigue `active` durante la suspensión: su estado no basta.
+ */
+export const suspendidaPorImpago = (workspaceId: string): boolean => (getWorkspace(workspaceId)?.dunning_stage ?? 0) >= 2;
+export const MOTIVO_SUSPENDIDA = 'el servicio está suspendido por impago';
+
 /** Por qué esta factura no se puede cargar automáticamente, o null si se puede. */
 export function motivoSinCargo(inv: InvoiceRow, tarjeta: TarjetaRow): string | null {
   if (!getBillingAutomation().monthlyAutopay || !cobroActivado(tarjeta)) return 'el cobro automático de las facturas está desactivado';
   if (!stripeAdmiteCuenta(inv.workspace_id)) return 'Stripe está en modo de prueba para esta cuenta';
   if (inv.currency.toUpperCase() !== 'EUR') return 'la factura no está en euros';
+  if (suspendidaPorImpago(inv.workspace_id)) return MOTIVO_SUSPENDIDA;
   const lineas = lineasDe(inv);
   if (lineas.some((l) => l.kind === 'plan' && l.annualPlan)) return 'la factura lleva una anualidad del plan, que no se autorizó';
   const sinAceptar = lineas.find((l) => l.noAceptada);

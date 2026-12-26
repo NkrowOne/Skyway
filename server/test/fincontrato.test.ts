@@ -611,7 +611,8 @@ describe('deshacer', () => {
   it('después devuelve la web, el correo, el plan y las cuotas, y solo cobra desde entonces', async () => {
     const c = await cuenta();
     const pausada = c.cuota(700, 'monthly');
-    negocioRun("UPDATE workspace_subscriptions SET status = 'paused', paused_by = 'manual' WHERE id = ?", pausada);
+    negocioRun("UPDATE workspace_subscriptions SET status = 'paused', paused_by = 'manual', status_changed_at = ? WHERE id = ?", Date.now() - 9 * DIA, pausada);
+    const pausadaEl = getSubscription(pausada)!.status_changed_at;
     await fin(c);
     await tareas();
     vi.setSystemTime(Date.now() + 5 * DIA);
@@ -619,8 +620,9 @@ describe('deshacer', () => {
     expect([r.status, r.json]).toEqual([200, { cuotas: 2, avisado: true }]);
     await tareas();
     expect(estado(c)).toEqual(EN_MARCHA);
-    expect(getSubscription(pausada)).toMatchObject({ status: 'paused', paused_by: 'manual' });
+    expect(getSubscription(pausada)).toMatchObject({ status: 'paused', paused_by: 'manual', status_changed_at: pausadaEl });
     expect(getSubscription(c.mensual)!.status_changed_at).toBeGreaterThan(Date.now() - DIA);
+    expect(getSubscription(c.mensual)!.resumed_at).toBe(getSubscription(c.mensual)!.status_changed_at);
     expect(finDeContrato(c.ws.id)).toBeNull();
     expect(correos(c, 'legal_fin_anulado')).toHaveLength(1);
   });

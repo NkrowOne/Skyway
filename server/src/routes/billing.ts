@@ -1708,10 +1708,11 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     const hasta = sub.status === 'active' ? cycle.end : sub.status_changed_at ?? sub.cancelled_at ?? cycle.end;
     // Una suscripción reactivada dentro del ciclo (p. ej. al pagar tras un corte
     // por impago) se cobra desde la reanudación, no desde el alta original: si no,
-    // se facturaba el mes entero por unos días de servicio. Limitación conocida: si
+    // se facturaba el mes entero por unos días de servicio. Vale también si después se
+    // pausa o se cancela: los días en pausa no se facturan. Limitación conocida: si
     // la pausa y la reanudación caen en el MISMO ciclo, solo se cobra el tramo
     // posterior a la reanudación (haría falta un historial de estados completo).
-    const desde = sub.status === 'active' ? Math.max(sub.started_at, sub.status_changed_at ?? 0) : sub.started_at;
+    const desde = sub.status === 'active' ? Math.max(sub.started_at, sub.status_changed_at ?? 0) : Math.max(sub.started_at, sub.resumed_at ?? 0);
     const negotiated = sub.unit_cents != null; // precio pactado por cliente: no se le suma el descuento
     const unitPrice = sub.unit_cents ?? product.price_cents;
     const rate = product.tax_exempt ? 0 : product.tax_rate;

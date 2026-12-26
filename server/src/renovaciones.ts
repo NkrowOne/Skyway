@@ -36,6 +36,7 @@ import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO
 import { confirmacionEnvioAutomatico, mailReady } from './correo';
 import { avisosEnviados, dadaDeBaja, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
+import { suspendidaPorImpago } from './cargocuota';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
@@ -224,7 +225,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       g.otrosServicios = true;
     }
     if (descuento) g.descuentoCents = descuento;
-    const tarjeta = conCobro ? tarjetaActiva(c.workspace_id) : null;
+    const tarjeta = conCobro && !suspendidaPorImpago(c.workspace_id) ? tarjetaActiva(c.workspace_id) : null;
     const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
     if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id, vence)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
     g.baseCents += base;

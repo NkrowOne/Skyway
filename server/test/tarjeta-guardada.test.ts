@@ -43,15 +43,17 @@ import { avisosRenovacionTick } from '../src/avisorenovacion';
 import { billingAutomationTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { fechaCorreo, savePortalSettings } from '../src/brandmail';
+import { prepararCargo } from '../src/cargocuota';
 import { CobroTarjetaRow, cobroDeFactura, cobroPrevisto } from '../src/cobroprevisto';
 import { cobrosTarjetaTick } from '../src/cobrotarjeta';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { clausulaDeCobro, conClausulasDeRenovacion } from '../src/condicionesrenovacion';
 import { baseAnualCobrable } from '../src/cuotascobrables';
 import {
-  closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, setSetting,
+  closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setSetting, setWorkspaceSubscriptionsStatus,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
+import { proximasRenovaciones } from '../src/renovaciones';
 import { enlaceStripeFactura, sendInvoiceEmail } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
@@ -202,6 +204,11 @@ function cliente(o: { dias?: number; dominio?: number; mensual?: boolean } = {})
   return { ws: ws.id, nombre, dueno, vence, ...web, correo: `${nombre}@cliente.test`, ruta: `/api/portal/accounts/${ws.id}` };
 }
 type Cliente = ReturnType<typeof cliente>;
+/** Lo que hace la suspensión por impago en la cuenta: la etapa y las cuotas en pausa. */
+const suspender = (c: Cliente): void => {
+  updateWorkspace(c.ws, { dunning_stage: 2 });
+  setWorkspaceSubscriptionsStatus(c.ws, 'active', 'paused');
+};
 
 async function webhook(tipo: string, id: string): Promise<number> {
   const s = stripe.sesiones.get(id)!;
@@ -610,6 +617,40 @@ describe('cuando el cobro no sale', () => {
 });
 
 describe('lo que frena un cobro', () => {
+  it('con el servicio suspendido por impago no se carga una renovación ya avisada', async () => {
+    const c = cliente({ dias: 20 });
+    await guardar(c);
+    await vivir(24);
+    expect(cobroPrevisto(facturas(c)[0])?.estado).toBe('previsto');
+    suspender(c);
+    expect(cobroPrevisto(facturas(c)[0])).toMatchObject({ estado: 'retenido', baja: false });
+    await cobrosTarjetaTick(Date.now() + 15 * DAY);
+    expect(stripe.intentos).toEqual([]);
+    // Se le dice que no se cobrará y dónde pagarla.
+    expect(correos(c, 'pago pendiente')).toHaveLength(1);
+    expect(correos(c, 'pago pendiente')[0].text).toContain('no se cobrará automáticamente en tu tarjeta');
+    expect(correos(c, 'pago pendiente')[0].text).toContain('/clientes/facturas');
+  });
+
+  it('suspendida por impago, no se anuncia ni se enseña un cargo; al reactivarse, sí', async () => {
+    const c = cliente({ dias: 60, dominio: 60 });
+    await guardar(c);
+    suspender(c);
+    vi.setSystemTime(c.vence - 40 * DAY);
+    await avisosRenovacionTick();
+    expect(avisos(c)).toEqual([]);
+    updateWorkspace(c.ws, { dunning_stage: 0 });
+    reviveDunningSubscriptions(c.ws, 'paused');
+    await avisosRenovacionTick();
+    expect(avisos(c).length).toBeGreaterThan(0);
+    const proximo = async () => (await api('GET', `${c.ruta}/overview`, c.dueno)).json.autopay.next;
+    expect(await proximo()).not.toBeNull();
+    expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeDefined();
+    suspender(c);
+    expect(await proximo()).toBeNull();
+    expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeUndefined();
+  });
+
   /** Con la factura emitida y el cobro esperando a los 30 días del aviso. */
   async function esperandoElCobro(o: Parameters<typeof cliente>[0] = {}): Promise<{ c: Cliente; f: InvoiceRow }> {
     const c = cliente({ dias: 20, ...o });
@@ -1285,6 +1326,8 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
     expect(stripe.intentos).toEqual([]);
     expect(anuncios(c)).toEqual([]);
     expect(correos(c, 'Factura ')[0].text).toContain('Esta factura no se cobrará automáticamente.');
+    // La primera sigue sin pagar: con la cuenta suspendida por ella tampoco se cargaría la rebaja.
+    updateWorkspace(c.ws, { dunning_exempt: 1 });
     updateProduct(mensual, { price_cents: 900 });
     await vivir(31);
     expect(stripe.intentos.map((i) => i.amount)).toEqual([facturas(c)[1].total_cents]);
@@ -1482,6 +1525,35 @@ describe('la cuota mensual, con tarjeta o por domiciliación', () => {
       expect(cobroPrevisto(facturas(c)[0])?.estado).toBe('retenido');
       await vivir(8);
       expect(stripe.intentos).toEqual([]);
+    }
+  });
+
+  it('suspendida por impago después de la factura: no se carga y se avisa para pagarla con el enlace', async () => {
+    activar();
+    const c = cliente({ mensual: true, dias: 200 });
+    await guardar(c);
+    const f = await primera(c);
+    expect(cobroPrevisto(f)?.estado).toBe('previsto');
+    // La cuenta sigue activa durante la suspensión: solo cambia la etapa del impago.
+    suspender(c);
+    expect(getWorkspace(c.ws)!.status).toBe('active');
+    expect(cobroPrevisto(facturas(c)[0])).toEqual({ estado: 'retenido', motivo: 'el servicio está suspendido por impago', baja: false });
+    await cobrosTarjetaTick(Date.now() + 8 * DAY);
+    expect(stripe.intentos).toEqual([]);
+    expect(correos(c, 'pago pendiente')).toHaveLength(1);
+  });
+
+  it('suspendida antes de la factura: no se le anuncia ningún cargo; con un aviso de impago sin suspender, sí', async () => {
+    activar();
+    for (const [etapa, anunciados] of [[2, 0], [1, 1]]) {
+      const c = cliente({ mensual: true, dias: 200 });
+      await guardar(c);
+      const f = await primera(c);
+      negocioRun('DELETE FROM cargos_cuota WHERE invoice_id = ?', f.id);
+      negocioRun('UPDATE workspace_invoices SET emailed_at = NULL WHERE id = ?', f.id);
+      updateWorkspace(c.ws, { dunning_stage: etapa });
+      prepararCargo(f.id);
+      expect(negocioAll('SELECT 1 FROM cargos_cuota WHERE invoice_id = ?', f.id)).toHaveLength(anunciados);
     }
   });
 

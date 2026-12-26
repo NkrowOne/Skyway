@@ -871,6 +871,11 @@ export function initDb(): void {
   // Momento del último cambio de estado de una suscripción: sin él, prorratear una
   // baja es imposible (`setWorkspaceSubscriptionsStatus` no escribe `cancelled_at`).
   ensureColumn('workspace_subscriptions', 'status_changed_at', 'INTEGER');
+  // Última reanudación: al cancelar, `status_changed_at` pasa a ser la fecha de la baja y
+  // sin esta se facturaban los días en pausa de ese mismo ciclo.
+  if (ensureColumn('workspace_subscriptions', 'resumed_at', 'INTEGER')) {
+    db.exec("UPDATE workspace_subscriptions SET resumed_at = status_changed_at WHERE status = 'active'");
+  }
   // Suspensión MANUAL del operador, distinta del corte por impago: al regularizar
   // el pago no debe revivir lo que se cortó a mano.
   ensureColumn('workspace_api_keys', 'suspended_by', 'TEXT');
@@ -5104,7 +5109,7 @@ export function buzonesPorUnidad(p: ProductRow | undefined): number {
   return safeParse<{ kind?: unknown }>(p.provision ?? '', {})?.kind === 'mailboxes' ? 1 : 0;
 }
 
-type SubscriptionNueva = Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
+type SubscriptionNueva = Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'resumed_at' | 'paused_by' | 'mailboxes' | 'mailboxes_extra' | 'mailboxes_extra_until'>;
 
 export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
   exigirCuentaViva(row.workspace_id);
@@ -5112,6 +5117,7 @@ export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
     ...row,
     id: id('sub'),
     status_changed_at: row.started_at,
+    resumed_at: null,
     paused_by: null,
     created_at: now(),
     // Copiados al vender: cambiar después el catálogo no altera lo que ya se ha contratado.
@@ -5126,7 +5132,7 @@ export function createSubscription(row: SubscriptionNueva): SubscriptionRow {
   return full;
 }
 
-const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'paused_by', 'mailboxes_extra', 'mailboxes_extra_until']);
+const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'currency', 'interval', 'status', 'anchor_day', 'cancelled_at', 'status_changed_at', 'resumed_at', 'paused_by', 'mailboxes_extra', 'mailboxes_extra_until']);
 
 export function updateSubscription(subId: string, fields: Record<string, unknown>): void {
   // Todo cambio de estado deja fecha: el prorrateo de la baja depende de saberla.
@@ -5134,6 +5140,7 @@ export function updateSubscription(subId: string, fields: Record<string, unknown
     const s = fields.status === 'cancelled' ? getSubscription(subId) : undefined;
     fields = { ...fields, status_changed_at: (s?.status === 'paused' && s.status_changed_at) || now() };
   }
+  if (fields.status === 'active') fields = { ...fields, resumed_at: fields.status_changed_at };
   const keys = Object.keys(fields).filter((k) => SUBSCRIPTION_COLUMNS.has(k));
   if (keys.length === 0) return;
   const sets = keys.map((k) => `${k} = ?`).join(', ');
@@ -5154,14 +5161,16 @@ export function setWorkspaceSubscriptionsStatus(workspaceId: string, from: strin
   // Cancelar lo que estaba en pausa no cambia su fecha: dejó de prestarse al pausarla, y los
   // días desde entonces no se facturan.
   const fecha = from === 'paused' && to === 'cancelled' ? 'COALESCE(status_changed_at, ?)' : '?';
-  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, paused_by = ? WHERE workspace_id = ? AND status = ?`)
-    .run(to, now(), to === 'active' ? null : actor, workspaceId, from).changes;
+  const ahora = now();
+  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, resumed_at = COALESCE(?, resumed_at), paused_by = ? WHERE workspace_id = ? AND status = ?`)
+    .run(to, ahora, to === 'active' ? ahora : null, to === 'active' ? null : actor, workspaceId, from).changes;
 }
 
 /** Reactiva solo las suscripciones que cortó la morosidad, no las pausadas a mano. */
 export function reviveDunningSubscriptions(workspaceId: string, from: string): number {
-  return stmt("UPDATE workspace_subscriptions SET status = 'active', status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status = ? AND paused_by = 'dunning'")
-    .run(now(), workspaceId, from).changes;
+  const ahora = now();
+  return stmt("UPDATE workspace_subscriptions SET status = 'active', status_changed_at = ?, resumed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status = ? AND paused_by = 'dunning'")
+    .run(ahora, ahora, workspaceId, from).changes;
 }
 
 /** Facturas emitidas y aún no cobradas (candidatas a morosidad). */

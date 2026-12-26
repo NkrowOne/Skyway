@@ -30,7 +30,7 @@ import { setBillingAutomation } from '../src/billingsettings';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { aniversario } from '../src/cuotaanual';
-import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { cutoffAfter, generateCycleDraft } from '../src/routes/billing';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick } from '../src/renovaciones';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
@@ -129,6 +129,23 @@ describe('factura de la renovación del dominio', () => {
     // La del año siguiente es otra anualidad: sí se factura.
     renovacionDominioTick(aniversario(conHora, 1) - 29 * DAY);
     expect(facturas(c.ws.id)).toHaveLength(2);
+  });
+
+  it('con la cuenta suspendida por impago también sale, y el cliente recibe el aviso de caducidad; pausada manualmente, no', async () => {
+    const c = conDominio('Suspendida', 20);
+    const manual = conDominio('Manual', 20);
+    updateWorkspace(c.ws.id, { dunning_stage: 2 });
+    setWorkspaceSubscriptionsStatus(c.ws.id, 'active', 'paused');
+    setWorkspaceSubscriptionsStatus(manual.ws.id, 'active', 'paused', 'manual');
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', total_cents: 1452 }]);
+    expect(facturas(manual.ws.id)).toHaveLength(0);
+    await renovacionesDominioTick(c.expira - 14 * DAY);
+    expect(correos(c.ws.id).map((e) => e.msg.subject)).toContainEqual(expect.stringContaining(`Tu dominio ${c.dominio} está pendiente de pago`));
+    // Al reactivarse no se emite otra.
+    reviveDunningSubscriptions(c.ws.id, 'paused');
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toHaveLength(1);
   });
 
   it('una factura anulada no se vuelve a emitir, y sin emisión automática queda en borrador', () => {

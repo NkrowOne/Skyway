@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closeDb, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { closeDb, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
 import { generateCycleDraft } from '../src/routes/billing';
 
 beforeAll(() => initDb());
 afterAll(() => closeDb());
+afterEach(() => vi.useRealTimers());
 
 /** Una cuota mensual activa desde enero y suspendida por impago el 16 de febrero. */
 const suspendida = () => {
@@ -36,5 +37,21 @@ describe('los días suspendidos no se facturan al terminar', () => {
     updateSubscription(c.sub, { status: 'active', status_changed_at: c.corte });
     setWorkspaceSubscriptionsStatus(c.ws, 'active', 'cancelled');
     expect(getSubscription(c.sub)!.status_changed_at).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  // Pausada el 5, reanudada el 20 y terminada el 25: solo se facturan los cinco últimos días.
+  it.each<[string, (ws: string, sub: string) => void, (ws: string, sub: string) => void]>([
+    ['por impago, y cancelada con la cuenta', (ws) => void reviveDunningSubscriptions(ws, 'paused'), (ws) => void setWorkspaceSubscriptionsStatus(ws, 'active', 'cancelled')],
+    ['desde el panel, y cancelada también allí', (_, sub) => updateSubscription(sub, { status: 'active', paused_by: null }), (_, sub) => updateSubscription(sub, { status: 'cancelled', cancelled_at: Date.now() })],
+    ['con toda la cuenta, y pausada otra vez', (ws) => void setWorkspaceSubscriptionsStatus(ws, 'paused', 'active'), (ws) => void setWorkspaceSubscriptionsStatus(ws, 'active', 'paused')],
+  ])('reanudada %s en el mismo mes: los días en pausa no se facturan', (_, reanudar, terminar) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 1, 1) });
+    const { ws, sub } = suspendida();
+    updateSubscription(sub, { status: 'paused', paused_by: 'dunning', status_changed_at: new Date(2027, 1, 5).getTime() });
+    vi.setSystemTime(new Date(2027, 1, 20));
+    reanudar(ws, sub);
+    vi.setSystemTime(new Date(2027, 1, 25));
+    terminar(ws, sub);
+    expect(generateCycleDraft(getWorkspace(ws)!, mes(1))!.subtotal_cents).toBe(500);
   });
 });
