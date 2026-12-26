@@ -11,6 +11,7 @@ import {
   requireAuth,
   requireSession,
 } from '../auth';
+import { cambiaPlantilla } from '../altatienda';
 import { rehacerCookies } from '../altaweb';
 import { audit } from '../audit';
 import { cloudflareConfigurado } from '../cloudflareconfig';
@@ -1144,6 +1145,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           });
         }
       }
+    }
+
+    // La plantilla de las tiendas es de Nubimio y se clona con sus credenciales: con otra carpeta
+    // u otra rama, un cliente publicaría lo que no es suyo.
+    if (!esAdmin && found.service.type === 'git' && cambiaPlantilla(oldCfg as GitConfig, newCfg as GitConfig)) {
+      return reply.code(403).send({ error: 'La rama, la carpeta y la construcción de la tienda las gestiona Nubimio. Solicita el cambio desde «Ayuda».' });
     }
 
     // El comando al parar se ejecuta dentro del contenedor en marcha en cada

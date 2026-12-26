@@ -518,7 +518,7 @@ function PrecioDeServicio({
 
 // ---------- «Al contratarlo» ----------
 
-const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai', 'web', 'domain', 'mailboxes'];
+const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai', 'web', 'tienda', 'domain', 'mailboxes'];
 
 function AlContratarlo({
   draft,
@@ -637,6 +637,12 @@ function AlContratarlo({
           </p>
         )}
 
+        {!usoOTramos && b.kind === 'tienda' && (
+          <p className="text-xs leading-5 text-sub">
+            Al cobrarse, solicita al cliente el dominio, monta la tienda en su cuenta, crea sus buzones y le envía el acceso. Incluye un dominio .es.
+          </p>
+        )}
+
         {!usoOTramos && b.kind === 'domain' && (
           <div className="space-y-3">
             <div className="sm:w-1/2">
@@ -648,7 +654,7 @@ function AlContratarlo({
                 </select>
               </Field>
             </div>
-            <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
+            <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o «Tienda online con dominio y buzones», o como sobrecoste de un dominio más caro.</p>
           </div>
         )}
 

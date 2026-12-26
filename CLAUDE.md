@@ -364,6 +364,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   domiciliación, solo cobra renovaciones anuales avisadas 30 días antes y facturas del mes
   enviadas 5 días antes (`cargocuota.ts`), y nunca más de lo avisado. `cobroPrevisto()` es la única
   comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
+- **Tienda del alta** (`altatienda.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11): un paso
+  nuevo tiene que poder repetirse y se prueba con cortes en `altatienda.test.ts`. El enlace de acceso
+  del cliente nunca sale de su tienda, y `TIENDA_MUESTRA` nunca se pone (aceptaría pedidos sin cobrar).
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la
