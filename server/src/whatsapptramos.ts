@@ -58,9 +58,9 @@ export function partesDeCuenta(workspaceId: string): ParteDeCuenta[] {
 }
 
 /** Los mensajes de una parte, del más antiguo al más reciente. */
-export function mensajesDeParte(p: ParteDeCuenta): { direccion: string; autor: string; tipo: string; texto: string; fecha: number }[] {
+export function mensajesDeParte(p: ParteDeCuenta): { id: string; direccion: string; autor: string; tipo: string; texto: string; fecha: number }[] {
   return negocioAll(
-    'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at, rowid',
+    'SELECT id, direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at, rowid',
     p.conversacionId,
     p.desde,
     p.hasta ?? Number.MAX_SAFE_INTEGER,

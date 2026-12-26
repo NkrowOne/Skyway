@@ -44,6 +44,14 @@ export const pruebaSchema = z
 
 export type Prueba = z.infer<typeof pruebaSchema>;
 
+/** Lo que acompaña a un mensaje: el identificador para pedirlo a Meta, nunca su dirección ni su tipo. */
+export interface ArchivoFirmado {
+  clase: 'imagen' | 'sticker' | 'audio' | 'video' | 'documento';
+  mediaId: string;
+  nombre: string | null;
+  pie: string;
+}
+
 /** El mensaje firmado, tal como lo describe Meta (solo lo que se usa). */
 export interface MensajeFirmado {
   waId: string;
@@ -54,6 +62,7 @@ export interface MensajeFirmado {
   texto: string;
   botonId: string;
   citaWamid: string | null;
+  archivo: ArchivoFirmado | null;
 }
 
 export class PruebaError extends Error {
@@ -80,6 +89,18 @@ function firmaCorrecta(secreto: string, cuerpo: Buffer, firma: string): boolean 
   return dada.length === esperada.length && crypto.timingSafeEqual(esperada, dada);
 }
 
+const CLASES_ARCHIVO: Record<string, ArchivoFirmado['clase']> = { image: 'imagen', sticker: 'sticker', audio: 'audio', video: 'video', document: 'documento' };
+
+function archivoDe(raw: Record<string, unknown>): ArchivoFirmado | null {
+  const clase = typeof raw.type === 'string' && Object.hasOwn(CLASES_ARCHIVO, raw.type) ? CLASES_ARCHIVO[raw.type] : undefined;
+  const a = clase && (raw[raw.type as string] as { id?: unknown; caption?: unknown; filename?: unknown } | undefined);
+  // El identificador acaba en una dirección de Meta: solo cifras.
+  if (!clase || typeof a?.id !== 'string' || !/^\d{1,40}$/.test(a.id)) return null;
+  // Sin caracteres de control ni los que cambian el sentido de la escritura («factura‮fdp.exe»).
+  const nombre = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 120) : '';
+  return { clase, mediaId: a.id, nombre: nombre || null, pie: typeof a.caption === 'string' ? a.caption.trim() : '' };
+}
+
 /** El mensaje `wamid` dentro del aviso de Meta, o null. */
 function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
   const entradas = (json as { entry?: unknown })?.entry;
@@ -96,7 +117,7 @@ function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
         const ts = Number(raw.timestamp);
         if (typeof from !== 'string' || !Number.isFinite(ts) || ts <= 0) return null;
         const cita = (raw.context as { id?: unknown } | undefined)?.id;
-        const base = { waId: from, wamid, timestamp: ts * 1000, citaWamid: typeof cita === 'string' ? cita : null };
+        const base = { waId: from, wamid, timestamp: ts * 1000, citaWamid: typeof cita === 'string' ? cita : null, archivo: archivoDe(raw) };
         if (raw.type === 'text') {
           const body = (raw.text as { body?: unknown } | undefined)?.body;
           return { ...base, tipo: 'texto', texto: typeof body === 'string' ? body : '', botonId: '' };

@@ -7513,6 +7513,27 @@ function ensureWhatsappBandejaSchema(): void {
       autor TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+    -- Lo que envía el cliente (whatsapparchivos.ts). El contenido va cifrado en DATA_DIR/whatsapp.
+    CREATE TABLE IF NOT EXISTS whatsapp_archivos (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL UNIQUE REFERENCES whatsapp_messages(id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      wa_id TEXT NOT NULL,
+      clase TEXT NOT NULL CHECK (clase IN ('imagen', 'sticker', 'audio', 'video', 'documento')),
+      media_id TEXT NOT NULL,
+      nombre TEXT,
+      estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'guardado', 'solo_nombre', 'no_disponible', 'eliminado')),
+      motivo TEXT,
+      tipo TEXT,
+      bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      siguiente_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_conv ON whatsapp_archivos(conversation_id);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_numero ON whatsapp_archivos(wa_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_estado ON whatsapp_archivos(estado, siguiente_at);
     CREATE INDEX IF NOT EXISTS idx_whatsapp_notas_conv ON whatsapp_notas(conversation_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_conv ON whatsapp_salida(conversation_id, created_at);
   `);

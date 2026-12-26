@@ -56,6 +56,7 @@ import {
   vistaConversacion,
   vistaNumero,
 } from '../whatsapp';
+import { anotarArchivo, descargarArchivos } from '../whatsapparchivos';
 import { estadoDeWebs, gestionDeCuenta } from '../whatsappgestiones';
 import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } from '../whatsappservicios';
 import { admiteBuzones } from '../whatsappprivacidad';
@@ -300,12 +301,17 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
-        const recibida = registrarEntrada({ ...entrada, textoFirmado: firmado.texto });
+        // El pie de una fotografía es un mensaje como los demás: «no me interesa» debajo de una imagen también es una baja.
+        const pie = firmado.archivo?.pie.slice(0, 4096);
+        const recibida = registrarEntrada({ ...entrada, texto: entrada.texto || pie, textoFirmado: firmado.texto || pie || '' });
+        if (firmado.archivo && !recibida.duplicado) anotarArchivo(b.waId, b.wamid, firmado.archivo);
         // No depende del estado de la conversación, ni del texto remitido por
         // el bot: solo de lo escrito y firmado por el propio número.
         if (esBaja(firmado) && aplicarBaja(b)) anotar(req, 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
         return recibida;
       });
+      // Sin esperarla: Meta tiene que recibir su respuesta aunque la descarga tarde o falle.
+      if (firmado.archivo) void descargarArchivos();
       // En la auditoría, solo el tipo: nunca el texto (puede ser el PIN de la administración).
       if (!r.duplicado) anotar(req, 'whatsapp_entrada', { type: 'whatsapp_conversacion', id: r.conversacion.id, detail: b.tipo });
       return r;

@@ -243,6 +243,8 @@ export function buildApp(): FastifyInstance {
         "object-src 'none'",
         "frame-ancestors 'none'",
         "img-src 'self' data:",
+        // Los audios de WhatsApp, que sirve el propio panel.
+        "media-src 'self'",
         "font-src 'self' data:",
         "style-src 'self' 'unsafe-inline'",
         "script-src 'self'",
