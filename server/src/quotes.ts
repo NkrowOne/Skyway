@@ -2419,7 +2419,8 @@ async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<
   const pendiente = porConfirmar(quoteId);
   if (!pendiente) return;
   if (q.request_id) {
-    negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", ahora, q.request_id);
+    // Lo que acepta en el presupuesto se paga con él: los cambios de más de su tienda no se cobran además si se reabre y se resuelve.
+    negocioRun("UPDATE requests SET status = 'done', tienda_extra = 0, updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", ahora, q.request_id);
   }
   // Al cliente, un solo correo. Un fallo suyo no deja sin aviso a la administración.
   // La factura solo si sigue haciendo falta: una persona ha podido enviarla o anularla entre dos intentos.
