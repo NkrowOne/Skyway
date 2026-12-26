@@ -1128,6 +1128,44 @@ describe('datos del titular del dominio', () => {
     expect(getWorkspace(workspaceId)!.billing_address).toBe('Calle Mayor 1, 28001 Madrid');
     expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
   });
+
+  it('detenida por los datos del titular: si se completan fuera del alta, continúa en la siguiente pasada', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Taller Sur' });
+    const a = altaDe(quoteId);
+    const elegido = JSON.parse(a.opciones)[0].dominio as string;
+    negocioRun('UPDATE workspaces SET contact_phone = NULL WHERE id = ?', workspaceId);
+    negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", elegido, a.id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // Sin los datos no continúa.
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // El cliente los pone en «Mis datos» o la administración en la cuenta: ahí nadie avisa al alta.
+    negocioRun("UPDATE workspaces SET contact_phone = '600 11 22 33' WHERE id = ?", workspaceId);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
+    expect(correosA(email).length).toBeGreaterThan(0);
+  });
+
+  it('con los datos completos no se reanuda un alta muy antigua ni una con la venta anulada', async () => {
+    const vieja = await contratarYCobrar({ conDominio: true, negocio: 'Taller Viejo' });
+    const anulada = await contratarYCobrar({ conDominio: true, negocio: 'Taller Anulado' });
+    const compras = reg.compras.length;
+    for (const x of [vieja, anulada]) {
+      const a = altaDe(x.quoteId);
+      negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", JSON.parse(a.opciones)[0].dominio, a.id);
+      negocioRun('UPDATE workspaces SET contact_phone = NULL WHERE id = ?', x.workspaceId);
+    }
+    await altasTick(Date.now());
+    negocioRun('UPDATE altas_web SET created_at = ? WHERE id = ?', Date.now() - 100 * 24 * 60 * 60_000, altaDe(vieja.quoteId).id);
+    negocioRun("UPDATE workspace_invoices SET status = 'void' WHERE id = ?", getQuote(anulada.quoteId)!.deposit_invoice_id);
+    for (const x of [vieja, anulada]) negocioRun("UPDATE workspaces SET contact_phone = '600 11 22 33' WHERE id = ?", x.workspaceId);
+    await altasTick(Date.now());
+    expect(altaDe(vieja.quoteId).estado).toBe('atencion');
+    expect(altaDe(anulada.quoteId).estado).toBe('atencion');
+    expect(altaDe(anulada.quoteId).ultimo_error).toContain('La factura de la contratación está anulada');
+    expect(reg.compras.length).toBe(compras);
+  });
 });
 
 describe('aviso legal de la web', () => {

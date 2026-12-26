@@ -1155,6 +1155,12 @@ function compraBloqueada(a: AltaRow): { motivo: string; reintentable: boolean } 
   if (factura && (factura.status === 'void' || factura.status === 'issued' || listRectificationsOf(factura.id).some((r) => r.total_cents < 0))) {
     return { motivo: 'La factura del coste adicional del dominio está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
   }
+  // La venta principal, igual: con su factura anulada o devuelta no se gasta en un dominio.
+  const venta = a.quote_id ? getQuote(a.quote_id) : undefined;
+  const principal = venta?.deposit_invoice_id ? getInvoice(venta.deposit_invoice_id) : undefined;
+  if (principal && (principal.status === 'void' || listRectificationsOf(principal.id).some((r) => r.total_cents < 0))) {
+    return { motivo: 'La factura de la contratación está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
+  }
   return null;
 }
 
@@ -3203,7 +3209,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
   tickEnCurso = true;
   try {
     liberarPagosExtra(now);
-    reanudarPedidos(now);
+    await reanudarPedidos(now);
     await rezagadas(now);
     const listas = negocioAll<{ id: string }>(
       `SELECT id FROM altas_web WHERE estado IN ('esperando_dominio', 'registrando', 'esperando_dns', 'publicando') AND siguiente_at IS NOT NULL AND siguiente_at <= ? ORDER BY siguiente_at ASC LIMIT 50`,
@@ -3228,9 +3234,26 @@ export async function altasTick(now = Date.now()): Promise<void> {
  * Dominios pagados que solo esperaban los datos del titular. El cliente también los puede completar en su
  * perfil, y la administración en la cuenta: ahí nadie avisa al alta, así que se mira en cada pasada.
  */
-function reanudarPedidos(now: number): void {
+async function reanudarPedidos(now: number): Promise<void> {
   const parados = negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio_pedido IS NOT NULL AND siguiente_at IS NULL");
   for (const a of parados) if (faltaTitular(a).length === 0) actualizar(a.id, { siguiente_at: now });
+  // Las detenidas al registrar por falta de teléfono o domicilio: el registro usa los mismos datos, así que
+  // con ellos completos no vuelve a fallar por eso.
+  // Con el mismo plazo que el enlace del cliente: un alta muy antigua la decide una persona.
+  const sinDatos = negocioAll<AltaRow>(
+    "SELECT * FROM altas_web WHERE estado = 'atencion' AND modo = 'nuevo' AND registrador IS NULL AND ultimo_error IN (?, ?) AND created_at > ?",
+    MOTIVO_SIN_TELEFONO,
+    MOTIVO_SIN_DOMICILIO,
+    now - ENLACE_MAXIMO_MS,
+  );
+  for (const a of sinDatos) {
+    if (faltaTitular(a).length > 0 || detenidaPorFin(a)) continue;
+    try {
+      await reintentarAlta(a.id, 'El alta continúa: los datos del titular ya están completos.');
+    } catch {
+      /* el alta se ha cerrado entretanto: no hay nada que continuar */
+    }
+  }
 }
 
 const VUELTA_POR_DNS = 'El alta continúa: el cliente ha añadido registros en su dominio.';
