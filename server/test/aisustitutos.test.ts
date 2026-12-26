@@ -353,7 +353,7 @@ describe('los servicios que nombran el modelo', () => {
     const a = servicio(p.id, 'Uno', { OPENAI_MODEL: 'gpt-4.1' });
     const b = servicio(p.id, 'Dos', { AI_MODEL: 'gpt-4.1' });
     await pasada(hoy, [retirado()]);
-    expect(correos[0].paragraphs!.join(' ')).toContain('se paga directamente a OpenAI');
+    expect(correos[0].paragraphs!.join(' ')).toContain('El nuevo modelo es facturado según la tarifa del proveedor.');
     await serviciosSustitutosTick(Date.parse('2026-12-27T11:00:00Z'), existe);
     expect(getEnv(a.id).OPENAI_MODEL).toBe('gpt-4.1');
     await serviciosSustitutosTick(madrugada, existe);
@@ -468,16 +468,16 @@ describe('los servicios que nombran el modelo', () => {
 describe('texto del aviso', () => {
   const base = { proveedor: 'OpenAI', antes: 'a', despues: 'b', aplicarAt: Date.parse('2027-01-07T00:00:00Z'), retirada: '2027-01-14', subeDesde: Date.parse('2027-01-25T12:00:00Z'), hecho: false };
   it('dice qué cambia, cuándo, cuánto sube y cómo darse de baja', () => {
-    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas a Nubimio no sube.');
+    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas a Nubimio no aumenta.');
     const t = textoCambioDeModelo({ ...base, precio: { pct: 16, antes: '1 €, + IVA', despues: '2 €, + IVA' } });
     const texto = t.paragraphs!.join(' ');
-    expect(texto).toContain('sube alrededor de un 16 % de media');
+    expect(texto).toContain('aumenta alrededor de un 16 % de media');
     expect(texto).toContain('25 de enero de 2027');
-    expect(texto).toContain('La baja cuenta desde el día de tu respuesta');
-    expect(t.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['Precio actual', 'Precio nuevo']));
+    expect(texto).toContain('La baja será efectiva desde el día de tu respuesta');
+    expect(t.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['Precio actual', 'Nuevo precio']));
   });
   it('si ya se ha cambiado, lo dice en pasado', () => {
-    expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Lo hemos cambiado');
+    expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Se ha sustituido por un modelo equivalente');
   });
 
   it('un modelo que Skyway no ofrece lo cobra el proveedor: se avisa aunque la cuenta tenga clave de Skyway', async () => {
@@ -490,7 +490,7 @@ describe('texto del aviso', () => {
     setEnv(s.id, { OPENAI_MODEL: 'gpt-4o-2024-05-13' });
     await pasada(hoy, [{ ...anuncio('gpt-4o-2024-05-13'), estado: 'redirigido', fecha: null }]);
     expect(correos.map((c) => c.workspaceId)).toEqual([id]);
-    expect(correos[0].paragraphs!.join(' ')).toContain('se paga directamente a OpenAI');
+    expect(correos[0].paragraphs!.join(' ')).toContain('El nuevo modelo es facturado según la tarifa del proveedor.');
   });
 
   it('a quien paga por modelo le llega cuánto sube; un correo devuelto no cuenta como aviso', async () => {
@@ -498,8 +498,8 @@ describe('texto del aviso', () => {
     updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
     const retirada = anuncio('gpt-5.1', '2027-01-14', ['gpt-6.2-sol']);
     await pasada(hoy, [retirada]);
-    expect(correos[0].paragraphs!.join(' ')).toMatch(/sube alrededor de un 1\d % de media/);
-    expect(correos[0].details!.find((d) => d.label === 'Precio nuevo')!.value).toContain('+ IVA');
+    expect(correos[0].paragraphs!.join(' ')).toMatch(/aumenta alrededor de un 1\d % de media/);
+    expect(correos[0].details!.find((d) => d.label === 'Nuevo precio')!.value).toContain('+ IVA');
     const destino = String(correos[0].to);
     negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, devuelto_at) VALUES ('m1', ?, ?, 'ai_model_change', ?, 's', 'smtp', 'sent', ?)", hoy, id, destino, hoy + 1);
     await pasada(hoy + DIA, [retirada]);
