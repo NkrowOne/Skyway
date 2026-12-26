@@ -25,7 +25,7 @@ import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
 import { gestionAdministrativa } from '../gestioncontrato';
 import { cambioWebAdministrativo } from '../cambiowebportal';
-import { META_TIENDA, cambiosDeSolicitud, corregirCambios } from '../gestiontienda';
+import { CON_COBRO, META_TIENDA, cambiosDeSolicitud, corregirCambios, tieneCobro } from '../gestiontienda';
 import { MINUTOS_HORA, tarifaCambios, tarifaHoraCambios } from '../minutoscuenta';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
@@ -100,6 +100,10 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     const body = parseBody(z.object({ tiendaCambios: z.number().int().min(0).max(500).optional(), status: z.enum(['new', 'in_progress', 'done', 'archived']).optional(), notes: z.string().max(5000).optional() }), req.body);
     // Resolver la de un cliente le envía un correo y, en su tienda, cobra los cambios de más: con un token, lo decide una persona.
     if (body.status === 'done' && avisaAlResolver(r.id) && pideAprobacion(req, reply, 'resolver_solicitud')) return reply;
+    // Reabrirla retira el cobro de sus cambios de más.
+    if ((body.status === 'new' || body.status === 'in_progress') && conToken(req) && cambiosDeSolicitud(r.id)?.cargo === 'pendiente') {
+      return reply.code(403).send({ error: 'Esta solicitud tiene un cobro pendiente. Reábrela con la sesión del panel.', code: 'session_required' });
+    }
     const { tiendaCambios, ...cambio } = body;
     if (tiendaCambios !== undefined) {
       if (conToken(req)) return reply.code(403).send({ error: 'El número de cambios se corrige con la sesión del panel.', code: 'session_required' });
@@ -112,6 +116,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
+    if (tieneCobro(r.id)) throw new QuoteError(409, 'request_charged', CON_COBRO);
     if (pideAprobacion(req, reply, 'borrar_solicitud')) return reply;
     deleteRequest(r.id);
     audit(req, 'request_deleted', { type: 'request', id: r.id });

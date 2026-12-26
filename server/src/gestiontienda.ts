@@ -255,6 +255,13 @@ export function repasarCobros(workspaceId: string): void {
   for (const f of filas) ajustarCobros(f);
 }
 
+/** Sus cambios de más se van a cobrar o ya están en una factura: sin la solicitud, no se sabría de qué son ni si se hicieron. */
+export const tieneCobro = (requestId: string): boolean => {
+  const f = filaDe(requestId);
+  return !!f && !!cargoVivo(f);
+};
+export const CON_COBRO = 'Esta solicitud tiene cambios adicionales cobrados o pendientes de cobro. Archívala en lugar de eliminarla.';
+
 /** Antes de eliminar una solicitud: si no se hizo, sus cambios dejan de contar en el mes. */
 export function alEliminar(requestId: string): void {
   const f = filaDe(requestId);
