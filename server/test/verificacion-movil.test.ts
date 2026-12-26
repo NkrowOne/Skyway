@@ -81,4 +81,16 @@ describe('verificación del móvil', () => {
     await pedirCodigo(ws, '612345678', t + 240_000);
     await expect(pedirCodigo(ws, '612345678', t + 360_000)).rejects.toMatchObject({ code: 'sms_tope' });
   });
+
+  it('no reenvía a un móvil verificado y cuenta los envíos también por número', async () => {
+    simularLabsMobile();
+    activar();
+    const t = Date.now() + 3 * 86_400_000;
+    const ws = cuenta();
+    await pedirCodigo(ws, '655000001', t);
+    await comprobarCodigo(ws, '655000001', '123456', t);
+    await expect(pedirCodigo(ws, '655000001', t + 120_000)).rejects.toMatchObject({ code: 'movil_ya_verificado' });
+    for (let i = 0; i < 5; i++) await pedirCodigo(cuenta(), '655000001', t + 120_000);
+    await expect(pedirCodigo(cuenta(), '655000001', t + 120_000)).rejects.toMatchObject({ code: 'sms_tope' });
+  });
 });

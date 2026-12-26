@@ -1011,7 +1011,7 @@ las capturas `-gmail`.
 
 El cliente confirma su móvil de contacto con un código por SMS de LabsMobile. Está apagada
 de fábrica: se activa en Área de clientes → General → Verificación del móvil, con la sesión
-del navegador, y cada SMS se paga. Solo admite móviles españoles. Topes: un envío por
+del navegador, y cada SMS se paga. Solo admite móviles españoles. Topes: 6 al día por número; no se envía a un móvil ya verificado ni a cuentas suspendidas o terminadas; un envío por
 minuto, 3 por hora y 6 al día por cuenta, 50 al día en toda la plataforma y 5 intentos por
 código, que vale 10 minutos. La prueba de Ajustes usa `test=1`: no envía ni cobra.
 El remitente es un número, obligatorio para activarla; los envíos se borran a los 30 días.

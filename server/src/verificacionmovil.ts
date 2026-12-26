@@ -158,6 +158,9 @@ export function estadoMovil(ws: string, telefono: string | null | undefined, aho
   };
 }
 
+const enviadosAlNumero = (desde: number, numero: string): number =>
+  negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM sms_envios WHERE enviado_at > ? AND numero = ?', desde, numero)!.n;
+
 const enviados = (desde: number, ws?: string): number =>
   negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM sms_envios WHERE enviado_at > ?${ws ? ' AND workspace_id = ?' : ''}`, ...(ws ? [desde, ws] : [desde]))!.n;
 
@@ -165,9 +168,15 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   if (!smsDisponible()) throw new SmsError(503, 'sms_no_disponible', 'La verificación por SMS no está disponible.');
   const numero = movilEspanol(telefono);
   if (!numero) throw new SmsError(400, 'movil_no_valido', 'Guarda primero un móvil español (empieza por 6 o 7).');
+  if (estadoMovil(ws, telefono, ahora).verificado) throw new SmsError(409, 'movil_ya_verificado', 'Este móvil ya está verificado.');
   const ultimo = ultimoEnvio(ws);
   if (ultimo && ahora - ultimo.enviado_at < ESPERA_REENVIO_MS) throw new SmsError(429, 'sms_espera', 'Acabamos de enviar un código. Espera un minuto antes de solicitar otro.');
-  if (enviados(ahora - HORA, ws) >= TOPE_CUENTA_HORA || enviados(ahora - DIA, ws) >= TOPE_CUENTA_DIA) {
+  // También por número: varias cuentas con el mismo móvil no suman envíos.
+  if (
+    enviados(ahora - HORA, ws) >= TOPE_CUENTA_HORA ||
+    enviados(ahora - DIA, ws) >= TOPE_CUENTA_DIA ||
+    enviadosAlNumero(ahora - DIA, numero) >= TOPE_CUENTA_DIA
+  ) {
     throw new SmsError(429, 'sms_tope', 'Has solicitado demasiados códigos. Inténtalo de nuevo más tarde.');
   }
   if (enviados(ahora - DIA) >= TOPE_GLOBAL_DIA) throw new SmsError(429, 'sms_tope', 'Ahora mismo no se pueden enviar más códigos. Inténtalo mañana.');

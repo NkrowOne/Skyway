@@ -1097,11 +1097,16 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Verificación del móvil de contacto con un código por SMS (verificacionmovil.ts).
-    const movilDe = (ws: WorkspaceRow) => ({ movil: estadoMovil(ws.id, (ws as ConContacto).contact_phone) });
+    const movilDe = (ws: WorkspaceRow) => {
+      const movil = estadoMovil(ws.id, (ws as ConContacto).contact_phone);
+      return { movil: { ...movil, disponible: movil.disponible && ws.status !== 'suspended' && !finParaCliente(ws.id)?.ended } };
+    };
     cuenta.get('/api/portal/accounts/:ws/movil', async (req) => movilDe(req.portalWorkspace!));
 
     cuenta.post('/api/portal/accounts/:ws/movil/codigo', async (req, reply) => {
       const ws = req.portalWorkspace!;
+      // No se gasta un SMS en una cuenta suspendida o con el contrato terminado.
+      if (ws.status === 'suspended' || finParaCliente(ws.id)?.ended) return portalError(reply, 503, 'sms_no_disponible', 'La verificación por SMS no está disponible.');
       try {
         await pedirCodigo(ws.id, (ws as ConContacto).contact_phone);
       } catch (err) {
