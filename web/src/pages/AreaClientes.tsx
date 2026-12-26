@@ -14,7 +14,7 @@ import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, 
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
-import { BillingProfileResponse, MailwayConfigView } from '../types';
+import { BillingProfileResponse, MailwayConfigView, Workspace } from '../types';
 import { cx, timeAgo } from '../utils';
 import { EnLinea } from '../components/listas';
 
@@ -432,51 +432,73 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
               <Toggle checked={actual[o.key]} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
             </label>
           ))}
-          {!actual.transfers && q.data?.transferDomains && <TrasladoDeUnDominio dominios={q.data.transferDomains} />}
+          {!actual.transfers && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
         </div>
       )}
     </section>
   );
 }
 
-/** Para probar el traslado automático con un dominio sin activarlo para todos. */
-function TrasladoDeUnDominio({ dominios }: { dominios: string[] }) {
+/** Para trasladar un dominio concreto de una cuenta sin activar el traslado automático para todas. */
+function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalSettings['transferDomains']> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [dominio, setDominio] = useState('');
-  const guardar = useMutation({
-    mutationFn: (transferDomains: string[]) => api.put<PortalSettings>('/portal-admin/settings', { transferDomains }),
-    onSuccess: () => {
+  const [cuenta, setCuenta] = useState('');
+  const cuentas = useQuery({ queryKey: ['workspaces'], queryFn: () => api.get<{ workspaces: Workspace[] }>('/workspaces'), staleTime: 30_000 });
+  const listo = (ajustes: PortalSettings, mensaje: string) => {
+    queryClient.setQueryData(['portal-settings'], ajustes);
+    toast(mensaje, 'ok');
+  };
+  const autorizar = useMutation({
+    mutationFn: () => api.put<PortalSettings>('/portal-admin/transfer-domains', { dominio: dominio.trim().toLowerCase(), cuenta }),
+    onSuccess: (r) => {
       setDominio('');
-      queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
-      toast('Lista de dominios actualizada', 'ok');
+      setCuenta('');
+      listo(r, 'Traslado autorizado');
     },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const quitar = useMutation({
+    mutationFn: (d: string) => api.del<PortalSettings>(`/portal-admin/transfer-domains/${encodeURIComponent(d)}`),
+    onSuccess: (r) => listo(r, 'Autorización retirada'),
     onError: (err: Error) => toast(err.message, 'err'),
   });
   return (
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-sm">Traslado automático de un solo dominio .es</span>
-        <span className="block text-xs text-subtle">Cada dominio sale de la lista cuando el cliente solicita su traslado.</span>
+        <span className="block text-xs text-subtle">Vale para una cuenta y una vez: sale de la lista cuando el cliente solicita su traslado.</span>
       </span>
-      {dominios.map((d) => (
-        <div key={d} className="flex items-center justify-between gap-3">
-          <span className="min-w-0 truncate text-sm" translate="no">{d}</span>
-          <Button variant="ghost" size="sm" disabled={guardar.isPending} onClick={() => guardar.mutate(dominios.filter((x) => x !== d))} aria-label={`Quitar ${d}`}>
+      {autorizados.map((t) => (
+        <div key={t.dominio} className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-sm" translate="no">{t.dominio}</span>
+            <span className="block truncate text-xs text-subtle">{t.nombre}</span>
+          </span>
+          <Button variant="ghost" size="sm" disabled={quitar.isPending} onClick={() => quitar.mutate(t.dominio)} aria-label={`Quitar ${t.dominio}`}>
             Quitar
           </Button>
         </div>
       ))}
       <form
-        className="flex items-center gap-2"
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
         onSubmit={(e) => {
           e.preventDefault();
-          guardar.mutate([...dominios, dominio.trim().toLowerCase()]);
+          autorizar.mutate();
         }}
       >
         <input className="input min-w-0 flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.es" aria-label="Dominio .es" autoCapitalize="none" autoComplete="off" spellCheck={false} />
-        <Button type="submit" variant="outline" loading={guardar.isPending} disabled={!dominio.trim()}>
-          Añadir
+        <select className="input min-w-0 flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
+          <option value="">Selecciona la cuenta</option>
+          {cuentas.data?.workspaces.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" variant="outline" loading={autorizar.isPending} disabled={!dominio.trim() || !cuenta}>
+          Autorizar
         </Button>
       </form>
     </div>

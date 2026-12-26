@@ -19,7 +19,7 @@ import { fireWorkspaceAlert } from '../src/alerts';
 import { buildApp } from '../src/app';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { getQuote } from '../src/quotes';
 import { guardarAjustesRegistrador } from '../src/registrador';
@@ -38,6 +38,7 @@ const dd = {
   coste: '0.00',
   fallo: '' as '' | 'red' | 'codigo' | 'todo',
   rdap: null as object | null,
+  antes: (): void => undefined,
 };
 const responder = (c: unknown, status = 200) => new Response(JSON.stringify(c), { status });
 const CF = ['anna.ns.cloudflare.com', 'norm.ns.cloudflare.com'];
@@ -60,6 +61,7 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
   if (dd.fallo === 'todo') throw new TypeError('fetch failed');
   if (orden === 'domain/checkfortransfer') return responder({ success: true, errorCode: 0, responseData: { domains: [{ name: params.domain, transferavail: dd.trasladable, transfermsg: [] }] } });
   if (orden === 'domain/transfer') {
+    dd.antes();
     if (dd.fallo === 'red') throw new TypeError('fetch failed');
     if (dd.fallo === 'codigo') return responder({ success: false, errorCode: 2005, errorCodeMsg: `Invalid authcode ${params.authcode}` });
     return responder({ success: true, errorCode: 0, responseData: { billing: { total: dd.coste, currency: 'EUR' }, domains: [{ name: params.domain, status: 'transfer-init', domainID: 7 }] } });
@@ -70,6 +72,7 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
 
 let app: FastifyInstance;
 let clave = '';
+let admin: Record<string, string> = {};
 let n = 0;
 
 function cuenta(o: { contrato?: boolean; datos?: boolean } = {}): { ws: WorkspaceRow; duena: UserRow } {
@@ -109,7 +112,7 @@ beforeAll(async () => {
   app = buildApp();
   await app.ready();
   const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: SO, payload: { email: 'admin@entrada.test', password: 'secreto123' } });
-  const admin = { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...SO };
+  admin = { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...SO };
   clave = ((await app.inject({ method: 'POST', url: '/api/portal-admin/keys', headers: admin, payload: { name: 'web' } })).json() as any).key;
 });
 afterAll(async () => {
@@ -118,7 +121,7 @@ afterAll(async () => {
   closeDb();
 });
 beforeEach(() => {
-  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap() });
+  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined });
   falso.ns = CF;
   negocioRun('DELETE FROM traslados_preparados');
   dd.enCuenta.clear();
@@ -517,20 +520,70 @@ describe('con el DNS en la empresa del dominio', () => {
   });
 });
 
-describe('un solo dominio con traslado automático, con el general desactivado', () => {
+describe('un dominio autorizado para una cuenta, con el general desactivado', () => {
+  const autorizados = () => getPortalSettings().transferDomains.map((t) => t.dominio);
+  async function autorizar(dominio: string, cuentaId: string, headers: Record<string, string> = admin) {
+    const r = await app.inject({ method: 'PUT', url: '/api/portal-admin/transfer-domains', headers, payload: { dominio, cuenta: cuentaId } });
+    return { status: r.statusCode, json: r.json() as any };
+  }
+  const quitar = async (dominio: string) => (await app.inject({ method: 'DELETE', url: `/api/portal-admin/transfer-domains/${dominio}`, headers: admin })).statusCode;
+  beforeEach(() => void savePortalSettings({ selfService: { transfers: false } }));
+
   it('vale para ese dominio y una vez; si el registrador rechaza el código, se puede corregir', async () => {
     const c = cuenta();
-    savePortalSettings({ selfService: { transfers: false }, transferDomains: ['Prueba.es', 'mal escrito', 'otro.com'] });
-    expect(getPortalSettings().transferDomains).toEqual(['prueba.es']);
+    expect((await autorizar('Prueba.es', c.ws.id)).json.transferDomains).toEqual([{ dominio: 'prueba.es', cuenta: c.ws.id, nombre: c.ws.name }]);
     expect((await preparar(c, { dominio: 'prueba.es' })).json.preparado.modo).toBe('directo');
     expect((await preparar(c, { dominio: 'distinto.es' })).json.preparado.modo).toBe('presupuesto');
     dd.fallo = 'codigo';
     expect((await pedir(c, 'prueba.es')).json.code).toBe('transfer_rejected');
-    expect(getPortalSettings().transferDomains).toEqual(['prueba.es']);
+    expect(autorizados()).toEqual(['prueba.es']);
     dd.fallo = '';
     expect((await pedir(c, 'prueba.es')).json.traslado.estado).toBe('en_curso');
-    expect(getPortalSettings().transferDomains).toEqual([]);
+    expect(autorizados()).toEqual([]);
     expect((await pedir(c, 'distinto.es')).json.traslado.estado).toBe('por_aceptar');
     expect(pedidos()).toHaveLength(2);
+  });
+
+  it('otra cuenta recibe lo mismo que con un dominio sin autorizar, y no gasta la autorización', async () => {
+    const c = cuenta();
+    const otra = cuenta();
+    await autorizar('prueba.es', c.ws.id);
+    const sinNombre = (r: { status: number; raw: string }, dominio: string) => [r.status, r.raw.replaceAll(dominio, 'X').replace(/"(id|presupuesto|creado|solicitado|desde)":("[^"]*"|\d+)/g, '"$1":0')];
+    expect(sinNombre(await preparar(otra, { dominio: 'prueba.es' }), 'prueba.es')).toEqual(sinNombre(await preparar(otra, { dominio: 'libre.es' }), 'libre.es'));
+    expect(sinNombre(await pedir(otra, 'prueba.es'), 'prueba.es')).toEqual(sinNombre(await pedir(otra, 'libre.es'), 'libre.es'));
+    expect(pedidos()).toHaveLength(0);
+    expect(autorizados()).toEqual(['prueba.es']);
+  });
+
+  it('se gasta antes de llamar al registrador, y sin respuesta no vuelve', async () => {
+    const c = cuenta();
+    await autorizar('corte.es', c.ws.id);
+    dd.antes = () => expect(autorizados()).toEqual([]);
+    dd.fallo = 'red';
+    expect((await pedir(c, 'corte.es')).json.traslado.estado).toBe('en_curso');
+    expect(pedidos()).toHaveLength(1);
+    expect(autorizados()).toEqual([]);
+    expect((await autorizar('corte.es', c.ws.id)).json.code).toBe('transfer_exists');
+  });
+
+  it('se autoriza de uno en uno, a una cuenta con el contrato aceptado, y la actividad dice cuál', async () => {
+    const c = cuenta();
+    expect((await autorizar('otro.com', c.ws.id)).status).toBe(400);
+    expect((await autorizar('prueba.es', 'ws_no_existe')).status).toBe(404);
+    expect((await autorizar('prueba.es', cuenta({ contrato: false }).ws.id)).json.code).toBe('transfer_contract');
+    expect((await autorizar('prueba.es', c.ws.id, { authorization: `Bearer ${clave}` })).status).toBe(401);
+    // Con el resto de ajustes no: una pantalla abierta desde antes devolvería uno ya usado.
+    const lista = await app.inject({ method: 'PUT', url: '/api/portal-admin/settings', headers: admin, payload: { transferDomains: ['prueba.es'] } });
+    expect(lista.statusCode).toBe(400);
+    expect(autorizados()).toEqual([]);
+    expect((await autorizar('prueba.es', c.ws.id)).status).toBe(200);
+    expect([await quitar('prueba.es'), await quitar('prueba.es')]).toEqual([200, 404]);
+    expect(listAudit({ limit: 100 }).filter((a) => a.target_id === c.ws.id && a.action.startsWith('transfer_domain_')).map((a) => [a.action, a.detail]).sort()).toEqual([['transfer_domain_allowed', 'prueba.es'], ['transfer_domain_revoked', 'prueba.es']]);
+  });
+
+  it('una entrada antigua, sin cuenta, no autoriza a nadie', async () => {
+    setSetting('portal', JSON.stringify({ ...getPortalSettings(), transferDomains: ['prueba.es'] }));
+    expect(autorizados()).toEqual([]);
+    expect((await preparar(cuenta(), { dominio: 'prueba.es' })).json.preparado.modo).toBe('presupuesto');
   });
 });

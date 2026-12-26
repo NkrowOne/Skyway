@@ -290,8 +290,10 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
     dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
   - El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo va con
-    presupuesto. `transferDomains` lo activa para dominios concretos, y cada uno sale de la lista
-    al solicitarse. El código de traslado nunca se guarda, se registra ni se devuelve.
+    presupuesto. Con él apagado, se puede autorizar un dominio concreto para una cuenta concreta
+    (`PUT` y `DELETE /api/portal-admin/transfer-domains`, nunca con la clave de gestión): vale una vez,
+    se gasta en el mismo paso en que se anota el traslado y vuelve solo si el registrador lo rechaza.
+    A las demás cuentas se les contesta como con cualquier otro dominio. El código de traslado nunca se guarda, se registra ni se devuelve.
   - Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida: *preparar*
     contesta como con cualquier otro y *solicitar*, lo mismo que con uno bloqueado, para no revelar los
     de otros clientes. Solo se añade sin una persona lo que el registrador aceptó con el código de

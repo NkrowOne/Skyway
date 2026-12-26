@@ -315,8 +315,8 @@ export interface PortalSettings {
   skywayUrlFromEnv?: boolean;
   /** Qué gestiona el propio cliente desde su área. */
   selfService?: PortalSelfService;
-  /** Dominios .es que se trasladan automáticamente con el general desactivado. Cada uno sale de la lista al solicitarse. */
-  transferDomains?: string[];
+  /** Dominios .es que se trasladan automáticamente con el general desactivado, cada uno para una cuenta. Salen de la lista al solicitarse. */
+  transferDomains?: { dominio: string; cuenta: string; nombre: string }[];
 }
 
 export interface PortalSelfService {
