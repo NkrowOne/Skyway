@@ -397,7 +397,11 @@ describe('qué ha sido del código', () => {
     await trasladosEntradaTick(Date.now() + 14 * MIN, true);
     expect((await suyo(c)).codigo).toBe('aceptado');
     expect(entregas('tarde.es')).toHaveLength(5);
-    expect(falso.avisos).toEqual([]);
+    // Lo de nuestra cuenta de Dondominio (aquí, el saldo) lo sabe la administración, una vez.
+    expect(new Set(falso.avisos.map((a) => a.dedupeKey)).size).toBe(1);
+    expect(falso.avisos[0].subject).toBe('Código de traslado sin entregar: tarde.es');
+    expect(falso.avisos[0].paragraphs[0]).toContain('error 1100');
+    expect(tipos()).toEqual(['domain_transfer_requested']);
 
     const d = cuenta();
     Object.assign(dd, { estado: 'init', trasEntrega: '' });
@@ -406,6 +410,23 @@ describe('qué ha sido del código', () => {
     await trasladosEntradaTick(Date.now() + 31 * MIN, true);
     expect(entregas('olvidado.es')).toHaveLength(0);
     expect((await suyo(d)).codigo).toBe('no_valido');
+  });
+
+  it('si se ha cancelado, se ha cerrado o no queda cuenta, el código no se entrega', async () => {
+    const c = cuenta();
+    dd.estado = 'init';
+    await pedir(c, 'cerrado.es');
+    dd.estado = 'pending-auth';
+    dd.alMirar = async () => negocioRun("DELETE FROM traslados_entrada WHERE dominio = 'cerrado.es'");
+    await trasladosEntradaTick(Date.now() + 2 * MIN, true);
+    expect(entregas('cerrado.es')).toHaveLength(0);
+
+    dd.estado = 'init';
+    await pedir(c, 'anulado.es');
+    dd.enCuenta.set('anulado.es', { status: 'transfer-cancel', transferStatus: 'pending-auth' });
+    await trasladosEntradaTick(Date.now() + 12 * MIN, true);
+    expect(entregas('anulado.es')).toHaveLength(0);
+    expect(filas('anulado.es')).toMatchObject([{ estado: 'fallido' }]);
   });
 
   it('tiene su propio reloj: el planificador pasa cada diez minutos y el código no puede esperar tanto', () => {

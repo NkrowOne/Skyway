@@ -547,13 +547,36 @@ const esperarEntrega = (id: string, codigo: string): void => {
 };
 
 function olvidarCodigos(ahora: number): void {
-  for (const [id, e] of porEntregar) if (e.hasta < ahora) porEntregar.delete(id);
+  for (const [id, e] of porEntregar) if (e.hasta < ahora || !enCursoTodavia(id)) porEntregar.delete(id);
+}
+
+const enCursoTodavia = (id: string): boolean => !!negocioGet("SELECT 1 FROM traslados_entrada WHERE id = ? AND estado = 'en_curso'", id);
+
+/** Dondominio no recoge el código por algo de nuestra cuenta (acceso, saldo, mantenimiento): el cliente no puede arreglarlo. */
+async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorError): Promise<void> {
+  const clave = `traslado-codigo-fallo:${f.id}:${codigoEnviado(f)}`;
+  if (yaAvisado(clave)) return;
+  auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
+  await notifyAdmin({
+    subject: `Código de traslado sin entregar: ${f.dominio}`,
+    label: 'Dominio',
+    heading: 'Dondominio no recoge un código de traslado',
+    paragraphs: [`${err.message} No es por el código del cliente: suele ser el acceso a la API, el saldo de la cuenta o un mantenimiento. Se vuelve a intentar cada dos minutos durante media hora; después, el cliente tendrá que escribir otro.`],
+    details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }],
+    workspaceId: ws.id,
+    dedupeKey: clave,
+  });
 }
 
 /** Entrega el código que espera y vuelve a mirar. Con él en camino, no hace nada. */
 async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<void> {
   const e = porEntregar.get(f.id);
   if (!e || e.enviando) return;
+  // Mientras se preguntaba al registrador ha podido vencer, cerrarse el traslado o eliminarse la cuenta.
+  if (e.hasta < Date.now() || !enCursoTodavia(f.id)) {
+    porEntregar.delete(f.id);
+    return;
+  }
   e.enviando = true;
   try {
     const { costeCents } = await cambiarCodigoEnDondominio(f.dominio, e.codigo);
@@ -565,6 +588,7 @@ async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise
     e.enviando = false;
     if (!(err instanceof RegistradorError)) throw err;
     // Sin respuesta puede haberle llegado: en la pasada siguiente se mira antes de repetirlo.
+    if (err.code === 'red') await avisarFalloNuestro(ws, f, err);
     if (err.code !== 'proveedor') return;
     auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
     e.rechazos += 1;
@@ -588,7 +612,7 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
     negocioRun('UPDATE traslados_entrada SET registrador_estado = ? WHERE id = ?', dice, f.id);
     auditSystem('domain_transfer_status', `${f.dominio}: ${dice}`, { type: 'workspace', id: ws.id });
   }
-  if (dice === 'pending-auth' && porEntregar.has(f.id)) return entregarCodigo(f, ws, ahora);
+  if (dice === 'pending-auth' && r?.estado !== CANCELADO && porEntregar.has(f.id)) return entregarCodigo(f, ws, ahora);
   const esperando = ahora - codigoEnviado(f);
   // Recién enviado, el registrador puede contestar todavía con lo de antes: un código sin tramitar o un intento anterior cancelado.
   const reciente = esperando < CODIGO_DE_CAMINO_MS;
@@ -677,7 +701,10 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
     if (!sinRespuesta) {
       negocioRun("UPDATE traslados_entrada SET codigo_estado = 'no_valido', codigo_at = ?, avisado = ? WHERE id = ?", f.codigo_at, f.avisado, f.id);
       if (!(e instanceof RegistradorError)) throw e;
-      if (e.code === 'red') throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
+      if (e.code === 'red') {
+        await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e);
+        throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
+      }
       auditSystem('domain_transfer_status', `${dominio}: ${e.message}`, { type: 'workspace', id: ws.id });
       throw new TrasladoError(409, 'transfer_rejected', 'El registrador no ha aceptado el código. Compruébalo y que el dominio esté desbloqueado.');
     }

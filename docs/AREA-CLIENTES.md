@@ -306,7 +306,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     dejar el traslado en `pending-auth` y esperarlo aparte (visto con nbmio.es, 26-12-2026). En ese caso
     se le entrega con `domain/transferrestart`, sin que el cliente lo escriba otra vez. Hasta entonces se
     recuerda solo en memoria, media hora como mucho. A los tres rechazos, o si Skyway se reinicia antes
-    de entregarlo, se le pide otro.
+    de entregarlo, se le pide otro. Si Dondominio no lo recoge por algo de nuestra cuenta (acceso, saldo
+    o mantenimiento), no cuenta como rechazo y se avisa a la administración.
   - *El código* (sin presupuesto). Dondominio admite la solicitud sin decir si el código vale. Se le
     pregunta al momento, cada dos minutos mientras no contesta (dos horas y media) y después cada media
     hora. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
