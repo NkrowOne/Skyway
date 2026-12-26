@@ -165,19 +165,19 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
   if (como === 'enlace') {
     const base = portalPublicUrl();
     const url = inv ? (base ? `${base}/clientes/facturas` : null) : quotePublicUrl(q!);
-    if (!url) throw new WhatsappError(409, 'sin_enlace', 'Perdona, ahora no puedo abrir esa página. Una persona del equipo puede ayudarte.');
+    if (!url) throw new WhatsappError(409, 'sin_enlace', 'Disculpa, en este momento no puedo abrir esa página. Vuelve a intentarlo más tarde.');
     if (inv) return { texto: `Puedes ver ${nombre} en tu Área de clientes, en «Facturas»:`, url, boton: 'Ver factura' };
-    return { texto: q!.status === 'sent' ? `Aquí puedes revisar ${nombre} con calma y aceptarlo:` : `Aquí puedes ver ${nombre}:`, url, boton: 'Ver presupuesto' };
+    return { texto: q!.status === 'sent' ? `Puedes revisar ${nombre} y aceptarlo aquí:` : `Puedes ver ${nombre} aquí:`, url, boton: 'Ver presupuesto' };
   }
   const destino = (inv ? ws.billing_email : q!.email)?.trim();
-  if (!destino) throw new WhatsappError(409, 'sin_correo', 'Tu cuenta no tiene un correo al que enviar el documento. Una persona del equipo puede ayudarte.');
+  if (!destino) throw new WhatsappError(409, 'sin_correo', 'Tu cuenta no tiene un correo al que enviar el documento. Puedes verlo en tu Área de clientes.');
   if (contarIntentos('documento', ws.id, Date.now() - DIA) >= DOCUMENTOS_POR_CUENTA_Y_DIA) {
     throw new WhatsappError(409, 'tope_documentos', 'Hoy ya te he enviado varios documentos por correo. Puedes verlos todos en tu Área de clientes.');
   }
   registrarIntento('documento', ws.id);
   const r = inv ? await sendInvoiceEmail(inv, { manual: true }) : await reenviarPresupuesto(q!);
-  if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Perdona, no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
-  return { texto: `¡Hecho! Te he enviado ${nombre} en PDF a ${correoEnmascarado(destino)}.` };
+  if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Disculpa, no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
+  return { texto: `Te he enviado ${nombre} en PDF a ${correoEnmascarado(destino)}.` };
 }
 
 // ---------- visitas ----------

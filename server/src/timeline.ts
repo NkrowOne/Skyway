@@ -601,6 +601,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   sms_ajustes: 'Ajustes de la verificación por SMS modificados',
   whatsapp_responder: 'Respuesta enviada por WhatsApp',
   whatsapp_cerrar: 'Conversación de WhatsApp cerrada',
+  whatsapp_volver: 'Un cliente vuelve al asistente de WhatsApp',
   whatsapp_numero_bloqueado: 'Número de WhatsApp bloqueado por intentos de verificación',
   whatsapp_tope_numeros: 'Número de WhatsApp no vinculado: la cuenta ya tiene el máximo',
   whatsapp_codigo_tope: 'Código de verificación de WhatsApp no enviado: tope alcanzado',

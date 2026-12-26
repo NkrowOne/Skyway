@@ -581,7 +581,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('¡Hecho! El alias pedidos@ruiz.test ya está creado y sus mensajes llegarán a tienda@ruiz.test.');
+    expect(hecho.json.texto).toBe('El alias pedidos@ruiz.test se ha creado y sus mensajes llegarán a tienda@ruiz.test.');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -677,6 +677,18 @@ describe('derivación, cola de salida y PIN', () => {
     const m = s.json.mensajes[0];
     for (let i = 0; i < 3; i++) await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'fallido', error: 'Meta 131047' });
     expect(negocioGet('SELECT estado, error FROM whatsapp_salida WHERE id = ?', m.id)).toMatchObject({ estado: 'fallido', error: 'confirmacion_pendiente' });
+  });
+
+  it('volver: el cliente sale de «persona» con «menú», y solo con lo que él ha escrito', async () => {
+    const d = mensaje('34600119911', { texto: 'quiero una persona' });
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...d, tipo: 'texto', texto: 'quiero una persona' });
+    await call('POST', '/api/whatsapp/bot/derivar', bot(), { ...d, motivo: 'Pide una persona' });
+    const estado = async () => { const r = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje('34600119911', { texto: 'hola' }), tipo: 'texto', texto: 'hola' }); expect(r.json).toHaveProperty('conversacion'); return r.json.conversacion.estado; };
+    expect(await estado()).toBe('persona');
+    expect((await call('POST', '/api/whatsapp/bot/volver', bot(), mensaje('34600119911', { texto: 'hola' }))).status).not.toBe(200);
+    expect(await estado()).toBe('persona');
+    expect((await call('POST', '/api/whatsapp/bot/volver', bot(), mensaje('34600119911', { texto: 'menú' }))).status).toBe(200);
+    expect(await estado()).toBe('bot');
   });
 });
 
@@ -1079,7 +1091,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.json.resumen).toContain('190\u00a0€ de alta');
     expect(solicitudes(wsA)).toHaveLength(0);
     const ok = await confirmar(p.json.id);
-    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Ya tenemos tu solicitud') });
+    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Hemos recibido tu solicitud') });
     const [s] = solicitudes(wsA);
     expect(s.message).toContain('1 × Reserva de citas, alta');
     expect(s.meta).toContain('WhatsApp');
@@ -1116,7 +1128,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
     expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     const ok = await confirmar(p.json.id);
-    expect(ok.json.texto).toContain('Ya tenemos tu petición de cambio');
+    expect(ok.json.texto).toContain('Hemos recibido tu petición de cambio');
     const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
     expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
     const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
@@ -1156,7 +1168,7 @@ describe('servicios, documentos y solicitudes', () => {
     const cuerpo = { ...mensaje(WA), tipo: 'factura', como: 'correo', id: mia.id };
     const r = await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo);
     expect(r.status, r.raw.slice(0, 200)).toBe(200);
-    expect(r.json).toEqual({ texto: '¡Hecho! Te he enviado la factura FAC-2027-0099 en PDF a ma···@ruiz.test.' });
+    expect(r.json).toEqual({ texto: 'Te he enviado la factura FAC-2027-0099 en PDF a ma···@ruiz.test.' });
     expect(correo.enviados).toHaveLength(1);
     expect(correo.enviados[0]).toMatchObject({ to: 'maria@ruiz.test' });
     expect((await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo)).status).toBe(409);
@@ -1175,10 +1187,10 @@ describe('servicios, documentos y solicitudes', () => {
     const q = (await sendQuote(createQuote(datos, 'admin'), { sendEmail: false }, 'admin')).quote;
     const sinEnviar = createQuote(datos, 'admin');
     const ver = await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: q.id });
-    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `Aquí puedes revisar el presupuesto ${q.number} con calma y aceptarlo:` });
+    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `Puedes revisar el presupuesto ${q.number} y aceptarlo aquí:` });
     expect((await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: sinEnviar.id })).status).toBe(404);
     const porCorreo = await pedir('documento', { tipo: 'presupuesto', como: 'correo', id: q.id });
-    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `¡Hecho! Te he enviado el presupuesto ${q.number} en PDF a ma···@ruiz.test.` });
+    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `Te he enviado el presupuesto ${q.number} en PDF a ma···@ruiz.test.` });
     expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: q.version });
     // Un tope al día por cuenta: el correo no se puede usar para llenar un buzón.
     for (let i = 2; i < 10; i++) expect((await pedir('documento', { tipo: 'factura', como: 'correo', id: mia.id })).status, String(i)).toBe(200);

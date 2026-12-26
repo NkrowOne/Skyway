@@ -533,7 +533,7 @@ describe('buzón adicional', () => {
     await expect(pedirBuzon()).rejects.toMatchObject({ code: 'limite_plan', message: expect.stringMatching(/Otro buzón cuesta 6,00\s€ al año, más IVA/) });
     ponerBuzon(c, 'demas');
     olvidarCorreoCuenta();
-    await expect(pedirBuzon()).rejects.toMatchObject({ message: expect.stringMatching(/contrata 2 más por 6,00\s€ al año cada uno, más IVA\. Puedes pedirlos/) });
+    await expect(pedirBuzon()).rejects.toMatchObject({ message: expect.stringMatching(/contrata 2 más por 6,00\s€ al año cada uno, más IVA\. Puedes solicitarlos/) });
   });
 });
 
