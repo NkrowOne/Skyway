@@ -362,7 +362,10 @@ listas de 20; lo que no cabe se rechaza con `validation`.
 Una solicitud de ampliación del Área de clientes lleva en `meta.items` una lista de
 JSON, uno por producto (`{"productId","name","qty"}`); al convertirla en
 presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
-el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
+el precio del catálogo. Un cambio (`kind: change`) de una cuenta lleva su primer tramo
+de 30 minutos de la hora de cambios, y al aceptarlo el cliente lo paga con tarjeta o por
+transferencia; si está incluido en su contrato no lleva línea y las notas internas dicen
+por qué. Sus tramos aceptados se descuentan de los que faltan por cobrar en la ficha. Lo que ya no se puede presupuestar (archivado, sin precio
 fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. `requests.aviso_at` dice
@@ -402,6 +405,9 @@ con `meta.vistaPrevia` y de ahí salen dos cosas:
   `201 { total }`. Errores: `403 permiso_no_valido`, `413 imagen_grande`,
   `415 imagen_no_valida`, `409 imagenes_tope`, `503 imagenes_cerrado` (tope del día
   o del total) y `503 imagenes_ocupado` (`Retry-After`).
+
+El cambio que solicita un cliente desde su Área (`kind: change`, con cuenta) recibe el
+mismo permiso, con los mismos topes y plazos.
 
 Cada solicitud admite 5 imágenes JPG, PNG o WebP fijas, de 5 MB cada una y 10 MB en
 total; entre todas, 200 MB en 24 horas y 2 GB guardados. Se comprueban por su

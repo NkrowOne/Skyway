@@ -323,7 +323,7 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect((await pedir(b(102,noWeb.id))).status).toBe(409);
     const ok=await pedir(base);
     expect(ok.status).toBe(200);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false,numero:ok.json.numero});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
     expect((await pedir({...base,message:'Otra petición'})).status).toBe(409);
     expect(negocioGet("SELECT email, subject, referencia FROM requests WHERE id=?",ok.json.id)).toMatchObject({email:ownerB.email,subject:'Contenido web: Mi web · ejemplo.test',referencia:null});
     // Ni siquiera una referencia añadida después autoriza derivación automática por correo.
@@ -348,6 +348,6 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect(negocioGet("SELECT etapa FROM encargos_web WHERE id='enc_test_propio'")).toMatchObject({etapa:'ficha'});
     negocioRun("UPDATE encargos_web SET etapa='cancelado' WHERE id='enc_test_propio'");
     expect((await pedir(b(105,'enc_test_propio','encargo'))).status).toBe(409);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false,numero:ok.json.numero});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
   });
 });

@@ -134,6 +134,6 @@ describe('precio de un cambio', () => {
     expect(tarifaCambios(ws)).toBeNull();
     const hora = createProduct({ name: 'Desarrollo a medida, hora', billing_model: 'flat_one_off', price_cents: 3900, currency: 'EUR' });
     updateProduct(hora.id, { change_minutes: 60 });
-    expect(tarifaCambios(ws)).toEqual({ blockMinutes: 30, blockCents: 1950, currency: 'EUR', minutesLeft: 0 });
+    expect(tarifaCambios(ws)).toEqual({ blockMinutes: 30, blockCents: 1950, currency: 'EUR', minutesLeft: 0, included: null, billing: 'once', card: false });
   });
 });

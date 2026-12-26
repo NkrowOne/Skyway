@@ -23,6 +23,7 @@ import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
 import { gestionAdministrativa } from '../gestioncontrato';
 import { cambioWebAdministrativo } from '../cambiowebportal';
+import { MINUTOS_HORA, tarifaCambios, tarifaHoraCambios } from '../minutoscuenta';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -118,7 +119,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     const settings = getQuoteSettings();
     // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como
     // líneas; lo que ya no se puede presupuestar se queda fuera y se anota.
-    const { lines, omitidos } = linesFromRequest(r);
+    const { lines, omitidos, incluido } = linesFromRequest(r);
     const q = createQuote(
       {
         workspaceId: r.workspaceId,
@@ -132,6 +133,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
         terms: settings.defaultTerms,
         notesInternal: [
           `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
+          incluido,
           omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
         ]
           .filter(Boolean)
@@ -149,10 +151,27 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-/** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`). */
-function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[] } {
+/**
+ * Un cambio que se cobra: el tramo mínimo de la hora de cambios. Al aceptarlo, el cliente
+ * lo paga con tarjeta o por transferencia. Si está incluido en su contrato, no lleva línea.
+ */
+function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: string } {
+  const hora = tarifaHoraCambios();
+  const t = r.kind === 'change' && r.workspaceId ? tarifaCambios(r.workspaceId) : null;
+  if (!t || !hora) return { lines: [], incluido: '' };
+  if (t.included) {
+    const motivo = t.included === 'minutes' ? `le quedan ${t.minutesLeft} minutos de cambios este mes` : 'su web está en construcción y lleva una ronda de ajustes';
+    return { lines: [], incluido: `Incluido en su contrato: ${motivo}. Solo se presupuesta el exceso.` };
+  }
+  const currency = accountCurrency(getWorkspace(r.workspaceId!));
+  if (!quotableProduct(hora) || t.currency !== currency) return { lines: [], incluido: '' };
+  return { lines: catalogQuoteLines([{ productId: hora.id, qty: t.blockMinutes / MINUTOS_HORA }], { currency }), incluido: '' };
+}
+
+/** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`) o, en un cambio, su primer tramo. */
+function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[]; incluido: string } {
   const items = requestItems(r.meta);
-  if (items.length === 0) return { lines: [], omitidos: [] };
+  if (items.length === 0) return { ...lineasDeCambio(r), omitidos: [] };
   const ws = r.workspaceId ? getWorkspace(r.workspaceId) : undefined;
   const currency = accountCurrency(ws);
   const validos: CatalogItem[] = [];
@@ -162,5 +181,5 @@ function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: s
     if (quotableProduct(p) && p.currency.toUpperCase() === currency) validos.push({ productId: p.id, qty: it.qty });
     else omitidos.push(it.name || it.productId);
   }
-  return { lines: catalogQuoteLines(validos, { currency }), omitidos };
+  return { lines: catalogQuoteLines(validos, { currency }), omitidos, incluido: '' };
 }

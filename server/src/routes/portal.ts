@@ -809,8 +809,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;
       portalAudit(req, 'portal_request_created', { type: 'request', id: r.id, detail: body.kind }, owner?.user ?? null);
     }
-    // Una solicitud de web admite imágenes durante una hora: la web las reenvía con este permiso.
-    const conImagenes = !workspaceId && body.kind === 'quote' && !!body.meta?.vistaPrevia;
+    // Una solicitud de web y el cambio de un cliente admiten imágenes durante una hora: la web las reenvía con este permiso.
+    const conImagenes = workspaceId ? body.kind === 'change' : body.kind === 'quote' && !!body.meta?.vistaPrevia;
     return { id: r.id, created: r.created, numero: r.numero, ...(conImagenes ? { imagenes: { permiso: permisoImagenes(r.id) } } : {}) };
   });
 

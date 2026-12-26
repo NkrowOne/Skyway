@@ -122,6 +122,20 @@ describe('permiso', () => {
     expect(enDisco()).toHaveLength(1);
   });
 
+  it('el cambio que solicita un cliente también lo recibe; una consulta, no, y con cuenta ajena no hay solicitud', async () => {
+    const ws = createWorkspaceRow('Taller Ana');
+    const otra = createWorkspaceRow('Otra cuenta');
+    const u = createUser('ana@taller.test', hashPassword('secreto123'), 'owner', ws.id);
+    const de = (extra: Json) => solicitar({ kind: 'change', message: 'Cambia el logotipo.', meta: undefined, workspaceId: ws.id, userId: u.id, ...extra });
+    const r = await de({});
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((await subir(r.json.imagenes.permiso, jpeg())).json).toEqual({ total: 1 });
+    expect((await subir(r.json.imagenes.permiso, jpeg())).json).toEqual({ total: 2 });
+    expect((await call('GET', `/api/requests/${r.json.id}`, admin)).json.imagenes).toHaveLength(2);
+    expect((await de({ kind: 'support' })).json.imagenes).toBeUndefined();
+    expect((await de({ workspaceId: otra.id })).status).toBe(403);
+  });
+
   it('no se amplía una solicitud ya resuelta', async () => {
     const s = await solicitud();
     await call('PATCH', `/api/requests/${s.id}`, admin, { status: 'done' });
