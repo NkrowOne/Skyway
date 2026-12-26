@@ -1128,6 +1128,24 @@ describe('datos del titular del dominio', () => {
     expect(getWorkspace(workspaceId)!.billing_address).toBe('Calle Mayor 1, 28001 Madrid');
     expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
   });
+
+  it('detenida por los datos del titular: si se completan fuera del alta, continúa en la siguiente pasada', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Taller Sur' });
+    const a = altaDe(quoteId);
+    const elegido = JSON.parse(a.opciones)[0].dominio as string;
+    negocioRun('UPDATE workspaces SET contact_phone = NULL WHERE id = ?', workspaceId);
+    negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", elegido, a.id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // Sin los datos no continúa.
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    // El cliente los pone en «Mis datos» o la administración en la cuenta: ahí nadie avisa al alta.
+    negocioRun("UPDATE workspaces SET contact_phone = '600 11 22 33' WHERE id = ?", workspaceId);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
+    expect(correosA(email).length).toBeGreaterThan(0);
+  });
 });
 
 describe('aviso legal de la web', () => {

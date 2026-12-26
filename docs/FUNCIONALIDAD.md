@@ -4844,7 +4844,9 @@ seguir: repetir no duplica nada.
   continúa si añade sus registros en su proveedor o completa sus datos en su
   perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe
   otra vez y le da otros 14 días. El dominio no se compra con la cuenta suspendida ni con
-  la factura del coste adicional anulada, devuelta o rectificada.
+  la factura del coste adicional anulada, devuelta o rectificada. Si
+  se detuvo al registrar por falta de teléfono o domicilio y esos datos se completan
+  fuera del alta («Mis datos» o la cuenta en el panel), continúa en la siguiente pasada.
 - **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.

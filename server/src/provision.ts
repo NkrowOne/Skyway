@@ -26,6 +26,7 @@ import { siActivo } from './esperavigia';
 import { DocumentoLegalId, cuentaConContrato } from './legal';
 import { skywayPublicUrl } from './sso';
 import {
+  alertaAbierta,
   getPlan,
   getProduct,
   getWorkspace,
@@ -34,6 +35,7 @@ import {
   negocioGet,
   negocioRun,
   recordPlanChange,
+  resolveAlertsByDedupe,
   transaction,
   trasGuardar,
   updateWorkspace,
@@ -693,6 +695,41 @@ function esperarContrato(job: ProvisionJobRow, now: number): void {
     job.id,
   );
   if (primera) quoteEvent(job.quote_id, `${payloadOf(job).label}: en espera. ${MOTIVO_SIN_CONTRATO}`);
+  avisarEsperaContrato(job, now);
+}
+
+const AVISO_CONTRATO_MS = 24 * 60 * 60_000;
+const MARCA_AVISO_CONTRATO = 'Aviso a la administración: el cliente no ha aceptado el contrato en 24 horas.';
+const claveEsperaContrato = (job: ProvisionJobRow): string => `provision:contrato:${job.quote_id ?? job.workspace_id}`;
+
+/**
+ * Una activación no puede esperar en silencio: pasado un día, la administración lo
+ * sabe y se lo recuerda al cliente. Un aviso por presupuesto, aunque se cierre a mano.
+ */
+function avisarEsperaContrato(job: ProvisionJobRow, now: number): void {
+  if (now - job.created_at < AVISO_CONTRATO_MS) return;
+  if (job.quote_id ? negocioGet('SELECT 1 FROM quote_events WHERE quote_id = ? AND message = ?', job.quote_id, MARCA_AVISO_CONTRATO) : alertaAbierta(claveEsperaContrato(job))) return;
+  quoteEvent(job.quote_id, MARCA_AVISO_CONTRATO);
+  const ws = getWorkspace(job.workspace_id);
+  const presupuesto = job.quote_id ? negocioGet<{ number: string }>('SELECT number FROM quotes WHERE id = ?', job.quote_id)?.number : undefined;
+  const panel = skywayPublicUrl();
+  void notifyAdmin({
+    subject: `Activación en espera del contrato · ${ws?.name ?? 'cuenta'}`,
+    label: 'Activación',
+    preheader: 'El cliente no ha aceptado el contrato: sus servicios siguen sin activar.',
+    heading: 'Activación en espera del contrato',
+    paragraphs: ['Lleva más de un día esperando: el cliente todavía no ha aceptado el contrato de encargo y las condiciones de dominios en el Área de clientes. Hasta entonces no se activa. Conviene recordárselo.'],
+    details: [
+      { label: 'Servicio', value: payloadOf(job).label },
+      { label: 'Cuenta', value: ws?.name ?? job.workspace_id },
+      { label: 'Presupuesto', value: presupuesto ?? '' },
+    ],
+    action: panel ? { label: 'Ver la cuenta', url: `${panel}/workspaces/${job.workspace_id}` } : undefined,
+    alertTitle: 'Activación en espera del contrato',
+    alertMessage: `${ws?.name ?? job.workspace_id}: el cliente no ha aceptado el contrato de encargo y las condiciones de dominios.`,
+    workspaceId: job.workspace_id,
+    dedupeKey: claveEsperaContrato(job),
+  });
 }
 
 // ---------- fila de ejecución ----------
@@ -741,6 +778,7 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; wo
         esperarContrato(j, now);
         continue;
       }
+      if (j.last_error === MOTIVO_SIN_CONTRATO) resolveAlertsByDedupe(claveEsperaContrato(j));
       if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
       else if (j.kind === 'mail') await runMailJob(j.id, now);
       else if (KINDS_DEL_ALTA.has(j.kind)) await runAltaJob(j.id, now);

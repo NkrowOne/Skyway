@@ -785,7 +785,8 @@ La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
 tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mailboxes`)
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
-acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
+acepta en el Área de clientes. Pasado un día en espera, la administración recibe un aviso
+(uno por presupuesto), que se cierra cuando el cliente los acepta. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato de encargo; cláusula 5 de las condiciones de
 uso, que no quedan `pendiente`: el correo dice cómo darse de baja).
